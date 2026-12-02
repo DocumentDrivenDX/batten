@@ -1,0 +1,223 @@
+{
+  "$comment": "Source of truth for which services Batten provides. Checked by scripts/check_services.py. Prose view: docs/SERVICES.md. status: shipped (code, contract, guide, tests), designed (contract exists, no code), requested (no contract yet). kind: capability (an app can require it by interface id and version) or module (SDK or host machinery an app never requires).",
+  "services": [
+    {
+      "id": "contracts",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.contracts"
+      ],
+      "summary": "Operation value types and host ports: Actor, Operation, OperationCall, OperationOutcome, Identity, Observations, Execution, HostConfig, HostServices, selected-execution ports.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
+      "guide": "docs/helix/guide/developer/hosting.md",
+      "tests": [
+        "tests/contracts"
+      ],
+      "gaps": [
+        "No per-name API reference"
+      ]
+    },
+    {
+      "id": "runtime",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.runtime"
+      ],
+      "summary": "Host and create_host: admission, per-operation identity checks, audit capture, bounded concurrency and timeouts, dispatch, scope draining.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
+      "guide": "docs/helix/guide/developer/hosting.md",
+      "tests": [
+        "tests/runtime/test_host.py"
+      ],
+      "gaps": [
+        "No per-name API reference"
+      ]
+    },
+    {
+      "id": "tables",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.tables"
+      ],
+      "summary": "TablePort: prepare, execute and aclose; implemented by the UMF/Weft provider.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
+      "guide": "docs/helix/guide/developer/hosting.md",
+      "tests": [
+        "tests/runtime/test_host.py"
+      ],
+      "gaps": []
+    },
+    {
+      "id": "asgi",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.asgi"
+      ],
+      "summary": "Loopback ASGI operation transport, local identities and sessions, and the app registry.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md",
+      "guide": "docs/helix/guide/developer/hosting.md",
+      "tests": [
+        "tests/asgi"
+      ],
+      "gaps": [
+        "Loopback development identities only; not production authentication"
+      ]
+    },
+    {
+      "id": "object-storage",
+      "status": "shipped",
+      "kind": "capability",
+      "package": "novirhyza-batten-storage",
+      "imports": [
+        "batten.storage",
+        "batten.storage.local"
+      ],
+      "summary": "Scoped byte objects: conditional writes, pinned range reads, integrity verification, bounded listing, multipart uploads, with a local managed-directory provider.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-006-object-storage.md",
+      "guide": "packages/batten-storage/README.md",
+      "tests": [
+        "tests/storage"
+      ],
+      "gaps": [
+        "Only the local POSIX provider ships; no remote adapters"
+      ],
+      "interface": {
+        "id": "batten.storage.objects",
+        "version": "1"
+      }
+    },
+    {
+      "id": "umf-postgres",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.umf_postgres",
+        "batten.umf_postgres.local",
+        "batten.umf_postgres.generated",
+        "batten.umf_postgres.generated_batch",
+        "batten.umf_postgres.generated_command",
+        "batten.umf_postgres.generated_read",
+        "batten.umf_postgres.generated_read_v2",
+        "batten.umf_postgres.generated_read_v3",
+        "batten.umf_postgres.generated_relationship",
+        "batten.umf_postgres.generated_table"
+      ],
+      "summary": "UmfTableProvider: TablePort over UMF/Weft tables on PostgreSQL 18, including generated read, batch, command, relationship and connection routes.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md",
+      "guide": "docs/helix/guide/developer/hosting.md",
+      "tests": [
+        "tests/umf_postgres"
+      ],
+      "gaps": [
+        "No standalone provider README",
+        "PostgreSQL 18 via pgserver only"
+      ]
+    },
+    {
+      "id": "local-host",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.hosting.local"
+      ],
+      "summary": "LocalApplication, LocalSettings and LocalRuntime: compose host, tables, ASGI app and a local PostgreSQL cluster.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md",
+      "guide": "docs/helix/guide/developer/hosting.md",
+      "tests": [
+        "tests/local"
+      ],
+      "gaps": [
+        "Not an embedded or production host"
+      ]
+    },
+    {
+      "id": "lintel-graphql",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-local[lintel]",
+      "imports": [
+        "batten.lintel",
+        "batten.lintel.asgi"
+      ],
+      "summary": "Optional Lintel GraphQL exposure of configured operations and records; every request crosses the host's admission, permission and audit gates.",
+      "contract": null,
+      "guide": null,
+      "tests": [
+        "tests/runtime/test_lintel_host.py"
+      ],
+      "gaps": [
+        "No contract or guide; only a CHANGELOG entry",
+        "README and ROADMAP still say no Lintel integration exists"
+      ]
+    },
+    {
+      "id": "messaging",
+      "status": "designed",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "Scoped channels and durable subscriptions, PostgreSQL first.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
+      "guide": null,
+      "tests": [],
+      "gaps": [],
+      "interface": {
+        "id": "batten.messaging.channels",
+        "version": "1"
+      }
+    },
+    {
+      "id": "platform-assets",
+      "status": "designed",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "Generic asset declarations, validation and deployment protocols; Databricks bundles first.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-010-platform-assets.md",
+      "guide": null,
+      "tests": [],
+      "gaps": [],
+      "interface": {
+        "id": "batten.platform.assets",
+        "version": "1"
+      }
+    },
+    {
+      "id": "service-binding",
+      "status": "designed",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "Discovery and binding of services between apps, exact versions, no fallback.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-009-service-discovery-and-binding.md",
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "CONTRACT-009 declares no capability interface ID"
+      ],
+      "interface": null
+    },
+    {
+      "id": "host-profiles",
+      "status": "designed",
+      "kind": "module",
+      "package": null,
+      "imports": [],
+      "summary": "Binding of each application requirement to one provider, with placement and resource.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md",
+      "guide": null,
+      "tests": [],
+      "gaps": []
+    }
+  ]
+}
