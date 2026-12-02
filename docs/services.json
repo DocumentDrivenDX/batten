@@ -71,8 +71,7 @@
         "tests/umf_postgres"
       ],
       "gaps": [
-        "PostgreSQL 18 via pgserver only",
-        "No settings schema yet"
+        "PostgreSQL 18 via pgserver only"
       ],
       "interface": {
         "id": "batten.data.relational",
@@ -87,7 +86,7 @@
           ]
         }
       ],
-      "settings_schema": null
+      "settings_schema": "docs/helix/02-design/schemas/relational-data.schema.json"
     },
     {
       "id": "identity",
@@ -108,8 +107,7 @@
       ],
       "gaps": [
         "Loopback development identities only; no organisation groups or production authentication",
-        "Group claims and a forwarded-header provider are proposed in CONTRACT-001, not built",
-        "No settings schema yet"
+        "Group claims and a forwarded-header provider are proposed in CONTRACT-001, not built"
       ],
       "interface": {
         "id": "batten.identity",
@@ -124,7 +122,7 @@
           ]
         }
       ],
-      "settings_schema": null
+      "settings_schema": "docs/helix/02-design/schemas/identity.schema.json"
     },
     {
       "id": "asgi",
@@ -160,8 +158,7 @@
         "tests/storage"
       ],
       "gaps": [
-        "Only the local POSIX provider ships; no remote adapters",
-        "No settings schema yet"
+        "Only the local POSIX provider ships; no remote adapters"
       ],
       "interface": {
         "id": "batten.storage.objects",
@@ -176,7 +173,7 @@
           ]
         }
       ],
-      "settings_schema": null
+      "settings_schema": "docs/helix/02-design/schemas/storage.schema.json"
     },
     {
       "id": "umf-postgres",
@@ -310,179 +307,143 @@
     },
     {
       "id": "graph-data",
-      "status": "requested",
+      "status": "designed",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "Property-graph storage of an application's entities and relationships, with typed values, history and committed change feeds.",
-      "contract": null,
+      "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
       "guide": null,
       "tests": [],
       "gaps": [
-        "No contract yet"
+        "No code, no provider, no tests"
       ],
       "interface": {
         "id": "batten.data.graph",
         "version": "1"
       },
-      "request": {
-        "problem": "An app models connected records and reads their relationships and history, which flat tables express poorly.",
-        "needed_when": "It stores or traverses relationships, reads an entity's history, or consumes a change feed.",
-        "origin": "ROADMAP and the Truss and Arras READMEs",
-        "overlaps": [
-          "relational-data"
-        ]
-      }
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/graph-data.schema.json"
     },
     {
       "id": "ontology",
-      "status": "requested",
+      "status": "designed",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "Read and act on a shared ontology of types, relationships and actions, where every read states its backend and freshness.",
-      "contract": null,
+      "contract": "docs/helix/02-design/contracts/CONTRACT-019-ontology.md",
       "guide": null,
       "tests": [],
       "gaps": [
-        "No contract yet"
+        "No code, no provider, no tests"
       ],
       "interface": {
         "id": "batten.ontology",
         "version": "1"
       },
-      "request": {
-        "problem": "Apps and agents need one typed model of related records across modules, with reads that say how current they are.",
-        "needed_when": "It reads or changes records through a shared model rather than its own tables.",
-        "origin": "ROADMAP and the Truss and Arras READMEs",
-        "overlaps": [
-          "graph-data",
-          "governed-data"
-        ]
-      }
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/ontology.schema.json"
     },
     {
       "id": "governed-data",
-      "status": "requested",
+      "status": "designed",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "An app reads or changes organisation tables under each user's own access.",
-      "contract": null,
+      "contract": "docs/helix/02-design/contracts/CONTRACT-017-governed-data.md",
       "guide": null,
       "tests": [],
       "gaps": [
-        "No contract yet"
+        "No code, no provider, no tests"
       ],
       "interface": {
         "id": "batten.data.catalog",
         "version": "1"
       },
-      "request": {
-        "problem": "An app reads or changes organisation tables under each user's own access.",
-        "needed_when": "It reports on or changes organisation tables.",
-        "origin": "platform catalog proposal"
-      }
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/governed-data.schema.json"
     },
     {
       "id": "scheduled-jobs",
-      "status": "requested",
+      "status": "designed",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "Something runs on a clock: reminders, nightly imports, month end, with time zones and run history.",
-      "contract": null,
+      "contract": "docs/helix/02-design/contracts/CONTRACT-020-scheduled-jobs.md",
       "guide": null,
       "tests": [],
       "gaps": [
-        "No contract yet"
+        "No code, no provider, no tests"
       ],
       "interface": {
         "id": "batten.jobs.schedules",
         "version": "1"
       },
-      "request": {
-        "problem": "Something runs on a clock: reminders, nightly imports, month end, with time zones and run history.",
-        "needed_when": "It runs something on a clock.",
-        "origin": "platform catalog proposal"
-      }
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/scheduled-jobs.schema.json"
     },
     {
       "id": "background-runs",
-      "status": "requested",
+      "status": "designed",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "Heavy or long work runs outside the request: bulk imports, large reports, agents over bulk data.",
-      "contract": null,
+      "contract": "docs/helix/02-design/contracts/CONTRACT-021-background-runs.md",
       "guide": null,
       "tests": [],
       "gaps": [
-        "No contract yet",
-        "Parts may hand work to each other through messaging."
+        "No code, no provider, no tests"
       ],
       "interface": {
         "id": "batten.jobs.runs",
         "version": "1"
       },
-      "request": {
-        "problem": "Heavy or long work runs outside the request: bulk imports, large reports, agents over bulk data.",
-        "needed_when": "It has heavy or long work.",
-        "origin": "platform catalog proposal",
-        "overlaps": [
-          "messaging"
-        ]
-      }
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/background-runs.schema.json"
     },
     {
       "id": "notifications",
-      "status": "requested",
+      "status": "designed",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "An app emails or messages people through a channel the host provides.",
-      "contract": null,
+      "contract": "docs/helix/02-design/contracts/CONTRACT-022-notifications.md",
       "guide": null,
       "tests": [],
       "gaps": [
-        "No contract yet"
+        "No code, no provider, no tests"
       ],
       "interface": {
         "id": "batten.notify",
         "version": "1"
       },
-      "request": {
-        "problem": "An app emails or messages people through a channel the host provides.",
-        "needed_when": "It emails or messages people.",
-        "origin": "platform catalog proposal"
-      }
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/notifications.schema.json"
     },
     {
       "id": "realtime",
-      "status": "requested",
+      "status": "designed",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "Screens and notices update as others change data.",
-      "contract": null,
+      "contract": "docs/helix/02-design/contracts/CONTRACT-023-realtime.md",
       "guide": null,
       "tests": [],
       "gaps": [
-        "No contract yet",
-        "CONTRACT-007 durable messaging leaves out short-lived broadcast."
+        "No code, no provider, no tests"
       ],
       "interface": {
         "id": "batten.realtime.channels",
         "version": "1"
       },
-      "request": {
-        "problem": "Screens and notices update as others change data.",
-        "needed_when": "It needs short-lived broadcast to open screens.",
-        "origin": "platform catalog proposal",
-        "overlaps": [
-          "messaging"
-        ]
-      }
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/realtime.schema.json"
     },
     {
       "id": "secrets",
@@ -526,72 +487,63 @@
     },
     {
       "id": "ai-model",
-      "status": "requested",
+      "status": "designed",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "An app uses a language model through a host-managed alias and budget.",
-      "contract": null,
+      "contract": "docs/helix/02-design/contracts/CONTRACT-024-ai-model.md",
       "guide": null,
       "tests": [],
       "gaps": [
-        "No contract yet"
+        "No code, no provider, no tests"
       ],
       "interface": {
         "id": "batten.model",
         "version": "1"
       },
-      "request": {
-        "problem": "An app uses a language model through a host-managed alias and budget.",
-        "needed_when": "It uses a language model.",
-        "origin": "platform catalog proposal"
-      }
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/ai-model.schema.json"
     },
     {
       "id": "headless-browser",
-      "status": "requested",
+      "status": "designed",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "An app renders or screenshots pages: brand capture, PDFs, previews.",
-      "contract": null,
+      "contract": "docs/helix/02-design/contracts/CONTRACT-025-headless-browser.md",
       "guide": null,
       "tests": [],
       "gaps": [
-        "No contract yet"
+        "No code, no provider, no tests"
       ],
       "interface": {
         "id": "batten.browser",
         "version": "1"
       },
-      "request": {
-        "problem": "An app renders or screenshots pages: brand capture, PDFs, previews.",
-        "needed_when": "It renders or screenshots pages.",
-        "origin": "platform catalog proposal"
-      }
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/headless-browser.schema.json"
     },
     {
       "id": "vector-search",
-      "status": "requested",
+      "status": "designed",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "An app searches text or meaning.",
-      "contract": null,
+      "contract": "docs/helix/02-design/contracts/CONTRACT-026-vector-search.md",
       "guide": null,
       "tests": [],
       "gaps": [
-        "No contract yet"
+        "No code, no provider, no tests"
       ],
       "interface": {
         "id": "batten.search.vector",
         "version": "1"
       },
-      "request": {
-        "problem": "An app searches text or meaning.",
-        "needed_when": "It searches text or meaning.",
-        "origin": "platform catalog proposal"
-      }
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/vector-search.schema.json"
     },
     {
       "id": "umf-validation",

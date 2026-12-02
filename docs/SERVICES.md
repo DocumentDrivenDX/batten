@@ -31,18 +31,28 @@ and a `kind`:
 | Secrets | `batten.secrets/1` | designed | none | CONTRACT-014 |
 | Network egress | `batten.network.egress/1` | designed | none | CONTRACT-015 |
 | Platform assets | `batten.platform.assets/1` | designed | none | CONTRACT-010 |
+| Governed data | `batten.data.catalog/1` | designed | none | CONTRACT-017 |
+| Graph data | `batten.data.graph/1` | designed | none | CONTRACT-018 |
+| Ontology | `batten.ontology/1` | designed | none | CONTRACT-019 |
+| Scheduled jobs | `batten.jobs.schedules/1` | designed | none | CONTRACT-020 |
+| Background runs | `batten.jobs.runs/1` | designed | none | CONTRACT-021 |
+| Notifications | `batten.notify/1` | designed | none | CONTRACT-022 |
+| Realtime channels | `batten.realtime.channels/1` | designed | none | CONTRACT-023 |
+| AI model | `batten.model/1` | designed | none | CONTRACT-024 |
+| Headless browser | `batten.browser/1` | designed | none | CONTRACT-025 |
+| Vector search | `batten.search.vector/1` | designed | none | CONTRACT-026 |
 | Service binding | none declared | designed | none | CONTRACT-009 |
 
-Ten more are requested, with proposed interface IDs and no contract: governed data,
-graph data, ontology, scheduled jobs, background runs, notifications, realtime, AI
-model, headless browser and vector search.
+No capability is in `requested` status now; the section on requests below says how to add one.
 
 **Versions.** A major version changes only for a breaking change; additive changes keep
 the same major. A provider lists the majors it supports in `providers`.
 
 **Settings.** A capability points at a JSON Schema for its requirement `settings` through
-`settings_schema`. A shipped capability with no schema must list "No settings schema yet"
-in `gaps`. None has a schema today.
+`settings_schema`. The three shipped capabilities have one: object storage uses
+`storage.schema.json`, and relational data and identity take no settings in version 1.
+The designed capabilities' schemas describe a first design and have no implementation
+behind them.
 
 ## Modules
 
@@ -77,7 +87,8 @@ contract paths exist, not that their content is current.
 ## Requesting a service
 
 A request is a pull request that adds one entry to [services.json](services.json) with
-`status: "requested"`. Use an existing requested entry as the template.
+`status: "requested"`. No requested entry exists now, so the table below is the template; git history
+has earlier examples.
 
 | Field | Meaning |
 |---|---|
@@ -103,5 +114,4 @@ Lifecycle:
    lists at least one provider, and is either implemented by shipped modules
    (`implemented_by`) or ships its own imports.
 
-Open: how a requirement's `settings` schema is first written for the shipped capabilities,
-and whether `request.origin` should name a person or only a source document.
+Open: whether `request.origin` should name a person or only a source document.
