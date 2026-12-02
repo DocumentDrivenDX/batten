@@ -5,11 +5,12 @@ operations once; Batten hosts them behind a public operation API with identity,
 audit capture, bounded concurrency and an ASGI transport, on top of UMF and Weft
 tables stored in PostgreSQL 18.
 
-**Status: alpha (0.1.0a3).** What CI tests today, on Linux with Python 3.11, 3.12
-and 3.13: the host runtime, the ASGI registry and operation endpoints, the local
-object store, the UMF table provider (compiling the approval model with released
-`umf-codegen`), and the example approval desk end to end on a real pgserver
-PostgreSQL 18 cluster with Playwright browser scenarios (Python 3.13).
+**Status: alpha (0.1.0a3).** What CI tests today, on Linux with Python 3.13: the host
+runtime, the ASGI registry and operation endpoints, the local object store, the UMF
+table provider (compiling the approval model with released `umf-codegen`), and the
+example approval desk end to end on a real pgserver PostgreSQL 18 cluster with
+Playwright browser scenarios. Python 3.11 and 3.12 are permitted by the package
+metadata but are not tested in CI.
 
 Batten ships **standalone** for now. It depends on UMF, Weft and pgserver only;
 there is no Arras, Lintel or Truss integration yet (see the [roadmap](ROADMAP.md)).
