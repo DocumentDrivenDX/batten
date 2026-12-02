@@ -218,6 +218,300 @@
       "guide": null,
       "tests": [],
       "gaps": []
+    },
+    {
+      "id": "relational-data",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An app keeps records of its own in a relational store the host provides.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet",
+        "Overlaps the table port and UMF/PostgreSQL provider; decide whether that pair becomes this capability or stays a module."
+      ],
+      "interface": {
+        "id": "batten.data.relational",
+        "version": "1"
+      },
+      "request": {
+        "problem": "An app keeps records of its own in a relational store the host provides.",
+        "needed_when": "It has records of its own.",
+        "origin": "platform catalog proposal",
+        "overlaps": [
+          "tables",
+          "umf-postgres"
+        ]
+      }
+    },
+    {
+      "id": "governed-data",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An app reads or changes organisation tables under each user's own access.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet"
+      ],
+      "interface": {
+        "id": "batten.data.catalog",
+        "version": "1"
+      },
+      "request": {
+        "problem": "An app reads or changes organisation tables under each user's own access.",
+        "needed_when": "It reports on or changes organisation tables.",
+        "origin": "platform catalog proposal"
+      }
+    },
+    {
+      "id": "scheduled-jobs",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "Something runs on a clock: reminders, nightly imports, month end, with time zones and run history.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet"
+      ],
+      "interface": {
+        "id": "batten.jobs.schedules",
+        "version": "1"
+      },
+      "request": {
+        "problem": "Something runs on a clock: reminders, nightly imports, month end, with time zones and run history.",
+        "needed_when": "It runs something on a clock.",
+        "origin": "platform catalog proposal"
+      }
+    },
+    {
+      "id": "background-runs",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "Heavy or long work runs outside the request: bulk imports, large reports, agents over bulk data.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet",
+        "Parts may hand work to each other through messaging."
+      ],
+      "interface": {
+        "id": "batten.jobs.runs",
+        "version": "1"
+      },
+      "request": {
+        "problem": "Heavy or long work runs outside the request: bulk imports, large reports, agents over bulk data.",
+        "needed_when": "It has heavy or long work.",
+        "origin": "platform catalog proposal",
+        "overlaps": [
+          "messaging"
+        ]
+      }
+    },
+    {
+      "id": "notifications",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An app emails or messages people through a channel the host provides.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet"
+      ],
+      "interface": {
+        "id": "batten.notify",
+        "version": "1"
+      },
+      "request": {
+        "problem": "An app emails or messages people through a channel the host provides.",
+        "needed_when": "It emails or messages people.",
+        "origin": "platform catalog proposal"
+      }
+    },
+    {
+      "id": "realtime",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "Screens and notices update as others change data.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet",
+        "CONTRACT-007 durable messaging leaves out short-lived broadcast."
+      ],
+      "interface": {
+        "id": "batten.realtime.channels",
+        "version": "1"
+      },
+      "request": {
+        "problem": "Screens and notices update as others change data.",
+        "needed_when": "It needs short-lived broadcast to open screens.",
+        "origin": "platform catalog proposal",
+        "overlaps": [
+          "messaging"
+        ]
+      }
+    },
+    {
+      "id": "secrets",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An app signs in to another service with a credential the host holds, referenced by purpose and never by value.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet"
+      ],
+      "interface": {
+        "id": "batten.secrets",
+        "version": "1"
+      },
+      "request": {
+        "problem": "An app signs in to another service with a credential the host holds, referenced by purpose and never by value.",
+        "needed_when": "It signs in to another service.",
+        "origin": "platform catalog proposal"
+      }
+    },
+    {
+      "id": "network-egress",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An app calls another service's API over a declared set of hosts.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet"
+      ],
+      "interface": {
+        "id": "batten.network.egress",
+        "version": "1"
+      },
+      "request": {
+        "problem": "An app calls another service's API over a declared set of hosts.",
+        "needed_when": "It calls another service's API.",
+        "origin": "platform catalog proposal"
+      }
+    },
+    {
+      "id": "identity",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "Roles come from the organisation's groups through the host's identity provider.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet",
+        "Overlaps the Identity port and the loopback local identities; decide whether those become this capability."
+      ],
+      "interface": {
+        "id": "batten.identity",
+        "version": "1"
+      },
+      "request": {
+        "problem": "Roles come from the organisation's groups through the host's identity provider.",
+        "needed_when": "Roles come from organisation groups.",
+        "origin": "platform catalog proposal",
+        "overlaps": [
+          "contracts",
+          "asgi"
+        ]
+      }
+    },
+    {
+      "id": "ai-model",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An app uses a language model through a host-managed alias and budget.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet"
+      ],
+      "interface": {
+        "id": "batten.model",
+        "version": "1"
+      },
+      "request": {
+        "problem": "An app uses a language model through a host-managed alias and budget.",
+        "needed_when": "It uses a language model.",
+        "origin": "platform catalog proposal"
+      }
+    },
+    {
+      "id": "headless-browser",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An app renders or screenshots pages: brand capture, PDFs, previews.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet"
+      ],
+      "interface": {
+        "id": "batten.browser",
+        "version": "1"
+      },
+      "request": {
+        "problem": "An app renders or screenshots pages: brand capture, PDFs, previews.",
+        "needed_when": "It renders or screenshots pages.",
+        "origin": "platform catalog proposal"
+      }
+    },
+    {
+      "id": "vector-search",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An app searches text or meaning.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet"
+      ],
+      "interface": {
+        "id": "batten.search.vector",
+        "version": "1"
+      },
+      "request": {
+        "problem": "An app searches text or meaning.",
+        "needed_when": "It searches text or meaning.",
+        "origin": "platform catalog proposal"
+      }
     }
   ]
 }

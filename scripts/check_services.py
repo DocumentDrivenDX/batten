@@ -10,6 +10,7 @@ Service = dict[str, Any]
 
 STATUSES = ("shipped", "designed", "requested")
 KINDS = ("module", "capability")
+REQUEST_FIELDS = ("problem", "needed_when", "origin")
 KEYS = (
     "id",
     "status",
@@ -71,7 +72,9 @@ def interface_problems(
 def status_problems(name: str, service: Service) -> list[str]:
     status = service["status"]
     if status == "requested":
-        return []
+        claims = [key for key in ("package", "contract", "guide") if service[key]]
+        claims += [key for key in ("imports", "tests") if service[key]]
+        return [f"{name}: requested service must not claim {key}" for key in claims]
     found: list[str] = []
     gaps = service["gaps"]
     if not service["contract"] and not (status == "shipped" and gaps):
@@ -86,6 +89,34 @@ def status_problems(name: str, service: Service) -> list[str]:
         found.append(f"{name}: shipped service needs tests")
     if not service["guide"] and not gaps:
         found.append(f"{name}: no guide; list the missing documentation in gaps")
+    return found
+
+
+def request_problems(name: str, service: Service, ids: set[str]) -> list[str]:
+    """A request says what is needed, when, and from where, before any contract."""
+    if service["status"] != "requested":
+        return (
+            [f"{name}: only a requested service has a request"]
+            if service.get("request")
+            else []
+        )
+    request = service.get("request")
+    if not isinstance(request, dict):
+        return [f"{name}: requested service needs a request"]
+    entry = cast("dict[str, Any]", request)
+    found = [
+        f"{name}: request needs a non-empty {field}"
+        for field in REQUEST_FIELDS
+        if not isinstance(entry.get(field), str) or not entry[field].strip()
+    ]
+    if service["kind"] == "capability" and not service.get("interface"):
+        found.append(f"{name}: requested capability needs a proposed interface")
+    overlaps = entry.get("overlaps", [])
+    found.extend(
+        f"{name}: overlaps unknown service {other}"
+        for other in overlaps
+        if other not in ids or other == name
+    )
     return found
 
 
@@ -121,9 +152,9 @@ def problems(root: Path, services: list[Service], api: set[str]) -> list[str]:
     for service in services:
         found.extend(service_problems(root, service, api, claimed))
         if all(key in service for key in KEYS) and service["kind"] in KINDS:
-            found.extend(
-                interface_problems(root, str(service["id"]), service, interfaces)
-            )
+            name = str(service["id"])
+            found.extend(interface_problems(root, name, service, interfaces))
+            found.extend(request_problems(name, service, set(names)))
     found.extend(
         f"{module} is in scripts/public-api.json but belongs to no service"
         for module in sorted(api - set(claimed))

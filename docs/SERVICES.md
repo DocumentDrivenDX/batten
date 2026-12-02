@@ -66,10 +66,37 @@ code today; those IDs exist only in the contracts.
 3. **No machine-readable service list.** Status lives in prose across README, ROADMAP,
    contracts and the guide.
 
-## Proposed form (for discussion)
+## Requesting a service
 
-Add one `docs/services.json` (or extend `public-api.json`) with, per service: `id`, `import`,
-`package`, `status` (shipped | designed | requested), `contract`, `guide`, `tests`. A check
-in `scripts/check.py` would fail if a shipped service lacks a contract or guide link, or if
-a public name is outside any service. A request for a new service is then a PR adding a
-`requested` entry plus the problem it solves; it becomes `designed` when its contract lands.
+A request is a pull request that adds one entry to [services.json](services.json) with
+`status: "requested"`. `scripts/check_services.py` validates it. Twelve capabilities from
+the platform catalog proposal are already listed this way, so use one as the template.
+
+Required fields:
+
+| Field | Meaning |
+|---|---|
+| `id` | Short unique name |
+| `kind` | `capability` if an app declares a requirement on it, otherwise `module` |
+| `interface` | For a capability, the proposed `{id, version}`, for example `batten.notify` and `"1"` |
+| `summary` | What it would do, in one sentence |
+| `request.problem` | The need, as an app author states it |
+| `request.needed_when` | The app behavior that triggers the need |
+| `request.origin` | Where the request came from |
+| `request.overlaps` | Optional ids of existing services it may duplicate or replace |
+| `gaps` | What is missing, for example "No contract yet" |
+
+A requested entry claims no package, imports, contract, guide or tests. The proposed
+interface ID has no standing until a contract declares it.
+
+Lifecycle:
+
+1. **requested**: the entry above.
+2. **designed**: a contract exists that declares the interface ID and version (the check
+   fails if the contract does not contain it), and `request` is removed.
+3. **shipped**: a package, public imports, tests and a guide (or a listed gap) exist, and
+   every module is in `scripts/public-api.json`.
+
+Open decisions the inventory does not settle: whether the table port and identity port
+become the `relational-data` and `identity` capabilities or stay modules, how interface
+versions change, and where each interface's `settings` schema lives.
