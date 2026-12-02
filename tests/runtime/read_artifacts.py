@@ -60,7 +60,7 @@ def read_executor(version: str = "v1") -> tuple[GeneratedExecutor, dict[str, obj
             payload_digest,
             trust["sourceDigest"],
             trust["targetBindingDigest"],
-            tuple(map(tuple, trust["inventory"])),
+            tuple(tuple(item) for item in trust["inventory"]),
             trust["issuer"],
             trust["buildId"],
         ),
