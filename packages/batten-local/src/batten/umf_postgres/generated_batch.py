@@ -11,7 +11,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Protocol, cast
+from typing import Literal, Protocol, cast
 
 from batten.contracts import (
     ExecutionScope,
@@ -244,7 +244,9 @@ class GeneratedBatchExecution:
             or time.monotonic() >= scope.deadline_monotonic
         ):
             raise ValueError("host request snapshot is unavailable")
-        identity = SessionIdentity(actor.kind, actor.subject)
+        identity = SessionIdentity(
+            cast(Literal["person", "batch"], actor.kind), actor.subject
+        )
         generated_scope = GeneratedScope(
             scope.application,
             identity,

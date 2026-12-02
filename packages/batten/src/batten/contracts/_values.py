@@ -55,7 +55,7 @@ def snapshot_transport(
 
     def mapping(item: object) -> dict[str, object]:
         if type(item) is key_type:
-            return _key_json(cast(StructuredKey, item))
+            return _key_json(item)
         if isinstance(item, Mapping):
             return dict(cast(Mapping[str, object], item))
         raise ValueError("unsupported transport value")
@@ -98,7 +98,7 @@ def freeze_value(
         key = cast(
             Mapping[str, object],
             freeze_value(
-                _key_json(cast(StructuredKey, value)),
+                _key_json(value),
                 budget,
                 depth + 1,
                 key_type=key_type,

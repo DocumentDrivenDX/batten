@@ -22,10 +22,10 @@ def prepared_api4_inputs() -> tuple[bytes, TrustedPreparedRef]:
         trust["apiDigest"],
         trust["exposureSha256"],
         tuple((item["identity"], item["sha256"]) for item in trust["sources"]),
-        tuple(tuple(item) for item in trust["capabilities"]),
+        tuple(map(tuple, trust["capabilities"])),
         trust["bindingProfile"],
         trust["scalarCodecProfile"],
-        tuple(tuple(item) for item in trust["limits"]),
+        tuple(map(tuple, trust["limits"])),
         trust["generatedRootsSha256"],
         trust["generatedConnectionsSha256"],
     )

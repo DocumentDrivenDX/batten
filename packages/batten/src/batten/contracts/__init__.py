@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal, Protocol, cast, runtime_checkable
 
 from batten.contracts._connection_routes import connection_routes_digest
 from batten.contracts._values import freeze_value, snapshot_transport
@@ -132,7 +132,9 @@ class SelectedCallSpec:
             "selection",
             Selection(
                 selection.kind,
-                tuple(tuple(field) for field in selection.fields),
+                tuple(
+                    cast(tuple[str, str], tuple(field)) for field in selection.fields
+                ),
                 keys,
                 parents,
                 target,
