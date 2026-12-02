@@ -1,0 +1,47 @@
+{
+  "umf": "0.10.0",
+  "id": "example.team-timesheets-composition",
+  "vocabularies": {
+    "batten.application": {
+      "version": "0.1.0"
+    }
+  },
+  "modules": [],
+  "extensions": {
+    "batten.application": {
+      "kind": "application",
+      "id": "example.team-timesheets-composition",
+      "version": "0.3.0",
+      "sdk": "batten/0.1",
+      "requires": [
+        {
+          "id": "app-data",
+          "interface": {
+            "id": "batten.data.relational",
+            "version": "1"
+          },
+          "required": true
+        },
+        {
+          "id": "friday-reminder",
+          "interface": {
+            "id": "batten.jobs.schedules",
+            "version": "1"
+          },
+          "required": false,
+          "settings": {
+            "cron": "0 16 * * FRI",
+            "timezone": "UTC"
+          }
+        }
+      ],
+      "artifacts": [
+        {
+          "id": "app.team-timesheets",
+          "sha256": "f2992818b986f5406dffdce226cf547b6e5dbe215822cf65a603c1ae352caaea"
+        }
+      ],
+      "hooks": []
+    }
+  }
+}

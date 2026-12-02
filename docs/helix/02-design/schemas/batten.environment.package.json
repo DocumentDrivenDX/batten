@@ -2,8 +2,8 @@
   "id": "batten.environment",
   "version": "0.1.0",
   "coreVersion": "0.10.0",
-  "description": "A Batten environment, at document scope: where one application is published (a host profile and its bindings), the exact release it runs, who may use, manage and publish to it, who approves, which principals hold each application role, its secret references and its data.",
-  "semantics": "Batten environment profile 0.1 (CONTRACT-013). An environment binds one application to one host profile for real use. It names the exact application release (document id, version and SHA-256), refines the host's bindings for the application's requirements, and carries the environment's own policy: access (use, manage), publication (publishers, approvers, approval required or not), the principals holding each application role, secret references by purpose (never values) and the data resource with its migration policy (preserve). Principals are user:<email>, group:<name>, service-principal:<id> or everyone, compared exactly. The same application document is published to many environments unchanged; everything environment-specific lives here. Admission refuses an environment whose required application requirements are unbound (capability_unavailable), whose roles name a role the application does not declare (environment_role_unknown), or whose secrets carry a literal value (secret_literal_refused). Unknown members are preserved.",
+  "description": "A Batten deployment environment binding an exact composition descriptor, portable app release, and host profile to policy and resources.",
+  "semantics": "Batten environment profile 0.1 (CONTRACT-014). Pins the composition descriptor, portable app release, and host profile. A binding refines the host profile only for the same exact consumer ArtifactRef and requirement ID. Admission refuses duplicate or mismatched bindings and resolves role IDs through the pinned application vocabulary. Access, publication, secret references and data are environment-specific. Structural validation does not establish eligibility. Unknown members are preserved.",
   "scopes": [
     "document"
   ],
@@ -11,7 +11,7 @@
     "validation": "structural",
     "directions": [],
     "evidence": [
-      "docs/helix/02-design/contracts/CONTRACT-013-umf-vocabularies.md"
+      "docs/helix/02-design/contracts/CONTRACT-014-umf-vocabularies.md"
     ]
   },
   "schema": {
@@ -134,23 +134,23 @@
             "minLength": 1
           },
           "application": {
-            "$ref": "#/$defs/pin",
-            "description": "The application this environment runs: its UMF document id and exact version."
+            "$ref": "#/$defs/descriptorPin",
+            "description": "The separate batten.application composition descriptor, pinned by document ID, exact version and SHA-256."
           },
           "release": {
             "$ref": "#/$defs/artifact",
-            "description": "The exact application document deployed (its id and SHA-256)."
+            "description": "Exact portable application document in the composition artifact inventory (document ID and SHA-256)."
           },
           "host": {
-            "$ref": "#/$defs/pin",
-            "description": "The batten.host profile whose providers serve this environment."
+            "$ref": "#/$defs/descriptorPin",
+            "description": "The separate batten.host profile, pinned by document ID, exact version and SHA-256."
           },
           "bindings": {
             "type": "array",
             "items": {
               "$ref": "#/$defs/binding"
             },
-            "description": "Bindings for this application's requirements in this environment, refining the host profile's (same requirement id: this one applies)."
+            "description": "A binding refines a host binding for the same exact consumer artifact and requirement ID."
           },
           "access": {
             "type": "object",
@@ -264,12 +264,23 @@
           "id",
           "version",
           "application",
+          "release",
           "host",
           "access",
           "publish",
           "roles"
         ],
         "additionalProperties": true
+      },
+      "descriptorPin": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/pin"
+          },
+          {
+            "$ref": "#/$defs/artifact"
+          }
+        ]
       }
     }
   }

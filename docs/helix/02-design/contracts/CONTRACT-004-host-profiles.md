@@ -205,6 +205,6 @@ pinned supported UMF core. Their payload roots select the matching schema
 qualified before implementation claims. Unknown payload members remain preserved;
 unknown relevant meaning blocks eligibility even when shape validation passes.
 No publication or rendering support is claimed by these declarations.
-[CONTRACT-013](CONTRACT-013-umf-vocabularies.md) proposes `batten.application`
+[CONTRACT-014](CONTRACT-014-umf-vocabularies.md) proposes `batten.application`
 and `batten.host` as registered UMF extension packages, with a new
 `batten.environment`.

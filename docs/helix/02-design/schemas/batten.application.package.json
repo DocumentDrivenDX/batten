@@ -2,8 +2,8 @@
   "id": "batten.application",
   "version": "0.1.0",
   "coreVersion": "0.10.0",
-  "description": "A Batten application, at document scope: its identity, SDK series, the capability interfaces it requires, its artifacts and hooks, and optionally its UI artifact.",
-  "semantics": "Batten application profile 0.1 (CONTRACT-003, CONTRACT-013). The payload is the application object of composition.schema.json, carried as a UMF extension so an application's requirements live in its own UMF document. Each requirement names a stable requirement id, an exact capability interface pin and whether it is required; an optional provider names an explicit provider. A requirement's settings, when present, follow the interface's own contract (for example batten.messaging.channels/1). A missing required capability refuses admission (capability_unavailable); an optional one stays inactive. Shape validation does not establish eligibility: semantic admission belongs to Batten's assessor. Unknown members are preserved.",
+  "description": "A Batten deployment composition descriptor, separate from the portable application declaration.",
+  "semantics": "Batten application composition profile 0.1 (CONTRACT-014). This deployment descriptor carries the application object of composition.schema.json and pins the portable UMF application in its artifact inventory. The deployment tool selects the SDK series. Declarative app authors need only the vocabularies of the portable app. Required capabilities that cannot be bound refuse admission; optional capabilities stay inactive. Structural validation does not establish eligibility. Unknown members are preserved.",
   "scopes": [
     "document"
   ],
@@ -11,7 +11,7 @@
     "validation": "structural",
     "directions": [],
     "evidence": [
-      "docs/helix/02-design/contracts/CONTRACT-013-umf-vocabularies.md"
+      "docs/helix/02-design/contracts/CONTRACT-014-umf-vocabularies.md"
     ]
   },
   "schema": {

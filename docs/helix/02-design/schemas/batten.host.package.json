@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "coreVersion": "0.10.0",
   "description": "A Batten host profile, at document scope: its mode, the platform modules it selects, and the binding of each capability requirement to exactly one provider, placement, ownership and opaque resource.",
-  "semantics": "Batten host profile 0.1 (CONTRACT-004, CONTRACT-013). The payload is the host object of composition.schema.json, carried as a UMF extension. A binding answers one requirement with exactly one provider; Databricks, Lakebase and other platforms are provider choices, never extra host modes. Resources are opaque identifiers resolved by the provider; credentials never appear. Unknown members are preserved.",
+  "semantics": "Batten host profile 0.1 (CONTRACT-004, CONTRACT-014). The payload is the host object of composition.schema.json, carried as a UMF extension. A binding answers one requirement with exactly one provider; Databricks, Lakebase and other platforms are provider choices, never extra host modes. Resources are opaque identifiers resolved by the provider; credentials never appear. Unknown members are preserved.",
   "scopes": [
     "document"
   ],
@@ -11,7 +11,7 @@
     "validation": "structural",
     "directions": [],
     "evidence": [
-      "docs/helix/02-design/contracts/CONTRACT-013-umf-vocabularies.md"
+      "docs/helix/02-design/contracts/CONTRACT-014-umf-vocabularies.md"
     ]
   },
   "schema": {
