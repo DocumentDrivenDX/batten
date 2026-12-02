@@ -31,7 +31,7 @@ decisions. Selection sources distinguish rulings from proposed defaults.
 | Concern | Source | Areas | Why Active | Key Practices |
 |---------|--------|-------|------------|---------------|
 | modularity-and-encapsulation | library; baseline-policy | all | Handwritten SDK, adapters, and UI require enforceable ownership. | Public surfaces, import allowlists, cycle/private-access checks, and negative controls. |
-| python-uv | library; assumption/default, ADR-001 | all | Python plugin and host consumers need independent installed artifacts. | Python 3.11 consumer floor; uv locks/builds, Ruff, strict Pyright, pytest; no runtime installer. |
+| python-uv | library; assumption/default, ADR-001 | all | Python plugin and host consumers need independent installed artifacts. | Python 3.11 consumer floor; uv locks/builds, Ruff, ty, pytest; no runtime installer. |
 | hexagonal-architecture | library; assumption/default, ADR-001 | all | UI, tools, jobs, and tests drive one core over multiple platform providers. | Core owns ports; adapters translate; concrete services wired only at host composition. |
 | code-shape-ceilings | library; baseline-policy | all | This is greenfield source. | Strict ceilings and downward ratchets, no source exceptions; CONTRACT-002 owns values; ADR-007 selects Oxlint and the cross-language test census. |
 | testing | library; operator-override, ADR-007 | all | Consumer behavior and permission boundaries need evidence with minimal duplication. | One test per observable behavior; tables of cases; public boundaries; no growth by renaming or indirection. |

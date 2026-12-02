@@ -15,7 +15,7 @@ def main() -> None:
         [sys.executable, "scripts/check_boundaries.py"],
         ["ruff", "check", "."],
         ["ruff", "format", "--check", "."],
-        ["pyright"],
+        ["ty", "check"],
         ["bun", "run", "lint"],
         ["bun", "run", "typecheck"],
     ]
