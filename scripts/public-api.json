@@ -139,5 +139,38 @@
   "batten.umf_postgres.generated_table": [
     "GeneratedTableBinding",
     "GeneratedTableExecution"
+  ],
+  "batten.secrets": [
+    "Authority",
+    "Secret",
+    "SecretRequirement",
+    "SecretSource",
+    "Secrets",
+    "SecretsContext",
+    "SecretsError",
+    "create_secrets",
+    "parse_requirements",
+    "resolve"
+  ],
+  "batten.secrets.file": [
+    "FileSecretSource"
+  ],
+  "batten.network.egress": [
+    "Authority",
+    "Caps",
+    "Connection",
+    "ConnectionSpec",
+    "Egress",
+    "EgressContext",
+    "EgressError",
+    "RawResponse",
+    "Response",
+    "Transport",
+    "connection",
+    "create_egress",
+    "parse_connections"
+  ],
+  "batten.network.egress.https": [
+    "HttpsTransport"
   ]
 }

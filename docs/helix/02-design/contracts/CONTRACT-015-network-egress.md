@@ -25,7 +25,7 @@ ddx:
 # CONTRACT-015: Network egress
 
 **Contract ID**: CONTRACT-015
-**Type**: host capability, design only
+**Type**: host capability; portable module and local provider ship, host wiring is design only
 **Version**: 0.1.0; capability `batten.network.egress/1`
 **Related**: CONTRACT-003/004/014
 
@@ -55,7 +55,7 @@ Place a list at `CapabilityRequirement.settings.connections` with parent interfa
 - `host` is one exact DNS name. No wildcards, no IP literals, no port other than 443.
 - `methods` is a non-empty subset of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`.
 - `auth` is absent or a secret reference from `batten.secrets/1`. The host adds the
-  credential; the application never sees it. A connection with `auth` requires the
+  credential as `Authorization: Bearer <value>`; the application never sees it. A connection with `auth` requires the
   secrets capability and admission refuses it otherwise.
 - `limits` may lower, never raise, the host's timeout and response-size caps.
 

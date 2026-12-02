@@ -447,42 +447,70 @@
     },
     {
       "id": "secrets",
-      "status": "designed",
+      "status": "shipped",
       "kind": "capability",
-      "package": null,
-      "imports": [],
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.secrets",
+        "batten.secrets.file"
+      ],
       "summary": "An app signs in to another service with a credential the host holds, referenced by purpose and never by value.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-014-secrets.md",
-      "guide": null,
-      "tests": [],
+      "guide": "docs/helix/guide/developer/secrets-and-egress.md",
+      "tests": [
+        "tests/secrets"
+      ],
       "gaps": [
-        "No code, no provider, no tests"
+        "Local file source only; no Databricks secret scope",
+        "Not wired to host profile requirements or runtime audit"
       ],
       "interface": {
         "id": "batten.secrets",
         "version": "1"
       },
-      "providers": [],
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.secrets.file",
+          "majors": [
+            1
+          ]
+        }
+      ],
       "settings_schema": "docs/helix/02-design/schemas/secrets.schema.json"
     },
     {
       "id": "network-egress",
-      "status": "designed",
+      "status": "shipped",
       "kind": "capability",
-      "package": null,
-      "imports": [],
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.network.egress",
+        "batten.network.egress.https"
+      ],
       "summary": "An app calls another service's API over a declared set of hosts.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-015-network-egress.md",
-      "guide": null,
-      "tests": [],
+      "guide": "docs/helix/guide/developer/secrets-and-egress.md",
+      "tests": [
+        "tests/network"
+      ],
       "gaps": [
-        "No code, no provider, no tests"
+        "Standard-library HTTPS transport only; no private-network targets",
+        "Not wired to host profile requirements or runtime audit"
       ],
       "interface": {
         "id": "batten.network.egress",
         "version": "1"
       },
-      "providers": [],
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.network.egress.https",
+          "majors": [
+            1
+          ]
+        }
+      ],
       "settings_schema": "docs/helix/02-design/schemas/network-egress.schema.json"
     },
     {

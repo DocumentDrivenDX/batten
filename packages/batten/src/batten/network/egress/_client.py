@@ -1,0 +1,209 @@
+"""Enforcement of the egress rules; the transport only moves bytes (CONTRACT-015)."""
+
+from __future__ import annotations
+
+import json as jsonlib
+import re
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Protocol
+from urllib.parse import urlencode, urlsplit
+
+from batten.secrets import Secrets, SecretsError
+
+from ._values import (
+    FORBIDDEN_HEADERS,
+    ConnectionSpec,
+    EgressError,
+    Response,
+)
+
+PATH = re.compile(r"^/(?!/)[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$")
+HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+
+
+@dataclass(frozen=True)
+class RawResponse:
+    status: int
+    headers: Mapping[str, str]
+    body: bytes
+    truncated: bool = False
+
+
+class Transport(Protocol):
+    """Sends one request over TLS to `host` port 443 and never follows redirects."""
+
+    async def send(
+        self,
+        *,
+        host: str,
+        method: str,
+        target: str,
+        headers: Mapping[str, str],
+        body: bytes | None,
+        timeout_ms: int,
+        max_bytes: int,
+    ) -> RawResponse: ...
+
+
+class Authority(Protocol):
+    async def observe(
+        self, connection: str, method: str, status: int | str, duration_ms: int
+    ) -> None: ...
+
+
+@dataclass(frozen=True)
+class Caps:
+    """Host binding: ceilings the declaration may lower and hosts the operator allows."""
+
+    timeout_ms: int = 10_000
+    response_bytes: int = 1_048_576
+    approved_hosts: frozenset[str] | None = None
+
+
+class Connection:
+    def __init__(
+        self,
+        spec: ConnectionSpec,
+        transport: Transport,
+        caps: Caps,
+        secrets: Secrets | None,
+        authority: Authority | None,
+    ) -> None:
+        self._spec = spec
+        self._transport = transport
+        self._secrets = secrets
+        self._authority = authority
+        self._timeout = min(spec.timeout_ms or caps.timeout_ms, caps.timeout_ms)
+        self._bytes = min(
+            spec.response_bytes or caps.response_bytes, caps.response_bytes
+        )
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: Mapping[str, str] | None = None,
+        json: object = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> Response:
+        name = self._spec.id
+        if method not in self._spec.methods:
+            raise EgressError("method_not_allowed", name)
+        target = _target(path, query, name)
+        body = None if json is None else jsonlib.dumps(json).encode()
+        sent = await self._headers(headers, body is not None)
+        started = time.monotonic()
+        outcome: int | str = "egress_failed"
+        try:
+            raw = await self._transport.send(
+                host=self._spec.host,
+                method=method,
+                target=target,
+                headers=sent,
+                body=body,
+                timeout_ms=self._timeout,
+                max_bytes=self._bytes,
+            )
+            outcome = self._check(raw)
+            return Response(raw.status, dict(raw.headers), raw.body)
+        except EgressError as error:
+            outcome = error.code
+            raise
+        finally:
+            await self._observe(method, outcome, started)
+
+    def _check(self, raw: RawResponse) -> int | str:
+        if raw.truncated or len(raw.body) > self._bytes:
+            raise EgressError("egress_limit", self._spec.id)
+        location = {k.lower(): v for k, v in raw.headers.items()}.get("location")
+        if 300 <= raw.status < 400 and location and not self._same_host(location):
+            raise EgressError("egress_refused", self._spec.id)
+        return raw.status
+
+    def _same_host(self, location: str) -> bool:
+        parts = urlsplit(location)
+        if not parts.scheme and not parts.netloc:
+            return not location.startswith("//")
+        return parts.scheme == "https" and (parts.hostname or "") == self._spec.host
+
+    async def _headers(
+        self, extra: Mapping[str, str] | None, has_body: bool
+    ) -> dict[str, str]:
+        sent = {"Accept": "*/*"}
+        for key, value in (extra or {}).items():
+            if (
+                HEADER_NAME.fullmatch(key) is None
+                or key.lower() in FORBIDDEN_HEADERS
+                or "\r" in value
+                or "\n" in value
+            ):
+                raise EgressError("invalid_request", self._spec.id)
+            sent[key] = value
+        if has_body:
+            sent.setdefault("Content-Type", "application/json")
+        purpose = self._spec.secret_purpose
+        if purpose is not None:
+            sent["Authorization"] = "Bearer " + await self._credential(purpose)
+        return sent
+
+    async def _credential(self, purpose: str) -> str:
+        if self._secrets is None:
+            raise EgressError("egress_failed", self._spec.id)
+        try:
+            return (await self._secrets.resolve(purpose)).reveal()
+        except SecretsError:
+            raise EgressError("egress_failed", self._spec.id) from None
+
+    async def _observe(self, method: str, outcome: int | str, started: float) -> None:
+        if self._authority is not None:
+            elapsed = int((time.monotonic() - started) * 1000)
+            await self._authority.observe(self._spec.id, method, outcome, elapsed)
+
+
+def _target(path: str, query: Mapping[str, str] | None, name: str) -> str:
+    if PATH.fullmatch(path) is None:
+        raise EgressError("invalid_request", name)
+    if not query:
+        return path
+    return path + "?" + urlencode(query)
+
+
+class Egress:
+    def __init__(self, connections: Mapping[str, Connection]) -> None:
+        self._connections = connections
+
+    def connection(self, ident: str) -> Connection:
+        found = self._connections.get(ident)
+        if found is None:
+            raise EgressError("unknown_connection", ident)
+        return found
+
+
+class EgressContext(Protocol):
+    def egress(self) -> Egress: ...
+
+
+def connection(context: EgressContext, ident: str) -> Connection:
+    return context.egress().connection(ident)
+
+
+def create_egress(
+    specs: Sequence[ConnectionSpec],
+    transport: Transport,
+    caps: Caps | None = None,
+    secrets: Secrets | None = None,
+    authority: Authority | None = None,
+) -> Egress:
+    """Admit the declarations: refuse unapproved hosts and a missing secrets capability."""
+    caps = caps or Caps()
+    for spec in specs:
+        if caps.approved_hosts is not None and spec.host not in caps.approved_hosts:
+            raise EgressError("capability_unavailable", spec.id)
+        if spec.secret_purpose is not None and secrets is None:
+            raise EgressError("capability_unavailable", spec.id)
+    return Egress({
+        spec.id: Connection(spec, transport, caps, secrets, authority) for spec in specs
+    })

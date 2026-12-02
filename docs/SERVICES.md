@@ -28,8 +28,8 @@ and a `kind`:
 | Relational data | `batten.data.relational/1` | shipped | local PostgreSQL 18 (`batten.umf_postgres`) | CONTRACT-001 |
 | Identity | `batten.identity/1` | shipped | loopback development identities (`batten.asgi`) | CONTRACT-001 |
 | Messaging | `batten.messaging.channels/1` | designed | none | CONTRACT-007 |
-| Secrets | `batten.secrets/1` | designed | none | CONTRACT-014 |
-| Network egress | `batten.network.egress/1` | designed | none | CONTRACT-015 |
+| Secrets | `batten.secrets/1` | shipped | local files (`batten.secrets.file`) | CONTRACT-014 |
+| Network egress | `batten.network.egress/1` | shipped | HTTPS over the standard library (`batten.network.egress.https`) | CONTRACT-015 |
 | Platform assets | `batten.platform.assets/1` | designed | none | CONTRACT-010 |
 | Governed data | `batten.data.catalog/1` | designed | none | CONTRACT-017 |
 | Graph data | `batten.data.graph/1` | designed | none | CONTRACT-018 |
@@ -79,6 +79,7 @@ table port plus the UMF/Weft provider.
 | contracts, runtime, tables, ASGI, relational data, identity | `guide/developer/hosting.md`, README quickstart | CONTRACT-001 |
 | Object storage | `packages/batten-storage/README.md` | CONTRACT-006, CONTRACT-100 |
 | UMF/Weft provider, local host | `guide/developer/hosting.md`, `example-approval-desk.md` | CONTRACT-012 |
+| Secrets, network egress | `docs/helix/guide/developer/secrets-and-egress.md` | CONTRACT-014, CONTRACT-015 |
 | Lintel exposure | `packages/batten-local/README.md` | CONTRACT-016 |
 
 Not documented: no per-name API reference exists, and the check confirms that guide and

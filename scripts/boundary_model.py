@@ -33,6 +33,10 @@ ROOTS = {
     "hosting.local": ("contracts", "runtime", "asgi", "tables", "umf_postgres.local"),
     "app.approval": ("contracts", "runtime", "tables", "asgi", "hosting.local"),
     "mcp": ("contracts",),
+    "secrets": (),
+    "secrets.file": ("secrets",),
+    "network.egress": ("secrets",),
+    "network.egress.https": ("network.egress",),
 }
 VENDORS = {
     "packaging": {"packaging"},

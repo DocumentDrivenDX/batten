@@ -25,7 +25,7 @@ ddx:
 # CONTRACT-014: Secrets
 
 **Contract ID**: CONTRACT-014
-**Type**: host capability, design only
+**Type**: host capability; portable module and local provider ship, host wiring is design only
 **Version**: 0.1.0; capability `batten.secrets/1`
 **Related**: PRD FR-25; ADR-006; CONTRACT-003/004
 
