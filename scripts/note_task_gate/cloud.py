@@ -2,7 +2,6 @@
 
 import importlib.util
 import json
-import os
 import re
 import subprocess
 import sys
@@ -235,14 +234,14 @@ def workers(args, packet, work, run_id):
     # npm's lock pins Wrangler and transitive integrity. Lifecycle scripts are disabled.
     command("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", cwd=work)
     wrangler = work / "node_modules/.bin/wrangler"
-    env = {
-        **os.environ,
-        "CLOUDFLARE_ACCOUNT_ID": account,
-        "WRANGLER_SEND_METRICS": "false",
-    }
+    # `env` adds these two variables to the inherited environment without this
+    # script reading ambient configuration.
+    pinned = (f"CLOUDFLARE_ACCOUNT_ID={account}", "WRANGLER_SEND_METRICS=false")
 
     def cf(*values, **options):
-        return command(wrangler, *values, cwd=work, env=env, capture=True, **options)
+        return command(
+            "env", *pinned, wrangler, *values, cwd=work, capture=True, **options
+        )
 
     require(cf("--version").strip().endswith("4.157.0"), "Wrangler version differs")
     cf("d1", "list", "--json")
