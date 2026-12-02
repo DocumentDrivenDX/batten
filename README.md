@@ -52,7 +52,7 @@ All distributions share one version and one `v*` release tag.
 ```sh
 uv sync --frozen --all-packages
 bun install --frozen-lockfile
-uv run python scripts/check.py        # boundaries, ruff, pyright, oxlint, tsc, pytest
+uv run python scripts/check.py        # boundaries, ruff, ty, oxlint, tsc, pytest
 uv run python scripts/prepare_approval.py && uv run pytest -m integration && bun run test:native
 ```
 

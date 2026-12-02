@@ -48,7 +48,10 @@ def extract(archive, destination):
                 output.mkdir(parents=True, exist_ok=True)
             elif entry.isfile():
                 output.parent.mkdir(parents=True, exist_ok=True)
-                with packet.extractfile(entry) as source, output.open("xb") as target:
+                source = packet.extractfile(entry)
+                if source is None:
+                    raise RuntimeError("release archive member is unreadable")
+                with source, output.open("xb") as target:
                     shutil.copyfileobj(source, target)
             else:
                 raise RuntimeError("release archive contains a link or special file")
