@@ -5,14 +5,13 @@ designed but not built. Nothing here is a claim about the current release.
 
 ## Not built yet
 
-- **Lintel GraphQL/Relay API.** A read API over the approval desk: a Lintel
-  execution port over `batten.umf_postgres.UmfTableProvider` (read-only
-  `get_many`), mounted by `batten.asgi.create_app` under
-  `/apps/approval-desk/graphql`. Batten host composition constructs the optional
-  adapter; generic core and ASGI code import neither Lintel nor GraphQL, and
-  resolvers never call providers around admission, permissions or audit.
-  Needs a Lintel release that ships its public build API. No dependency on
-  Lintel exists today.
+- **Lintel GraphQL on the approval desk.** The optional adapter ships
+  (`batten.lintel`, the `lintel` extra of `novirhyza-batten-local`, pinned to
+  `lintel-api==0.1.0a6`), but the approval desk does not mount it. Still to build:
+  a read API over the approval desk under `/apps/approval-desk/graphql`, with host
+  composition constructing the adapter. Generic core and ASGI code stay free of
+  Lintel and GraphQL imports, and resolvers never call providers around
+  admission, permissions or audit. The adapter has no contract yet.
 - **Arras ontology provider.** There is no shared backend yet (Arras talks to
   Truss; Batten uses UMF Access tables), so this stays a design.
 - **Truss graph storage.** A UMF/Truss graph binding alongside the PostgreSQL

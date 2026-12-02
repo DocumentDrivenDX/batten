@@ -1,0 +1,40 @@
+# Batten local host
+
+`novirhyza-batten-local` supplies the local host (`batten.hosting.local`) and the UMF/Weft
+table provider on PostgreSQL 18 (`batten.umf_postgres`). The root README shows how to run
+the example app on it. Local identities are loopback development stubs.
+
+## Optional Lintel GraphQL exposure
+
+Install the extra to host a GraphQL read and command API over operations a host already
+admits:
+
+```sh
+pip install "novirhyza-batten-local[lintel]"
+```
+
+The extra pins `lintel-api==0.1.0a6`, `umf-access[generated]==0.1.0.dev10` and
+`umf-codegen==0.10.10`. It adds two import paths and nothing loads them unless you do:
+
+| Import | Public names |
+|---|---|
+| `batten.lintel` | `ExposureConfig`, `ExposureOperation`, `ExposureRecordRoot`, `ConnectionAdmission`, `LintelExecution`, `prepare_connection_admission` |
+| `batten.lintel.asgi` | `HostScopeIngress` |
+
+What to know before using it:
+
+- `LintelExecution(host, config, native, generated=..., connection_admission=...)` takes an
+  existing `batten.runtime.Host`, an `ExposureConfig` and a verified native table artifact.
+  Every request goes through the host's admission, permission and audit gates; the adapter
+  does not call a table provider directly.
+- `ExposureConfig` pins the application artifact, the API and source digests, the exposed
+  operations and the capability pins. Record roots need a verified generated executor, and
+  API connections need explicit record roots; otherwise construction raises `ValueError`.
+- `HostScopeIngress(host, api_digest=..., resolve_actor=..., max_response_bytes=...)` gives
+  an independently mounted Lintel router a host-owned request scope. It refuses an empty
+  API digest or a response bound below one byte.
+- The approval desk does not mount this endpoint yet (see the [roadmap](../../ROADMAP.md)).
+  The tests under `tests/runtime/` exercise it against fixtures.
+
+There is no contract for this adapter yet. Its status is tracked in
+[docs/services.json](../../docs/services.json).

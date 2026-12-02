@@ -13,7 +13,9 @@ PostgreSQL 18 cluster with Playwright browser scenarios on Python 3.13. Python 3
 is permitted by the package metadata but is not tested in CI.
 
 Batten ships **standalone** for now. It depends on UMF, Weft and pgserver only;
-there is no Arras, Lintel or Truss integration yet (see the [roadmap](ROADMAP.md)).
+there is no Arras or Truss integration yet (see the [roadmap](ROADMAP.md)). An optional
+Lintel GraphQL exposure ships as the `lintel` extra of `novirhyza-batten-local`; see
+[its README](packages/batten-local/README.md).
 Local identities are loopback development stubs, not production authentication.
 
 ## Install and run the example
