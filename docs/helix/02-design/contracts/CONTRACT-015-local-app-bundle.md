@@ -13,17 +13,24 @@ ddx:
   schemas:
     - id: batten.bundle
       version: "1"
-      title: Batten local app bundle
+      title: Batten application bundle
       path: docs/helix/02-design/schemas/bundle.schema.json
       schemaFormat: json-schema
 ---
 
-# CONTRACT-015: Local declarative app bundle
+# CONTRACT-015: Batten application bundle
 
-The bundle is a ZIP archive for an exact portable UMF document. UMF owns
-application records, tables, row policies and commands. CONTRACT-014 owns
-deployment metadata. The initial runner chooses a built-in local fixture
-profile and takes its port and data directory from the operator.
+The `.bab` bundle is Batten's ZIP archive format for releasing an exact
+portable UMF document and any prepared artifacts it ships with. UMF owns
+application records, tables, row policies and commands. The bundle manifest
+identifies the release and pins its contents. Separate deployment documents
+under CONTRACT-014 select the host and bind environment-specific identity,
+data, providers and policy to the release.
+
+Local PostgreSQL is the first execution target. Its runner chooses a built-in
+local fixture profile and takes its port and data directory from the operator.
+Additional targets qualify preparation profiles and admit the same portable
+application bytes through their own host and environment bindings.
 
 ## Bundle and admission
 
@@ -82,11 +89,13 @@ and inputs. Unqualified operations refuse before opening PostgreSQL.
 
 ### Bundled application worker
 
-An application archive may use the separate batten.bundle/2 manifest. Its
+An application archive may use the separate `batten.bundle/2` manifest. Its
 portable application member retains its original bytes and digest. The
-manifest adds a digest-pinned prepared.json and worker.mjs. The preparation
-profile identifies the app, table and action inventory, and local sample
-identity and clock. Application semantics belong to the worker's vocabulary.
+manifest adds a digest-pinned `prepared.json` and `worker.mjs`. The local
+runner admits `umf.app.local-postgres/1`, whose preparation identifies the
+app, table and action inventory, and local sample identity and clock.
+Application semantics belong to the worker's vocabulary. An execution target
+must qualify the preparation profile before it admits the prepared artifacts.
 
 The operator authorizes the exact prepared contract at explicit local
 initialization. An embedded digest detects corruption but does not authorize

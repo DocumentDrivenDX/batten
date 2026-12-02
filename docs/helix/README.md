@@ -25,5 +25,6 @@ The packages cover structural validation. Runtime, provider and semantic
 admission work are outside this proposal.
 
 [CONTRACT-015](02-design/contracts/CONTRACT-015-local-app-bundle.md) describes
-the local single-file runner. The [declarative time tracker](../../examples/time-tracker/README.md)
-shows how to bundle and run a native UMF table app.
+the `.bab` application archive and its first execution target, local PostgreSQL.
+The [declarative time tracker](../../examples/time-tracker/README.md) shows how
+to bundle and run a native UMF table app on that target.
