@@ -86,7 +86,8 @@ def apps(args, packet, work, run_id):
     spec = importlib.util.spec_from_file_location(
         "note_task_http", stage / "exercise.py"
     )
-    require(spec is not None and spec.loader is not None, "missing pinned exercise")
+    if spec is None or spec.loader is None:
+        raise RuntimeError("missing pinned exercise")
     exercise = importlib.util.module_from_spec(spec)
     old = sys.dont_write_bytecode
     try:
@@ -251,7 +252,8 @@ def workers(args, packet, work, run_id):
         cleanup.callback(cleanup_database, cf, name)
         created = cf("d1", "create", name)
         identifier = re.search(r'"database_id"\s*:\s*"([a-f0-9-]{36})"', created)
-        require(identifier is not None, "D1 create did not report a database ID")
+        if identifier is None:
+            raise RuntimeError("D1 create did not report a database ID")
         config = dict(
             name=worker,
             account_id=account,

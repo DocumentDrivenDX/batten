@@ -16,7 +16,7 @@ def main() -> None:
         [sys.executable, "scripts/check_services.py"],
         ["ruff", "check", "."],
         ["ruff", "format", "--check", "."],
-        ["pyright"],
+        ["ty", "check"],
         ["bun", "run", "lint"],
         ["bun", "run", "typecheck"],
     ]
