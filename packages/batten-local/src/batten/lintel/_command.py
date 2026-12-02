@@ -1,7 +1,7 @@
 """Exact command outcome projection; no command dispatch occurs here."""
 
 from collections.abc import Mapping
-from typing import Literal, cast
+from typing import cast
 
 from batten.lintel import _decode
 from batten.lintel._config import ExposureOperation
@@ -76,15 +76,9 @@ def command_result(
     ):
         raise ExecutionError("INVALID")
     return CommandResult(
-        cast(
-            Literal["applied", "recovered", "not-observed", "unknown", "rejected"],
-            status,
-        ),
+        status,
         invocation_key,
-        cast(
-            Literal["committed", "pending-caller-commit", "unknown", "none"],
-            durability,
-        ),
+        durability,
         tuple(
             _decode.key(value, exposure)
             for value in _decode.sequence(payload["affected"])

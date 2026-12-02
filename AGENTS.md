@@ -7,7 +7,7 @@ tables, asgi), `packages/batten-storage`, `packages/batten-local` (local host an
 checked by `scripts/check_versions.py`; releases are `v*` tags (`release.yml`).
 
 - Setup and checks: `uv sync --frozen --all-packages`, `bun install --frozen-lockfile`,
-  `uv run python scripts/check.py` (boundaries, ruff, pyright, oxlint, tsc, pytest).
+  `uv run python scripts/check.py` (boundaries, ruff, ty, oxlint, tsc, pytest).
 - Integration and browser tests need native PostgreSQL via pgserver:
   `uv run python scripts/prepare_approval.py`, `uv run pytest -m integration`,
   `bun run test:native`. They run nightly in CI; run them locally only on macOS or

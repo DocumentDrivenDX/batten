@@ -273,7 +273,7 @@ def connection_fields(
     ):
         raise ValueError("connection Field profile is unavailable")
     by_ref: dict[tuple[str, str], tuple[str, Mapping[str, object]]] = {}
-    for raw in cast(tuple[object, ...], descriptors):
+    for raw in descriptors:
         item = cast(Mapping[str, object], raw)
         source = cast(Mapping[str, object], item["sourceField"])
         reference = (cast(str, source["module"]), cast(str, source["element"]))
