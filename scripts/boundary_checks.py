@@ -33,6 +33,13 @@ def edge(source: str, target: str, symbol: str) -> None:
         if (
             top in {"importlib", "runpy", "subprocess"}
             and target != "importlib.resources"
+            and (source, target, symbol)
+            != ("approval_desk.deployment", "importlib.metadata", "version")
+            and not (
+                source == "batten.umf_postgres.local.app_worker"
+                and target == "subprocess"
+                and symbol in {"run", "SubprocessError"}
+            )
         ):
             raise ValueError(
                 f"{source}: process/loader needs an explicit reviewed boundary"

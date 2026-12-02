@@ -1,0 +1,111 @@
+---
+ddx:
+  id: CONTRACT-015
+  type: contract
+  activity: design
+  authoring:
+    home: repo
+  links:
+    - id: CONTRACT-012
+      kind: informed_by
+    - id: CONTRACT-014
+      kind: informed_by
+  schemas:
+    - id: batten.bundle
+      version: "1"
+      title: Batten local app bundle
+      path: docs/helix/02-design/schemas/bundle.schema.json
+      schemaFormat: json-schema
+---
+
+# CONTRACT-015: Local declarative app bundle
+
+The bundle is a ZIP archive for an exact portable UMF document. UMF owns
+application records, tables, row policies and commands. CONTRACT-014 owns
+deployment metadata. The initial runner chooses a built-in local fixture
+profile and takes its port and data directory from the operator.
+
+## Bundle and admission
+
+The bundle schema defines manifest.json. The archive also carries
+application.umf.json as a plain UTF-8 file. The manifest pins the SHA-256 of
+that file's original bytes and its UMF document ID. Hash and check both
+before constructing the host. The runner reads both members in memory and
+does not extract paths. Reject extra or duplicate entries, encrypted entries,
+unsupported compression, malformed Unicode, and unsupported vocabularies.
+The ZIP file and total uncompressed size are each bounded to 4 MiB. The
+manifest cannot select code, a provider, a native database identity or a
+filesystem destination.
+
+The first runner supports UMF core 0.10.0 and umf.tables 0.1.0
+(postgresql18/0.1), one module, one table, and non-batch read and insert
+commands. The existing UMF compiler checks native semantics at explicit local
+initialization. The provider owns parameter interpretation, row authority
+and receipts. Batten exposes the declared command IDs through its standard
+host operation boundary. Inserts require stable caller keys and transactional
+replay. Unknown relevant semantics refuse.
+
+## Lifecycle and verification
+
+The optional local package supplies `batten run FILE`. Startup requires an
+initialized local store that matches the exact UMF source. The operator may
+pass `--init` to explicitly initialize a fresh store before starting.
+Ordinary startup never applies a migration. The default server listens on
+loopback with the existing local stub identity. Use `--operation ID` for
+a single invocation using the same host, identity and PostgreSQL provider.
+Input values use the UMF table command wire. Headless apps need no UI assets
+or procedural handlers.
+
+Verify a declared insert and readback against native PostgreSQL, receipt
+recovery with the same invocation key, and rejection of a bad digest before
+database initialization. The implementation belongs in the optional local
+composition package. The portable Batten contracts and runtime do not
+import UMF, a native provider or this bundle reader.
+
+## Prepared local commands
+
+Use the .bab extension for the ZIP. With an explicit prepared provider,
+the ZIP still contains only the original UMF source and its manifest.
+The operator separately selects a trusted, digest-pinned PostgreSQL
+command artifact. The artifact binds the precise original application
+digest and admitted operation. It supplies the generated statement, the
+physical UMF schema projection, and a fabricated local actor and seed
+profile. It is native deployment input and must be trusted as code.
+A document in the ZIP cannot choose or install that input.
+
+The optional native adapter initializes an isolated PostgreSQL store only
+on explicit request, then runs the prepared statement as a restricted
+database role. The host supplies the verified local actor and the adapter
+returns exact declared business codes. The guard decision, write and
+receipt share a transaction. Observe uses the same operation, actor, key
+and inputs. Unqualified operations refuse before opening PostgreSQL.
+
+### Bundled application worker
+
+An application archive may use the separate batten.bundle/2 manifest. Its
+portable application member retains its original bytes and digest. The
+manifest adds a digest-pinned prepared.json and worker.mjs. The preparation
+profile identifies the app, table and action inventory, and local sample
+identity and clock. Application semantics belong to the worker's vocabulary.
+
+The operator authorizes the exact prepared contract at explicit local
+initialization. An embedded digest detects corruption but does not authorize
+code. Later startup compares the admitted preparation and worker digests
+against the local store. A mismatched archive refuses before process execution.
+The worker is executable code from the trusted compiler. It receives a bounded
+snapshot and returns a read result or a typed row change. The host identity,
+PostgreSQL connection, SQL statement construction, transaction, and receipts
+stay with the native adapter. Neither the portable source nor browser input can
+select an executable or database principal.
+
+The prepared map names each executable member and its SHA-256. With a renderer,
+the map also pins both app.js and app.css. They are served as same-origin
+static assets. The renderer receives a projection of the portable app with
+sample rows removed. It obtains record data from the actor-scoped snapshot
+operation. The original UMF member is retained for compilation and hashing.
+
+For first use, pass --init and the independently reviewed SHA-256 of
+manifest.json via --prepared-sha256. The local store records that admission.
+Afterward, batten run FILE starts the app on loopback using the installed
+admission. A changed manifest requires a separate local initialization.
+Bundled worker execution is limited to this explicitly trusted local profile.
