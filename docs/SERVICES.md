@@ -28,12 +28,14 @@ and a `kind`:
 | Relational data | `batten.data.relational/1` | shipped | local PostgreSQL 18 (`batten.umf_postgres`) | CONTRACT-001 |
 | Identity | `batten.identity/1` | shipped | loopback development identities (`batten.asgi`) | CONTRACT-001 |
 | Messaging | `batten.messaging.channels/1` | designed | none | CONTRACT-007 |
+| Secrets | `batten.secrets/1` | designed | none | CONTRACT-014 |
+| Network egress | `batten.network.egress/1` | designed | none | CONTRACT-015 |
 | Platform assets | `batten.platform.assets/1` | designed | none | CONTRACT-010 |
 | Service binding | none declared | designed | none | CONTRACT-009 |
 
-Ten more are requested, with proposed interface IDs and no contract: governed data,
-scheduled jobs, background runs, notifications, realtime, secrets, network egress, AI
-model, headless browser and vector search.
+Eight more are requested, with proposed interface IDs and no contract: governed data,
+scheduled jobs, background runs, notifications, realtime, AI model, headless browser
+and vector search.
 
 **Versions.** A major version changes only for a breaking change; additive changes keep
 the same major. A provider lists the majors it supports in `providers`.
