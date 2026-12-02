@@ -234,13 +234,12 @@
         "batten.lintel.asgi"
       ],
       "summary": "Optional Lintel GraphQL exposure of configured operations and records; every request crosses the host's admission, permission and audit gates.",
-      "contract": null,
+      "contract": "docs/helix/02-design/contracts/CONTRACT-016-lintel-exposure.md",
       "guide": "packages/batten-local/README.md",
       "tests": [
         "tests/runtime/test_lintel_host.py"
       ],
       "gaps": [
-        "No contract; the adapter's behavior is described only in its README and tests",
         "Not mounted on the approval desk (see ROADMAP)"
       ]
     },
@@ -308,6 +307,59 @@
       "guide": null,
       "tests": [],
       "gaps": []
+    },
+    {
+      "id": "graph-data",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "Property-graph storage of an application's entities and relationships, with typed values, history and committed change feeds.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet"
+      ],
+      "interface": {
+        "id": "batten.data.graph",
+        "version": "1"
+      },
+      "request": {
+        "problem": "An app models connected records and reads their relationships and history, which flat tables express poorly.",
+        "needed_when": "It stores or traverses relationships, reads an entity's history, or consumes a change feed.",
+        "origin": "ROADMAP and the Truss and Arras READMEs",
+        "overlaps": [
+          "relational-data"
+        ]
+      }
+    },
+    {
+      "id": "ontology",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "Read and act on a shared ontology of types, relationships and actions, where every read states its backend and freshness.",
+      "contract": null,
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "No contract yet"
+      ],
+      "interface": {
+        "id": "batten.ontology",
+        "version": "1"
+      },
+      "request": {
+        "problem": "Apps and agents need one typed model of related records across modules, with reads that say how current they are.",
+        "needed_when": "It reads or changes records through a shared model rather than its own tables.",
+        "origin": "ROADMAP and the Truss and Arras READMEs",
+        "overlaps": [
+          "graph-data",
+          "governed-data"
+        ]
+      }
     },
     {
       "id": "governed-data",
@@ -667,13 +719,15 @@
       "kind": "module",
       "package": null,
       "imports": [],
-      "summary": "Ontology validation, reads and actions through Arras (proposed batten.arras). Listed in ROADMAP as not built.",
+      "summary": "Ontology validation, reads and actions through Arras (proposed batten.arras). Arras is beta, reads through Truss or an in-memory adapter, and has no adapter over Batten tables.",
       "contract": null,
       "design": "docs/helix/02-design/architecture.md",
       "guide": null,
       "tests": [],
       "gaps": [
-        "Proposed in architecture.md; not built"
+        "Proposed in architecture.md; not built",
+        "No shared backend: Arras talks to Truss, Batten uses UMF Access tables",
+        "No contract yet"
       ]
     },
     {

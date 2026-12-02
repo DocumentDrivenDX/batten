@@ -36,5 +36,6 @@ What to know before using it:
 - The approval desk does not mount this endpoint yet (see the [roadmap](../../ROADMAP.md)).
   The tests under `tests/runtime/` exercise it against fixtures.
 
-There is no contract for this adapter yet. Its status is tracked in
+The adapter's promises are in
+[CONTRACT-016](../../docs/helix/02-design/contracts/CONTRACT-016-lintel-exposure.md). Its status is tracked in
 [docs/services.json](../../docs/services.json).

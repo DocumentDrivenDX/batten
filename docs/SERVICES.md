@@ -33,9 +33,9 @@ and a `kind`:
 | Platform assets | `batten.platform.assets/1` | designed | none | CONTRACT-010 |
 | Service binding | none declared | designed | none | CONTRACT-009 |
 
-Eight more are requested, with proposed interface IDs and no contract: governed data,
-scheduled jobs, background runs, notifications, realtime, AI model, headless browser
-and vector search.
+Ten more are requested, with proposed interface IDs and no contract: governed data,
+graph data, ontology, scheduled jobs, background runs, notifications, realtime, AI
+model, headless browser and vector search.
 
 **Versions.** A major version changes only for a breaking change; additive changes keep
 the same major. A provider lists the majors it supports in `providers`.
@@ -54,7 +54,7 @@ in `gaps`. None has a schema today.
 | ASGI transport | `batten.asgi` | `novirhyza-batten` | `create_app`, `create_registry`, local identities and sessions | Loopback development only |
 | UMF/Weft provider | `batten.umf_postgres` | `novirhyza-batten-local` | `UmfTableProvider` over UMF/Weft tables on PostgreSQL 18, with generated read, batch, command, relationship and connection routes | PostgreSQL 18 via pgserver only |
 | Local host | `batten.hosting.local` | `novirhyza-batten-local` | `LocalApplication`, `LocalSettings`, `LocalRuntime` | Not an embedded or production host |
-| Lintel GraphQL exposure | `batten.lintel` | `novirhyza-batten-local[lintel]` | GraphQL exposure of admitted operations, through the host's gates | No contract; not mounted on the approval desk |
+| Lintel GraphQL exposure | `batten.lintel` | `novirhyza-batten-local[lintel]` | GraphQL exposure of admitted operations, through the host's gates | CONTRACT-016; not mounted on the approval desk |
 
 Twelve further modules from [architecture.md](helix/02-design/architecture.md) are listed
 as designed: UMF validation, packaging, testing, workers, PostgreSQL services, Lakebase,
@@ -69,7 +69,7 @@ table port plus the UMF/Weft provider.
 | contracts, runtime, tables, ASGI, relational data, identity | `guide/developer/hosting.md`, README quickstart | CONTRACT-001 |
 | Object storage | `packages/batten-storage/README.md` | CONTRACT-006, CONTRACT-100 |
 | UMF/Weft provider, local host | `guide/developer/hosting.md`, `example-approval-desk.md` | CONTRACT-012 |
-| Lintel exposure | `packages/batten-local/README.md` | none yet |
+| Lintel exposure | `packages/batten-local/README.md` | CONTRACT-016 |
 
 Not documented: no per-name API reference exists, and the check confirms that guide and
 contract paths exist, not that their content is current.

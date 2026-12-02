@@ -11,7 +11,7 @@ designed but not built. Nothing here is a claim about the current release.
   a read API over the approval desk under `/apps/approval-desk/graphql`, with host
   composition constructing the adapter. Generic core and ASGI code stay free of
   Lintel and GraphQL imports, and resolvers never call providers around
-  admission, permissions or audit. The adapter has no contract yet.
+  admission, permissions or audit. Its promises are in CONTRACT-016.
 - **Arras ontology provider.** There is no shared backend yet (Arras talks to
   Truss; Batten uses UMF Access tables), so this stays a design.
 - **Truss graph storage.** A UMF/Truss graph binding alongside the PostgreSQL
