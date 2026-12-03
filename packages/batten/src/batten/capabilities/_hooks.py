@@ -1,0 +1,103 @@
+"""Application hooks: Python code that runs around an admitted operation with a context."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping
+from typing import Protocol, runtime_checkable
+
+from batten.contracts import (
+    Execution,
+    ExecutionScope,
+    OperationCall,
+    OperationOutcome,
+    SelectedExecution,
+    Selection,
+)
+from batten.network.egress import Egress
+from batten.secrets import Secrets
+
+
+class Context(Protocol):
+    """What a hook may use: secrets and outbound calls bound to the call's scope."""
+
+    def secrets(self) -> Secrets: ...
+    def egress(self) -> Egress: ...
+
+
+class ContextFactory(Protocol):
+    def context(self, scope: ExecutionScope) -> Context: ...
+
+
+Proceed = Callable[[], Awaitable[OperationOutcome]]
+Hook = Callable[[OperationCall, Context, Proceed], Awaitable[OperationOutcome]]
+
+
+@runtime_checkable
+class _SelectedInner(Execution, SelectedExecution, Protocol):
+    pass
+
+
+class HookedExecution:
+    """Runs a hook for operations that have one; all others pass straight through.
+
+    The hook receives the call, a context bound to the call's live scope, and `proceed`,
+    which runs the wrapped execution. A hook may call `proceed` once, never, or after
+    its own work. The host has already admitted the call, checked identity and opened
+    audit before the hook runs, and still applies its timeout and failure handling.
+    """
+
+    def __init__(
+        self,
+        inner: Execution,
+        hooks: Mapping[str, Hook],
+        capabilities: ContextFactory,
+    ) -> None:
+        self._inner, self._hooks, self._capabilities = inner, dict(hooks), capabilities
+
+    async def prepare(self) -> None:
+        await self._inner.prepare()
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+    async def invoke(self, call: OperationCall) -> OperationOutcome:
+        return await self._run(call, lambda: self._inner.invoke(call))
+
+    async def _run(self, call: OperationCall, proceed: Proceed) -> OperationOutcome:
+        hook = self._hooks.get(call.operation)
+        if hook is None:
+            return await proceed()
+        if call.scope is None:
+            return OperationOutcome("denied", call.key or "", {}, "no_scope")
+        return await hook(call, self._capabilities.context(call.scope), proceed)
+
+
+class HookedSelectedExecution(HookedExecution):
+    def __init__(
+        self,
+        inner: _SelectedInner,
+        hooks: Mapping[str, Hook],
+        capabilities: ContextFactory,
+    ) -> None:
+        super().__init__(inner, hooks, capabilities)
+        self._selected = inner
+
+    async def invoke_selected(
+        self, call: OperationCall, selection: Selection
+    ) -> OperationOutcome:
+        return await self._run(
+            call, lambda: self._selected.invoke_selected(call, selection)
+        )
+
+
+def with_hooks(
+    inner: Execution,
+    hooks: Mapping[str, Hook],
+    capabilities: ContextFactory,
+) -> Execution:
+    """Wrap `inner`; refuses executions whose request-scoped protocol it cannot forward."""
+    if hasattr(inner, "open_request") or hasattr(inner, "open_prepared_request"):
+        raise TypeError("hooks do not support request-scoped selected execution yet")
+    if isinstance(inner, _SelectedInner):
+        return HookedSelectedExecution(inner, hooks, capabilities)
+    return HookedExecution(inner, hooks, capabilities)

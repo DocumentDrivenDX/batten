@@ -39,9 +39,11 @@
     "TablePort"
   ],
   "batten.hosting.local": [
+    "CapabilityProfile",
     "LocalApplication",
     "LocalRuntime",
-    "LocalSettings"
+    "LocalSettings",
+    "load_profile"
   ],
   "batten.umf_postgres": [
     "AuthenticatedTransport",
@@ -175,10 +177,19 @@
   ],
   "batten.capabilities": [
     "Capture",
+    "Context",
+    "ContextFactory",
     "EgressBinding",
+    "Hook",
+    "HookedExecution",
     "HostCapabilities",
     "InvocationContext",
+    "Proceed",
     "ScopeGate",
-    "SecretsBinding"
+    "SecretsBinding",
+    "with_hooks"
+  ],
+  "batten.secrets.databricks": [
+    "DatabricksScopeSource"
   ]
 }

@@ -81,11 +81,44 @@ is read or request sent. Each resolution and call is written through the host's 
 capture as `secret:<purpose>` or `egress:<connection>` with the method and status. A
 failed capture fails the call. Values, URLs, headers and bodies are never captured.
 
+### Hooks
+
+A hook is Python that runs around an admitted operation with that call's context:
+
+```python
+async def fetch_items(call, context, proceed):
+    reply = await context.egress().connection("crm").request("GET", "/v1/items")
+    return await proceed()          # or return your own OperationOutcome
+
+LocalApplication(..., hooks={"approvals.list": fetch_items})
+```
+
+`with_hooks(execution, hooks, capabilities)` does the same for any host. Operations with no
+hook run unchanged. A hook for a call with no scope is refused as `no_scope` and never
+runs. The host has already admitted the call, checked identity and opened audit, and still
+applies its timeout. Hooks cannot wrap an execution that implements the request-scoped
+selected protocol; `with_hooks` raises `TypeError` for it.
+
+### Profile files
+
+`load_profile([base.json, site.json])` merges ordered JSON layers (later wins) into
+bindings; errors name the field, never a value:
+
+```json
+{
+  "secrets": {"directory": "/run/secrets", "purposes": {"crm-api": "crm-token"}},
+  "egress": {"timeout_ms": 5000, "response_bytes": 1048576, "approved_hosts": ["api.example.com"]}
+}
+```
+
+Use `"databricks_scope": "<scope>"` instead of `directory`, and pass
+`databricks_get=lambda scope, key: ...` (for example `dbutils.secrets.get`), to read a
+Databricks secret scope. `batten.secrets.databricks` imports no Databricks library.
+
 `LocalRuntime` builds one from `LocalApplication.capability_settings`, `.secrets` and
 `.egress`, and exposes it as `runtime.capabilities`.
 
 ## Not built
 
-A host profile loader for the settings, a Databricks secret-scope source, private-network
-targets, and any application hook that receives the context: operations still run through
-the table port only.
+Private-network targets, a tested Databricks workspace client, and hooks in the approval
+desk (none uses them yet).

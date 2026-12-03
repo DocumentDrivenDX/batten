@@ -31,6 +31,15 @@ from batten.secrets import (
     parse_requirements,
 )
 
+from ._hooks import (
+    Context,
+    ContextFactory,
+    Hook,
+    HookedExecution,
+    Proceed,
+    with_hooks,
+)
+
 SETTINGS_KEYS = frozenset({"secrets", "connections"})
 
 
@@ -185,9 +194,15 @@ class HostCapabilities:
 
 __all__ = [
     "Capture",
+    "Context",
+    "ContextFactory",
+    "Hook",
+    "HookedExecution",
+    "Proceed",
     "EgressBinding",
     "HostCapabilities",
     "InvocationContext",
     "ScopeGate",
     "SecretsBinding",
+    "with_hooks",
 ]

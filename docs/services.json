@@ -211,7 +211,7 @@
       "imports": [
         "batten.hosting.local"
       ],
-      "summary": "LocalApplication, LocalSettings and LocalRuntime: compose host, tables, ASGI app and a local PostgreSQL cluster.",
+      "summary": "LocalApplication, LocalSettings and LocalRuntime: compose host, tables, ASGI app and a local PostgreSQL cluster. Also loads layered JSON capability profiles (`load_profile`) and runs application hooks.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -229,7 +229,7 @@
       "imports": [
         "batten.capabilities"
       ],
-      "summary": "HostCapabilities: admits declared secrets and connections against operator bindings, and issues per-invocation contexts bound to a live scope, with required audit capture.",
+      "summary": "HostCapabilities admits declared secrets and connections against operator bindings; hooks (`with_hooks`) run around operations with a context bound to a live scope and required audit.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-014-secrets.md",
       "guide": "docs/helix/guide/developer/secrets-and-egress.md",
       "tests": [
@@ -237,7 +237,7 @@
       ],
       "gaps": [
         "Covers secrets and network egress only",
-        "Settings come from a Python mapping; there is no host profile loader"
+        "Hooks cannot wrap an execution that implements the request-scoped selected protocol"
       ]
     },
     {
@@ -471,7 +471,8 @@
       "package": "novirhyza-batten",
       "imports": [
         "batten.secrets",
-        "batten.secrets.file"
+        "batten.secrets.file",
+        "batten.secrets.databricks"
       ],
       "summary": "An app signs in to another service with a credential the host holds, referenced by purpose and never by value.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-014-secrets.md",
@@ -480,8 +481,8 @@
         "tests/secrets"
       ],
       "gaps": [
-        "Local file source only; no Databricks secret scope",
-        "No application hook receives a context yet: the local host builds and admits one (`LocalRuntime.capabilities`), but operations run through the table port only"
+        "Databricks source takes a caller-supplied client; none is tested against a workspace",
+        "Hooks receive the context, but the approval desk defines none"
       ],
       "interface": {
         "id": "batten.secrets",
@@ -491,6 +492,13 @@
         {
           "host": "local",
           "name": "batten.secrets.file",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
+          "name": "batten.secrets.databricks",
           "majors": [
             1
           ]
@@ -515,7 +523,7 @@
       ],
       "gaps": [
         "Standard-library HTTPS transport only; no private-network targets",
-        "No application hook receives a context yet: the local host builds and admits one (`LocalRuntime.capabilities`), but operations run through the table port only"
+        "Hooks receive the context, but the approval desk defines none"
       ],
       "interface": {
         "id": "batten.network.egress",

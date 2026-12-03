@@ -9,22 +9,30 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from batten.asgi import AppListing, create_app, create_registry
-from batten.capabilities import EgressBinding, HostCapabilities, SecretsBinding
+from batten.capabilities import (
+    EgressBinding,
+    Hook,
+    HostCapabilities,
+    SecretsBinding,
+    with_hooks,
+)
 from batten.contracts import (
     Actor,
     ArtifactRef,
     Execution,
+    ExecutionScope,
     HostConfig,
     HostServices,
     Operation,
 )
-from batten.runtime import create_host
+from batten.runtime import Host, create_host
 from batten.tables import TablePort
 from batten.umf_postgres.local import LocalTables, initialize
 from starlette.applications import Starlette
 
 from ._identity import LocalIdentities
 from ._observations import LocalObservations
+from ._profile import CapabilityProfile, load_profile
 from ._server import ReadyServer
 
 
@@ -43,6 +51,7 @@ class LocalApplication:
     capability_settings: Mapping[str, object] = field(default_factory=dict)
     secrets: SecretsBinding | None = None
     egress: EgressBinding | None = None
+    hooks: Mapping[str, Hook] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -86,6 +95,16 @@ class LocalSettings:
             raise ValueError("explicit positive local limits required")
 
 
+class _LateGate:
+    """Lets capabilities be built before the host they ask about."""
+
+    def __init__(self) -> None:
+        self.host: Host | None = None
+
+    def scope_active(self, scope: ExecutionScope) -> bool:
+        return self.host is not None and self.host.scope_active(scope)
+
+
 class LocalRuntime:
     def __init__(self, application: LocalApplication, settings: LocalSettings):
         self.application, self.settings = application, settings
@@ -109,6 +128,20 @@ class LocalRuntime:
             role: subject for subject, role in application.native_people.items()
         }
         execution = application.execution(self.tables.provider, subjects)
+        known = {operation.id for operation in application.operations}
+        if not set(application.hooks) <= known:
+            raise ValueError("hook names an operation the host does not admit")
+        gate = _LateGate()
+        # Refuses construction when declared secrets or connections cannot be admitted.
+        self.capabilities = HostCapabilities(
+            gate,
+            self.observations,
+            application.capability_settings,
+            secrets=application.secrets,
+            egress=application.egress,
+        )
+        if application.hooks:
+            execution = with_hooks(execution, application.hooks, self.capabilities)
         self.host = create_host(
             HostConfig(
                 application.artifact,
@@ -118,14 +151,7 @@ class LocalRuntime:
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
         )
-        # Refuses construction when declared secrets or connections cannot be admitted.
-        self.capabilities = HostCapabilities(
-            self.host,
-            self.observations,
-            application.capability_settings,
-            secrets=application.secrets,
-            egress=application.egress,
-        )
+        gate.host = self.host
 
     async def initialize(self) -> None:
         app = self.application
@@ -196,4 +222,10 @@ class LocalRuntime:
         await self.observations.aclose()
 
 
-__all__ = ["LocalApplication", "LocalRuntime", "LocalSettings"]
+__all__ = [
+    "CapabilityProfile",
+    "LocalApplication",
+    "LocalRuntime",
+    "LocalSettings",
+    "load_profile",
+]

@@ -1,0 +1,126 @@
+"""Layered typed JSON files for capability bindings (ADR-006): later layers win."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
+
+from batten.capabilities import EgressBinding, SecretsBinding
+from batten.network.egress import Caps
+from batten.network.egress.https import HttpsTransport
+from batten.secrets import SecretSource
+from batten.secrets.databricks import DatabricksScopeSource
+from batten.secrets.file import FileSecretSource
+
+TOP = {"secrets", "egress"}
+SECRETS = {"purposes", "directory", "databricks_scope"}
+EGRESS = {"timeout_ms", "response_bytes", "approved_hosts"}
+
+
+@dataclass(frozen=True)
+class CapabilityProfile:
+    secrets: SecretsBinding | None
+    egress: EgressBinding | None
+
+
+def _merge(base: dict[str, object], layer: Mapping[str, object]) -> dict[str, object]:
+    for key, value in layer.items():
+        current = base.get(key)
+        if isinstance(value, Mapping) and isinstance(current, dict):
+            _merge(
+                cast("dict[str, object]", current), cast("Mapping[str, object]", value)
+            )
+        else:
+            base[key] = value
+    return base
+
+
+def _unknown(path: str, found: Mapping[str, object], allowed: set[str]) -> None:
+    extra = sorted(set(found) - allowed)
+    if extra:  # name the field, never its value
+        raise ValueError(f"unknown profile field {path}{extra[0]}")
+
+
+def _mapping(value: object, name: str) -> Mapping[str, object]:
+    if not isinstance(value, Mapping):
+        raise ValueError(f"profile field {name} must be an object")
+    return cast("Mapping[str, object]", value)
+
+
+def _read_layers(layers: Sequence[Path]) -> dict[str, object]:
+    merged: dict[str, object] = {}
+    for layer in layers:
+        try:
+            document = json.loads(Path(layer).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise ValueError(f"profile layer {Path(layer).name} unreadable") from None
+        _merge(merged, _mapping(document, Path(layer).name))
+    return merged
+
+
+def _secrets(
+    section: Mapping[str, object],
+    databricks_get: Callable[[str, str], str | None] | None,
+) -> SecretsBinding:
+    _unknown("secrets.", section, SECRETS)
+    purposes = _mapping(section.get("purposes", {}), "secrets.purposes")
+    if not all(isinstance(key, str) for key in purposes.values()):
+        raise ValueError("profile field secrets.purposes must map to keys")
+    directory, scope = section.get("directory"), section.get("databricks_scope")
+    if (directory is None) == (scope is None):
+        raise ValueError(
+            "profile needs exactly one of secrets.directory, databricks_scope"
+        )
+    source: SecretSource
+    if isinstance(directory, str) and Path(directory).is_absolute():
+        source = FileSecretSource(Path(directory))
+    elif isinstance(scope, str) and databricks_get is not None:
+        source = DatabricksScopeSource(scope, databricks_get)
+    else:
+        raise ValueError("profile secrets source is invalid or has no client")
+    return SecretsBinding({k: cast("str", v) for k, v in purposes.items()}, source)
+
+
+def _egress(section: Mapping[str, object]) -> EgressBinding:
+    _unknown("egress.", section, EGRESS)
+    defaults = Caps()
+    timeout = section.get("timeout_ms", defaults.timeout_ms)
+    size = section.get("response_bytes", defaults.response_bytes)
+    hosts = section.get("approved_hosts")
+    numbers = (timeout, size)
+    if not all(type(n) is int and n > 0 for n in numbers):
+        raise ValueError("profile egress limits must be positive integers")
+    approved = None
+    if hosts is not None:
+        if not isinstance(hosts, list) or not all(
+            isinstance(h, str) for h in cast("list[object]", hosts)
+        ):
+            raise ValueError("profile field egress.approved_hosts must be a list")
+        approved = frozenset(cast("list[str]", hosts))
+    return EgressBinding(
+        HttpsTransport(), Caps(cast("int", timeout), cast("int", size), approved)
+    )
+
+
+def load_profile(
+    layers: Sequence[Path],
+    *,
+    databricks_get: Callable[[str, str], str | None] | None = None,
+) -> CapabilityProfile:
+    """Merge the ordered layers and build bindings. Errors name fields, never values."""
+    merged = _read_layers(layers)
+    _unknown("", merged, TOP)
+    secrets = merged.get("secrets")
+    egress = merged.get("egress")
+    return CapabilityProfile(
+        _secrets(_mapping(secrets, "secrets"), databricks_get)
+        if secrets is not None
+        else None,
+        _egress(_mapping(egress, "egress")) if egress is not None else None,
+    )
+
+
+__all__ = ["CapabilityProfile", "load_profile"]
