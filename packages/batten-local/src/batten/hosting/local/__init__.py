@@ -13,6 +13,7 @@ from batten.capabilities import (
     EgressBinding,
     Hook,
     HostCapabilities,
+    JobsBindingConfig,
     OntologyBindingConfig,
     SecretsBinding,
     with_hooks,
@@ -26,12 +27,15 @@ from batten.contracts import (
     HostServices,
     Operation,
 )
+from batten.jobs import StoreBackend
+from batten.jobs.sqlite import SqliteStore
 from batten.runtime import Host, create_host
 from batten.tables import TablePort
 from batten.umf_postgres.local import LocalTables, initialize
 from starlette.applications import Starlette
 
 from ._identity import LocalIdentities
+from ._jobs import LocalJobs
 from ._observations import LocalObservations
 from ._profile import CapabilityProfile, load_profile
 from ._server import ReadyServer
@@ -54,6 +58,8 @@ class LocalApplication:
     egress: EgressBinding | None = None
     ontology: OntologyBindingConfig | None = None
     hooks: Mapping[str, Hook] = field(default_factory=dict)
+    job_subject: str | None = None
+    job_interval_seconds: float = 15.0
 
 
 @dataclass(frozen=True)
@@ -110,6 +116,7 @@ class _LateGate:
 class LocalRuntime:
     def __init__(self, application: LocalApplication, settings: LocalSettings):
         self.application, self.settings = application, settings
+        self._job_store: SqliteStore | None = None
         self.identities = LocalIdentities(
             application.people,
             max_sessions=settings.max_sessions,
@@ -142,6 +149,7 @@ class LocalRuntime:
             secrets=application.secrets,
             egress=application.egress,
             ontology=application.ontology,
+            jobs=self._jobs_binding(),
         )
         if application.hooks:
             execution = with_hooks(execution, application.hooks, self.capabilities)
@@ -155,6 +163,32 @@ class LocalRuntime:
             HostServices(self.identities, self.observations, execution, "owned"),
         )
         gate.host = self.host
+        self.jobs = self._build_jobs()
+
+    def _jobs_binding(self) -> JobsBindingConfig | None:
+        """Declared jobs or schedules need a service identity; the store is created lazily."""
+        settings = self.application.capability_settings
+        if not (settings.get("jobs") or settings.get("schedules")):
+            return None
+        subject = self.application.job_subject
+        if subject is None or subject not in self.application.people:
+            raise ValueError("jobs need job_subject naming a declared person")
+        self._job_store = SqliteStore(self.settings.data / "jobs.sqlite3")
+        return JobsBindingConfig(StoreBackend(self._job_store))
+
+    def _build_jobs(self) -> LocalJobs | None:
+        subject = self.application.job_subject
+        if self._job_store is None or subject is None:
+            return None
+        return LocalJobs(
+            self._job_store,
+            self.host,
+            self.identities,
+            subject,
+            self.capabilities.job_specs,
+            self.capabilities.schedule_specs,
+            self.application.job_interval_seconds,
+        )
 
     async def initialize(self) -> None:
         app = self.application
@@ -182,6 +216,8 @@ class LocalRuntime:
             await self.observations.capture(
                 Actor("system"), "startup", incident, "succeeded", False
             )
+            if self.jobs is not None:
+                await self.jobs.start()
         except BaseException:
             await self.tables.aclose()
             await self.observations.aclose()
@@ -218,6 +254,8 @@ class LocalRuntime:
         await server.serve()
 
     async def aclose(self) -> None:
+        if self.jobs is not None:
+            await self.jobs.aclose()
         report = await self.host.aclose()
         if report.state != "closed":
             raise RuntimeError("local host still draining; resources retained")

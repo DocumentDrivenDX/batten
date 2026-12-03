@@ -261,6 +261,14 @@ class HostCapabilities:
             _OntologyAuthority(self._gate, scope, self._capture),
         )
 
+    @property
+    def job_specs(self) -> tuple[JobSpec, ...]:
+        return self._job_specs
+
+    @property
+    def schedule_specs(self) -> tuple[ScheduleSpec, ...]:
+        return self._schedule_specs
+
     def build_jobs(self, scope: ExecutionScope) -> Jobs:
         binding = self._jobs_binding
         if binding is None:

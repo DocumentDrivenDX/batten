@@ -70,11 +70,15 @@ def _stamp(now: datetime) -> str:
 
 class SqliteStore:
     def __init__(self, path: Path) -> None:
-        self._path = path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._read(lambda db: db.executescript(_SCHEMA))
+        self._path, self._ready = path, False
 
     def _connect(self) -> sqlite3.Connection:
+        """Open the file, creating it and its schema on first use, not at construction."""
+        if not self._ready:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            with closing(sqlite3.connect(self._path, isolation_level=None)) as first:
+                first.executescript(_SCHEMA)
+            self._ready = True
         db = sqlite3.connect(self._path, timeout=5, isolation_level=None)
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA busy_timeout=5000")

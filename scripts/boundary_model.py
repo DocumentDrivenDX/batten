@@ -48,6 +48,8 @@ ROOTS = {
         "secrets.databricks",
         "network.egress",
         "network.egress.https",
+        "jobs",
+        "jobs.sqlite",
     ),
     "app.approval": ("contracts", "runtime", "tables", "asgi", "hosting.local"),
     "mcp": ("contracts",),
