@@ -229,14 +229,14 @@
       "imports": [
         "batten.capabilities"
       ],
-      "summary": "HostCapabilities admits declared secrets and connections against operator bindings; hooks (`with_hooks`) run around operations with a context bound to a live scope and required audit.",
+      "summary": "HostCapabilities admits declared secrets, connections and ontology settings against operator bindings; hooks (`with_hooks`) run around operations with a context bound to a live scope and required audit.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-014-secrets.md",
       "guide": "docs/helix/guide/developer/secrets-and-egress.md",
       "tests": [
         "tests/runtime/test_capabilities.py"
       ],
       "gaps": [
-        "Covers secrets and network egress only",
+        "Covers secrets, network egress and ontology only",
         "Hooks cannot wrap an execution that implements the request-scoped selected protocol"
       ]
     },
@@ -335,7 +335,8 @@
       "guide": null,
       "tests": [],
       "gaps": [
-        "No code, no provider, no tests"
+        "No code, no provider, no tests",
+        "Truss pins its own Weft cohort and an embedded V8 runtime; integration needs a dependency decision"
       ],
       "interface": {
         "id": "batten.data.graph",
@@ -346,22 +347,37 @@
     },
     {
       "id": "ontology",
-      "status": "designed",
+      "status": "shipped",
       "kind": "capability",
-      "package": null,
-      "imports": [],
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.ontology",
+        "batten.ontology.arras"
+      ],
       "summary": "Read and act on a shared ontology of types, relationships and actions, where every read states its backend and freshness.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-019-ontology.md",
-      "guide": null,
-      "tests": [],
+      "guide": "docs/helix/guide/developer/ontology.md",
+      "tests": [
+        "tests/runtime/test_ontology.py"
+      ],
       "gaps": [
-        "No code, no provider, no tests"
+        "Adapter tested against Arras-shaped stand-ins, not a running Arras",
+        "Arras has no adapter over Batten tables",
+        "Host must supply the actor-to-principal mapping"
       ],
       "interface": {
         "id": "batten.ontology",
         "version": "1"
       },
-      "providers": [],
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.ontology.arras",
+          "majors": [
+            1
+          ]
+        }
+      ],
       "settings_schema": "docs/helix/02-design/schemas/ontology.schema.json"
     },
     {

@@ -184,6 +184,7 @@
     "HookedExecution",
     "HostCapabilities",
     "InvocationContext",
+    "OntologyBindingConfig",
     "Proceed",
     "ScopeGate",
     "SecretsBinding",
@@ -191,5 +192,21 @@
   ],
   "batten.secrets.databricks": [
     "DatabricksScopeSource"
+  ],
+  "batten.ontology": [
+    "Authority",
+    "Backend",
+    "Ontology",
+    "OntologyContext",
+    "OntologyError",
+    "OntologySpec",
+    "Receipt",
+    "Rows",
+    "create_ontology",
+    "ontology",
+    "parse_ontology"
+  ],
+  "batten.ontology.arras": [
+    "ArrasBackend"
   ]
 }

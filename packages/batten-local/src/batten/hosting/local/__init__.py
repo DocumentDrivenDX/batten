@@ -13,6 +13,7 @@ from batten.capabilities import (
     EgressBinding,
     Hook,
     HostCapabilities,
+    OntologyBindingConfig,
     SecretsBinding,
     with_hooks,
 )
@@ -51,6 +52,7 @@ class LocalApplication:
     capability_settings: Mapping[str, object] = field(default_factory=dict)
     secrets: SecretsBinding | None = None
     egress: EgressBinding | None = None
+    ontology: OntologyBindingConfig | None = None
     hooks: Mapping[str, Hook] = field(default_factory=dict)
 
 
@@ -139,6 +141,7 @@ class LocalRuntime:
             application.capability_settings,
             secrets=application.secrets,
             egress=application.egress,
+            ontology=application.ontology,
         )
         if application.hooks:
             execution = with_hooks(execution, application.hooks, self.capabilities)

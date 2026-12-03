@@ -23,7 +23,7 @@ ddx:
 # CONTRACT-019: Ontology
 
 **Contract ID**: CONTRACT-019
-**Type**: host capability, design only
+**Type**: host capability; portable module and Arras adapter ship
 **Version**: 0.1.0; capability `batten.ontology/1`
 **Related**: ROADMAP; the Arras README; CONTRACT-003/004
 

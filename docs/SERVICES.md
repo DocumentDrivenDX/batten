@@ -33,7 +33,7 @@ and a `kind`:
 | Platform assets | `batten.platform.assets/1` | designed | none | CONTRACT-010 |
 | Governed data | `batten.data.catalog/1` | designed | none | CONTRACT-017 |
 | Graph data | `batten.data.graph/1` | designed | none | CONTRACT-018 |
-| Ontology | `batten.ontology/1` | designed | none | CONTRACT-019 |
+| Ontology | `batten.ontology/1` | shipped | Arras adapter (`batten.ontology.arras`) | CONTRACT-019 |
 | Scheduled jobs | `batten.jobs.schedules/1` | designed | none | CONTRACT-020 |
 | Background runs | `batten.jobs.runs/1` | designed | none | CONTRACT-021 |
 | Notifications | `batten.notify/1` | designed | none | CONTRACT-022 |
@@ -80,6 +80,7 @@ table port plus the UMF/Weft provider.
 | contracts, runtime, tables, ASGI, relational data, identity | `guide/developer/hosting.md`, README quickstart | CONTRACT-001 |
 | Object storage | `packages/batten-storage/README.md` | CONTRACT-006, CONTRACT-100 |
 | UMF/Weft provider, local host | `guide/developer/hosting.md`, `example-approval-desk.md` | CONTRACT-012 |
+| Ontology | `docs/helix/guide/developer/ontology.md` | CONTRACT-019 |
 | Secrets, network egress | `docs/helix/guide/developer/secrets-and-egress.md` | CONTRACT-014, CONTRACT-015 |
 | Lintel exposure | `packages/batten-local/README.md` | CONTRACT-016 |
 

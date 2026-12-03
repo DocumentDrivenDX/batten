@@ -23,6 +23,16 @@ from batten.network.egress import (
     create_egress,
     parse_connections,
 )
+from batten.ontology import (
+    Backend as OntologyBackend,
+)
+from batten.ontology import (
+    Ontology,
+    OntologyError,
+    OntologySpec,
+    create_ontology,
+    parse_ontology,
+)
 from batten.secrets import (
     Secrets,
     SecretsError,
@@ -40,7 +50,7 @@ from ._hooks import (
     with_hooks,
 )
 
-SETTINGS_KEYS = frozenset({"secrets", "connections"})
+SETTINGS_KEYS = frozenset({"secrets", "connections", "ontology"})
 
 
 class ScopeGate(Protocol):
@@ -66,9 +76,29 @@ class SecretsBinding:
 
 
 @dataclass(frozen=True)
+class OntologyBindingConfig:
+    backend: OntologyBackend
+
+
+@dataclass(frozen=True)
 class EgressBinding:
     transport: Transport
     caps: Caps = Caps()
+
+
+class _OntologyAuthority:
+    def __init__(self, gate: ScopeGate, scope: ExecutionScope, capture: Capture):
+        self._gate, self._scope, self._capture = gate, scope, capture
+
+    async def check(self, operation: str) -> None:
+        if not self._gate.scope_active(self._scope):
+            raise OntologyError("permission_denied", operation)
+
+    async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
+        scope = self._scope
+        await self._capture.capture(
+            scope.principal, operation, scope.request_id, outcome, mutation
+        )
 
 
 class _NoSource:
@@ -115,6 +145,12 @@ class InvocationContext:
         self._owner, self._scope = owner, scope
         self._secrets: Secrets | None = None
         self._egress: Egress | None = None
+        self._ontology: Ontology | None = None
+
+    def ontology(self) -> Ontology:
+        if self._ontology is None:
+            self._ontology = self._owner.build_ontology(self._scope)
+        return self._ontology
 
     def secrets(self) -> Secrets:
         if self._secrets is None:
@@ -138,6 +174,7 @@ class HostCapabilities:
         *,
         secrets: SecretsBinding | None = None,
         egress: EgressBinding | None = None,
+        ontology: OntologyBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
@@ -145,6 +182,10 @@ class HostCapabilities:
         self._requirements = parse_requirements(settings.get("secrets", ()))
         self._specs = parse_connections(settings.get("connections", ()))
         self._secrets_binding, self._egress_binding = secrets, egress
+        self._ontology_binding = ontology
+        self._ontology_spec: OntologySpec | None = (
+            parse_ontology(settings["ontology"]) if "ontology" in settings else None
+        )
         self._admit()
 
     def _admit(self) -> None:
@@ -154,10 +195,23 @@ class HostCapabilities:
             binding.bindings if binding else {},
             binding.source if binding else _NoSource(),
         )
+        if self._ontology_spec is not None and self._ontology_binding is None:
+            raise OntologyError("capability_unavailable")
         if self._specs and self._egress_binding is None:
             raise EgressError("capability_unavailable", self._specs[0].id)
         if self._egress_binding is not None:
             self._connections(probe, None, lambda: True)
+
+    def build_ontology(self, scope: ExecutionScope) -> Ontology:
+        spec, binding = self._ontology_spec, self._ontology_binding
+        if spec is None or binding is None:
+            raise OntologyError("unknown_ontology_item")
+        return create_ontology(
+            spec,
+            binding.backend,
+            scope.principal,
+            _OntologyAuthority(self._gate, scope, self._capture),
+        )
 
     def context(self, scope: ExecutionScope) -> InvocationContext:
         return InvocationContext(self, scope)
@@ -202,6 +256,7 @@ __all__ = [
     "EgressBinding",
     "HostCapabilities",
     "InvocationContext",
+    "OntologyBindingConfig",
     "ScopeGate",
     "SecretsBinding",
     "with_hooks",

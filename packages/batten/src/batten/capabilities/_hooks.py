@@ -14,6 +14,7 @@ from batten.contracts import (
     Selection,
 )
 from batten.network.egress import Egress
+from batten.ontology import Ontology
 from batten.secrets import Secrets
 
 
@@ -22,6 +23,7 @@ class Context(Protocol):
 
     def secrets(self) -> Secrets: ...
     def egress(self) -> Egress: ...
+    def ontology(self) -> Ontology: ...
 
 
 class ContextFactory(Protocol):
