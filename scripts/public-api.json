@@ -204,6 +204,7 @@
     "HostCapabilities",
     "InvocationContext",
     "JobsBindingConfig",
+    "MessagingBindingConfig",
     "ModelBindingConfig",
     "NotifyBindingConfig",
     "OntologyBindingConfig",
@@ -415,5 +416,35 @@
   ],
   "batten.vector.sqlite": [
     "SqliteVectorStore"
+  ],
+  "batten.messaging": [
+    "Authority",
+    "CODES",
+    "Channel",
+    "Delivery",
+    "EncodedPayload",
+    "LeaseReceipt",
+    "Limits",
+    "Messaging",
+    "MessagingContext",
+    "MessagingError",
+    "OutgoingMessage",
+    "PayloadCodec",
+    "Payloads",
+    "PublicationReceipt",
+    "Requirement",
+    "SettlementReceipt",
+    "Store",
+    "Subscription",
+    "create_messaging",
+    "for_resource",
+    "parse_requirements",
+    "payloads"
+  ],
+  "batten.messaging.sqlite": [
+    "SqliteMessageStore"
+  ],
+  "batten.messaging.codecs": [
+    "JsonUtf8Codec"
   ]
 }

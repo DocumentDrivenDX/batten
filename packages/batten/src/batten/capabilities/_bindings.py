@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from batten.governed import Credentials, Executor
 from batten.graph import Backend as GraphBackend
 from batten.jobs import Backend as JobsBackend
+from batten.messaging import Limits as MessagingLimits
+from batten.messaging import PayloadCodec, Store
 from batten.model import AliasBinding, Spend
 from batten.network.egress import Caps, Transport
 from batten.notify import ChannelBinding, Directory, Ledger
@@ -89,3 +91,22 @@ class VectorBindingConfig:
 
     backend: VectorBackend
     limits: VectorLimits = VectorLimits()
+
+
+SUPPORTED_FEATURES = frozenset({
+    "fanout",
+    "idempotent_publish",
+    "delayed_retry",
+    "extend_visibility",
+})
+
+
+@dataclass(frozen=True)
+class MessagingBindingConfig:
+    """Operator configuration: the store, a codec per payload profile, bounds and reasons."""
+
+    store: Store
+    codecs: Mapping[str, PayloadCodec]
+    reason_codes: frozenset[str]
+    limits: MessagingLimits = MessagingLimits()
+    features: frozenset[str] = SUPPORTED_FEATURES

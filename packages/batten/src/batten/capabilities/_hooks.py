@@ -16,6 +16,7 @@ from batten.contracts import (
 from batten.governed import Catalog
 from batten.graph import Graph
 from batten.jobs import Jobs
+from batten.messaging import Messaging
 from batten.model import Models
 from batten.network.egress import Egress
 from batten.notify import Notifications
@@ -32,6 +33,8 @@ class Context(Protocol):
     def egress(self) -> Egress: ...
     def ontology(self) -> Ontology: ...
     def catalog(self) -> Catalog: ...
+
+    def messaging(self) -> Messaging: ...
 
     def models(self) -> Models: ...
 

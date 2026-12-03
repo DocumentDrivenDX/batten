@@ -27,7 +27,7 @@ and a `kind`:
 | Object storage | `batten.storage.objects/1` | shipped | local filesystem (`batten.storage.local`) | CONTRACT-006 |
 | Relational data | `batten.data.relational/1` | shipped | local PostgreSQL 18 (`batten.umf_postgres`) | CONTRACT-001 |
 | Identity | `batten.identity/1` | shipped | loopback development identities (`batten.asgi`) | CONTRACT-001 |
-| Messaging | `batten.messaging.channels/1` | designed | none | CONTRACT-007 |
+| Messaging | `batten.messaging.channels/1` | shipped | local SQLite store (`batten.messaging.sqlite`) | CONTRACT-007 |
 | Secrets | `batten.secrets/1` | shipped | local files (`batten.secrets.file`) | CONTRACT-014 |
 | Network egress | `batten.network.egress/1` | shipped | HTTPS over the standard library (`batten.network.egress.https`) | CONTRACT-015 |
 | Platform assets | `batten.platform.assets/1` | designed | none | CONTRACT-010 |
@@ -64,7 +64,7 @@ behind them.
 | ASGI transport | `batten.asgi` | `novirhyza-batten` | `create_app`, `create_registry`, local identities and sessions | Loopback development only |
 | UMF/Weft provider | `batten.umf_postgres` | `novirhyza-batten-local` | `UmfTableProvider` over UMF/Weft tables on PostgreSQL 18, with generated read, batch, command, relationship and connection routes | PostgreSQL 18 via pgserver only |
 | Local host | `batten.hosting.local` | `novirhyza-batten-local` | `LocalApplication`, `LocalSettings`, `LocalRuntime` | Not an embedded or production host |
-| Capability wiring | `batten.capabilities` | `novirhyza-batten` | Admits declared secrets, connections, ontology, jobs, schedules, notification channels, a graph, realtime channels, governed tables, model aliases and vector collections against operator bindings; per-invocation contexts bound to a live scope with required audit; application hooks | Does not load host profiles |
+| Capability wiring | `batten.capabilities` | `novirhyza-batten` | Admits declared secrets, connections, ontology, jobs, schedules, notification channels, a graph, realtime channels, governed tables, model aliases, vector collections and message channels against operator bindings; per-invocation contexts bound to a live scope with required audit; application hooks | Does not load host profiles |
 | Jobs | `batten.jobs` | `novirhyza-batten` | Declared jobs and schedules: idempotent start by run key, cron and ISO interval recurrence in a zone, catch-up, pause, access recheck, a supervisor, an in-memory and a SQLite store, and a Databricks Jobs backend | Databricks backend not run against a workspace; Databricks job entry point untested against a workspace; no cron command |
 | Notifications | `batten.notify` | `novirhyza-batten` | Declared channels: templated messages to addressable identities, idempotent by key, rate limited, audited without the body, an SMTP backend and an in-memory outbox | No chat backend; keys and rate windows are in memory; SMTP not run against a relay |
 | Graph | `batten.graph` | `novirhyza-batten` | Declared property graph: typed nodes and edges, atomic changes with version preconditions and idempotent receipts, exact edge reads, history, committed change feed, a SQLite store | No Truss backend; single machine; values not checked against UMF types |
@@ -72,6 +72,7 @@ behind them.
 | Governed data | `batten.governed` | `novirhyza-batten` | Declared tables read and changed as the signed-in person through parameterized operations over declared columns; service identities refused; Databricks SQL executor and a local SQLite catalog | Databricks executor not run against a workspace; no free-form SQL; host supplies each person's token |
 | Model | `batten.model` | `novirhyza-batten` | Declared aliases: bounded messages, output cap, token budget per window, schema-checked structured output, audit of token counts without text, Anthropic and chat-completions providers | Providers not run against live services; spend in memory; text only |
 | Vector | `batten.vector` | `novirhyza-batten` | Declared vector collections: upsert, delete and top-k queries with equality filters, three metrics, per-item reader lists, host caps, an exact SQLite store | No pgvector backend; brute-force scan; reader lists supplied by the caller |
+| Messaging | `batten.messaging` | `novirhyza-batten` | Declared queues and topics: idempotent publish, leased competing consumers, ack, delayed retry, reject, lease extension, topic fan-out, bounded payloads, UTF-8 JSON codec, durable SQLite store | No PostgreSQL store; no transactional publish; no redrive; single machine |
 | Lintel GraphQL exposure | `batten.lintel` | `novirhyza-batten-local[lintel]` | GraphQL exposure of admitted operations, through the host's gates | CONTRACT-016; not mounted on the approval desk |
 
 Twelve further modules from [architecture.md](helix/02-design/architecture.md) are listed

@@ -15,7 +15,6 @@ from batten.governed import (
     Catalog,
     GovernedError,
     SourceSpec,
-    create_catalog,
 )
 from batten.governed import (
     parse_settings as parse_governed,
@@ -24,7 +23,6 @@ from batten.graph import (
     Graph,
     GraphError,
     GraphSpec,
-    create_graph,
     parse_graph,
 )
 from batten.jobs import (
@@ -36,11 +34,12 @@ from batten.jobs import (
     parse_jobs,
     parse_schedules,
 )
+from batten.messaging import Messaging, MessagingError, Requirement
+from batten.messaging import parse_requirements as parse_messaging
 from batten.model import (
     AliasSpec,
     ModelError,
     Models,
-    create_models,
     parse_aliases,
 )
 from batten.network.egress import (
@@ -56,7 +55,6 @@ from batten.notify import (
     ChannelSpec,
     Notifications,
     NotifyError,
-    create_notify,
     parse_channels,
 )
 from batten.ontology import (
@@ -72,7 +70,6 @@ from batten.realtime import (
 from batten.realtime import (
     Realtime,
     RealtimeError,
-    create_realtime,
 )
 from batten.realtime import (
     parse_channels as parse_realtime,
@@ -87,16 +84,17 @@ from batten.vector import (
     CollectionSpec,
     VectorError,
     Vectors,
-    create_vectors,
     parse_collections,
 )
 
+from . import _builders as builders
 from ._authority import Capture, ScopeAuthority, ScopeGate
 from ._bindings import (
     EgressBinding,
     GovernedBindingConfig,
     GraphBindingConfig,
     JobsBindingConfig,
+    MessagingBindingConfig,
     ModelBindingConfig,
     NotifyBindingConfig,
     OntologyBindingConfig,
@@ -126,6 +124,7 @@ SETTINGS_KEYS = frozenset({
     "governed_data",
     "model",
     "vector_search",
+    "messaging",
 })
 
 
@@ -177,6 +176,9 @@ class InvocationContext:
         if name not in self._made:
             self._made[name] = build(self._scope)
         return cast(T, self._made[name])
+
+    def messaging(self) -> Messaging:
+        return self._once("messaging", self._owner.build_messaging)
 
     def vectors(self) -> Vectors:
         return self._once("vectors", self._owner.build_vectors)
@@ -230,6 +232,7 @@ class HostCapabilities:
         governed: GovernedBindingConfig | None = None,
         model: ModelBindingConfig | None = None,
         vector: VectorBindingConfig | None = None,
+        messaging: MessagingBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
@@ -241,6 +244,10 @@ class HostCapabilities:
         self._jobs_binding = jobs
         self._notify_binding = notify
         self._graph_binding = graph
+        self._messaging_binding = messaging
+        self._messages: tuple[Requirement, ...] = (
+            parse_messaging(settings["messaging"]) if "messaging" in settings else ()
+        )
         self._vector_binding = vector
         self._collections: tuple[CollectionSpec, ...] = (
             parse_collections(settings["vector_search"])
@@ -287,7 +294,14 @@ class HostCapabilities:
             binding.source if binding else _NoSource(),
         )
         bound = self._model_binding.aliases if self._model_binding else {}
+        sound = self._messaging_binding
+        if sound is not None and not all(
+            r.features <= sound.features and set(r.profiles) <= set(sound.codecs)
+            for r in self._messages
+        ):
+            sound = None
         needs: list[tuple[bool, object, Callable[[str], Exception]]] = [
+            (bool(self._messages), sound, MessagingError),
             (self._ontology_spec is not None, self._ontology_binding, OntologyError),
             (
                 bool(self._job_specs or self._schedule_specs),
@@ -327,74 +341,43 @@ class HostCapabilities:
             if bound is None or not set(spec.templates) <= set(bound.templates):
                 raise NotifyError("capability_unavailable", spec.id)
 
+    def build_messaging(self, scope: ExecutionScope) -> Messaging:
+        return builders.messaging(
+            self._messages, self._messaging_binding, scope, self._gate, self._capture
+        )
+
     def build_vectors(self, scope: ExecutionScope) -> Vectors:
-        binding = self._vector_binding
-        if binding is None or not self._collections:
-            raise VectorError("capability_unavailable")
-        return create_vectors(
-            self._collections,
-            binding.backend,
-            binding.limits,
-            scope.principal,
-            ScopeAuthority(self._gate, scope, self._capture, VectorError),
+        return builders.vectors(
+            self._collections, self._vector_binding, scope, self._gate, self._capture
         )
 
     def build_models(self, scope: ExecutionScope) -> Models:
-        binding = self._model_binding
-        if binding is None or not self._aliases:
-            raise ModelError("capability_unavailable")
-        return create_models(
-            self._aliases,
-            binding.aliases,
-            binding.spend,
-            scope.principal,
-            ScopeAuthority(self._gate, scope, self._capture, ModelError),
+        return builders.models(
+            self._aliases, self._model_binding, scope, self._gate, self._capture
         )
 
     def build_catalog(self, scope: ExecutionScope) -> Catalog:
-        binding = self._governed_binding
-        if binding is None or not self._sources:
-            raise GovernedError("capability_unavailable")
-        return create_catalog(
-            self._sources,
-            binding.executor,
-            binding.credentials,
-            scope.principal,
-            ScopeAuthority(self._gate, scope, self._capture, GovernedError),
+        return builders.catalog(
+            self._sources, self._governed_binding, scope, self._gate, self._capture
         )
 
     def build_realtime(self, scope: ExecutionScope) -> Realtime:
-        binding = self._realtime_binding
-        if binding is None or not self._realtime_specs:
-            raise RealtimeError("capability_unavailable")
-        return create_realtime(
-            binding.broker,
-            scope.principal,
-            ScopeAuthority(self._gate, scope, self._capture, RealtimeError),
+        return builders.realtime(
+            self._realtime_specs,
+            self._realtime_binding,
+            scope,
+            self._gate,
+            self._capture,
         )
 
     def build_graph(self, scope: ExecutionScope) -> Graph:
-        spec, binding = self._graph_spec, self._graph_binding
-        if spec is None or binding is None:
-            raise GraphError("capability_unavailable")
-        return create_graph(
-            spec,
-            binding.backend,
-            scope.principal,
-            ScopeAuthority(self._gate, scope, self._capture, GraphError),
+        return builders.graph(
+            self._graph_spec, self._graph_binding, scope, self._gate, self._capture
         )
 
     def build_notify(self, scope: ExecutionScope) -> Notifications:
-        binding = self._notify_binding
-        if binding is None:
-            raise NotifyError("capability_unavailable")
-        return create_notify(
-            self._channel_specs,
-            binding.channels,
-            binding.directory,
-            binding.ledger,
-            scope.principal,
-            ScopeAuthority(self._gate, scope, self._capture, NotifyError),
+        return builders.notify(
+            self._channel_specs, self._notify_binding, scope, self._gate, self._capture
         )
 
     def build_ontology(self, scope: ExecutionScope) -> Ontology:
@@ -474,6 +457,7 @@ __all__ = [
     "GovernedBindingConfig",
     "GraphBindingConfig",
     "JobsBindingConfig",
+    "MessagingBindingConfig",
     "ModelBindingConfig",
     "NotifyBindingConfig",
     "OntologyBindingConfig",

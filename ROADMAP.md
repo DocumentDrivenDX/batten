@@ -32,6 +32,7 @@ designed but not built. Nothing here is a claim about the current release.
 - **Governed data, remaining work.** `batten.governed` ships a Databricks SQL executor and a local SQLite catalog. Not built: a run against a workspace, token acquisition and refresh for each person, joins and aggregates, and lineage.
 - **AI model, remaining work.** `batten.model` ships aliases, budgets and two HTTPS providers. Not built: a run against a live service, durable spend, streaming, tool use and the `mcp` path for model-started writes.
 - **Vector search, remaining work.** `batten.vector` ships a SQLite store with exact ranking. Not built: the pgvector provider, an approximate index, deriving `readers` from a source record's grants, and keyword search.
+- **Messaging, remaining work.** `batten.messaging` ships queues, topics and a SQLite store. Not built: the PostgreSQL provider, `transactional_publish` and `stage`, operator redrive, topology reconciliation, per-owner fairness, a host-owned consumer loop, and UMF-qualified payload profiles.
 - **Remote object storage adapters.** Only the local filesystem store ships.
 - **Production identity.** The local host uses loopback development identities.
 - **More example apps.** Only the approval desk exists. Twelve were specified
