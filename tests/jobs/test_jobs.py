@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -7,6 +8,7 @@ from batten.jobs import (
     JobsError,
     JobSpec,
     ScheduleSpec,
+    Store,
     StoreBackend,
     Supervisor,
     create_jobs,
@@ -63,7 +65,7 @@ class Refusing:
         self.seen.append((operation, outcome, mutation))
 
 
-FACTORY = {"make": MemoryStore}
+FACTORY: dict[str, Callable[[], Store]] = {"make": MemoryStore}
 
 
 @pytest.fixture(params=["memory", "sqlite"], autouse=True)
@@ -400,7 +402,7 @@ async def test_sqlite_store_is_durable_and_never_double_claims(tmp_path):
     one, two = await asyncio.gather(first.claim(4, START), second.claim(4, START))
     ids = [c.record.run_id for c in one + two]
     assert len(ids) == len(set(ids)) == 6
-    assert sorted(c.inputs["n"] for c in one + two) == list(range(6))
+    assert sorted(str(c.inputs["n"]) for c in one + two) == [str(n) for n in range(6)]
     reopened = SqliteStore(path)
     assert {r.state for r in await reopened.runs("import", 10)} == {"running"}
     assert await reopened.interrupt_running(START) == 6
