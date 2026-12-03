@@ -53,6 +53,8 @@ ROOTS = {
     "mcp": ("contracts",),
     "secrets": (),
     "ontology": ("contracts",),
+    "jobs": ("contracts",),
+    "jobs.memory": ("jobs",),
     "ontology.arras": ("contracts", "ontology"),
     "capabilities": ("contracts", "secrets", "network.egress", "ontology"),
     "secrets.file": ("secrets",),

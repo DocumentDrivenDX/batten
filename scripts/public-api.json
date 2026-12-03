@@ -225,5 +225,35 @@
   ],
   "batten.ontology.arras": [
     "ArrasBackend"
+  ],
+  "batten.jobs": [
+    "Authority",
+    "Backend",
+    "Claimed",
+    "Clock",
+    "Executor",
+    "Job",
+    "JobSpec",
+    "Jobs",
+    "JobsContext",
+    "JobsError",
+    "Run",
+    "RunRecord",
+    "Schedule",
+    "ScheduleSpec",
+    "ScheduleState",
+    "Store",
+    "StoreBackend",
+    "Supervisor",
+    "create_jobs",
+    "due_firings",
+    "firing_key",
+    "job",
+    "parse_jobs",
+    "parse_schedules",
+    "schedule"
+  ],
+  "batten.jobs.memory": [
+    "MemoryStore"
   ]
 }
