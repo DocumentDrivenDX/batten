@@ -30,6 +30,12 @@ ROOTS = {
     "lintel": ("contracts", "runtime"),
     "umf_postgres": ("contracts", "tables"),
     "umf_postgres.local": ("contracts", "tables", "umf_postgres"),
+    "hosting.databricks": (
+        "contracts",
+        "runtime",
+        "hosting.local",
+        "umf_postgres.local",
+    ),
     "hosting.local": ("contracts", "runtime", "asgi", "tables", "umf_postgres.local"),
     "app.approval": ("contracts", "runtime", "tables", "asgi", "hosting.local"),
     "mcp": ("contracts",),
@@ -59,6 +65,7 @@ VENDORS = {
         "pgserver",
         "opentelemetry",
     },
+    "hosting.databricks": {"uvicorn", "starlette"},
     "hosting.local": {"opentelemetry", "uvicorn", "starlette"},
     "mcp": {"mcp"},
 }

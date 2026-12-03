@@ -1,0 +1,17 @@
+command:
+  - python
+  - -m
+  - batten.hosting.databricks
+  - time-tracker.bab
+  - deployment
+env:
+  - name: BATTEN_DATABASE_URL
+    valueFrom: batten-postgres-dsn
+  - name: BATTEN_POSTGRES_RESOURCE
+    value: postgres:example/time-tracker
+  - name: BATTEN_APP_ORIGIN
+    value: https://replace-with-app-host.example.org
+  - name: BATTEN_ENVIRONMENT_SHA256
+    value: replace-with-reviewed-environment-sha256
+  - name: BATTEN_AUDIT_DIRECTORY
+    value: /tmp/batten-audit

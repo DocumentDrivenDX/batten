@@ -1,0 +1,18 @@
+"""Prepared release artifact admission shared by optional deployment hosts."""
+
+from io import BytesIO
+
+from ._app_cli import _prepared
+from ._bundle import _archive_contents, parse_json
+from ._observations import LocalObservations
+
+
+def prepare_release(raw: bytes):
+    if len(raw) > 4 * 1024 * 1024:
+        raise ValueError("bundle archive exceeds size limit")
+    files = _archive_contents(BytesIO(raw))
+    artifact, command, title = _prepared(files)
+    return artifact, command, title, files["application.umf.json"]
+
+
+__all__ = ["LocalObservations", "parse_json", "prepare_release"]

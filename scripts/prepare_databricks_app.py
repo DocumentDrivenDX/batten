@@ -1,0 +1,136 @@
+"""Pin a Batten app release and hosted artifacts for the Databricks Apps adapter."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from batten.hosting.databricks._deployment import (
+    IDENTITY,
+    MAX_ARCHIVE,
+    MODULE,
+    PROFILE,
+    REQUIREMENT,
+    bounded,
+    digest,
+    installed_cohort,
+    load,
+    object_fields,
+    pin,
+)
+from batten.hosting.local.artifacts import parse_json, prepare_release
+
+
+def write_descriptor(directory: Path, kind: str, payload: dict[str, Any]) -> bytes:
+    namespace = f"batten.{kind}"
+    content = (
+        json.dumps(
+            {
+                "umf": "0.10.0",
+                "id": payload["id"],
+                "vocabularies": {namespace: {"version": "0.1.0"}},
+                "modules": [],
+                "extensions": {namespace: {"kind": kind, "version": "1", **payload}},
+            },
+            indent=2,
+        )
+        + "\n"
+    ).encode()
+    (directory / f"{kind}.umf.json").write_bytes(content)
+    return content
+
+
+def prepare(bundle: Path, folder: Path, identity_file: Path, resource: str) -> str:
+    archive = bounded(bundle, MAX_ARCHIVE)
+    artifact, _, _, source = prepare_release(archive)
+    release = pin(artifact.id, source)
+    identities = object_fields(
+        parse_json(bounded(identity_file).decode()),
+        "identityBindings roles",
+        "operator identity map",
+    )
+    artifacts = [
+        release,
+        pin("bundle", archive),
+        pin(PROFILE, bounded(folder / "worker.mjs", MAX_ARCHIVE)),
+        *(
+            pin(name, bounded(folder / name, MAX_ARCHIVE))
+            for name in ("app.js", "app.css")
+        ),
+    ]
+    consumer = pin(
+        f"{artifact.id}.composition",
+        write_descriptor(
+            folder,
+            "application",
+            {
+                "id": f"{artifact.id}.composition",
+                "sdk": "batten/0.1",
+                "requires": [REQUIREMENT],
+                "artifacts": artifacts,
+                "hooks": [],
+            },
+        ),
+    )
+    host = pin(
+        f"{artifact.id}.databricks-apps",
+        write_descriptor(
+            folder,
+            "host",
+            {
+                "id": f"{artifact.id}.databricks-apps",
+                "mode": "standalone",
+                "modules": [MODULE],
+                "identity": IDENTITY,
+                "limits": {"bytes": 1_048_576, "items": 1000, "depth": 32},
+                "cohort": installed_cohort(),
+                "bindings": [
+                    {
+                        "consumer": consumer,
+                        "requirement": "app-data",
+                        "provider": "batten.postgres.prepared-worker",
+                        "placement": "child-process",
+                        "ownership": "borrowed",
+                        "resource": resource,
+                        "settings": {},
+                    }
+                ],
+            },
+        ),
+    )
+    env = write_descriptor(
+        folder,
+        "environment",
+        {
+            "id": f"{artifact.id}.environment",
+            "application": {**consumer, "version": "1"},
+            "release": release,
+            "host": {**host, "version": "1"},
+            "access": {
+                "use": [entry["principal"] for entry in identities["identityBindings"]],
+                "manage": [],
+            },
+            "publish": {"publishers": [], "approvers": [], "approval": "none"},
+            "data": {"resource": resource, "migration": "preserve"},
+            **identities,
+        },
+    )
+    result = digest(env)
+    load(folder, bundle, result)
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("identities", type=Path)
+    parser.add_argument("resource")
+    args = parser.parse_args()
+    print(prepare(args.bundle, args.directory, args.identities, args.resource))
+
+
+if __name__ == "__main__":
+    main()

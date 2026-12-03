@@ -1,4 +1,21 @@
 {
+  "batten.hosting.local.artifacts": [
+    "LocalObservations",
+    "parse_json",
+    "prepare_release"
+  ],
+  "batten.umf_postgres.local.hosted_worker": [
+    "HostedWorkerPostgres",
+    "require_tls_dsn"
+  ],
+  "batten.umf_postgres.local.app_worker": [
+    "AppWorkerPostgres"
+  ],
+  "batten.umf_postgres.local.prepared": [
+    "GuardedPostgres",
+    "PreparedCommand",
+    "load_prepared"
+  ],
   "batten.storage": [
     "AbortReceipt",
     "Absent",

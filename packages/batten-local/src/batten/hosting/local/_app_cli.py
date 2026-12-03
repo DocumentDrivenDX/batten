@@ -1,0 +1,210 @@
+"""Compose a trusted bundled application worker with the local host."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from dataclasses import asdict
+from html import escape
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any, cast
+
+import uvicorn
+from batten.asgi import create_app
+from batten.contracts import (
+    ArtifactRef,
+    HostConfig,
+    HostServices,
+    Operation,
+    OperationCall,
+)
+from batten.runtime import create_host
+from batten.umf_postgres.local.app_worker import AppWorkerPostgres
+from batten.umf_postgres.local.prepared import PreparedCommand
+
+from ._bundle import check_application, parse_json
+from ._identity import LocalIdentities
+from ._observations import LocalObservations
+from ._server import ReadyServer
+
+
+def _digest(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+def _prepared(files: dict[str, bytes]) -> tuple[ArtifactRef, PreparedCommand, str]:
+    manifest = cast(dict[str, Any], parse_json(files["manifest.json"].decode("utf-8")))
+    if (
+        set(manifest) != {"format", "application", "prepared"}
+        or manifest["format"] != "batten.bundle/2"
+    ):
+        raise ValueError("unsupported prepared app manifest")
+    pins = {
+        name: _digest(value)
+        for name, value in files.items()
+        if name not in {"manifest.json", "application.umf.json"}
+    }
+    if manifest["prepared"] != pins:
+        raise ValueError("bundled prepared hashes differ")
+    artifact, _, doc = check_application(
+        manifest["application"], files["application.umf.json"]
+    )
+    value = cast(dict[str, Any], parse_json(files["prepared.json"].decode("utf-8")))
+    if (
+        value["format"] != "umf.app.local-postgres/1"
+        or value["sourceSha256"] != artifact.digest
+    ):
+        raise ValueError("prepared app profile or source differs")
+    declarations = doc["modules"]
+    operations = [
+        action["id"]
+        for module in cast(list[dict[str, Any]], declarations)
+        for action in module
+        .get("extensions", {})
+        .get("umf.actions", {})
+        .get("actions", [])
+    ]
+    if (
+        value["operations"] != operations
+        or len(set(operations)) != len(operations)
+        or "snapshot" in operations
+    ):
+        raise ValueError("prepared action inventory differs from the declaration")
+    title = doc.get("title", artifact.id)
+    if not isinstance(title, str):
+        raise ValueError("invalid app title")
+    return artifact, PreparedCommand(_digest(files["manifest.json"]), value), title
+
+
+async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> int:
+    artifact, command, title = _prepared(files)
+    data = (args.data or Path(".local/bundles") / artifact.digest).resolve()
+    if args.init and args.prepared_sha256 != command.digest:
+        raise ValueError(
+            "review the prepared archive and supply its manifest digest via --prepared-sha256 with --init"
+        )
+    if not args.init and (
+        not (data / "prepared.sha256").is_file()
+        or (data / "prepared.sha256").read_text() != command.digest
+    ):
+        raise ValueError(
+            "bundled app needs explicit initialization with its trusted manifest digest"
+        )
+    if args.prepared is not None or args.prepared_sha256 not in (None, command.digest):
+        raise ValueError("prepared sidecars are unavailable for this manifest")
+    with TemporaryDirectory(prefix="batten-worker-") as name:
+        root = Path(name)
+        for path in ("application.umf.json", "worker.mjs"):
+            (root / path).write_bytes(files[path])
+        _renderer(root, files, title, command)
+        return await _run(args, artifact, command, data, root)
+
+
+def _renderer(
+    root: Path, files: dict[str, bytes], title: str, command: PreparedCommand
+) -> None:
+    assets = root / "web"
+    assets.mkdir()
+    heading = escape(title)
+    body = f"<h1>{heading}</h1><p>Local app operation API</p>"
+    if "app.js" in files:
+        for name in ("app.js", "app.css"):
+            (assets / name).write_bytes(files[name])
+        definition = json.loads(files["application.umf.json"])
+        for payload in definition.get("extensions", {}).values():
+            if isinstance(payload, dict):
+                cast(dict[str, Any], payload).pop("samples", None)
+        (assets / "definition.json").write_text(
+            json.dumps(definition), encoding="utf-8"
+        )
+        actors = [
+            {k: actor[k] for k in ("id", "name", "roles")}
+            for actor in command.actors.values()
+        ]
+        (assets / "actors.json").write_text(json.dumps(actors), encoding="utf-8")
+        body = (
+            '<link rel="stylesheet" href="/assets/app.css"><div id="app"></div>'
+            '<script type="module" src="/assets/app.js"></script>'
+        )
+    (assets / "index.html").write_text(
+        f'<!doctype html><html lang="en"><meta charset="utf-8"><title>{heading}</title>{body}',
+        encoding="utf-8",
+    )
+
+
+async def _run(
+    args: argparse.Namespace,
+    artifact: ArtifactRef,
+    command: PreparedCommand,
+    data: Path,
+    root: Path,
+) -> int:
+    if not 1024 <= args.port <= 65535:
+        raise ValueError("unprivileged loopback port required")
+    operations = (Operation("snapshot", False),) + tuple(
+        Operation(name, True) for name in command.value["operations"]
+    )
+    names = [operation.id for operation in operations]
+    people = {
+        actor_id: {"profile": actor, "operations": names}
+        for actor_id, actor in command.actors.items()
+    }
+    if args.operation is not None and (
+        args.operation not in names or args.actor not in people
+    ):
+        raise ValueError("explicit fixture actor and admitted operation required")
+    provider = AppWorkerPostgres(
+        data, command, root / "worker.mjs", root / "application.umf.json"
+    )
+    if args.init:
+        await provider.initialize()
+    identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
+    observations = LocalObservations(data, artifact.id, timeout_ms=30_000)
+    host = create_host(
+        HostConfig(artifact, operations, 1, 30.0),
+        HostServices(identities, observations, provider, "owned"),
+    )
+    try:
+        if args.operation is None:
+            origin = f"http://127.0.0.1:{args.port}"
+            server = ReadyServer(
+                uvicorn.Config(
+                    create_app(
+                        host,
+                        identities,
+                        root / "web",
+                        origin=origin,
+                        max_body_bytes=16_384,
+                    ),
+                    host="127.0.0.1",
+                    port=args.port,
+                    proxy_headers=False,
+                    access_log=False,
+                )
+            )
+            await server.serve()
+            return 0
+        inputs = parse_json(args.inputs)
+        if not isinstance(inputs, dict):
+            raise ValueError("operation inputs must be a JSON object")
+        actor = identities.resolve(identities.login(args.actor))
+        if actor is None:
+            raise ValueError("local fixture identity unavailable")
+        async with host:
+            if not await host.admit(artifact):
+                raise ValueError("bundled app admission refused")
+            outcome = await host.invoke(
+                OperationCall(
+                    args.operation,
+                    cast(dict[str, object], inputs),
+                    actor,
+                    args.key,
+                    args.phase,
+                )
+            )
+        print(json.dumps(asdict(outcome), ensure_ascii=False))
+        return 0 if outcome.status == "succeeded" else 1
+    finally:
+        await observations.aclose()

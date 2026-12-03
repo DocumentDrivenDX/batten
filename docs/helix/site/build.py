@@ -20,6 +20,7 @@ DESCRIPTION = "Batten: declarative AI applications with explicit platform choice
 PAGES = [
     ("index", "Overview"),
     ("composition", "Compose"),
+    ("deployment-schemas", "Schemas"),
     ("hosting", "Hosting"),
     ("integrations", "Platform"),
     ("architecture", "Architecture"),

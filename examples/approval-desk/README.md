@@ -49,6 +49,33 @@ receipts; Weft owns SQL planning. App procedural hooks validate public inputs an
 map outcomes through Batten's table port. The UI is an authored TypeScript DOM
 application; it does not claim a declarative UI engine or ux-builder integration.
 
+## Run with deployment documents
+
+The local example accepts a directory with `application.umf.json`,
+`host.umf.json`, and `environment.umf.json`. These use the proposed
+[Batten deployment vocabularies](../../docs/helix/guide/developer/deployment-schemas.md).
+The composition pins the packaged Approval Desk model. It names one required
+`batten.data.relational/1` capability. The host selects the
+`batten.local.postgres` provider, the `local:approval-desk` resource and
+the same settings fields as `local.toml`. The environment pins the model,
+composition and host, and may override the PostgreSQL binding for the exact
+consumer and requirement. The [integration fixture](../../tests/local/test_deployment.py)
+shows how to generate the documents and compute their pins.
+
+The loader supports the example's local fixture users and an explicit
+`access.use` list. It checks the installed fixture distribution versions
+against the host's cohort pin. It refuses hooks, role remapping, secret
+bindings and publication approval policies. Once the documents are prepared,
+initialize a fresh data directory and invoke a read through the installed CLI.
+
+```sh
+.cache/approval-runtime/bin/batten-approval init --deployment ./deployment --data .local/approval-deployment
+.cache/approval-runtime/bin/batten-approval call --deployment ./deployment --data .local/approval-deployment --actor alex --operation list
+```
+
+Use an environment that includes `user:alex@example.org` in `access.use` for
+that call. The CLI checks the pins and bindings before starting PostgreSQL.
+
 Browser scenarios (Playwright, real PostgreSQL 18 through pgserver):
 
 ```sh

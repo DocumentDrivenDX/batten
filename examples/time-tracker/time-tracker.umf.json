@@ -1,0 +1,332 @@
+{
+  "umf": "0.10.0",
+  "id": "example.time-tracker",
+  "title": "Time tracker",
+  "vocabularies": {
+    "umf.tables": {
+      "version": "0.1.0"
+    }
+  },
+  "modules": [
+    {
+      "id": "time",
+      "namespace": "example.time",
+      "elements": [
+        {
+          "id": "id",
+          "kind": "field",
+          "name": "id",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {}
+        },
+        {
+          "id": "owner",
+          "kind": "field",
+          "name": "owner",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {}
+        },
+        {
+          "id": "task",
+          "kind": "field",
+          "name": "task",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {}
+        },
+        {
+          "id": "minutes",
+          "kind": "field",
+          "name": "minutes",
+          "scalarType": "integer",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {}
+        },
+        {
+          "id": "entry",
+          "kind": "record",
+          "name": "Entry",
+          "members": [
+            {
+              "module": "time",
+              "element": "id"
+            },
+            {
+              "module": "time",
+              "element": "owner"
+            },
+            {
+              "module": "time",
+              "element": "task"
+            },
+            {
+              "module": "time",
+              "element": "minutes"
+            }
+          ],
+          "keys": [
+            {
+              "id": "primary",
+              "name": "Primary",
+              "fields": [
+                {
+                  "module": "time",
+                  "element": "id"
+                }
+              ],
+              "primary": true
+            }
+          ],
+          "extensions": {}
+        }
+      ],
+      "extensions": {
+        "umf.tables": {
+          "profile": "postgresql18/0.1",
+          "tables": [
+            {
+              "id": "entries",
+              "record": {
+                "module": "time",
+                "element": "entry"
+              },
+              "name": "entries",
+              "columns": [
+                {
+                  "field": {
+                    "module": "time",
+                    "element": "id"
+                  },
+                  "name": "id",
+                  "nativeType": {
+                    "kind": "text"
+                  },
+                  "immutable": true
+                },
+                {
+                  "field": {
+                    "module": "time",
+                    "element": "owner"
+                  },
+                  "name": "owner",
+                  "nativeType": {
+                    "kind": "text"
+                  },
+                  "immutable": true
+                },
+                {
+                  "field": {
+                    "module": "time",
+                    "element": "task"
+                  },
+                  "name": "task",
+                  "nativeType": {
+                    "kind": "text"
+                  }
+                },
+                {
+                  "field": {
+                    "module": "time",
+                    "element": "minutes"
+                  },
+                  "name": "minutes",
+                  "nativeType": {
+                    "kind": "int8"
+                  }
+                }
+              ],
+              "indexes": [],
+              "checks": [],
+              "foreignKeys": [],
+              "policy": {
+                "mode": "native-rls",
+                "person": {
+                  "select": {
+                    "kind": "owner",
+                    "field": {
+                      "module": "time",
+                      "element": "owner"
+                    }
+                  },
+                  "insert": {
+                    "kind": "owner",
+                    "field": {
+                      "module": "time",
+                      "element": "owner"
+                    }
+                  },
+                  "update": {
+                    "kind": "deny"
+                  },
+                  "delete": {
+                    "kind": "deny"
+                  }
+                },
+                "batch": {
+                  "select": {
+                    "kind": "deny"
+                  },
+                  "insert": {
+                    "kind": "deny"
+                  },
+                  "update": {
+                    "kind": "deny"
+                  },
+                  "delete": {
+                    "kind": "deny"
+                  }
+                }
+              }
+            }
+          ],
+          "seedSets": [],
+          "commands": [
+            {
+              "version": "umf.table-operation/0.1",
+              "id": "list_time",
+              "parameters": [],
+              "consistency": "statement",
+              "replay": "none",
+              "body": {
+                "kind": "read",
+                "table": "entries",
+                "fields": [
+                  {
+                    "module": "time",
+                    "element": "id"
+                  },
+                  {
+                    "module": "time",
+                    "element": "owner"
+                  },
+                  {
+                    "module": "time",
+                    "element": "task"
+                  },
+                  {
+                    "module": "time",
+                    "element": "minutes"
+                  }
+                ],
+                "where": {
+                  "op": "all"
+                },
+                "orderBy": [
+                  {
+                    "field": {
+                      "module": "time",
+                      "element": "id"
+                    },
+                    "direction": "asc"
+                  }
+                ],
+                "result": "page",
+                "cursorKey": "primary",
+                "maxRows": 50
+              }
+            },
+            {
+              "version": "umf.table-operation/0.1",
+              "id": "log_time",
+              "parameters": [
+                {
+                  "id": "id",
+                  "field": {
+                    "module": "time",
+                    "element": "id"
+                  }
+                },
+                {
+                  "id": "task",
+                  "field": {
+                    "module": "time",
+                    "element": "task"
+                  }
+                },
+                {
+                  "id": "minutes",
+                  "field": {
+                    "module": "time",
+                    "element": "minutes"
+                  }
+                }
+              ],
+              "consistency": "transaction",
+              "replay": "caller-key-required",
+              "body": {
+                "kind": "insert",
+                "table": "entries",
+                "values": [
+                  {
+                    "field": {
+                      "module": "time",
+                      "element": "id"
+                    },
+                    "value": {
+                      "kind": "parameter",
+                      "parameter": "id"
+                    }
+                  },
+                  {
+                    "field": {
+                      "module": "time",
+                      "element": "owner"
+                    },
+                    "value": {
+                      "kind": "currentPrincipal"
+                    }
+                  },
+                  {
+                    "field": {
+                      "module": "time",
+                      "element": "task"
+                    },
+                    "value": {
+                      "kind": "parameter",
+                      "parameter": "task"
+                    }
+                  },
+                  {
+                    "field": {
+                      "module": "time",
+                      "element": "minutes"
+                    },
+                    "value": {
+                      "kind": "parameter",
+                      "parameter": "minutes"
+                    }
+                  }
+                ],
+                "returning": [
+                  {
+                    "module": "time",
+                    "element": "id"
+                  },
+                  {
+                    "module": "time",
+                    "element": "owner"
+                  },
+                  {
+                    "module": "time",
+                    "element": "task"
+                  },
+                  {
+                    "module": "time",
+                    "element": "minutes"
+                  }
+                ],
+                "maxRows": 1
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
