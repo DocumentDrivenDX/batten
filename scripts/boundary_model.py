@@ -35,6 +35,8 @@ ROOTS = {
         "runtime",
         "hosting.local",
         "umf_postgres.local",
+        "jobs",
+        "jobs.databricks",
     ),
     "hosting.local": (
         "contracts",

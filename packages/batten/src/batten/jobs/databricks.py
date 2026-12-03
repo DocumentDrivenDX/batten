@@ -51,7 +51,7 @@ class Factories(Protocol):
 
     def cron(self, quartz: str, timezone: str, paused: bool) -> object: ...
 
-    def parameters(self, names: Sequence[str]) -> object: ...
+    def parameters(self, defaults: Mapping[str, str]) -> object: ...
 
     def settings(self, **fields: object) -> object: ...
 
@@ -79,12 +79,39 @@ class SdkFactories:
             else jobs.PauseStatus.UNPAUSED,
         )
 
-    def parameters(self, names: Sequence[str]) -> object:
+    def parameters(self, defaults: Mapping[str, str]) -> object:
         definition = self._sdk.JobParameterDefinition
-        return [definition(name=name, default="") for name in names]
+        return [definition(name=n, default=v) for n, v in defaults.items()]
 
     def settings(self, **fields: object) -> object:
         return self._sdk.JobSettings(**fields)
+
+
+class JsonFactories:
+    """`Factories` that produce the Jobs API's plain JSON objects.
+
+    With `DatabricksJobs.definitions()` this renders job definitions for
+    `databricks jobs create --json` without importing the SDK.
+    """
+
+    def __init__(self, task_for: Callable[[str, str], object]) -> None:
+        self._task_for = task_for
+
+    def task(self, name: str, function: str) -> object:
+        return self._task_for(name, function)
+
+    def cron(self, quartz: str, timezone: str, paused: bool) -> object:
+        return {
+            "quartz_cron_expression": quartz,
+            "timezone_id": timezone,
+            "pause_status": "PAUSED" if paused else "UNPAUSED",
+        }
+
+    def parameters(self, defaults: Mapping[str, str]) -> object:
+        return [{"name": n, "default": v} for n, v in defaults.items()]
+
+    def settings(self, **fields: object) -> object:
+        return dict(fields)
 
 
 def _items(value: object) -> list[object]:
@@ -151,10 +178,13 @@ class DatabricksJobs:
     def _definition(
         self, name: str, function: str, *, schedule: object | None, spec: JobSpec | None
     ) -> Mapping[str, object]:
+        defaults = dict.fromkeys(PARAMETERS, "")
+        defaults.update(function=function, inputs="{}")
+        defaults["started_by"] = "" if spec else "schedule"
         fields: dict[str, object] = {
             "name": name,
             "tasks": [self._factories.task(name, function)],
-            "parameters": self._factories.parameters(PARAMETERS),
+            "parameters": self._factories.parameters(defaults),
             "max_concurrent_runs": (spec.max_concurrency if spec else None) or 1,
         }
         if schedule is not None:
@@ -163,8 +193,8 @@ class DatabricksJobs:
             fields["timeout_seconds"] = -(-spec.timeout_ms // 1000)
         return fields
 
-    async def declare(self) -> dict[str, int]:
-        """Create or reset the Databricks job for every declared job and schedule."""
+    def definitions(self) -> dict[str, Mapping[str, object]]:
+        """The Databricks job definition for every declared job and schedule, by name."""
         wanted: list[tuple[str, Mapping[str, object]]] = []
         for spec in self._jobs.values():
             name = self._name("job", spec.id)
@@ -180,9 +210,14 @@ class DatabricksJobs:
                 name,
                 self._definition(name, item.function, schedule=cron, spec=None),
             ))
-        for name, fields in wanted:
+        return dict(wanted)
+
+    async def declare(self) -> dict[str, int]:
+        """Create or reset the Databricks job for every declared job and schedule."""
+        wanted = self.definitions()
+        for name, fields in wanted.items():
             await self._upsert(name, fields)
-        return {name: self._ids[name] for name, _ in wanted}
+        return {name: self._ids[name] for name in wanted}
 
     async def _upsert(self, name: str, fields: Mapping[str, object]) -> None:
         try:
@@ -306,4 +341,10 @@ class DatabricksJobs:
         )
 
 
-__all__ = ["DatabricksJobs", "Factories", "SdkFactories", "run_state"]
+__all__ = [
+    "DatabricksJobs",
+    "Factories",
+    "JsonFactories",
+    "SdkFactories",
+    "run_state",
+]

@@ -264,6 +264,7 @@
   "batten.jobs.databricks": [
     "DatabricksJobs",
     "Factories",
+    "JsonFactories",
     "SdkFactories",
     "run_state"
   ]

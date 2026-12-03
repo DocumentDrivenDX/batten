@@ -19,8 +19,8 @@ class Factories:
             pause_status="PAUSED" if paused else "UNPAUSED",
         )
 
-    def parameters(self, names):
-        return list(names)
+    def parameters(self, defaults):
+        return dict(defaults)
 
     def settings(self, **fields):
         return NS(**fields)
@@ -101,7 +101,12 @@ async def test_declare_creates_then_resets_and_maps_the_schedule_to_quartz():
     assert set(ids) == {"batten-app.job.import", "batten-app.schedule.nightly"}
     job = api.jobs[ids["batten-app.job.import"]].settings
     assert (job.max_concurrent_runs, job.timeout_seconds) == (2, 91)
-    assert job.parameters == ["function", "inputs", "run_key", "started_by"]
+    assert job.parameters == {
+        "function": "run-import",
+        "inputs": "{}",
+        "run_key": "",
+        "started_by": "",
+    }
     cron = api.jobs[ids["batten-app.schedule.nightly"]].settings.schedule
     assert (cron.quartz_cron_expression, cron.timezone_id) == (
         "0 30 6 ? * MON,TUE,WED,THU,FRI",
@@ -254,7 +259,7 @@ def test_sdk_factories_use_the_module_the_host_passes():
             },
         )
     ]
-    assert factories.parameters(["a"]) == [{"name": "a", "default": ""}]
+    assert factories.parameters({"a": "x"}) == [{"name": "a", "default": "x"}]
     assert factories.settings(name="n") == {"name": "n"}
     assert factories.task("n", "f") == ("n", "f")
     assert json.dumps({}) == "{}"

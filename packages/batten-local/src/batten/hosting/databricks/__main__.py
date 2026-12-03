@@ -3,25 +3,24 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
-from collections.abc import AsyncGenerator, Generator
-from contextlib import asynccontextmanager, contextmanager
+import sys
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from html import escape
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import cast
 from urllib.parse import urlsplit
 
 import uvicorn
 from batten.contracts import Actor, HostConfig, HostServices, Operation, OperationCall
 from batten.hosting.local.artifacts import LocalObservations, parse_json
+from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.runtime import create_host
-from batten.umf_postgres.local.hosted_worker import (
-    HostedWorkerPostgres,
-    require_tls_dsn,
-)
+from batten.umf_postgres.local.hosted_worker import require_tls_dsn
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
@@ -29,6 +28,8 @@ from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from ._deployment import Deployment, load
+from ._job import JobRequest, request_from, run_job, summary, wheel_task
+from ._stage import stage
 
 _HEADERS = {
     "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -59,24 +60,6 @@ class DatabricksIdentity:
             entry is not None
             and actor.session == entry["id"]
             and actor.kind == "person"
-        )
-
-
-@contextmanager
-def stage(
-    deployment: Deployment, dsn: str
-) -> Generator[tuple[HostedWorkerPostgres, Path], None, None]:
-    with TemporaryDirectory(prefix="batten-databricks-") as directory:
-        root = Path(directory)
-        worker = root / "worker.mjs"
-        source = root / "application.umf.json"
-        worker.write_bytes(deployment.worker)
-        source.write_bytes(deployment.source)
-        yield (
-            HostedWorkerPostgres(
-                worker, source, deployment.command, dsn, deployment.identities
-            ),
-            root,
         )
 
 
@@ -229,7 +212,80 @@ def create_app(deployment: Deployment, dsn: str, origin: str, audit: Path) -> St
     return app
 
 
+def admit(bundle: Path, deployment: Path) -> Deployment:
+    admitted = load(deployment, bundle, os.environ["BATTEN_ENVIRONMENT_SHA256"])
+    if os.environ["BATTEN_POSTGRES_RESOURCE"] != admitted.resource:
+        raise ValueError("selected PostgreSQL resource differs from deployment")
+    return admitted
+
+
+async def execute_job(
+    deployment: Deployment, dsn: str, audit: Path, request: JobRequest
+) -> int:
+    with stage(deployment, dsn) as (provider, _):
+        audit.mkdir(parents=True, exist_ok=True, mode=0o700)
+        log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
+        try:
+            outcome = await run_job(deployment, provider, log, request)
+        finally:
+            await log.aclose()
+    print(summary(outcome))
+    return 0 if outcome.status == "succeeded" else 1
+
+
+def job_command(argv: list[str]) -> int:
+    """`job BUNDLE DEPLOYMENT --function F ...`: run one declared function as the service principal."""
+    parser = argparse.ArgumentParser(prog="batten-databricks job")
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument("deployment", type=Path)
+    parser.add_argument("--function", required=True)
+    parser.add_argument("--inputs", default="{}")
+    parser.add_argument("--run-key", default="")
+    parser.add_argument("--run-id", default="")
+    parser.add_argument("--started-by", default="")
+    args = parser.parse_args(argv)
+    try:
+        admitted = admit(args.bundle, args.deployment)
+        request = request_from(
+            args.function, args.inputs, args.run_key, args.run_id, args.started_by
+        )
+        dsn = require_tls_dsn(os.environ["BATTEN_DATABASE_URL"])
+        audit = Path(os.environ["BATTEN_AUDIT_DIRECTORY"])
+        return asyncio.run(execute_job(admitted, dsn, audit, request))
+    except (KeyError, OSError, ValueError, RuntimeError) as error:
+        print(f"job refused: {error}", file=sys.stderr)
+        return 2
+
+
+def definitions_command(argv: list[str]) -> int:
+    """`job-definitions BUNDLE DEPLOYMENT`: print Jobs API definitions for `databricks jobs create`."""
+    parser = argparse.ArgumentParser(prog="batten-databricks job-definitions")
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument("deployment", type=Path)
+    parser.add_argument("--task-template", type=Path, required=True)
+    parser.add_argument("--bundle-path", required=True)
+    parser.add_argument("--deployment-path", required=True)
+    args = parser.parse_args(argv)
+    try:
+        plan = admit(args.bundle, args.deployment).jobs
+        if plan is None:
+            raise ValueError("deployment declares no jobs")
+        template = json.loads(args.task_template.read_text())
+        task = wheel_task(template, args.bundle_path, args.deployment_path)
+        backend = DatabricksJobs(
+            None, JsonFactories(task), plan.prefix, plan.jobs, plan.schedules
+        )
+        print(json.dumps(backend.definitions(), indent=2, sort_keys=True))
+        return 0
+    except (KeyError, OSError, ValueError) as error:
+        print(f"definitions refused: {error}", file=sys.stderr)
+        return 2
+
+
 def main() -> None:
+    commands = {"job": job_command, "job-definitions": definitions_command}
+    if len(sys.argv) > 1 and sys.argv[1] in commands:
+        raise SystemExit(commands[sys.argv[1]](sys.argv[2:]))
     parser = argparse.ArgumentParser(prog="python -m batten.hosting.databricks")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
@@ -237,11 +293,7 @@ def main() -> None:
     parser.add_argument("--seed-fixtures", action="store_true")
     args = parser.parse_args()
     try:
-        admitted = load(
-            args.deployment, args.bundle, os.environ["BATTEN_ENVIRONMENT_SHA256"]
-        )
-        if os.environ["BATTEN_POSTGRES_RESOURCE"] != admitted.resource:
-            raise ValueError("selected PostgreSQL resource differs from deployment")
+        admitted = admit(args.bundle, args.deployment)
         if args.provision:
             with stage(admitted, "") as (provider, _):
                 provider.provision(
