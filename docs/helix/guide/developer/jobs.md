@@ -119,13 +119,31 @@ day. `start` calls `run-now` with an `idempotency_token` derived from the job an
 Databricks reports `MAXIMUM_CONCURRENT_RUNS_REACHED` after the fact, so it appears as a
 failed run with code `backpressure`, not as a refused `start`.
 
+**Running a function in a Databricks job (App declares, host binds).** The standalone
+Databricks host ships `batten-databricks job`, which runs one declared function inside a
+Databricks job as a service principal. The application declares `jobs` and `schedules`
+requirements; the host binds them (provider `batten.jobs.databricks`, settings `prefix` and
+`runAs`) and names exactly one `service-principal:<id>` identity, with its roles, in the
+environment. That identity is not a user: it is excluded from `access.use` and the HTTP
+identity cannot resolve it. `scripts/prepare_databricks_app.py --jobs FILE` writes those
+documents from a file holding `jobs`, `schedules`, `prefix` and `resource`; list the
+service principal in the identities file as `service-principal:<id>`.
+`batten-databricks job-definitions` prints the job definitions (python wheel task
+`batten-databricks`) for `databricks jobs create --json`, and `DatabricksJobs.declare`
+creates them. The job needs `BATTEN_DATABASE_URL`, `BATTEN_ENVIRONMENT_SHA256`,
+`BATTEN_POSTGRES_RESOURCE` and `BATTEN_AUDIT_DIRECTORY`. The run key and function arrive as
+job parameters and the idempotency key is `sha256(function:run_key)[:32]`.
+
 ## Limits
 
 - **Databricks has not been exercised.** The adapter is tested against a fake with the
   SDK's method names and the SDK's request objects were checked for shape, but no workspace
   ran it.
-- **Batten ships no Databricks entry point.** Nothing yet runs a Batten function inside a
-  Databricks job; `task_for` is yours.
+- **The Databricks entry point is untested against a workspace and the generated worker.** The
+  service-principal identity carries an empty email; whether the generated hosted worker
+  accepts that is unverified.
+- **Declared hooks stay banned on Databricks**, so a deployed app starts runs only from
+  schedules or an operator, not from application hooks.
 - **Owner confirmation of a schedule** (`confirmation_required`) is not built.
 - **Databricks schedules do not recheck access at firing**; they run as the job's own
   `run_as` principal. Pause the schedule to stop it.

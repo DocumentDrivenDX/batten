@@ -23,8 +23,8 @@ designed but not built. Nothing here is a claim about the current release.
   TypeScript app in `examples/approval-desk`.
 - **Messaging** on PostgreSQL (CONTRACT-007 describes the intended shape).
 - **Jobs and schedules, remaining work.** `batten.jobs` ships (local SQLite and
-  supervisor, Databricks Jobs backend; ADR-018). Not built: running a Batten
-  function inside a Databricks job, a cron-driven tick, owner confirmation of a
+  supervisor, Databricks Jobs backend; ADR-018). The Databricks job entry point
+  ships but is untested. Not built: a cron-driven tick, owner confirmation of a
   schedule, and any run against a real workspace.
 - **Remote object storage adapters.** Only the local filesystem store ships.
 - **Production identity.** The local host uses loopback development identities.

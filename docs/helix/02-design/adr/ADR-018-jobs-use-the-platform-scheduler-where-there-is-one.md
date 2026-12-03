@@ -77,7 +77,10 @@ signed in, cannot.
   fact; it cannot express a cron restricting both day-of-month and weekday; it does not
   recheck access at firing.
 - Local runs are bounded by the host's per-call timeout.
-- Batten ships no Databricks entry point, so a host must supply the task.
+- The Databricks entry point exists (`batten-databricks job`) and extends admission: the
+  application declares `jobs`/`schedules`, the host binds them with one service principal.
+  Hooks stay banned there, so only schedules and operator-started runs are practical. It
+  has not run against a workspace or the real worker.
 
 **Drift signals to watch**: a second store implementation whose tests differ from the
 shared suite; a backend that re-executes `interrupted` runs.

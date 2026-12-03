@@ -65,7 +65,7 @@ behind them.
 | UMF/Weft provider | `batten.umf_postgres` | `novirhyza-batten-local` | `UmfTableProvider` over UMF/Weft tables on PostgreSQL 18, with generated read, batch, command, relationship and connection routes | PostgreSQL 18 via pgserver only |
 | Local host | `batten.hosting.local` | `novirhyza-batten-local` | `LocalApplication`, `LocalSettings`, `LocalRuntime` | Not an embedded or production host |
 | Capability wiring | `batten.capabilities` | `novirhyza-batten` | Admits declared secrets, connections, ontology, jobs and schedules against operator bindings; per-invocation contexts bound to a live scope with required audit; application hooks | Does not load host profiles |
-| Jobs | `batten.jobs` | `novirhyza-batten` | Declared jobs and schedules: idempotent start by run key, cron and ISO interval recurrence in a zone, catch-up, pause, access recheck, a supervisor, an in-memory and a SQLite store, and a Databricks Jobs backend | Databricks backend not run against a workspace; no Databricks entry point; no cron command |
+| Jobs | `batten.jobs` | `novirhyza-batten` | Declared jobs and schedules: idempotent start by run key, cron and ISO interval recurrence in a zone, catch-up, pause, access recheck, a supervisor, an in-memory and a SQLite store, and a Databricks Jobs backend | Databricks backend not run against a workspace; Databricks job entry point untested against a workspace; no cron command |
 | Lintel GraphQL exposure | `batten.lintel` | `novirhyza-batten-local[lintel]` | GraphQL exposure of admitted operations, through the host's gates | CONTRACT-016; not mounted on the approval desk |
 
 Twelve further modules from [architecture.md](helix/02-design/architecture.md) are listed

@@ -6,8 +6,8 @@ the history; this module reconciles definitions, starts runs idempotently, and m
 state back. It imports no SDK: `api` is a `WorkspaceClient().jobs` (or anything shaped
 like it), and `Factories` builds the SDK's request objects.
 
-What the job's task executes is the host's decision (`Factories.task`); Batten does not
-yet ship an entry point that runs a function inside a Databricks job.
+What the job's task executes is the host's decision (`Factories.task`); the Databricks host
+profile supplies `batten-databricks job` for it.
 """
 
 from __future__ import annotations

@@ -265,7 +265,8 @@
       ],
       "gaps": [
         "Databricks backend tested against a fake of the SDK's jobs API, not a workspace",
-        "Batten ships no entry point that runs a function inside a Databricks job; the host supplies the task",
+        "The Databricks job entry point and its service-principal admission are untested against a workspace and the generated worker (empty service-principal email unverified)",
+        "Declared hooks are banned on Databricks, so deployed apps start runs only from schedules or operators",
         "Local runs are one admitted operation, bounded by the host's per-call timeout",
         "A recurring local schedule needs a running host or a script that calls the supervisor's tick; no cron command exists",
         "Owner confirmation of a schedule (confirmation_required) is not implemented",
