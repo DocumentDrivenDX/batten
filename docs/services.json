@@ -190,7 +190,10 @@
         "batten.umf_postgres.generated_read_v2",
         "batten.umf_postgres.generated_read_v3",
         "batten.umf_postgres.generated_relationship",
-        "batten.umf_postgres.generated_table"
+        "batten.umf_postgres.generated_table",
+        "batten.umf_postgres.local.app_worker",
+        "batten.umf_postgres.local.hosted_worker",
+        "batten.umf_postgres.local.prepared"
       ],
       "summary": "UmfTableProvider: TablePort over UMF/Weft tables on PostgreSQL 18, including generated read, batch, command, relationship and connection routes.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md",
@@ -209,7 +212,8 @@
       "kind": "module",
       "package": "novirhyza-batten-local",
       "imports": [
-        "batten.hosting.local"
+        "batten.hosting.local",
+        "batten.hosting.local.artifacts"
       ],
       "summary": "LocalApplication, LocalSettings and LocalRuntime: compose host, tables, ASGI app and a local PostgreSQL cluster. Also loads layered JSON capability profiles (`load_profile`) and runs application hooks.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md",

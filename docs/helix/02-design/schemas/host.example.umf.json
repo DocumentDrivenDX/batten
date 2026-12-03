@@ -1,0 +1,48 @@
+{
+  "umf": "0.10.0",
+  "id": "example.databricks-dev",
+  "vocabularies": {
+    "batten.host": {
+      "version": "0.1.0"
+    }
+  },
+  "modules": [],
+  "extensions": {
+    "batten.host": {
+      "kind": "host",
+      "id": "example.databricks-dev",
+      "version": "0.1.0",
+      "mode": "standalone",
+      "modules": [
+        {
+          "id": "batten.databricks.platform",
+          "version": "0.1.0"
+        }
+      ],
+      "bindings": [
+        {
+          "requirement": "app-data",
+          "provider": "databricks.lakebase",
+          "placement": "remote-worker",
+          "ownership": "borrowed",
+          "resource": "lakebase:example-db",
+          "settings": {},
+          "consumer": {
+            "id": "example.team-timesheets-composition",
+            "sha256": "8b03468b9ed228e1b74ca3049fb224485f080e477baaca9874f1765e44ca01d2"
+          }
+        }
+      ],
+      "identity": "databricks.apps.forwarded-user",
+      "limits": {
+        "bytes": 1048576,
+        "items": 1000,
+        "depth": 32
+      },
+      "cohort": {
+        "id": "example.databricks-dev",
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+      }
+    }
+  }
+}

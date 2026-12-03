@@ -1,4 +1,5 @@
-<!-- helix:publish audience=developer page=composition kind=explanation voice=onboarding budget=800 reviewed=2026-11-02/microsite_reader_review/c1f1be2f7f852967 -->
+<!-- helix:publish audience=developer page=composition kind=explanation voice=onboarding budget=800 -->
+<!-- helix:source docs/helix/02-design/contracts/CONTRACT-014-umf-vocabularies.md sha256:0c5b93fde38d1554 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-009-service-discovery-and-binding.md sha256:53b8b2e0e2ef2dc3 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-010-platform-assets.md sha256:37a6ebc7946ae5b4 -->
 <!-- helix:source docs/helix/01-frame/features/FEAT-009-composition-and-hosting.md sha256:ad49c3fcde9f276e -->
@@ -12,7 +13,9 @@ An application declares the capabilities it needs. A host selects installed prov
 
 ## Start with native meaning
 
-UMF documents describe data, actions and their native identities. Batten's proposed application extension connects those declarations to capability requirements and reviewed procedural hooks.
+UMF documents describe data, actions and their native identities. A separate Batten composition descriptor pins the portable app and declares capability requirements and reviewed procedural hooks.
+
+[Use the deployment schemas](deployment-schemas.md) to connect the composition descriptor, host profile and environment to a portable app release.
 
 A handler reference names an installed, admitted implementation. The reference grants no permission and installs no code.
 

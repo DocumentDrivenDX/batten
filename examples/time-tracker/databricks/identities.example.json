@@ -1,0 +1,15 @@
+{
+  "identityBindings": [
+    {
+      "principal": "user:employee@example.org",
+      "subject": "1001@1234",
+      "key": "priya"
+    }
+  ],
+  "roles": [
+    {
+      "role": "employee",
+      "principals": ["user:employee@example.org"]
+    }
+  ]
+}

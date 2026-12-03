@@ -1,0 +1,48 @@
+{
+  "umf": "0.10.0",
+  "id": "app.team-timesheets",
+  "title": "Fabricated team timesheets",
+  "vocabularies": {},
+  "modules": [
+    {
+      "id": "time",
+      "namespace": "example.timesheets",
+      "elements": [
+        {
+          "id": "id",
+          "kind": "field",
+          "name": "id",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {}
+        },
+        {
+          "id": "entry",
+          "kind": "record",
+          "name": "Entry",
+          "members": [
+            {
+              "module": "time",
+              "element": "id"
+            }
+          ],
+          "keys": [
+            {
+              "id": "pk",
+              "fields": [
+                {
+                  "module": "time",
+                  "element": "id"
+                }
+              ],
+              "primary": true,
+              "name": "Primary"
+            }
+          ],
+          "extensions": {}
+        }
+      ]
+    }
+  ]
+}

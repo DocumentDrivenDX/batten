@@ -7,14 +7,16 @@ import asyncio
 import hashlib
 import json
 import tomllib
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from importlib.resources import files
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from batten.asgi import AppListing
 from batten.contracts import ArtifactRef, Operation, OperationCall
 from batten.hosting.local import LocalApplication, LocalRuntime, LocalSettings
 
+from .deployment import load_deployment
 from .operations import ApprovalOperations
 
 
@@ -75,6 +77,9 @@ def application(model: Path, assets: Path) -> LocalApplication:
 
 
 async def run(args: argparse.Namespace) -> None:
+    if args.deployment is not None:
+        await run_deployment(args)
+        return
     config = await asyncio.to_thread(lambda: tomllib.loads(args.config.read_text()))
     if set(config) != {
         "port",
@@ -88,7 +93,31 @@ async def run(args: argparse.Namespace) -> None:
     definition = await asyncio.to_thread(
         application, args.model.resolve(), args.assets.resolve()
     )
-    runtime = LocalRuntime(definition, LocalSettings(args.data.resolve(), **config))
+    await run_local(args, definition, LocalSettings(args.data.resolve(), **config))
+
+
+async def run_deployment(args: argparse.Namespace) -> None:
+    selected = await asyncio.to_thread(
+        load_deployment, args.deployment, args.model.resolve(), args.data.resolve()
+    )
+    if args.command == "call" and args.actor not in selected.people:
+        raise ValueError("actor has no environment access")
+    with TemporaryDirectory(prefix="approval-model-") as temp:
+        model = Path(temp) / "approval.umf.json"
+        await asyncio.to_thread(model.write_bytes, selected.model)
+        definition = await asyncio.to_thread(application, model, args.assets.resolve())
+        people = {
+            subject: profile
+            for subject, profile in definition.people.items()
+            if subject in selected.people
+        }
+        await run_local(args, replace(definition, people=people), selected.settings)
+
+
+async def run_local(
+    args: argparse.Namespace, definition: LocalApplication, settings: LocalSettings
+) -> None:
+    runtime = LocalRuntime(definition, settings)
     if args.command == "init":
         await runtime.initialize()
         print("Initialized fabricated PostgreSQL 18 approval workspace.")
@@ -125,7 +154,9 @@ def main() -> None:
     )
     parser.add_argument("command", choices=["init", "serve", "call"])
     parser.add_argument("--data", type=Path, default=Path(".local/approval"))
-    parser.add_argument("--config", type=Path, default=resources / "local.toml")
+    config = parser.add_mutually_exclusive_group()
+    config.add_argument("--config", type=Path, default=resources / "local.toml")
+    config.add_argument("--deployment", type=Path, metavar="DIRECTORY")
     parser.add_argument(
         "--model", type=Path, default=resources / "models/approval.umf.json"
     )
