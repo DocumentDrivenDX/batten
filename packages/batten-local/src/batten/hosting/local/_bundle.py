@@ -7,7 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import BinaryIO, cast
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
 from batten.contracts import ArtifactRef, Operation
@@ -112,30 +112,34 @@ def archive_files(path: Path) -> dict[str, bytes]:
     with path.open("rb") as stream:
         if stream.seek(0, 2) > _MAX_BYTES:
             raise ValueError("bundle archive exceeds size limit")
-        try:
-            with ZipFile(stream) as archive:
-                entries = archive.infolist()
-                names = {entry.orig_filename for entry in entries}
-                base = {_MANIFEST, _APPLICATION}
-                if len(entries) != len(names) or names not in (
-                    base,
-                    base | {"prepared.json", "worker.mjs"},
-                    base | {"prepared.json", "worker.mjs", "app.js", "app.css"},
-                ):
-                    raise ValueError(
-                        "expected exactly manifest.json and application.umf.json or a supported prepared inventory"
-                    )
-                if sum(entry.file_size for entry in entries) > _MAX_BYTES:
-                    raise ValueError("bundle contents exceed size limit")
-                if any(
-                    entry.flag_bits & 1
-                    or entry.compress_type not in {ZIP_STORED, ZIP_DEFLATED}
-                    for entry in entries
-                ):
-                    raise ValueError("unsupported bundle archive encoding")
-                return {name: archive.read(name) for name in names}
-        except (BadZipFile, EOFError) as error:
-            raise ValueError("invalid ZIP bundle") from error
+        return _archive_contents(stream)
+
+
+def _archive_contents(stream: BinaryIO) -> dict[str, bytes]:
+    try:
+        with ZipFile(stream) as archive:
+            entries = archive.infolist()
+            names = {entry.orig_filename for entry in entries}
+            base = {_MANIFEST, _APPLICATION}
+            if len(entries) != len(names) or names not in (
+                base,
+                base | {"prepared.json", "worker.mjs"},
+                base | {"prepared.json", "worker.mjs", "app.js", "app.css"},
+            ):
+                raise ValueError(
+                    "expected exactly manifest.json and application.umf.json or a supported prepared inventory"
+                )
+            if sum(entry.file_size for entry in entries) > _MAX_BYTES:
+                raise ValueError("bundle contents exceed size limit")
+            if any(
+                entry.flag_bits & 1
+                or entry.compress_type not in {ZIP_STORED, ZIP_DEFLATED}
+                for entry in entries
+            ):
+                raise ValueError("unsupported bundle archive encoding")
+            return {name: archive.read(name) for name in names}
+    except (BadZipFile, EOFError) as error:
+        raise ValueError("invalid ZIP bundle") from error
 
 
 def read_application(path: Path) -> tuple[ArtifactRef, bytes, dict[str, object]]:

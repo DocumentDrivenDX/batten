@@ -34,7 +34,14 @@ def edge(source: str, target: str, symbol: str) -> None:
             top in {"importlib", "runpy", "subprocess"}
             and target != "importlib.resources"
             and (source, target, symbol)
-            != ("approval_desk.deployment", "importlib.metadata", "version")
+            not in {
+                ("approval_desk.deployment", "importlib.metadata", "version"),
+                (
+                    "batten.hosting.databricks._deployment",
+                    "importlib.metadata",
+                    "version",
+                ),
+            }
             and not (
                 source == "batten.umf_postgres.local.app_worker"
                 and target == "subprocess"
@@ -67,6 +74,26 @@ def effects(tree: ast.AST, name: str) -> None:
                 (entry.asname or entry.name, statement.module + "." + entry.name)
                 for entry in statement.names
             )
+    # Databricks supplies explicit operator inputs to its deployment entry point.
+    deployment_inputs = {
+        node.value
+        for node in ast.walk(tree)
+        if name == "batten.hosting.databricks.__main__"
+        and isinstance(node, ast.Subscript)
+        and isinstance(node.ctx, ast.Load)
+        and ast.unparse(node.value) == "os.environ"
+        and isinstance(node.slice, ast.Constant)
+        and node.slice.value
+        in {
+            "BATTEN_ENVIRONMENT_SHA256",
+            "BATTEN_POSTGRES_RESOURCE",
+            "BATTEN_PROVISION_DATABASE_URL",
+            "BATTEN_DATABASE_URL",
+            "BATTEN_APP_ORIGIN",
+            "BATTEN_AUDIT_DIRECTORY",
+            "DATABRICKS_APP_PORT",
+        }
+    }
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and aliases.get(node.id) in {
             "os.environ",
@@ -85,7 +112,10 @@ def effects(tree: ast.AST, name: str) -> None:
             text = ast.unparse(node)
             head, *tail = text.split(".")
             text = ".".join([aliases.get(head, head), *tail])
-            if text in {"sys.path", "os.environ", "os.getenv"}:
+            if (
+                text in {"sys.path", "os.environ", "os.getenv"}
+                and node not in deployment_inputs
+            ):
                 raise ValueError(f"{name}: ambient configuration/path mutation")
 
 

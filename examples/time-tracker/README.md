@@ -120,3 +120,6 @@ batten run time-tracker.bab
 
 The initialization command starts the app after provisioning the fresh
 local store. Stop it before running the second command.
+
+[Run the same archive on Databricks Apps](databricks/README.md) with separate
+deployment documents and hosted worker and renderer artifacts.

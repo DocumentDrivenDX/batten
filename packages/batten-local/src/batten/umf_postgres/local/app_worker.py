@@ -44,7 +44,7 @@ class AppWorkerPostgres(GuardedPostgres):
         )
 
     async def invoke(self, call: OperationCall) -> OperationOutcome:
-        if call.actor.subject not in self.command.actors:
+        if not self._accepts(call):
             return OperationOutcome("denied", call.key or "", {}, "FORBIDDEN")
         read = call.operation == "snapshot"
         if not read and call.operation not in self.command.value["operations"]:
@@ -54,6 +54,15 @@ class AppWorkerPostgres(GuardedPostgres):
         if not read and (not call.key or call.phase not in {"invoke", "observe"}):
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
         return await settled(lambda: self._execute_app(call, read))
+
+    def _accepts(self, call: OperationCall) -> bool:
+        return call.actor.subject in self.command.actors
+
+    def _identity_input(self, call: OperationCall) -> dict[str, Any]:
+        return {"actor": call.actor.subject}
+
+    def _receipt_identity(self, call: OperationCall) -> object:
+        return call.actor.subject
 
     def _execute_app(self, call: OperationCall, read: bool) -> OperationOutcome:
         key = call.key or ""
@@ -92,7 +101,7 @@ class AppWorkerPostgres(GuardedPostgres):
         key = call.key or ""
         binding = hashlib.sha256(
             json.dumps(
-                [call.actor.subject, call.operation, dict(call.inputs)],
+                [self._receipt_identity(call), call.operation, dict(call.inputs)],
                 sort_keys=True,
             ).encode()
         ).hexdigest()
@@ -122,7 +131,7 @@ class AppWorkerPostgres(GuardedPostgres):
         self, connection: psycopg.Connection[Any], call: OperationCall
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         inputs = json.dumps({
-            "actor": call.actor.subject,
+            **self._identity_input(call),
             "operation": call.operation,
             "inputs": dict(call.inputs),
             "records": self._rows(connection),

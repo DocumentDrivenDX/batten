@@ -117,29 +117,33 @@ class GuardedPostgres:
         server = get_server(self.data / "pgdata", cleanup_mode="stop")
         try:
             with psycopg.connect(server.get_uri()) as connection:
-                if connection.info.server_version // 10000 != 18:
-                    raise ValueError("PostgreSQL 18 required")
-                connection.execute("CREATE ROLE batten_guard_owner NOLOGIN")
-                connection.execute("CREATE ROLE batten_guard_runner NOLOGIN")
-                connection.execute("CREATE ROLE batten_guard_batch NOLOGIN")
-                connection.execute("CREATE SCHEMA app_data")
-                for statement in steps:
-                    connection.execute(cast(LiteralString, statement))
-                _seed(connection, self.command)
-                self._grant_mutations(connection)
-                connection.execute("CREATE SCHEMA batten_guard")
-                connection.execute(
-                    "CREATE TABLE batten_guard.receipts (key text PRIMARY KEY, binding text NOT NULL, code text, result jsonb)"
-                )
-                connection.execute(
-                    "GRANT USAGE ON SCHEMA batten_guard TO batten_guard_runner"
-                )
-                connection.execute(
-                    "GRANT SELECT, INSERT ON batten_guard.receipts TO batten_guard_runner"
-                )
+                self._install(connection, steps, seed=True)
             (self.data / "prepared.sha256").write_text(self.command.digest)
         finally:
             server.cleanup()
+
+    def _install(
+        self, connection: psycopg.Connection[Any], steps: list[str], *, seed: bool
+    ) -> None:
+        if connection.info.server_version // 10000 != 18:
+            raise ValueError("PostgreSQL 18 required")
+        connection.execute("CREATE ROLE batten_guard_owner NOLOGIN")
+        connection.execute("CREATE ROLE batten_guard_runner NOLOGIN")
+        connection.execute("CREATE ROLE batten_guard_batch NOLOGIN")
+        connection.execute("CREATE SCHEMA app_data")
+        for statement in steps:
+            connection.execute(cast(LiteralString, statement))
+        if seed:
+            _seed(connection, self.command)
+        self._grant_mutations(connection)
+        connection.execute("CREATE SCHEMA batten_guard")
+        connection.execute(
+            "CREATE TABLE batten_guard.receipts (key text PRIMARY KEY, binding text NOT NULL, code text, result jsonb)"
+        )
+        connection.execute("GRANT USAGE ON SCHEMA batten_guard TO batten_guard_runner")
+        connection.execute(
+            "GRANT SELECT, INSERT ON batten_guard.receipts TO batten_guard_runner"
+        )
 
     def _grant_mutations(self, connection: psycopg.Connection[Any]) -> None:
         connection.execute(
