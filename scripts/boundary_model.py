@@ -55,6 +55,7 @@ ROOTS = {
     "ontology": ("contracts",),
     "jobs": ("contracts",),
     "jobs.memory": ("jobs",),
+    "jobs.sqlite": ("jobs",),
     "ontology.arras": ("contracts", "ontology"),
     "capabilities": ("contracts", "secrets", "network.egress", "ontology"),
     "secrets.file": ("secrets",),

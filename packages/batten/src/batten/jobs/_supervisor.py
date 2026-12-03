@@ -83,6 +83,10 @@ class Supervisor:
         await self._cancel_flagged()
         await self._start_queued(now)
 
+    async def recover(self) -> int:
+        """Fail runs a previous process left running. Call once, before the first `tick`."""
+        return await self._store.interrupt_running(self._clock())
+
     async def drain(self) -> None:
         """Wait for runs started by this supervisor; used by tests and by shutdown."""
         while self._tasks:

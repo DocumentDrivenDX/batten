@@ -16,6 +16,7 @@ from batten.jobs import (
 )
 from batten.jobs._cron import next_firings, recurrence
 from batten.jobs.memory import MemoryStore
+from batten.jobs.sqlite import SqliteStore
 
 START = datetime(2026, 1, 5, 12, 0, tzinfo=UTC)  # a Monday
 ACTOR = Actor("ada")
@@ -62,9 +63,21 @@ class Refusing:
         self.seen.append((operation, outcome, mutation))
 
 
+FACTORY = {"make": MemoryStore}
+
+
+@pytest.fixture(params=["memory", "sqlite"], autouse=True)
+def store_kind(request, tmp_path):
+    if request.param == "memory":
+        FACTORY["make"] = MemoryStore
+    else:
+        counter = iter(range(1000))
+        FACTORY["make"] = lambda: SqliteStore(tmp_path / f"jobs{next(counter)}.db")
+
+
 def client(jobs=(), schedules=(), authority=None, clock=None, store=None):
     clock = clock or Clock()
-    store = store or MemoryStore()
+    store = store or FACTORY["make"]()
     return create_jobs(
         jobs, schedules, StoreBackend(store, clock), ACTOR, authority, clock
     ), store
@@ -368,3 +381,43 @@ async def test_next_firings_uses_the_schedule_zone():
     ]
     with pytest.raises(JobsError, match="invalid_request"):
         await jobs.schedule("daily").next_firings(0)
+
+
+async def test_sqlite_store_is_durable_and_never_double_claims(tmp_path):
+    path = tmp_path / "shared.db"
+    spec = JobSpec("import", "run-import")
+    first, second = SqliteStore(path), SqliteStore(path)
+    for n in range(6):
+        await first.insert_run(
+            spec,
+            f"k{n}",
+            {"n": n},
+            origin="api",
+            schedule=None,
+            started_by="ada",
+            now=START,
+        )
+    one, two = await asyncio.gather(first.claim(4, START), second.claim(4, START))
+    ids = [c.record.run_id for c in one + two]
+    assert len(ids) == len(set(ids)) == 6
+    assert sorted(c.inputs["n"] for c in one + two) == list(range(6))
+    reopened = SqliteStore(path)
+    assert {r.state for r in await reopened.runs("import", 10)} == {"running"}
+    assert await reopened.interrupt_running(START) == 6
+    records = await reopened.runs("import", 10)
+    assert {(r.state, r.code) for r in records} == {("failed", "interrupted")}
+
+
+async def test_supervisor_recover_fails_orphaned_runs_without_rerunning_them():
+    spec = JobSpec("import", "run-import")
+    jobs, store = client([spec])
+    run = await jobs.job("import").start({}, run_key="k")
+    await store.claim(1, START)  # a previous process claimed it, then died
+    runner = Recorder()
+    supervisor = Supervisor(store, runner, [spec], clock=Clock())
+    assert await supervisor.recover() == 1
+    await supervisor.tick()
+    await supervisor.drain()
+    assert runner.ran == []
+    record = await run.record()
+    assert (record.state, record.code) == ("failed", "interrupted")

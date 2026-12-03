@@ -103,6 +103,12 @@ class MemoryStore:
             self._flagged.add(run_id)
         return self._runs[run_id]
 
+    async def interrupt_running(self, now: datetime) -> int:
+        stuck = [r.run_id for r in self._runs.values() if r.state == "running"]
+        for run_id in stuck:
+            await self.finish(run_id, "failed", "interrupted", now)
+        return len(stuck)
+
     async def cancel_requested(self) -> frozenset[str]:
         return frozenset(self._flagged)
 

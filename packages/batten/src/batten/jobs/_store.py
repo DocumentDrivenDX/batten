@@ -59,6 +59,14 @@ class Store(Protocol):
         """Cancel a queued run; flag a running one for its supervisor."""
         ...
 
+    async def interrupt_running(self, now: datetime) -> int:
+        """Fail runs left `running` by a process that died; call only from the owner at startup.
+
+        Runs are at-most-once: an interrupted run is failed with code `interrupted`, never
+        silently re-executed, because the function may not be idempotent.
+        """
+        ...
+
     async def cancel_requested(self) -> frozenset[str]:
         """Ids of running runs someone asked to cancel."""
         ...

@@ -255,5 +255,8 @@
   ],
   "batten.jobs.memory": [
     "MemoryStore"
+  ],
+  "batten.jobs.sqlite": [
+    "SqliteStore"
   ]
 }
