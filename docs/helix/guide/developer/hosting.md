@@ -1,5 +1,6 @@
-<!-- helix:publish audience=developer page=hosting kind=explanation voice=onboarding budget=800 reviewed=2026-11-02/microsite_reader_review/fda22f74ac68bf22 -->
-<!-- helix:source docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md sha256:4f792bde222396d6 -->
+<!-- helix:publish audience=developer page=hosting kind=explanation voice=onboarding budget=800 -->
+<!-- helix:source docs/helix/02-design/contracts/CONTRACT-014-umf-vocabularies.md sha256:0c5b93fde38d1554 -->
+<!-- helix:source docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md sha256:a1d1a2c2619dc3f9 -->
 <!-- helix:source docs/helix/02-design/adr/ADR-008-independent-composition-axes.md sha256:55626555379d1780 -->
 <!-- helix:source docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md sha256:496f18dd0d526258 -->
 <!-- helix:source docs/helix/02-design/adr/ADR-004-public-async-host-api.md sha256:7e563f0b689d1140 -->
@@ -66,4 +67,4 @@ Deployment ownership differs from client lifetime. Stopping or removing an appli
 
 Profiles contain typed settings and opaque resource references. Trusted host services resolve identity and credentials. Application declarations cannot select another tenant or grant themselves provider access.
 
-[Read the host profile contract](https://github.com/DocumentDrivenDX/batten/blob/main/docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md).
+[Use the deployment schemas](deployment-schemas.md) to pin a host profile and set environment-specific bindings. [Read the host profile contract](https://github.com/DocumentDrivenDX/batten/blob/main/docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md).

@@ -1,0 +1,74 @@
+{
+  "umf": "0.10.0",
+  "id": "team-timesheets.dev",
+  "vocabularies": {
+    "batten.environment": {
+      "version": "0.1.0"
+    }
+  },
+  "modules": [],
+  "extensions": {
+    "batten.environment": {
+      "kind": "environment",
+      "id": "team-timesheets.dev",
+      "version": "1",
+      "title": "Team timesheets, dev workspace",
+      "application": {
+        "id": "example.team-timesheets-composition",
+        "sha256": "8b03468b9ed228e1b74ca3049fb224485f080e477baaca9874f1765e44ca01d2",
+        "version": "0.3.0"
+      },
+      "release": {
+        "id": "app.team-timesheets",
+        "sha256": "f2992818b986f5406dffdce226cf547b6e5dbe215822cf65a603c1ae352caaea"
+      },
+      "host": {
+        "id": "example.databricks-dev",
+        "version": "0.1.0",
+        "sha256": "771f4eb4166d6d2a7c79792dfd40de9622d0209e5d96ee4f244363c6df0562d4"
+      },
+      "bindings": [
+        {
+          "requirement": "friday-reminder",
+          "provider": "databricks.jobs",
+          "placement": "remote-worker",
+          "ownership": "owned",
+          "resource": "job:team-timesheets-friday-reminder",
+          "settings": {},
+          "consumer": {
+            "id": "example.team-timesheets-composition",
+            "sha256": "8b03468b9ed228e1b74ca3049fb224485f080e477baaca9874f1765e44ca01d2"
+          }
+        }
+      ],
+      "access": {
+        "use": [
+          "group:example-staff"
+        ],
+        "manage": [
+          "user:owner@example.org"
+        ]
+      },
+      "publish": {
+        "publishers": [
+          "group:example-builders"
+        ],
+        "approvers": [
+          "user:owner@example.org"
+        ],
+        "approval": "required"
+      },
+      "roles": [],
+      "secrets": [
+        {
+          "purpose": "time-import-key",
+          "resource": "secret-scope:example-apps/team-timesheets--time-import-key"
+        }
+      ],
+      "data": {
+        "resource": "lakebase:example-db/live_team_timesheets",
+        "migration": "preserve"
+      }
+    }
+  }
+}

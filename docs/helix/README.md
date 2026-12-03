@@ -17,3 +17,9 @@ shipped packages. Some prose cites ADR-005, ADR-007, ADR-014, CONTRACT-002 and
 CONTRACT-011, which were removed with the 0.1.0a3 reset; they remain in git
 history. The approval desk model lives with the example at
 `examples/approval-desk/model/approval.umf.json`.
+
+[CONTRACT-014](02-design/contracts/CONTRACT-014-umf-vocabularies.md) proposes
+Batten-owned deployment vocabularies registered with UMF. Composition, host
+and environment documents are separate from the portable UMF app declaration.
+The packages cover structural validation. Runtime, provider and semantic
+admission work are outside this proposal.

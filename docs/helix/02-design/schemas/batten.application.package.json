@@ -1,0 +1,190 @@
+{
+  "id": "batten.application",
+  "version": "0.1.0",
+  "coreVersion": "0.10.0",
+  "description": "A Batten deployment composition descriptor, separate from the portable application declaration.",
+  "semantics": "Batten application composition profile 0.1 (CONTRACT-014). This deployment descriptor carries the application object of composition.schema.json and pins the portable UMF application in its artifact inventory. The deployment tool selects the SDK series. Declarative app authors need only the vocabularies of the portable app. Required capabilities that cannot be bound refuse admission; optional capabilities stay inactive. Structural validation does not establish eligibility. Unknown members are preserved.",
+  "scopes": [
+    "document"
+  ],
+  "capabilities": {
+    "validation": "structural",
+    "directions": [],
+    "evidence": [
+      "docs/helix/02-design/contracts/CONTRACT-014-umf-vocabularies.md"
+    ]
+  },
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:batten:batten.application:0.1.0",
+    "$ref": "#/$defs/application",
+    "$defs": {
+      "application": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "application"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sdk": {
+            "type": "string",
+            "minLength": 1
+          },
+          "requires": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/requirement"
+            }
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/artifact"
+            }
+          },
+          "hooks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/hook"
+            }
+          },
+          "ui": {
+            "$ref": "#/$defs/artifact"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "version",
+          "sdk",
+          "requires",
+          "artifacts",
+          "hooks"
+        ],
+        "additionalProperties": true
+      },
+      "requirement": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "interface": {
+            "$ref": "#/$defs/pin"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "interface",
+          "required"
+        ],
+        "additionalProperties": true
+      },
+      "pin": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "additionalProperties": true
+      },
+      "artifact": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "id",
+          "sha256"
+        ],
+        "additionalProperties": true
+      },
+      "hook": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target": {
+            "$ref": "#/$defs/target"
+          },
+          "handler": {
+            "$ref": "#/$defs/pin"
+          },
+          "requires": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/requirement"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "handler",
+          "requires"
+        ],
+        "additionalProperties": true
+      },
+      "target": {
+        "type": "object",
+        "properties": {
+          "artifact": {
+            "$ref": "#/$defs/artifact"
+          },
+          "module": {
+            "type": "string",
+            "minLength": 1
+          },
+          "element": {
+            "type": "string",
+            "minLength": 1
+          },
+          "member": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "artifact",
+          "module",
+          "element"
+        ],
+        "additionalProperties": true
+      }
+    }
+  }
+}
