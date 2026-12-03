@@ -54,10 +54,11 @@ class Source:
 
 
 class Gate:
-    host = None
+    def __init__(self):
+        self.host = None
 
     def scope_active(self, scope):
-        return self.host.scope_active(scope)
+        return self.host is not None and self.host.scope_active(scope)
 
 
 async def build(hooks):

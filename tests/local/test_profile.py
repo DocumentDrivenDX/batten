@@ -29,6 +29,7 @@ async def test_layers_merge_later_wins_and_build_bindings(tmp_path):
         },
     )
     profile = load_profile([base, site])
+    assert profile.secrets is not None and profile.egress is not None
     assert profile.secrets.bindings == {"crm-api": "crm-token"}
     assert await profile.secrets.source.read("crm-token") == "fabricated-profile-value"
     caps = profile.egress.caps
@@ -92,7 +93,9 @@ async def test_databricks_scope_source_via_injected_client(tmp_path):
         tmp_path / "db.json",
         {"secrets": {"databricks_scope": "prod", "purposes": {"crm-api": "crm-token"}}},
     )
-    source = load_profile([path], databricks_get=get).secrets.source
+    binding = load_profile([path], databricks_get=get).secrets
+    assert binding is not None
+    source = binding.source
     assert await source.read("crm-token") == "fabricated-scope-value"
     assert await source.read("missing") is None
     assert await source.read("../x") is None and ("prod", "../x") not in seen
