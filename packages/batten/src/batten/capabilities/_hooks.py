@@ -22,6 +22,7 @@ from batten.notify import Notifications
 from batten.ontology import Ontology
 from batten.realtime import Realtime
 from batten.secrets import Secrets
+from batten.vector import Vectors
 
 
 class Context(Protocol):
@@ -33,6 +34,8 @@ class Context(Protocol):
     def catalog(self) -> Catalog: ...
 
     def models(self) -> Models: ...
+
+    def vectors(self) -> Vectors: ...
 
     def graph(self) -> Graph: ...
 

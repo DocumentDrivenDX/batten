@@ -21,6 +21,7 @@ from batten.capabilities import (
     OntologyBindingConfig,
     RealtimeBindingConfig,
     SecretsBinding,
+    VectorBindingConfig,
     with_hooks,
 )
 from batten.contracts import (
@@ -70,6 +71,7 @@ class LocalApplication:
     realtime: RealtimeBindingConfig | None = None
     governed: GovernedBindingConfig | None = None
     models: ModelBindingConfig | None = None
+    vectors: VectorBindingConfig | None = None
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     job_subject: str | None = None
     job_interval_seconds: float = 15.0
@@ -168,6 +170,7 @@ class LocalRuntime:
             realtime=self._realtime_binding(),
             governed=application.governed,
             model=application.models,
+            vector=application.vectors,
         )
         if application.hooks:
             execution = with_hooks(execution, application.hooks, self.capabilities)

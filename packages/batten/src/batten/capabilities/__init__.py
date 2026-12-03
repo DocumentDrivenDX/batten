@@ -8,6 +8,7 @@ live scope and write their audit through the host's required capture.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from typing import TypeVar, cast
 
 from batten.contracts import ExecutionScope
 from batten.governed import (
@@ -82,6 +83,13 @@ from batten.secrets import (
     create_secrets,
     parse_requirements,
 )
+from batten.vector import (
+    CollectionSpec,
+    VectorError,
+    Vectors,
+    create_vectors,
+    parse_collections,
+)
 
 from ._authority import Capture, ScopeAuthority, ScopeGate
 from ._bindings import (
@@ -94,6 +102,7 @@ from ._bindings import (
     OntologyBindingConfig,
     RealtimeBindingConfig,
     SecretsBinding,
+    VectorBindingConfig,
 )
 from ._hooks import (
     Context,
@@ -104,6 +113,7 @@ from ._hooks import (
     with_hooks,
 )
 
+T = TypeVar("T")
 SETTINGS_KEYS = frozenset({
     "secrets",
     "connections",
@@ -115,6 +125,7 @@ SETTINGS_KEYS = frozenset({
     "realtime",
     "governed_data",
     "model",
+    "vector_search",
 })
 
 
@@ -156,64 +167,48 @@ class _EgressAuthority:
 
 
 class InvocationContext:
-    """Satisfies `SecretsContext` and `EgressContext` for one live scope."""
+    """Satisfies `SecretsContext`, `EgressContext` and every capability context for one live scope."""
 
     def __init__(self, owner: HostCapabilities, scope: ExecutionScope):
         self._owner, self._scope = owner, scope
-        self._secrets: Secrets | None = None
-        self._egress: Egress | None = None
-        self._ontology: Ontology | None = None
-        self._jobs: Jobs | None = None
-        self._notify: Notifications | None = None
-        self._graph: Graph | None = None
-        self._realtime: Realtime | None = None
-        self._catalog: Catalog | None = None
-        self._models: Models | None = None
+        self._made: dict[str, object] = {}
+
+    def _once(self, name: str, build: Callable[[ExecutionScope], T]) -> T:
+        if name not in self._made:
+            self._made[name] = build(self._scope)
+        return cast(T, self._made[name])
+
+    def vectors(self) -> Vectors:
+        return self._once("vectors", self._owner.build_vectors)
 
     def models(self) -> Models:
-        if self._models is None:
-            self._models = self._owner.build_models(self._scope)
-        return self._models
+        return self._once("models", self._owner.build_models)
 
     def catalog(self) -> Catalog:
-        if self._catalog is None:
-            self._catalog = self._owner.build_catalog(self._scope)
-        return self._catalog
+        return self._once("catalog", self._owner.build_catalog)
 
     def realtime(self) -> Realtime:
-        if self._realtime is None:
-            self._realtime = self._owner.build_realtime(self._scope)
-        return self._realtime
+        return self._once("realtime", self._owner.build_realtime)
 
     def graph(self) -> Graph:
-        if self._graph is None:
-            self._graph = self._owner.build_graph(self._scope)
-        return self._graph
+        return self._once("graph", self._owner.build_graph)
 
     def notify(self) -> Notifications:
-        if self._notify is None:
-            self._notify = self._owner.build_notify(self._scope)
-        return self._notify
+        return self._once("notify", self._owner.build_notify)
 
     def jobs(self) -> Jobs:
-        if self._jobs is None:
-            self._jobs = self._owner.build_jobs(self._scope)
-        return self._jobs
+        return self._once("jobs", self._owner.build_jobs)
 
     def ontology(self) -> Ontology:
-        if self._ontology is None:
-            self._ontology = self._owner.build_ontology(self._scope)
-        return self._ontology
+        return self._once("ontology", self._owner.build_ontology)
 
     def secrets(self) -> Secrets:
-        if self._secrets is None:
-            self._secrets = self._owner.build_secrets(self._scope)
-        return self._secrets
+        return self._once("secrets", self._owner.build_secrets)
 
     def egress(self) -> Egress:
-        if self._egress is None:
-            self._egress = self._owner.build_egress(self._scope, self.secrets())
-        return self._egress
+        return self._once(
+            "egress", lambda scope: self._owner.build_egress(scope, self.secrets())
+        )
 
 
 class HostCapabilities:
@@ -234,6 +229,7 @@ class HostCapabilities:
         realtime: RealtimeBindingConfig | None = None,
         governed: GovernedBindingConfig | None = None,
         model: ModelBindingConfig | None = None,
+        vector: VectorBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
@@ -245,6 +241,12 @@ class HostCapabilities:
         self._jobs_binding = jobs
         self._notify_binding = notify
         self._graph_binding = graph
+        self._vector_binding = vector
+        self._collections: tuple[CollectionSpec, ...] = (
+            parse_collections(settings["vector_search"])
+            if "vector_search" in settings
+            else ()
+        )
         self._model_binding = model
         self._aliases: tuple[AliasSpec, ...] = (
             parse_aliases(settings["model"]) if "model" in settings else ()
@@ -284,22 +286,31 @@ class HostCapabilities:
             binding.bindings if binding else {},
             binding.source if binding else _NoSource(),
         )
-        if self._ontology_spec is not None and self._ontology_binding is None:
-            raise OntologyError("capability_unavailable")
-        if (self._job_specs or self._schedule_specs) and self._jobs_binding is None:
-            raise JobsError("capability_unavailable")
-        self._admit_channels()
         bound = self._model_binding.aliases if self._model_binding else {}
-        if any(spec.id not in bound for spec in self._aliases):
-            raise ModelError("capability_unavailable")
-        if self._sources and self._governed_binding is None:
-            raise GovernedError("capability_unavailable")
+        needs: list[tuple[bool, object, Callable[[str], Exception]]] = [
+            (self._ontology_spec is not None, self._ontology_binding, OntologyError),
+            (
+                bool(self._job_specs or self._schedule_specs),
+                self._jobs_binding,
+                JobsError,
+            ),
+            (bool(self._collections), self._vector_binding, VectorError),
+            (bool(self._sources), self._governed_binding, GovernedError),
+            (self._graph_spec is not None, self._graph_binding, GraphError),
+            (
+                bool(self._aliases),
+                all(spec.id in bound for spec in self._aliases) or None,
+                ModelError,
+            ),
+        ]
+        for declared, binding_found, error in needs:
+            if declared and binding_found is None:
+                raise error("capability_unavailable")
+        self._admit_channels()
         if self._realtime_specs:
             if self._realtime_binding is None:
                 raise RealtimeError("capability_unavailable")
             self._realtime_binding.broker.admit(self._realtime_specs)
-        if self._graph_spec is not None and self._graph_binding is None:
-            raise GraphError("capability_unavailable")
         if self._specs and self._egress_binding is None:
             raise EgressError("capability_unavailable", self._specs[0].id)
         if self._egress_binding is not None:
@@ -315,6 +326,18 @@ class HostCapabilities:
             bound = binding.channels.get(spec.id)
             if bound is None or not set(spec.templates) <= set(bound.templates):
                 raise NotifyError("capability_unavailable", spec.id)
+
+    def build_vectors(self, scope: ExecutionScope) -> Vectors:
+        binding = self._vector_binding
+        if binding is None or not self._collections:
+            raise VectorError("capability_unavailable")
+        return create_vectors(
+            self._collections,
+            binding.backend,
+            binding.limits,
+            scope.principal,
+            ScopeAuthority(self._gate, scope, self._capture, VectorError),
+        )
 
     def build_models(self, scope: ExecutionScope) -> Models:
         binding = self._model_binding
@@ -457,5 +480,6 @@ __all__ = [
     "RealtimeBindingConfig",
     "ScopeGate",
     "SecretsBinding",
+    "VectorBindingConfig",
     "with_hooks",
 ]

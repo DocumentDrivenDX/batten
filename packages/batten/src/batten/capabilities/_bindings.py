@@ -14,6 +14,8 @@ from batten.notify import ChannelBinding, Directory, Ledger
 from batten.ontology import Backend as OntologyBackend
 from batten.realtime import Broker
 from batten.secrets import SecretSource
+from batten.vector import Backend as VectorBackend
+from batten.vector import Limits as VectorLimits
 
 
 @dataclass(frozen=True)
@@ -79,3 +81,11 @@ class ModelBindingConfig:
 
     aliases: Mapping[str, AliasBinding]
     spend: Spend = Spend()
+
+
+@dataclass(frozen=True)
+class VectorBindingConfig:
+    """Operator configuration: where vectors are stored and the caps on a call."""
+
+    backend: VectorBackend
+    limits: VectorLimits = VectorLimits()

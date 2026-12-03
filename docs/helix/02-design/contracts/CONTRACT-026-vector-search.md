@@ -23,7 +23,7 @@ ddx:
 # CONTRACT-026: Vector search
 
 **Contract ID**: CONTRACT-026
-**Type**: host capability, design only
+**Type**: host capability, built in `batten.vector`
 **Version**: 0.1.0; capability `batten.search.vector/1`
 **Related**: PRD FR-26; CONTRACT-003/004
 
@@ -35,7 +35,7 @@ Index text and records and search them by meaning or keywords, returning ranked 
 
 Version 1 is an index per declared collection, upsert and delete of documents, and top-k queries with a filter. Embedding model hosting is `batten.model/1`'s concern. Cross-collection joins and reranking pipelines are outside version 1.
 
-This is a first design. Names of client functions are proposed and nothing here is built.
+Built in `batten.vector`; see [the guide](../../guide/developer/vector-search.md). The only provider is a SQLite file with exact ranking; pgvector is not built. Differences from the first design: the host settings key is `vector_search` (its value holds `collections`); an `Item` is `{id, vector, readers, fields}` where `readers` lists the identities that may see the source record, or `*` for everyone; `query(vector, *, k, filter)` filters by equality on declared `filter_fields` and returns matches `{id, score, fields}` with a higher-is-better score for every metric (cosine similarity, dot product, or minus L2 distance); `upsert` and `delete` return counts.
 
 ## Normative Surface
 
@@ -56,7 +56,7 @@ address or credential.
 
 1. Every item carries the access information the provider needs to hide it from people who may not see its source; a query never returns an item the caller cannot read.
 2. Vectors must match the collection's dimensions.
-3. `query` is bounded by `k` and a host cap.
+3. `query` is bounded by `k` and a host cap; upsert and delete are bounded by a host batch cap.
 4. The first provider is pgvector on PostgreSQL 18, which the local pgserver build already includes.
 
 ## Error Semantics
@@ -67,8 +67,11 @@ address or credential.
 | Wrong dimensions | `invalid_value` | No |
 | Limit exceeded | `limit_exceeded` | No |
 | Backend unavailable | `unavailable` | Yes |
+| Malformed id, readers, `k` or declaration | `invalid_request` | No |
+| Replace or delete an item the caller cannot read, or scope not live | `permission_denied` | No |
+| No binding for declared collections | `capability_unavailable` | No |
 
 ## Open Questions
 
-1. Whether keyword search is the same interface or a second one.
-2. How an item's access information is derived from its source record.
+1. Whether keyword search is the same interface or a second one. Open: version 1 is vectors only.
+2. How an item's access information is derived from its source record. Open: the caller supplies `readers`.

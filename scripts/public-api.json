@@ -211,6 +211,7 @@
     "RealtimeBindingConfig",
     "ScopeGate",
     "SecretsBinding",
+    "VectorBindingConfig",
     "with_hooks"
   ],
   "batten.secrets.databricks": [
@@ -393,5 +394,26 @@
   "batten.model.https": [
     "AnthropicBackend",
     "ChatCompletionsBackend"
+  ],
+  "batten.vector": [
+    "Authority",
+    "Backend",
+    "Collection",
+    "CollectionSpec",
+    "Item",
+    "Limits",
+    "Match",
+    "Scalar",
+    "VectorContext",
+    "VectorError",
+    "Vectors",
+    "can_read",
+    "check_vector",
+    "collection",
+    "create_vectors",
+    "parse_collections"
+  ],
+  "batten.vector.sqlite": [
+    "SqliteVectorStore"
   ]
 }
