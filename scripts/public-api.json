@@ -204,6 +204,7 @@
     "HostCapabilities",
     "InvocationContext",
     "JobsBindingConfig",
+    "ModelBindingConfig",
     "NotifyBindingConfig",
     "OntologyBindingConfig",
     "Proceed",
@@ -368,5 +369,29 @@
   ],
   "batten.governed.databricks": [
     "DatabricksSql"
+  ],
+  "batten.model": [
+    "Alias",
+    "AliasBinding",
+    "AliasSpec",
+    "Authority",
+    "Backend",
+    "Budget",
+    "Completion",
+    "Message",
+    "ModelContext",
+    "ModelError",
+    "Models",
+    "Reply",
+    "Request",
+    "Spend",
+    "Usage",
+    "alias",
+    "create_models",
+    "parse_aliases"
+  ],
+  "batten.model.https": [
+    "AnthropicBackend",
+    "ChatCompletionsBackend"
   ]
 }

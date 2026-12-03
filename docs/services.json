@@ -354,6 +354,25 @@
       ]
     },
     {
+      "id": "model",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.model",
+        "batten.model.https"
+      ],
+      "summary": "Declared model aliases: bounded messages, an output cap, a token budget per window, schema-checked structured output, audit of token counts without text, and Anthropic and chat-completions providers over HTTPS.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-024-ai-model.md",
+      "guide": "docs/helix/guide/developer/ai-model.md",
+      "tests": [
+        "tests/model"
+      ],
+      "gaps": [
+        "Providers not run against live services"
+      ]
+    },
+    {
       "id": "lintel-graphql",
       "status": "shipped",
       "kind": "module",
@@ -784,23 +803,47 @@
     },
     {
       "id": "ai-model",
-      "status": "designed",
+      "status": "shipped",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "An app uses a language model through a host-managed alias and budget.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-024-ai-model.md",
-      "guide": null,
-      "tests": [],
+      "guide": "docs/helix/guide/developer/ai-model.md",
+      "tests": [
+        "tests/model"
+      ],
       "gaps": [
-        "No code, no provider, no tests"
+        "The providers are tested against fakes of the wire formats, not the live services",
+        "Token budgets and spend are in memory and forgotten on restart; the pre-call estimate is characters divided by four",
+        "Structured output is checked against a small JSON Schema subset (type, properties, required, items, enum, additionalProperties)",
+        "Text completion only: no streaming, tool use or images",
+        "The host must supply each provider key from batten.secrets"
       ],
       "interface": {
         "id": "batten.model",
         "version": "1"
       },
-      "providers": [],
-      "settings_schema": "docs/helix/02-design/schemas/ai-model.schema.json"
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.model.https",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
+          "name": "batten.model.https",
+          "majors": [
+            1
+          ]
+        }
+      ],
+      "settings_schema": "docs/helix/02-design/schemas/ai-model.schema.json",
+      "implemented_by": [
+        "model"
+      ]
     },
     {
       "id": "headless-browser",

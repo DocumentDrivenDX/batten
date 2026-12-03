@@ -23,7 +23,7 @@ ddx:
 # CONTRACT-024: AI model
 
 **Contract ID**: CONTRACT-024
-**Type**: host capability, design only
+**Type**: host capability, built in `batten.model`
 **Version**: 0.1.0; capability `batten.model/1`
 **Related**: PRD FR-26; the `gateway` module; the studio's `uxbs.model`; CONTRACT-003/004
 
@@ -35,7 +35,7 @@ Call a language model through a host-managed alias with a budget, so application
 
 Version 1 is text and structured-output completion through a named alias. Fine-tuning, embeddings (see `batten.search.vector/1`), agent sessions (the `tether` module) and model hosting are outside version 1. The `gateway` module is the host machinery that serves aliases.
 
-This is a first design. Names of client functions are proposed and nothing here is built.
+Built in `batten.model`; see [the guide](../../guide/developer/ai-model.md). Differences from the first design: the host settings key is `model` (its value holds `aliases`); `complete(messages, *, schema=None, max_tokens=None)` takes `{role, content}` messages and returns a `Completion` with `text`, `usage` and, for a schema, a validated `value`; a `schema` needs an alias declared `structured` and is checked as a JSON Schema subset; the host binds each alias to a model, a provider and a token `Budget`; the audit outcome carries `in=` and `out=` token counts.
 
 ## Normative Surface
 
@@ -67,8 +67,11 @@ address or credential.
 | Budget exhausted | `budget_exhausted` | After reset |
 | Output fails schema | `invalid_output` | Caller decides |
 | Provider failure | `unavailable` | Yes |
+| Malformed message, schema or declaration | `invalid_request` | No |
+| Scope no longer live | `permission_denied` | No |
+| No binding for a declared alias | `capability_unavailable` | No |
 
 ## Open Questions
 
-1. Whether prompts may be retained for debugging under a binding.
+1. Whether prompts may be retained for debugging under a binding. Open: version 1 retains nothing.
 2. How model-started writes reach operations (see `mcp`).
