@@ -201,6 +201,7 @@
     "HookedExecution",
     "HostCapabilities",
     "InvocationContext",
+    "JobsBindingConfig",
     "OntologyBindingConfig",
     "Proceed",
     "ScopeGate",

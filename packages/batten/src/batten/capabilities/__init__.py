@@ -12,6 +12,18 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from batten.contracts import Actor, ExecutionScope
+from batten.jobs import (
+    Backend as JobsBackend,
+)
+from batten.jobs import (
+    Jobs,
+    JobsError,
+    JobSpec,
+    ScheduleSpec,
+    create_jobs,
+    parse_jobs,
+    parse_schedules,
+)
 from batten.network.egress import (
     Authority as EgressAuthority,
 )
@@ -50,7 +62,7 @@ from ._hooks import (
     with_hooks,
 )
 
-SETTINGS_KEYS = frozenset({"secrets", "connections", "ontology"})
+SETTINGS_KEYS = frozenset({"secrets", "connections", "ontology", "jobs", "schedules"})
 
 
 class ScopeGate(Protocol):
@@ -81,6 +93,13 @@ class OntologyBindingConfig:
 
 
 @dataclass(frozen=True)
+class JobsBindingConfig:
+    """Operator configuration: where runs are stored or sent."""
+
+    backend: JobsBackend
+
+
+@dataclass(frozen=True)
 class EgressBinding:
     transport: Transport
     caps: Caps = Caps()
@@ -93,6 +112,21 @@ class _OntologyAuthority:
     async def check(self, operation: str) -> None:
         if not self._gate.scope_active(self._scope):
             raise OntologyError("permission_denied", operation)
+
+    async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
+        scope = self._scope
+        await self._capture.capture(
+            scope.principal, operation, scope.request_id, outcome, mutation
+        )
+
+
+class _JobsAuthority:
+    def __init__(self, gate: ScopeGate, scope: ExecutionScope, capture: Capture):
+        self._gate, self._scope, self._capture = gate, scope, capture
+
+    async def check(self, operation: str) -> None:
+        if not self._gate.scope_active(self._scope):
+            raise JobsError("permission_denied", operation)
 
     async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
         scope = self._scope
@@ -146,6 +180,12 @@ class InvocationContext:
         self._secrets: Secrets | None = None
         self._egress: Egress | None = None
         self._ontology: Ontology | None = None
+        self._jobs: Jobs | None = None
+
+    def jobs(self) -> Jobs:
+        if self._jobs is None:
+            self._jobs = self._owner.build_jobs(self._scope)
+        return self._jobs
 
     def ontology(self) -> Ontology:
         if self._ontology is None:
@@ -175,6 +215,7 @@ class HostCapabilities:
         secrets: SecretsBinding | None = None,
         egress: EgressBinding | None = None,
         ontology: OntologyBindingConfig | None = None,
+        jobs: JobsBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
@@ -183,6 +224,11 @@ class HostCapabilities:
         self._specs = parse_connections(settings.get("connections", ()))
         self._secrets_binding, self._egress_binding = secrets, egress
         self._ontology_binding = ontology
+        self._jobs_binding = jobs
+        self._job_specs: tuple[JobSpec, ...] = parse_jobs(settings.get("jobs", ()))
+        self._schedule_specs: tuple[ScheduleSpec, ...] = parse_schedules(
+            settings.get("schedules", ())
+        )
         self._ontology_spec: OntologySpec | None = (
             parse_ontology(settings["ontology"]) if "ontology" in settings else None
         )
@@ -197,6 +243,8 @@ class HostCapabilities:
         )
         if self._ontology_spec is not None and self._ontology_binding is None:
             raise OntologyError("capability_unavailable")
+        if (self._job_specs or self._schedule_specs) and self._jobs_binding is None:
+            raise JobsError("capability_unavailable")
         if self._specs and self._egress_binding is None:
             raise EgressError("capability_unavailable", self._specs[0].id)
         if self._egress_binding is not None:
@@ -211,6 +259,18 @@ class HostCapabilities:
             binding.backend,
             scope.principal,
             _OntologyAuthority(self._gate, scope, self._capture),
+        )
+
+    def build_jobs(self, scope: ExecutionScope) -> Jobs:
+        binding = self._jobs_binding
+        if binding is None:
+            raise JobsError("capability_unavailable")
+        return create_jobs(
+            self._job_specs,
+            self._schedule_specs,
+            binding.backend,
+            scope.principal,
+            _JobsAuthority(self._gate, scope, self._capture),
         )
 
     def context(self, scope: ExecutionScope) -> InvocationContext:
@@ -256,6 +316,7 @@ __all__ = [
     "EgressBinding",
     "HostCapabilities",
     "InvocationContext",
+    "JobsBindingConfig",
     "OntologyBindingConfig",
     "ScopeGate",
     "SecretsBinding",
