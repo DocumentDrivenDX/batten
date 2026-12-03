@@ -87,6 +87,7 @@ strings, headers and bodies are not captured.
 |-----------|-------|-------|
 | Connection not declared | `unknown_connection` | No |
 | Method not declared | `method_not_allowed` | No |
+| Scope closed or expired | `permission_denied` | No |
 | Redirect off host | `egress_refused` | No |
 | Timeout or size cap | `egress_limit` | Caller decides |
 | Remote or transport failure | `egress_failed` | Caller decides |

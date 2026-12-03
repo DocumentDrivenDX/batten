@@ -5,10 +5,11 @@ from __future__ import annotations
 import math
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from batten.asgi import AppListing, create_app, create_registry
+from batten.capabilities import EgressBinding, HostCapabilities, SecretsBinding
 from batten.contracts import (
     Actor,
     ArtifactRef,
@@ -39,6 +40,9 @@ class LocalApplication:
     memberships: dict[str, list[str]]
     database: dict[str, object]
     execution: Callable[[TablePort, Mapping[str, str]], Execution]
+    capability_settings: Mapping[str, object] = field(default_factory=dict)
+    secrets: SecretsBinding | None = None
+    egress: EgressBinding | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +117,14 @@ class LocalRuntime:
                 settings.timeout_seconds,
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
+        )
+        # Refuses construction when declared secrets or connections cannot be admitted.
+        self.capabilities = HostCapabilities(
+            self.host,
+            self.observations,
+            application.capability_settings,
+            secrets=application.secrets,
+            egress=application.egress,
         )
 
     async def initialize(self) -> None:

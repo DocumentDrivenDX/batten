@@ -172,5 +172,13 @@
   ],
   "batten.network.egress.https": [
     "HttpsTransport"
+  ],
+  "batten.capabilities": [
+    "Capture",
+    "EgressBinding",
+    "HostCapabilities",
+    "InvocationContext",
+    "ScopeGate",
+    "SecretsBinding"
   ]
 }

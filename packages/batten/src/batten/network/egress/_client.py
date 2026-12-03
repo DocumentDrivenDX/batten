@@ -5,7 +5,7 @@ from __future__ import annotations
 import json as jsonlib
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import urlencode, urlsplit
@@ -70,7 +70,9 @@ class Connection:
         caps: Caps,
         secrets: Secrets | None,
         authority: Authority | None,
+        gate: Callable[[], bool] | None = None,
     ) -> None:
+        self._gate = gate
         self._spec = spec
         self._transport = transport
         self._secrets = secrets
@@ -90,6 +92,8 @@ class Connection:
         headers: Mapping[str, str] | None = None,
     ) -> Response:
         name = self._spec.id
+        if self._gate is not None and not self._gate():
+            raise EgressError("permission_denied", name)
         if method not in self._spec.methods:
             raise EgressError("method_not_allowed", name)
         target = _target(path, query, name)
@@ -196,6 +200,7 @@ def create_egress(
     caps: Caps | None = None,
     secrets: Secrets | None = None,
     authority: Authority | None = None,
+    gate: Callable[[], bool] | None = None,
 ) -> Egress:
     """Admit the declarations: refuse unapproved hosts and a missing secrets capability."""
     caps = caps or Caps()
@@ -205,5 +210,6 @@ def create_egress(
         if spec.secret_purpose is not None and secrets is None:
             raise EgressError("capability_unavailable", spec.id)
     return Egress({
-        spec.id: Connection(spec, transport, caps, secrets, authority) for spec in specs
+        spec.id: Connection(spec, transport, caps, secrets, authority, gate)
+        for spec in specs
     })

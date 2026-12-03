@@ -222,6 +222,25 @@
       ]
     },
     {
+      "id": "capabilities",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.capabilities"
+      ],
+      "summary": "HostCapabilities: admits declared secrets and connections against operator bindings, and issues per-invocation contexts bound to a live scope, with required audit capture.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-014-secrets.md",
+      "guide": "docs/helix/guide/developer/secrets-and-egress.md",
+      "tests": [
+        "tests/runtime/test_capabilities.py"
+      ],
+      "gaps": [
+        "Covers secrets and network egress only",
+        "Settings come from a Python mapping; there is no host profile loader"
+      ]
+    },
+    {
       "id": "lintel-graphql",
       "status": "shipped",
       "kind": "module",
@@ -462,7 +481,7 @@
       ],
       "gaps": [
         "Local file source only; no Databricks secret scope",
-        "Not wired to host profile requirements or runtime audit"
+        "No application hook receives a context yet: the local host builds and admits one (`LocalRuntime.capabilities`), but operations run through the table port only"
       ],
       "interface": {
         "id": "batten.secrets",
@@ -496,7 +515,7 @@
       ],
       "gaps": [
         "Standard-library HTTPS transport only; no private-network targets",
-        "Not wired to host profile requirements or runtime audit"
+        "No application hook receives a context yet: the local host builds and admits one (`LocalRuntime.capabilities`), but operations run through the table port only"
       ],
       "interface": {
         "id": "batten.network.egress",

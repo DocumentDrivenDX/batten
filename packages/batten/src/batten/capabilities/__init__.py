@@ -1,0 +1,193 @@
+"""Host wiring for `batten.secrets/1` and `batten.network.egress/1`.
+
+A host admits an application's declared settings against its bindings once, then hands
+each invocation a context whose resolver and connections are bound to that invocation's
+live scope and write their audit through the host's required capture.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Protocol
+
+from batten.contracts import Actor, ExecutionScope
+from batten.network.egress import (
+    Authority as EgressAuthority,
+)
+from batten.network.egress import (
+    Caps,
+    Egress,
+    EgressError,
+    Transport,
+    create_egress,
+    parse_connections,
+)
+from batten.secrets import (
+    Secrets,
+    SecretsError,
+    SecretSource,
+    create_secrets,
+    parse_requirements,
+)
+
+SETTINGS_KEYS = frozenset({"secrets", "connections"})
+
+
+class ScopeGate(Protocol):
+    """Answers whether a scope's lease is still live; `batten.runtime.Host` does."""
+
+    def scope_active(self, scope: ExecutionScope) -> bool: ...
+
+
+class Capture(Protocol):
+    """The host's required audit capture (`batten.contracts.Observations`)."""
+
+    async def capture(
+        self, actor: Actor, operation: str, invocation: str, status: str, mutation: bool
+    ) -> None: ...
+
+
+@dataclass(frozen=True)
+class SecretsBinding:
+    """Operator configuration: purpose to source key, and the source itself."""
+
+    bindings: Mapping[str, str]
+    source: SecretSource
+
+
+@dataclass(frozen=True)
+class EgressBinding:
+    transport: Transport
+    caps: Caps = Caps()
+
+
+class _NoSource:
+    async def read(self, key: str) -> str | None:
+        return None
+
+
+class _SecretsAuthority:
+    def __init__(self, gate: ScopeGate, scope: ExecutionScope, capture: Capture):
+        self._gate, self._scope, self._capture = gate, scope, capture
+
+    async def check(self, purpose: str) -> None:
+        if not self._gate.scope_active(self._scope):
+            raise SecretsError("permission_denied", purpose)
+
+    async def observe(self, purpose: str, outcome: str) -> None:
+        scope = self._scope
+        await self._capture.capture(
+            scope.principal, f"secret:{purpose}", scope.request_id, outcome, False
+        )
+
+
+class _EgressAuthority:
+    def __init__(self, scope: ExecutionScope, capture: Capture):
+        self._scope, self._capture = scope, capture
+
+    async def observe(
+        self, connection: str, method: str, status: int | str, duration_ms: int
+    ) -> None:
+        scope = self._scope
+        await self._capture.capture(
+            scope.principal,
+            f"egress:{connection}",
+            scope.request_id,
+            f"{method} {status}",
+            method != "GET",
+        )
+
+
+class InvocationContext:
+    """Satisfies `SecretsContext` and `EgressContext` for one live scope."""
+
+    def __init__(self, owner: HostCapabilities, scope: ExecutionScope):
+        self._owner, self._scope = owner, scope
+        self._secrets: Secrets | None = None
+        self._egress: Egress | None = None
+
+    def secrets(self) -> Secrets:
+        if self._secrets is None:
+            self._secrets = self._owner.build_secrets(self._scope)
+        return self._secrets
+
+    def egress(self) -> Egress:
+        if self._egress is None:
+            self._egress = self._owner.build_egress(self._scope, self.secrets())
+        return self._egress
+
+
+class HostCapabilities:
+    """Admit declared settings against bindings, then issue per-invocation contexts."""
+
+    def __init__(
+        self,
+        gate: ScopeGate,
+        capture: Capture,
+        settings: Mapping[str, object],
+        *,
+        secrets: SecretsBinding | None = None,
+        egress: EgressBinding | None = None,
+    ) -> None:
+        if not set(settings) <= SETTINGS_KEYS:
+            raise ValueError("unknown capability setting")
+        self._gate, self._capture = gate, capture
+        self._requirements = parse_requirements(settings.get("secrets", ()))
+        self._specs = parse_connections(settings.get("connections", ()))
+        self._secrets_binding, self._egress_binding = secrets, egress
+        self._admit()
+
+    def _admit(self) -> None:
+        binding = self._secrets_binding
+        probe = create_secrets(
+            self._requirements,
+            binding.bindings if binding else {},
+            binding.source if binding else _NoSource(),
+        )
+        if self._specs and self._egress_binding is None:
+            raise EgressError("capability_unavailable", self._specs[0].id)
+        if self._egress_binding is not None:
+            self._connections(probe, None, lambda: True)
+
+    def context(self, scope: ExecutionScope) -> InvocationContext:
+        return InvocationContext(self, scope)
+
+    def build_secrets(self, scope: ExecutionScope) -> Secrets:
+        binding = self._secrets_binding
+        return create_secrets(
+            self._requirements,
+            binding.bindings if binding else {},
+            binding.source if binding else _NoSource(),
+            _SecretsAuthority(self._gate, scope, self._capture),
+        )
+
+    def build_egress(self, scope: ExecutionScope, secrets: Secrets) -> Egress:
+        return self._connections(
+            secrets,
+            _EgressAuthority(scope, self._capture),
+            lambda: self._gate.scope_active(scope),
+        )
+
+    def _connections(
+        self,
+        secrets: Secrets | None,
+        authority: EgressAuthority | None,
+        gate: Callable[[], bool],
+    ) -> Egress:
+        binding = self._egress_binding
+        if binding is None:
+            return Egress({})
+        return create_egress(
+            self._specs, binding.transport, binding.caps, secrets, authority, gate
+        )
+
+
+__all__ = [
+    "Capture",
+    "EgressBinding",
+    "HostCapabilities",
+    "InvocationContext",
+    "ScopeGate",
+    "SecretsBinding",
+]

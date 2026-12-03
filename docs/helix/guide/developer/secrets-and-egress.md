@@ -3,8 +3,9 @@
 `batten.secrets` and `batten.network.egress` ship in `novirhyza-batten`. They implement
 the capabilities `batten.secrets/1` ([CONTRACT-014](../../02-design/contracts/CONTRACT-014-secrets.md))
 and `batten.network.egress/1` ([CONTRACT-015](../../02-design/contracts/CONTRACT-015-network-egress.md)).
-The host profile wiring that would bind them from a requirement is not built; today a host
-composes them in code, as below.
+`batten.capabilities.HostCapabilities` wires them into a host: it admits an application's
+declared settings against operator bindings, and issues a context per invocation (see
+"In a host"). Reading those settings from a host profile file is not built.
 
 ## Secrets
 
@@ -53,8 +54,38 @@ uses TLS on port 443 and never follows a redirect; a redirect to another host is
 Declared limits can lower the host's timeout and response-size caps, never raise them.
 `Caps(approved_hosts=...)` lets an operator refuse a declared host at admission.
 
+## In a host
+
+```python
+from batten.capabilities import EgressBinding, HostCapabilities, SecretsBinding
+
+capabilities = HostCapabilities(
+    host,                      # batten.runtime.Host: answers scope_active(scope)
+    observations,              # required audit capture
+    {"secrets": [...], "connections": [...]},   # the application's declared settings
+    secrets=SecretsBinding({"crm-api": "crm-token"}, FileSecretSource(Path("/run/secrets"))),
+    egress=EgressBinding(HttpsTransport(), Caps(timeout_ms=5000)),
+)
+context = capabilities.context(scope)       # one per invocation scope
+token = await context.secrets().resolve("crm-api")
+reply = await context.egress().connection("crm").request("GET", "/v1/items")
+```
+
+Construction fails at admission with `capability_unavailable` when a required purpose has
+no binding, a connection needs credentials without a secrets binding, or connections are
+declared without an egress binding. Unknown setting keys and invalid shapes are refused.
+
+Every resolution and call is checked against the scope's lease: after the scope closes,
+drains or passes its deadline, both are refused as `permission_denied` before any source
+is read or request sent. Each resolution and call is written through the host's required
+capture as `secret:<purpose>` or `egress:<connection>` with the method and status. A
+failed capture fails the call. Values, URLs, headers and bodies are never captured.
+
+`LocalRuntime` builds one from `LocalApplication.capability_settings`, `.secrets` and
+`.egress`, and exposes it as `runtime.capabilities`.
+
 ## Not built
 
-Requirement parsing from a host profile, a Databricks secret-scope source, private-network
-targets, and audit wiring into `batten.runtime` (the `authority` hooks take any object
-with the documented methods).
+A host profile loader for the settings, a Databricks secret-scope source, private-network
+targets, and any application hook that receives the context: operations still run through
+the table port only.
