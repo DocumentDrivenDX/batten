@@ -315,6 +315,25 @@
       ]
     },
     {
+      "id": "realtime-broker",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.realtime",
+        "batten.realtime.sse"
+      ],
+      "summary": "Ephemeral channel broadcast: a bounded in-memory broker with application and per-user scope, rate limits, at-most-once delivery, and a server-sent-events route for a viewer's own session.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-023-realtime.md",
+      "guide": "docs/helix/guide/developer/realtime.md",
+      "tests": [
+        "tests/realtime"
+      ],
+      "gaps": [
+        "In-memory broker; single process"
+      ]
+    },
+    {
       "id": "lintel-graphql",
       "status": "shipped",
       "kind": "module",
@@ -609,23 +628,39 @@
     },
     {
       "id": "realtime",
-      "status": "designed",
+      "status": "shipped",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "Screens and notices update as others change data.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-023-realtime.md",
-      "guide": null,
-      "tests": [],
+      "guide": "docs/helix/guide/developer/realtime.md",
+      "tests": [
+        "tests/realtime"
+      ],
       "gaps": [
-        "No code, no provider, no tests"
+        "One process: the broker is in memory, so a message reaches only viewers connected to the process that published it; no Databricks or multi-host provider",
+        "The local host's SSE route and default broker are not exercised by a local-host test",
+        "Payload types are checked by a host validator or as bounded JSON, not by UMF types",
+        "The browser client does not yet subscribe; browser-client is designed only"
       ],
       "interface": {
         "id": "batten.realtime.channels",
         "version": "1"
       },
-      "providers": [],
-      "settings_schema": "docs/helix/02-design/schemas/realtime.schema.json"
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.realtime.sse",
+          "majors": [
+            1
+          ]
+        }
+      ],
+      "settings_schema": "docs/helix/02-design/schemas/realtime.schema.json",
+      "implemented_by": [
+        "realtime-broker"
+      ]
     },
     {
       "id": "secrets",

@@ -9,9 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Protocol
 
-from batten.contracts import Actor, ExecutionScope
+from batten.contracts import ExecutionScope
 from batten.graph import (
     Backend as GraphBackend,
 )
@@ -65,6 +64,18 @@ from batten.ontology import (
     create_ontology,
     parse_ontology,
 )
+from batten.realtime import (
+    Broker,
+    Realtime,
+    RealtimeError,
+    create_realtime,
+)
+from batten.realtime import (
+    ChannelSpec as RealtimeChannelSpec,
+)
+from batten.realtime import (
+    parse_channels as parse_realtime,
+)
 from batten.secrets import (
     Secrets,
     SecretsError,
@@ -73,6 +84,7 @@ from batten.secrets import (
     parse_requirements,
 )
 
+from ._authority import Capture, ScopeAuthority, ScopeGate
 from ._hooks import (
     Context,
     ContextFactory,
@@ -90,21 +102,8 @@ SETTINGS_KEYS = frozenset({
     "schedules",
     "channels",
     "graph_data",
+    "realtime",
 })
-
-
-class ScopeGate(Protocol):
-    """Answers whether a scope's lease is still live; `batten.runtime.Host` does."""
-
-    def scope_active(self, scope: ExecutionScope) -> bool: ...
-
-
-class Capture(Protocol):
-    """The host's required audit capture (`batten.contracts.Observations`)."""
-
-    async def capture(
-        self, actor: Actor, operation: str, invocation: str, status: str, mutation: bool
-    ) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -118,6 +117,13 @@ class SecretsBinding:
 @dataclass(frozen=True)
 class OntologyBindingConfig:
     backend: OntologyBackend
+
+
+@dataclass(frozen=True)
+class RealtimeBindingConfig:
+    """Operator configuration: the broker that fans messages out to connected viewers."""
+
+    broker: Broker
 
 
 @dataclass(frozen=True)
@@ -147,66 +153,6 @@ class NotifyBindingConfig:
 class EgressBinding:
     transport: Transport
     caps: Caps = Caps()
-
-
-class _OntologyAuthority:
-    def __init__(self, gate: ScopeGate, scope: ExecutionScope, capture: Capture):
-        self._gate, self._scope, self._capture = gate, scope, capture
-
-    async def check(self, operation: str) -> None:
-        if not self._gate.scope_active(self._scope):
-            raise OntologyError("permission_denied", operation)
-
-    async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
-        scope = self._scope
-        await self._capture.capture(
-            scope.principal, operation, scope.request_id, outcome, mutation
-        )
-
-
-class _JobsAuthority:
-    def __init__(self, gate: ScopeGate, scope: ExecutionScope, capture: Capture):
-        self._gate, self._scope, self._capture = gate, scope, capture
-
-    async def check(self, operation: str) -> None:
-        if not self._gate.scope_active(self._scope):
-            raise JobsError("permission_denied", operation)
-
-    async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
-        scope = self._scope
-        await self._capture.capture(
-            scope.principal, operation, scope.request_id, outcome, mutation
-        )
-
-
-class _NotifyAuthority:
-    def __init__(self, gate: ScopeGate, scope: ExecutionScope, capture: Capture):
-        self._gate, self._scope, self._capture = gate, scope, capture
-
-    async def check(self, operation: str) -> None:
-        if not self._gate.scope_active(self._scope):
-            raise NotifyError("permission_denied", operation)
-
-    async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
-        scope = self._scope
-        await self._capture.capture(
-            scope.principal, operation, scope.request_id, outcome, mutation
-        )
-
-
-class _GraphAuthority:
-    def __init__(self, gate: ScopeGate, scope: ExecutionScope, capture: Capture):
-        self._gate, self._scope, self._capture = gate, scope, capture
-
-    async def check(self, operation: str) -> None:
-        if not self._gate.scope_active(self._scope):
-            raise GraphError("permission_denied", operation)
-
-    async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
-        scope = self._scope
-        await self._capture.capture(
-            scope.principal, operation, scope.request_id, outcome, mutation
-        )
 
 
 class _NoSource:
@@ -257,6 +203,12 @@ class InvocationContext:
         self._jobs: Jobs | None = None
         self._notify: Notifications | None = None
         self._graph: Graph | None = None
+        self._realtime: Realtime | None = None
+
+    def realtime(self) -> Realtime:
+        if self._realtime is None:
+            self._realtime = self._owner.build_realtime(self._scope)
+        return self._realtime
 
     def graph(self) -> Graph:
         if self._graph is None:
@@ -304,6 +256,7 @@ class HostCapabilities:
         jobs: JobsBindingConfig | None = None,
         notify: NotifyBindingConfig | None = None,
         graph: GraphBindingConfig | None = None,
+        realtime: RealtimeBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
@@ -315,6 +268,13 @@ class HostCapabilities:
         self._jobs_binding = jobs
         self._notify_binding = notify
         self._graph_binding = graph
+        self._realtime_binding = realtime
+        self._realtime_specs: tuple[RealtimeChannelSpec, ...] = ()
+        if "realtime" in settings:
+            declared = settings["realtime"]
+            if not isinstance(declared, Mapping) or set(declared) != {"channels"}:
+                raise RealtimeError("invalid_request", "realtime")
+            self._realtime_specs = parse_realtime(declared["channels"])
         self._graph_spec: GraphSpec | None = (
             parse_graph(settings["graph_data"]) if "graph_data" in settings else None
         )
@@ -342,6 +302,10 @@ class HostCapabilities:
         if (self._job_specs or self._schedule_specs) and self._jobs_binding is None:
             raise JobsError("capability_unavailable")
         self._admit_channels()
+        if self._realtime_specs:
+            if self._realtime_binding is None:
+                raise RealtimeError("capability_unavailable")
+            self._realtime_binding.broker.admit(self._realtime_specs)
         if self._graph_spec is not None and self._graph_binding is None:
             raise GraphError("capability_unavailable")
         if self._specs and self._egress_binding is None:
@@ -360,6 +324,16 @@ class HostCapabilities:
             if bound is None or not set(spec.templates) <= set(bound.templates):
                 raise NotifyError("capability_unavailable", spec.id)
 
+    def build_realtime(self, scope: ExecutionScope) -> Realtime:
+        binding = self._realtime_binding
+        if binding is None or not self._realtime_specs:
+            raise RealtimeError("capability_unavailable")
+        return create_realtime(
+            binding.broker,
+            scope.principal,
+            ScopeAuthority(self._gate, scope, self._capture, RealtimeError),
+        )
+
     def build_graph(self, scope: ExecutionScope) -> Graph:
         spec, binding = self._graph_spec, self._graph_binding
         if spec is None or binding is None:
@@ -368,7 +342,7 @@ class HostCapabilities:
             spec,
             binding.backend,
             scope.principal,
-            _GraphAuthority(self._gate, scope, self._capture),
+            ScopeAuthority(self._gate, scope, self._capture, GraphError),
         )
 
     def build_notify(self, scope: ExecutionScope) -> Notifications:
@@ -381,7 +355,7 @@ class HostCapabilities:
             binding.directory,
             binding.ledger,
             scope.principal,
-            _NotifyAuthority(self._gate, scope, self._capture),
+            ScopeAuthority(self._gate, scope, self._capture, NotifyError),
         )
 
     def build_ontology(self, scope: ExecutionScope) -> Ontology:
@@ -392,7 +366,7 @@ class HostCapabilities:
             spec,
             binding.backend,
             scope.principal,
-            _OntologyAuthority(self._gate, scope, self._capture),
+            ScopeAuthority(self._gate, scope, self._capture, OntologyError),
         )
 
     @property
@@ -412,7 +386,7 @@ class HostCapabilities:
             self._schedule_specs,
             binding.backend,
             scope.principal,
-            _JobsAuthority(self._gate, scope, self._capture),
+            ScopeAuthority(self._gate, scope, self._capture, JobsError),
         )
 
     def context(self, scope: ExecutionScope) -> InvocationContext:
@@ -462,6 +436,7 @@ __all__ = [
     "JobsBindingConfig",
     "NotifyBindingConfig",
     "OntologyBindingConfig",
+    "RealtimeBindingConfig",
     "ScopeGate",
     "SecretsBinding",
     "with_hooks",

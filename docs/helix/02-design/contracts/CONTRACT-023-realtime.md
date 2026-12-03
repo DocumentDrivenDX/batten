@@ -23,7 +23,7 @@ ddx:
 # CONTRACT-023: Realtime channels
 
 **Contract ID**: CONTRACT-023
-**Type**: host capability, design only
+**Type**: host capability, built in `batten.realtime`
 **Version**: 0.1.0; capability `batten.realtime.channels/1`
 **Related**: the studio's in-process socket server; CONTRACT-003/004
 
@@ -35,7 +35,7 @@ Push short-lived updates to open screens, so a screen reflects changes others ma
 
 Version 1 is ephemeral broadcast to subscribers of a named channel, scoped by the viewer's access. Durable delivery, history and replay belong to `batten.messaging.channels/1`, which this does not replace. Binary streams and peer-to-peer are outside version 1.
 
-This is a first design. Names of client functions are proposed and nothing here is built.
+Built in `batten.realtime`; see [the guide](../../guide/developer/realtime.md). The broker is in memory and serves one process. Differences from the first design: the host settings key is `realtime` (its value holds `channels`); `publish(value, *, to=None)` returns the number of connected subscribers reached, and a `user` channel requires `to` while an `application` channel refuses it; subscription is a server-sent-events route (`batten.realtime.sse.events_route`) under the viewer's session; the host supplies an `Access` check and optional payload validators.
 
 ## Normative Surface
 
@@ -66,8 +66,11 @@ address or credential.
 | Channel not declared | `unknown_channel` | No |
 | Payload invalid | `invalid_value` | No |
 | Rate limit | `backpressure` | Yes |
+| Missing or unwanted `to`, malformed declaration | `invalid_request` | No |
+| Viewer not allowed, or scope not live | `permission_denied` | No |
+| No binding for declared channels | `capability_unavailable` | No |
 
 ## Open Questions
 
-1. How this relates to the studio's TypeScript socket server.
+1. How this relates to the studio's TypeScript socket server. Open: the browser client is not built.
 2. Whether the browser client contract (`browser-client`) must land first.

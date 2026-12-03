@@ -17,6 +17,7 @@ from batten.capabilities import (
     JobsBindingConfig,
     NotifyBindingConfig,
     OntologyBindingConfig,
+    RealtimeBindingConfig,
     SecretsBinding,
     with_hooks,
 )
@@ -31,10 +32,13 @@ from batten.contracts import (
 )
 from batten.jobs import StoreBackend
 from batten.jobs.sqlite import SqliteStore
+from batten.realtime import Broker
+from batten.realtime.sse import events_route
 from batten.runtime import Host, create_host
 from batten.tables import TablePort
 from batten.umf_postgres.local import LocalTables, initialize
 from starlette.applications import Starlette
+from starlette.routing import BaseRoute
 
 from ._identity import LocalIdentities
 from ._jobs import LocalJobs
@@ -61,6 +65,7 @@ class LocalApplication:
     ontology: OntologyBindingConfig | None = None
     notify: NotifyBindingConfig | None = None
     graph: GraphBindingConfig | None = None
+    realtime: RealtimeBindingConfig | None = None
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     job_subject: str | None = None
     job_interval_seconds: float = 15.0
@@ -156,6 +161,7 @@ class LocalRuntime:
             jobs=self._jobs_binding(),
             notify=application.notify,
             graph=application.graph,
+            realtime=self._realtime_binding(),
         )
         if application.hooks:
             execution = with_hooks(execution, application.hooks, self.capabilities)
@@ -170,6 +176,21 @@ class LocalRuntime:
         )
         gate.host = self.host
         self.jobs = self._build_jobs()
+
+    def _realtime_binding(self) -> RealtimeBindingConfig | None:
+        """Declared channels get a broker; a person who can log in may subscribe."""
+        given = self.application.realtime
+        if given is not None or "realtime" not in self.application.capability_settings:
+            self._broker = given.broker if given else None
+            return given
+        people = self.application.people
+
+        class Everyone:
+            async def allowed(self, subject: str, channel: str) -> bool:
+                return subject in people
+
+        self._broker = Broker(Everyone())
+        return RealtimeBindingConfig(self._broker)
 
     def _jobs_binding(self) -> JobsBindingConfig | None:
         """Declared jobs or schedules need a service identity; the store is created lazily."""
@@ -236,6 +257,18 @@ class LocalRuntime:
             self.application.assets,
             origin=f"http://127.0.0.1:{self.settings.port}",
             max_body_bytes=self.settings.max_body_bytes,
+            additional_routes=self._realtime_routes(),
+        )
+
+    def _realtime_routes(self) -> tuple[BaseRoute, ...]:
+        if self._broker is None:
+            return ()
+        identities = self.identities
+        return (
+            events_route(
+                self._broker,
+                lambda request: identities.resolve(request.cookies.get("batten_local")),
+            ),
         )
 
     def asgi(self) -> Starlette:

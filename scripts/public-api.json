@@ -206,6 +206,7 @@
     "NotifyBindingConfig",
     "OntologyBindingConfig",
     "Proceed",
+    "RealtimeBindingConfig",
     "ScopeGate",
     "SecretsBinding",
     "with_hooks"
@@ -318,5 +319,25 @@
   ],
   "batten.graph.sqlite": [
     "SqliteGraphStore"
+  ],
+  "batten.realtime": [
+    "Access",
+    "Authority",
+    "Broker",
+    "Channel",
+    "ChannelSpec",
+    "Limits",
+    "Message",
+    "Realtime",
+    "RealtimeContext",
+    "RealtimeError",
+    "Subscription",
+    "Validator",
+    "channel",
+    "create_realtime",
+    "parse_channels"
+  ],
+  "batten.realtime.sse": [
+    "events_route"
   ]
 }

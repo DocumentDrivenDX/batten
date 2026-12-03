@@ -18,6 +18,7 @@ from batten.jobs import Jobs
 from batten.network.egress import Egress
 from batten.notify import Notifications
 from batten.ontology import Ontology
+from batten.realtime import Realtime
 from batten.secrets import Secrets
 
 
@@ -28,6 +29,8 @@ class Context(Protocol):
     def egress(self) -> Egress: ...
     def ontology(self) -> Ontology: ...
     def graph(self) -> Graph: ...
+
+    def realtime(self) -> Realtime: ...
 
     def jobs(self) -> Jobs: ...
 

@@ -52,6 +52,8 @@ ROOTS = {
         "network.egress.https",
         "jobs",
         "jobs.sqlite",
+        "realtime",
+        "realtime.sse",
     ),
     "app.approval": ("contracts", "runtime", "tables", "asgi", "hosting.local"),
     "mcp": ("contracts",),
@@ -61,6 +63,8 @@ ROOTS = {
     "jobs.memory": ("jobs",),
     "jobs.sqlite": ("jobs",),
     "jobs.databricks": ("jobs",),
+    "realtime": ("contracts",),
+    "realtime.sse": ("contracts", "realtime"),
     "graph": ("contracts",),
     "graph.sqlite": ("graph",),
     "notify": ("contracts",),
@@ -75,6 +79,7 @@ ROOTS = {
         "jobs",
         "notify",
         "graph",
+        "realtime",
     ),
     "secrets.file": ("secrets",),
     "secrets.databricks": (),
@@ -109,6 +114,7 @@ VENDORS = {
     "hosting.databricks": {"uvicorn", "starlette"},
     "hosting.local": {"opentelemetry", "uvicorn", "starlette"},
     "mcp": {"mcp"},
+    "realtime.sse": {"starlette"},
 }
 
 

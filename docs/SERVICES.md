@@ -37,7 +37,7 @@ and a `kind`:
 | Scheduled jobs | `batten.jobs.schedules/1` | shipped | local SQLite store and supervisor (`batten.jobs.sqlite`), Databricks Jobs (`batten.jobs.databricks`) | CONTRACT-020 |
 | Background runs | `batten.jobs.runs/1` | shipped | local SQLite store and supervisor (`batten.jobs.sqlite`), Databricks Jobs (`batten.jobs.databricks`) | CONTRACT-021 |
 | Notifications | `batten.notify/1` | shipped | SMTP email (`batten.notify.smtp`) | CONTRACT-022 |
-| Realtime channels | `batten.realtime.channels/1` | designed | none | CONTRACT-023 |
+| Realtime channels | `batten.realtime.channels/1` | shipped | in-memory broker with server-sent events (`batten.realtime.sse`) | CONTRACT-023 |
 | AI model | `batten.model/1` | designed | none | CONTRACT-024 |
 | Headless browser | `batten.browser/1` | designed | none | CONTRACT-025 |
 | Vector search | `batten.search.vector/1` | designed | none | CONTRACT-026 |
@@ -64,10 +64,11 @@ behind them.
 | ASGI transport | `batten.asgi` | `novirhyza-batten` | `create_app`, `create_registry`, local identities and sessions | Loopback development only |
 | UMF/Weft provider | `batten.umf_postgres` | `novirhyza-batten-local` | `UmfTableProvider` over UMF/Weft tables on PostgreSQL 18, with generated read, batch, command, relationship and connection routes | PostgreSQL 18 via pgserver only |
 | Local host | `batten.hosting.local` | `novirhyza-batten-local` | `LocalApplication`, `LocalSettings`, `LocalRuntime` | Not an embedded or production host |
-| Capability wiring | `batten.capabilities` | `novirhyza-batten` | Admits declared secrets, connections, ontology, jobs, schedules, notification channels and a graph against operator bindings; per-invocation contexts bound to a live scope with required audit; application hooks | Does not load host profiles |
+| Capability wiring | `batten.capabilities` | `novirhyza-batten` | Admits declared secrets, connections, ontology, jobs, schedules, notification channels, a graph and realtime channels against operator bindings; per-invocation contexts bound to a live scope with required audit; application hooks | Does not load host profiles |
 | Jobs | `batten.jobs` | `novirhyza-batten` | Declared jobs and schedules: idempotent start by run key, cron and ISO interval recurrence in a zone, catch-up, pause, access recheck, a supervisor, an in-memory and a SQLite store, and a Databricks Jobs backend | Databricks backend not run against a workspace; Databricks job entry point untested against a workspace; no cron command |
 | Notifications | `batten.notify` | `novirhyza-batten` | Declared channels: templated messages to addressable identities, idempotent by key, rate limited, audited without the body, an SMTP backend and an in-memory outbox | No chat backend; keys and rate windows are in memory; SMTP not run against a relay |
 | Graph | `batten.graph` | `novirhyza-batten` | Declared property graph: typed nodes and edges, atomic changes with version preconditions and idempotent receipts, exact edge reads, history, committed change feed, a SQLite store | No Truss backend; single machine; values not checked against UMF types |
+| Realtime | `batten.realtime` | `novirhyza-batten` | Ephemeral channel broadcast: bounded in-memory broker, application and per-user scope, rate limit, at-most-once delivery, an SSE route for a viewer's session | Single process; no multi-host provider; browser client does not subscribe |
 | Lintel GraphQL exposure | `batten.lintel` | `novirhyza-batten-local[lintel]` | GraphQL exposure of admitted operations, through the host's gates | CONTRACT-016; not mounted on the approval desk |
 
 Twelve further modules from [architecture.md](helix/02-design/architecture.md) are listed
