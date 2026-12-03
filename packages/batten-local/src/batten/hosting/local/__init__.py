@@ -20,6 +20,7 @@ from batten.capabilities import (
     ModelBindingConfig,
     NotifyBindingConfig,
     OntologyBindingConfig,
+    PlatformBindingConfig,
     RealtimeBindingConfig,
     SecretsBinding,
     VectorBindingConfig,
@@ -74,6 +75,7 @@ class LocalApplication:
     models: ModelBindingConfig | None = None
     vectors: VectorBindingConfig | None = None
     messaging: MessagingBindingConfig | None = None
+    platform: PlatformBindingConfig | None = None
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     job_subject: str | None = None
     job_interval_seconds: float = 15.0
@@ -174,6 +176,7 @@ class LocalRuntime:
             model=application.models,
             vector=application.vectors,
             messaging=application.messaging,
+            platform=application.platform,
         )
         if application.hooks:
             execution = with_hooks(execution, application.hooks, self.capabilities)

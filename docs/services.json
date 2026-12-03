@@ -412,6 +412,26 @@
       ]
     },
     {
+      "id": "platform-core",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.platform",
+        "batten.platform.local",
+        "batten.platform.sqlite"
+      ],
+      "summary": "Platform asset manifests and validation, read-only plans bound by hash, operator approval, idempotent apply with signed receipts, recovery by observation, inspection of readiness and grants, a local files provider and a SQLite ledger.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-010-platform-assets.md",
+      "guide": "docs/helix/guide/developer/platform-assets.md",
+      "tests": [
+        "tests/platform_assets"
+      ],
+      "gaps": [
+        "No Databricks provider"
+      ]
+    },
+    {
       "id": "lintel-graphql",
       "status": "shipped",
       "kind": "module",
@@ -469,21 +489,41 @@
     },
     {
       "id": "platform-assets",
-      "status": "designed",
+      "status": "shipped",
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "Generic asset declarations, validation and deployment protocols; Databricks bundles first.",
+      "summary": "An app carries deployment packages and consumes externally owned resources.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-010-platform-assets.md",
-      "guide": null,
-      "tests": [],
-      "gaps": [],
+      "guide": "docs/helix/guide/developer/platform-assets.md",
+      "tests": [
+        "tests/platform_assets"
+      ],
+      "gaps": [
+        "The only provider writes package files under a local directory; the Databricks bundle provider is not built",
+        "No destroy, ownership transfer or schema migration; removing an app retains its assets",
+        "No planned initialization or migration phases, so readiness is a provider check of existence",
+        "Plans are checked for staleness by provider revision, not by native object versions",
+        "Audit of a deployment is the receipt's initiator and deployer; no separate audit stream",
+        "Receipts are signed with an operator key held by the service, not by an external attestation service"
+      ],
       "interface": {
         "id": "batten.platform.assets",
         "version": "1"
       },
-      "providers": [],
-      "settings_schema": null
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.platform.local",
+          "majors": [
+            1
+          ]
+        }
+      ],
+      "settings_schema": "docs/helix/02-design/schemas/platform-assets.schema.json",
+      "implemented_by": [
+        "platform-core"
+      ]
     },
     {
       "id": "service-binding",

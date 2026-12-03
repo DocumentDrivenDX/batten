@@ -25,7 +25,7 @@ ddx:
 # CONTRACT-010: Platform assets and deployment dependencies
 
 **Contract ID**: CONTRACT-010
-**Type**: asynchronous library and deployment boundary
+**Type**: asynchronous library and deployment boundary, built in `batten.platform`
 **Version**: proposed 0.1.0; capability `batten.platform.assets/1`
 **Related**: PRD FR-21/46; FEAT-009 CMP-18–22; ADR-012
 
@@ -46,6 +46,8 @@ One manifest may combine app-managed packages with external requirements.
 App-managed means release/deployment ownership, independent of CONTRACT-004's
 owned/borrowed client lifetime. Closing a client or stopping an application MUST
 NOT destroy persistent assets. Shared infrastructure remains operator-owned.
+
+Built in `batten.platform`; see [the guide](../../guide/developer/platform-assets.md). The only provider is `batten.platform.local`; the Databricks bundle provider is not built. Differences from the first design: the host settings key is `platform_assets` (its value is the manifest); `plan`, `apply` and `recover` are methods of `DeploymentService` and take the manifest, inventory and trusted release records directly; a receipt is signed with the service's key and carries the initiating and deploying identities; readiness is the provider's existence-and-grant check, with no planned initialization or migration phases; destroy, ownership transfer and migration are not built. A package's `depends_on` names requirement IDs, and a package may depend only on required requirements.
 
 ## Normative Surface
 

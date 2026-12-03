@@ -64,6 +64,7 @@ from batten.ontology import (
     create_ontology,
     parse_ontology,
 )
+from batten.platform import Assets
 from batten.realtime import (
     ChannelSpec as RealtimeChannelSpec,
 )
@@ -88,6 +89,7 @@ from batten.vector import (
 )
 
 from . import _builders as builders
+from ._assets import PlatformAssets, PlatformBindingConfig
 from ._authority import Capture, ScopeAuthority, ScopeGate
 from ._bindings import (
     EgressBinding,
@@ -125,6 +127,7 @@ SETTINGS_KEYS = frozenset({
     "model",
     "vector_search",
     "messaging",
+    "platform_assets",
 })
 
 
@@ -176,6 +179,9 @@ class InvocationContext:
         if name not in self._made:
             self._made[name] = build(self._scope)
         return cast(T, self._made[name])
+
+    def assets(self) -> Assets:
+        return self._once("assets", self._owner.platform.build)
 
     def messaging(self) -> Messaging:
         return self._once("messaging", self._owner.build_messaging)
@@ -233,6 +239,7 @@ class HostCapabilities:
         model: ModelBindingConfig | None = None,
         vector: VectorBindingConfig | None = None,
         messaging: MessagingBindingConfig | None = None,
+        platform: PlatformBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
@@ -245,6 +252,9 @@ class HostCapabilities:
         self._notify_binding = notify
         self._graph_binding = graph
         self._messaging_binding = messaging
+        self.platform = PlatformAssets(
+            settings.get("platform_assets"), platform, gate, capture
+        )
         self._messages: tuple[Requirement, ...] = (
             parse_messaging(settings["messaging"]) if "messaging" in settings else ()
         )
@@ -294,6 +304,7 @@ class HostCapabilities:
             binding.source if binding else _NoSource(),
         )
         bound = self._model_binding.aliases if self._model_binding else {}
+        self.platform.admit()
         sound = self._messaging_binding
         if sound is not None and not all(
             r.features <= sound.features and set(r.profiles) <= set(sound.codecs)
@@ -458,6 +469,7 @@ __all__ = [
     "GraphBindingConfig",
     "JobsBindingConfig",
     "MessagingBindingConfig",
+    "PlatformBindingConfig",
     "ModelBindingConfig",
     "NotifyBindingConfig",
     "OntologyBindingConfig",

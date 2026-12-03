@@ -208,6 +208,7 @@
     "ModelBindingConfig",
     "NotifyBindingConfig",
     "OntologyBindingConfig",
+    "PlatformBindingConfig",
     "Proceed",
     "RealtimeBindingConfig",
     "ScopeGate",
@@ -446,5 +447,48 @@
   ],
   "batten.messaging.codecs": [
     "JsonUtf8Codec"
+  ],
+  "batten.platform": [
+    "Approval",
+    "Assessment",
+    "AssetError",
+    "AssetRef",
+    "Assets",
+    "AssetsContext",
+    "Authority",
+    "Change",
+    "Context",
+    "Deployment",
+    "DeploymentService",
+    "Inspector",
+    "Ledger",
+    "Manifest",
+    "Observed",
+    "Output",
+    "Package",
+    "Pin",
+    "Plan",
+    "Provider",
+    "Readiness",
+    "Receipt",
+    "Ref",
+    "Release",
+    "Requirement",
+    "Resolved",
+    "Source",
+    "assets",
+    "create_assets",
+    "order",
+    "parse_manifest",
+    "parse_release",
+    "source_digest",
+    "validate"
+  ],
+  "batten.platform.local": [
+    "FORMAT",
+    "LocalFilesProvider"
+  ],
+  "batten.platform.sqlite": [
+    "SqliteLedger"
   ]
 }

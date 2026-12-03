@@ -21,6 +21,7 @@ from batten.model import Models
 from batten.network.egress import Egress
 from batten.notify import Notifications
 from batten.ontology import Ontology
+from batten.platform import Assets
 from batten.realtime import Realtime
 from batten.secrets import Secrets
 from batten.vector import Vectors
@@ -35,6 +36,8 @@ class Context(Protocol):
     def catalog(self) -> Catalog: ...
 
     def messaging(self) -> Messaging: ...
+
+    def assets(self) -> Assets: ...
 
     def models(self) -> Models: ...
 
