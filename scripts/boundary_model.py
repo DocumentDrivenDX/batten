@@ -61,6 +61,9 @@ ROOTS = {
     "jobs.memory": ("jobs",),
     "jobs.sqlite": ("jobs",),
     "jobs.databricks": ("jobs",),
+    "notify": ("contracts",),
+    "notify.memory": ("notify",),
+    "notify.smtp": ("notify",),
     "ontology.arras": ("contracts", "ontology"),
     "capabilities": (
         "contracts",
@@ -68,6 +71,7 @@ ROOTS = {
         "network.egress",
         "ontology",
         "jobs",
+        "notify",
     ),
     "secrets.file": ("secrets",),
     "secrets.databricks": (),

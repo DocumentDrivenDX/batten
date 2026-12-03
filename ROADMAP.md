@@ -26,6 +26,7 @@ designed but not built. Nothing here is a claim about the current release.
   supervisor, Databricks Jobs backend; ADR-018). The Databricks job entry point
   ships but is untested. Not built: a cron-driven tick, owner confirmation of a
   schedule, and any run against a real workspace.
+- **Notifications, remaining work.** `batten.notify` ships with an SMTP email backend. Not built: a chat backend, groups, durable idempotency, and any run against a real relay.
 - **Remote object storage adapters.** Only the local filesystem store ships.
 - **Production identity.** The local host uses loopback development identities.
 - **More example apps.** Only the approval desk exists. Twelve were specified

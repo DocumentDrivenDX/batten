@@ -202,6 +202,7 @@
     "HostCapabilities",
     "InvocationContext",
     "JobsBindingConfig",
+    "NotifyBindingConfig",
     "OntologyBindingConfig",
     "Proceed",
     "ScopeGate",
@@ -267,5 +268,31 @@
     "JsonFactories",
     "SdkFactories",
     "run_state"
+  ],
+  "batten.notify": [
+    "Authority",
+    "Backend",
+    "Channel",
+    "ChannelBinding",
+    "ChannelSpec",
+    "Directory",
+    "Ledger",
+    "Limits",
+    "Message",
+    "Notifications",
+    "NotifyContext",
+    "NotifyError",
+    "Receipt",
+    "Template",
+    "channel",
+    "create_notify",
+    "parse_channels"
+  ],
+  "batten.notify.memory": [
+    "MemoryDirectory",
+    "Outbox"
+  ],
+  "batten.notify.smtp": [
+    "SmtpBackend"
   ]
 }

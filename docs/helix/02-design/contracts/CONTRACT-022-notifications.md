@@ -23,7 +23,7 @@ ddx:
 # CONTRACT-022: Notifications
 
 **Contract ID**: CONTRACT-022
-**Type**: host capability, design only
+**Type**: host capability, built in `batten.notify`
 **Version**: 0.1.0; capability `batten.notify/1`
 **Related**: the studio's Next list; CONTRACT-003/004
 
@@ -35,7 +35,7 @@ Send a message to a person through a channel the host provides, such as email or
 
 Version 1 is one-way messages to a named person or group through declared channels. Conversations, inbound messages and delivery tracking beyond accepted or refused are outside version 1. A channel that calls an external service uses `batten.network.egress/1` and `batten.secrets/1` in its provider; the application never holds the credential.
 
-This is a first design. Names of client functions are proposed and nothing here is built.
+Built in `batten.notify`; see [the guide](../../guide/developer/notifications.md). Differences from the first design: `send` takes a required keyword `key`; the host binds each channel to a backend and operator-owned templates, and supplies a directory that maps an identity to an address; templates are `$name` text filled from typed values.
 
 ## Normative Surface
 
@@ -56,7 +56,7 @@ address or credential.
 
 1. Recipients are identities known to the host, not free-form addresses, unless the binding allows it.
 2. Messages are built from declared templates and typed values; the application supplies no raw header.
-3. `send` is idempotent by a caller key and bounded by a rate limit.
+3. `send` is idempotent by a caller key and bounded by a rate limit per channel. A repeat key returns the first receipt and sends nothing; the ledger is in memory.
 4. The audit trail records channel, recipient identity and outcome, never the body.
 
 ## Error Semantics
@@ -67,8 +67,11 @@ address or credential.
 | Recipient refused | `recipient_refused` | No |
 | Rate limit | `backpressure` | Yes |
 | Provider failure | `unavailable` | Yes |
+| Malformed key, value or declaration | `invalid_request` | No |
+| Scope no longer live | `permission_denied` | No |
+| No binding for a declared channel or template | `capability_unavailable` | No |
 
 ## Open Questions
 
-1. Whether notifications are a client of messaging (CONTRACT-007) in the provider.
-2. Which chat services are in the first provider.
+1. Whether notifications are a client of messaging (CONTRACT-007) in the provider. Resolved for now: no; a backend is a small protocol.
+2. Which chat services are in the first provider. Open: only SMTP email ships.

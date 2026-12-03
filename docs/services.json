@@ -274,6 +274,27 @@
       ]
     },
     {
+      "id": "notify",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.notify",
+        "batten.notify.memory",
+        "batten.notify.smtp"
+      ],
+      "summary": "Declared notification channels: templated messages to identities the host can address, idempotent by key, rate limited, audited without the body, with an SMTP email backend and an in-memory outbox.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-022-notifications.md",
+      "guide": "docs/helix/guide/developer/notifications.md",
+      "tests": [
+        "tests/notify"
+      ],
+      "gaps": [
+        "SMTP backend tested only for refusal paths; no relay ran it",
+        "No chat backend"
+      ]
+    },
+    {
       "id": "lintel-graphql",
       "status": "shipped",
       "kind": "module",
@@ -517,23 +538,39 @@
     },
     {
       "id": "notifications",
-      "status": "designed",
+      "status": "shipped",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "An app emails or messages people through a channel the host provides.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-022-notifications.md",
-      "guide": null,
-      "tests": [],
+      "guide": "docs/helix/guide/developer/notifications.md",
+      "tests": [
+        "tests/notify"
+      ],
       "gaps": [
-        "No code, no provider, no tests"
+        "Only an SMTP email backend ships; a chat service backend is not built, though a host can bind any backend to a chat channel",
+        "Idempotency keys and rate windows are in memory and are forgotten on restart",
+        "Recipients are single identities; groups are not built",
+        "Delivery tracking beyond accepted or refused is outside version 1"
       ],
       "interface": {
         "id": "batten.notify",
         "version": "1"
       },
-      "providers": [],
-      "settings_schema": "docs/helix/02-design/schemas/notifications.schema.json"
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.notify.smtp",
+          "majors": [
+            1
+          ]
+        }
+      ],
+      "settings_schema": "docs/helix/02-design/schemas/notifications.schema.json",
+      "implemented_by": [
+        "notify"
+      ]
     },
     {
       "id": "realtime",

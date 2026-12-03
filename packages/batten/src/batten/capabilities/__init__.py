@@ -35,6 +35,16 @@ from batten.network.egress import (
     create_egress,
     parse_connections,
 )
+from batten.notify import (
+    ChannelBinding,
+    ChannelSpec,
+    Directory,
+    Ledger,
+    Notifications,
+    NotifyError,
+    create_notify,
+    parse_channels,
+)
 from batten.ontology import (
     Backend as OntologyBackend,
 )
@@ -62,7 +72,14 @@ from ._hooks import (
     with_hooks,
 )
 
-SETTINGS_KEYS = frozenset({"secrets", "connections", "ontology", "jobs", "schedules"})
+SETTINGS_KEYS = frozenset({
+    "secrets",
+    "connections",
+    "ontology",
+    "jobs",
+    "schedules",
+    "channels",
+})
 
 
 class ScopeGate(Protocol):
@@ -100,6 +117,15 @@ class JobsBindingConfig:
 
 
 @dataclass(frozen=True)
+class NotifyBindingConfig:
+    """Operator configuration: a backend and templates per channel, and who can be reached."""
+
+    channels: Mapping[str, ChannelBinding]
+    directory: Directory
+    ledger: Ledger = Ledger()
+
+
+@dataclass(frozen=True)
 class EgressBinding:
     transport: Transport
     caps: Caps = Caps()
@@ -127,6 +153,21 @@ class _JobsAuthority:
     async def check(self, operation: str) -> None:
         if not self._gate.scope_active(self._scope):
             raise JobsError("permission_denied", operation)
+
+    async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
+        scope = self._scope
+        await self._capture.capture(
+            scope.principal, operation, scope.request_id, outcome, mutation
+        )
+
+
+class _NotifyAuthority:
+    def __init__(self, gate: ScopeGate, scope: ExecutionScope, capture: Capture):
+        self._gate, self._scope, self._capture = gate, scope, capture
+
+    async def check(self, operation: str) -> None:
+        if not self._gate.scope_active(self._scope):
+            raise NotifyError("permission_denied", operation)
 
     async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
         scope = self._scope
@@ -181,6 +222,12 @@ class InvocationContext:
         self._egress: Egress | None = None
         self._ontology: Ontology | None = None
         self._jobs: Jobs | None = None
+        self._notify: Notifications | None = None
+
+    def notify(self) -> Notifications:
+        if self._notify is None:
+            self._notify = self._owner.build_notify(self._scope)
+        return self._notify
 
     def jobs(self) -> Jobs:
         if self._jobs is None:
@@ -216,6 +263,7 @@ class HostCapabilities:
         egress: EgressBinding | None = None,
         ontology: OntologyBindingConfig | None = None,
         jobs: JobsBindingConfig | None = None,
+        notify: NotifyBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
@@ -225,6 +273,10 @@ class HostCapabilities:
         self._secrets_binding, self._egress_binding = secrets, egress
         self._ontology_binding = ontology
         self._jobs_binding = jobs
+        self._notify_binding = notify
+        self._channel_specs: tuple[ChannelSpec, ...] = (
+            parse_channels(settings["channels"]) if "channels" in settings else ()
+        )
         self._job_specs: tuple[JobSpec, ...] = parse_jobs(settings.get("jobs", ()))
         self._schedule_specs: tuple[ScheduleSpec, ...] = parse_schedules(
             settings.get("schedules", ())
@@ -245,10 +297,35 @@ class HostCapabilities:
             raise OntologyError("capability_unavailable")
         if (self._job_specs or self._schedule_specs) and self._jobs_binding is None:
             raise JobsError("capability_unavailable")
+        self._admit_channels()
         if self._specs and self._egress_binding is None:
             raise EgressError("capability_unavailable", self._specs[0].id)
         if self._egress_binding is not None:
             self._connections(probe, None, lambda: True)
+
+    def _admit_channels(self) -> None:
+        if not self._channel_specs:
+            return
+        binding = self._notify_binding
+        if binding is None:
+            raise NotifyError("capability_unavailable")
+        for spec in self._channel_specs:
+            bound = binding.channels.get(spec.id)
+            if bound is None or not set(spec.templates) <= set(bound.templates):
+                raise NotifyError("capability_unavailable", spec.id)
+
+    def build_notify(self, scope: ExecutionScope) -> Notifications:
+        binding = self._notify_binding
+        if binding is None:
+            raise NotifyError("capability_unavailable")
+        return create_notify(
+            self._channel_specs,
+            binding.channels,
+            binding.directory,
+            binding.ledger,
+            scope.principal,
+            _NotifyAuthority(self._gate, scope, self._capture),
+        )
 
     def build_ontology(self, scope: ExecutionScope) -> Ontology:
         spec, binding = self._ontology_spec, self._ontology_binding
@@ -325,6 +402,7 @@ __all__ = [
     "HostCapabilities",
     "InvocationContext",
     "JobsBindingConfig",
+    "NotifyBindingConfig",
     "OntologyBindingConfig",
     "ScopeGate",
     "SecretsBinding",

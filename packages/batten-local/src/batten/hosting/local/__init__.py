@@ -14,6 +14,7 @@ from batten.capabilities import (
     Hook,
     HostCapabilities,
     JobsBindingConfig,
+    NotifyBindingConfig,
     OntologyBindingConfig,
     SecretsBinding,
     with_hooks,
@@ -57,6 +58,7 @@ class LocalApplication:
     secrets: SecretsBinding | None = None
     egress: EgressBinding | None = None
     ontology: OntologyBindingConfig | None = None
+    notify: NotifyBindingConfig | None = None
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     job_subject: str | None = None
     job_interval_seconds: float = 15.0
@@ -150,6 +152,7 @@ class LocalRuntime:
             egress=application.egress,
             ontology=application.ontology,
             jobs=self._jobs_binding(),
+            notify=application.notify,
         )
         if application.hooks:
             execution = with_hooks(execution, application.hooks, self.capabilities)

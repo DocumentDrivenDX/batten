@@ -15,6 +15,7 @@ from batten.contracts import (
 )
 from batten.jobs import Jobs
 from batten.network.egress import Egress
+from batten.notify import Notifications
 from batten.ontology import Ontology
 from batten.secrets import Secrets
 
@@ -26,6 +27,8 @@ class Context(Protocol):
     def egress(self) -> Egress: ...
     def ontology(self) -> Ontology: ...
     def jobs(self) -> Jobs: ...
+
+    def notify(self) -> Notifications: ...
 
 
 class ContextFactory(Protocol):
