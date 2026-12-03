@@ -15,9 +15,9 @@ designed but not built. Nothing here is a claim about the current release.
 - **Arras ontology provider.** There is no shared backend yet (Arras talks to
   Truss; Batten uses UMF Access tables), so this stays a design.
 - **Truss graph storage.** A UMF/Truss graph binding alongside the PostgreSQL
-  table binding. Truss cannot share an environment with Batten today (different
-  Weft distribution and psycopg pin), so it must run out of process; no transport
-  is chosen (ADR-017).
+  table binding. Truss 0.0.54 cannot share an environment with Batten (it pins
+  `weft-sql` and psycopg 3.3.6). Truss 0.0.56 moves to `umf-weft`; its psycopg
+  pin is the one remaining gap (ADR-017).
 - **Tether agent execution** and scoped retrieval.
 - **ux-builder binding** for design artifacts. UI today is the authored
   TypeScript app in `examples/approval-desk`.

@@ -71,4 +71,4 @@ address or credential.
 ## Open Questions
 
 1. How a graph and a relational table in one application share a transaction, if they can.
-2. Which transport reaches Truss across the process boundary ADR-017 requires, and which Truss release line is first qualified.
+2. Which Truss release is first qualified on Batten's `umf-weft` and psycopg versions (ADR-017).
