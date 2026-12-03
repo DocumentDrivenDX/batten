@@ -188,3 +188,57 @@ def parse_schedules(raw: object) -> tuple[ScheduleSpec, ...]:
     if len({spec.id for spec in specs}) != len(specs):
         raise JobsError("invalid_request", "duplicate schedule")
     return tuple(specs)
+
+
+_WEEKDAYS = ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
+
+
+def _quartz_list(values: frozenset[int], low: int, high: int) -> str:
+    if values == frozenset(range(low, high + 1)):
+        return "*"
+    return ",".join(str(value) for value in sorted(values))
+
+
+def _quartz_cron(rule: Cron) -> str:
+    day_free = rule.days == frozenset(range(1, 32))
+    week_free = rule.weekdays == frozenset(range(7))
+    if not day_free and not week_free:
+        raise JobsError("unsupported_schedule", "day-of-month and weekday together")
+    day, week = "*", "?"
+    if not day_free:
+        day = _quartz_list(rule.days, 1, 31)
+    elif not week_free:
+        day, week = "?", ",".join(_WEEKDAYS[d] for d in sorted(rule.weekdays))
+    minute = _quartz_list(rule.minutes, 0, 59)
+    hour = _quartz_list(rule.hours, 0, 23)
+    month = _quartz_list(rule.months, 1, 12)
+    return f"0 {minute} {hour} {day} {month} {week}"
+
+
+def _quartz_interval(rule: Interval) -> str:
+    seconds = int(rule.period.total_seconds())
+    start = rule.start
+    if start.second == 0 and seconds % 60 == 0:
+        minutes = seconds // 60
+        if minutes < 60 and 60 % minutes == 0 and start.minute % minutes == 0:
+            return f"0 {start.minute % minutes}/{minutes} * * * ?"
+        hours = seconds // 3600
+        aligned = start.minute == 0 and seconds % 3600 == 0
+        if aligned and hours < 24 and 24 % hours == 0 and start.hour % hours == 0:
+            return f"0 0 {start.hour % hours}/{hours} * * ?"
+    raise JobsError("unsupported_schedule", "interval is not a whole-grid period")
+
+
+def to_quartz(when: str, timezone: str) -> tuple[str, str]:
+    """The Quartz cron expression and zone for a platform scheduler such as Databricks Jobs.
+
+    Raises `unsupported_schedule` when Quartz cannot say the same thing: a cron that
+    restricts both day-of-month and weekday (Quartz has no "either"), or an interval
+    that is not a whole-grid period of minutes or hours aligned to the day.
+    """
+    rule = recurrence(when, timezone)
+    if isinstance(rule, Cron):
+        return _quartz_cron(rule), timezone
+    if isinstance(rule, Interval):
+        return _quartz_interval(rule), "UTC"
+    raise JobsError("unsupported_schedule", when)

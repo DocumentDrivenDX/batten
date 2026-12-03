@@ -58,6 +58,7 @@ ROOTS = {
     "jobs": ("contracts",),
     "jobs.memory": ("jobs",),
     "jobs.sqlite": ("jobs",),
+    "jobs.databricks": ("jobs",),
     "ontology.arras": ("contracts", "ontology"),
     "capabilities": (
         "contracts",

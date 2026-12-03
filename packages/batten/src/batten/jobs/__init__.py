@@ -12,7 +12,7 @@ from ._client import (
     job,
     schedule,
 )
-from ._cron import parse_schedules
+from ._cron import parse_schedules, to_quartz
 from ._store import Backend, Claimed, Clock, Executor, ScheduleState, Store
 from ._supervisor import Supervisor, due_firings, firing_key
 from ._values import (
@@ -49,4 +49,5 @@ __all__ = [
     "parse_jobs",
     "parse_schedules",
     "schedule",
+    "to_quartz",
 ]

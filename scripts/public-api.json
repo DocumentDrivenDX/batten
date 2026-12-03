@@ -252,12 +252,19 @@
     "job",
     "parse_jobs",
     "parse_schedules",
-    "schedule"
+    "schedule",
+    "to_quartz"
   ],
   "batten.jobs.memory": [
     "MemoryStore"
   ],
   "batten.jobs.sqlite": [
     "SqliteStore"
+  ],
+  "batten.jobs.databricks": [
+    "DatabricksJobs",
+    "Factories",
+    "SdkFactories",
+    "run_state"
   ]
 }
