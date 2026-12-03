@@ -53,7 +53,7 @@ class Api:
     def get(self, job_id):
         return self.jobs[job_id]
 
-    def run_now(self, job_id, idempotency_token=None, job_parameters=None):
+    def run_now(self, job_id, idempotency_token="", job_parameters=None):
         assert len(idempotency_token) <= 64
         self.calls.append(("run_now", job_id, job_parameters))
         if idempotency_token in self.tokens:
