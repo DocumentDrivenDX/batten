@@ -23,7 +23,7 @@ ddx:
 # CONTRACT-021: Background runs
 
 **Contract ID**: CONTRACT-021
-**Type**: host capability, design only
+**Type**: host capability; built in `batten.jobs` (see ADR-018)
 **Version**: 0.1.0; capability `batten.jobs.runs/1`
 **Related**: PRD FR-18/22; CONTRACT-003/004
 
@@ -35,7 +35,17 @@ Run heavy or long work outside the request, and let the application trigger it, 
 
 Version 1 is a declared function started by the application or by a schedule, with bounded resources, a run handle and a durable run record. Distributed workflows, compensation and arbitrary shell are outside version 1. Workers receive admitted requests and revocable capabilities, never a host credential or raw database connection.
 
-This is a first design. Names of client functions are proposed and nothing here is built.
+Built as `batten.jobs` (guide: `guide/developer/jobs.md`). Differences from this design:
+
+- `Run.status`, `record` and `cancel` are coroutines; `Job.runs(limit)` lists history.
+- A run executes one declared operation as the application's batch service identity
+  (rule 2), so it is bounded by the host's per-call timeout. `timeout_ms` lowers it.
+- A running run is cancelled by flag: the supervisor stops it on its next tick, so
+  `cancel` on a running run returns `running` until then.
+- `max_concurrency` refuses a new run with `backpressure` locally; on Databricks the
+  overflow appears afterward as a failed run with code `backpressure`.
+- A run left `running` by a dead process is failed as `interrupted` and never re-run.
+- Added errors: `unknown_run`, `invalid_request`, `capability_unavailable`.
 
 ## Normative Surface
 
@@ -70,5 +80,5 @@ address or credential.
 
 ## Open Questions
 
-1. Whether workers are a module (`workers`) this capability requires, or part of its provider.
-2. Run record retention.
+1. Resolved: there is no separate worker module; the supervisor and executor are part of the host binding.
+2. Run record retention. Open: the local store keeps every run, and Databricks applies its own retention.

@@ -34,8 +34,8 @@ and a `kind`:
 | Governed data | `batten.data.catalog/1` | designed | none | CONTRACT-017 |
 | Graph data | `batten.data.graph/1` | designed | none | CONTRACT-018 |
 | Ontology | `batten.ontology/1` | shipped | Arras adapter (`batten.ontology.arras`) | CONTRACT-019 |
-| Scheduled jobs | `batten.jobs.schedules/1` | designed | none | CONTRACT-020 |
-| Background runs | `batten.jobs.runs/1` | designed | none | CONTRACT-021 |
+| Scheduled jobs | `batten.jobs.schedules/1` | shipped | local SQLite store and supervisor (`batten.jobs.sqlite`), Databricks Jobs (`batten.jobs.databricks`) | CONTRACT-020 |
+| Background runs | `batten.jobs.runs/1` | shipped | local SQLite store and supervisor (`batten.jobs.sqlite`), Databricks Jobs (`batten.jobs.databricks`) | CONTRACT-021 |
 | Notifications | `batten.notify/1` | designed | none | CONTRACT-022 |
 | Realtime channels | `batten.realtime.channels/1` | designed | none | CONTRACT-023 |
 | AI model | `batten.model/1` | designed | none | CONTRACT-024 |
@@ -64,7 +64,8 @@ behind them.
 | ASGI transport | `batten.asgi` | `novirhyza-batten` | `create_app`, `create_registry`, local identities and sessions | Loopback development only |
 | UMF/Weft provider | `batten.umf_postgres` | `novirhyza-batten-local` | `UmfTableProvider` over UMF/Weft tables on PostgreSQL 18, with generated read, batch, command, relationship and connection routes | PostgreSQL 18 via pgserver only |
 | Local host | `batten.hosting.local` | `novirhyza-batten-local` | `LocalApplication`, `LocalSettings`, `LocalRuntime` | Not an embedded or production host |
-| Capability wiring | `batten.capabilities` | `novirhyza-batten` | Admits declared secrets and connections against operator bindings; per-invocation contexts bound to a live scope with required audit | Does not load host profiles; no application hook receives the context |
+| Capability wiring | `batten.capabilities` | `novirhyza-batten` | Admits declared secrets, connections, ontology, jobs and schedules against operator bindings; per-invocation contexts bound to a live scope with required audit; application hooks | Does not load host profiles |
+| Jobs | `batten.jobs` | `novirhyza-batten` | Declared jobs and schedules: idempotent start by run key, cron and ISO interval recurrence in a zone, catch-up, pause, access recheck, a supervisor, an in-memory and a SQLite store, and a Databricks Jobs backend | Databricks backend not run against a workspace; no Databricks entry point; no cron command |
 | Lintel GraphQL exposure | `batten.lintel` | `novirhyza-batten-local[lintel]` | GraphQL exposure of admitted operations, through the host's gates | CONTRACT-016; not mounted on the approval desk |
 
 Twelve further modules from [architecture.md](helix/02-design/architecture.md) are listed
@@ -82,6 +83,7 @@ table port plus the UMF/Weft provider.
 | UMF/Weft provider, local host | `guide/developer/hosting.md`, `example-approval-desk.md` | CONTRACT-012 |
 | Ontology | `docs/helix/guide/developer/ontology.md` | CONTRACT-019 |
 | Secrets, network egress | `docs/helix/guide/developer/secrets-and-egress.md` | CONTRACT-014, CONTRACT-015 |
+| Scheduled jobs, background runs | `docs/helix/guide/developer/jobs.md` | CONTRACT-020, CONTRACT-021 |
 | Lintel exposure | `packages/batten-local/README.md` | CONTRACT-016 |
 
 Not documented: no per-name API reference exists, and the check confirms that guide and

@@ -23,7 +23,7 @@ ddx:
 # CONTRACT-020: Scheduled jobs
 
 **Contract ID**: CONTRACT-020
-**Type**: host capability, design only
+**Type**: host capability; built in `batten.jobs` (see ADR-018)
 **Version**: 0.1.0; capability `batten.jobs.schedules/1`
 **Related**: PRD FR-19/20; CONTRACT-003/004
 
@@ -35,7 +35,18 @@ Run a declared function on a clock, with time zones, idempotent firing and a run
 
 Version 1 is cron-style and fixed-interval schedules for declared functions. Event triggers, calendars with holidays and dependencies between jobs are outside version 1. A firing becomes one durable unit of work; executing it is `batten.jobs.runs/1`.
 
-This is a first design. Names of client functions are proposed and nothing here is built.
+Built as `batten.jobs` (guide: `guide/developer/jobs.md`). Differences from this design:
+
+- `Schedule.next_firings`, `pause`, `resume` and `history` are coroutines.
+- Rule 3 (owner confirmation, `confirmation_required`) is not built.
+- Rule 4 holds locally: the supervisor suspends a schedule with `access_lost` when the
+  host's service identity loses the function. Databricks runs a schedule as its own
+  `run_as` principal and does not recheck.
+- `when` is a five-field cron without names, or `R/<start with offset>/<duration>` of at
+  least one minute. A platform scheduler may refuse a rule it cannot express
+  (`unsupported_schedule`).
+- Added errors: `unknown_run`, `invalid_request`, `unsupported_schedule`,
+  `capability_unavailable`.
 
 ## Normative Surface
 
@@ -70,5 +81,5 @@ address or credential.
 
 ## Open Questions
 
-1. Where the durable queue lives (PostgreSQL first, like messaging).
-2. Whether a Databricks provider schedules on the platform (PRD FR-21) or in the host.
+1. Resolved by ADR-018: locally a SQLite file beside the audit log, not the application's PostgreSQL.
+2. Resolved by ADR-018: Databricks schedules and runs on Databricks Jobs.
