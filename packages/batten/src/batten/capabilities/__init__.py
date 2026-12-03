@@ -11,6 +11,17 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from batten.contracts import ExecutionScope
+from batten.governed import (
+    Catalog,
+    Credentials,
+    Executor,
+    GovernedError,
+    SourceSpec,
+    create_catalog,
+)
+from batten.governed import (
+    parse_settings as parse_governed,
+)
 from batten.graph import (
     Backend as GraphBackend,
 )
@@ -103,6 +114,7 @@ SETTINGS_KEYS = frozenset({
     "channels",
     "graph_data",
     "realtime",
+    "governed_data",
 })
 
 
@@ -124,6 +136,14 @@ class RealtimeBindingConfig:
     """Operator configuration: the broker that fans messages out to connected viewers."""
 
     broker: Broker
+
+
+@dataclass(frozen=True)
+class GovernedBindingConfig:
+    """Operator configuration: the platform and how a person's own credential is found."""
+
+    executor: Executor
+    credentials: Credentials
 
 
 @dataclass(frozen=True)
@@ -204,6 +224,12 @@ class InvocationContext:
         self._notify: Notifications | None = None
         self._graph: Graph | None = None
         self._realtime: Realtime | None = None
+        self._catalog: Catalog | None = None
+
+    def catalog(self) -> Catalog:
+        if self._catalog is None:
+            self._catalog = self._owner.build_catalog(self._scope)
+        return self._catalog
 
     def realtime(self) -> Realtime:
         if self._realtime is None:
@@ -257,6 +283,7 @@ class HostCapabilities:
         notify: NotifyBindingConfig | None = None,
         graph: GraphBindingConfig | None = None,
         realtime: RealtimeBindingConfig | None = None,
+        governed: GovernedBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
@@ -268,6 +295,12 @@ class HostCapabilities:
         self._jobs_binding = jobs
         self._notify_binding = notify
         self._graph_binding = graph
+        self._governed_binding = governed
+        self._sources: tuple[SourceSpec, ...] = (
+            parse_governed(settings["governed_data"])
+            if "governed_data" in settings
+            else ()
+        )
         self._realtime_binding = realtime
         self._realtime_specs: tuple[RealtimeChannelSpec, ...] = ()
         if "realtime" in settings:
@@ -302,6 +335,8 @@ class HostCapabilities:
         if (self._job_specs or self._schedule_specs) and self._jobs_binding is None:
             raise JobsError("capability_unavailable")
         self._admit_channels()
+        if self._sources and self._governed_binding is None:
+            raise GovernedError("capability_unavailable")
         if self._realtime_specs:
             if self._realtime_binding is None:
                 raise RealtimeError("capability_unavailable")
@@ -323,6 +358,18 @@ class HostCapabilities:
             bound = binding.channels.get(spec.id)
             if bound is None or not set(spec.templates) <= set(bound.templates):
                 raise NotifyError("capability_unavailable", spec.id)
+
+    def build_catalog(self, scope: ExecutionScope) -> Catalog:
+        binding = self._governed_binding
+        if binding is None or not self._sources:
+            raise GovernedError("capability_unavailable")
+        return create_catalog(
+            self._sources,
+            binding.executor,
+            binding.credentials,
+            scope.principal,
+            ScopeAuthority(self._gate, scope, self._capture, GovernedError),
+        )
 
     def build_realtime(self, scope: ExecutionScope) -> Realtime:
         binding = self._realtime_binding
@@ -432,6 +479,7 @@ __all__ = [
     "EgressBinding",
     "HostCapabilities",
     "InvocationContext",
+    "GovernedBindingConfig",
     "GraphBindingConfig",
     "JobsBindingConfig",
     "NotifyBindingConfig",

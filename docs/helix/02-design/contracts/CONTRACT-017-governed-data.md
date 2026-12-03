@@ -23,7 +23,7 @@ ddx:
 # CONTRACT-017: Governed data
 
 **Contract ID**: CONTRACT-017
-**Type**: host capability, design only
+**Type**: host capability, built in `batten.governed`
 **Version**: 0.1.0; capability `batten.data.catalog/1`
 **Related**: FR-26; the studio's `uxbs.catalog/unity`; CONTRACT-003/004
 
@@ -35,7 +35,7 @@ Let an application read or change organisation tables, such as Unity Catalog tab
 
 Version 1 is table reads and, where declared, writes through the platform's SQL interface. Lineage, table creation, grants administration and bulk export are outside version 1. A service identity is never used for reads: a call without a person's credential is refused.
 
-This is a first design. Names of client functions are proposed and nothing here is built.
+Built in `batten.governed`; see [the guide](../../guide/developer/governed-data.md). Differences from the first design: the host settings key is `governed_data` (its value holds `sources`); the client does not take a SQL statement. `Source.query(columns, where=, order_by=, limit=)` builds a parameterized `SELECT` over the declared table, and `insert`, `update` and `delete` build parameterized writes, so a statement cannot name an undeclared table by construction and `columns` is enforced, not only checked. Filters are equality joined by AND; `update` and `delete` refuse an empty filter.
 
 ## Normative Surface
 
@@ -67,8 +67,11 @@ address or credential.
 | Person lacks the platform grant | `permission_denied` | No |
 | Statement touches an undeclared table or column | `source_refused` | No |
 | Platform unreachable | `unavailable` | Yes |
+| Malformed column, value, limit or declaration | `invalid_request` | No |
+| Write to a `read` source | `source_refused` | No |
+| No binding for declared sources | `capability_unavailable` | No |
 
 ## Open Questions
 
-1. Whether Arras or Weft is the provider for Unity Catalog, or a Databricks-specific module.
-2. Whether `columns` is enforced by Batten or only checked.
+1. Whether Arras or Weft is the provider for Unity Catalog, or a Databricks-specific module. Resolved for now: a small Databricks SQL executor (`batten.governed.databricks`).
+2. Whether `columns` is enforced by Batten or only checked. Resolved: enforced; an undeclared column is `source_refused` before anything is sent.

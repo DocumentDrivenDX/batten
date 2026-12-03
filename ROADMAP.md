@@ -29,6 +29,7 @@ designed but not built. Nothing here is a claim about the current release.
 - **Notifications, remaining work.** `batten.notify` ships with an SMTP email backend. Not built: a chat backend, groups, durable idempotency, and any run against a real relay.
 - **Graph data, remaining work.** `batten.graph` ships with a SQLite store. Not built: the Truss provider (waits on a Truss release with the psycopg 3.3.7 profile), UMF type checking of values, and a shared transaction with relational data.
 - **Realtime, remaining work.** `batten.realtime` ships an in-memory broker and a server-sent-events route. Not built: a multi-process or Databricks provider, browser client subscription, and UMF payload types.
+- **Governed data, remaining work.** `batten.governed` ships a Databricks SQL executor and a local SQLite catalog. Not built: a run against a workspace, token acquisition and refresh for each person, joins and aggregates, and lineage.
 - **Remote object storage adapters.** Only the local filesystem store ships.
 - **Production identity.** The local host uses loopback development identities.
 - **More example apps.** Only the approval desk exists. Twelve were specified

@@ -334,6 +334,26 @@
       ]
     },
     {
+      "id": "governed",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.governed",
+        "batten.governed.sqlite",
+        "batten.governed.databricks"
+      ],
+      "summary": "Declared tables read and changed as the signed-in person: parameterized operations over declared columns, refused for service identities, with a Databricks SQL executor and a local SQLite catalog with emulated grants.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-017-governed-data.md",
+      "guide": "docs/helix/guide/developer/governed-data.md",
+      "tests": [
+        "tests/governed"
+      ],
+      "gaps": [
+        "Databricks executor not run against a workspace"
+      ]
+    },
+    {
       "id": "lintel-graphql",
       "status": "shipped",
       "kind": "module",
@@ -491,23 +511,47 @@
     },
     {
       "id": "governed-data",
-      "status": "designed",
+      "status": "shipped",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "An app reads or changes organisation tables under each user's own access.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-017-governed-data.md",
-      "guide": null,
-      "tests": [],
+      "guide": "docs/helix/guide/developer/governed-data.md",
+      "tests": [
+        "tests/governed"
+      ],
       "gaps": [
-        "No code, no provider, no tests"
+        "Databricks SQL is tested against a fake of the statement execution API, not a workspace",
+        "The host must supply each person's own platform token; Batten does not obtain or refresh it",
+        "Version 1 reads and writes by declared columns and equality filters only; no free-form SQL, joins or aggregates",
+        "The local provider emulates platform grants in a SQLite file; it is not Unity Catalog",
+        "Lineage, table creation, grants administration and bulk export are outside version 1"
       ],
       "interface": {
         "id": "batten.data.catalog",
         "version": "1"
       },
-      "providers": [],
-      "settings_schema": "docs/helix/02-design/schemas/governed-data.schema.json"
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.governed.sqlite",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
+          "name": "batten.governed.databricks",
+          "majors": [
+            1
+          ]
+        }
+      ],
+      "settings_schema": "docs/helix/02-design/schemas/governed-data.schema.json",
+      "implemented_by": [
+        "governed"
+      ]
     },
     {
       "id": "scheduled-jobs",

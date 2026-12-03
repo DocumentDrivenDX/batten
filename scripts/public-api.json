@@ -197,6 +197,7 @@
     "Context",
     "ContextFactory",
     "EgressBinding",
+    "GovernedBindingConfig",
     "GraphBindingConfig",
     "Hook",
     "HookedExecution",
@@ -339,5 +340,33 @@
   ],
   "batten.realtime.sse": [
     "events_route"
+  ],
+  "batten.governed": [
+    "Authority",
+    "Catalog",
+    "CatalogContext",
+    "Credentials",
+    "Delete",
+    "Executor",
+    "GovernedError",
+    "Insert",
+    "Operation",
+    "Result",
+    "Scalar",
+    "Select",
+    "Source",
+    "SourceSpec",
+    "Update",
+    "create_catalog",
+    "parse_settings",
+    "parse_sources",
+    "render",
+    "source"
+  ],
+  "batten.governed.sqlite": [
+    "SqliteCatalog"
+  ],
+  "batten.governed.databricks": [
+    "DatabricksSql"
   ]
 }
