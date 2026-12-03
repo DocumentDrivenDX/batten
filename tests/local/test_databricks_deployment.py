@@ -7,13 +7,18 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import DatabricksIdentity
 from batten.hosting.databricks._deployment import load, pin
 from prepare_databricks_app import prepare
 from starlette.requests import Request
 
 
-def release(directory: Path) -> tuple[Path, str]:
+@pytest.fixture
+def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
+    # The unit suite imports the optional host from source without its wheel metadata.
+    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    directory = tmp_path
     source = json.dumps({
         "id": "example.app",
         "umf": "0.10.0",
@@ -61,8 +66,10 @@ def release(directory: Path) -> tuple[Path, str]:
     return archive, prepare(archive, directory, identities, "postgres:example/app")
 
 
-def test_deployment_uses_separate_worker_and_rejects_bad_pins(tmp_path: Path) -> None:
-    archive, approval = release(tmp_path)
+def test_deployment_uses_separate_worker_and_rejects_bad_pins(
+    tmp_path: Path, release: tuple[Path, str]
+) -> None:
+    archive, approval = release
     original = archive.read_bytes()
     deployment = load(tmp_path, archive, approval)
     assert deployment.worker == b"hosted worker.mjs"
@@ -76,9 +83,9 @@ def test_deployment_uses_separate_worker_and_rejects_bad_pins(tmp_path: Path) ->
 
 
 async def test_identity_requires_exact_forwarded_email_and_subject(
-    tmp_path: Path,
+    tmp_path: Path, release: tuple[Path, str]
 ) -> None:
-    archive, approval = release(tmp_path)
+    archive, approval = release
     identity = DatabricksIdentity(load(tmp_path, archive, approval))
     email = (b"x-forwarded-email", b"person@example.org")
     subject = (b"x-forwarded-user", b"123@456")
