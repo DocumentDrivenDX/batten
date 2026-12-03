@@ -336,7 +336,7 @@
       "tests": [],
       "gaps": [
         "No code, no provider, no tests",
-        "Truss pins its own Weft cohort and an embedded V8 runtime; integration needs a dependency decision"
+        "Truss cannot share an environment with Batten (weft-sql 0.4.51 vs umf-weft 0.4.57, psycopg 3.3.6 vs 3.3.7); ADR-017 runs it out of process and no transport is chosen"
       ],
       "interface": {
         "id": "batten.data.graph",
@@ -363,7 +363,8 @@
       "gaps": [
         "Adapter tested against Arras-shaped stand-ins, not a running Arras",
         "Arras has no adapter over Batten tables",
-        "Host must supply the actor-to-principal mapping"
+        "Host must supply the actor-to-principal mapping",
+        "A real Truss backend runs out of process (ADR-017)"
       ],
       "interface": {
         "id": "batten.ontology",

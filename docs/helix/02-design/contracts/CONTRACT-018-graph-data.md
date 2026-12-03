@@ -71,4 +71,4 @@ address or credential.
 ## Open Questions
 
 1. How a graph and a relational table in one application share a transaction, if they can.
-2. Which Truss release line is the first qualified provider.
+2. Which transport reaches Truss across the process boundary ADR-017 requires, and which Truss release line is first qualified.
