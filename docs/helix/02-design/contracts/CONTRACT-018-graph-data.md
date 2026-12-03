@@ -23,7 +23,7 @@ ddx:
 # CONTRACT-018: Graph data
 
 **Contract ID**: CONTRACT-018
-**Type**: host capability, design only
+**Type**: host capability, built in `batten.graph`
 **Version**: 0.1.0; capability `batten.data.graph/1`
 **Related**: ROADMAP; the Truss README; CONTRACT-003/004
 
@@ -35,7 +35,7 @@ Store an application's entities and relationships as a property graph with typed
 
 Version 1 is create, read and edit of nodes and edges with preconditions and idempotent receipts, history reads and committed feeds. Graph query languages, algorithms and cross-application graphs are outside version 1. The first provider is Truss on PostgreSQL 18; it exposes more than this interface does.
 
-This is a first design. Names of client functions are proposed and nothing here is built.
+Built in `batten.graph` with a SQLite store; see [the guide](../../guide/developer/graph-data.md). The Truss provider is not built. Differences from the first design: the host settings key is `graph_data` (its value is the settings object); `apply` takes changes `PutNode`, `PutEdge`, `DeleteNode`, `DeleteEdge` with an `expect` version precondition (None none, 0 absent, n at version n); `neighbors` returns edges; the client adds `get_node`, `get_edge` and `feed(after)`, a committed change feed in whole commits; a reused `receipt_key` with different changes is `precondition_failed`.
 
 ## Normative Surface
 
@@ -67,6 +67,9 @@ address or credential.
 | Precondition failed | `precondition_failed` | After re-read |
 | Value fails its type | `invalid_value` | No |
 | Backend unavailable | `unavailable` | Yes |
+| Malformed id, key, limit or change | `invalid_request` | No |
+| History or feed without `history` declared | `capability_unavailable` | No |
+| Scope no longer live | `permission_denied` | No |
 
 ## Open Questions
 

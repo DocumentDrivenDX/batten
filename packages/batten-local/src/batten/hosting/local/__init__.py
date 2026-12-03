@@ -11,6 +11,7 @@ from pathlib import Path
 from batten.asgi import AppListing, create_app, create_registry
 from batten.capabilities import (
     EgressBinding,
+    GraphBindingConfig,
     Hook,
     HostCapabilities,
     JobsBindingConfig,
@@ -59,6 +60,7 @@ class LocalApplication:
     egress: EgressBinding | None = None
     ontology: OntologyBindingConfig | None = None
     notify: NotifyBindingConfig | None = None
+    graph: GraphBindingConfig | None = None
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     job_subject: str | None = None
     job_interval_seconds: float = 15.0
@@ -153,6 +155,7 @@ class LocalRuntime:
             ontology=application.ontology,
             jobs=self._jobs_binding(),
             notify=application.notify,
+            graph=application.graph,
         )
         if application.hooks:
             execution = with_hooks(execution, application.hooks, self.capabilities)

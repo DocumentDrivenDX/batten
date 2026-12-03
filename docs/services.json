@@ -295,6 +295,26 @@
       ]
     },
     {
+      "id": "graph",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.graph",
+        "batten.graph.sqlite"
+      ],
+      "summary": "A declared property graph: typed nodes and edges, atomic changes with version preconditions and idempotent receipts, exact edge reads, history and a committed change feed, over a SQLite store.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
+      "guide": "docs/helix/guide/developer/graph-data.md",
+      "tests": [
+        "tests/graph"
+      ],
+      "gaps": [
+        "No Truss backend",
+        "SQLite is a single-machine store"
+      ]
+    },
+    {
       "id": "lintel-graphql",
       "status": "shipped",
       "kind": "module",
@@ -380,24 +400,39 @@
     },
     {
       "id": "graph-data",
-      "status": "designed",
+      "status": "shipped",
       "kind": "capability",
       "package": null,
       "imports": [],
       "summary": "Property-graph storage of an application's entities and relationships, with typed values, history and committed change feeds.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
-      "guide": null,
-      "tests": [],
+      "guide": "docs/helix/guide/developer/graph-data.md",
+      "tests": [
+        "tests/graph"
+      ],
       "gaps": [
-        "No code, no provider, no tests",
-        "Truss 0.0.54 pins weft-sql 0.4.51 and psycopg 3.3.6, so it cannot share an environment with Batten; unreleased Truss 0.0.56 uses umf-weft 0.4.57 and needs only a psycopg 3.3.7 profile (ADR-017)"
+        "The only provider is a SQLite file store for one machine; the Truss provider named in the contract is not built (the psycopg pin fix is merged in Truss but unreleased, ADR-017)",
+        "Values are checked as JSON scalars and lists of scalars, not against UMF types",
+        "A graph and a relational table do not share a transaction",
+        "No graph query language or algorithms, by design in version 1"
       ],
       "interface": {
         "id": "batten.data.graph",
         "version": "1"
       },
-      "providers": [],
-      "settings_schema": "docs/helix/02-design/schemas/graph-data.schema.json"
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.graph.sqlite",
+          "majors": [
+            1
+          ]
+        }
+      ],
+      "settings_schema": "docs/helix/02-design/schemas/graph-data.schema.json",
+      "implemented_by": [
+        "graph"
+      ]
     },
     {
       "id": "ontology",

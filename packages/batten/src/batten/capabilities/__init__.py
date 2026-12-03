@@ -12,6 +12,16 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from batten.contracts import Actor, ExecutionScope
+from batten.graph import (
+    Backend as GraphBackend,
+)
+from batten.graph import (
+    Graph,
+    GraphError,
+    GraphSpec,
+    create_graph,
+    parse_graph,
+)
 from batten.jobs import (
     Backend as JobsBackend,
 )
@@ -79,6 +89,7 @@ SETTINGS_KEYS = frozenset({
     "jobs",
     "schedules",
     "channels",
+    "graph_data",
 })
 
 
@@ -107,6 +118,13 @@ class SecretsBinding:
 @dataclass(frozen=True)
 class OntologyBindingConfig:
     backend: OntologyBackend
+
+
+@dataclass(frozen=True)
+class GraphBindingConfig:
+    """Operator configuration: where the graph is stored."""
+
+    backend: GraphBackend
 
 
 @dataclass(frozen=True)
@@ -176,6 +194,21 @@ class _NotifyAuthority:
         )
 
 
+class _GraphAuthority:
+    def __init__(self, gate: ScopeGate, scope: ExecutionScope, capture: Capture):
+        self._gate, self._scope, self._capture = gate, scope, capture
+
+    async def check(self, operation: str) -> None:
+        if not self._gate.scope_active(self._scope):
+            raise GraphError("permission_denied", operation)
+
+    async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
+        scope = self._scope
+        await self._capture.capture(
+            scope.principal, operation, scope.request_id, outcome, mutation
+        )
+
+
 class _NoSource:
     async def read(self, key: str) -> str | None:
         return None
@@ -223,6 +256,12 @@ class InvocationContext:
         self._ontology: Ontology | None = None
         self._jobs: Jobs | None = None
         self._notify: Notifications | None = None
+        self._graph: Graph | None = None
+
+    def graph(self) -> Graph:
+        if self._graph is None:
+            self._graph = self._owner.build_graph(self._scope)
+        return self._graph
 
     def notify(self) -> Notifications:
         if self._notify is None:
@@ -264,6 +303,7 @@ class HostCapabilities:
         ontology: OntologyBindingConfig | None = None,
         jobs: JobsBindingConfig | None = None,
         notify: NotifyBindingConfig | None = None,
+        graph: GraphBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
@@ -274,6 +314,10 @@ class HostCapabilities:
         self._ontology_binding = ontology
         self._jobs_binding = jobs
         self._notify_binding = notify
+        self._graph_binding = graph
+        self._graph_spec: GraphSpec | None = (
+            parse_graph(settings["graph_data"]) if "graph_data" in settings else None
+        )
         self._channel_specs: tuple[ChannelSpec, ...] = (
             parse_channels(settings["channels"]) if "channels" in settings else ()
         )
@@ -298,6 +342,8 @@ class HostCapabilities:
         if (self._job_specs or self._schedule_specs) and self._jobs_binding is None:
             raise JobsError("capability_unavailable")
         self._admit_channels()
+        if self._graph_spec is not None and self._graph_binding is None:
+            raise GraphError("capability_unavailable")
         if self._specs and self._egress_binding is None:
             raise EgressError("capability_unavailable", self._specs[0].id)
         if self._egress_binding is not None:
@@ -313,6 +359,17 @@ class HostCapabilities:
             bound = binding.channels.get(spec.id)
             if bound is None or not set(spec.templates) <= set(bound.templates):
                 raise NotifyError("capability_unavailable", spec.id)
+
+    def build_graph(self, scope: ExecutionScope) -> Graph:
+        spec, binding = self._graph_spec, self._graph_binding
+        if spec is None or binding is None:
+            raise GraphError("capability_unavailable")
+        return create_graph(
+            spec,
+            binding.backend,
+            scope.principal,
+            _GraphAuthority(self._gate, scope, self._capture),
+        )
 
     def build_notify(self, scope: ExecutionScope) -> Notifications:
         binding = self._notify_binding
@@ -401,6 +458,7 @@ __all__ = [
     "EgressBinding",
     "HostCapabilities",
     "InvocationContext",
+    "GraphBindingConfig",
     "JobsBindingConfig",
     "NotifyBindingConfig",
     "OntologyBindingConfig",

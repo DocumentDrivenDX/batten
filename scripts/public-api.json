@@ -197,6 +197,7 @@
     "Context",
     "ContextFactory",
     "EgressBinding",
+    "GraphBindingConfig",
     "Hook",
     "HookedExecution",
     "HostCapabilities",
@@ -294,5 +295,28 @@
   ],
   "batten.notify.smtp": [
     "SmtpBackend"
+  ],
+  "batten.graph": [
+    "Authority",
+    "Backend",
+    "Change",
+    "DeleteEdge",
+    "DeleteNode",
+    "Edge",
+    "Graph",
+    "GraphContext",
+    "GraphError",
+    "GraphSpec",
+    "Node",
+    "PutEdge",
+    "PutNode",
+    "Receipt",
+    "Revision",
+    "create_graph",
+    "graph",
+    "parse_graph"
+  ],
+  "batten.graph.sqlite": [
+    "SqliteGraphStore"
   ]
 }
