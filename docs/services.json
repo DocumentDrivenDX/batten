@@ -1008,13 +1008,13 @@
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "An app renders or screenshots pages: brand capture, PDFs, previews. The client and its enforcement are built (module browser); the capability stays designed until a sandbox and egress proxy provider exists and passes the conformance cases.",
+      "summary": "An app renders or screenshots pages: brand capture, PDFs, previews. The client and its enforcement are built (module browser); the capability stays designed until a browser provider with request limiting exists and passes the conformance cases.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-025-headless-browser.md",
       "guide": "docs/helix/guide/developer/headless-browser.md",
       "design": "docs/helix/02-design/adr/ADR-019-headless-browser-sandbox-provider.md",
       "tests": [],
       "gaps": [
-        "No sandbox or egress proxy provider ships; nothing can render until the operator supplies one",
+        "No browser provider ships; nothing can render. It must run where the host runs (a Databricks app has no container runtime), so request limiting is the boundary (ADR-019)",
         "The conformance cases are a catalogue; none has run against a real sandbox and proxy",
         "Version 1 has no scripted interaction, login flow or application-supplied HTML"
       ],

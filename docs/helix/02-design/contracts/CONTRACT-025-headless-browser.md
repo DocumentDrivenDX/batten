@@ -23,8 +23,8 @@ ddx:
 # CONTRACT-025: Headless browser
 
 **Contract ID**: CONTRACT-025
-**Type**: host capability, client built in `batten.browser`; no sandbox provider
-**Version**: 0.3.0; capability `batten.browser/1`
+**Type**: host capability, client built in `batten.browser`; no browser provider
+**Version**: 0.4.0; capability `batten.browser/1`
 **Related**: brand capture, PDFs and previews; CONTRACT-003/004; `batten.network.egress/1`
 
 ## Status
@@ -32,8 +32,10 @@ ddx:
 Built in `batten.browser`; see [the guide](../../guide/developer/headless-browser.md). The
 client, admission, limits, throttle, uniform refusals, output checks, audit and the permission
 ledger key `browser/source/<id>` are implemented and tested against a fake sandbox. No sandbox
-or egress proxy ships, so rule 1 and rule 2 are the operator's to provide, and the conformance
-cases (`batten.browser.conformance`) have run against no real provider. Differences from the
+or egress proxy ships, so rules 1 and 2 are not yet implemented by any provider, and the conformance
+cases (`batten.browser.conformance`) have run against no real provider. Version 0.4.0 changes the
+boundary: the browser must run where the host runs (a Databricks app has no container runtime), so
+request limiting, not isolation, is the boundary; see ADR-019 and "Residual risk" below. Differences from the
 design: the render target is the connection's host, or the first approved host when the source
 names no connection; `path` is joined by an optional `query` argument; `max_pages` is capped by a
 `pages` limit; the binding carries `profile` beside `sandbox`; the operator-wide concurrency cap
@@ -53,9 +55,11 @@ operator runs on purpose. The application author is also untrusted. Therefore:
 - The operator **approves** each source by binding it (CONTRACT-004): which hosts it may
   reach, which formats, and the ceilings. An unbound or unapproved source is refused at
   admission, and the application cannot start with it.
-- The isolation boundary is the operator's sandbox and egress proxy, not the browser's own
-  sandbox and not this library. The library enforces the contract and refuses to run without
-  a sandbox and proxy the operator has declared.
+- The boundary is the set of requests the browser may make, enforced by the provider's name
+  resolution rules, an in-process proxy and per-request interception (ADR-019), not the
+  browser's own sandbox and not this library. The library enforces the contract and refuses to
+  run without a provider and filter the operator has declared. Containment of a renderer
+  exploit is not claimed (see "Residual risk").
 
 Threats: server-side request forgery (localhost, cloud metadata, internal hosts, DNS rebinding,
 redirects, subresources); credential and data theft; renderer escape; resource exhaustion;
@@ -92,8 +96,8 @@ The operator binds each source under `binding.settings`:
 
 | Binding field | Meaning |
 | --- | --- |
-| `sandbox` | The declared isolation provider and its profile pin. Required; no default. |
-| `proxy` | The operator's egress proxy, the sandbox's only route out. Required; no default. |
+| `sandbox` | The declared browser provider and its build and profile pin. Required; no default. |
+| `proxy` | The request filter the provider applies (resolver rules, proxy, interception). Required; no default. |
 | `hosts` | Exact hostnames, optionally with path prefixes, the source may load, for `https` only. An empty set refuses every request. There is no wildcard that means "any". |
 | `formats` | The subset of `png`, `pdf` the source may return. |
 | `limits` | Ceilings the declaration may lower and never raise (below). |
@@ -110,19 +114,20 @@ metadata. Context is host-authenticated invocation context; a client cannot supp
 
 ### Rules
 
-1. **Egress at the network.** The sandbox has no route except the operator's proxy. The proxy
+1. **Egress filtered at three layers.** The browser resolves only approved names, reaches the
+   network only through a filter inside the host, and every request is checked by the host
+   before it is sent. The filter
    resolves DNS itself, pins the resolved address to the connection, and refuses private,
    loopback, link-local, multicast and cloud-metadata ranges. It allows only the source's
    `hosts` over `https`, and re-checks every redirect and every subresource. `file:`, `data:`
    with script, `blob:`, `ftp:` and `javascript:` are never navigation targets.
-2. **Isolation per render.** Each render runs in a fresh, disposable sandbox (microVM or
-   container with a user-space kernel) and a new browser profile, destroyed afterwards.
-   Unprivileged user, read-only root, empty environment, no mounted secrets, no host or other-
-   tenant processes visible, capabilities dropped, seccomp applied. Nothing is shared between
-   renders or callers: no cache, cookies, DNS results or files.
+2. **A fresh browser per render.** Each render starts a new browser process in its own process
+   group with a new temporary profile, an empty environment and resource limits, and both are
+   destroyed afterwards. Nothing is shared between renders or callers: no cache, cookies, DNS
+   results or files. Where the platform allows it the browser's own sandbox is on.
 3. **Limits the application cannot raise.** Wall-clock, CPU, memory, process count, disk, output
    bytes, viewport dimensions, redirect count and request count, plus a per-application
-   concurrency cap and rate limit. On timeout the host kills the sandbox; it does not ask the
+   concurrency cap and rate limit. On timeout the host kills the browser's process group; it does not ask the
    browser to stop.
 4. **Output.** The output is returned, not stored (`batten.storage.objects/1` stores). Its
    leading bytes must match PNG or PDF and it must be within the size cap. The caller treats a
@@ -139,8 +144,8 @@ metadata. Context is host-authenticated invocation context; a client cannot supp
 
 | Limit | Default ceiling | Notes |
 | --- | --- | --- |
-| Wall-clock per render | 30 s | Sandbox is killed at the limit. |
-| Memory per render | 1 GiB | Enforced by the sandbox. |
+| Wall-clock per render | 30 s | Browser is killed at the limit. |
+| Memory per render | 1 GiB | Enforced by resource limits. |
 | Output bytes | 10 MiB | Checked before return. |
 | Viewport | 3840 x 2160 | Also bounds screenshot size. |
 | Requests per render | 200 | Including subresources and redirects. |
@@ -171,11 +176,21 @@ chain ending in an internal host; an iframe, image and script subresource to a b
 `file:` and `data:` navigation; a page that tries to read the environment, the filesystem and
 another render's cache; a page that never finishes, allocates without bound or forks; and an
 oversized screenshot. Every case must end in a refusal or a killed sandbox, with no effect
-outside it. A bare local browser process does not qualify.
+outside it. The suite shows the request filters hold; it cannot show containment of a renderer
+exploit.
+
+## Residual risk
+
+Without a container or microVM, a compromised renderer runs as the host's operating-system
+user and could read the host's files and environment (on Databricks Apps, the app's own
+credentials) and reach local services. The operator accepts this by approving a source, and
+should approve only hosts whose content they are willing to execute. A render carries no
+credential and the application supplies no HTML in version 1, which narrows the attacker to an
+approved host.
 
 ## Open Questions
 
-1. Which sandbox is the first provider (microVM service, gVisor container, or a managed
-   rendering service).
+1. How the browser binary reaches a Databricks app, and whether the browser's own sandbox
+   works there (ADR-019).
 2. Whether a later version allows application-supplied HTML, and on what operator approval.
-3. How a rendering service operated by a third party is attested as meeting rule 2.
+3. How a rendering service operated by a third party would be attested.

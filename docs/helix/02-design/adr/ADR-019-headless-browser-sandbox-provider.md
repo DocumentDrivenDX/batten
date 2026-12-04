@@ -14,96 +14,121 @@ ddx:
       kind: informed_by
 ---
 
-# ADR-019: The headless browser sandbox is a disposable container behind a resolving proxy
+# ADR-019: The headless browser runs where Batten runs, and request limiting is the boundary
 
 **Status**: Proposed. Design only: no provider code exists.
+
+An earlier draft of this record chose a disposable container per render behind a proxy on a
+separate network. It is withdrawn: a Databricks app cannot start containers or build
+networks, and the services must be implemented on Databricks. This record replaces it.
 
 ## Problem
 
 `batten.browser/1` (CONTRACT-025) enforces approval, limits, uniform refusals and output
-checks, but it asks the operator for a `Sandbox` (`render`, `kill`) and a proxy. Until one
-exists and passes the conformance catalogue (`batten.browser.conformance`), nothing renders
-and the capability cannot be called shipped. This record chooses what that provider is.
+checks and asks the operator for a `Sandbox` (`render`, `kill`). The browser has to run in
+the same place as the host: a Databricks app's own process tree, or the local host. There is
+no second machine, container runtime or network to hide it behind. The boundary therefore has
+to be the set of requests the browser is allowed to make.
 
 ## Decision
 
-1. **One render, one container.** `render(job)` starts a new rootless OCI container from a
-   pinned browser image (headless Chromium, image digest recorded in the source's
-   `sandbox` field), with a tmpfs profile directory, a read-only root filesystem, no
-   mounted volumes, no environment beyond the job's viewport and URL, all capabilities
-   dropped, the default seccomp profile, cgroup memory and CPU limits taken from the
-   job's `memory_bytes` and `wall_clock_ms`, and a process limit. The output file is
-   copied out through the runtime's API, then the container is removed. `kill(job_id)` is
-   `remove --force` on the container named by the job ID; it is safe to call twice.
-2. **The only route out is the proxy.** The container joins an internal network with no
-   gateway. The proxy is the single address on that network. Chromium is started with
-   that proxy and `--proxy-bypass-list=<-loopback>`, and DNS is not available to the
-   container, so a name is only ever resolved by the proxy.
-3. **The proxy resolves, checks and pins.** For each request (navigation, redirect, iframe,
-   image, script, WebSocket) the proxy: matches the host against the job's `hosts`, resolves
-   the name itself, refuses unless every answer is a public unicast address (not
-   loopback, private, link-local, metadata, multicast, or an IPv4-mapped form of those),
-   and connects to the address it checked rather than resolving again. That defeats DNS
-   rebinding and numeric-address spellings. It counts requests against the job's `requests`
-   ceiling and refuses `file:`, `data:` and non-HTTPS schemes. Any refusal is reported to the
-   host as `Refused`, which the client turns into the uniform `egress_refused`.
-4. **Per-job identity at the proxy.** The host gives the proxy a one-time job token naming
-   the allowed hosts; the container receives it only as proxy credentials. A render can
-   therefore not widen its own hosts, and a token is useless once the job ends.
-5. **Two provider shapes, one protocol.** Locally the provider drives Docker or Podman
-   through its CLI or socket. On Databricks Apps a container cannot be started from the
-   app, so the provider is a client to an operator-run render service that implements the
-   same two calls over HTTPS and applies the same container rules; Batten never holds
-   its credentials in the manifest. Both are admitted by the operator through
-   `SourceBinding.backend`.
-6. **Qualification is a test, not a claim.** The provider's integration test runs every
-   `CASES` entry against a real container and proxy with a local fixture web server and
-   asserts `unqualified(results) == []`. A capability moves to `shipped` only when that
-   test exists in CI and passes.
+1. **A browser child process owned by the host.** `render(job)` starts a pinned headless
+   Chromium as a child of the host process, with a fresh temporary profile directory, a
+   working directory inside it, an empty environment (nothing inherited, so no tokens),
+   its own process group, and resource limits (address space, CPU time, file size, process
+   count). `kill(job_id)` kills the whole group; the host calls it on timeout. The profile is
+   deleted afterwards. Nothing is shared between renders.
+2. **Three request filters that must all agree.** A request is made only if every layer
+   allows it:
+   1. *Name resolution in the browser.* Chromium is started with a host-resolver rule that
+      maps every name to nothing except the job's approved hosts, so it cannot look up
+      anything else.
+   2. *A loopback forward proxy inside the host process*, with a one-time per-job
+      credential. The proxy resolves each name itself, refuses unless every answer is a
+      public unicast address (not loopback, private, link-local, metadata, multicast, or an
+      IPv4-mapped form of those), connects to the address it checked rather than resolving
+      again (defeating rebinding), refuses non-HTTPS targets, and counts requests against
+      the job's `requests` ceiling. It tunnels HTTPS and so sees host and port, not paths.
+   3. *Request interception through the browser's debugging protocol.* Every request
+      (navigation, redirect, frame, image, script, worker, WebSocket) is paused and checked
+      in the host against the job's approved hosts, scheme, and path prefixes, and counted.
+      `file:`, `data:`, `blob:`, `ftp:`, `javascript:` and non-HTTPS URLs are never allowed.
+   Any refusal is reported as `Refused`, which the client turns into the uniform
+   `egress_refused`.
+3. **Path prefixes apply to every request on a host that has one.** An approved entry is a
+   host with an optional prefix. A page that needs assets from a second host or path needs
+   that entry approved too; there is no "same site" allowance.
+4. **Operator approval is where the trust decision is made.** The application author supplies
+   no HTML, scheme, host or script (version 1); the page content comes from hosts the
+   operator approved. Approving a source is accepting that those hosts' content will run in
+   the browser. The binding's `sandbox` field names the pinned browser build and launcher;
+   `proxy` names the in-process filter. Both stay required so a binding says what it relies on.
+5. **The same code locally and on Databricks.** The provider is stdlib asyncio plus a browser
+   binary; it needs no service beyond the host. Where the browser binary comes from on
+   Databricks Apps (bundled with the app or installed at build) is not yet verified.
+6. **Qualification is a test, not a claim.** An integration test starts the real browser and
+   proxy against a local fixture web server and runs every conformance case, asserting
+   `unqualified(results) == []`. Address cases use an injectable resolver so the fixture can
+   stand in for a public host; the proxy's address policy is tested separately without it.
+   The capability moves to `shipped` only when that test runs in CI and passes.
+
+## What this does not protect against
+
+Request limiting stops a page from reaching internal hosts, the cloud metadata address, other
+tenants or unapproved sites. It does not contain a renderer exploit. A compromised browser
+runs as the host's operating-system user and can read what that user can read, including the
+host process's environment (on Databricks Apps, the app's own credentials) through the
+filesystem, and can attack local services. The mitigations are partial:
+
+- a pinned browser build that is updated promptly;
+- the browser's own sandbox, if the platform's kernel settings allow it (unverified on
+  Databricks Apps; if it must run without it, the operator is told in the approval);
+- an empty child environment and a temporary profile, which stop ordinary page behavior but
+  not a same-user process reading its parent's memory or `/proc`;
+- approved hosts chosen as hosts the operator is willing to execute.
+
+CONTRACT-025's earlier statement that a bare local browser process does not qualify is
+withdrawn for this reason; the contract now records this residual risk instead.
 
 ## Why we chose this
 
-### Over a browser in the host process
+### Over a container or microVM per render
 
-A renderer bug would run with the host's credentials, files and network. A container per
-render makes compromise disposable and keeps secrets and the ledger out of reach.
+It is not available on a Databricks app, and the services must run there.
 
-### Over a long-lived shared browser
+### Over a remote render service
 
-Cookies, caches and a warmed process leak between renders (the "read another render's
-cache" case). Start-up cost is accepted: renders are rate limited anyway.
+It would put an unreviewed party and a second deployment in the isolation chain, which the
+requirement to run where Batten runs rules out. It remains possible as another operator
+`Sandbox` behind the same two calls, qualified by the same test.
 
-### Over filtering inside the browser
+### Over filtering only in the browser
 
-Chromium flags and extensions can be bypassed by a page or a renderer exploit. The network
-boundary has to sit outside the process it constrains.
+Chromium flags alone can be bypassed by a page. The proxy and the interception check are
+separate code paths, so one mistake does not open a request.
 
-### Over a hosted browser API from a third party
+### Over a proxy alone
 
-It would send approved page content to another vendor and put an unreviewed party in the
-isolation chain. It remains a valid operator choice behind the same two calls, because the
-conformance test applies to it too.
+A CONNECT proxy cannot see paths, so a path prefix could not be enforced.
 
 ## Consequences
 
-- A container runtime is a new operational dependency for any host that wants rendering; the
-  local host without one reports `capability_unavailable`.
-- The proxy is security-critical code and gets its own tests: numeric spellings, mixed
-  A/AAAA answers, redirects across hosts, rebinding between check and connect.
-- Image provenance matters: the source records the image digest; updating the browser is an
-  operator re-approval, not a silent change.
-- Rendering stays offline of the manifest: no application-supplied HTML (CONTRACT-025 v1).
+- The proxy and the interception check are security-critical and get adversarial tests:
+  numeric spellings, mixed A/AAAA answers, redirects across hosts, rebinding between check and
+  connect, and subresources on a blocked host.
+- The first provider's integration test needs a browser binary in CI; it joins the nightly
+  native job rather than the default `check` job.
+- Each render pays process start-up; rendering is rate limited anyway.
 
 ## Open questions
 
-- Podman, Docker or both for the first local provider (rootless Podman avoids a root daemon;
-  Docker is more common on developer machines).
-- Whether the render service for Databricks ships in this repository or only as a documented
-  protocol.
-- A proxy written in Python (stdlib asyncio, easy to test) or an existing one (Squid,
-  mitmproxy) configured by Batten.
+- Which browser: Chromium headless shell driven directly over the debugging protocol, or a
+  library. The choice must not add a dynamic loader (boundary rule).
+- How the browser binary reaches a Databricks app, and whether the app's compute permits the
+  browser's own sandbox.
+- Whether the in-process proxy shares the host's event loop or runs in a thread.
 
 ## Not decided here
 
-Output post-processing (PDF flattening, image re-encoding), scripted interaction and login
-flows. They are version 2 of CONTRACT-025.
+Output post-processing, scripted interaction and login flows. They are version 2 of
+CONTRACT-025.

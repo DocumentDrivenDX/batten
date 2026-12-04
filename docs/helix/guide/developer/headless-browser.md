@@ -6,10 +6,11 @@ operator-approved page to PNG or PDF with bounded time and size. It is designed 
 application whose author you do not trust, so a manifest only *asks* and the operator
 *approves* each source by binding it.
 
-**Nothing renders until you supply a sandbox.** Batten ships the client, the admission rules,
-the limits and a conformance catalogue. It does not ship a sandbox or an egress proxy, and a
-bare local browser process does not qualify. Until a provider passes the conformance cases
-against its real sandbox and proxy, treat the capability as enforced but unqualified.
+**Nothing renders until a provider exists.** Batten ships the client, the admission rules,
+the limits and a conformance catalogue. It does not ship a browser provider or its request filters.
+Until a provider passes the conformance cases against a real browser, treat the capability as
+enforced but unqualified. Request limiting is the boundary; it does not contain a renderer
+exploit (CONTRACT-025 "Residual risk").
 
 ## Declare
 
@@ -109,8 +110,10 @@ each through your provider, record `refused` or `killed`, and call
 ## Not built
 
 No sandbox or egress proxy provider, so the conformance cases have not run against anything.
-The proposed design is a disposable container per render behind a resolving proxy
-(ADR-019, proposed, no code).
+The proposed design runs the browser as a child of the host, because a Databricks app has no
+container runtime, and makes request limiting the boundary: resolver rules, an in-process proxy
+and per-request interception. It does not contain a renderer exploit (ADR-019, proposed, no
+code; CONTRACT-025 "Residual risk").
 Operator-wide limits beyond the concurrency cap, scripted interaction, login flows, and
 application-supplied HTML are out of version 1. Attestation of a third-party rendering service
 is open.
