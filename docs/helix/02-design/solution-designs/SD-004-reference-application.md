@@ -85,9 +85,9 @@ depth" and "who is carrying the most open work".
 | --- | --- | --- |
 | CRUD, filters, paging, roles, row scope | UMF model, generated operations | Exists |
 | Wizard, grouped form, editable collection | ux-builder semantic forms bound to operations (CONTRACT-005) | Binding proposed; generation from the model unverified |
-| Status transitions, role gates, rejection reasons | Workflow | **No engine selected** |
-| Escalation after the due date | Workflow timer through the jobs capability | Jobs exist; the timer binding does not |
-| Notifications, realtime refresh, history entry | Effects (CONTRACT-030) | Proposed; history entry is a record write, which version 1 excludes |
+| Status transitions, role gates, rejection reasons | Workflow (ADR-020) | Proposed: a state machine over the status field; not built |
+| Escalation after the due date | Workflow timer through the jobs capability (ADR-020) | Jobs exist; the timer binding is proposed |
+| Notifications, realtime refresh, history entry | Effects (CONTRACT-030) | Proposed; history entry is the workflow's own transition record (ADR-020), not an effect |
 | Graph kept in step with records | Projection | Not designed |
 | "What blocks this", "who is overloaded" | Graph reads as declared operations | Not designed |
 | Assistant reads | Conversation with read tools as the caller | Not designed |
@@ -101,8 +101,6 @@ depth" and "who is carrying the most open work".
   and an embeddings capability would be a new request.
 - **No Databricks providers** for realtime, graph, messaging or the ledger store (SD-002).
   The application cannot run on Databricks until they exist.
-- **Effect result model.** The history entry is an effect that writes a record. Version 1 of
-  CONTRACT-030 cannot, and it may be better as part of the workflow's own transition record.
 - **Attachments** are left out. They need object storage, and the Databricks provider for it
   does not exist; they would be the first stretch item.
 
