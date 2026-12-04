@@ -12,7 +12,7 @@ from batten.permissions import GrantSet, Ledger, LiveGrants, PermissionsError
 
 from ._authority import PermissionGate, ScopeGate
 from ._bindings import EgressBinding
-from ._declared import Declared
+from ._declared import Declared, guard_names
 
 GUARDED = {
     "vector": "vector/resource",
@@ -24,6 +24,7 @@ GUARDED = {
     "platform": "platform/requirement",
     "browser": "browser/source",
 }
+SINGLE = frozenset({"graph", "ontology", "services"})
 _CODES = {
     "denied": "permission_denied",
     "revoked": "permission_revoked",
@@ -50,21 +51,41 @@ class PermissionGuard:
         live: LiveGrants,
         keys: frozenset[str],
         functions: Mapping[str, str] | None = None,
+        names: Mapping[str, str] | None = None,
     ) -> None:
         self._live, self._keys = live, keys
         self._functions = dict(functions or {})
+        self._names = dict(names or {})
 
     def _key(self, operation: str) -> str | None:
         parts = operation.split(":")
         if parts[0] == "jobs":
             function = self._functions.get(parts[2]) if len(parts) > 2 else None
             return None if function is None else f"jobs/run-as/{function}"
+        if parts[0] in SINGLE:
+            return self._single(parts)
         prefix = GUARDED.get(parts[0])
         if prefix is None:
             return ""
         if len(parts) > 2:
             return f"{prefix}/{parts[2]}"
         return None
+
+    def _single(self, parts: list[str]) -> str | None:
+        """Capabilities with one declared name: a graph's writes are asked for apart from
+        its reads, a consumer covers every requirement it uses, and ontology access is per
+        module for reads and per action for invocations."""
+        head = parts[0]
+        if head == "ontology":
+            if len(parts) == 3 and parts[1] in ("read", "invoke"):
+                return f"ontology/{parts[1]}/{parts[2]}"
+            return None
+        name = self._names.get(head)
+        if name is None:
+            return None
+        if head == "services":
+            return f"services/consumer/{name}"
+        return f"graph/{'write' if parts[1:] == ['apply'] else 'resource'}/{name}"
 
     async def allowed(self, operation: str) -> bool:
         if operation.startswith("secret:"):
@@ -97,13 +118,18 @@ class PermissionRuntime:
         self,
         binding: PermissionBindingConfig | None,
         keys: frozenset[str],
-        functions: Mapping[str, str] | None = None,
+        declared: Declared,
     ) -> None:
         self._binding, self._keys = binding, keys
         self._guard: PermissionGuard | None = None
         if binding is not None:
             live = LiveGrants(binding.ledger, binding.application, binding.revision)
-            self._guard = PermissionGuard(live, keys, functions)
+            self._guard = PermissionGuard(
+                live,
+                keys,
+                {x.id: x.function for x in (*declared.jobs, *declared.schedules)},
+                guard_names(declared),
+            )
 
     def gate(self, gate: ScopeGate) -> ScopeGate:
         if self._guard is None:

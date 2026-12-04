@@ -38,7 +38,8 @@ approved leave the feature off. With no `permissions=` the host behaves as befor
 
 Each declaration maps to a key `<capability>/<kind>/<id>` and a risk class: `egress/host/<host>`
 (external), `secrets/send/<purpose>@<host>` and `secrets/use/<purpose>` (credential),
-`model/alias/<id>` and `governed/table/<id>` and `platform/requirement/<id>` (data),
+`model/alias/<id>`, `governed/table/<id>`, `platform/requirement/<id>`, `graph/write/<graph>`,
+`ontology/read/<module>`, `ontology/invoke/<action>` and `services/consumer/<consumer>` (data),
 `notify/channel/<id>` (external), `jobs/run-as/<function>` (standing), and
 `realtime/channel/<id>`, `messaging/resource/<id>`, `vector/resource/<id>`,
 `graph/resource/<graph>` (routine).
@@ -69,7 +70,9 @@ others that carry a key. Each egress request checks `egress/host/<host>` and, wh
 `secrets/send/<purpose>@<host>`, before anything reaches the wire. Resolving a secret checks
 `secrets/use/<purpose>`. Starting, reading or cancelling a job checks `jobs/run-as/<function>`, and
 the local supervisor asks the same question before each schedule firing, so a revoked grant suspends
-the schedule. Graph writes, ontology and services are checked when the host starts.
+the schedule. A graph's reads check `graph/resource/<graph>` and `graph:apply` checks
+`graph/write/<graph>`; ontology reads and invocations check their module or action; `services:use`
+checks the declared consumer. Each is a separate request, so revoking one leaves the others.
 
 ## The log
 
@@ -79,6 +82,6 @@ cannot fork history. Nothing is deleted.
 
 ## Not built
 
-Use-time checks for graph writes, ontology and services, an approver interface and notifications, a
-PostgreSQL store, the grant ID in audit frames, and moving platform plan approval and service
-`may_bind` into this ledger.
+An approver interface and notifications, a PostgreSQL store and the grant ID in audit frames.
+Platform plan approval and service `may_bind` stay separate: they are operator actions on the
+platform and the catalog, not requests an application makes, and the application never calls them.

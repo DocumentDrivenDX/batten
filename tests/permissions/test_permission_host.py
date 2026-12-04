@@ -272,6 +272,7 @@ def test_every_capability_turns_its_declarations_into_permissions():
         "jobs/run-as/reindex": "standing",
         "governed/table/orders": "data",
         "graph/resource/people": "routine",
+        "graph/write/people": "data",
     }
     assert permission_drafts({}) == ()
 

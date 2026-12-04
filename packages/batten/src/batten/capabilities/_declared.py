@@ -17,6 +17,7 @@ from batten.model import AliasSpec, parse_aliases
 from batten.network.egress import ConnectionSpec, parse_connections
 from batten.notify import ChannelSpec as NotifySpec
 from batten.notify import parse_channels
+from batten.ontology import OntologySpec, parse_ontology
 from batten.permissions import Draft
 from batten.platform import Manifest, parse_manifest
 from batten.realtime import ChannelSpec as RealtimeSpec
@@ -41,6 +42,15 @@ class Declared:
     graph: GraphSpec | None = None
     platform: Manifest | None = None
     browser: BrowserDeclaration | None = None
+    ontology: OntologySpec | None = None
+    consumer: str = ""
+
+
+def _consumer(settings: Mapping[str, object]) -> str:
+    """The declared service consumer; the wiring validates the declaration strictly."""
+    declared = settings.get("service_binding")
+    name = declared.get("consumer") if isinstance(declared, Mapping) else None
+    return name if isinstance(name, str) else ""
 
 
 def _realtime(settings: Mapping[str, object]) -> tuple[RealtimeSpec, ...]:
@@ -75,6 +85,8 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         if "platform_assets" in settings
         else None,
         parse_browser(settings["browser"]) if "browser" in settings else None,
+        parse_ontology(settings["ontology"]) if "ontology" in settings else None,
+        _consumer(settings),
     )
 
 
@@ -190,6 +202,26 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
             "history": graph.history,
         }
         found.append(Draft(f"graph/resource/{graph.graph}", params, True, "routine"))
+        # Writes are a separate, riskier request than reading.
+        found.append(Draft(f"graph/write/{graph.graph}", params, True, "data"))
+    if declared.ontology is not None:
+        found += [
+            Draft(f"ontology/read/{m}", {}, True, "data")
+            for m in sorted(declared.ontology.modules)
+        ]
+        found += [
+            Draft(f"ontology/invoke/{a}", {}, True, "data")
+            for a in sorted(declared.ontology.actions)
+        ]
+    if declared.consumer:
+        found.append(
+            Draft(
+                f"services/consumer/{declared.consumer}",
+                {"consumer": declared.consumer},
+                True,
+                "data",
+            )
+        )
     if declared.browser is not None:
         browser = declared.browser
         found += [
@@ -224,3 +256,13 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
 def permission_drafts(settings: Mapping[str, object]) -> tuple[Draft, ...]:
     """The permissions a manifest's capability settings ask for; submit them to the ledger."""
     return drafts_from(parse_declared(settings))
+
+
+def guard_names(declared: Declared) -> dict[str, str]:
+    """The one declared name behind a graph's and a consumer's operations."""
+    names: dict[str, str] = {}
+    if declared.graph is not None:
+        names["graph"] = declared.graph.graph
+    if declared.consumer:
+        names["services"] = declared.consumer
+    return names

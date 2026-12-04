@@ -69,9 +69,10 @@ The permission ledger (CONTRACT-027) is the one place an application's risky req
 approved. A manifest only asks; nothing risky runs on a name an operator has not decided, on
 any host. Today that holds for egress hosts, secret sends and uses, job run-as, model aliases,
 notification and realtime channels, governed tables, messaging, vector and graph resources,
-platform requirements and browser sources. It does not yet hold for: graph writes, ontology
-and service use (checked at admission only); platform plan approval and `may_bind` (decided
-outside the ledger); and anything a new capability adds without a permission key. A rule for
+platform requirements, graph writes, ontology reads and invocations, service use and browser
+sources, each checked on every call. Platform plan approval and `may_bind` are operator actions
+with their own records, not application requests. It does not hold for anything a new
+capability adds without a permission key. A rule for
 new work: a capability with a risky request has a permission key, or it does not ship.
 
 **Local: default allow, with a log.** Not built. The ledger already supports standing

@@ -5,6 +5,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- Graph writes, ontology reads and invocations and service use are separate permission requests checked on every call, like the other capabilities.
 - A checked service inventory (`docs/services.json`, `docs/SERVICES.md`, the microsite's Services
   page) and a request process for new services.
 - Capabilities an application declares and the operator binds: secrets and network egress wired

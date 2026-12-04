@@ -57,7 +57,7 @@ Out of scope for version 1:
 An approval and a binding are two separate facts. A request can be approved and unbound, and the
 application is then refused with `permission_unbound`, not silently started.
 
-Built in `batten.permissions`; see [the guide](../../guide/developer/permission-requests.md). Differences from the design: the ledger is an event log with the projections folded in the process rather than stored tables; `GrantSet`, not `grants`, is what admission reads, and `PermissionBindingConfig` carries one; `permission_unbound` is the existing admission refusal of the unbound capability, not a new code; the use-time check covers vector, messaging, realtime, notifications, model, governed data, platform assets, egress (host and secret pairing, per request), secrets (`secrets/use`) and jobs (`jobs/run-as`, including each schedule firing in the local supervisor), and graph writes, ontology and services are checked at admission only; `services` permissions are not extracted because the catalog is operator-supplied; the grant ID is not yet in the audit frame; there is no approver interface or notification. A `version` on a pending request counts the events about it, and `decide` must name it.
+Built in `batten.permissions`; see [the guide](../../guide/developer/permission-requests.md). Differences from the design: the ledger is an event log with the projections folded in the process rather than stored tables; `GrantSet`, not `grants`, is what admission reads, and `PermissionBindingConfig` carries one; `permission_unbound` is the existing admission refusal of the unbound capability, not a new code; the use-time check covers vector, messaging, realtime, notifications, model, governed data, platform assets, egress (host and secret pairing, per request), secrets (`secrets/use`) and jobs (`jobs/run-as`, including each schedule firing in the local supervisor), graph writes (`graph/write/<graph>`, apart from the graph's reads), ontology (`ontology/read/<module>`, `ontology/invoke/<action>`) and service use (`services/consumer/<consumer>`, one request for the declared consumer because the catalog is operator-supplied); the grant ID is not yet in the audit frame; there is no approver interface or notification. A `version` on a pending request counts the events about it, and `decide` must name it.
 
 ## Normative Surface
 
@@ -207,9 +207,9 @@ application being allowed to notify.
 
 ## Precedence and Compatibility
 
-CONTRACT-010's plan approval and CONTRACT-009's `may_bind` are decisions of the same kind. In
-version 1 they stay separate mechanisms with their own records; this ledger is the intended
-home, and they should converge on it (an apply approval becomes a `platform/apply/<package>`
+CONTRACT-010's plan approval and CONTRACT-009's `may_bind` are decisions of the same kind, but
+they are operator actions, not requests an application makes. In version 1 they stay separate
+mechanisms with their own records; this ledger is the intended home, and they should converge on it (an apply approval becomes a `platform/apply/<package>`
 permission with an expiry). Version 1 of this contract must not weaken either.
 
 ## Error Semantics

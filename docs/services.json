@@ -467,8 +467,7 @@
         "tests/permissions"
       ],
       "gaps": [
-        "SQLite log only",
-        "Graph writes, ontology and services are checked at admission only"
+        "SQLite log only"
       ]
     },
     {
@@ -1060,9 +1059,9 @@
         "tests/permissions"
       ],
       "gaps": [
-        "Use-time checks cover every capability that carries a permission key, including egress per request, secrets and jobs with each local schedule firing; graph writes, services and ontology are checked at admission only, so revocation reaches them at the next start; Databricks schedules have no firing hook",
-        "Permissions for services are not extracted from the manifest, because the catalog is operator-supplied; service binding keeps its own may_bind approval",
-        "Platform plan approval and service binding are not yet decisions in this ledger",
+        "Use-time checks cover every capability that carries a permission key, including egress per request, secrets and jobs with each local schedule firing; graph writes, ontology and service use are separate requests checked on each call; Databricks schedules have no firing hook",
+        "Service use is one request for the declared consumer, not one per requirement, because the catalog is operator-supplied",
+        "Platform plan approval and service binding (`may_bind`) are operator actions with their own records, not decisions in this ledger",
         "Only the SQLite event log exists; there is no PostgreSQL store, no approver interface and no approver notification",
         "The audit frame does not yet carry the grant ID, and nothing prunes grants of removed applications",
         "Approver identity and roles are supplied by the host; there is no federated approver for resource owners outside the operator",

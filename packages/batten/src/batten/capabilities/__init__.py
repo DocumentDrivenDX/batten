@@ -233,9 +233,7 @@ class HostCapabilities:
         declared = parse_declared(settings) if permissions else Declared()
         asked = drafts_from(declared)
         self.permissions = PermissionRuntime(
-            permissions,
-            frozenset(d.key for d in asked),
-            {x.id: x.function for x in (*declared.jobs, *declared.schedules)},
+            permissions, frozenset(d.key for d in asked), declared
         )
         self._required = {d.key: d.required for d in asked}
         gate, egress = (
