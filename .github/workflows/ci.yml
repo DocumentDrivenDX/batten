@@ -50,7 +50,7 @@ jobs:
         run: |
           uv build --wheel --out-dir .cache/generated-wheels .cache/quality-umf/python/umf_access_generated_executor
           uv build --wheel --out-dir .cache/generated-wheels .cache/quality-lintel
-          uv pip install --python .venv/bin/python --no-deps .cache/generated-wheels/*.whl
+          uv pip install --python .venv/bin/python .cache/generated-wheels/*.whl
       - name: Boundaries, lint, types and unit tests
         run: uv run --no-sync python scripts/check.py
       - name: Version consistency and tree size guard
