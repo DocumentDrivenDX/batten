@@ -1063,7 +1063,7 @@
         "Service use is one request for the declared consumer, not one per requirement, because the catalog is operator-supplied",
         "Platform plan approval and service binding (`may_bind`) are operator actions with their own records, not decisions in this ledger",
         "Only the SQLite event log exists; there is no PostgreSQL store, no approver interface and no approver notification",
-        "Local default-allow (`default_allow`, `LOCAL_POLICY`) is a library call; no command or host setting uses it",
+        "Local default-allow (`default_allow`, `LOCAL_POLICY`) is a library call, and the local host profile's `permissions` section turns it on; the command line has no flag for it",
         "The audit frame does not yet carry the grant ID, and nothing prunes grants of removed applications",
         "Approver identity and roles are supplied by the host; there is no federated approver for resource owners outside the operator",
         "No settings schema for the capability: the host key is the ledger binding, not a manifest setting"

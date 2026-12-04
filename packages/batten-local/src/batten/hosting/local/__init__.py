@@ -51,7 +51,8 @@ from starlette.routing import BaseRoute
 from ._identity import LocalIdentities
 from ._jobs import LocalJobs
 from ._observations import LocalObservations
-from ._profile import CapabilityProfile, load_profile
+from ._permissions import bind_permissions
+from ._profile import CapabilityProfile, PermissionsProfile, load_profile
 from ._server import ReadyServer
 
 
@@ -332,5 +333,7 @@ __all__ = [
     "LocalApplication",
     "LocalRuntime",
     "LocalSettings",
+    "PermissionsProfile",
+    "bind_permissions",
     "load_profile",
 ]

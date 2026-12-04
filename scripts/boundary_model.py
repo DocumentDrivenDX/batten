@@ -61,6 +61,8 @@ ROOTS = {
         "jobs.sqlite",
         "realtime",
         "realtime.sse",
+        "permissions",
+        "permissions.sqlite",
     ),
     "app.approval": ("contracts", "runtime", "tables", "asgi", "hosting.local"),
     "mcp": ("contracts",),

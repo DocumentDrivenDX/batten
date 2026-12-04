@@ -15,15 +15,25 @@ from batten.secrets import SecretSource
 from batten.secrets.databricks import DatabricksScopeSource
 from batten.secrets.file import FileSecretSource
 
-TOP = {"secrets", "egress"}
+TOP = {"secrets", "egress", "permissions"}
+PERMISSIONS = {"mode", "ledger"}
 SECRETS = {"purposes", "directory", "databricks_scope"}
 EGRESS = {"timeout_ms", "response_bytes", "approved_hosts", "secret_hosts"}
+
+
+@dataclass(frozen=True)
+class PermissionsProfile:
+    """Local default-allow: every request is approved as `local-default` and logged in the
+    ledger at `ledger`. The only mode; a reviewed ledger is bound in code."""
+
+    ledger: Path
 
 
 @dataclass(frozen=True)
 class CapabilityProfile:
     secrets: SecretsBinding | None
     egress: EgressBinding | None
+    permissions: PermissionsProfile | None = None
 
 
 def _merge(base: dict[str, object], layer: Mapping[str, object]) -> dict[str, object]:
@@ -115,6 +125,16 @@ def _hosts(value: object, field: str) -> frozenset[str]:
     return frozenset(cast("list[str]", value))
 
 
+def _permissions(section: Mapping[str, object]) -> PermissionsProfile:
+    _unknown("permissions.", section, PERMISSIONS)
+    ledger = section.get("ledger")
+    if section.get("mode") != "default-allow":
+        raise ValueError("profile permissions.mode must be default-allow")
+    if not isinstance(ledger, str) or not Path(ledger).is_absolute():
+        raise ValueError("profile permissions.ledger must be an absolute path")
+    return PermissionsProfile(Path(ledger))
+
+
 def load_profile(
     layers: Sequence[Path],
     *,
@@ -125,12 +145,16 @@ def load_profile(
     _unknown("", merged, TOP)
     secrets = merged.get("secrets")
     egress = merged.get("egress")
+    permissions = merged.get("permissions")
     return CapabilityProfile(
         _secrets(_mapping(secrets, "secrets"), databricks_get)
         if secrets is not None
         else None,
         _egress(_mapping(egress, "egress")) if egress is not None else None,
+        _permissions(_mapping(permissions, "permissions"))
+        if permissions is not None
+        else None,
     )
 
 
-__all__ = ["CapabilityProfile", "load_profile"]
+__all__ = ["CapabilityProfile", "PermissionsProfile", "load_profile"]

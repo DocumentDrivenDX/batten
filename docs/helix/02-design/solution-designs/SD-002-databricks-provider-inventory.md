@@ -80,7 +80,7 @@ what the manifest asks for and approves all of it as the named approver `local-d
 the ledger records that nothing was reviewed. It is not an envelope, because envelopes cannot
 approve credentials; it needs a ledger built with `LOCAL_POLICY`, where a credential takes one
 `local-default` approval and nothing expires. A ledger with the normal policy refuses it, so a
-production ledger cannot be switched to it. Not built: a command or host setting that calls it.
+production ledger cannot be switched to it. The local host profile turns it on with a `permissions` section (`bind_permissions`); the Databricks host reads no profile. Not built: a command-line flag.
 
 **Databricks: see the requests, approve them in an app.** Not built.
 

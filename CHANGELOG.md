@@ -5,7 +5,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
-- Local default-allow for the permission ledger: `default_allow` approves every request as `local-default`, recorded in the log; a ledger with the normal policy refuses it.
+- Local default-allow for the permission ledger: `default_allow` approves every request as `local-default`, recorded in the log; a ledger with the normal policy refuses it; a local profile's `permissions` section turns it on.
 - Graph writes, ontology reads and invocations and service use are separate permission requests checked on every call, like the other capabilities.
 - A checked service inventory (`docs/services.json`, `docs/SERVICES.md`, the microsite's Services
   page) and a request process for new services.

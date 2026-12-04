@@ -81,6 +81,18 @@ idempotent and approves a new revision's requests on the next call. `LOCAL_POLIC
 normal policy refuses `default_allow`, and the `local-default` approver cannot decide there.
 Do not use it on a shared or deployed host.
 
+The local host turns it on from a profile layer (`load_profile`), using an absolute ledger path:
+
+```json
+{"permissions": {"mode": "default-allow", "ledger": "/home/me/.batten/ledger.sqlite3"}}
+```
+
+`bind_permissions(profile, artifact, settings)` then runs `default_allow` for the artifact and
+returns the `PermissionBindingConfig` to pass as `LocalApplication.permissions`, logging one
+warning that requests were approved without review. A profile without a `permissions` section
+binds no ledger, as before. `default-allow` is the only mode a profile accepts; a reviewed ledger
+is bound in code. The Databricks host does not read profiles.
+
 ## What the host enforces
 
 Egress hosts and secret-to-host pairs come only from approved grants, so an operator binding cannot
@@ -102,7 +114,7 @@ cannot fork history. Nothing is deleted.
 
 ## Not built
 
-An approver interface and notifications, a PostgreSQL store and the grant ID in audit frames. No
-command or host setting calls `default_allow`; code does.
+An approver interface and notifications, a PostgreSQL store and the grant ID in audit frames. The
+profile section is the only way to switch on default-allow; the host's command line has no flag for it.
 Platform plan approval and service `may_bind` stay separate: they are operator actions on the
 platform and the catalog, not requests an application makes, and the application never calls them.

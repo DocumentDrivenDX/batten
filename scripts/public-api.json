@@ -60,6 +60,8 @@
     "LocalApplication",
     "LocalRuntime",
     "LocalSettings",
+    "PermissionsProfile",
+    "bind_permissions",
     "load_profile"
   ],
   "batten.umf_postgres": [

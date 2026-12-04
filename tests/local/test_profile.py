@@ -108,3 +108,56 @@ async def test_databricks_scope_source_via_injected_client(tmp_path):
     assert await source.read("../x") is None and ("prod", "../x") not in seen
     with pytest.raises(ValueError):
         DatabricksScopeSource("bad scope!", get)
+
+
+async def test_a_permissions_section_default_allows_and_logs(tmp_path, caplog):
+    from batten.contracts import ArtifactRef
+    from batten.hosting.local import PermissionsProfile, bind_permissions
+    from batten.permissions import LOCAL_POLICY, Ledger
+    from batten.permissions.sqlite import SqliteEventStore
+
+    ledger_path = tmp_path / "ledger.sqlite3"
+    profile = load_profile([
+        write(
+            tmp_path / "p.json",
+            {"permissions": {"mode": "default-allow", "ledger": str(ledger_path)}},
+        )
+    ])
+    assert profile.permissions == PermissionsProfile(ledger_path)
+    settings = {
+        "connections": [
+            {"id": "crm", "host": "api.example.com", "methods": ["GET"]},
+        ]
+    }
+    with caplog.at_level("WARNING", logger="batten.permissions"):
+        binding = await bind_permissions(profile, ArtifactRef("desk", "d1"), settings)
+    assert binding is not None
+    assert binding.grants.status("egress/host/api.example.com") == "approved"
+    assert any("default allow" in r.message for r in caplog.records)
+    again = Ledger(SqliteEventStore(ledger_path), LOCAL_POLICY)
+    assert await again.verify()
+    assert {e.actor for e in await again.events() if e.kind == "decided"} == {
+        "local-default"
+    }
+
+
+async def test_no_permissions_section_binds_no_ledger(tmp_path):
+    from batten.contracts import ArtifactRef
+    from batten.hosting.local import bind_permissions
+
+    profile = load_profile([write(tmp_path / "a.json", {})])
+    assert await bind_permissions(profile, ArtifactRef("desk", "d1"), {}) is None
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        {"mode": "default-allow"},
+        {"mode": "default-allow", "ledger": "relative.db"},
+        {"mode": "approve-all", "ledger": "/x/l.db"},
+        {"mode": "default-allow", "ledger": "/x/l.db", "approver": "me"},
+    ],
+)
+def test_a_bad_permissions_section_is_refused(tmp_path, section):
+    with pytest.raises(ValueError):
+        load_profile([write(tmp_path / "a.json", {"permissions": section})])
