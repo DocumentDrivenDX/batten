@@ -14,8 +14,8 @@ ddx:
 
 # SD-005: Moving from UMF 0.10.8 to 0.10.15
 
-**Status**: Plan. Nothing here has been run. Facts come from PyPI metadata and UMF's
-changelog and source tree at tag `umf-v0.10.15`, read without installing anything.
+**Status**: Plan, with one probe run (below). The upgrade itself is not done. Facts come from
+PyPI metadata, UMF's changelog and its source tree at tag `umf-v0.10.15`.
 
 ## Why
 
@@ -52,20 +52,43 @@ partial indexes, and host extensions in `umf.tables`.
 - **Not a compatibility release.** UMF calls `umf_access` a local prerelease with target
   qualification pending, so names can still move between versions.
 
+## Probe result
+
+Step 1 of the plan was run on macOS in a throwaway environment outside the repository: the
+locked dependencies, then `umf-core`, `umf-codegen` and `umf-access` 0.10.15, the executor built
+from the `umf-v0.10.15` source tarball, and the existing Lintel build copied across. No file in
+the repository was changed.
+
+| Check | Result |
+|---|---|
+| `ty check` | passes |
+| `ruff check` | passes |
+| unit tests (`-m "not integration"`), including `tests/runtime` | pass, 413 and 107 |
+| `-m integration` (native PostgreSQL through pgserver) | 12 passed |
+
+So the existing import surface and generated-table behavior work unchanged on 0.10.15, and the
+migration is the pin and CI change in steps 2 to 4, with no source port. What the probe did not
+cover:
+
+- The integration tests run the approval desk in a separate environment that
+  `scripts/prepare_approval.py` builds from the lockfile, so that part still ran 0.10.8. It will
+  only move with the lockfile.
+- Lintel was the existing build at CI's pinned commit, not a rebuild against 0.10.15, and the
+  `lintel` extra's own pins (`umf-access[generated]==0.1.0.dev10`) were not resolved.
+- Browser scenarios (`bun run test:native`) and the README quickstart were not run.
+- Nothing was deployed.
+
 ## Plan
 
-1. **Probe, in a scratch environment.** With the user's go-ahead to download packages, install
-   0.10.15 into a throwaway virtual environment outside the repository and run
-   `uv run python scripts/check.py` against it. The failure list is the real size of the
-   migration; everything else in this plan is provisional until it exists.
+1. **Probe, in a scratch environment.** Done; see above.
 2. **Move the pins.** Root dev pins to 0.10.15 (core, codegen, access); `batten-local` ranges to
    `umf-access>=0.10.15,<0.11` and `umf-codegen>=0.10.15,<0.11`; `lintel` extra to
    `umf-access[generated]==0.10.15` and `umf-codegen==0.10.15`. Regenerate `uv.lock`. The
    `lintel` extra's own `lintel-api` pin must accept the new access line; check this before
    editing.
-3. **Fix the import surface.** `batten.umf_postgres` holds all 20-odd uses of `umf_access.*` and
-   `umf_access_generated_executor`. Port them to whatever changed; add no shims for names that
-   are gone. Keep the line ceiling (500) by splitting modules, as before.
+3. **Fix the import surface, if CI finds anything.** The probe found nothing to port in
+   `batten.umf_postgres`. If a CI run on the real pins disagrees, port to the new names and add
+   no shims for names that are gone.
 4. **Move CI.** Point the checkout at the `umf-v0.10.15` tag (a commit SHA from that tag, as the
    other pinned actions do), build the executor wheel from it, and install codegen 0.10.15 from
    PyPI instead of release assets. Update `scripts/prepare_databricks_app.py`, which writes a
@@ -93,7 +116,6 @@ This change only moves the version and keeps behavior the same.
 
 ## Decisions needed
 
-1. May I install 0.10.15 into a scratch environment for the probe (step 1)?
-2. Does the upgrade go in this pull request, or a separate one? This one holds the services
+1. Does the upgrade go in this pull request, or a separate one? This one holds the services
    inventory and has a stated rule to stay unmerged; I recommend a separate branch from `main`,
    since the upgrade is unrelated to the inventory.
