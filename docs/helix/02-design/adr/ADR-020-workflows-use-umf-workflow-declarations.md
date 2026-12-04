@@ -88,6 +88,27 @@ describes, and what Batten adds there is the open question below.
 - The reference application's workflow section needs rewriting around enrollments and events.
 - Nothing is qualified: UMF says "host execution requires independent qualification".
 
+## Python access, checked at 0.10.15
+
+Adoption is blocked on how Batten reaches UMF's workflow compiler. Checked against the
+installed `umf-core` 0.10.15 wheel and UMF's source at tag `umf-v0.10.15`:
+
+- `umf.workflow` does not exist in the Python package, and the native extension exposes no
+  workflow function. UMF's guide says Rust provides `inspect_source` and `compile_source`, and
+  the browser WASM SDK provides `createWorkflowEngine`.
+- The Python consumer therefore cannot validate, compile or decide a workflow with UMF's code.
+  Doing it in Batten would be a second implementation of UMF's semantics (closed predicates,
+  elapsed durations, correlated waits, effect outcomes), which this decision exists to avoid.
+
+Ways forward, none chosen:
+
+1. Ask UMF for a Python binding of `inspect_source`, `compile_source` and the pure decision
+   functions, and wait for it.
+2. Call UMF from Python through its native CLI or the Node/Bun SDK (the repository already
+   uses Bun). This adds a subprocess or runtime dependency to the host.
+3. Admit and store workflow declarations in Batten now (the `batten.application` registration
+   and its binding to operations, with no engine), and run them once 1 or 2 exists.
+
 ## Open questions
 
 - How human-started, role-gated transitions are declared. Candidates: operations that emit the
