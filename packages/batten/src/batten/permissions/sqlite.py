@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import time
 from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
@@ -24,15 +25,29 @@ class SqliteEventStore:
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self._path, timeout=30, isolation_level=None)
-        db.execute("PRAGMA journal_mode=WAL")
         if not self._ready:
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, at TEXT NOT NULL,"
-                " kind TEXT NOT NULL, subject TEXT NOT NULL, actor TEXT NOT NULL,"
-                " body TEXT NOT NULL, previous_hash TEXT NOT NULL, hash TEXT NOT NULL)"
-            )
+            self._prepare(db)
             self._ready = True
         return db
+
+    @staticmethod
+    def _prepare(db: sqlite3.Connection) -> None:
+        """Switching to WAL and creating the table take locks the busy timeout does not
+        cover, so a second writer starting at the same moment retries."""
+        for attempt in range(100):
+            try:
+                db.execute("PRAGMA journal_mode=WAL")
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY,"
+                    " at TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,"
+                    " actor TEXT NOT NULL, body TEXT NOT NULL,"
+                    " previous_hash TEXT NOT NULL, hash TEXT NOT NULL)"
+                )
+                return
+            except sqlite3.OperationalError:
+                if attempt == 99:
+                    raise
+                time.sleep(0.05)
 
     async def read(self, after: int, limit: int) -> Sequence[Event]:
         def work() -> list[Event]:
