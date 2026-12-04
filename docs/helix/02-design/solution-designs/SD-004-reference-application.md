@@ -85,9 +85,9 @@ depth" and "who is carrying the most open work".
 | --- | --- | --- |
 | CRUD, filters, paging, roles, row scope | UMF model, generated operations | Exists |
 | Wizard, grouped form, editable collection | ux-builder semantic forms bound to operations (CONTRACT-005) | Binding proposed; generation from the model unverified |
-| Status transitions, role gates, rejection reasons | Workflow (ADR-020) | Proposed: a state machine over the status field; not built |
-| Escalation after the due date | Workflow timer through the jobs capability (ADR-020) | Jobs exist; the timer binding is proposed |
-| Notifications, realtime refresh, history entry | Effects (CONTRACT-030) | Proposed; history entry is the workflow's own transition record (ADR-020), not an effect |
+| Status transitions, role gates, rejection reasons | Workflow (ADR-020): `umf.workflow` for sequences; human-started transitions are an open question | Not built; UMF pin must move to 0.10.13 or later |
+| Escalation after the due date | `umf.workflow` pause and branch; Batten supplies the clock through the jobs capability | Jobs exist; the consumer is not built |
+| Notifications, realtime refresh, history entry | Effects (CONTRACT-030) | Proposed; history may be workflow run state or effect outcomes (ADR-020, unverified) |
 | Graph kept in step with records | Projection | Not designed |
 | "What blocks this", "who is overloaded" | Graph reads as declared operations | Not designed |
 | Assistant reads | Conversation with read tools as the caller | Not designed |

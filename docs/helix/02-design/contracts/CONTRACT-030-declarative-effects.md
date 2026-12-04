@@ -25,7 +25,11 @@ ddx:
 
 ## Status
 
-Proposed. Nothing here is built. This is one slice of the declarative bar in
+Proposed. Nothing here is built. UMF 0.10.13 added a workflow language with typed external
+effects (action identity, revision pin, durable intent, declared outcomes), which this repository
+does not yet pin (0.10.8). This contract must be reconciled with it before anything is built: see
+[ADR-020](../adr/ADR-020-workflows-use-umf-workflow-declarations.md). The effect kinds
+below are Batten's binding of such effects to capabilities, not a separate effect language. This is one slice of the declarative bar in
 [SD-003](../solution-designs/SD-003-declarative-coverage.md), not the whole of it: chat, graph
 projection and workflows need constructs this version does not define, and version 1 should be
 revised against them before it is built. Today a capability can be declared in `requires` and approved

@@ -34,7 +34,7 @@ this note, so their rows say what the repository's own documents claim.
 | --- | --- | --- | --- |
 | Records and CRUD | UMF models; Batten generates operations and runs them against tables | A UMF model drives typed operations, identity, roles, audit and table execution; two example apps run it | Nothing known for plain CRUD; relationships and pagination are in the generated provider |
 | Forms, wizards, collections | ux-builder owns design and layout; Batten binds controls to operations (CONTRACT-005, FR-40) | An approval-desk renderer and a UI binding contract (proposed) | Whether a form or wizard can be generated from the model with no code is unverified; the binding contract is proposed, not built as a vocabulary |
-| Workflows | UMF saga vocabulary and executors, upstream; "Batten supplies binding only" | UMF's saga is a sequence of actions with compensation, with no states, roles, waits or timers, so it is not a workflow engine (ADR-020) | A declared state machine over a record, run as ordinary operations: proposed in ADR-020, not built |
+| Workflows | UMF saga vocabulary and executors, upstream; "Batten supplies binding only" | UMF 0.10.8 (pinned here) has only a saga; UMF 0.10.13 and later has `umf.workflow` for enrolled records with effects, guards, pauses and events, which Batten has not adopted (ADR-020) | The consumer side (clock, scheduling, effect dispatch, state), a pin upgrade, and an answer for human-started, role-gated transitions, which UMF workflow does not describe |
 | Behavior after a change (notify, publish, start a job, index) | Batten extension vocabulary | Capabilities exist and are approved in the ledger, but are reachable only from a hook | CONTRACT-030 (effects), proposed |
 | Chat | Batten capabilities over a declared construct | The AI model, messaging, realtime and vector capabilities exist separately | A declared conversation: model alias, instructions, the operations it may call as tools (model-started writes need approval, FR-9), threads stored as records, streamed to the browser. None of it exists |
 | Graph | Batten graph capability; Truss as a provider later | A declared graph with typed nodes and edges, atomic apply, history | A declared mapping from records and relationships to nodes and edges kept in sync, and graph reads exposed as operations. Neither exists; today a hook calls `apply` |
@@ -71,7 +71,7 @@ with no code on the local and Databricks hosts, the bar is met. The declarative 
 
 ## Decisions needed
 
-- Workflow engine: decided as a proposal in [ADR-020](../adr/ADR-020-workflows-are-declared-state-machines-over-records.md), a declared state machine whose transitions are ordinary operations. Awaiting your agreement.
+- Workflow: use `umf.workflow` and be its consumer ([ADR-020](../adr/ADR-020-workflows-use-umf-workflow-declarations.md)); upgrade the UMF pin; decide how human-started, role-gated transitions are declared.
 - Whether effects, projections and conversations are one Batten vocabulary or are proposed to
   UMF as actions and rules.
 - The reference application's scope, since it fixes the first versions of the vocabulary:
