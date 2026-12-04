@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from batten.browser import Declaration as BrowserDeclaration
+from batten.browser import parse_declaration as parse_browser
 from batten.governed import SourceSpec
 from batten.governed import parse_settings as parse_governed
 from batten.graph import GraphSpec, parse_graph
@@ -38,6 +40,7 @@ class Declared:
     collections: tuple[CollectionSpec, ...] = ()
     graph: GraphSpec | None = None
     platform: Manifest | None = None
+    browser: BrowserDeclaration | None = None
 
 
 def _realtime(settings: Mapping[str, object]) -> tuple[RealtimeSpec, ...]:
@@ -71,6 +74,7 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         parse_manifest(settings["platform_assets"])
         if "platform_assets" in settings
         else None,
+        parse_browser(settings["browser"]) if "browser" in settings else None,
     )
 
 
@@ -186,6 +190,21 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
             "history": graph.history,
         }
         found.append(Draft(f"graph/resource/{graph.graph}", params, True, "routine"))
+    if declared.browser is not None:
+        browser = declared.browser
+        found += [
+            Draft(
+                f"browser/source/{s.id}",
+                {
+                    "connection": s.connection,
+                    "formats": sorted(browser.formats),
+                    "max_pages": browser.max_pages,
+                },
+                True,
+                "external",
+            )
+            for s in browser.sources
+        ]
     if declared.platform is not None:
         found += [
             Draft(

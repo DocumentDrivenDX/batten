@@ -1,6 +1,6 @@
 ---
 ddx:
-  id: CONTRACT-015
+  id: CONTRACT-029
   type: contract
   activity: design
   authoring:
@@ -8,7 +8,7 @@ ddx:
   links:
     - id: batten.prd
       kind: derived_from
-    - id: CONTRACT-014
+    - id: CONTRACT-028
       kind: informed_by
     - id: CONTRACT-003
       kind: informed_by
@@ -22,12 +22,22 @@ ddx:
       schemaFormat: json-schema
 ---
 
-# CONTRACT-015: Network egress
+# CONTRACT-029: Network egress
 
-**Contract ID**: CONTRACT-015
-**Type**: host capability; portable module and local provider ship, host wiring is design only
+**Contract ID**: CONTRACT-029
+**Type**: host capability, built in `batten.network.egress` and wired by `HostCapabilities`
 **Version**: 0.1.0; capability `batten.network.egress/1`
-**Related**: CONTRACT-003/004/014
+**Related**: CONTRACT-003/004/028
+
+## Status
+
+Built in `batten.network.egress`; see [the guide](../../guide/developer/secrets-and-egress.md).
+Differences from the design: a declaration only *requests* a host. The host refuses every
+connection whose host the operator has not approved (`Caps.approved_hosts`, empty by default), and
+sends a secret only to hosts the operator pairs with its purpose (`Caps.secret_hosts`). With a
+permission ledger bound (CONTRACT-027), both come from approved grants, a granted method set narrows
+the connection, and each request asks the ledger again, so revoking a host or a pairing stops the
+next request. Only HTTPS over the standard library is provided.
 
 ## Purpose
 

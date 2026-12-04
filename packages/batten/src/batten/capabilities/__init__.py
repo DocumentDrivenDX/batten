@@ -1,8 +1,9 @@
-"""Host wiring for `batten.secrets/1` and `batten.network.egress/1`.
+"""Host wiring for every declared capability.
 
-A host admits an application's declared settings against its bindings once, then hands
-each invocation a context whose resolver and connections are bound to that invocation's
-live scope and write their audit through the host's required capture.
+A host admits an application's declared settings against its bindings once (and against
+the permission ledger, when one is bound), then hands each invocation a context whose
+clients are bound to that invocation's live scope and write their audit through the host's
+required capture. Every capability the SDK ships comes through `HostCapabilities`.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import TypeVar, cast
 
+from batten.browser import Browser
 from batten.contracts import ExecutionScope
 from batten.governed import (
     Catalog,
@@ -111,6 +113,7 @@ from ._bindings import (
     SecretsBinding,
     VectorBindingConfig,
 )
+from ._browser import BrowserBindingConfig, BrowserWiring
 from ._declared import Declared, drafts_from, parse_declared, permission_drafts
 from ._hooks import (
     Context,
@@ -138,6 +141,7 @@ SETTINGS_KEYS = frozenset({
     "vector_search",
     "messaging",
     "platform_assets",
+    "browser",
     "service_binding",
 })
 
@@ -162,6 +166,9 @@ class InvocationContext:
 
     def messaging(self) -> Messaging:
         return self._once("messaging", self._owner.build_messaging)
+
+    def browser(self) -> Browser:
+        return self._once("browser", self._owner.browser.build)
 
     def vectors(self) -> Vectors:
         return self._once("vectors", self._owner.build_vectors)
@@ -217,6 +224,7 @@ class HostCapabilities:
         vector: VectorBindingConfig | None = None,
         messaging: MessagingBindingConfig | None = None,
         platform: PlatformBindingConfig | None = None,
+        browser: BrowserBindingConfig | None = None,
         services: ServicesBindingConfig | None = None,
         permissions: PermissionBindingConfig | None = None,
     ) -> None:
@@ -248,6 +256,9 @@ class HostCapabilities:
         )
         self.platform = PlatformAssets(
             settings.get("platform_assets"), platform, gate, capture
+        )
+        self.browser = BrowserWiring(
+            settings.get("browser"), browser, self._specs, gate, capture
         )
         self._messages: tuple[Requirement, ...] = (
             parse_messaging(settings["messaging"]) if "messaging" in settings else ()
@@ -300,6 +311,7 @@ class HostCapabilities:
         )
         bound = self._model_binding.aliases if self._model_binding else {}
         self.platform.admit()
+        self.browser.admit()
         self.service_binding.admit()
         sound = self._messaging_binding
         if sound is not None and not all(
@@ -458,6 +470,7 @@ class HostCapabilities:
 
 
 __all__ = [
+    "BrowserBindingConfig",
     "Capture",
     "Context",
     "ContextFactory",

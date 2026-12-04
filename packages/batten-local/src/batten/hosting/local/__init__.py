@@ -10,6 +10,7 @@ from pathlib import Path
 
 from batten.asgi import AppListing, create_app, create_registry
 from batten.capabilities import (
+    BrowserBindingConfig,
     EgressBinding,
     GovernedBindingConfig,
     GraphBindingConfig,
@@ -80,6 +81,7 @@ class LocalApplication:
     platform: PlatformBindingConfig | None = None
     services: ServicesBindingConfig | None = None
     permissions: PermissionBindingConfig | None = None
+    browser: BrowserBindingConfig | None = None
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     job_subject: str | None = None
     job_interval_seconds: float = 15.0
@@ -183,6 +185,7 @@ class LocalRuntime:
             platform=application.platform,
             services=application.services,
             permissions=application.permissions,
+            browser=application.browser,
         )
         if application.hooks:
             execution = with_hooks(execution, application.hooks, self.capabilities)

@@ -12,16 +12,15 @@ designed but not built. Nothing here is a claim about the current release.
   composition constructing the adapter. Generic core and ASGI code stay free of
   Lintel and GraphQL imports, and resolvers never call providers around
   admission, permissions or audit. Its promises are in CONTRACT-016.
-- **Arras ontology provider.** There is no shared backend yet (Arras talks to
-  Truss; Batten uses UMF Access tables), so this stays a design.
-- **Truss graph storage.** A UMF/Truss graph binding alongside the PostgreSQL
-  table binding. Truss 0.0.54 cannot share an environment with Batten (it pins
-  `weft-sql` and psycopg 3.3.6). Truss 0.0.56 moves to `umf-weft`; its psycopg
-  pin is the one remaining gap (ADR-017).
+- **Arras against a running service.** The ontology adapter ships (`batten.ontology.arras`)
+  but is tested against stand-ins, not a running Arras. Arras has no adapter over Batten's
+  tables, so relational and ontology data stay separate stores.
+- **Truss graph storage.** The graph capability ships over SQLite only. A UMF/Truss binding
+  waits on a Truss release carrying the relaxed `psycopg` pin: the fix is merged in
+  DocumentDrivenDX/truss#65 and the latest release (0.0.55) predates it (ADR-017).
 - **Tether agent execution** and scoped retrieval.
 - **ux-builder binding** for design artifacts. UI today is the authored
   TypeScript app in `examples/approval-desk`.
-- **Messaging** on PostgreSQL (CONTRACT-007 describes the intended shape).
 - **Jobs and schedules, remaining work.** `batten.jobs` ships (local SQLite and
   supervisor, Databricks Jobs backend; ADR-018). The Databricks job entry point
   ships but is untested. Not built: a cron-driven tick, owner confirmation of a
@@ -37,6 +36,7 @@ designed but not built. Nothing here is a claim about the current release.
 - **Service binding, remaining work.** `batten.services` ships records, resolution, evidence, binding revisions and checked use over an operator-supplied catalog. Not built: discovery through Arras, transport accessors for graph, table, api and messaging bindings, retirement with dependents and drain, and UMF validation of contracts and descriptors.
 - **Operator approval of what an application only declares.** Egress now refuses every host until the operator approves it and pairs each secret with its hosts. Still open: the local host gives every signed-in person every declared realtime channel without an operator choice, and notification recipients and volume have no operator ceiling. The persistent permission ledger is built (CONTRACT-027).
 - **Permission requests, remaining work.** `batten.permissions` ships the ledger, extraction, admission and a use-time check for every capability that carries a permission key. Not built: use-time checks for graph writes, ontology and services (checked at admission, so revocation reaches them at the next start; the Databricks jobs backend has no supervisor hook, so its schedules are checked when started), an approver interface and notifications, a PostgreSQL store, the grant ID in audit frames, pruning grants of removed applications, and moving platform plan approval and service `may_bind` into the ledger.
+- **Headless browser, remaining work.** `batten.browser` ships the client, admission rules, limits, throttle, uniform refusals, output checks and the conformance catalogue. Not built: a sandbox and egress proxy provider (nothing can render without one), a run of the conformance cases against any real sandbox, scripted interaction, login flows, application-supplied HTML, and attestation of a third-party rendering service.
 - **Remote object storage adapters.** Only the local filesystem store ships.
 - **Production identity.** The local host uses loopback development identities.
 - **More example apps.** Only the approval desk exists. Twelve were specified

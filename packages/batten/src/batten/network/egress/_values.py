@@ -1,4 +1,4 @@
-"""Connection declarations and values for `batten.network.egress/1` (CONTRACT-015)."""
+"""Connection declarations and values for `batten.network.egress/1` (CONTRACT-029)."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ class Response:
 
 
 def parse_connections(settings: object) -> tuple[ConnectionSpec, ...]:
-    """Validate `settings.connections` against the schema in CONTRACT-015."""
+    """Validate `settings.connections` against the schema in CONTRACT-029."""
     if not isinstance(settings, Sequence) or isinstance(settings, (str, bytes)):
         raise EgressError("invalid_requirement")
     found = tuple(_spec(item) for item in settings)

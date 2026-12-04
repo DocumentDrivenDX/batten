@@ -1,6 +1,6 @@
 ---
 ddx:
-  id: CONTRACT-014
+  id: CONTRACT-028
   type: contract
   activity: design
   authoring:
@@ -22,12 +22,19 @@ ddx:
       schemaFormat: json-schema
 ---
 
-# CONTRACT-014: Secrets
+# CONTRACT-028: Secrets
 
-**Contract ID**: CONTRACT-014
-**Type**: host capability; portable module and local provider ship, host wiring is design only
+**Contract ID**: CONTRACT-028
+**Type**: host capability, built in `batten.secrets` and wired by `HostCapabilities`
 **Version**: 0.1.0; capability `batten.secrets/1`
 **Related**: PRD FR-25; ADR-006; CONTRACT-003/004
+
+## Status
+
+Built in `batten.secrets`; see [the guide](../../guide/developer/secrets-and-egress.md). A declared
+purpose is a request. With a permission ledger bound (CONTRACT-027) the use is `secrets/use/<purpose>`
+and sending it to a host is `secrets/send/<purpose>@<host>`, both credential-class permissions with two
+approvers, and both are checked on each call. Values are never audited.
 
 ## Purpose
 

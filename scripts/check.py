@@ -14,6 +14,7 @@ def main() -> None:
     commands = [
         [sys.executable, "scripts/check_boundaries.py"],
         [sys.executable, "scripts/check_services.py"],
+        [sys.executable, "scripts/check_docs.py"],
         ["ruff", "check", "."],
         ["ruff", "format", "--check", "."],
         ["ty", "check"],

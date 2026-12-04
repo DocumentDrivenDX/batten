@@ -1,8 +1,8 @@
 # Secrets and outbound calls
 
 `batten.secrets` and `batten.network.egress` ship in `novirhyza-batten`. They implement
-the capabilities `batten.secrets/1` ([CONTRACT-014](../../02-design/contracts/CONTRACT-014-secrets.md))
-and `batten.network.egress/1` ([CONTRACT-015](../../02-design/contracts/CONTRACT-015-network-egress.md)).
+the capabilities `batten.secrets/1` ([CONTRACT-028](../../02-design/contracts/CONTRACT-028-secrets.md))
+and `batten.network.egress/1` ([CONTRACT-029](../../02-design/contracts/CONTRACT-029-network-egress.md)).
 `batten.capabilities.HostCapabilities` wires them into a host: it admits an application's
 declared settings against operator bindings, and issues a context per invocation (see
 "In a host"). Reading those settings from a host profile file is not built.

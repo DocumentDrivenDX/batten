@@ -23,9 +23,21 @@ ddx:
 # CONTRACT-025: Headless browser
 
 **Contract ID**: CONTRACT-025
-**Type**: host capability, design only
-**Version**: 0.2.0; capability `batten.browser/1`
+**Type**: host capability, client built in `batten.browser`; no sandbox provider
+**Version**: 0.3.0; capability `batten.browser/1`
 **Related**: brand capture, PDFs and previews; CONTRACT-003/004; `batten.network.egress/1`
+
+## Status
+
+Built in `batten.browser`; see [the guide](../../guide/developer/headless-browser.md). The
+client, admission, limits, throttle, uniform refusals, output checks, audit and the permission
+ledger key `browser/source/<id>` are implemented and tested against a fake sandbox. No sandbox
+or egress proxy ships, so rule 1 and rule 2 are the operator's to provide, and the conformance
+cases (`batten.browser.conformance`) have run against no real provider. Differences from the
+design: the render target is the connection's host, or the first approved host when the source
+names no connection; `path` is joined by an optional `query` argument; `max_pages` is capped by a
+`pages` limit; the binding carries `profile` beside `sandbox`; the operator-wide concurrency cap
+is a `Throttle` argument; a binding without an approver is refused.
 
 ## Purpose
 

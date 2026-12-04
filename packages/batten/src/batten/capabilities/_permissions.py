@@ -22,6 +22,7 @@ GUARDED = {
     "model": "model/alias",
     "governed": "governed/table",
     "platform": "platform/requirement",
+    "browser": "browser/source",
 }
 _CODES = {
     "denied": "permission_denied",

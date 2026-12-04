@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Protocol, runtime_checkable
 
+from batten.browser import Browser
 from batten.contracts import (
     Execution,
     ExecutionScope,
@@ -39,6 +40,8 @@ class Context(Protocol):
     def messaging(self) -> Messaging: ...
 
     def assets(self) -> Assets: ...
+
+    def browser(self) -> Browser: ...
 
     def services(self) -> Services: ...
 

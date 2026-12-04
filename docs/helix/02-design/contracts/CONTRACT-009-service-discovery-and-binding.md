@@ -149,7 +149,7 @@ requirements; evidence cannot rewrite that application or install a provider. CO
 requirement ID and opaque host resource. No new ontology field enters core types.
 Resolution evidence MUST also identify any platform resource release/output and
 verified deployment receipt used by the selected export under the
-[platform asset contract](CONTRACT-008-platform-assets.md). Asset
+[platform asset contract](CONTRACT-010-platform-assets.md). Asset
 readiness/ownership remain that contract's responsibility; discovery MUST NOT
 deploy, adopt or reconcile those assets.
 The exact discovery capability ID and native Arras async bridge require upstream

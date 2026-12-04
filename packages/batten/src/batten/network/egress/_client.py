@@ -1,4 +1,4 @@
-"""Enforcement of the egress rules; the transport only moves bytes (CONTRACT-015)."""
+"""Enforcement of the egress rules; the transport only moves bytes (CONTRACT-029)."""
 
 from __future__ import annotations
 

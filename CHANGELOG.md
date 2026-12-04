@@ -3,6 +3,24 @@
 All distributions share one version and one `v*` tag. Versions before 0.1.0a3 were
 separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
+## Unreleased
+
+- A checked service inventory (`docs/services.json`, `docs/SERVICES.md`, the microsite's Services
+  page) and a request process for new services.
+- Capabilities an application declares and the operator binds: secrets and network egress wired
+  into the host (egress refuses every host the operator has not approved, and a secret goes only
+  to hosts paired with its purpose); scheduled jobs and background runs; notifications;
+  messaging; realtime channels; graph data; governed data; vector search; AI models; platform
+  assets; service binding; and the headless browser client (no sandbox provider yet).
+- `batten.permissions`: an append-only, hash-chained ledger of permission requests, decisions and
+  grants with no self-approval, roles by risk class and revocation. The host refuses an
+  application until its required permissions are approved and checks the ledger on every call.
+- Secrets and network egress contracts renumbered to CONTRACT-028 and CONTRACT-029; they
+  collided with CONTRACT-014 and CONTRACT-015.
+- The microsite renders lists, tables and code and publishes every capability guide; the docs check
+  fails on broken links, duplicate contract IDs, stale generated tables and unpublished guides.
+- CI runs the `check` job on Python 3.11 and uses `ty` for type checking.
+
 ## 0.1.0a3 - 2026-11-11
 
 First release from PyPI.

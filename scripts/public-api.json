@@ -193,7 +193,37 @@
   "batten.network.egress.https": [
     "HttpsTransport"
   ],
+  "batten.browser": [
+    "Authority",
+    "Browser",
+    "BrowserContext",
+    "BrowserError",
+    "Declaration",
+    "Job",
+    "Limits",
+    "Link",
+    "Refused",
+    "Rendered",
+    "Sandbox",
+    "Source",
+    "SourceBinding",
+    "SourceSpec",
+    "Throttle",
+    "admit",
+    "create_browser",
+    "parse_declaration",
+    "source"
+  ],
+  "batten.browser.conformance": [
+    "CASES",
+    "Case",
+    "KILLED",
+    "NAMES",
+    "REFUSED",
+    "unqualified"
+  ],
   "batten.capabilities": [
+    "BrowserBindingConfig",
     "Capture",
     "Context",
     "ContextFactory",

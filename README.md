@@ -12,10 +12,21 @@ Databricks Apps default, and the example approval desk end to end on a real pgse
 PostgreSQL 18 cluster with Playwright browser scenarios on Python 3.13. Python 3.12
 is permitted by the package metadata but is not tested in CI.
 
-Batten ships **standalone** for now. It depends on UMF, Weft and pgserver only;
-there is no Arras or Truss integration yet (see the [roadmap](ROADMAP.md)). An optional
-Lintel GraphQL exposure ships as the `lintel` extra of `novirhyza-batten-local`; see
+Batten ships **standalone** for now. It depends on UMF, Weft and pgserver only. An Arras
+ontology adapter ships behind a port but has not run against a live Arras, and the Truss
+graph provider is not built (see the [roadmap](ROADMAP.md)). An optional Lintel GraphQL
+exposure ships as the `lintel` extra of `novirhyza-batten-local`; see
 [its README](packages/batten-local/README.md).
+
+Beyond the operation host, the SDK ships capabilities an application declares and the
+operator binds: secrets, network egress, scheduled jobs and background runs, notifications,
+messaging, realtime channels, graph data, governed data, vector search, AI models, platform
+assets, service binding and a persistent permission ledger. Each has a provider for the local
+host and a list of known gaps; several have not run against a real workspace or service. The
+headless browser client is built but nothing can render until an operator supplies a sandbox.
+[docs/SERVICES.md](docs/SERVICES.md) and the
+[microsite's Services page](https://documentdrivendx.github.io/batten/services.html) list every
+service, its status and its gaps, generated from [docs/services.json](docs/services.json).
 Local identities are loopback development stubs, not production authentication.
 
 ## Install and run the example
@@ -45,7 +56,7 @@ All distributions share one version and one `v*` release tag.
 
 | PyPI name | Import | What it is |
 |---|---|---|
-| `novirhyza-batten` | `batten.contracts`, `batten.runtime`, `batten.tables`, `batten.asgi` | Operation contracts, host runtime, table port, ASGI transport and app registry |
+| `novirhyza-batten` | `batten.contracts`, `batten.runtime`, `batten.tables`, `batten.asgi`, `batten.capabilities` and one module per capability (`batten.jobs`, `batten.notify`, `batten.messaging`, `batten.vector`, `batten.model`, `batten.permissions`, and the rest in [SERVICES.md](docs/SERVICES.md)) | Operation contracts, host runtime, table port, ASGI transport and app registry, and the declared-capability modules with their local providers |
 | `novirhyza-batten-storage` | `batten.storage` | Portable object storage and a managed local filesystem store; no dependencies |
 | `novirhyza-batten-local` | `batten.hosting.local`, `batten.umf_postgres` | Local host and UMF/Weft table provider on pgserver PostgreSQL 18 |
 | `novirhyza-batten-approval-desk` | `approval_desk` | The example app (`batten-approval` command) |

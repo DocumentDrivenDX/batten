@@ -1,4 +1,4 @@
-"""Declared purposes, host bindings and per-call resolution (CONTRACT-014)."""
+"""Declared purposes, host bindings and per-call resolution (CONTRACT-028)."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ async def resolve(context: SecretsContext, purpose: str) -> Secret:
 
 
 def parse_requirements(settings: object) -> tuple[SecretRequirement, ...]:
-    """Validate `settings.secrets` as the schema in CONTRACT-014 describes."""
+    """Validate `settings.secrets` as the schema in CONTRACT-028 describes."""
     if not isinstance(settings, Sequence) or isinstance(settings, (str, bytes)):
         raise SecretsError("invalid_requirement")
     found: list[SecretRequirement] = []

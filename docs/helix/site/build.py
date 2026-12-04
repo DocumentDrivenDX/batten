@@ -2,10 +2,15 @@
 """Build the Batten design microsite from source-stamped guide pages. Stdlib only."""
 
 import html
+import json
 import re
 import shutil
+import sys
 import tomllib
 from pathlib import Path
+from typing import Any
+
+import mdlite
 
 ROOT = Path(__file__).resolve().parents[3]
 SITE = Path(__file__).resolve().parent
@@ -23,56 +28,76 @@ PAGES = [
     ("deployment-schemas", "Schemas"),
     ("hosting", "Hosting"),
     ("integrations", "Platform"),
+    ("services", "Services"),
     ("architecture", "Architecture"),
     ("about", "About this guide"),
 ]
 PAGES.append(("example-approval-desk", "Approval Desk"))
+SERVICE_PAGES = [
+    ("secrets-and-egress", "Secrets and egress"),
+    ("jobs", "Jobs and schedules"),
+    ("notifications", "Notifications"),
+    ("graph-data", "Graph data"),
+    ("realtime", "Realtime"),
+    ("governed-data", "Governed data"),
+    ("ai-model", "AI model"),
+    ("vector-search", "Vector search"),
+    ("messaging", "Messaging"),
+    ("platform-assets", "Platform assets"),
+    ("service-binding", "Service binding"),
+    ("permission-requests", "Permission requests"),
+    ("ontology", "Ontology"),
+    ("headless-browser", "Headless browser"),
+]
+PAGES.extend(SERVICE_PAGES)
+GENERATED = {"services"}
+INVENTORY: list[dict[str, Any]] = json.loads((ROOT / "docs/services.json").read_text())[
+    "services"
+]
 MARK = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 6h22M5 16h22M5 26h22M10 3v26M22 3v26"/></svg>'
 
 
-def inline(text: str) -> str:
-    """Render this guide's intentionally small, escaped Markdown subset."""
+def resolve(url: str) -> str:
+    """Turn a guide link into a site page, a repository URL, or an anchor; refuse the rest."""
+    if url.startswith(("https://", "#")):
+        return url
+    target, _, anchor = url.partition("#")
+    if target.removesuffix(".html") in GENERATED and target.endswith(".html"):
+        return url
+    local = (GUIDE / target).resolve()
+    if target.endswith(".md") and local.parent == GUIDE and local.is_file():
+        slug = local.stem
+        if slug not in dict(PAGES):
+            raise ValueError(f"Guide link to a page that is not published: {url}")
+        return f"{slug}.html" + (f"#{anchor}" if anchor else "")
+    if not local.exists() or not local.is_relative_to(ROOT):
+        raise ValueError(f"Unsupported or broken guide link: {url}")
+    kind = "tree" if local.is_dir() else "blob"
+    return f"{REPO}/{kind}/main/{local.relative_to(ROOT)}" + (
+        f"#{anchor}" if anchor else ""
+    )
 
-    def link(match: re.Match[str]) -> str:
-        label, url = match.groups()
-        if url.endswith(".md") and not url.startswith("http"):
-            url = url[:-3] + ".html"
-        if not (url.startswith("https://") or re.fullmatch(r"[a-z-]+\.html", url)):
-            raise ValueError(f"Unsupported guide link: {url}")
-        return f'<a href="{html.escape(url, quote=True)}">{html.escape(label)}</a>'
 
-    escaped = html.escape(text)
-    return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", link, escaped)
-
-
-def markdown(text: str) -> tuple[str, list[tuple[str, str]]]:
-    body = re.sub(r"<!--.*?-->", "", text, flags=re.S).strip()
-    chunks: list[str] = []
-    toc: list[tuple[str, str]] = []
-    for block in body.split("\n\n"):
-        block = block.strip()
-        if not block or block.startswith("# "):
-            continue
-        if block.startswith("## "):
-            title = block[3:].strip()
-            anchor = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
-            toc.append((anchor, title))
-            chunks.append(f'<h2 id="{anchor}">{html.escape(title)}</h2>')
-        else:
-            chunks.append("<p>" + inline(" ".join(block.splitlines())) + "</p>")
-    return "\n".join(chunks), toc
+mdlite.resolver = resolve
+markdown = mdlite.markdown
 
 
 def sources(text: str) -> str:
     refs = re.findall(r"<!-- helix:source ([^ ]+) sha256:[a-f0-9]+ -->", text)
+    refs += [
+        "docs/helix/02-design/contracts/" + name
+        for name in dict.fromkeys(re.findall(r"(CONTRACT-\d+-[a-z0-9-]+\.md)\)", text))
+    ]
     rows: list[str] = []
-    for path in refs:
+    for path in dict.fromkeys(refs):
         if not (ROOT / path).is_file():
             raise ValueError(f"Guide cites a missing source: {path}")
         label = Path(path).stem.replace("-", " ")
         rows.append(
             f'<li><a href="{REPO}/blob/main/{path}">{html.escape(label)}</a></li>'
         )
+    if not rows:
+        return ""
     return (
         '<details class="sources"><summary>Read the design sources <span>↗</span></summary><ul>'
         + "".join(rows)
@@ -80,20 +105,138 @@ def sources(text: str) -> str:
     )
 
 
+def counts() -> tuple[int, int]:
+    """Shipped and designed capabilities, from the inventory."""
+    found = [s for s in INVENTORY if s["kind"] == "capability"]
+    return (
+        sum(s["status"] == "shipped" for s in found),
+        sum(s["status"] == "designed" for s in found),
+    )
+
+
+def doc_link(service: dict[str, Any]) -> str:
+    guide, contract = service.get("guide"), service.get("contract")
+    if isinstance(guide, str) and Path(guide).stem in dict(PAGES):
+        return f'<a href="{Path(guide).stem}.html">Guide</a>'
+    parts = []
+    if isinstance(guide, str):
+        parts.append(f'<a href="{REPO}/blob/main/{guide}">Guide</a>')
+    if isinstance(contract, str):
+        label = re.search(r"CONTRACT-\d+", contract)
+        text = label.group(0) if label else "Contract"
+        parts.append(f'<a href="{REPO}/blob/main/{contract}">{text}</a>')
+    return " · ".join(parts) or "—"
+
+
+def gaps(service: dict[str, Any]) -> str:
+    found = [str(g) for g in service.get("gaps", [])]
+    if not found:
+        return "—"
+    items = "".join(f"<li>{html.escape(g)}</li>" for g in found)
+    return f"<details><summary>{len(found)}</summary><ul>{items}</ul></details>"
+
+
+def badge(status: str) -> str:
+    return f'<span class="badge {status}">{status}</span>'
+
+
+def providers(service: dict[str, Any]) -> str:
+    found = [
+        f"<code>{html.escape(str(p['name']))}</code> ({html.escape(str(p['host']))})"
+        for p in service.get("providers", [])
+    ]
+    return "<br>".join(found) or "none"
+
+
+def services_body() -> tuple[str, list[tuple[str, str]]]:
+    shipped, designed = counts()
+    caps = [s for s in INVENTORY if s["kind"] == "capability"]
+    mods = [s for s in INVENTORY if s["kind"] == "module"]
+    intro = (
+        f"<p>Batten ships {shipped} capabilities and designs {designed} more. This page is "
+        "generated from the checked inventory, so it cannot claim a service the repository "
+        "does not contain. <strong>Shipped</strong> means the code ships and CI exercises "
+        "it; <strong>designed</strong> means a contract exists and no working provider does. "
+        "Open the known gaps before you rely on one: several providers have not run against "
+        "a real workspace or service.</p>"
+    )
+    cap_rows = "".join(
+        f"<tr><td><strong>{html.escape(str(s['id']))}</strong><br>"
+        f"<small>{html.escape(str(s['summary']))}</small></td>"
+        f"<td>{('<code>%s/%s</code>' % (s['interface']['id'], s['interface']['version'])) if s.get('interface') else 'none declared'}</td>"
+        f"<td>{badge(str(s['status']))}</td><td>{providers(s)}</td>"
+        f"<td>{doc_link(s)}</td><td>{gaps(s)}</td></tr>"
+        for s in caps
+    )
+    mod_rows = "".join(
+        f"<tr><td><strong>{html.escape(str(s['id']))}</strong><br>"
+        f"<small>{html.escape(str(s['summary']))}</small></td>"
+        f"<td>{badge(str(s['status']))}</td>"
+        f"<td>{'<br>'.join('<code>%s</code>' % html.escape(i) for i in s['imports']) or '—'}</td>"
+        f"<td>{doc_link(s)}</td><td>{gaps(s)}</td></tr>"
+        for s in mods
+    )
+    head = "<thead><tr>{}</tr></thead>"
+    cap_head = head.format(
+        "".join(
+            f"<th>{h}</th>"
+            for h in ("Capability", "Interface", "Status", "Providers", "Docs", "Gaps")
+        )
+    )
+    mod_head = head.format(
+        "".join(
+            f"<th>{h}</th>" for h in ("Module", "Status", "Imports", "Docs", "Gaps")
+        )
+    )
+    body = (
+        intro
+        + '<h2 id="capabilities">Capabilities</h2><p>An application requires a capability by '
+        "interface ID and major version.</p>"
+        + f'<div class="table-wrap catalog"><table>{cap_head}<tbody>{cap_rows}</tbody></table></div>'
+        + '<h2 id="modules">Modules</h2><p>SDK and host machinery an application never '
+        "requires.</p>"
+        + f'<div class="table-wrap catalog"><table>{mod_head}<tbody>{mod_rows}</tbody></table></div>'
+        + '<h2 id="request-a-service">Request a service</h2><p>Add one entry to '
+        f'<a href="{REPO}/blob/main/docs/services.json">docs/services.json</a> with status '
+        "<code>requested</code>, a problem statement and a proposed interface. A request claims "
+        f'no code. <a href="{REPO}/blob/main/docs/SERVICES.md">SERVICES.md</a> describes the '
+        "lifecycle.</p>"
+    )
+    return body, [
+        ("capabilities", "Capabilities"),
+        ("modules", "Modules"),
+        ("request-a-service", "Request a service"),
+    ]
+
+
+def banner_detail() -> str:
+    shipped, designed = counts()
+    return (
+        f"Approval desk and app registry available. {shipped} capabilities ship and "
+        f"{designed} remain designed; see Services for each one's gaps."
+    )
+
+
 def header(slug: str) -> str:
     links = "".join(
         f'<a href="{key}.html"'
-        + (' aria-current="page"' if key == slug else "")
+        + (
+            ' aria-current="page"'
+            if key == slug or (key == "services" and slug in dict(SERVICE_PAGES))
+            else ""
+        )
         + f">{label}</a>"
         for key, label in PAGES
-        if key != "about" and not key.startswith("example-")
+        if key != "about"
+        and not key.startswith("example-")
+        and key not in dict(SERVICE_PAGES)
     )
     return f'''<a class="skip" href="#main">Skip to content</a>
 <header class="site-header"><a class="brand" href="index.html">{MARK}<span>batten<span class="brand-dot">.</span></span></a>
 <button class="menu-toggle" aria-expanded="false" aria-controls="site-nav">Menu <span>☰</span></button>
 <nav id="site-nav" aria-label="Main navigation">{links}</nav>
 <div class="header-tools"><button class="theme-toggle" aria-label="Switch color theme" title="Switch color theme">◐</button><a class="repo-link" href="{REPO}">GitHub <span>↗</span></a></div></header>
-<div class="design-banner"><span class="status-dot"></span> Local runtime preview <span class="banner-detail">— Approval desk and app registry available. Broader fleet capabilities remain in design.</span></div>'''
+<div class="design-banner"><span class="status-dot"></span> Local runtime preview <span class="banner-detail">— {banner_detail()}</span></div>'''
 
 
 def explorer() -> str:
@@ -160,6 +303,12 @@ def home(body: str, provenance: str) -> str:
         f'<a href="integrations.html"><span>{num} /</span><strong>{name}</strong><small>{desc}</small></a>'
         for name, desc, num in platforms
     )
+    shipped, designed = counts()
+    names = ", ".join(
+        str(s["id"]).replace("-", " ")
+        for s in INVENTORY
+        if s["kind"] == "capability" and s["status"] == "shipped"
+    )
     return f"""<main id="main"><section class="hero section-wrap"><div class="hero-copy"><p class="eyebrow"><span class="tiny-cross">+</span> A NOVIRHYZA APPLICATION SDK</p>
 <h1>Declare the app.<br><em>Govern the fleet.</em></h1><p class="hero-description">Compose data, actions, agents and interfaces.<br>Batten’s design packages deep declarative services into a qualified runtime, built for shared operation and governed upgrades.</p>
 <div class="hero-actions"><a class="button primary" href="#explore">Explore the architecture <span>↓</span></a><a class="button secondary" href="architecture.html">Read the design <span>↗</span></a></div>
@@ -168,7 +317,8 @@ def home(body: str, provenance: str) -> str:
 <div class="intent-card"><span class="intent-kind">UMF / APPLICATION</span><h2>review_queue</h2><div class="intent-row"><span>models</span><strong>Review</strong></div><div class="intent-row"><span>actions</span><strong>ApproveReview</strong></div><div class="intent-row"><span>agents</span><strong>RecommendReview</strong></div><div class="intent-row"><span>interface</span><strong>Review screen</strong></div></div>
 <div class="visual-connector"><span></span><span class="connector-label">explicit capability bindings</span><span></span></div><div class="batten-bar">{MARK}<strong>batten core</strong><span>+ selected modules</span></div><div class="host-branch"><span></span><span></span><span></span></div><div class="host-trio"><span>Local</span><span>Standalone</span><span>Embedded</span></div><p class="visual-caption">Same application intent. Different host bindings.</p></div></section>
 <section class="platform-strip" aria-label="Platform responsibilities">{strip}</section>
-<section class="section-wrap preview-section" aria-labelledby="release-title"><p class="eyebrow">ALPHA / {VERSION}</p><h2 id="release-title">Run the local approval desk.</h2><p>Submit, revise and independently approve requests through native UMF and Weft on PostgreSQL 18. Open the visual app registry and follow decisions through durable receipts and local telemetry.</p><p>Python 3.11 to 3.13 · Local development identities · Fabricated data. Batten ships standalone: it depends on UMF, Weft and pgserver only. Production identity and the broader fleet remain roadmap work.</p><div class="hero-actions"><a class="button primary" href="{REPO}/blob/main/README.md#install-and-run-the-example">Install {VERSION} ↗</a><a class="button secondary" href="{REPO}/releases">Releases ↗</a></div></section>
+<section class="section-wrap services-teaser" aria-labelledby="services-title"><p class="eyebrow">WHAT SHIPS</p><h2 id="services-title">{shipped} capabilities. Every gap listed.</h2><p>Shipping today: {names}. {designed} more stay designed until a provider exists. The catalog is generated from the repository's checked inventory.</p><div class="hero-actions"><a class="button primary" href="services.html">Browse the services <span>↗</span></a></div></section>
+<section class="section-wrap preview-section" aria-labelledby="release-title"><p class="eyebrow">ALPHA / {VERSION}</p><h2 id="release-title">Run the local approval desk.</h2><p>Submit, revise and independently approve requests through native UMF and Weft on PostgreSQL 18. Open the visual app registry and follow decisions through durable receipts and local telemetry.</p><p>Python 3.11 to 3.13 · Local development identities · Fabricated data. Batten ships standalone: it depends on UMF, Weft and pgserver only. Production identity, Databricks runs and a shared multi-host fleet remain roadmap work.</p><div class="hero-actions"><a class="button primary" href="{REPO}/blob/main/README.md#install-and-run-the-example">Install {VERSION} ↗</a><a class="button secondary" href="{REPO}/releases">Releases ↗</a></div></section>
 <section class="principles section-wrap"><div><p class="eyebrow">A DELIBERATE FOUNDATION</p><h2>A small core.<br>Room to compose.</h2></div><div class="principle-grid"><article><span class="principle-index">01 / NATIVE MEANING</span><h3>Build on the platform.</h3><p>Use UMF models and actions, Weft queries, Arras ontology and Tether agents through their public boundaries.</p></article><article><span class="principle-index">02 / EXPLICIT CAPABILITIES</span><h3>Bring what the app needs.</h3><p>Select modules independently. Keep optional platform dependencies out of applications that do not use them.</p></article><article><span class="principle-index">03 / GOVERNED FLEETS</span><h3>Operate a shared fleet.</h3><p>Share declarative services with explicit identity, limits and lifecycle. Qualify runtime upgrades against application evidence.</p></article></div></section>
 {explorer()}
 <section class="ux-section section-wrap"><div class="ux-copy"><p class="eyebrow">GOOD INTERFACES, BY DESIGN</p><h2>Make room<br>for the experience.</h2><p>ux-builder owns the design workflow, blueprint, components and themes. Batten’s proposed binding connects that experience to native models and governed operations.</p><a class="text-link" href="integrations.html">Explore the UI boundary <span>↗</span></a></div><div class="review-illustration" aria-label="Illustrative review screen, not an implemented Batten application"><div class="review-top"><span><i></i> Review workspace</span><span>ILLUSTRATION</span></div><div class="review-body"><div class="review-sidebar"><span class="skeleton wide"></span><span class="review-nav active">Review queue <b>→</b></span><span class="review-nav">Activity</span><span class="review-nav">Settings</span></div><div class="review-content"><span class="review-eyebrow">REVIEW / FABRICATED EXAMPLE</span><h3>A decision, with context.</h3><div class="recommendation"><span>✧ Recommendation</span><p>Review the proposed change before approval.</p></div><div class="review-fields"><span>Declared action</span><strong>ApproveReview</strong><span>Authority</span><strong>Checked by the host</strong></div><div class="illustrative-button">Review and confirm <span>↗</span></div></div></div><div class="review-footer">Native meaning <span>→</span> Typed operation <span>→</span> Host authorization</div></div></section>
@@ -190,17 +340,25 @@ def build() -> None:
     OUT.mkdir(exist_ok=True)
     shutil.copytree(SITE / "assets", OUT / "assets", dirs_exist_ok=True)
     for slug, _ in PAGES:
-        source = (GUIDE / f"{slug}.md").read_text()
-        heading = re.search(r"^# (.+)$", source, re.M)
-        if heading is None:
-            raise ValueError("Missing guide heading")
-        title = heading.group(1)
-        body, toc = markdown(source)
-        content = (
-            home(body, sources(source))
-            if slug == "index"
-            else article(slug, title, body, toc, sources(source))
-        )
+        if slug in GENERATED:
+            title, (body, toc) = "Services", services_body()
+            provenance = (
+                f'<details class="sources"><summary>Read the design sources <span>↗</span></summary>'
+                f'<ul><li><a href="{REPO}/blob/main/docs/services.json">services</a></li></ul></details>'
+            )
+            content = article(slug, title, body, toc, provenance)
+        else:
+            source = (GUIDE / f"{slug}.md").read_text()
+            heading = re.search(r"^# (.+)$", source, re.M)
+            if heading is None:
+                raise ValueError("Missing guide heading")
+            title = heading.group(1)
+            body, toc = markdown(source)
+            content = (
+                home(body, sources(source))
+                if slug == "index"
+                else article(slug, title, body, toc, sources(source))
+            )
         full_title = (
             "Batten — Declare the app. Govern the fleet."
             if slug == "index"
@@ -242,4 +400,9 @@ def social_metadata(slug: str, title: str) -> str:
 
 
 if __name__ == "__main__":
-    build()
+    if "--pages" in sys.argv:
+        print(
+            json.dumps({"pages": [s for s, _ in PAGES], "generated": sorted(GENERATED)})
+        )
+    else:
+        build()

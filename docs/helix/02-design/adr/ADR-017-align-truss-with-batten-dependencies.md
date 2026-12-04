@@ -80,3 +80,10 @@ uv pip compile c.in --python-version 3.11 \
 ```
 
 This fails today: 0.0.56 is unpublished, and 0.0.56 pins psycopg 3.3.6.
+
+## Update, 2026-12
+
+Truss relaxed its psycopg pin (DocumentDrivenDX/truss#65, merged). The latest published
+release, 0.0.55, predates that change, so the reproduction above still fails until Truss
+publishes a release that carries it. Batten takes no Truss dependency before then, and the
+graph capability ships over SQLite only.

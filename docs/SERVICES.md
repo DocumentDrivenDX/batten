@@ -22,27 +22,29 @@ and a `kind`:
 
 ## Capabilities
 
+<!-- services:capabilities -->
 | Capability | Interface | Status | Providers today | Contract |
 |---|---|---|---|---|
-| Object storage | `batten.storage.objects/1` | shipped | local filesystem (`batten.storage.local`) | CONTRACT-006 |
-| Relational data | `batten.data.relational/1` | shipped | local PostgreSQL 18 (`batten.umf_postgres`) | CONTRACT-001 |
-| Identity | `batten.identity/1` | shipped | loopback development identities (`batten.asgi`) | CONTRACT-001 |
-| Messaging | `batten.messaging.channels/1` | shipped | local SQLite store (`batten.messaging.sqlite`) | CONTRACT-007 |
-| Secrets | `batten.secrets/1` | shipped | local files (`batten.secrets.file`) | CONTRACT-014 |
-| Network egress | `batten.network.egress/1` | shipped | HTTPS over the standard library (`batten.network.egress.https`) | CONTRACT-015 |
-| Platform assets | `batten.platform.assets/1` | shipped | local files (`batten.platform.local`) | CONTRACT-010 |
-| Governed data | `batten.data.catalog/1` | shipped | Databricks SQL (`batten.governed.databricks`), local SQLite catalog (`batten.governed.sqlite`) | CONTRACT-017 |
-| Graph data | `batten.data.graph/1` | shipped | local SQLite file (`batten.graph.sqlite`) | CONTRACT-018 |
-| Ontology | `batten.ontology/1` | shipped | Arras adapter (`batten.ontology.arras`) | CONTRACT-019 |
-| Scheduled jobs | `batten.jobs.schedules/1` | shipped | local SQLite store and supervisor (`batten.jobs.sqlite`), Databricks Jobs (`batten.jobs.databricks`) | CONTRACT-020 |
-| Background runs | `batten.jobs.runs/1` | shipped | local SQLite store and supervisor (`batten.jobs.sqlite`), Databricks Jobs (`batten.jobs.databricks`) | CONTRACT-021 |
-| Notifications | `batten.notify/1` | shipped | SMTP email (`batten.notify.smtp`) | CONTRACT-022 |
-| Realtime channels | `batten.realtime.channels/1` | shipped | in-memory broker with server-sent events (`batten.realtime.sse`) | CONTRACT-023 |
-| AI model | `batten.model/1` | shipped | Anthropic Messages and chat-completions over HTTPS (`batten.model.https`) | CONTRACT-024 |
-| Headless browser | `batten.browser/1` | designed | none | CONTRACT-025 |
-| Permission requests | `batten.permissions/1` | shipped | SQLite event log (`batten.permissions.sqlite`) | CONTRACT-027 |
-| Vector search | `batten.search.vector/1` | shipped | local SQLite store with exact ranking (`batten.vector.sqlite`) | CONTRACT-026 |
-| Service binding | none declared | shipped | catalog records and a SQLite binding store (`batten.services.sqlite`) | CONTRACT-009 |
+| relational-data | `batten.data.relational/1` | shipped | `batten.umf_postgres` (local) | CONTRACT-001 |
+| identity | `batten.identity/1` | shipped | `batten.asgi` (local) | CONTRACT-001 |
+| object-storage | `batten.storage.objects/1` | shipped | `batten.storage.local` (local) | CONTRACT-006 |
+| messaging | `batten.messaging.channels/1` | shipped | `batten.messaging.sqlite` (local) | CONTRACT-007 |
+| platform-assets | `batten.platform.assets/1` | shipped | `batten.platform.local` (local) | CONTRACT-010 |
+| service-binding | none declared | shipped | `batten.services.sqlite` (local) | CONTRACT-009 |
+| graph-data | `batten.data.graph/1` | shipped | `batten.graph.sqlite` (local) | CONTRACT-018 |
+| ontology | `batten.ontology/1` | shipped | `batten.ontology.arras` (local) | CONTRACT-019 |
+| governed-data | `batten.data.catalog/1` | shipped | `batten.governed.sqlite` (local), `batten.governed.databricks` (databricks) | CONTRACT-017 |
+| scheduled-jobs | `batten.jobs.schedules/1` | shipped | `batten.jobs.sqlite` (local), `batten.jobs.databricks` (databricks) | CONTRACT-020 |
+| background-runs | `batten.jobs.runs/1` | shipped | `batten.jobs.sqlite` (local), `batten.jobs.databricks` (databricks) | CONTRACT-021 |
+| notifications | `batten.notify/1` | shipped | `batten.notify.smtp` (local) | CONTRACT-022 |
+| realtime | `batten.realtime.channels/1` | shipped | `batten.realtime.sse` (local) | CONTRACT-023 |
+| secrets | `batten.secrets/1` | shipped | `batten.secrets.file` (local), `batten.secrets.databricks` (databricks) | CONTRACT-028 |
+| network-egress | `batten.network.egress/1` | shipped | `batten.network.egress.https` (local) | CONTRACT-029 |
+| ai-model | `batten.model/1` | shipped | `batten.model.https` (local), `batten.model.https` (databricks) | CONTRACT-024 |
+| headless-browser | `batten.browser/1` | designed | none | CONTRACT-025 |
+| permission-requests | `batten.permissions/1` | shipped | `batten.permissions.sqlite` (local) | CONTRACT-027 |
+| vector-search | `batten.search.vector/1` | shipped | `batten.vector.sqlite` (local) | CONTRACT-026 |
+<!-- /services:capabilities -->
 
 No capability is in `requested` status now; the section on requests below says how to add one.
 
@@ -50,52 +52,116 @@ No capability is in `requested` status now; the section on requests below says h
 the same major. A provider lists the majors it supports in `providers`.
 
 **Settings.** A capability points at a JSON Schema for its requirement `settings` through
-`settings_schema`. The three shipped capabilities have one: object storage uses
-`storage.schema.json`, and relational data and identity take no settings in version 1.
-The designed capabilities' schemas describe a first design and have no implementation
-behind them.
+`settings_schema`. Relational data and identity take no settings in version 1. Service
+binding and permission requests have no settings schema and say so in their gaps. The schema of
+a designed capability describes a first design that has no working provider behind it.
+
+**Designed is not unbuilt code.** A capability is `designed` until it has a provider. Headless
+browser is the example: its client, admission rules and limits ship in the `browser` module and
+are tested, but no sandbox or egress proxy ships, so nothing can render.
 
 ## Modules
 
-| Module | Import | Package | What it does | Does not do |
-|---|---|---|---|---|
-| Operation contracts | `batten.contracts` | `novirhyza-batten` | Value types and ports: `Actor`, `Operation`, `OperationCall`, `OperationOutcome`, `Identity`, `Observations`, `Execution`, `HostConfig`, `HostServices` | Implements nothing; no native imports |
-| Host runtime | `batten.runtime` | `novirhyza-batten` | `Host` and `create_host`: admission, identity checks per operation, audit capture, bounded concurrency and timeouts, dispatch, scope draining | Does not authenticate users, store data or serve HTTP |
-| Table port | `batten.tables` | `novirhyza-batten` | `TablePort`: `prepare`, `execute`, `aclose` | No provider |
-| ASGI transport | `batten.asgi` | `novirhyza-batten` | `create_app`, `create_registry`, local identities and sessions | Loopback development only |
-| UMF/Weft provider | `batten.umf_postgres` | `novirhyza-batten-local` | `UmfTableProvider` over UMF/Weft tables on PostgreSQL 18, with generated read, batch, command, relationship and connection routes | PostgreSQL 18 via pgserver only |
-| Local host | `batten.hosting.local` | `novirhyza-batten-local` | `LocalApplication`, `LocalSettings`, `LocalRuntime` | Not an embedded or production host |
-| Capability wiring | `batten.capabilities` | `novirhyza-batten` | Admits declared secrets, connections, ontology, jobs, schedules, notification channels, a graph, realtime channels, governed tables, model aliases, vector collections, message channels, platform assets and service bindings against operator bindings; per-invocation contexts bound to a live scope with required audit; application hooks | Does not load host profiles |
-| Jobs | `batten.jobs` | `novirhyza-batten` | Declared jobs and schedules: idempotent start by run key, cron and ISO interval recurrence in a zone, catch-up, pause, access recheck, a supervisor, an in-memory and a SQLite store, and a Databricks Jobs backend | Databricks backend not run against a workspace; Databricks job entry point untested against a workspace; no cron command |
-| Notifications | `batten.notify` | `novirhyza-batten` | Declared channels: templated messages to addressable identities, idempotent by key, rate limited, audited without the body, an SMTP backend and an in-memory outbox | No chat backend; keys and rate windows are in memory; SMTP not run against a relay |
-| Graph | `batten.graph` | `novirhyza-batten` | Declared property graph: typed nodes and edges, atomic changes with version preconditions and idempotent receipts, exact edge reads, history, committed change feed, a SQLite store | No Truss backend; single machine; values not checked against UMF types |
-| Realtime | `batten.realtime` | `novirhyza-batten` | Ephemeral channel broadcast: bounded in-memory broker, application and per-user scope, rate limit, at-most-once delivery, an SSE route for a viewer's session | Single process; no multi-host provider; browser client does not subscribe |
-| Governed data | `batten.governed` | `novirhyza-batten` | Declared tables read and changed as the signed-in person through parameterized operations over declared columns; service identities refused; Databricks SQL executor and a local SQLite catalog | Databricks executor not run against a workspace; no free-form SQL; host supplies each person's token |
-| Model | `batten.model` | `novirhyza-batten` | Declared aliases: bounded messages, output cap, token budget per window, schema-checked structured output, audit of token counts without text, Anthropic and chat-completions providers | Providers not run against live services; spend in memory; text only |
-| Vector | `batten.vector` | `novirhyza-batten` | Declared vector collections: upsert, delete and top-k queries with equality filters, three metrics, per-item reader lists, host caps, an exact SQLite store | No pgvector backend; brute-force scan; reader lists supplied by the caller |
-| Messaging | `batten.messaging` | `novirhyza-batten` | Declared queues and topics: idempotent publish, leased competing consumers, ack, delayed retry, reject, lease extension, topic fan-out, bounded payloads, UTF-8 JSON codec, durable SQLite store | No PostgreSQL store; no transactional publish; no redrive; single machine |
-| Platform assets | `batten.platform` | `novirhyza-batten` | Manifest validation, hash-bound plans, operator approval, idempotent apply with signed receipts, recovery by observation, inspection of readiness and grants, local files provider, SQLite ledger | No Databricks provider; no destroy or migration; operator-key receipts |
-| Service binding | `batten.services` | `novirhyza-batten` | The five service records, exact resolution with no fallback, evidence, cycle detection, host-issued binding revisions, use that rechecks catalog, provider and grants, SQLite store | No Arras discovery; no transport accessors; no retirement drain |
-| Permission requests | `batten.permissions` | `novirhyza-batten` | Requests derived from a manifest, hash-chained ledger of decisions and grants, risk-class routing, no self-approval, narrowing-only conditions, two approvers for credentials, envelopes, revocation and expiry, fail-closed use check, SQLite event log | Graph writes, ontology and services checked at admission only; no approver interface; no PostgreSQL store |
-| Lintel GraphQL exposure | `batten.lintel` | `novirhyza-batten-local[lintel]` | GraphQL exposure of admitted operations, through the host's gates | CONTRACT-016; not mounted on the approval desk |
+<!-- services:modules -->
+| Module | Import | Status | Package | What it does | Known gaps |
+|---|---|---|---|---|---|
+| contracts | `batten.contracts` | shipped | novirhyza-batten | Operation value types and host ports: Actor, Operation, OperationCall, OperationOutcome, Identity, Observations, Execution, HostConfig, HostServices, selected-execution ports. | No per-name API reference |
+| runtime | `batten.runtime` | shipped | novirhyza-batten | Host and create_host: admission, per-operation identity checks, audit capture, bounded concurrency and timeouts, dispatch, scope draining. | No per-name API reference |
+| tables | `batten.tables` | shipped | novirhyza-batten | TablePort: prepare, execute and aclose; implemented by the UMF/Weft provider. | none listed |
+| asgi | `batten.asgi` | shipped | novirhyza-batten | Loopback ASGI operation transport, local identities and sessions, and the app registry. | Loopback development identities only; not production authentication |
+| umf-postgres | `batten.umf_postgres`, `batten.umf_postgres.local`, `batten.umf_postgres.generated`, `batten.umf_postgres.generated_batch`, `batten.umf_postgres.generated_command`, `batten.umf_postgres.generated_read`, `batten.umf_postgres.generated_read_v2`, `batten.umf_postgres.generated_read_v3`, `batten.umf_postgres.generated_relationship`, `batten.umf_postgres.generated_table`, `batten.umf_postgres.local.app_worker`, `batten.umf_postgres.local.hosted_worker`, `batten.umf_postgres.local.prepared` | shipped | novirhyza-batten-local | UmfTableProvider: TablePort over UMF/Weft tables on PostgreSQL 18, including generated read, batch, command, relationship and connection routes. | No standalone provider README; PostgreSQL 18 via pgserver only |
+| local-host | `batten.hosting.local`, `batten.hosting.local.artifacts` | shipped | novirhyza-batten-local | LocalApplication, LocalSettings and LocalRuntime: compose host, tables, ASGI app and a local PostgreSQL cluster. Also loads layered JSON capability profiles (`load_profile`) runs application hooks, and runs declared jobs and schedules under a batch service identity. | Not an embedded or production host |
+| capabilities | `batten.capabilities` | shipped | novirhyza-batten | HostCapabilities admits declared secrets, connections, ontology, jobs and schedules against operator bindings; hooks (`with_hooks`) run around operations with a context bound to a live scope and required audit. | Covers secrets, network egress, ontology, jobs and schedules only; Hooks cannot wrap an execution that implements the request-scoped selected protocol |
+| jobs | `batten.jobs`, `batten.jobs.memory`, `batten.jobs.sqlite`, `batten.jobs.databricks` | shipped | novirhyza-batten | Declared jobs and schedules over a store and supervisor, or a platform scheduler: idempotent start by run key, cron and ISO interval recurrence in an IANA zone, catch-up policy, pause and resume, access recheck at firing, a SQLite store, and a Databricks Jobs backend. | Databricks backend tested against a fake of the SDK's jobs API, not a workspace; The Databricks job entry point and its service-principal admission are untested against a workspace and the generated worker (empty service-principal email unverified); Declared hooks are banned on Databricks, so deployed apps start runs only from schedules or operators; Local runs are one admitted operation, bounded by the host's per-call timeout; A recurring local schedule needs a running host or a script that calls the supervisor's tick; no cron command exists; Owner confirmation of a schedule (confirmation_required) is not implemented; Databricks does not recheck access at firing; the job runs as its own run-as principal |
+| notify | `batten.notify`, `batten.notify.memory`, `batten.notify.smtp` | shipped | novirhyza-batten | Declared notification channels: templated messages to identities the host can address, idempotent by key, rate limited, audited without the body, with an SMTP email backend and an in-memory outbox. | SMTP backend tested only for refusal paths; no relay ran it; No chat backend |
+| graph | `batten.graph`, `batten.graph.sqlite` | shipped | novirhyza-batten | A declared property graph: typed nodes and edges, atomic changes with version preconditions and idempotent receipts, exact edge reads, history and a committed change feed, over a SQLite store. | No Truss backend; SQLite is a single-machine store |
+| realtime-broker | `batten.realtime`, `batten.realtime.sse` | shipped | novirhyza-batten | Ephemeral channel broadcast: a bounded in-memory broker with application and per-user scope, rate limits, at-most-once delivery, and a server-sent-events route for a viewer's own session. | In-memory broker; single process |
+| governed | `batten.governed`, `batten.governed.sqlite`, `batten.governed.databricks` | shipped | novirhyza-batten | Declared tables read and changed as the signed-in person: parameterized operations over declared columns, refused for service identities, with a Databricks SQL executor and a local SQLite catalog with emulated grants. | Databricks executor not run against a workspace |
+| model | `batten.model`, `batten.model.https` | shipped | novirhyza-batten | Declared model aliases: bounded messages, an output cap, a token budget per window, schema-checked structured output, audit of token counts without text, and Anthropic and chat-completions providers over HTTPS. | Providers not run against live services |
+| vector | `batten.vector`, `batten.vector.sqlite` | shipped | novirhyza-batten | Declared vector collections: upsert, delete and top-k queries with equality filters, cosine, dot and L2 metrics, per-item reader lists that hide items from other callers, host caps, and an exact SQLite store. | No pgvector backend; brute-force store |
+| messaging-core | `batten.messaging`, `batten.messaging.codecs`, `batten.messaging.sqlite` | shipped | novirhyza-batten | Declared queues and topics: idempotent publish, competing consumers with leases, ack, delayed retry, reject, lease extension, topic fan-out to declared subscriptions, bounded payloads, a UTF-8 JSON codec and a durable SQLite store. | No PostgreSQL store; SQLite is single-machine |
+| platform-core | `batten.platform`, `batten.platform.local`, `batten.platform.sqlite` | shipped | novirhyza-batten | Platform asset manifests and validation, read-only plans bound by hash, operator approval, idempotent apply with signed receipts, recovery by observation, inspection of readiness and grants, a local files provider and a SQLite ledger. | No Databricks provider |
+| service-binding-core | `batten.services`, `batten.services.sqlite` | shipped | novirhyza-batten | The five service records, catalog and artifact validation, exact resolution with no fallback and inert evidence, required-cycle detection, host-issued immutable binding revisions with explicit activation, and use that rechecks the catalog, provider and grants. | No Arras discovery; No transport accessors |
+| permissions-core | `batten.permissions`, `batten.permissions.sqlite` | shipped | novirhyza-batten | Permission requests derived from a manifest, an append-only hash-chained ledger of decisions and grants, routing by risk class, no self-approval, narrowing-only conditions, two approvers for credentials, envelopes, carry-forward, revocation and expiry, and a use-time check that fails closed. | SQLite log only; Graph writes, ontology and services are checked at admission only |
+| lintel-graphql | `batten.lintel`, `batten.lintel.asgi` | shipped | novirhyza-batten-local[lintel] | Optional Lintel GraphQL exposure of configured operations and records; every request crosses the host's admission, permission and audit gates. | Not mounted on the approval desk (see ROADMAP) |
+| host-profiles | none | designed | none | Binding of each application requirement to one provider, with placement and resource. | none listed |
+| browser | `batten.browser`, `batten.browser.conformance` | shipped | novirhyza-batten | Declared render sources and the operator's per-source approval: a required sandbox, profile pin, proxy and approver; exact public hostnames and path prefixes; limits a declaration can only lower; per-source concurrency, rate, suspension and refusal alerts; uniform refusals after a fixed floor; output type and size checks; audit without paths or content; and the adversarial conformance catalogue. | Tested against a fake sandbox only; no provider has passed the conformance cases |
+| umf-validation | none | designed | none | Native validation of application, module and UI UMF documents and projection of their metadata (proposed batten.umf). | Proposed in architecture.md; not built |
+| packaging | none | designed | none | Wheel metadata, artifact verification, digest and dependency checks (proposed batten.packaging). | Proposed in architecture.md; not built |
+| testing | none | designed | none | Portable doubles, outcome recorders and public-port conformance runners (proposed batten.testing). | Proposed in architecture.md; not built |
+| workers | none | designed | none | Worker transport, signed authority envelope, process supervision and limits (proposed batten.workers). | Proposed in architecture.md; not built |
+| postgres-services | none | designed | none | PostgreSQL 18 execution, sessions and the messaging provider (proposed batten.postgres). The shipped PostgreSQL provider is umf-postgres. | Messaging provider and session services not built; umf-postgres covers table execution only |
+| lakebase | none | designed | none | Lakebase endpoint, role and credential integration (proposed batten.lakebase). | Proposed in architecture.md; not built |
+| databricks | none | designed | none | Warehouse choice, Unity Catalog files and grants, jobs, lineage and the native deployment adapter (proposed batten.databricks); the expected first provider for storage and platform assets on Databricks. | Proposed in architecture.md; not built |
+| gateway | none | designed | none | Model gateway completion and embedding translation, aliases and budgets (proposed batten.gateway); the expected provider for the ai-model request. | Proposed in architecture.md; not built |
+| arras | none | designed | none | Ontology validation, reads and actions through Arras (proposed batten.arras). Arras is beta, reads through Truss or an in-memory adapter, and has no adapter over Batten tables. | Proposed in architecture.md; not built; No shared backend: Arras talks to Truss, Batten uses UMF Access tables; No contract yet |
+| tether | none | designed | none | Agent session integration and operation-to-tool binding through Tether (proposed batten.tether). Listed in ROADMAP as not built. | Proposed in architecture.md; not built |
+| mcp | none | designed | none | Operation-derived MCP tools and resources with a local stdio transport (proposed batten.mcp). | Proposed in architecture.md; not built |
+| browser-client | none | designed | none | Browser client: frame calls, navigation, focus, views and downloads (AppHost). The approval desk's TypeScript is an authored app, not this client. | Client slice described in CONTRACT-012; not packaged or listed in public-api.json |
+<!-- /services:modules -->
 
-Twelve further modules from [architecture.md](helix/02-design/architecture.md) are listed
-as designed: UMF validation, packaging, testing, workers, PostgreSQL services, Lakebase,
-Databricks, gateway, Arras, Tether, MCP and the browser client. Two architecture names
+Modules marked `designed` in the table have a design record and no code. Two architecture names
 are superseded: `batten.dev` is `batten.hosting.local`, and `batten.tables` ships as the
 table port plus the UMF/Weft provider.
 
 ## Where each service is documented
 
-| Service | Consumer-facing doc | Contract |
-|---|---|---|
-| contracts, runtime, tables, ASGI, relational data, identity | `guide/developer/hosting.md`, README quickstart | CONTRACT-001 |
-| Object storage | `packages/batten-storage/README.md` | CONTRACT-006, CONTRACT-100 |
-| UMF/Weft provider, local host | `guide/developer/hosting.md`, `example-approval-desk.md` | CONTRACT-012 |
-| Ontology | `docs/helix/guide/developer/ontology.md` | CONTRACT-019 |
-| Secrets, network egress | `docs/helix/guide/developer/secrets-and-egress.md` | CONTRACT-014, CONTRACT-015 |
-| Scheduled jobs, background runs | `docs/helix/guide/developer/jobs.md` | CONTRACT-020, CONTRACT-021 |
-| Lintel exposure | `packages/batten-local/README.md` | CONTRACT-016 |
+<!-- services:documented -->
+| Service | Status | Guide | Contract |
+|---|---|---|---|
+| contracts | shipped | `docs/helix/guide/developer/hosting.md` | CONTRACT-001 |
+| runtime | shipped | `docs/helix/guide/developer/hosting.md` | CONTRACT-001 |
+| tables | shipped | `docs/helix/guide/developer/hosting.md` | CONTRACT-001 |
+| relational-data | shipped | `docs/helix/guide/developer/hosting.md` | CONTRACT-001 |
+| identity | shipped | `docs/helix/guide/developer/hosting.md` | CONTRACT-001 |
+| asgi | shipped | `docs/helix/guide/developer/hosting.md` | CONTRACT-012 |
+| object-storage | shipped | `packages/batten-storage/README.md` | CONTRACT-006 |
+| umf-postgres | shipped | `docs/helix/guide/developer/hosting.md` | CONTRACT-012 |
+| local-host | shipped | `docs/helix/guide/developer/hosting.md` | CONTRACT-012 |
+| capabilities | shipped | `docs/helix/guide/developer/secrets-and-egress.md` | CONTRACT-028 |
+| jobs | shipped | `docs/helix/guide/developer/jobs.md` | CONTRACT-021 |
+| notify | shipped | `docs/helix/guide/developer/notifications.md` | CONTRACT-022 |
+| graph | shipped | `docs/helix/guide/developer/graph-data.md` | CONTRACT-018 |
+| realtime-broker | shipped | `docs/helix/guide/developer/realtime.md` | CONTRACT-023 |
+| governed | shipped | `docs/helix/guide/developer/governed-data.md` | CONTRACT-017 |
+| model | shipped | `docs/helix/guide/developer/ai-model.md` | CONTRACT-024 |
+| vector | shipped | `docs/helix/guide/developer/vector-search.md` | CONTRACT-026 |
+| messaging-core | shipped | `docs/helix/guide/developer/messaging.md` | CONTRACT-007 |
+| platform-core | shipped | `docs/helix/guide/developer/platform-assets.md` | CONTRACT-010 |
+| service-binding-core | shipped | `docs/helix/guide/developer/service-binding.md` | CONTRACT-009 |
+| permissions-core | shipped | `docs/helix/guide/developer/permission-requests.md` | CONTRACT-027 |
+| lintel-graphql | shipped | `packages/batten-local/README.md` | CONTRACT-016 |
+| messaging | shipped | `docs/helix/guide/developer/messaging.md` | CONTRACT-007 |
+| platform-assets | shipped | `docs/helix/guide/developer/platform-assets.md` | CONTRACT-010 |
+| service-binding | shipped | `docs/helix/guide/developer/service-binding.md` | CONTRACT-009 |
+| host-profiles | designed | none | CONTRACT-004 |
+| graph-data | shipped | `docs/helix/guide/developer/graph-data.md` | CONTRACT-018 |
+| ontology | shipped | `docs/helix/guide/developer/ontology.md` | CONTRACT-019 |
+| governed-data | shipped | `docs/helix/guide/developer/governed-data.md` | CONTRACT-017 |
+| scheduled-jobs | shipped | `docs/helix/guide/developer/jobs.md` | CONTRACT-020 |
+| background-runs | shipped | `docs/helix/guide/developer/jobs.md` | CONTRACT-021 |
+| notifications | shipped | `docs/helix/guide/developer/notifications.md` | CONTRACT-022 |
+| realtime | shipped | `docs/helix/guide/developer/realtime.md` | CONTRACT-023 |
+| secrets | shipped | `docs/helix/guide/developer/secrets-and-egress.md` | CONTRACT-028 |
+| network-egress | shipped | `docs/helix/guide/developer/secrets-and-egress.md` | CONTRACT-029 |
+| ai-model | shipped | `docs/helix/guide/developer/ai-model.md` | CONTRACT-024 |
+| headless-browser | designed | `docs/helix/guide/developer/headless-browser.md` | CONTRACT-025 |
+| browser | shipped | `docs/helix/guide/developer/headless-browser.md` | CONTRACT-025 |
+| permission-requests | shipped | `docs/helix/guide/developer/permission-requests.md` | CONTRACT-027 |
+| vector-search | shipped | `docs/helix/guide/developer/vector-search.md` | CONTRACT-026 |
+| umf-validation | designed | none | CONTRACT-003 |
+| packaging | designed | none | none |
+| testing | designed | none | none |
+| workers | designed | none | none |
+| postgres-services | designed | none | CONTRACT-007 |
+| lakebase | designed | none | none |
+| databricks | designed | none | none |
+| gateway | designed | none | none |
+| arras | designed | none | none |
+| tether | designed | none | none |
+| mcp | designed | none | none |
+| browser-client | designed | none | CONTRACT-012 |
+<!-- /services:documented -->
 
 Not documented: no per-name API reference exists, and the check confirms that guide and
 contract paths exist, not that their content is current.
