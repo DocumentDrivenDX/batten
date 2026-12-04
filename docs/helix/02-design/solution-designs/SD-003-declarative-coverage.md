@@ -75,4 +75,5 @@ with no code on the local and Databricks hosts, the bar is met. The declarative 
   state machine as an extension. Everything workflow-shaped depends on this.
 - Whether effects, projections and conversations are one Batten vocabulary or are proposed to
   UMF as actions and rules.
-- The reference application's scope, since it fixes the first versions of the vocabulary.
+- The reference application's scope, since it fixes the first versions of the vocabulary:
+  proposed in [SD-004](SD-004-reference-application.md).
