@@ -109,6 +109,8 @@ each through your provider, record `refused` or `killed`, and call
 ## Not built
 
 No sandbox or egress proxy provider, so the conformance cases have not run against anything.
+The proposed design is a disposable container per render behind a resolving proxy
+(ADR-019, proposed, no code).
 Operator-wide limits beyond the concurrency cap, scripted interaction, login flows, and
 application-supplied HTML are out of version 1. Attestation of a third-party rendering service
 is open.
