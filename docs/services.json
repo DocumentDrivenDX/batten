@@ -1003,6 +1003,24 @@
       "settings_schema": "docs/helix/02-design/schemas/headless-browser.schema.json"
     },
     {
+      "id": "permission-requests",
+      "status": "designed",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "Durable requests, decisions and grants for what an untrusted application asks to use, with operator and owner approval.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-027-permission-requests.md",
+      "guide": null,
+      "tests": [],
+      "gaps": [],
+      "interface": {
+        "id": "batten.permissions",
+        "version": "1"
+      },
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/permission-requests.schema.json"
+    },
+    {
       "id": "vector-search",
       "status": "shipped",
       "kind": "capability",

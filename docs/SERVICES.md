@@ -40,6 +40,7 @@ and a `kind`:
 | Realtime channels | `batten.realtime.channels/1` | shipped | in-memory broker with server-sent events (`batten.realtime.sse`) | CONTRACT-023 |
 | AI model | `batten.model/1` | shipped | Anthropic Messages and chat-completions over HTTPS (`batten.model.https`) | CONTRACT-024 |
 | Headless browser | `batten.browser/1` | designed | none | CONTRACT-025 |
+| Permission requests | `batten.permissions/1` | designed | none | CONTRACT-027 |
 | Vector search | `batten.search.vector/1` | shipped | local SQLite store with exact ranking (`batten.vector.sqlite`) | CONTRACT-026 |
 | Service binding | none declared | shipped | catalog records and a SQLite binding store (`batten.services.sqlite`) | CONTRACT-009 |
 
