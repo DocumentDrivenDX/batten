@@ -5,7 +5,7 @@ from __future__ import annotations
 import json as jsonlib
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import urlencode, urlsplit
@@ -53,6 +53,11 @@ class Authority(Protocol):
     ) -> None: ...
 
 
+Permit = Callable[[str, str | None], Awaitable[bool]]
+"""Asked before each request with the host and the secret purpose (or None): is the
+approval still live?"""
+
+
 @dataclass(frozen=True)
 class Caps:
     """Host binding: ceilings the declaration may lower, and the operator's approvals.
@@ -76,8 +81,10 @@ class Connection:
         secrets: Secrets | None,
         authority: Authority | None,
         gate: Callable[[], bool] | None = None,
+        permit: Permit | None = None,
     ) -> None:
         self._gate = gate
+        self._permit = permit
         self._spec = spec
         self._transport = transport
         self._secrets = secrets
@@ -98,6 +105,10 @@ class Connection:
     ) -> Response:
         name = self._spec.id
         if self._gate is not None and not self._gate():
+            raise EgressError("permission_denied", name)
+        if self._permit is not None and not await self._permit(
+            self._spec.host, self._spec.secret_purpose
+        ):
             raise EgressError("permission_denied", name)
         if method not in self._spec.methods:
             raise EgressError("method_not_allowed", name)
@@ -206,6 +217,7 @@ def create_egress(
     secrets: Secrets | None = None,
     authority: Authority | None = None,
     gate: Callable[[], bool] | None = None,
+    permit: Permit | None = None,
 ) -> Egress:
     """Admit the declarations: refuse unapproved hosts, a secret not approved for its host,
     and a missing secrets capability."""
@@ -219,6 +231,6 @@ def create_egress(
         if spec.secret_purpose is not None and secrets is None:
             raise EgressError("capability_unavailable", spec.id)
     return Egress({
-        spec.id: Connection(spec, transport, caps, secrets, authority, gate)
+        spec.id: Connection(spec, transport, caps, secrets, authority, gate, permit)
         for spec in specs
     })

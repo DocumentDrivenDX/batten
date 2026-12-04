@@ -468,7 +468,7 @@
       ],
       "gaps": [
         "SQLite log only",
-        "Egress and secrets are checked at admission only"
+        "Graph writes, ontology and services are checked at admission only"
       ]
     },
     {
@@ -1035,7 +1035,7 @@
         "tests/permissions"
       ],
       "gaps": [
-        "Use-time checks cover vector, messaging, realtime, notifications, model, governed data and platform assets; egress, secrets, jobs, graph writes outside a declared graph, services and ontology are checked at admission only, so revocation reaches them at the next start",
+        "Use-time checks cover every capability that carries a permission key, including egress per request, secrets and jobs with each local schedule firing; graph writes, services and ontology are checked at admission only, so revocation reaches them at the next start; Databricks schedules have no firing hook",
         "Permissions for services are not extracted from the manifest, because the catalog is operator-supplied; service binding keeps its own may_bind approval",
         "Platform plan approval and service binding are not yet decisions in this ledger",
         "Only the SQLite event log exists; there is no PostgreSQL store, no approver interface and no approver notification",

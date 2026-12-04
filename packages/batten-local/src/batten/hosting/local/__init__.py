@@ -236,6 +236,7 @@ class LocalRuntime:
             self.capabilities.job_specs,
             self.capabilities.schedule_specs,
             self.application.job_interval_seconds,
+            self.capabilities.permissions.job_access,
         )
 
     async def initialize(self) -> None:

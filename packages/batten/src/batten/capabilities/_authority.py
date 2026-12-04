@@ -82,6 +82,11 @@ class SecretsAuthority:
     async def check(self, purpose: str) -> None:
         if not self._gate.scope_active(self._scope):
             raise SecretsError("permission_denied", purpose)
+        gate = self._gate
+        if isinstance(gate, PermissionGate) and not await gate.guard.allowed(
+            f"secret:{purpose}"
+        ):
+            raise SecretsError("permission_denied", purpose)
 
     async def observe(self, purpose: str, outcome: str) -> None:
         scope = self._scope

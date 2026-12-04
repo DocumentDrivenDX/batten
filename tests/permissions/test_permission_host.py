@@ -5,15 +5,19 @@ import pytest
 from batten.capabilities import (
     EgressBinding,
     HostCapabilities,
+    JobsBindingConfig,
     PermissionBindingConfig,
     SecretsBinding,
     VectorBindingConfig,
     permission_drafts,
 )
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
-from batten.network.egress import Caps, RawResponse
+from batten.jobs import JobsError, StoreBackend
+from batten.jobs.sqlite import SqliteStore
+from batten.network.egress import Caps, EgressError, RawResponse
 from batten.permissions import Approver, Ledger, PermissionsError, Policy
 from batten.permissions.sqlite import SqliteEventStore
+from batten.secrets import SecretsError
 from batten.vector import Item, VectorError, collection
 from batten.vector.sqlite import SqliteVectorStore
 
@@ -270,3 +274,105 @@ def test_every_capability_turns_its_declarations_into_permissions():
         "graph/resource/people": "routine",
     }
     assert permission_drafts({}) == ()
+
+
+async def _revoke(ledger, requests, key):
+    request = next(r for r in requests if r.key == key)
+    await ledger.revoke(ledger._state.granted[request.id], "audit finding", OPS)
+
+
+async def _approved_host(tmp_path: Path, transport, capture=None):
+    ledger = Ledger(
+        SqliteEventStore(tmp_path / "p.db"), Policy(), lambda: datetime.now(UTC)
+    )
+    requests = await ledger.submit(
+        "review-queue", "r1", SHA, permission_drafts(SETTINGS), requested_by="author"
+    )
+    await approve_all(ledger, requests)
+    caps = await host(tmp_path, ledger, transport, capture=capture or Capture())
+    return ledger, requests, caps
+
+
+async def test_revoking_a_host_stops_the_next_request_without_reaching_the_wire(
+    tmp_path: Path,
+):
+    transport = Transport()
+    ledger, requests, caps = await _approved_host(tmp_path, transport)
+    crm = caps.context(scope()).egress().connection("crm")
+    assert (await crm.request("GET", "/x")).status == 200
+    await _revoke(ledger, requests, "egress/host/api.example.com")
+    with pytest.raises(EgressError) as denied:
+        await crm.request("GET", "/x")
+    assert denied.value.code == "permission_denied"
+    assert len(transport.calls) == 1
+
+
+async def test_revoking_the_secret_pairing_stops_requests_that_carry_it(
+    tmp_path: Path,
+):
+    transport = Transport()
+    ledger, requests, caps = await _approved_host(tmp_path, transport)
+    crm = caps.context(scope()).egress().connection("crm")
+    await _revoke(ledger, requests, "secrets/send/crm-api@api.example.com")
+    with pytest.raises(EgressError) as denied:
+        await crm.request("GET", "/x")
+    assert denied.value.code == "permission_denied"
+    assert transport.calls == []
+
+
+async def test_revoking_secret_use_refuses_resolution(tmp_path: Path):
+    ledger, requests, caps = await _approved_host(tmp_path, Transport())
+    secrets = caps.context(scope()).secrets()
+    assert (await secrets.resolve("crm-api")).reveal() == "fabricated-token"
+    await _revoke(ledger, requests, "secrets/use/crm-api")
+    with pytest.raises(SecretsError) as denied:
+        await secrets.resolve("crm-api")
+    assert denied.value.code == "permission_denied"
+
+
+JOB_SETTINGS = {
+    "jobs": [{"id": "sync", "function": "sync-all"}],
+    "schedules": [
+        {
+            "id": "nightly",
+            "function": "sync-all",
+            "when": "0 2 * * *",
+            "timezone": "UTC",
+        }
+    ],
+}
+
+
+async def test_jobs_follow_the_run_as_grant_for_starts_and_schedule_firings(
+    tmp_path: Path,
+):
+    ledger = Ledger(
+        SqliteEventStore(tmp_path / "p.db"), Policy(), lambda: datetime.now(UTC)
+    )
+    requests = await ledger.submit(
+        "review-queue",
+        "r1",
+        SHA,
+        permission_drafts(JOB_SETTINGS),
+        requested_by="author",
+    )
+    standing = Approver("ops", frozenset({"operator", "standing-owner"}))
+    for request in requests:
+        await ledger.decide(
+            request.id, "approve", standing, decision_id="j", expected_version=1
+        )
+    grants = await ledger.grants("review-queue", "r1")
+    caps = HostCapabilities(
+        Gate(),
+        Capture(),
+        JOB_SETTINGS,
+        jobs=JobsBindingConfig(StoreBackend(SqliteStore(tmp_path / "j.db"))),
+        permissions=PermissionBindingConfig(ledger, "review-queue", "r1", grants),
+    )
+    schedule = caps.schedule_specs[0]
+    assert await caps.permissions.job_access(schedule)
+    await _revoke(ledger, requests, "jobs/run-as/sync-all")
+    assert not await caps.permissions.job_access(schedule)
+    with pytest.raises(JobsError) as denied:
+        await caps.context(scope()).jobs().job("sync").start({}, run_key="k")
+    assert denied.value.code == "permission_denied"

@@ -182,6 +182,7 @@
     "Egress",
     "EgressContext",
     "EgressError",
+    "Permit",
     "RawResponse",
     "Response",
     "Transport",

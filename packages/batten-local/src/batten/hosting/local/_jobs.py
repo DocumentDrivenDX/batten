@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 
 from batten.contracts import OperationCall
 from batten.jobs import JobSpec, RunRecord, ScheduleSpec, StoreBackend, Supervisor
@@ -58,6 +58,7 @@ class LocalJobs:
         jobs: tuple[JobSpec, ...],
         schedules: tuple[ScheduleSpec, ...],
         interval: float,
+        permitted: Callable[[ScheduleSpec], Awaitable[bool]] | None = None,
     ) -> None:
         self.store = store
         self.backend = StoreBackend(self.store)
@@ -67,7 +68,7 @@ class LocalJobs:
             HostExecutor(host, identities, subject),
             jobs,
             schedules,
-            access=lambda schedule: _allowed(identities, subject, schedule),
+            access=lambda schedule: _allowed(identities, subject, schedule, permitted),
         )
         self._loop: asyncio.Task[None] | None = None
 
@@ -90,6 +91,12 @@ class LocalJobs:
 
 
 async def _allowed(
-    identities: LocalIdentities, subject: str, schedule: ScheduleSpec
+    identities: LocalIdentities,
+    subject: str,
+    schedule: ScheduleSpec,
+    permitted: Callable[[ScheduleSpec], Awaitable[bool]] | None,
 ) -> bool:
-    return identities.can(subject, schedule.function)
+    """The service identity may run the function and the ledger still approves it."""
+    if not identities.can(subject, schedule.function):
+        return False
+    return permitted is None or await permitted(schedule)

@@ -225,7 +225,9 @@ class HostCapabilities:
         declared = parse_declared(settings) if permissions else Declared()
         asked = drafts_from(declared)
         self.permissions = PermissionRuntime(
-            permissions, frozenset(d.key for d in asked)
+            permissions,
+            frozenset(d.key for d in asked),
+            {x.id: x.function for x in (*declared.jobs, *declared.schedules)},
         )
         self._required = {d.key: d.required for d in asked}
         gate, egress = (
@@ -445,7 +447,13 @@ class HostCapabilities:
         if binding is None:
             return Egress({})
         return create_egress(
-            self._specs, binding.transport, binding.caps, secrets, authority, gate
+            self._specs,
+            binding.transport,
+            binding.caps,
+            secrets,
+            authority,
+            gate,
+            self.permissions.egress_permit,
         )
 
 

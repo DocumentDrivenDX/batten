@@ -3,8 +3,11 @@ permissions at admission, and check the ledger at every call."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
+from batten.jobs import ScheduleSpec
+from batten.network.egress import Permit
 from batten.permissions import GrantSet, Ledger, LiveGrants, PermissionsError
 
 from ._authority import PermissionGate, ScopeGate
@@ -41,11 +44,20 @@ class PermissionBindingConfig:
 class PermissionGuard:
     """Maps a capability's operation name to its permission key and asks the ledger."""
 
-    def __init__(self, live: LiveGrants, keys: frozenset[str]) -> None:
+    def __init__(
+        self,
+        live: LiveGrants,
+        keys: frozenset[str],
+        functions: Mapping[str, str] | None = None,
+    ) -> None:
         self._live, self._keys = live, keys
+        self._functions = dict(functions or {})
 
     def _key(self, operation: str) -> str | None:
         parts = operation.split(":")
+        if parts[0] == "jobs":
+            function = self._functions.get(parts[2]) if len(parts) > 2 else None
+            return None if function is None else f"jobs/run-as/{function}"
         prefix = GUARDED.get(parts[0])
         if prefix is None:
             return ""
@@ -54,6 +66,8 @@ class PermissionGuard:
         return None
 
     async def allowed(self, operation: str) -> bool:
+        if operation.startswith("secret:"):
+            return await self._secret(operation.removeprefix("secret:"))
         key = self._key(operation)
         if key == "":
             return True
@@ -63,21 +77,47 @@ class PermissionGuard:
             return False
         return await self._live.allowed(key)
 
+    async def _secret(self, purpose: str) -> bool:
+        key = f"secrets/use/{purpose}"
+        return key not in self._keys or await self._live.allowed(key)
+
+    async def egress(self, host: str, purpose: str | None) -> bool:
+        if not await self._live.allowed(f"egress/host/{host}"):
+            return False
+        if purpose is None:
+            return True
+        return await self._live.allowed(f"secrets/send/{purpose}@{host}")
+
 
 class PermissionRuntime:
     """Passes everything through when no ledger is bound, so existing hosts are unchanged."""
 
     def __init__(
-        self, binding: PermissionBindingConfig | None, keys: frozenset[str]
+        self,
+        binding: PermissionBindingConfig | None,
+        keys: frozenset[str],
+        functions: Mapping[str, str] | None = None,
     ) -> None:
         self._binding, self._keys = binding, keys
+        self._guard: PermissionGuard | None = None
+        if binding is not None:
+            live = LiveGrants(binding.ledger, binding.application, binding.revision)
+            self._guard = PermissionGuard(live, keys, functions)
 
     def gate(self, gate: ScopeGate) -> ScopeGate:
-        binding = self._binding
-        if binding is None:
+        if self._guard is None:
             return gate
-        live = LiveGrants(binding.ledger, binding.application, binding.revision)
-        return PermissionGate(gate, PermissionGuard(live, self._keys))
+        return PermissionGate(gate, self._guard)
+
+    @property
+    def egress_permit(self) -> Permit | None:
+        """Asked before every request; None when no ledger is bound."""
+        return None if self._guard is None else self._guard.egress
+
+    async def job_access(self, schedule: ScheduleSpec) -> bool:
+        """The supervisor's per-firing check: stop a schedule whose grant was revoked."""
+        guard = self._guard
+        return guard is None or await guard.allowed(f"jobs:start:{schedule.id}")
 
     def egress(
         self, binding: EgressBinding | None, declared: Declared

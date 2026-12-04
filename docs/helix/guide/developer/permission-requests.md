@@ -64,8 +64,12 @@ Each declaration maps to a key `<capability>/<kind>/<id>` and a risk class: `egr
 
 Egress hosts and secret-to-host pairs come only from approved grants, so an operator binding cannot
 widen them and a granted method set narrows the connection. Vector, messaging, realtime,
-notification, model, governed and platform-asset calls check the ledger on every call. Egress,
-secrets and jobs are checked when the host starts.
+notification, model, governed and platform-asset calls check the ledger on every call. So do the
+others that carry a key. Each egress request checks `egress/host/<host>` and, when it sends a secret,
+`secrets/send/<purpose>@<host>`, before anything reaches the wire. Resolving a secret checks
+`secrets/use/<purpose>`. Starting, reading or cancelling a job checks `jobs/run-as/<function>`, and
+the local supervisor asks the same question before each schedule firing, so a revoked grant suspends
+the schedule. Graph writes, ontology and services are checked when the host starts.
 
 ## The log
 
@@ -75,6 +79,6 @@ cannot fork history. Nothing is deleted.
 
 ## Not built
 
-Use-time checks for egress, secrets, jobs and services, an approver interface and notifications, a
+Use-time checks for graph writes, ontology and services, an approver interface and notifications, a
 PostgreSQL store, the grant ID in audit frames, and moving platform plan approval and service
 `may_bind` into this ledger.
