@@ -4,6 +4,7 @@ log is `batten.permissions.sqlite`."""
 
 from ._emit import Emitter
 from ._ledger import Ledger
+from ._local import LOCAL_APPROVER, LOCAL_POLICY, default_allow
 from ._policy import DEFAULT_RULES, Envelope, Policy, Rule, holds
 from ._project import State, status_of
 from ._store import MemoryStore, Store
@@ -27,6 +28,8 @@ from ._view import GrantSet, Item, LiveGrants, Pending, StatusSource
 __all__ = [
     "CODES",
     "DEFAULT_RULES",
+    "LOCAL_APPROVER",
+    "LOCAL_POLICY",
     "RISKS",
     "Approver",
     "Decision",
@@ -49,6 +52,7 @@ __all__ = [
     "StatusSource",
     "Store",
     "canonical",
+    "default_allow",
     "digest",
     "holds",
     "make_request",

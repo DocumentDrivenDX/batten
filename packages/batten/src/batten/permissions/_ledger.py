@@ -43,6 +43,10 @@ class Ledger:
         self._store, self._policy, self._clock = store, policy, clock
         self._state = State()
 
+    @property
+    def policy(self) -> Policy:
+        return self._policy
+
     # -- plumbing -----------------------------------------------------------------
 
     async def _load(self) -> None:

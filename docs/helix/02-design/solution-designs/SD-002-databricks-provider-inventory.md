@@ -75,12 +75,12 @@ with their own records, not application requests. It does not hold for anything 
 capability adds without a permission key. A rule for
 new work: a capability with a risky request has a permission key, or it does not ship.
 
-**Local: default allow, with a log.** Not built. The ledger already supports standing
-operator envelopes that approve every key matching a pattern, and each decision is recorded
-with who or what made it, so "approve everything, keep the record" is an envelope plus a
-named approver such as `local-default`. Two limits: envelopes cannot approve credentials by
-design, so local default-allow for secrets needs an explicit, separate policy change, not a
-broader envelope; and the host must refuse that mode on a Databricks deployment.
+**Local: default allow, with a log.** Built as `batten.permissions.default_allow`. It submits
+what the manifest asks for and approves all of it as the named approver `local-default`, so
+the ledger records that nothing was reviewed. It is not an envelope, because envelopes cannot
+approve credentials; it needs a ledger built with `LOCAL_POLICY`, where a credential takes one
+`local-default` approval and nothing expires. A ledger with the normal policy refuses it, so a
+production ledger cannot be switched to it. Not built: a command or host setting that calls it.
 
 **Databricks: see the requests, approve them in an app.** Not built.
 

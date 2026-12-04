@@ -61,6 +61,26 @@ Each declaration maps to a key `<capability>/<kind>/<id>` and a risk class: `egr
 - **Revocation.** `revoke(grant_id, reason, approver)` ends a grant; every use-time check reads the
   ledger at its current version, and an unreadable ledger is a refusal.
 
+## Local default allow
+
+On a developer machine, approving every request by hand gets in the way. `default_allow` submits
+what the manifest asks for and approves all of it as `local-default`:
+
+```python
+ledger = Ledger(SqliteEventStore(path), LOCAL_POLICY)
+grants = await default_allow(
+    ledger, "review-queue", "r1", artifact_sha256, permission_drafts(settings)
+)
+binding = PermissionBindingConfig(ledger, "review-queue", "r1", grants)
+```
+
+Every decision is in the log under `local-default` with the note "default allow: not reviewed",
+so the record shows nothing was reviewed. Use-time checks and revocation work as usual. It is
+idempotent and approves a new revision's requests on the next call. `LOCAL_POLICY` lets one
+`local-default` approval stand for a credential and sets no expiry; a ledger built with the
+normal policy refuses `default_allow`, and the `local-default` approver cannot decide there.
+Do not use it on a shared or deployed host.
+
 ## What the host enforces
 
 Egress hosts and secret-to-host pairs come only from approved grants, so an operator binding cannot
@@ -82,6 +102,7 @@ cannot fork history. Nothing is deleted.
 
 ## Not built
 
-An approver interface and notifications, a PostgreSQL store and the grant ID in audit frames.
+An approver interface and notifications, a PostgreSQL store and the grant ID in audit frames. No
+command or host setting calls `default_allow`; code does.
 Platform plan approval and service `may_bind` stay separate: they are operator actions on the
 platform and the catalog, not requests an application makes, and the application never calls them.
