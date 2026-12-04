@@ -63,6 +63,36 @@ credentials. Two cautions from the code: ADR-018 notes that the application's ow
 schema is UMF-managed with guard roles, so these stores need a schema and role of their own;
 and the same DSN is the application's data, so the operator must approve that sharing.
 
+## Every risky request goes through the approval ledger
+
+The permission ledger (CONTRACT-027) is the one place an application's risky requests are
+approved. A manifest only asks; nothing risky runs on a name an operator has not decided, on
+any host. Today that holds for egress hosts, secret sends and uses, job run-as, model aliases,
+notification and realtime channels, governed tables, messaging, vector and graph resources,
+platform requirements and browser sources. It does not yet hold for: graph writes, ontology
+and service use (checked at admission only); platform plan approval and `may_bind` (decided
+outside the ledger); and anything a new capability adds without a permission key. A rule for
+new work: a capability with a risky request has a permission key, or it does not ship.
+
+**Local: default allow, with a log.** Not built. The ledger already supports standing
+operator envelopes that approve every key matching a pattern, and each decision is recorded
+with who or what made it, so "approve everything, keep the record" is an envelope plus a
+named approver such as `local-default`. Two limits: envelopes cannot approve credentials by
+design, so local default-allow for secrets needs an explicit, separate policy change, not a
+broader envelope; and the host must refuse that mode on a Databricks deployment.
+
+**Databricks: see the requests, approve them in an app.** Not built.
+
+| Surface | What it is |
+|---|---|
+| Requests table | The PostgreSQL ledger store's projection of open and decided requests, with application, key, risk class, parameters, decisions, grants and expiry. Whether a Databricks dashboard can read it directly (for example through a Unity Catalog registration of the database) is **unverified**; otherwise the approval app shows the same table |
+| Dashboard | Read-only: open requests, age, decisions, grants nearing expiry, denials. A dashboard cannot approve |
+| Approval app | A Databricks app that signs the approver in through the forwarded identity, maps them to roles (for example from workspace group membership, **unverified**) and calls the ledger's decide operation. The existing rules apply: no self-approval, roles by risk class, two approvers for credentials, narrowing-only conditions |
+
+The ledger already refuses an approver without the role for the risk class; the app adds the
+interface, the role mapping and notification of new requests (notifications are not built for
+operators).
+
 ## Per capability
 
 | Capability | Today | What a Databricks deployment needs | Open |
@@ -89,9 +119,10 @@ and the same DSN is the application's data, so the operator must approve that sh
 ## Suggested order
 
 1. **Host.** Hooks, capability construction, audit and ledger binding in the Databricks host.
-   Without this no capability can be exercised on Databricks at all.
-2. **Durable stores.** The PostgreSQL store family, starting with the permission ledger, then
-   messaging, service binding, notification idempotency and graph.
+   Without this no capability can be exercised on Databricks at all. The approval ledger
+   must be the gate from the first capability.
+2. **Durable stores and approval.** The PostgreSQL store family, starting with the permission
+   ledger, then the requests table and approval app, then messaging, service binding, notification idempotency and graph.
 3. **Wire what already exists.** Secrets, egress, governed data, model, identity and jobs, then
    qualify each against a real workspace.
 4. **Providers that need new platform code.** Volumes object storage, the bundle provider,
