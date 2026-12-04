@@ -3,8 +3,10 @@ from `capability-lab.operator.json`. Nothing here is application code."""
 
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 from batten.browser import Job, Limits, SourceBinding
@@ -13,6 +15,8 @@ from batten.capabilities import (
     EgressBinding,
     GovernedBindingConfig,
     GraphBindingConfig,
+    HostCapabilities,
+    InvocationContext,
     JobsBindingConfig,
     MessagingBindingConfig,
     ModelBindingConfig,
@@ -24,6 +28,7 @@ from batten.capabilities import (
     ServicesBindingConfig,
     VectorBindingConfig,
 )
+from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.governed.sqlite import SqliteCatalog
 from batten.graph.sqlite import SqliteGraphStore
 from batten.jobs import StoreBackend
@@ -73,13 +78,17 @@ class Capture:
 
 class Source:
     async def read(self, key):
-        return key
+        return OPERATOR["secrets"].get(key)
 
 
 class Transport:
-    """A fake of the outside world: every request succeeds."""
+    """A fake of the outside world: every request succeeds and is recorded."""
+
+    def __init__(self):
+        self.calls = []
 
     async def send(self, **kwargs):
+        self.calls.append(kwargs)
         return RawResponse(200, {}, b"ok")
 
 
@@ -91,7 +100,11 @@ class Model:
 class Sandbox:
     """Stands in for a browser provider; no real provider exists yet."""
 
+    def __init__(self):
+        self.jobs = []
+
     async def render(self, job: Job) -> bytes:
+        self.jobs.append(job)
         return b"\x89PNG\r\n\x1a\n" + b"x" * 20
 
     async def kill(self, job_id: str) -> None:
@@ -108,14 +121,44 @@ class Tokens:
         return {"sam": "tok-sam"}.get(actor.subject)
 
 
+class Column:
+    def __init__(self, name):
+        self.name = name
+
+
+class Position:
+    value = "pos-1"
+
+
+class Freshness:
+    backend, as_of, consistency = "memory", Position(), "latest"
+
+
+class Answer:
+    columns = (Column("id"), Column("total"))
+    rows = ({"id": "o1", "total": "10.00"},)
+    truncated = False
+    freshness = Freshness()
+
+
+class Result:
+    action, created, updated, deleted, linked, unlinked = "place-order", 1, 0, 0, 0, 0
+    token, replayed = "tok-1", False
+
+
 class Session:
-    """A fake Arras session."""
+    """A fake Arras session that answers and records."""
+
+    def __init__(self):
+        self.seen = []
 
     def query(self, module, sql, params, *, limit, consistency):
-        raise AssertionError("admission never queries")
+        self.seen.append(("query", module))
+        return Answer()
 
     def invoke(self, action, inputs, *, idempotency_key):
-        raise AssertionError("admission never invokes")
+        self.seen.append(("invoke", action, idempotency_key))
+        return Result()
 
 
 async def platform(tmp_path: Path) -> PlatformBindingConfig:
@@ -156,6 +199,7 @@ async def bindings(tmp_path: Path) -> dict[str, object]:
     templates = {
         k: Template(v["subject"], v["body"]) for k, v in notify["templates"].items()
     }
+    session = Session()
     catalog = SqliteCatalog(tmp_path / "catalog.db", gov["grants"])
     catalog.create_table(gov["table"], gov["columns"])
     alias = AliasBinding(mdl["model"], Model(), Budget(mdl["tokens"], 3600))
@@ -170,7 +214,7 @@ async def bindings(tmp_path: Path) -> dict[str, object]:
                 secret_hosts={"crm-api": frozenset({"api.crm.example.com"})},
             ),
         ),
-        "ontology": OntologyBindingConfig(ArrasBackend(lambda actor: Session())),
+        "ontology": OntologyBindingConfig(ArrasBackend(lambda actor: session)),
         "jobs": JobsBindingConfig(StoreBackend(SqliteStore(tmp_path / "jobs.db"))),
         "notify": NotifyBindingConfig(
             {"mail": ChannelBinding(Outbox(), templates)},
@@ -210,3 +254,32 @@ async def bindings(tmp_path: Path) -> dict[str, object]:
             )
         }),
     }
+
+
+@dataclass
+class Lab:
+    """The whole lab, admitted, as one person's invocation sees it."""
+
+    context: InvocationContext
+    capture: Capture
+    transport: Transport
+    outbox: Outbox
+    broker: Broker
+    services: ServicesBindingConfig
+
+
+@pytest.fixture
+async def lab(bindings) -> Lab:
+    capture = Capture()
+    caps = HostCapabilities(Gate(), capture, SETTINGS, **bindings)
+    scope = ExecutionScope(ArtifactRef("lab", "d"), Actor("sam"), "req-1", 10**9, "l")
+    egress = cast(EgressBinding, bindings["egress"])
+    notify = cast(NotifyBindingConfig, bindings["notify"])
+    return Lab(
+        caps.context(scope),
+        capture,
+        cast(Transport, egress.transport),
+        cast(Outbox, notify.channels["mail"].backend),
+        cast(RealtimeBindingConfig, bindings["realtime"]).broker,
+        cast(ServicesBindingConfig, bindings["services"]),
+    )
