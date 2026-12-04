@@ -1,0 +1,212 @@
+"""The operator's side of the lab: local providers and fakes of the outside world, built
+from `capability-lab.operator.json`. Nothing here is application code."""
+
+import hashlib
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from batten.browser import Job, Limits, SourceBinding
+from batten.capabilities import (
+    BrowserBindingConfig,
+    EgressBinding,
+    GovernedBindingConfig,
+    GraphBindingConfig,
+    JobsBindingConfig,
+    MessagingBindingConfig,
+    ModelBindingConfig,
+    NotifyBindingConfig,
+    OntologyBindingConfig,
+    PlatformBindingConfig,
+    RealtimeBindingConfig,
+    SecretsBinding,
+    ServicesBindingConfig,
+    VectorBindingConfig,
+)
+from batten.governed.sqlite import SqliteCatalog
+from batten.graph.sqlite import SqliteGraphStore
+from batten.jobs import StoreBackend
+from batten.jobs.sqlite import SqliteStore
+from batten.messaging.codecs import JsonUtf8Codec
+from batten.messaging.sqlite import SqliteMessageStore
+from batten.model import AliasBinding, Budget, Reply, Spend
+from batten.network.egress import Caps, RawResponse
+from batten.notify import ChannelBinding, Template
+from batten.notify.memory import MemoryDirectory, Outbox
+from batten.ontology.arras import ArrasBackend
+from batten.platform import (
+    Approval,
+    Context,
+    DeploymentService,
+    parse_manifest,
+    parse_release,
+)
+from batten.platform.local import LocalFilesProvider
+from batten.platform.sqlite import SqliteLedger
+from batten.realtime import Broker
+from batten.services import parse_catalog
+from batten.services.sqlite import SqliteBindingStore
+from batten.vector.sqlite import SqliteVectorStore
+
+LAB = Path(__file__).resolve().parents[2] / "examples/capability-lab"
+SETTINGS = json.loads((LAB / "capability-lab.settings.json").read_text())["settings"]
+OPERATOR = json.loads((LAB / "capability-lab.operator.json").read_text())
+
+
+def clock() -> datetime:
+    return datetime(2026, 1, 1, tzinfo=UTC)
+
+
+class Gate:
+    def scope_active(self, scope):
+        return True
+
+
+class Capture:
+    def __init__(self):
+        self.frames = []
+
+    async def capture(self, actor, operation, invocation, status, mutation):
+        self.frames.append((actor.subject, operation, status))
+
+
+class Source:
+    async def read(self, key):
+        return key
+
+
+class Transport:
+    """A fake of the outside world: every request succeeds."""
+
+    async def send(self, **kwargs):
+        return RawResponse(200, {}, b"ok")
+
+
+class Model:
+    async def complete(self, request):
+        return Reply("{}", 3, 2)
+
+
+class Sandbox:
+    """Stands in for a browser provider; no real provider exists yet."""
+
+    async def render(self, job: Job) -> bytes:
+        return b"\x89PNG\r\n\x1a\n" + b"x" * 20
+
+    async def kill(self, job_id: str) -> None:
+        return None
+
+
+class People:
+    async def allowed(self, subject, channel):
+        return True
+
+
+class Tokens:
+    async def credential(self, actor):
+        return {"sam": "tok-sam"}.get(actor.subject)
+
+
+class Session:
+    """A fake Arras session."""
+
+    def query(self, module, sql, params, *, limit, consistency):
+        raise AssertionError("admission never queries")
+
+    def invoke(self, action, inputs, *, idempotency_key):
+        raise AssertionError("admission never invokes")
+
+
+async def platform(tmp_path: Path) -> PlatformBindingConfig:
+    """Deploy the lab's managed package with the local files provider, then bind the receipt."""
+    data = OPERATOR["platform"]
+    files = {name: text.encode() for name, text in data["files"].items()}
+    inventory = {name: hashlib.sha256(body).hexdigest() for name, body in files.items()}
+    root = tmp_path / "env"
+    (root / "shared/customers").mkdir(parents=True)
+    release = parse_release(data["release"])
+    releases = {release.ref.id: release}
+    service = DeploymentService(
+        LocalFilesProvider(root),
+        SqliteLedger(tmp_path / "ledger.db"),
+        b"k" * 32,
+        "lab",
+        data["externals"],
+    )
+    manifest = parse_manifest(SETTINGS["platform_assets"])
+    plan = await service.plan(manifest, inventory, releases)
+    receipt = await service.apply(
+        manifest,
+        inventory,
+        files,
+        Approval(plan.hash, "ops"),
+        "lab-1",
+        Context("ana", "ops", True),
+        releases,
+    )
+    return PlatformBindingConfig(service, receipt, inventory, releases)
+
+
+@pytest.fixture
+async def bindings(tmp_path: Path) -> dict[str, object]:
+    """Every local provider the lab needs, keyed by `HostCapabilities` argument."""
+    notify, gov = OPERATOR["notify"], OPERATOR["governed"]
+    svc, brw, mdl = OPERATOR["services"], OPERATOR["browser"], OPERATOR["model"]
+    templates = {
+        k: Template(v["subject"], v["body"]) for k, v in notify["templates"].items()
+    }
+    catalog = SqliteCatalog(tmp_path / "catalog.db", gov["grants"])
+    catalog.create_table(gov["table"], gov["columns"])
+    alias = AliasBinding(mdl["model"], Model(), Budget(mdl["tokens"], 3600))
+    return {
+        "secrets": SecretsBinding(
+            {name: name for name in OPERATOR["secrets"]}, Source()
+        ),
+        "egress": EgressBinding(
+            Transport(),
+            Caps(
+                approved_hosts=frozenset({"api.crm.example.com", "feed.example.com"}),
+                secret_hosts={"crm-api": frozenset({"api.crm.example.com"})},
+            ),
+        ),
+        "ontology": OntologyBindingConfig(ArrasBackend(lambda actor: Session())),
+        "jobs": JobsBindingConfig(StoreBackend(SqliteStore(tmp_path / "jobs.db"))),
+        "notify": NotifyBindingConfig(
+            {"mail": ChannelBinding(Outbox(), templates)},
+            MemoryDirectory({
+                (who, "email"): address for who, address in notify["directory"].items()
+            }),
+        ),
+        "graph": GraphBindingConfig(SqliteGraphStore(tmp_path / "graph.db")),
+        "realtime": RealtimeBindingConfig(Broker(People())),
+        "governed": GovernedBindingConfig(catalog, Tokens()),
+        "model": ModelBindingConfig(
+            {"summarize": alias, "extract": alias}, Spend(clock)
+        ),
+        "vector": VectorBindingConfig(SqliteVectorStore(tmp_path / "vectors.db")),
+        "messaging": MessagingBindingConfig(
+            SqliteMessageStore(tmp_path / "messages.db", clock),
+            {"review-json-v1": JsonUtf8Codec()},
+            frozenset(OPERATOR["messaging"]["reasons"]),
+        ),
+        "platform": await platform(tmp_path),
+        "services": ServicesBindingConfig(
+            parse_catalog(svc["catalog"]),
+            SqliteBindingStore(tmp_path / "bindings.db"),
+            svc["deployment"],
+            set(svc["admitted"]).__contains__,
+            lambda who, export: who in svc["granted"],
+        ),
+        "browser": BrowserBindingConfig({
+            "brand": SourceBinding(
+                Sandbox(),
+                sandbox=brw["sandbox"],
+                profile=brw["profile"],
+                proxy=brw["proxy"],
+                hosts=tuple(brw["hosts"]),
+                approved_by=brw["approved_by"],
+                limits=Limits(refusal_floor_ms=0),
+            )
+        }),
+    }

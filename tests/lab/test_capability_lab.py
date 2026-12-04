@@ -13,7 +13,14 @@ from batten.capabilities import (
     permission_drafts,
 )
 from batten.capabilities._declared import parse_declared
-from batten.permissions import LOCAL_POLICY, RISKS, Ledger, default_allow
+from batten.contracts import Actor, ArtifactRef, ExecutionScope
+from batten.permissions import (
+    LOCAL_POLICY,
+    RISKS,
+    Ledger,
+    PermissionsError,
+    default_allow,
+)
 from batten.permissions.sqlite import SqliteEventStore
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -93,3 +100,60 @@ async def test_local_default_allow_approves_the_whole_lab(tmp_path: Path):
     assert all(i.status == "approved" for i in grants.items)
     assert PermissionBindingConfig(ledger, "capability-lab", "r1", grants)
     assert await ledger.verify()
+
+
+def scope() -> ExecutionScope:
+    return ExecutionScope(ArtifactRef("lab", "d"), Actor("sam"), "req-1", 10**9, "l")
+
+
+async def test_the_whole_lab_is_admitted_with_local_providers(bindings):
+    caps = HostCapabilities(Gate(), Capture(), SETTINGS, **bindings)
+    ctx = caps.context(scope())
+    clients = [
+        ctx.secrets(),
+        ctx.egress(),
+        ctx.ontology(),
+        ctx.jobs(),
+        ctx.notify(),
+        ctx.graph(),
+        ctx.realtime(),
+        ctx.catalog(),
+        ctx.models(),
+        ctx.vectors(),
+        ctx.messaging(),
+        ctx.assets(),
+        ctx.services(),
+        ctx.browser(),
+    ]
+    assert all(client is not None for client in clients)
+
+
+async def test_admission_waits_for_approval_and_default_allow_grants_it(
+    bindings, tmp_path: Path
+):
+    ledger = Ledger(
+        SqliteEventStore(tmp_path / "p.db"), LOCAL_POLICY, lambda: datetime.now(UTC)
+    )
+    drafts = permission_drafts(SETTINGS)
+    await ledger.submit("capability-lab", "r1", SHA, drafts, requested_by="author")
+    pending = await ledger.grants("capability-lab", "r1")
+    with pytest.raises(PermissionsError) as waiting:
+        HostCapabilities(
+            Gate(),
+            Capture(),
+            SETTINGS,
+            **bindings,
+            permissions=PermissionBindingConfig(
+                ledger, "capability-lab", "r1", pending
+            ),
+        )
+    assert waiting.value.code == "permission_pending"
+    grants = await default_allow(ledger, "capability-lab", "r1", SHA, drafts)
+    caps = HostCapabilities(
+        Gate(),
+        Capture(),
+        SETTINGS,
+        **bindings,
+        permissions=PermissionBindingConfig(ledger, "capability-lab", "r1", grants),
+    )
+    assert caps.context(scope()).egress() is not None

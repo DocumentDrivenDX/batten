@@ -1,0 +1,141 @@
+{
+  "description": "What the operator supplies to run the capability lab locally: fabricated data only, no credentials. Digests are of the fabricated bytes named here.",
+  "secrets": {
+    "crm-api": "fabricated-crm-token",
+    "mail-relay": "fabricated-relay-token"
+  },
+  "notify": {
+    "templates": {
+      "welcome": {
+        "subject": "Hi $name",
+        "body": "Invoice $number is $state.\nThanks"
+      }
+    },
+    "directory": {
+      "sam": "sam@example.test"
+    }
+  },
+  "governed": {
+    "table": "main.lab.invoices",
+    "columns": "id TEXT PRIMARY KEY, status TEXT, total REAL",
+    "grants": {
+      "tok-sam": {
+        "main.lab.invoices": "write"
+      }
+    }
+  },
+  "model": {
+    "model": "model-x",
+    "tokens": 10000
+  },
+  "ontology": {
+    "user": "sam"
+  },
+  "platform": {
+    "files": {
+      "reviews/main.sql": "create table reviews"
+    },
+    "externals": {
+      "customer-data-v3/customer-table": "shared/customers"
+    },
+    "release": {
+      "id": "customer-data-v3",
+      "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "version": "3",
+      "owner": "data-team",
+      "outputs": [
+        {
+          "id": "customer-table",
+          "interface": {
+            "id": "batten.tables",
+            "version": "1"
+          },
+          "contract": {
+            "id": "contract/customer-table",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      ]
+    }
+  },
+  "services": {
+    "deployment": "prod",
+    "admitted": [
+      "owner@1"
+    ],
+    "granted": [
+      "sam"
+    ],
+    "artifacts": {
+      "app-a": "app-a",
+      "app-b": "app-b",
+      "face": "face",
+      "desc-1": "desc-1"
+    },
+    "catalog": {
+      "applications": [
+        {
+          "id": "queue@1",
+          "applicationId": "review-queue",
+          "artifactId": "app-a",
+          "artifactSha256": "f2524ca217411db466876bb97f8bc934e91fd8a11691a4bbde9b1fa49a65c9ed"
+        },
+        {
+          "id": "owner@1",
+          "applicationId": "customer-owner",
+          "artifactId": "app-b",
+          "artifactSha256": "c4710bc434ea33fb501d3059f59892bd87a5a455bbbbc83d12641f5a0f57accd"
+        }
+      ],
+      "interfaces": [
+        {
+          "id": "lookup@1",
+          "interfaceId": "customer-lookup",
+          "version": "1",
+          "contractArtifactId": "face",
+          "contractSha256": "0282d9b79f42c74c1550b20ff2dd16aafc3fe5d8ae9a00b2f66996d0ae882775",
+          "module": "m",
+          "element": "Lookup"
+        }
+      ],
+      "exports": [
+        {
+          "id": "export@1",
+          "exportId": "lookup",
+          "applicationRevision": "owner@1",
+          "interfaceRevision": "lookup@1",
+          "transport": "table",
+          "profileId": "table.read",
+          "profileVersion": "1",
+          "descriptorArtifactId": "desc-1",
+          "descriptorSha256": "745ca9c30c7ef72f21b790460b8585e24709d23fbeacad5f60b9bc3353a1941e"
+        }
+      ],
+      "requirements": [
+        {
+          "id": "need@1",
+          "requirementId": "customers",
+          "applicationRevision": "queue@1",
+          "interfaceRevision": "lookup@1",
+          "required": true,
+          "selectedExport": "export@1"
+        }
+      ]
+    }
+  },
+  "browser": {
+    "sandbox": "fabricated-sandbox",
+    "profile": "p1",
+    "proxy": "proxy.internal.example.net:3128",
+    "hosts": [
+      "brand.example.com"
+    ],
+    "approved_by": "ops"
+  },
+  "messaging": {
+    "reasons": [
+      "bad-input",
+      "try-later"
+    ]
+  }
+}
