@@ -1,7 +1,7 @@
 import pytest
 from batten.capabilities import EgressBinding, HostCapabilities, SecretsBinding
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
-from batten.network.egress import EgressError, RawResponse, parse_connections
+from batten.network.egress import Caps, EgressError, RawResponse, parse_connections
 from batten.secrets import SecretsError
 
 TOKEN = "fabricated-wired-token"
@@ -16,6 +16,12 @@ SETTINGS = {
         }
     ],
 }
+
+
+HOSTS = Caps(
+    approved_hosts=frozenset({"api.example.com"}),
+    secret_hosts={"crm-api": frozenset({"api.example.com"})},
+)
 
 
 class Gate:
@@ -61,7 +67,7 @@ def build(settings=SETTINGS, secrets=True, egress=True):
         capture,
         settings,
         secrets=SecretsBinding({"crm-api": "k"}, Source()) if secrets else None,
-        egress=EgressBinding(transport) if egress else None,
+        egress=EgressBinding(transport, HOSTS) if egress else None,
     )
     return caps, gate, capture, transport
 

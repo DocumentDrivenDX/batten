@@ -6,7 +6,7 @@ import json as jsonlib
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import urlencode, urlsplit
 
@@ -55,11 +55,16 @@ class Authority(Protocol):
 
 @dataclass(frozen=True)
 class Caps:
-    """Host binding: ceilings the declaration may lower and hosts the operator allows."""
+    """Host binding: ceilings the declaration may lower, and the operator's approvals.
+
+    A declaration only requests a host. Nothing is reachable until `approved_hosts` names it
+    (the default is none), and a secret is sent only to hosts `secret_hosts` pairs with its
+    purpose, so a declaration cannot aim a bound secret at a host of its own choosing."""
 
     timeout_ms: int = 10_000
     response_bytes: int = 1_048_576
-    approved_hosts: frozenset[str] | None = None
+    approved_hosts: frozenset[str] = frozenset()
+    secret_hosts: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 class Connection:
@@ -202,10 +207,14 @@ def create_egress(
     authority: Authority | None = None,
     gate: Callable[[], bool] | None = None,
 ) -> Egress:
-    """Admit the declarations: refuse unapproved hosts and a missing secrets capability."""
+    """Admit the declarations: refuse unapproved hosts, a secret not approved for its host,
+    and a missing secrets capability."""
     caps = caps or Caps()
     for spec in specs:
-        if caps.approved_hosts is not None and spec.host not in caps.approved_hosts:
+        if spec.host not in caps.approved_hosts:
+            raise EgressError("capability_unavailable", spec.id)
+        purpose = spec.secret_purpose
+        if purpose is not None and spec.host not in caps.secret_hosts.get(purpose, ()):
             raise EgressError("capability_unavailable", spec.id)
         if spec.secret_purpose is not None and secrets is None:
             raise EgressError("capability_unavailable", spec.id)

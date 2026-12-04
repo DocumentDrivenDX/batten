@@ -44,7 +44,12 @@ specs = parse_connections([{
     "methods": ["GET"],
     "auth": {"secret": {"purpose": "crm-api"}},
 }])
-egress = create_egress(specs, HttpsTransport(), Caps(timeout_ms=5000), secrets=secrets)
+caps = Caps(
+    timeout_ms=5000,
+    approved_hosts=frozenset({"api.example.com"}),
+    secret_hosts={"crm-api": frozenset({"api.example.com"})},
+)
+egress = create_egress(specs, HttpsTransport(), caps, secrets=secrets)
 reply = await egress.connection("crm").request("GET", "/v1/items", query={"q": "open"})
 ```
 
@@ -52,7 +57,11 @@ The host adds the credential as a bearer token. The application supplies a path,
 host, and cannot set `Authorization`, `Cookie`, `Host` or framing headers. The transport
 uses TLS on port 443 and never follows a redirect; a redirect to another host is refused.
 Declared limits can lower the host's timeout and response-size caps, never raise them.
-`Caps(approved_hosts=...)` lets an operator refuse a declared host at admission.
+A declaration only requests a host. `Caps.approved_hosts` is empty by default, so nothing is
+reachable until the operator names the host, and `Caps.secret_hosts` maps each secret purpose
+to the hosts that may receive it. Admission refuses a host that is not approved and a secret
+whose purpose is not paired with the connection's host, so a declaration cannot aim a bound
+secret at a server of its own choosing.
 
 ## In a host
 
@@ -64,7 +73,7 @@ capabilities = HostCapabilities(
     observations,              # required audit capture
     {"secrets": [...], "connections": [...]},   # the application's declared settings
     secrets=SecretsBinding({"crm-api": "crm-token"}, FileSecretSource(Path("/run/secrets"))),
-    egress=EgressBinding(HttpsTransport(), Caps(timeout_ms=5000)),
+    egress=EgressBinding(HttpsTransport(), caps),
 )
 context = capabilities.context(scope)       # one per invocation scope
 token = await context.secrets().resolve("crm-api")
@@ -107,7 +116,12 @@ bindings; errors name the field, never a value:
 ```json
 {
   "secrets": {"directory": "/run/secrets", "purposes": {"crm-api": "crm-token"}},
-  "egress": {"timeout_ms": 5000, "response_bytes": 1048576, "approved_hosts": ["api.example.com"]}
+  "egress": {
+    "timeout_ms": 5000,
+    "response_bytes": 1048576,
+    "approved_hosts": ["api.example.com"],
+    "secret_hosts": {"crm-api": ["api.example.com"]}
+  }
 }
 ```
 

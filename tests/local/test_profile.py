@@ -18,7 +18,11 @@ async def test_layers_merge_later_wins_and_build_bindings(tmp_path):
         tmp_path / "base.json",
         {
             "secrets": {"directory": str(secrets), "purposes": {"crm-api": "wrong"}},
-            "egress": {"timeout_ms": 9000, "approved_hosts": ["api.example.com"]},
+            "egress": {
+                "timeout_ms": 9000,
+                "approved_hosts": ["api.example.com"],
+                "secret_hosts": {"crm-api": ["api.example.com"]},
+            },
         },
     )
     site = write(
@@ -35,6 +39,7 @@ async def test_layers_merge_later_wins_and_build_bindings(tmp_path):
     caps = profile.egress.caps
     assert caps.timeout_ms == 2000
     assert caps.approved_hosts == frozenset({"api.example.com"})
+    assert caps.secret_hosts == {"crm-api": frozenset({"api.example.com"})}
 
 
 def test_empty_profile_binds_nothing(tmp_path):
@@ -67,6 +72,8 @@ def test_unknown_fields_are_named_without_values(tmp_path, document, field):
         {"secrets": {"directory": "/x", "purposes": {"a": 1}}},
         {"egress": {"timeout_ms": 0}},
         {"egress": {"approved_hosts": "a.example.com"}},
+        {"egress": {"secret_hosts": ["a"]}},
+        {"egress": {"secret_hosts": {"p": "a.example.com"}}},
     ],
 )
 def test_invalid_profiles_are_refused(tmp_path, document):

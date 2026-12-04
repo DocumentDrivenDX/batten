@@ -41,7 +41,12 @@ def spec(**over):
     return parse_connections([item])
 
 
+HOSTS = frozenset({"api.example.com"})
+OPEN = Caps(approved_hosts=HOSTS, secret_hosts={"crm-api": HOSTS})
+
+
 def make(transport, specs=None, **kw):
+    kw.setdefault("caps", OPEN)
     return create_egress(specs or spec(), transport, **kw).connection("crm")
 
 
@@ -78,7 +83,7 @@ async def test_undeclared_method_and_connection():
     with pytest.raises(EgressError, match="method_not_allowed"):
         await make(fake).request("DELETE", "/x")
     with pytest.raises(EgressError, match="unknown_connection"):
-        create_egress(spec(), fake).connection("other")
+        create_egress(spec(), fake, OPEN).connection("other")
     assert fake.calls == []
 
 
@@ -118,11 +123,47 @@ async def test_host_adds_bearer_credential_and_audit_omits_it():
 def test_auth_requires_secrets_and_host_may_refuse_a_host():
     auth = {"secret": {"purpose": "crm-api"}}
     with pytest.raises(EgressError, match="capability_unavailable"):
-        create_egress(spec(auth=auth), Fake())
+        create_egress(spec(auth=auth), Fake(), OPEN)
     with pytest.raises(EgressError, match="capability_unavailable"):
         create_egress(
             spec(), Fake(), Caps(approved_hosts=frozenset({"other.example.com"}))
         )
+
+
+def test_nothing_is_reachable_until_the_operator_approves_the_host():
+    with pytest.raises(EgressError, match="capability_unavailable"):
+        create_egress(spec(), Fake())
+    with pytest.raises(EgressError, match="capability_unavailable"):
+        create_egress(spec(), Fake(), Caps())
+    create_egress(spec(), Fake(), Caps(approved_hosts=HOSTS))
+
+
+def test_a_secret_goes_only_to_hosts_the_operator_pairs_with_it():
+    auth = {"secret": {"purpose": "crm-api"}}
+    secrets = create_secrets(
+        parse_requirements([{"purpose": "crm-api", "description": "t"}]),
+        {"crm-api": "k"},
+        Source(),
+    )
+    approved = Caps(approved_hosts=HOSTS)
+    with pytest.raises(
+        EgressError, match="capability_unavailable"
+    ):  # host ok, not paired
+        create_egress(spec(auth=auth), Fake(), approved, secrets=secrets)
+    elsewhere = Caps(
+        approved_hosts=HOSTS, secret_hosts={"crm-api": frozenset({"other.example.com"})}
+    )
+    with pytest.raises(
+        EgressError, match="capability_unavailable"
+    ):  # paired to another host
+        create_egress(spec(auth=auth), Fake(), elsewhere, secrets=secrets)
+    evil = spec(host="evil.example.com", auth=auth)
+    both = Caps(
+        approved_hosts=HOSTS | {"evil.example.com"}, secret_hosts={"crm-api": HOSTS}
+    )
+    with pytest.raises(EgressError, match="capability_unavailable"):  # the attack
+        create_egress(evil, Fake(), both, secrets=secrets)
+    create_egress(spec(auth=auth), Fake(), OPEN, secrets=secrets)
 
 
 async def test_unavailable_secret_is_an_egress_failure_without_a_request():
@@ -167,7 +208,7 @@ async def test_limits_lower_but_never_raise_the_host_caps():
     conn = make(
         fake,
         spec(limits={"timeout_ms": 50_000, "response_bytes": 10}),
-        caps=Caps(timeout_ms=1000, response_bytes=100),
+        caps=Caps(timeout_ms=1000, response_bytes=100, approved_hosts=HOSTS),
     )
     await conn.request("GET", "/x")
     assert (fake.calls[0]["timeout_ms"], fake.calls[0]["max_bytes"]) == (1000, 10)

@@ -17,7 +17,7 @@ from batten.secrets.file import FileSecretSource
 
 TOP = {"secrets", "egress"}
 SECRETS = {"purposes", "directory", "databricks_scope"}
-EGRESS = {"timeout_ms", "response_bytes", "approved_hosts"}
+EGRESS = {"timeout_ms", "response_bytes", "approved_hosts", "secret_hosts"}
 
 
 @dataclass(frozen=True)
@@ -93,16 +93,26 @@ def _egress(section: Mapping[str, object]) -> EgressBinding:
     numbers = (timeout, size)
     if not all(type(n) is int and n > 0 for n in numbers):
         raise ValueError("profile egress limits must be positive integers")
-    approved = None
-    if hosts is not None:
-        if not isinstance(hosts, list) or not all(
-            isinstance(h, str) for h in cast("list[object]", hosts)
-        ):
-            raise ValueError("profile field egress.approved_hosts must be a list")
-        approved = frozenset(cast("list[str]", hosts))
+    approved = _hosts(hosts, "approved_hosts") if hosts is not None else frozenset()
+    paired = section.get("secret_hosts", {})
+    if not isinstance(paired, dict):
+        raise ValueError("profile field egress.secret_hosts must be an object")
+    secret_hosts = {
+        str(purpose): _hosts(names, "secret_hosts")
+        for purpose, names in cast("dict[str, object]", paired).items()
+    }
     return EgressBinding(
-        HttpsTransport(), Caps(cast("int", timeout), cast("int", size), approved)
+        HttpsTransport(),
+        Caps(cast("int", timeout), cast("int", size), approved, secret_hosts),
     )
+
+
+def _hosts(value: object, field: str) -> frozenset[str]:
+    if not isinstance(value, list) or not all(
+        isinstance(h, str) for h in cast("list[object]", value)
+    ):
+        raise ValueError(f"profile field egress.{field} must be a list")
+    return frozenset(cast("list[str]", value))
 
 
 def load_profile(
