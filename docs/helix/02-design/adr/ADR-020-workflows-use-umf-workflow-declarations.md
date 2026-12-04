@@ -100,7 +100,9 @@ installed `umf-core` 0.10.15 wheel and UMF's source at tag `umf-v0.10.15`:
   Doing it in Batten would be a second implementation of UMF's semantics (closed predicates,
   elapsed durations, correlated waits, effect outcomes), which this decision exists to avoid.
 
-Ways forward, none chosen:
+Chosen: ask UMF for a Python binding (option 1), filed as
+[DocumentDrivenDX/umf#190](https://github.com/DocumentDrivenDX/umf/issues/190). Workflow adoption
+waits on it; nothing is built meanwhile. The options considered:
 
 1. Ask UMF for a Python binding of `inspect_source`, `compile_source` and the pure decision
    functions, and wait for it.
