@@ -24,6 +24,7 @@ from batten.ontology import Ontology
 from batten.platform import Assets
 from batten.realtime import Realtime
 from batten.secrets import Secrets
+from batten.services import Services
 from batten.vector import Vectors
 
 
@@ -38,6 +39,8 @@ class Context(Protocol):
     def messaging(self) -> Messaging: ...
 
     def assets(self) -> Assets: ...
+
+    def services(self) -> Services: ...
 
     def models(self) -> Models: ...
 

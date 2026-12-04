@@ -213,6 +213,7 @@
     "RealtimeBindingConfig",
     "ScopeGate",
     "SecretsBinding",
+    "ServicesBindingConfig",
     "VectorBindingConfig",
     "with_hooks"
   ],
@@ -490,5 +491,39 @@
   ],
   "batten.platform.sqlite": [
     "SqliteLedger"
+  ],
+  "batten.services": [
+    "Application",
+    "Authority",
+    "Binder",
+    "CODES",
+    "Catalog",
+    "Limits",
+    "Operator",
+    "Qualified",
+    "Resolution",
+    "ServiceBinding",
+    "ServiceExport",
+    "ServiceHandle",
+    "ServiceInterface",
+    "ServiceRequirement",
+    "Services",
+    "ServicesContext",
+    "ServicesError",
+    "Store",
+    "TRANSPORTS",
+    "create_services",
+    "digest_of",
+    "evidence_for",
+    "parse_binding",
+    "parse_catalog",
+    "resolve",
+    "services",
+    "startup_order",
+    "validate_catalog",
+    "verify_artifacts"
+  ],
+  "batten.services.sqlite": [
+    "SqliteBindingStore"
   ]
 }

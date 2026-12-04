@@ -81,6 +81,7 @@ from batten.secrets import (
     create_secrets,
     parse_requirements,
 )
+from batten.services import Services
 from batten.vector import (
     CollectionSpec,
     VectorError,
@@ -112,6 +113,7 @@ from ._hooks import (
     Proceed,
     with_hooks,
 )
+from ._services import ServicesBindingConfig, ServicesWiring
 
 T = TypeVar("T")
 SETTINGS_KEYS = frozenset({
@@ -128,6 +130,7 @@ SETTINGS_KEYS = frozenset({
     "vector_search",
     "messaging",
     "platform_assets",
+    "service_binding",
 })
 
 
@@ -179,6 +182,9 @@ class InvocationContext:
         if name not in self._made:
             self._made[name] = build(self._scope)
         return cast(T, self._made[name])
+
+    def services(self) -> Services:
+        return self._once("services", self._owner.service_binding.build)
 
     def assets(self) -> Assets:
         return self._once("assets", self._owner.platform.build)
@@ -240,6 +246,7 @@ class HostCapabilities:
         vector: VectorBindingConfig | None = None,
         messaging: MessagingBindingConfig | None = None,
         platform: PlatformBindingConfig | None = None,
+        services: ServicesBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
@@ -252,6 +259,9 @@ class HostCapabilities:
         self._notify_binding = notify
         self._graph_binding = graph
         self._messaging_binding = messaging
+        self.service_binding = ServicesWiring(
+            settings.get("service_binding"), services, gate, capture
+        )
         self.platform = PlatformAssets(
             settings.get("platform_assets"), platform, gate, capture
         )
@@ -305,6 +315,7 @@ class HostCapabilities:
         )
         bound = self._model_binding.aliases if self._model_binding else {}
         self.platform.admit()
+        self.service_binding.admit()
         sound = self._messaging_binding
         if sound is not None and not all(
             r.features <= sound.features and set(r.profiles) <= set(sound.codecs)
@@ -470,6 +481,7 @@ __all__ = [
     "JobsBindingConfig",
     "MessagingBindingConfig",
     "PlatformBindingConfig",
+    "ServicesBindingConfig",
     "ModelBindingConfig",
     "NotifyBindingConfig",
     "OntologyBindingConfig",

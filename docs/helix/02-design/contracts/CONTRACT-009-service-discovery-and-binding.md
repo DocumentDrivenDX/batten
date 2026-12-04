@@ -25,7 +25,7 @@ ddx:
 # CONTRACT-009: Service discovery and binding
 
 **Contract ID**: CONTRACT-009
-**Type**: ontology and application integration boundary
+**Type**: ontology and application integration boundary, built in `batten.services`
 **Version**: 0.1.0
 **Related**: PRD FR-11/15/35/37/42/44; CMP-17, CMP-23–29; US-005; ADR-013
 
@@ -46,6 +46,8 @@ no new UMF extension, business ontology engine, service mesh or broker. Logical
 references to artifacts follow CONTRACT-003; original bytes and their unknown
 content MUST survive without lossy projection. Graph persistence and physical
 hosting remain operator choices requiring qualification.
+
+Built in `batten.services`; see [the guide](../../guide/developer/service-binding.md). Differences from the first design: the catalog snapshot is operator-supplied records (camelCase, as in `services.umf.json`), not an Arras read; the host settings key is `service_binding` with the consumer application revision; a binding yields the transport, its pinned profile and the host's opaque resource, and the transport's own capability performs the call; evidence is a canonical-JSON digest over the snapshot, consumer, provider, interface, descriptor, profile, deployment and dependency edge; retirement has no dependents check or drain. Not built: Arras discovery and visibility paging, UMF validation of contracts, and the platform-asset receipt link in evidence.
 
 ## Normative Surface
 

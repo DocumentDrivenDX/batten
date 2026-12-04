@@ -34,6 +34,7 @@ designed but not built. Nothing here is a claim about the current release.
 - **Vector search, remaining work.** `batten.vector` ships a SQLite store with exact ranking. Not built: the pgvector provider, an approximate index, deriving `readers` from a source record's grants, and keyword search.
 - **Messaging, remaining work.** `batten.messaging` ships queues, topics and a SQLite store. Not built: the PostgreSQL provider, `transactional_publish` and `stage`, operator redrive, topology reconciliation, per-owner fairness, a host-owned consumer loop, and UMF-qualified payload profiles.
 - **Platform assets, remaining work.** `batten.platform` ships manifests, plans, approval, apply, receipts, recovery and inspection with a local files provider. Not built: the Databricks bundle provider, destroy and ownership transfer, planned initialization and migration phases, and externally attested receipts.
+- **Service binding, remaining work.** `batten.services` ships records, resolution, evidence, binding revisions and checked use over an operator-supplied catalog. Not built: discovery through Arras, transport accessors for graph, table, api and messaging bindings, retirement with dependents and drain, and UMF validation of contracts and descriptors.
 - **Remote object storage adapters.** Only the local filesystem store ships.
 - **Production identity.** The local host uses loopback development identities.
 - **More example apps.** Only the approval desk exists. Twelve were specified

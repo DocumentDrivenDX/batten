@@ -432,6 +432,26 @@
       ]
     },
     {
+      "id": "service-binding-core",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.services",
+        "batten.services.sqlite"
+      ],
+      "summary": "The five service records, catalog and artifact validation, exact resolution with no fallback and inert evidence, required-cycle detection, host-issued immutable binding revisions with explicit activation, and use that rechecks the catalog, provider and grants.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-009-service-discovery-and-binding.md",
+      "guide": "docs/helix/guide/developer/service-binding.md",
+      "tests": [
+        "tests/services"
+      ],
+      "gaps": [
+        "No Arras discovery",
+        "No transport accessors"
+      ]
+    },
+    {
       "id": "lintel-graphql",
       "status": "shipped",
       "kind": "module",
@@ -527,20 +547,39 @@
     },
     {
       "id": "service-binding",
-      "status": "designed",
+      "status": "shipped",
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "Discovery and binding of services between apps, exact versions, no fallback.",
+      "summary": "An app finds and calls a service another app exports, with exact versions and no fallback.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-009-service-discovery-and-binding.md",
-      "guide": null,
-      "tests": [],
+      "guide": "docs/helix/guide/developer/service-binding.md",
+      "tests": [
+        "tests/services"
+      ],
       "gaps": [
-        "CONTRACT-009 declares no capability interface ID"
+        "CONTRACT-009 declares no capability interface ID",
+        "No settings schema for the `service_binding` key, which holds only the consumer application revision",
+        "Graph discovery through Arras is not built: the catalog snapshot is supplied by the operator as records",
+        "No transport accessors: a binding yields the transport, its pinned profile and an opaque resource, and the transport's own capability does the call",
+        "No retirement check for active dependents and no drain or replacement flow",
+        "Artifact bytes are checked against their digests, but UMF semantic validation of contracts and descriptors is not built",
+        "No check that a platform resource release and deployment receipt used by an export are verified"
       ],
       "interface": null,
-      "providers": [],
-      "settings_schema": null
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.services.sqlite",
+          "majors": [
+            1
+          ]
+        }
+      ],
+      "settings_schema": null,
+      "implemented_by": [
+        "service-binding-core"
+      ]
     },
     {
       "id": "host-profiles",
