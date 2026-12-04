@@ -1,0 +1,80 @@
+# Permission requests
+
+`batten.permissions` implements [CONTRACT-027](../../02-design/contracts/CONTRACT-027-permission-requests.md).
+An application's manifest only asks. A ledger records the ask, who agreed, and when it stopped
+being true, and the host admits the application and checks each call against it.
+
+## Flow
+
+```python
+from batten.capabilities import HostCapabilities, PermissionBindingConfig, permission_drafts
+from batten.permissions import Approver, Ledger
+from batten.permissions.sqlite import SqliteEventStore
+
+ledger = Ledger(SqliteEventStore(path))
+
+# 1. At deploy: persist what the manifest asks for. Idempotent; dropped asks are withdrawn.
+drafts = permission_drafts(settings)            # e.g. egress/host/api.example.com (external)
+requests = await ledger.submit("review-queue", "r2", artifact_sha256, drafts,
+                               requested_by="author", authors=["author"])
+
+# 2. Approvers decide. They see the diff against the previous revision.
+for item in await ledger.pending(Approver("ops", frozenset({"operator"}))):
+    item.request.key, item.request.params, item.previous, item.version
+await ledger.decide(request_id, "approve", approver, decision_id="d-1",
+                    expected_version=1, conditions={"methods": ["GET"]})
+
+# 3. Start the host with the grants as they now stand.
+grants = await ledger.grants("review-queue", "r2")
+caps = HostCapabilities(gate, observations, settings, ...,
+                        permissions=PermissionBindingConfig(ledger, "review-queue", "r2", grants))
+```
+
+`HostCapabilities` refuses with `permission_pending`, `permission_denied`, `permission_revoked` or
+`permission_expired` while a required permission is not approved. Optional ones that are not
+approved leave the feature off. With no `permissions=` the host behaves as before.
+
+## What is a permission
+
+Each declaration maps to a key `<capability>/<kind>/<id>` and a risk class: `egress/host/<host>`
+(external), `secrets/send/<purpose>@<host>` and `secrets/use/<purpose>` (credential),
+`model/alias/<id>` and `governed/table/<id>` and `platform/requirement/<id>` (data),
+`notify/channel/<id>` (external), `jobs/run-as/<function>` (standing), and
+`realtime/channel/<id>`, `messaging/resource/<id>`, `vector/resource/<id>`,
+`graph/resource/<graph>` (routine).
+
+## Rules
+
+- **No self-approval.** The requester and the listed authors cannot decide.
+- **Roles.** `operator` decides most; `owner:<key prefix>` decides data it owns; `credential`
+  needs two distinct approvers (`operator` and `secret-owner`).
+- **Exact and narrowing.** A decision covers the request's exact parameters and artifact digest.
+  `conditions` can only reduce a request (a list to a subset, a number to a lower one).
+- **Idempotent.** The same `decision_id` returns the original result. A stale `expected_version`
+  is `approval_conflict`.
+- **Envelopes.** `add_envelope(id, pattern, "approve" | "deny", operator)`. `approve` never covers
+  credentials; `deny` cannot be overridden.
+- **New revisions.** Identical grants carry forward only with `carry=True`; a widened ask is a new
+  request and `pending` shows the previous grant. Expiry defaults to 90 days for external,
+  credential and standing permissions.
+- **Revocation.** `revoke(grant_id, reason, approver)` ends a grant; every use-time check reads the
+  ledger at its current version, and an unreadable ledger is a refusal.
+
+## What the host enforces
+
+Egress hosts and secret-to-host pairs come only from approved grants, so an operator binding cannot
+widen them and a granted method set narrows the connection. Vector, messaging, realtime,
+notification, model, governed and platform-asset calls check the ledger on every call. Egress,
+secrets and jobs are checked when the host starts.
+
+## The log
+
+Events are appended with a hash chain: `ledger.verify()` recomputes it, `ledger.events()` exports it.
+`SqliteEventStore` writes with `BEGIN IMMEDIATE` and a last-sequence check, so concurrent writers
+cannot fork history. Nothing is deleted.
+
+## Not built
+
+Use-time checks for egress, secrets, jobs and services, an approver interface and notifications, a
+PostgreSQL store, the grant ID in audit frames, and moving platform plan approval and service
+`may_bind` into this ledger.

@@ -77,7 +77,6 @@ from batten.realtime import (
 )
 from batten.secrets import (
     Secrets,
-    SecretsError,
     create_secrets,
     parse_requirements,
 )
@@ -91,7 +90,14 @@ from batten.vector import (
 
 from . import _builders as builders
 from ._assets import PlatformAssets, PlatformBindingConfig
-from ._authority import Capture, ScopeAuthority, ScopeGate
+from ._authority import (
+    Capture,
+    EgressAudit,
+    NoSource,
+    ScopeAuthority,
+    ScopeGate,
+    SecretsAuthority,
+)
 from ._bindings import (
     EgressBinding,
     GovernedBindingConfig,
@@ -105,6 +111,7 @@ from ._bindings import (
     SecretsBinding,
     VectorBindingConfig,
 )
+from ._declared import Declared, drafts_from, parse_declared, permission_drafts
 from ._hooks import (
     Context,
     ContextFactory,
@@ -113,6 +120,7 @@ from ._hooks import (
     Proceed,
     with_hooks,
 )
+from ._permissions import PermissionBindingConfig, PermissionRuntime
 from ._services import ServicesBindingConfig, ServicesWiring
 
 T = TypeVar("T")
@@ -132,43 +140,6 @@ SETTINGS_KEYS = frozenset({
     "platform_assets",
     "service_binding",
 })
-
-
-class _NoSource:
-    async def read(self, key: str) -> str | None:
-        return None
-
-
-class _SecretsAuthority:
-    def __init__(self, gate: ScopeGate, scope: ExecutionScope, capture: Capture):
-        self._gate, self._scope, self._capture = gate, scope, capture
-
-    async def check(self, purpose: str) -> None:
-        if not self._gate.scope_active(self._scope):
-            raise SecretsError("permission_denied", purpose)
-
-    async def observe(self, purpose: str, outcome: str) -> None:
-        scope = self._scope
-        await self._capture.capture(
-            scope.principal, f"secret:{purpose}", scope.request_id, outcome, False
-        )
-
-
-class _EgressAuthority:
-    def __init__(self, scope: ExecutionScope, capture: Capture):
-        self._scope, self._capture = scope, capture
-
-    async def observe(
-        self, connection: str, method: str, status: int | str, duration_ms: int
-    ) -> None:
-        scope = self._scope
-        await self._capture.capture(
-            scope.principal,
-            f"egress:{connection}",
-            scope.request_id,
-            f"{method} {status}",
-            method != "GET",
-        )
 
 
 class InvocationContext:
@@ -247,9 +218,20 @@ class HostCapabilities:
         messaging: MessagingBindingConfig | None = None,
         platform: PlatformBindingConfig | None = None,
         services: ServicesBindingConfig | None = None,
+        permissions: PermissionBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
+        declared = parse_declared(settings) if permissions else Declared()
+        asked = drafts_from(declared)
+        self.permissions = PermissionRuntime(
+            permissions, frozenset(d.key for d in asked)
+        )
+        self._required = {d.key: d.required for d in asked}
+        gate, egress = (
+            self.permissions.gate(gate),
+            self.permissions.egress(egress, declared),
+        )
         self._gate, self._capture = gate, capture
         self._requirements = parse_requirements(settings.get("secrets", ()))
         self._specs = parse_connections(settings.get("connections", ()))
@@ -307,11 +289,12 @@ class HostCapabilities:
         self._admit()
 
     def _admit(self) -> None:
+        self.permissions.require(self._required)
         binding = self._secrets_binding
         probe = create_secrets(
             self._requirements,
             binding.bindings if binding else {},
-            binding.source if binding else _NoSource(),
+            binding.source if binding else NoSource(),
         )
         bound = self._model_binding.aliases if self._model_binding else {}
         self.platform.admit()
@@ -441,14 +424,14 @@ class HostCapabilities:
         return create_secrets(
             self._requirements,
             binding.bindings if binding else {},
-            binding.source if binding else _NoSource(),
-            _SecretsAuthority(self._gate, scope, self._capture),
+            binding.source if binding else NoSource(),
+            SecretsAuthority(self._gate, scope, self._capture),
         )
 
     def build_egress(self, scope: ExecutionScope, secrets: Secrets) -> Egress:
         return self._connections(
             secrets,
-            _EgressAuthority(scope, self._capture),
+            EgressAudit(scope, self._capture),
             lambda: self._gate.scope_active(scope),
         )
 
@@ -480,6 +463,7 @@ __all__ = [
     "GraphBindingConfig",
     "JobsBindingConfig",
     "MessagingBindingConfig",
+    "PermissionBindingConfig",
     "PlatformBindingConfig",
     "ServicesBindingConfig",
     "ModelBindingConfig",
@@ -488,6 +472,7 @@ __all__ = [
     "RealtimeBindingConfig",
     "ScopeGate",
     "SecretsBinding",
+    "permission_drafts",
     "VectorBindingConfig",
     "with_hooks",
 ]

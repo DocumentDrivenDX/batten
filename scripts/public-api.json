@@ -208,6 +208,7 @@
     "ModelBindingConfig",
     "NotifyBindingConfig",
     "OntologyBindingConfig",
+    "PermissionBindingConfig",
     "PlatformBindingConfig",
     "Proceed",
     "RealtimeBindingConfig",
@@ -215,6 +216,7 @@
     "SecretsBinding",
     "ServicesBindingConfig",
     "VectorBindingConfig",
+    "permission_drafts",
     "with_hooks"
   ],
   "batten.secrets.databricks": [
@@ -525,5 +527,39 @@
   ],
   "batten.services.sqlite": [
     "SqliteBindingStore"
+  ],
+  "batten.permissions": [
+    "Approver",
+    "CODES",
+    "DEFAULT_RULES",
+    "Decision",
+    "Draft",
+    "Emitter",
+    "Envelope",
+    "Event",
+    "Grant",
+    "GrantSet",
+    "Item",
+    "Ledger",
+    "LiveGrants",
+    "MemoryStore",
+    "Pending",
+    "PermissionsError",
+    "Policy",
+    "RISKS",
+    "Request",
+    "Rule",
+    "State",
+    "StatusSource",
+    "Store",
+    "canonical",
+    "digest",
+    "holds",
+    "make_request",
+    "narrows",
+    "status_of"
+  ],
+  "batten.permissions.sqlite": [
+    "SqliteEventStore"
   ]
 }

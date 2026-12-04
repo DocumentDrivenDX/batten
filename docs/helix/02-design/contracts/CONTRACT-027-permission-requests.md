@@ -25,7 +25,7 @@ ddx:
 # CONTRACT-027: Application permission requests
 
 **Contract ID**: CONTRACT-027
-**Type**: host capability and operator workflow, design only
+**Type**: host capability and operator workflow, built in `batten.permissions`
 **Version**: 0.1.0; capability `batten.permissions/1`
 **Related**: CONTRACT-004 (host profiles), CONTRACT-010 (platform assets), CONTRACT-025
 (headless browser), CONTRACT-009 (service binding), `batten.network.egress/1`
@@ -56,6 +56,8 @@ Out of scope for version 1:
 
 An approval and a binding are two separate facts. A request can be approved and unbound, and the
 application is then refused with `permission_unbound`, not silently started.
+
+Built in `batten.permissions`; see [the guide](../../guide/developer/permission-requests.md). Differences from the design: the ledger is an event log with the projections folded in the process rather than stored tables; `GrantSet`, not `grants`, is what admission reads, and `PermissionBindingConfig` carries one; `permission_unbound` is the existing admission refusal of the unbound capability, not a new code; the use-time check covers vector, messaging, realtime, notifications, model, governed data and platform assets, and egress, secrets, jobs and services are checked at admission only; `services` permissions are not extracted because the catalog is operator-supplied; the grant ID is not yet in the audit frame; there is no approver interface or notification. A `version` on a pending request counts the events about it, and `decide` must name it.
 
 ## Normative Surface
 

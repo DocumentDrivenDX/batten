@@ -40,7 +40,7 @@ and a `kind`:
 | Realtime channels | `batten.realtime.channels/1` | shipped | in-memory broker with server-sent events (`batten.realtime.sse`) | CONTRACT-023 |
 | AI model | `batten.model/1` | shipped | Anthropic Messages and chat-completions over HTTPS (`batten.model.https`) | CONTRACT-024 |
 | Headless browser | `batten.browser/1` | designed | none | CONTRACT-025 |
-| Permission requests | `batten.permissions/1` | designed | none | CONTRACT-027 |
+| Permission requests | `batten.permissions/1` | shipped | SQLite event log (`batten.permissions.sqlite`) | CONTRACT-027 |
 | Vector search | `batten.search.vector/1` | shipped | local SQLite store with exact ranking (`batten.vector.sqlite`) | CONTRACT-026 |
 | Service binding | none declared | shipped | catalog records and a SQLite binding store (`batten.services.sqlite`) | CONTRACT-009 |
 
@@ -76,6 +76,7 @@ behind them.
 | Messaging | `batten.messaging` | `novirhyza-batten` | Declared queues and topics: idempotent publish, leased competing consumers, ack, delayed retry, reject, lease extension, topic fan-out, bounded payloads, UTF-8 JSON codec, durable SQLite store | No PostgreSQL store; no transactional publish; no redrive; single machine |
 | Platform assets | `batten.platform` | `novirhyza-batten` | Manifest validation, hash-bound plans, operator approval, idempotent apply with signed receipts, recovery by observation, inspection of readiness and grants, local files provider, SQLite ledger | No Databricks provider; no destroy or migration; operator-key receipts |
 | Service binding | `batten.services` | `novirhyza-batten` | The five service records, exact resolution with no fallback, evidence, cycle detection, host-issued binding revisions, use that rechecks catalog, provider and grants, SQLite store | No Arras discovery; no transport accessors; no retirement drain |
+| Permission requests | `batten.permissions` | `novirhyza-batten` | Requests derived from a manifest, hash-chained ledger of decisions and grants, risk-class routing, no self-approval, narrowing-only conditions, two approvers for credentials, envelopes, revocation and expiry, fail-closed use check, SQLite event log | Egress and secrets checked at admission only; no approver interface; no PostgreSQL store |
 | Lintel GraphQL exposure | `batten.lintel` | `novirhyza-batten-local[lintel]` | GraphQL exposure of admitted operations, through the host's gates | CONTRACT-016; not mounted on the approval desk |
 
 Twelve further modules from [architecture.md](helix/02-design/architecture.md) are listed

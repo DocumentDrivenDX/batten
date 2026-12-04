@@ -452,6 +452,26 @@
       ]
     },
     {
+      "id": "permissions-core",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.permissions",
+        "batten.permissions.sqlite"
+      ],
+      "summary": "Permission requests derived from a manifest, an append-only hash-chained ledger of decisions and grants, routing by risk class, no self-approval, narrowing-only conditions, two approvers for credentials, envelopes, carry-forward, revocation and expiry, and a use-time check that fails closed.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-027-permission-requests.md",
+      "guide": "docs/helix/guide/developer/permission-requests.md",
+      "tests": [
+        "tests/permissions"
+      ],
+      "gaps": [
+        "SQLite log only",
+        "Egress and secrets are checked at admission only"
+      ]
+    },
+    {
       "id": "lintel-graphql",
       "status": "shipped",
       "kind": "module",
@@ -1004,21 +1024,42 @@
     },
     {
       "id": "permission-requests",
-      "status": "designed",
+      "status": "shipped",
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "Durable requests, decisions and grants for what an untrusted application asks to use, with operator and owner approval.",
+      "summary": "Durable requests, decisions and grants for what an untrusted application asks to use.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-027-permission-requests.md",
-      "guide": null,
-      "tests": [],
-      "gaps": [],
+      "guide": "docs/helix/guide/developer/permission-requests.md",
+      "tests": [
+        "tests/permissions"
+      ],
+      "gaps": [
+        "Use-time checks cover vector, messaging, realtime, notifications, model, governed data and platform assets; egress, secrets, jobs, graph writes outside a declared graph, services and ontology are checked at admission only, so revocation reaches them at the next start",
+        "Permissions for services are not extracted from the manifest, because the catalog is operator-supplied; service binding keeps its own may_bind approval",
+        "Platform plan approval and service binding are not yet decisions in this ledger",
+        "Only the SQLite event log exists; there is no PostgreSQL store, no approver interface and no approver notification",
+        "The audit frame does not yet carry the grant ID, and nothing prunes grants of removed applications",
+        "Approver identity and roles are supplied by the host; there is no federated approver for resource owners outside the operator",
+        "No settings schema for the capability: the host key is the ledger binding, not a manifest setting"
+      ],
       "interface": {
         "id": "batten.permissions",
         "version": "1"
       },
-      "providers": [],
-      "settings_schema": "docs/helix/02-design/schemas/permission-requests.schema.json"
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.permissions.sqlite",
+          "majors": [
+            1
+          ]
+        }
+      ],
+      "settings_schema": null,
+      "implemented_by": [
+        "permissions-core"
+      ]
     },
     {
       "id": "vector-search",
