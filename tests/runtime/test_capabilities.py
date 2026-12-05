@@ -1,0 +1,118 @@
+import pytest
+from batten.capabilities import EgressBinding, HostCapabilities, SecretsBinding
+from batten.contracts import Actor, ArtifactRef, ExecutionScope
+from batten.network.egress import Caps, EgressError, RawResponse, parse_connections
+from batten.secrets import SecretsError
+
+TOKEN = "fabricated-wired-token"
+SETTINGS = {
+    "secrets": [{"purpose": "crm-api", "description": "CRM token"}],
+    "connections": [
+        {
+            "id": "crm",
+            "host": "api.example.com",
+            "methods": ["GET", "POST"],
+            "auth": {"secret": {"purpose": "crm-api"}},
+        }
+    ],
+}
+
+
+HOSTS = Caps(
+    approved_hosts=frozenset({"api.example.com"}),
+    secret_hosts={"crm-api": frozenset({"api.example.com"})},
+)
+
+
+class Gate:
+    def __init__(self):
+        self.live = True
+
+    def scope_active(self, scope):
+        return self.live
+
+
+class Capture:
+    def __init__(self):
+        self.frames = []
+
+    async def capture(self, actor, operation, invocation, status, mutation):
+        self.frames.append((actor.subject, operation, invocation, status, mutation))
+
+
+class Source:
+    async def read(self, key):
+        return TOKEN
+
+
+class Transport:
+    def __init__(self):
+        self.calls = []
+
+    async def send(self, **kwargs):
+        self.calls.append(kwargs)
+        return RawResponse(200, {}, b"ok")
+
+
+def scope():
+    return ExecutionScope(
+        ArtifactRef("app", "digest"), Actor("alice"), "req-1", 10**9, "lease"
+    )
+
+
+def build(settings=SETTINGS, secrets=True, egress=True):
+    gate, capture, transport = Gate(), Capture(), Transport()
+    caps = HostCapabilities(
+        gate,
+        capture,
+        settings,
+        secrets=SecretsBinding({"crm-api": "k"}, Source()) if secrets else None,
+        egress=EgressBinding(transport, HOSTS) if egress else None,
+    )
+    return caps, gate, capture, transport
+
+
+async def test_secret_and_call_run_in_scope_and_audit_without_values():
+    caps, _, capture, transport = build()
+    context = caps.context(scope())
+    reply = await context.egress().connection("crm").request("POST", "/x", json={})
+    assert reply.status == 200
+    assert transport.calls[0]["headers"]["Authorization"] == "Bearer " + TOKEN
+    assert capture.frames == [
+        ("alice", "secret:crm-api", "req-1", "resolved", False),
+        ("alice", "egress:crm", "req-1", "POST 200", True),
+    ]
+    assert TOKEN not in repr(capture.frames)
+
+
+async def test_closed_scope_is_refused_before_any_effect():
+    caps, gate, capture, transport = build()
+    context = caps.context(scope())
+    gate.live = False
+    with pytest.raises(SecretsError, match="permission_denied"):
+        await context.secrets().resolve("crm-api")
+    with pytest.raises(EgressError, match="permission_denied"):
+        await context.egress().connection("crm").request("GET", "/x")
+    assert transport.calls == []
+    assert [frame[3] for frame in capture.frames] == ["permission_denied"]
+
+
+def test_admission_refuses_what_the_binding_cannot_satisfy():
+    with pytest.raises(SecretsError, match="capability_unavailable"):
+        build(secrets=False)
+    with pytest.raises(EgressError, match="capability_unavailable"):
+        build(egress=False)
+    with pytest.raises(ValueError, match="unknown capability setting"):
+        build({"storage": []})
+    with pytest.raises(EgressError, match="invalid_requirement"):
+        build({"connections": [{"id": "a", "host": "1.2.3.4", "methods": ["GET"]}]})
+
+
+async def test_no_declarations_means_nothing_is_reachable():
+    caps, *_ = build({}, secrets=False, egress=False)
+    context = caps.context(scope())
+    with pytest.raises(SecretsError, match="unknown_secret_purpose"):
+        await context.secrets().resolve("crm-api")
+    with pytest.raises(EgressError, match="unknown_connection"):
+        context.egress().connection("crm")
+    assert parse_connections([]) == ()

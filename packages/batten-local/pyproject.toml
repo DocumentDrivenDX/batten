@@ -26,6 +26,7 @@ lintel = ["lintel-api==0.1.0a6", "umf-access[generated]==0.10.15", "umf-codegen=
 
 [project.scripts]
 batten = "batten.hosting.local._cli:main"
+batten-databricks = "batten.hosting.databricks.__main__:main"
 
 [project.urls]
 Repository = "https://github.com/DocumentDrivenDX/batten"

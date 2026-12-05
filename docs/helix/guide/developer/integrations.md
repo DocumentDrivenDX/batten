@@ -29,15 +29,11 @@ Weft owns query compilation. Arras owns ontology capabilities. Their native type
 
 ## Deploy platform assets
 
-The optional platform wrapper accepts application-owned packages and external resource contracts. Providers translate native formats and return scoped bindings after deployment and readiness verification.
-
-Databricks is the first target. Its adapter owns bundle syntax, workspace bindings and Unity Catalog identities. Tables and pipelines keep their native lifecycle; the generic interface promises no automatic schema translation.
-
-Operator planning and approved apply are separate from runtime startup. The host checks required contracts and current grants before use; persistent assets survive application shutdown.
+Platform assets ship as `batten.platform`. An application declares the packages it owns and the external resources it needs; an operator reads a hash-bound plan, approves it, and applies it once per request, with signed receipts and recovery by observation. The application resolves opaque references and never holds deployment authority. A local files provider ships. A Databricks bundle provider, which would own bundle syntax, workspace bindings and Unity Catalog identities, is designed and not built. Read [platform assets](platform-assets.md).
 
 ## Store byte objects
 
-A storage resource gives application hooks relative object keys and streamed byte operations. The host binds it to a local managed directory or Databricks Volumes.
+A storage resource gives application hooks relative object keys and streamed byte operations. The host binds it to a local managed directory; remote adapters such as Databricks Volumes are not built.
 
 The optional storage module owns the interface; each backend preserves its native authority. Application filenames and attachment metadata remain UMF records.
 
@@ -47,32 +43,22 @@ Listing is shallow by default, with child prefixes and key-only results. Richer 
 
 Conditional updates, atomic visibility, integrity verification and resumability each require qualified support. An interrupted upload can leave an uncertain outcome; file bytes and metadata rows do not share a transaction.
 
-The first source implementation provides local object storage behind this boundary. A trusted host supplies identity, current permissions, feature grants, limits and outcome capture. Portable imports load no local or cloud backend.
+Local object storage is the one implementation behind this boundary today. A trusted host supplies identity, current permissions, feature grants, limits and outcome capture. Portable imports load no local or cloud backend.
 
 Local verification covers conditional publication, pinned range reads, bounded listing, integrity and upload recovery on a managed POSIX namespace. It does not establish Databricks behavior or a complete local application host.
 
 
 ## Publish and consume messages
 
-The messaging design starts with PostgreSQL 18. Applications use scoped channels and durable subscriptions through one public boundary, without receiving broker or database connections.
-
-Payload profiles pin existing UMF definitions and qualified codecs. Delivery retries retain their causal origin and distinct attempts; publication does not grant a consumer the producer's authority.
-
-Future brokers need separate qualification. Database staging does not imply atomic publication across unrelated databases or services.
+Messaging ships as `batten.messaging` with declared queues and topics, idempotent publish, leased consumers, delayed retry and topic fan-out. Applications never receive a broker or database connection. The only store is a local SQLite file, so it is single-machine; a PostgreSQL provider and transactional publish are not built. Delivery retries keep their causal origin, and publication does not grant a consumer the producer's authority. Read [messaging](messaging.md).
 
 ## Discover shared application services
 
-Batten's platform ontology describes application interfaces, exports, requirements and host-approved bindings. Arras provides scoped discovery; shared business types retain their own UMF ownership.
-
-Exact revisions and current grants govern use. Seeing an export grants no execution permission, and a changed binding cannot silently choose a new provider or replay a command.
+Service binding ships as `batten.services`. Records describe interfaces, exports, requirements and host-approved bindings; resolution is exact, with no fallback, and use rechecks the catalog, provider and grants on every call. Seeing an export grants no execution permission. The catalog is supplied by the operator today; discovery through Arras is not built. Read [service binding](service-binding.md).
 
 ## Execute agents with Tether
 
-The Tether module connects agent sessions and operation-to-tool binding. It uses the platform's public execution surface rather than introducing another agent loop.
-
-Model access is a separate gateway capability. Host-managed aliases, budgets and identity remain explicit resource bindings.
-
-For local development, the host binds Tether to an explicit model API and model profile through typed configuration. Agent tools still require declared bindings and approval. An unavailable API produces an explicit failure; it never silently switches to another endpoint or a scripted response. Scripted model fixtures provide separate deterministic test evidence.
+Tether agent execution is designed and not built. Model access is separate and ships as `batten.model`: the application names an alias, and the host owns the vendor, model, key, budget and endpoint. Read [AI model](ai-model.md). Agent tools would still require declared bindings and approval, and an unavailable API would fail explicitly rather than switch endpoints.
 
 ## Design with ux-builder
 

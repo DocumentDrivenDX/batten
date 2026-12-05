@@ -25,7 +25,7 @@ ddx:
 # CONTRACT-007: Messaging
 
 **Contract ID**: CONTRACT-007
-**Type**: asynchronous library boundary
+**Type**: asynchronous library boundary, built in `batten.messaging`
 **Version**: 0.1.0; capability `batten.messaging.channels/1`
 **Related**: PRD FR-19/20/22/45; CONTRACT-001/003/004; ADR-011
 
@@ -55,6 +55,9 @@ and automatic action execution are outside version 1.
 Owner direction selects PostgreSQL first and preserves future Kafka, Amazon Simple
 Queue Service (SQS) and NATS options. ADR-011 records design choices; provider and
 codec qualification are evidence obligations, not inferred owner decisions.
+
+
+Built in `batten.messaging`; see [the guide](../../guide/developer/messaging.md). The only provider is a SQLite file. Differences from the first design: the host settings key is `messaging` (a list of requirement objects); `transactional_publish` and `stage` are refused as `unsupported` because no PostgreSQL provider exists; there is no operator redrive, topology reconciliation, per-owner fairness or host-owned consumer loop; the one codec is UTF-8 JSON without UMF schema validation; duplicate-publish detection lasts as long as message retention.
 
 ## Normative Surface
 

@@ -5,25 +5,54 @@ from __future__ import annotations
 import math
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from batten.asgi import AppListing, create_app, create_registry
+from batten.capabilities import (
+    BrowserBindingConfig,
+    EgressBinding,
+    GovernedBindingConfig,
+    GraphBindingConfig,
+    Hook,
+    HostCapabilities,
+    JobsBindingConfig,
+    MessagingBindingConfig,
+    ModelBindingConfig,
+    NotifyBindingConfig,
+    OntologyBindingConfig,
+    PermissionBindingConfig,
+    PlatformBindingConfig,
+    RealtimeBindingConfig,
+    SecretsBinding,
+    ServicesBindingConfig,
+    VectorBindingConfig,
+    with_hooks,
+)
 from batten.contracts import (
     Actor,
     ArtifactRef,
     Execution,
+    ExecutionScope,
     HostConfig,
     HostServices,
     Operation,
 )
-from batten.runtime import create_host
+from batten.jobs import StoreBackend
+from batten.jobs.sqlite import SqliteStore
+from batten.realtime import Broker
+from batten.realtime.sse import events_route
+from batten.runtime import Host, create_host
 from batten.tables import TablePort
 from batten.umf_postgres.local import LocalTables, initialize
 from starlette.applications import Starlette
+from starlette.routing import BaseRoute
 
 from ._identity import LocalIdentities
+from ._jobs import LocalJobs
 from ._observations import LocalObservations
+from ._permissions import bind_permissions
+from ._profile import CapabilityProfile, PermissionsProfile, load_profile
 from ._server import ReadyServer
 
 
@@ -39,6 +68,24 @@ class LocalApplication:
     memberships: dict[str, list[str]]
     database: dict[str, object]
     execution: Callable[[TablePort, Mapping[str, str]], Execution]
+    capability_settings: Mapping[str, object] = field(default_factory=dict)
+    secrets: SecretsBinding | None = None
+    egress: EgressBinding | None = None
+    ontology: OntologyBindingConfig | None = None
+    notify: NotifyBindingConfig | None = None
+    graph: GraphBindingConfig | None = None
+    realtime: RealtimeBindingConfig | None = None
+    governed: GovernedBindingConfig | None = None
+    models: ModelBindingConfig | None = None
+    vectors: VectorBindingConfig | None = None
+    messaging: MessagingBindingConfig | None = None
+    platform: PlatformBindingConfig | None = None
+    services: ServicesBindingConfig | None = None
+    permissions: PermissionBindingConfig | None = None
+    browser: BrowserBindingConfig | None = None
+    hooks: Mapping[str, Hook] = field(default_factory=dict)
+    job_subject: str | None = None
+    job_interval_seconds: float = 15.0
 
 
 @dataclass(frozen=True)
@@ -82,9 +129,20 @@ class LocalSettings:
             raise ValueError("explicit positive local limits required")
 
 
+class _LateGate:
+    """Lets capabilities be built before the host they ask about."""
+
+    def __init__(self) -> None:
+        self.host: Host | None = None
+
+    def scope_active(self, scope: ExecutionScope) -> bool:
+        return self.host is not None and self.host.scope_active(scope)
+
+
 class LocalRuntime:
     def __init__(self, application: LocalApplication, settings: LocalSettings):
         self.application, self.settings = application, settings
+        self._job_store: SqliteStore | None = None
         self.identities = LocalIdentities(
             application.people,
             max_sessions=settings.max_sessions,
@@ -105,6 +163,33 @@ class LocalRuntime:
             role: subject for subject, role in application.native_people.items()
         }
         execution = application.execution(self.tables.provider, subjects)
+        known = {operation.id for operation in application.operations}
+        if not set(application.hooks) <= known:
+            raise ValueError("hook names an operation the host does not admit")
+        gate = _LateGate()
+        # Refuses construction when declared secrets or connections cannot be admitted.
+        self.capabilities = HostCapabilities(
+            gate,
+            self.observations,
+            application.capability_settings,
+            secrets=application.secrets,
+            egress=application.egress,
+            ontology=application.ontology,
+            jobs=self._jobs_binding(),
+            notify=application.notify,
+            graph=application.graph,
+            realtime=self._realtime_binding(),
+            governed=application.governed,
+            model=application.models,
+            vector=application.vectors,
+            messaging=application.messaging,
+            platform=application.platform,
+            services=application.services,
+            permissions=application.permissions,
+            browser=application.browser,
+        )
+        if application.hooks:
+            execution = with_hooks(execution, application.hooks, self.capabilities)
         self.host = create_host(
             HostConfig(
                 application.artifact,
@@ -113,6 +198,49 @@ class LocalRuntime:
                 settings.timeout_seconds,
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
+        )
+        gate.host = self.host
+        self.jobs = self._build_jobs()
+
+    def _realtime_binding(self) -> RealtimeBindingConfig | None:
+        """Declared channels get a broker; a person who can log in may subscribe."""
+        given = self.application.realtime
+        if given is not None or "realtime" not in self.application.capability_settings:
+            self._broker = given.broker if given else None
+            return given
+        people = self.application.people
+
+        class Everyone:
+            async def allowed(self, subject: str, channel: str) -> bool:
+                return subject in people
+
+        self._broker = Broker(Everyone())
+        return RealtimeBindingConfig(self._broker)
+
+    def _jobs_binding(self) -> JobsBindingConfig | None:
+        """Declared jobs or schedules need a service identity; the store is created lazily."""
+        settings = self.application.capability_settings
+        if not (settings.get("jobs") or settings.get("schedules")):
+            return None
+        subject = self.application.job_subject
+        if subject is None or subject not in self.application.people:
+            raise ValueError("jobs need job_subject naming a declared person")
+        self._job_store = SqliteStore(self.settings.data / "jobs.sqlite3")
+        return JobsBindingConfig(StoreBackend(self._job_store))
+
+    def _build_jobs(self) -> LocalJobs | None:
+        subject = self.application.job_subject
+        if self._job_store is None or subject is None:
+            return None
+        return LocalJobs(
+            self._job_store,
+            self.host,
+            self.identities,
+            subject,
+            self.capabilities.job_specs,
+            self.capabilities.schedule_specs,
+            self.application.job_interval_seconds,
+            self.capabilities.permissions.job_access,
         )
 
     async def initialize(self) -> None:
@@ -141,6 +269,8 @@ class LocalRuntime:
             await self.observations.capture(
                 Actor("system"), "startup", incident, "succeeded", False
             )
+            if self.jobs is not None:
+                await self.jobs.start()
         except BaseException:
             await self.tables.aclose()
             await self.observations.aclose()
@@ -153,6 +283,18 @@ class LocalRuntime:
             self.application.assets,
             origin=f"http://127.0.0.1:{self.settings.port}",
             max_body_bytes=self.settings.max_body_bytes,
+            additional_routes=self._realtime_routes(),
+        )
+
+    def _realtime_routes(self) -> tuple[BaseRoute, ...]:
+        if self._broker is None:
+            return ()
+        identities = self.identities
+        return (
+            events_route(
+                self._broker,
+                lambda request: identities.resolve(request.cookies.get("batten_local")),
+            ),
         )
 
     def asgi(self) -> Starlette:
@@ -177,6 +319,8 @@ class LocalRuntime:
         await server.serve()
 
     async def aclose(self) -> None:
+        if self.jobs is not None:
+            await self.jobs.aclose()
         report = await self.host.aclose()
         if report.state != "closed":
             raise RuntimeError("local host still draining; resources retained")
@@ -184,4 +328,12 @@ class LocalRuntime:
         await self.observations.aclose()
 
 
-__all__ = ["LocalApplication", "LocalRuntime", "LocalSettings"]
+__all__ = [
+    "CapabilityProfile",
+    "LocalApplication",
+    "LocalRuntime",
+    "LocalSettings",
+    "PermissionsProfile",
+    "bind_permissions",
+    "load_profile",
+]

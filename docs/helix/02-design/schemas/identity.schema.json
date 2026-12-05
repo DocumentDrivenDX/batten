@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "batten.identity.settings",
+  "title": "batten.identity/1 requirement settings",
+  "description": "Version 1 takes no settings. The object is reserved so a later additive field keeps major 1.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {}
+}

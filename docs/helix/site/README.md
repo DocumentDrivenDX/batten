@@ -18,6 +18,15 @@ prefix. No runtime CDN, backend, analytics or external font is required.
 `verify.py` checks generated routes, local assets, fragments, social metadata and
 the version stamp. Do not hand-edit generated HTML.
 
+The Services page is generated from `docs/services.json`, so it cannot claim a service the
+repository does not contain, and the guides for each capability are published beside it. Guides
+use a small Markdown subset (headings, paragraphs, one-level lists, tables, fenced code, code
+spans, bold, italics and links), rendered by `mdlite.py`, which refuses anything else. A guide
+link to another guide, a repository file or a generated page resolves; a dangling one fails the
+build. `python3 scripts/check_docs.py`, part of `scripts/check.py`, also fails on broken links in
+any tracked Markdown, duplicate contract IDs, stale generated tables in `docs/SERVICES.md` and
+guides that never reach the site.
+
 Each guide page lists the design documents it draws on in `helix:source` comments;
 the build fails if a cited file is missing. The module/host controls on the home
 page illustrate the design and make no service calls.

@@ -72,6 +72,17 @@ request against both the forwarded email and subject. This profile supports
 explicit user mappings and expects the operator to approve the deployment files
 out of band.
 
+## Optional: declared jobs and schedules
+
+To run declared functions in Databricks jobs, pass `--jobs FILE` to the preparation
+script. The file holds `jobs`, `schedules`, `prefix` and `resource`. Add exactly one
+`service-principal:<id>` entry, with its roles, to the identities file; it is not a user and
+is excluded from App access. Print job definitions with
+`python -m batten.hosting.databricks job-definitions`, create them with
+`databricks jobs create --json`, and give each job `BATTEN_DATABASE_URL`,
+`BATTEN_ENVIRONMENT_SHA256`, `BATTEN_POSTGRES_RESOURCE` and `BATTEN_AUDIT_DIRECTORY`. This
+path has not been run against a workspace. See `docs/helix/guide/developer/jobs.md`.
+
 ## Provision and start
 
 Create a Databricks App and a dedicated Lakebase Autoscaling project with

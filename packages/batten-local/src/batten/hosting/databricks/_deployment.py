@@ -12,6 +12,7 @@ from typing import Any, cast
 
 from batten.contracts import ArtifactRef
 from batten.hosting.local.artifacts import parse_json, prepare_release
+from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 PROFILE = "umf.app.hosted-postgres/1"
@@ -22,6 +23,13 @@ REQUIREMENT = {
     "interface": {"id": "batten.data.relational", "version": "1"},
     "required": True,
 }
+JOBS_MODULE = {"id": "batten.databricks.jobs", "version": "0.1.0"}
+JOBS_PROVIDER = "batten.jobs.databricks"
+JOBS_REQUIREMENTS = {
+    "jobs": "batten.jobs.runs",
+    "schedules": "batten.jobs.schedules",
+}
+SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")
 MAX_ARCHIVE = 4 * 1024 * 1024
 
 
@@ -116,9 +124,8 @@ def principals(env: dict[str, Any], app: dict[str, Any]) -> dict[str, dict[str, 
         principal, subject, key = (binding[k] for k in ("principal", "subject", "key"))
         if (
             not isinstance(principal, str)
-            or not re.fullmatch(r"user:[^\s@,:]+@[^\s@,:]+", principal)
             or not isinstance(subject, str)
-            or not re.fullmatch(r"[0-9]+@[0-9]+", subject)
+            or not _identity_form(principal, subject)
             or not isinstance(key, str)
             or not key
             or len(key) > 256
@@ -127,20 +134,28 @@ def principals(env: dict[str, Any], app: dict[str, Any]) -> dict[str, dict[str, 
         ):
             raise ValueError("invalid or duplicate user identity binding")
         seen_subjects.add(subject)
-        email = principal.removeprefix("user:")
+        email = "" if SERVICE.fullmatch(principal) else principal.removeprefix("user:")
         people[principal] = {
             "id": subject,
             "key": key,
             "email": email,
-            "name": email,
+            "name": email or principal,
             "roles": [],
         }
-    if sorted(people) != sorted(entries):
+    if sorted(p for p in people if p.startswith("user:")) != sorted(entries):
         raise ValueError("identity bindings must match allowed users")
     assign_roles(people, roles, env["roles"])
     if any(not p["roles"] for p in people.values()):
         raise ValueError("allowed user has no declared role")
     return people
+
+
+def _identity_form(principal: str, subject: str) -> bool:
+    """A forwarded Databricks user, or a service principal whose subject is its own id."""
+    if re.fullmatch(r"user:[^\s@,:]+@[^\s@,:]+", principal):
+        return re.fullmatch(r"[0-9]+@[0-9]+", subject) is not None
+    service = SERVICE.fullmatch(principal)
+    return service is not None and service[1] == subject
 
 
 def assign_roles(
@@ -179,6 +194,77 @@ class Deployment:
     renderer: dict[str, bytes]
     title: str
     resource: str
+    jobs: JobsPlan | None = None
+
+
+@dataclass(frozen=True)
+class JobsPlan:
+    """Declared jobs and schedules, the Databricks binding that carries them, and who runs them."""
+
+    jobs: tuple[JobSpec, ...]
+    schedules: tuple[ScheduleSpec, ...]
+    prefix: str
+    run_as: str
+    resource: str
+
+    @property
+    def functions(self) -> frozenset[str]:
+        return frozenset(
+            [job.function for job in self.jobs]
+            + [schedule.function for schedule in self.schedules]
+        )
+
+
+def job_requirements(requires: object) -> dict[str, dict[str, Any]]:
+    """The jobs and schedules requirements after the relational one; settings are parsed."""
+    if not isinstance(requires, list) or requires[:1] != [REQUIREMENT]:
+        raise ValueError("unsupported application composition")
+    extras: dict[str, dict[str, Any]] = {}
+    for item in requires[1:]:
+        entry = object_fields(item, "id interface required settings", "requirement")
+        name = entry["id"]
+        expected = {"id": JOBS_REQUIREMENTS.get(name), "version": "1"}
+        if (
+            name in extras
+            or entry["interface"] != expected
+            or entry["required"] is not True
+            or not isinstance(entry["settings"], dict)
+        ):
+            raise ValueError("unsupported jobs requirement")
+        extras[name] = entry
+    return extras
+
+
+def parse_plan(
+    extras: dict[str, dict[str, Any]], operations: tuple[str, ...]
+) -> tuple[tuple[JobSpec, ...], tuple[ScheduleSpec, ...]]:
+    try:
+        jobs = parse_jobs(extras["jobs"]["settings"]) if "jobs" in extras else ()
+        schedules = (
+            parse_schedules(extras["schedules"]["settings"])
+            if "schedules" in extras
+            else ()
+        )
+    except JobsError:
+        raise ValueError("invalid jobs declaration") from None
+    functions = {job.function for job in jobs} | {s.function for s in schedules}
+    if not functions <= set(operations):
+        raise ValueError("job function is not an application operation")
+    return jobs, schedules
+
+
+def jobs_binding(
+    consumer: dict[str, str], requirement: str, resource: str, settings: object
+) -> dict[str, Any]:
+    return {
+        "consumer": consumer,
+        "requirement": requirement,
+        "provider": JOBS_PROVIDER,
+        "placement": "remote-worker",
+        "ownership": "borrowed",
+        "resource": resource,
+        "settings": settings,
+    }
 
 
 def load(directory: Path, archive: Path, approved_environment: str) -> Deployment:
@@ -202,22 +288,21 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         "version": host["version"],
     }:
         raise ValueError("deployment document pins differ")
-    if (
-        app["sdk"] != "batten/0.1"
-        or app["requires"] != [REQUIREMENT]
-        or app["hooks"] != []
-    ):
+    if app["sdk"] != "batten/0.1" or app["hooks"] != []:
         raise ValueError("unsupported application composition")
+    extras = job_requirements(app["requires"])
     if (
         host["mode"] != "standalone"
-        or host["modules"] != [MODULE]
+        or host["modules"] != [MODULE, *([JOBS_MODULE] if extras else [])]
         or host["identity"] != IDENTITY
         or host["limits"] != {"bytes": 1_048_576, "items": 1000, "depth": 32}
         or host["cohort"] != installed_cohort()
     ):
         raise ValueError("unsupported standalone host profile")
-    if not isinstance(host["bindings"], list) or len(host["bindings"]) != 1:
-        raise ValueError("exactly one PostgreSQL binding required")
+    if not isinstance(host["bindings"], list) or len(host["bindings"]) != 1 + len(
+        extras
+    ):
+        raise ValueError("exactly the declared bindings required")
     binding = object_fields(
         host["bindings"][0],
         "consumer requirement provider placement ownership resource settings",
@@ -254,14 +339,51 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     if env["release"] != release or app["artifacts"] != pins:
         raise ValueError("release or hosted artifact pins differ")
     doc = cast(dict[str, Any], parse_json(source.decode()))
+    people = principals(env, doc["extensions"]["umf.app"])
+    operations = tuple(command.value["operations"])
+    plan = _jobs_plan(host["bindings"][1:], extras, consumer, operations, people)
     return Deployment(
         artifact,
         command,
-        tuple(command.value["operations"]),
-        principals(env, doc["extensions"]["umf.app"]),
+        operations,
+        people,
         source,
         worker,
         renderer,
         title,
         resource,
+        plan,
     )
+
+
+def _jobs_plan(
+    bindings: list[Any],
+    extras: dict[str, dict[str, Any]],
+    consumer: dict[str, str],
+    operations: tuple[str, ...],
+    people: dict[str, dict[str, Any]],
+) -> JobsPlan | None:
+    services = [name for name in people if SERVICE.fullmatch(name)]
+    if not extras:
+        if services:
+            raise ValueError("service principal without a jobs requirement")
+        return None
+    jobs, schedules = parse_plan(extras, operations)
+    first = object_fields(
+        bindings[0],
+        "consumer requirement provider placement ownership resource settings",
+        "binding",
+    )
+    settings = object_fields(first["settings"], "prefix runAs", "jobs settings")
+    prefix, run_as, resource = settings["prefix"], settings["runAs"], first["resource"]
+    if (
+        not isinstance(prefix, str)
+        or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", prefix)
+        or run_as not in services
+        or services != [run_as]
+        or not isinstance(resource, str)
+        or not re.fullmatch(r"jobs:[\w./-]+", resource)
+        or bindings != [jobs_binding(consumer, n, resource, settings) for n in extras]
+    ):
+        raise ValueError("unsupported jobs binding")
+    return JobsPlan(jobs, schedules, prefix, run_as, resource)

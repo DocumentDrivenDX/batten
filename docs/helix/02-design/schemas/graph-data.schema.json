@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "batten.data.graph.settings",
+  "title": "Graph data requirement settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "graph": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "node_types": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,62}$"
+      }
+    },
+    "edge_types": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,62}$"
+      }
+    },
+    "history": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "required": [
+    "graph"
+  ]
+}

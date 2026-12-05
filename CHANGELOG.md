@@ -5,6 +5,23 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- Local default-allow for the permission ledger: `default_allow` approves every request as `local-default`, recorded in the log; a ledger with the normal policy refuses it; a local profile's `permissions` section turns it on.
+- Graph writes, ontology reads and invocations and service use are separate permission requests checked on every call, like the other capabilities.
+- A checked service inventory (`docs/services.json`, `docs/SERVICES.md`, the microsite's Services
+  page) and a request process for new services.
+- Capabilities an application declares and the operator binds: secrets and network egress wired
+  into the host (egress refuses every host the operator has not approved, and a secret goes only
+  to hosts paired with its purpose); scheduled jobs and background runs; notifications;
+  messaging; realtime channels; graph data; governed data; vector search; AI models; platform
+  assets; service binding; and the headless browser client (no sandbox provider yet).
+- `batten.permissions`: an append-only, hash-chained ledger of permission requests, decisions and
+  grants with no self-approval, roles by risk class and revocation. The host refuses an
+  application until its required permissions are approved and checks the ledger on every call.
+- Secrets and network egress contracts renumbered to CONTRACT-028 and CONTRACT-029; they
+  collided with CONTRACT-014 and CONTRACT-015.
+- The microsite renders lists, tables and code and publishes every capability guide; the docs check
+  fails on broken links, duplicate contract IDs, stale generated tables and unpublished guides.
+- CI runs the `check` job on Python 3.11 and uses `ty` for type checking.
 - UMF 0.10.15: `umf-core`, `umf-codegen` and `umf-access` move to the unified 0.10.x line
   (from 0.10.8, 0.10.8 and 0.1.0.dev8). Ranges are now `umf-access>=0.10.15,<0.11` and
   `umf-codegen>=0.10.15,<0.11`; the `lintel` extra pins both exactly. CI builds the generated

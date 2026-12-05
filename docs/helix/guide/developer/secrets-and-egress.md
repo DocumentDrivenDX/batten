@@ -1,0 +1,138 @@
+# Secrets and outbound calls
+
+`batten.secrets` and `batten.network.egress` ship in `novirhyza-batten`. They implement
+the capabilities `batten.secrets/1` ([CONTRACT-028](../../02-design/contracts/CONTRACT-028-secrets.md))
+and `batten.network.egress/1` ([CONTRACT-029](../../02-design/contracts/CONTRACT-029-network-egress.md)).
+`batten.capabilities.HostCapabilities` wires them into a host: it admits an application's
+declared settings against operator bindings, and issues a context per invocation (see
+"In a host"). Reading those settings from a host profile file is not built.
+
+## Secrets
+
+An application declares purposes, and the host binds each purpose to a key in a source.
+The application never sees a path, a vault or a value outside the call that reveals it.
+
+```python
+from pathlib import Path
+from batten.secrets import create_secrets, parse_requirements
+from batten.secrets.file import FileSecretSource
+
+requirements = parse_requirements(
+    [{"purpose": "crm-api", "description": "Token for the CRM API"}]
+)
+secrets = create_secrets(
+    requirements, {"crm-api": "crm-token"}, FileSecretSource(Path("/run/secrets"))
+)
+token = await secrets.resolve("crm-api")   # a Secret; str(), repr() and pickle hide it
+value = token.reveal()
+```
+
+An undeclared purpose is refused without reading the source. A missing or unreadable
+value reports the purpose only. A required purpose with no binding refuses admission.
+`FileSecretSource` reads one file per key inside its directory and refuses keys that
+escape it. Other sources implement `SecretSource.read(key)`.
+
+## Outbound calls
+
+```python
+from batten.network.egress import Caps, create_egress, parse_connections
+from batten.network.egress.https import HttpsTransport
+
+specs = parse_connections([{
+    "id": "crm",
+    "host": "api.example.com",
+    "methods": ["GET"],
+    "auth": {"secret": {"purpose": "crm-api"}},
+}])
+caps = Caps(
+    timeout_ms=5000,
+    approved_hosts=frozenset({"api.example.com"}),
+    secret_hosts={"crm-api": frozenset({"api.example.com"})},
+)
+egress = create_egress(specs, HttpsTransport(), caps, secrets=secrets)
+reply = await egress.connection("crm").request("GET", "/v1/items", query={"q": "open"})
+```
+
+The host adds the credential as a bearer token. The application supplies a path, never a
+host, and cannot set `Authorization`, `Cookie`, `Host` or framing headers. The transport
+uses TLS on port 443 and never follows a redirect; a redirect to another host is refused.
+Declared limits can lower the host's timeout and response-size caps, never raise them.
+A declaration only requests a host. `Caps.approved_hosts` is empty by default, so nothing is
+reachable until the operator names the host, and `Caps.secret_hosts` maps each secret purpose
+to the hosts that may receive it. Admission refuses a host that is not approved and a secret
+whose purpose is not paired with the connection's host, so a declaration cannot aim a bound
+secret at a server of its own choosing.
+
+## In a host
+
+```python
+from batten.capabilities import EgressBinding, HostCapabilities, SecretsBinding
+
+capabilities = HostCapabilities(
+    host,                      # batten.runtime.Host: answers scope_active(scope)
+    observations,              # required audit capture
+    {"secrets": [...], "connections": [...]},   # the application's declared settings
+    secrets=SecretsBinding({"crm-api": "crm-token"}, FileSecretSource(Path("/run/secrets"))),
+    egress=EgressBinding(HttpsTransport(), caps),
+)
+context = capabilities.context(scope)       # one per invocation scope
+token = await context.secrets().resolve("crm-api")
+reply = await context.egress().connection("crm").request("GET", "/v1/items")
+```
+
+Construction fails at admission with `capability_unavailable` when a required purpose has
+no binding, a connection needs credentials without a secrets binding, or connections are
+declared without an egress binding. Unknown setting keys and invalid shapes are refused.
+
+Every resolution and call is checked against the scope's lease: after the scope closes,
+drains or passes its deadline, both are refused as `permission_denied` before any source
+is read or request sent. Each resolution and call is written through the host's required
+capture as `secret:<purpose>` or `egress:<connection>` with the method and status. A
+failed capture fails the call. Values, URLs, headers and bodies are never captured.
+
+### Hooks
+
+A hook is Python that runs around an admitted operation with that call's context:
+
+```python
+async def fetch_items(call, context, proceed):
+    reply = await context.egress().connection("crm").request("GET", "/v1/items")
+    return await proceed()          # or return your own OperationOutcome
+
+LocalApplication(..., hooks={"approvals.list": fetch_items})
+```
+
+`with_hooks(execution, hooks, capabilities)` does the same for any host. Operations with no
+hook run unchanged. A hook for a call with no scope is refused as `no_scope` and never
+runs. The host has already admitted the call, checked identity and opened audit, and still
+applies its timeout. Hooks cannot wrap an execution that implements the request-scoped
+selected protocol; `with_hooks` raises `TypeError` for it.
+
+### Profile files
+
+`load_profile([base.json, site.json])` merges ordered JSON layers (later wins) into
+bindings; errors name the field, never a value:
+
+```json
+{
+  "secrets": {"directory": "/run/secrets", "purposes": {"crm-api": "crm-token"}},
+  "egress": {
+    "timeout_ms": 5000,
+    "response_bytes": 1048576,
+    "approved_hosts": ["api.example.com"],
+    "secret_hosts": {"crm-api": ["api.example.com"]}
+  }
+}
+```
+
+Use `"databricks_scope": "<scope>"` instead of `directory`, and pass
+`databricks_get=lambda scope, key: ...` (for example `dbutils.secrets.get`), to read a
+Databricks secret scope. `batten.secrets.databricks` imports no Databricks library.
+
+`LocalRuntime` builds one from `LocalApplication.capability_settings`, `.secrets` and
+`.egress`, and exposes it as `runtime.capabilities`.
+
+## Not built
+
+Private-network targets, a tested Databricks workspace client, and hooks in the approval
+desk (none uses them yet).

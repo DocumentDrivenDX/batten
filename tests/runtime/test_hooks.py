@@ -1,0 +1,113 @@
+from contextlib import asynccontextmanager
+
+from batten.capabilities import HostCapabilities, SecretsBinding, with_hooks
+from batten.contracts import (
+    Actor,
+    ArtifactRef,
+    HostConfig,
+    HostServices,
+    Operation,
+    OperationCall,
+    OperationOutcome,
+)
+from batten.runtime import create_host
+
+ARTIFACT = ArtifactRef("app", "digest")
+ALEX = Actor("alex")
+
+
+class Allow:
+    async def check(self, actor, operation):
+        return True
+
+
+class Capture:
+    def __init__(self):
+        self.frames = []
+
+    @asynccontextmanager
+    async def scope(self, actor, operation, invocation):
+        yield
+
+    async def capture(self, actor, operation, invocation, status, mutation):
+        self.frames.append((operation, status))
+
+
+class Echo:
+    def __init__(self):
+        self.calls = 0
+
+    async def prepare(self):
+        return None
+
+    async def invoke(self, call):
+        self.calls += 1
+        return OperationOutcome("succeeded", "x", {"inner": call.operation})
+
+    async def aclose(self):
+        return None
+
+
+class Source:
+    async def read(self, key):
+        return "fabricated-hook-secret"
+
+
+class Gate:
+    def __init__(self):
+        self.host = None
+
+    def scope_active(self, scope):
+        return self.host is not None and self.host.scope_active(scope)
+
+
+async def build(hooks):
+    capture, echo, gate = Capture(), Echo(), Gate()
+    caps = HostCapabilities(
+        gate,
+        capture,
+        {"secrets": [{"purpose": "crm-api", "description": "t"}]},
+        secrets=SecretsBinding({"crm-api": "k"}, Source()),
+    )
+    host = create_host(
+        HostConfig(ARTIFACT, (Operation("a", False), Operation("b", False)), 2, 5.0),
+        HostServices(Allow(), capture, with_hooks(echo, hooks, caps), "owned"),
+    )
+    gate.host = host
+    await host.start()
+    await host.admit(ARTIFACT)
+    return host, capture, echo
+
+
+async def test_hook_runs_with_a_scope_bound_context_and_can_proceed():
+    async def hook(call, context, proceed):
+        secret = await context.secrets().resolve("crm-api")
+        inner = await proceed()
+        return OperationOutcome(
+            "succeeded", inner.invocation, {"len": len(secret.reveal()), **inner.result}
+        )
+
+    host, capture, echo = await build({"a": hook})
+    scope = await host.open_scope(ALEX, "req-1")
+    result = await host.invoke(OperationCall("a", {}, ALEX, scope=scope))
+    assert result.status == "succeeded"
+    assert result.result == {"len": 22, "inner": "a"}
+    assert ("secret:crm-api", "resolved") in capture.frames
+    assert "fabricated-hook-secret" not in repr(capture.frames)
+    passthrough = await host.invoke(OperationCall("b", {}, ALEX, scope=scope))
+    assert passthrough.result == {"inner": "b"} and echo.calls == 2
+    await host.aclose()
+
+
+async def test_hook_without_a_scope_is_denied_and_never_runs():
+    ran = []
+
+    async def hook(call, context, proceed):
+        ran.append(1)
+        return await proceed()
+
+    host, _, echo = await build({"a": hook})
+    result = await host.invoke(OperationCall("a", {}, ALEX))
+    assert (result.status, result.code) == ("denied", "no_scope")
+    assert ran == [] and echo.calls == 0
+    await host.aclose()

@@ -1,0 +1,84 @@
+---
+ddx:
+  id: CONTRACT-021
+  type: contract
+  activity: design
+  authoring:
+    home: repo
+  links:
+    - id: batten.prd
+      kind: derived_from
+    - id: CONTRACT-003
+      kind: informed_by
+    - id: CONTRACT-004
+      kind: informed_by
+  schemas:
+    - id: batten.jobs.runs.settings
+      version: "0.1.0"
+      title: Background runs requirement settings
+      path: docs/helix/02-design/schemas/background-runs.schema.json
+      schemaFormat: json-schema
+---
+
+# CONTRACT-021: Background runs
+
+**Contract ID**: CONTRACT-021
+**Type**: host capability; built in `batten.jobs` (see ADR-018)
+**Version**: 0.1.0; capability `batten.jobs.runs/1`
+**Related**: PRD FR-18/22; CONTRACT-003/004
+
+## Purpose
+
+Run heavy or long work outside the request, and let the application trigger it, inspect it and read its record.
+
+## Scope and Boundaries
+
+Version 1 is a declared function started by the application or by a schedule, with bounded resources, a run handle and a durable run record. Distributed workflows, compensation and arbitrary shell are outside version 1. Workers receive admitted requests and revocable capabilities, never a host credential or raw database connection.
+
+Built as `batten.jobs` (guide: `guide/developer/jobs.md`). Differences from this design:
+
+- `Run.status`, `record` and `cancel` are coroutines; `Job.runs(limit)` lists history.
+- A run executes one declared operation as the application's batch service identity
+  (rule 2), so it is bounded by the host's per-call timeout. `timeout_ms` lowers it.
+- A running run is cancelled by flag: the supervisor stops it on its next tick, so
+  `cancel` on a running run returns `running` until then.
+- `max_concurrency` refuses a new run with `backpressure` locally; on Databricks the
+  overflow appears afterward as a failed run with code `backpressure`.
+- A run left `running` by a dead process is failed as `interrupted` and never re-run.
+- Added errors: `unknown_run`, `invalid_request`, `capability_unavailable`.
+
+## Normative Surface
+
+`background-runs.schema.json` owns the serialized settings shape.
+
+### Declaration
+
+Place the settings at `CapabilityRequirement.settings` with parent interface
+`{id: batten.jobs.runs, version: '1'}`. `jobs` is a list of `{id, function, timeout_ms?, max_concurrency?}`. Limits can lower, never raise, the host's caps. The host binds each declared item under
+`binding.settings` through CONTRACT-004; the application never names a backend,
+address or credential.
+
+### Client
+
+`batten.jobs.runs.job(context, id)` returns a `Job` with `start(inputs, *, run_key)` returning a `Run`, and `Run.status`, `cancel` and `record`. Context is host-authenticated invocation context; a client cannot supply an actor.
+
+### Rules
+
+1. `start` is idempotent by `run_key`.
+2. Event-started runs use the application's own declared authority and cannot impersonate an interactive caller.
+3. A denied call starts no worker.
+4. Run records are durable and readable only by those authorized for the job.
+
+## Error Semantics
+
+| Condition | Error | Retry |
+|-----------|-------|-------|
+| Job not declared | `unknown_job` | No |
+| Foreign or impersonating caller | `permission_denied` | No |
+| Timeout | `run_timeout` | Caller decides |
+| Capacity | `backpressure` | Yes |
+
+## Open Questions
+
+1. Resolved: there is no separate worker module; the supervisor and executor are part of the host binding.
+2. Run record retention. Open: the local store keeps every run, and Databricks applies its own retention.

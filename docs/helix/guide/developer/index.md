@@ -51,7 +51,7 @@ A provider must satisfy the required interface and exact compatibility checks. A
 
 ## Explore the design
 
-The local runtime preview delivers an approval desk and a visual application registry, with native UMF/Weft persistence on PostgreSQL 18. Four wheels package the runtime and ASGI transport, the optional object store, the local UMF/Weft host and the example app; they share one version. Local identities are development stubs, and the complete fleet remains a design goal. The interactive explorer illustrates the broader contracts and makes no service calls.
+The local runtime preview delivers an approval desk and a visual application registry, with native UMF/Weft persistence on PostgreSQL 18, and the capabilities an application can declare: secrets, egress, jobs, notifications, messaging, realtime, graph, governed data, vector search, AI models, platform assets, service binding and a permission ledger. The [Services page](services.html) lists each one, whether it ships or is only designed, and its known gaps. Local identities are development stubs, several providers have not run against a real workspace, and the complete fleet remains a design goal. The interactive explorer illustrates the broader contracts and makes no service calls.
 
 [Install the example](https://github.com/DocumentDrivenDX/batten/blob/main/README.md#install-and-run-the-example) or [read the example README](https://github.com/DocumentDrivenDX/batten/blob/main/examples/approval-desk/README.md).
 

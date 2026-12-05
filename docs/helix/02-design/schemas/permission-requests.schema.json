@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "batten.permissions.records",
+  "title": "Permission request and decision records",
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 128},
+    "risk": {"enum": ["routine", "external", "data", "standing", "credential"]},
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "application", "revision", "artifact_sha256", "key", "params", "params_sha256", "required", "risk", "requested_by", "requested_at"],
+      "properties": {
+        "id": {"$ref": "#/$defs/sha256"},
+        "application": {"$ref": "#/$defs/name"},
+        "revision": {"$ref": "#/$defs/name"},
+        "artifact_sha256": {"$ref": "#/$defs/sha256"},
+        "key": {"type": "string", "pattern": "^[a-z][a-z0-9-]*/[a-z][a-z0-9-]*/[^\\s]+$"},
+        "params": {"type": "object"},
+        "params_sha256": {"$ref": "#/$defs/sha256"},
+        "required": {"type": "boolean"},
+        "risk": {"$ref": "#/$defs/risk"},
+        "requested_by": {"$ref": "#/$defs/name"},
+        "requested_at": {"type": "string", "format": "date-time"},
+        "rationale": {"type": "string", "maxLength": 1000}
+      }
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "request", "outcome", "approver", "role", "decided_at", "expected_version"],
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "request": {"$ref": "#/$defs/sha256"},
+        "outcome": {"enum": ["approve", "deny"]},
+        "approver": {"$ref": "#/$defs/name"},
+        "role": {"$ref": "#/$defs/name"},
+        "decided_at": {"type": "string", "format": "date-time"},
+        "conditions": {"type": "object"},
+        "expires_at": {"type": "string", "format": "date-time"},
+        "note": {"type": "string", "maxLength": 1000},
+        "expected_version": {"type": "integer", "minimum": 0}
+      }
+    },
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "request", "params", "valid_from", "decisions"],
+      "properties": {
+        "id": {"$ref": "#/$defs/name"},
+        "request": {"$ref": "#/$defs/sha256"},
+        "params": {"type": "object"},
+        "valid_from": {"type": "string", "format": "date-time"},
+        "valid_until": {"type": "string", "format": "date-time"},
+        "decisions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/name"}}
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "at", "kind", "subject", "actor", "previous_hash", "hash"],
+      "properties": {
+        "seq": {"type": "integer", "minimum": 1},
+        "at": {"type": "string", "format": "date-time"},
+        "kind": {"enum": ["requested", "decided", "granted", "carried", "revoked", "expired", "withdrawn", "superseded", "envelope", "redacted"]},
+        "subject": {"type": "string"},
+        "actor": {"$ref": "#/$defs/name"},
+        "previous_hash": {"type": "string", "pattern": "^([a-f0-9]{64})?$"},
+        "hash": {"$ref": "#/$defs/sha256"}
+      }
+    }
+  },
+  "oneOf": [
+    {"$ref": "#/$defs/request"},
+    {"$ref": "#/$defs/decision"},
+    {"$ref": "#/$defs/grant"},
+    {"$ref": "#/$defs/event"}
+  ]
+}

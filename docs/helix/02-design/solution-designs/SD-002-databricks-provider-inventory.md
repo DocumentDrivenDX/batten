@@ -1,0 +1,137 @@
+---
+ddx:
+  id: SD-002
+  type: solution-design
+  activity: design
+  authoring:
+    home: repo
+  links:
+    - id: batten.prd
+      kind: derived_from
+    - id: ADR-011
+      kind: informed_by
+    - id: ADR-012
+      kind: informed_by
+    - id: ADR-018
+      kind: informed_by
+    - id: ADR-019
+      kind: informed_by
+---
+
+# SD-002: What each capability needs to run on Databricks
+
+**Status**: Inventory. Nothing here is built unless it says so, and nothing has run against a
+real workspace.
+
+The services must be implemented on Databricks. This records, from the code in this
+repository, what stands between each shipped or designed capability and a deployed Databricks
+app. Statements about the platform itself (what a Databricks app's filesystem keeps, which
+outbound ports it allows, whether an extension exists) come from general knowledge, not from
+a run here, and are marked **unverified**.
+
+## The first gap is the host, not a capability
+
+`batten.hosting.databricks` admits a release and serves operations, but it never builds
+`HostCapabilities` and runs no declared hooks. Only the local host
+(`batten.hosting.local`) constructs capabilities and wraps execution with `with_hooks`. So on a
+deployed app today none of the capabilities exist, including the five with a Databricks
+provider (governed data, scheduled jobs, background runs, secrets, the AI model). The secrets
+provider for a Databricks scope is reachable only through the local host profile, with an
+injected `databricks_get`. The jobs guide says the same: "deployed Databricks apps cannot use
+declared hooks".
+
+Everything below depends on this prerequisite:
+
+| Needed | Why |
+|---|---|
+| Admit the application's hooks and declared capability settings in the Databricks host | Nothing can call a capability otherwise |
+| Build `HostCapabilities` there from operator bindings, with the permission ledger as the gate | The use-time checks (CONTRACT-027) live in that construction |
+| Send capability audit into the host's own observation log | Audit must outlive the process |
+| Bind each person's identity through the capability context | Governed data refuses a service identity and needs the signed-in person's token |
+
+## The second gap is durable state
+
+Most shipped capabilities keep state in a SQLite file or in memory. A Databricks app's local
+disk is expected to be lost when the app restarts or moves (**unverified**), and an app may run
+more than one instance (**unverified**). SQLite and memory are therefore not acceptable for
+the permission ledger, messages, graph data and the like.
+
+The deployed host already requires a TLS PostgreSQL DSN for application data (`require_tls_dsn`
+in `hosted_worker.py`). A single family of PostgreSQL stores, one per existing `Store` or
+`Backend` protocol, would close most rows below with one connection and one set of
+credentials. Two cautions from the code: ADR-018 notes that the application's own PostgreSQL
+schema is UMF-managed with guard roles, so these stores need a schema and role of their own;
+and the same DSN is the application's data, so the operator must approve that sharing.
+
+## Every risky request goes through the approval ledger
+
+The permission ledger (CONTRACT-027) is the one place an application's risky requests are
+approved. A manifest only asks; nothing risky runs on a name an operator has not decided, on
+any host. Today that holds for egress hosts, secret sends and uses, job run-as, model aliases,
+notification and realtime channels, governed tables, messaging, vector and graph resources,
+platform requirements, graph writes, ontology reads and invocations, service use and browser
+sources, each checked on every call. Platform plan approval and `may_bind` are operator actions
+with their own records, not application requests. It does not hold for anything a new
+capability adds without a permission key. A rule for
+new work: a capability with a risky request has a permission key, or it does not ship.
+
+**Local: default allow, with a log.** Built as `batten.permissions.default_allow`. It submits
+what the manifest asks for and approves all of it as the named approver `local-default`, so
+the ledger records that nothing was reviewed. It is not an envelope, because envelopes cannot
+approve credentials; it needs a ledger built with `LOCAL_POLICY`, where a credential takes one
+`local-default` approval and nothing expires. A ledger with the normal policy refuses it, so a
+production ledger cannot be switched to it. The local host profile turns it on with a `permissions` section (`bind_permissions`); the Databricks host reads no profile. Not built: a command-line flag.
+
+**Databricks: see the requests, approve them in an app.** Not built.
+
+| Surface | What it is |
+|---|---|
+| Requests table | The PostgreSQL ledger store's projection of open and decided requests, with application, key, risk class, parameters, decisions, grants and expiry. Whether a Databricks dashboard can read it directly (for example through a Unity Catalog registration of the database) is **unverified**; otherwise the approval app shows the same table |
+| Dashboard | Read-only: open requests, age, decisions, grants nearing expiry, denials. A dashboard cannot approve |
+| Approval app | A Databricks app that signs the approver in through the forwarded identity, maps them to roles (for example from workspace group membership, **unverified**) and calls the ledger's decide operation. The existing rules apply: no self-approval, roles by risk class, two approvers for credentials, narrowing-only conditions |
+
+The ledger already refuses an approver without the role for the risk class; the app adds the
+interface, the role mapping and notification of new requests (notifications are not built for
+operators).
+
+## Per capability
+
+| Capability | Today | What a Databricks deployment needs | Open |
+|---|---|---|---|
+| Relational data | Hosted PostgreSQL by DSN works; Lakebase designed (architecture.md, ADR-011) | Qualify against a real workspace database; Lakebase credential and endpoint handling | Whether Lakebase or an external PostgreSQL is the target |
+| Identity | Forwarded-user headers resolved by `DatabricksIdentity`; the capability lists only the local ASGI provider | Register that resolver as the Databricks provider of `batten.identity/1` and pass it through the capability context | Service-principal identity has an empty email; the hosted worker's acceptance is unverified |
+| Object storage | Local filesystem only | A Volumes adapter over the Files API (CONTRACT-006): conditional publish, range reads, listing, upload recovery | Files API behavior with the app's credential, unverified |
+| Network egress | Standard-library HTTPS, host-independent | Wire it in the Databricks host; operator approvals through the ledger | Workspace network policy for app egress, unverified |
+| Secrets | Databricks scope provider exists | Wire it in the Databricks host; qualify against real scopes | Resource-based secret binding on Apps, unverified |
+| Ontology | Arras HTTP adapter, host-independent | Wire it in the Databricks host | Arras reachability from the app |
+| Governed data | Databricks SQL executor, fake-tested | Wire it; obtain each person's token; run against a warehouse | Token acquisition on Apps, unverified |
+| Scheduled jobs, background runs | Databricks Jobs backend and `batten-databricks job`, fake-tested | Hooks on the deployed app (prerequisite); schedule-firing recheck, which Jobs cannot call today | No firing hook in Databricks Jobs |
+| AI model | HTTPS provider, fake-tested | Wire it; run against a serving endpoint | Endpoint auth from an app |
+| Notifications | SMTP; idempotency and rate windows in memory | Durable idempotency store (PostgreSQL); a delivery backend that works from an app (SMTP outbound may not) | Outbound SMTP from Apps, unverified; chat backend not built |
+| Messaging | SQLite | PostgreSQL `Store` (ADR-011): leases, delayed retry, `transactional_publish` with application tables | The partial-index and locking behavior on Lakebase |
+| Service binding | SQLite binding store, operator-supplied catalog | PostgreSQL `Store`; catalog from the platform or Arras | Discovery through Arras, not built |
+| Graph data | SQLite | PostgreSQL store, or the Truss provider once a release carries the psycopg fix | Truss has no release with the fix (latest 0.0.55) |
+| Vector search | SQLite, exact ranking | PostgreSQL store with `pgvector`, or Databricks Vector Search | Whether Lakebase offers `pgvector`, unverified |
+| Realtime | In-memory broker, one process | A shared broker (PostgreSQL `LISTEN`/`NOTIFY` or the platform's own), or a documented single-instance limit | Instance count on Apps, unverified |
+| Permission requests | SQLite hash-chained ledger | PostgreSQL event store with the same hash-chain checks; this is the most urgent store, since approvals and audit must survive a restart | Whether an approver interface lives in the app or elsewhere |
+| Platform assets | Local files provider | `batten.databricks.platform` bundle provider (ADR-012): read-only plan, approval, apply, receipts | Bundle APIs the app's principal may call |
+| Headless browser | Client built; no provider | Child-process provider with request limiting (ADR-019) | How the browser binary reaches an app, unverified |
+
+## Suggested order
+
+1. **Host.** Hooks, capability construction, audit and ledger binding in the Databricks host.
+   Without this no capability can be exercised on Databricks at all. The approval ledger
+   must be the gate from the first capability.
+2. **Durable stores and approval.** The PostgreSQL store family, starting with the permission
+   ledger, then the requests table and approval app, then messaging, service binding, notification idempotency and graph.
+3. **Wire what already exists.** Secrets, egress, governed data, model, identity and jobs, then
+   qualify each against a real workspace.
+4. **Providers that need new platform code.** Volumes object storage, the bundle provider,
+   vector search and realtime.
+5. **Headless browser.** After the host can run it and its dependencies (ADR-019).
+
+## Verification
+
+A capability is not shipped on Databricks until a run against a real workspace passes and that
+run is repeatable in CI or a documented nightly job. The inventory (`docs/services.json`)
+records Databricks as a provider host only after that.

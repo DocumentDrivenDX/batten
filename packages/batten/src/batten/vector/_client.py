@@ -1,0 +1,222 @@
+"""Client for `batten.search.vector/1` (CONTRACT-026): ranked matches the caller may read."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Protocol, TypeVar
+
+from batten.contracts import Actor
+
+from ._values import (
+    EVERYONE,
+    IDENT,
+    CollectionSpec,
+    Item,
+    Match,
+    Scalar,
+    VectorError,
+    check_vector,
+)
+
+T = TypeVar("T")
+
+
+class Backend(Protocol):
+    """Storage and ranking. `subject` is the caller; a backend must hide what they may not read."""
+
+    async def upsert(
+        self, spec: CollectionSpec, items: Sequence[Item], subject: str
+    ) -> int: ...
+
+    async def delete(
+        self, spec: CollectionSpec, ids: Sequence[str], subject: str
+    ) -> int: ...
+
+    async def query(
+        self,
+        spec: CollectionSpec,
+        vector: tuple[float, ...],
+        k: int,
+        fields: Mapping[str, Scalar],
+        subject: str,
+    ) -> Sequence[Match]: ...
+
+
+class Authority(Protocol):
+    async def check(self, operation: str) -> None: ...
+    async def observe(self, operation: str, outcome: str, mutation: bool) -> None: ...
+
+
+@dataclass(frozen=True)
+class Limits:
+    """Host caps: results per query and items per upsert or delete."""
+
+    max_k: int = 100
+    max_batch: int = 100
+
+
+def _scalar(value: object) -> Scalar:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        if isinstance(value, float) and value != value:
+            raise VectorError("invalid_value", "field")
+        return value
+    raise VectorError("invalid_value", "field")
+
+
+class Collection:
+    def __init__(self, owner: Vectors, spec: CollectionSpec) -> None:
+        self._owner, self.spec = owner, spec
+
+    async def upsert(self, items: Sequence[Item]) -> int:
+        """Add or replace items; returns how many. Each item names who may read its source."""
+        return await self._owner.upsert(self.spec, items)
+
+    async def delete(self, ids: Sequence[str]) -> int:
+        return await self._owner.delete(self.spec, ids)
+
+    async def query(
+        self,
+        vector: Sequence[float],
+        *,
+        k: int = 10,
+        filter: Mapping[str, object] | None = None,
+    ) -> Sequence[Match]:
+        """The `k` best matches the caller may read, highest score first.
+
+        `filter` is equality on declared `filter_fields`.
+        """
+        return await self._owner.query(self.spec, vector, k, filter or {})
+
+
+class Vectors:
+    def __init__(
+        self,
+        specs: Sequence[CollectionSpec],
+        backend: Backend,
+        limits: Limits,
+        actor: Actor,
+        authority: Authority | None = None,
+    ) -> None:
+        self._specs = {spec.id: spec for spec in specs}
+        self._backend, self._limits = backend, limits
+        self._actor, self._authority = actor, authority
+
+    def collection(self, id: str) -> Collection:
+        spec = self._specs.get(id)
+        if spec is None:
+            raise VectorError("unknown_collection", id)
+        return Collection(self, spec)
+
+    def _item(self, spec: CollectionSpec, item: Item) -> Item:
+        if not isinstance(item, Item) or not IDENT.fullmatch(str(item.id)):
+            raise VectorError("invalid_request", "id")
+        readers = item.readers
+        if not isinstance(readers, Sequence) or isinstance(readers, (str, bytes)):
+            raise VectorError("invalid_request", "readers")
+        if not readers or not all(isinstance(r, str) and r for r in readers):
+            raise VectorError("invalid_request", "readers")
+        fields = self._fields(spec, item.fields)
+        vector = check_vector(item.vector, spec.dimensions)
+        return Item(item.id, vector, tuple(dict.fromkeys(readers)), fields)
+
+    @staticmethod
+    def _fields(
+        spec: CollectionSpec, fields: Mapping[str, object]
+    ) -> dict[str, Scalar]:
+        if not isinstance(fields, Mapping):
+            raise VectorError("invalid_value", "fields")
+        if not set(fields) <= set(spec.filter_fields):
+            raise VectorError("invalid_value", "field")
+        return {k: _scalar(v) for k, v in fields.items()}
+
+    async def upsert(self, spec: CollectionSpec, items: Sequence[Item]) -> int:
+        if (
+            not isinstance(items, Sequence)
+            or not 1 <= len(items) <= self._limits.max_batch
+        ):
+            raise VectorError("limit_exceeded", "items")
+        found = [self._item(spec, i) for i in items]
+        if len({i.id for i in found}) != len(found):
+            raise VectorError("invalid_request", "ids")
+        subject = self._actor.subject
+        return await self._run(
+            f"vector:upsert:{spec.id}",
+            True,
+            lambda: self._backend.upsert(spec, found, subject),
+        )
+
+    async def delete(self, spec: CollectionSpec, ids: Sequence[str]) -> int:
+        if not isinstance(ids, Sequence) or not 1 <= len(ids) <= self._limits.max_batch:
+            raise VectorError("limit_exceeded", "ids")
+        if not all(isinstance(i, str) and IDENT.fullmatch(i) for i in ids):
+            raise VectorError("invalid_request", "ids")
+        subject = self._actor.subject
+        return await self._run(
+            f"vector:delete:{spec.id}",
+            True,
+            lambda: self._backend.delete(spec, list(ids), subject),
+        )
+
+    async def query(
+        self,
+        spec: CollectionSpec,
+        vector: Sequence[float],
+        k: int,
+        fields: Mapping[str, object],
+    ) -> Sequence[Match]:
+        if type(k) is not int or k < 1:
+            raise VectorError("invalid_request", "k")
+        if k > self._limits.max_k:
+            raise VectorError("limit_exceeded", "k")
+        point = check_vector(vector, spec.dimensions)
+        wanted = self._fields(spec, fields)
+        subject = self._actor.subject
+        return await self._run(
+            f"vector:query:{spec.id}",
+            False,
+            lambda: self._backend.query(spec, point, k, wanted, subject),
+        )
+
+    async def _run(
+        self, name: str, mutation: bool, call: Callable[[], Awaitable[T]]
+    ) -> T:
+        outcome = "ok"
+        try:
+            if self._authority is not None:
+                await self._authority.check(name)
+            try:
+                return await call()
+            except VectorError:
+                raise
+            except Exception:
+                raise VectorError("unavailable", name) from None
+        except VectorError as error:
+            outcome = error.code
+            raise
+        finally:
+            if self._authority is not None:
+                await self._authority.observe(name, outcome, mutation)
+
+
+def can_read(readers: Sequence[str], subject: str) -> bool:
+    """The access rule backends apply: the caller is named, or the item is for everyone."""
+    return subject in readers or EVERYONE in readers
+
+
+class VectorContext(Protocol):
+    def vectors(self) -> Vectors: ...
+
+
+def collection(context: VectorContext, id: str) -> Collection:
+    return context.vectors().collection(id)
+
+
+def create_vectors(
+    specs: Sequence[CollectionSpec],
+    backend: Backend,
+    limits: Limits,
+    actor: Actor,
+    authority: Authority | None = None,
+) -> Vectors:
+    return Vectors(specs, backend, limits, actor, authority)

@@ -1,0 +1,268 @@
+"""What a manifest's settings declare, parsed once, and the permissions that implies."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from batten.browser import Declaration as BrowserDeclaration
+from batten.browser import parse_declaration as parse_browser
+from batten.governed import SourceSpec
+from batten.governed import parse_settings as parse_governed
+from batten.graph import GraphSpec, parse_graph
+from batten.jobs import JobSpec, ScheduleSpec, parse_jobs, parse_schedules
+from batten.messaging import Requirement as MessagingRequirement
+from batten.messaging import parse_requirements as parse_messaging
+from batten.model import AliasSpec, parse_aliases
+from batten.network.egress import ConnectionSpec, parse_connections
+from batten.notify import ChannelSpec as NotifySpec
+from batten.notify import parse_channels
+from batten.ontology import OntologySpec, parse_ontology
+from batten.permissions import Draft
+from batten.platform import Manifest, parse_manifest
+from batten.realtime import ChannelSpec as RealtimeSpec
+from batten.realtime import RealtimeError
+from batten.realtime import parse_channels as parse_realtime
+from batten.secrets import SecretRequirement, parse_requirements
+from batten.vector import CollectionSpec, parse_collections
+
+
+@dataclass(frozen=True)
+class Declared:
+    connections: tuple[ConnectionSpec, ...] = ()
+    secrets: tuple[SecretRequirement, ...] = ()
+    aliases: tuple[AliasSpec, ...] = ()
+    channels: tuple[NotifySpec, ...] = ()
+    realtime: tuple[RealtimeSpec, ...] = ()
+    jobs: tuple[JobSpec, ...] = ()
+    schedules: tuple[ScheduleSpec, ...] = ()
+    sources: tuple[SourceSpec, ...] = ()
+    messages: tuple[MessagingRequirement, ...] = ()
+    collections: tuple[CollectionSpec, ...] = ()
+    graph: GraphSpec | None = None
+    platform: Manifest | None = None
+    browser: BrowserDeclaration | None = None
+    ontology: OntologySpec | None = None
+    consumer: str = ""
+
+
+def _consumer(settings: Mapping[str, object]) -> str:
+    """The declared service consumer; the wiring validates the declaration strictly."""
+    declared = settings.get("service_binding")
+    name = declared.get("consumer") if isinstance(declared, Mapping) else None
+    return name if isinstance(name, str) else ""
+
+
+def _realtime(settings: Mapping[str, object]) -> tuple[RealtimeSpec, ...]:
+    if "realtime" not in settings:
+        return ()
+    declared = settings["realtime"]
+    if not isinstance(declared, Mapping) or set(declared) != {"channels"}:
+        raise RealtimeError("invalid_request", "realtime")
+    return parse_realtime(declared["channels"])
+
+
+def parse_declared(settings: Mapping[str, object]) -> Declared:
+    """Parse the settings the way `HostCapabilities` does, and keep only the specs."""
+
+    return Declared(
+        parse_connections(settings.get("connections", ())),
+        parse_requirements(settings.get("secrets", ())),
+        parse_aliases(settings["model"]) if "model" in settings else (),
+        parse_channels(settings["channels"]) if "channels" in settings else (),
+        _realtime(settings),
+        parse_jobs(settings.get("jobs", ())),
+        parse_schedules(settings.get("schedules", ())),
+        parse_governed(settings["governed_data"])
+        if "governed_data" in settings
+        else (),
+        parse_messaging(settings["messaging"]) if "messaging" in settings else (),
+        parse_collections(settings["vector_search"])
+        if "vector_search" in settings
+        else (),
+        parse_graph(settings["graph_data"]) if "graph_data" in settings else None,
+        parse_manifest(settings["platform_assets"])
+        if "platform_assets" in settings
+        else None,
+        parse_browser(settings["browser"]) if "browser" in settings else None,
+        parse_ontology(settings["ontology"]) if "ontology" in settings else None,
+        _consumer(settings),
+    )
+
+
+def _egress(declared: Declared) -> list[Draft]:
+    found: list[Draft] = []
+    for spec in declared.connections:
+        params: dict[str, object] = {"methods": sorted(spec.methods)}
+        if spec.timeout_ms is not None:
+            params["timeout_ms"] = spec.timeout_ms
+        if spec.response_bytes is not None:
+            params["response_bytes"] = spec.response_bytes
+        found.append(Draft(f"egress/host/{spec.host}", params, True, "external"))
+        if spec.secret_purpose is not None:
+            key = f"secrets/send/{spec.secret_purpose}@{spec.host}"
+            drawn: dict[str, object] = {
+                "purpose": spec.secret_purpose,
+                "host": spec.host,
+            }
+            found.append(Draft(key, drawn, True, "credential"))
+    return found
+
+
+def _jobs(declared: Declared) -> list[Draft]:
+    by_function: dict[str, dict[str, list[object]]] = {}
+    for job in declared.jobs:
+        entry = by_function.setdefault(job.function, {"jobs": [], "schedules": []})
+        entry["jobs"].append(job.id)
+    for item in declared.schedules:
+        entry = by_function.setdefault(item.function, {"jobs": [], "schedules": []})
+        entry["schedules"].append({
+            "id": item.id,
+            "when": item.when,
+            "timezone": item.timezone,
+        })
+    return [
+        Draft(f"jobs/run-as/{name}", dict(entry), True, "standing")
+        for name, entry in sorted(by_function.items())
+    ]
+
+
+def drafts_from(declared: Declared) -> tuple[Draft, ...]:
+    """The permissions a manifest asks for, by capability. Deterministic and pure."""
+    found = _egress(declared) + _jobs(declared)
+    found += [
+        Draft(f"secrets/use/{s.purpose}", {}, s.required, "credential")
+        for s in declared.secrets
+    ]
+    found += [
+        Draft(
+            f"model/alias/{a.id}",
+            {
+                "structured": a.structured,
+                **(
+                    {"max_output_tokens": a.max_output_tokens}
+                    if a.max_output_tokens
+                    else {}
+                ),
+            },
+            True,
+            "data",
+        )
+        for a in declared.aliases
+    ]
+    found += [
+        Draft(
+            f"notify/channel/{c.id}",
+            {"kind": c.kind, "templates": list(c.templates)},
+            True,
+            "external",
+        )
+        for c in declared.channels
+    ]
+    found += [
+        Draft(f"realtime/channel/{c.id}", {"scope": c.scope}, True, "routine")
+        for c in declared.realtime
+    ]
+    found += [
+        Draft(
+            f"governed/table/{s.id}",
+            {"table": s.table, "access": s.access, "columns": list(s.columns)},
+            True,
+            "data",
+        )
+        for s in declared.sources
+    ]
+    found += [
+        Draft(
+            f"messaging/resource/{m.resource}",
+            {
+                "mode": m.mode,
+                "operations": sorted(m.operations),
+                "subscriptions": list(m.subscriptions),
+            },
+            True,
+            "routine",
+        )
+        for m in declared.messages
+    ]
+    found += [
+        Draft(
+            f"vector/resource/{c.id}",
+            {"dimensions": c.dimensions, "metric": c.metric},
+            True,
+            "routine",
+        )
+        for c in declared.collections
+    ]
+    if declared.graph is not None:
+        graph = declared.graph
+        params: dict[str, object] = {
+            "node_types": sorted(graph.node_types),
+            "edge_types": sorted(graph.edge_types),
+            "history": graph.history,
+        }
+        found.append(Draft(f"graph/resource/{graph.graph}", params, True, "routine"))
+        # Writes are a separate, riskier request than reading.
+        found.append(Draft(f"graph/write/{graph.graph}", params, True, "data"))
+    if declared.ontology is not None:
+        found += [
+            Draft(f"ontology/read/{m}", {}, True, "data")
+            for m in sorted(declared.ontology.modules)
+        ]
+        found += [
+            Draft(f"ontology/invoke/{a}", {}, True, "data")
+            for a in sorted(declared.ontology.actions)
+        ]
+    if declared.consumer:
+        found.append(
+            Draft(
+                f"services/consumer/{declared.consumer}",
+                {"consumer": declared.consumer},
+                True,
+                "data",
+            )
+        )
+    if declared.browser is not None:
+        browser = declared.browser
+        found += [
+            Draft(
+                f"browser/source/{s.id}",
+                {
+                    "connection": s.connection,
+                    "formats": sorted(browser.formats),
+                    "max_pages": browser.max_pages,
+                },
+                True,
+                "external",
+            )
+            for s in browser.sources
+        ]
+    if declared.platform is not None:
+        found += [
+            Draft(
+                f"platform/requirement/{r.id}",
+                {
+                    "access": list(r.access),
+                    "interface": [r.interface.id, r.interface.version],
+                },
+                r.required,
+                "data",
+            )
+            for r in declared.platform.requirements
+        ]
+    return tuple(found)
+
+
+def permission_drafts(settings: Mapping[str, object]) -> tuple[Draft, ...]:
+    """The permissions a manifest's capability settings ask for; submit them to the ledger."""
+    return drafts_from(parse_declared(settings))
+
+
+def guard_names(declared: Declared) -> dict[str, str]:
+    """The one declared name behind a graph's and a consumer's operations."""
+    names: dict[str, str] = {}
+    if declared.graph is not None:
+        names["graph"] = declared.graph.graph
+    if declared.consumer:
+        names["services"] = declared.consumer
+    return names

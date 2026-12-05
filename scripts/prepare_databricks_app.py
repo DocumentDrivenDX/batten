@@ -9,6 +9,8 @@ from typing import Any
 
 from batten.hosting.databricks._deployment import (
     IDENTITY,
+    JOBS_MODULE,
+    JOBS_REQUIREMENTS,
     MAX_ARCHIVE,
     MODULE,
     PROFILE,
@@ -16,6 +18,7 @@ from batten.hosting.databricks._deployment import (
     bounded,
     digest,
     installed_cohort,
+    jobs_binding,
     load,
     object_fields,
     pin,
@@ -42,10 +45,46 @@ def write_descriptor(directory: Path, kind: str, payload: dict[str, Any]) -> byt
     return content
 
 
-def prepare(bundle: Path, folder: Path, identity_file: Path, resource: str) -> str:
+def read_jobs(path: Path | None) -> dict[str, Any]:
+    """Declarations (`jobs`, `schedules`) plus where they are bound (`prefix`, `resource`)."""
+    if path is None:
+        return {}
+    value = parse_json(bounded(path).decode())
+    allowed = {"jobs", "schedules", "prefix", "resource"}
+    if not isinstance(value, dict) or not set(value) <= allowed:
+        raise ValueError("unsupported jobs file")
+    if not {"prefix", "resource"} <= set(value) or not set(value) & set(
+        JOBS_REQUIREMENTS
+    ):
+        raise ValueError("jobs file needs prefix, resource and jobs or schedules")
+    return value
+
+
+def job_requirements(declared: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": name,
+            "interface": {"id": interface, "version": "1"},
+            "required": True,
+            "settings": {name: declared[name]},
+        }
+        for name, interface in JOBS_REQUIREMENTS.items()
+        if name in declared
+    ]
+
+
+def prepare(
+    bundle: Path,
+    folder: Path,
+    identity_file: Path,
+    resource: str,
+    jobs_file: Path | None = None,
+) -> str:
     archive = bounded(bundle, MAX_ARCHIVE)
     artifact, _, _, source = prepare_release(archive)
     release = pin(artifact.id, source)
+    declared = read_jobs(jobs_file)
+    extras = job_requirements(declared)
     identities = object_fields(
         parse_json(bounded(identity_file).decode()),
         "identityBindings roles",
@@ -68,12 +107,21 @@ def prepare(bundle: Path, folder: Path, identity_file: Path, resource: str) -> s
             {
                 "id": f"{artifact.id}.composition",
                 "sdk": "batten/0.1",
-                "requires": [REQUIREMENT],
+                "requires": [REQUIREMENT, *extras],
                 "artifacts": artifacts,
                 "hooks": [],
             },
         ),
     )
+    services = [
+        entry["principal"]
+        for entry in identities["identityBindings"]
+        if entry["principal"].startswith("service-principal:")
+    ]
+    settings = {
+        "prefix": declared.get("prefix"),
+        "runAs": services[0] if services else None,
+    }
     host = pin(
         f"{artifact.id}.databricks-apps",
         write_descriptor(
@@ -82,7 +130,7 @@ def prepare(bundle: Path, folder: Path, identity_file: Path, resource: str) -> s
             {
                 "id": f"{artifact.id}.databricks-apps",
                 "mode": "standalone",
-                "modules": [MODULE],
+                "modules": [MODULE, *([JOBS_MODULE] if extras else [])],
                 "identity": IDENTITY,
                 "limits": {"bytes": 1_048_576, "items": 1000, "depth": 32},
                 "cohort": installed_cohort(),
@@ -95,7 +143,13 @@ def prepare(bundle: Path, folder: Path, identity_file: Path, resource: str) -> s
                         "ownership": "borrowed",
                         "resource": resource,
                         "settings": {},
-                    }
+                    },
+                    *(
+                        jobs_binding(
+                            consumer, item["id"], declared["resource"], settings
+                        )
+                        for item in extras
+                    ),
                 ],
             },
         ),
@@ -109,7 +163,11 @@ def prepare(bundle: Path, folder: Path, identity_file: Path, resource: str) -> s
             "release": release,
             "host": {**host, "version": "1"},
             "access": {
-                "use": [entry["principal"] for entry in identities["identityBindings"]],
+                "use": [
+                    entry["principal"]
+                    for entry in identities["identityBindings"]
+                    if entry["principal"].startswith("user:")
+                ],
                 "manage": [],
             },
             "publish": {"publishers": [], "approvers": [], "approval": "none"},
@@ -128,8 +186,15 @@ def main() -> None:
     parser.add_argument("directory", type=Path)
     parser.add_argument("identities", type=Path)
     parser.add_argument("resource")
+    parser.add_argument(
+        "--jobs",
+        type=Path,
+        help="declared jobs and schedules, with prefix and resource",
+    )
     args = parser.parse_args()
-    print(prepare(args.bundle, args.directory, args.identities, args.resource))
+    print(
+        prepare(args.bundle, args.directory, args.identities, args.resource, args.jobs)
+    )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,186 @@
+"""Permissions in the host: derive egress approvals from grants, refuse unmet required
+permissions at admission, and check the ledger at every call."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+
+from batten.jobs import ScheduleSpec
+from batten.network.egress import Permit
+from batten.permissions import GrantSet, Ledger, LiveGrants, PermissionsError
+
+from ._authority import PermissionGate, ScopeGate
+from ._bindings import EgressBinding
+from ._declared import Declared, guard_names
+
+GUARDED = {
+    "vector": "vector/resource",
+    "messaging": "messaging/resource",
+    "realtime": "realtime/channel",
+    "notify": "notify/channel",
+    "model": "model/alias",
+    "governed": "governed/table",
+    "platform": "platform/requirement",
+    "browser": "browser/source",
+}
+SINGLE = frozenset({"graph", "ontology", "services"})
+_CODES = {
+    "denied": "permission_denied",
+    "revoked": "permission_revoked",
+    "expired": "permission_expired",
+}
+
+
+@dataclass(frozen=True)
+class PermissionBindingConfig:
+    """Operator configuration: the ledger, the application revision it governs, and the
+    grants read from it just before the host starts."""
+
+    ledger: Ledger
+    application: str
+    revision: str
+    grants: GrantSet
+
+
+class PermissionGuard:
+    """Maps a capability's operation name to its permission key and asks the ledger."""
+
+    def __init__(
+        self,
+        live: LiveGrants,
+        keys: frozenset[str],
+        functions: Mapping[str, str] | None = None,
+        names: Mapping[str, str] | None = None,
+    ) -> None:
+        self._live, self._keys = live, keys
+        self._functions = dict(functions or {})
+        self._names = dict(names or {})
+
+    def _key(self, operation: str) -> str | None:
+        parts = operation.split(":")
+        if parts[0] == "jobs":
+            function = self._functions.get(parts[2]) if len(parts) > 2 else None
+            return None if function is None else f"jobs/run-as/{function}"
+        if parts[0] in SINGLE:
+            return self._single(parts)
+        prefix = GUARDED.get(parts[0])
+        if prefix is None:
+            return ""
+        if len(parts) > 2:
+            return f"{prefix}/{parts[2]}"
+        return None
+
+    def _single(self, parts: list[str]) -> str | None:
+        """Capabilities with one declared name: a graph's writes are asked for apart from
+        its reads, a consumer covers every requirement it uses, and ontology access is per
+        module for reads and per action for invocations."""
+        head = parts[0]
+        if head == "ontology":
+            if len(parts) == 3 and parts[1] in ("read", "invoke"):
+                return f"ontology/{parts[1]}/{parts[2]}"
+            return None
+        name = self._names.get(head)
+        if name is None:
+            return None
+        if head == "services":
+            return f"services/consumer/{name}"
+        return f"graph/{'write' if parts[1:] == ['apply'] else 'resource'}/{name}"
+
+    async def allowed(self, operation: str) -> bool:
+        if operation.startswith("secret:"):
+            return await self._secret(operation.removeprefix("secret:"))
+        key = self._key(operation)
+        if key == "":
+            return True
+        if key is None:
+            return False
+        if key not in self._keys:
+            return False
+        return await self._live.allowed(key)
+
+    async def _secret(self, purpose: str) -> bool:
+        key = f"secrets/use/{purpose}"
+        return key not in self._keys or await self._live.allowed(key)
+
+    async def egress(self, host: str, purpose: str | None) -> bool:
+        if not await self._live.allowed(f"egress/host/{host}"):
+            return False
+        if purpose is None:
+            return True
+        return await self._live.allowed(f"secrets/send/{purpose}@{host}")
+
+
+class PermissionRuntime:
+    """Passes everything through when no ledger is bound, so existing hosts are unchanged."""
+
+    def __init__(
+        self,
+        binding: PermissionBindingConfig | None,
+        keys: frozenset[str],
+        declared: Declared,
+    ) -> None:
+        self._binding, self._keys = binding, keys
+        self._guard: PermissionGuard | None = None
+        if binding is not None:
+            live = LiveGrants(binding.ledger, binding.application, binding.revision)
+            self._guard = PermissionGuard(
+                live,
+                keys,
+                {x.id: x.function for x in (*declared.jobs, *declared.schedules)},
+                guard_names(declared),
+            )
+
+    def gate(self, gate: ScopeGate) -> ScopeGate:
+        if self._guard is None:
+            return gate
+        return PermissionGate(gate, self._guard)
+
+    @property
+    def egress_permit(self) -> Permit | None:
+        """Asked before every request; None when no ledger is bound."""
+        return None if self._guard is None else self._guard.egress
+
+    async def job_access(self, schedule: ScheduleSpec) -> bool:
+        """The supervisor's per-firing check: stop a schedule whose grant was revoked."""
+        guard = self._guard
+        return guard is None or await guard.allowed(f"jobs:start:{schedule.id}")
+
+    def egress(
+        self, binding: EgressBinding | None, declared: Declared
+    ) -> EgressBinding | None:
+        """Hosts and secret-to-host pairs come from approved grants, never from the binding."""
+        grants = self._binding.grants if self._binding else None
+        if grants is None or binding is None:
+            return binding
+        approved = {i.key: i for i in grants.items if i.status == "approved"}
+        hosts = frozenset(
+            k.split("/", 2)[2] for k in approved if k.startswith("egress/host/")
+        )
+        paired: dict[str, set[str]] = {}
+        for key in approved:
+            if key.startswith("secrets/send/"):
+                purpose, _, host = key.split("/", 2)[2].partition("@")
+                paired.setdefault(purpose, set()).add(host)
+        for spec in declared.connections:
+            item = approved.get(f"egress/host/{spec.host}")
+            allowed = item.params.get("methods") if item else None
+            if isinstance(allowed, list) and not spec.methods <= set(map(str, allowed)):
+                raise PermissionsError("permission_denied", f"methods of {spec.host}")
+        caps = replace(
+            binding.caps,
+            approved_hosts=hosts,
+            secret_hosts={p: frozenset(h) for p, h in paired.items()},
+        )
+        return replace(binding, caps=caps)
+
+    def require(self, declared_keys: dict[str, bool]) -> None:
+        """Refuse the application while a required permission is not approved."""
+        if self._binding is None:
+            return
+        status = {i.key: i.status for i in self._binding.grants.items}
+        for key, required in sorted(declared_keys.items()):
+            found = status.get(key, "pending")
+            if required and found != "approved":
+                code = _CODES.get(found, "permission_pending")
+                raise PermissionsError(code, key)

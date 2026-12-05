@@ -216,6 +216,26 @@ source implementation; no new wire schema or exporter is selected here.
 | Signal, logging and diagnostic setup | `batten.dev` supervisor and injected diagnostic sink; host async lifecycle |
 | Source lookup/import-path mutation | Installed public packages; no checkout-discovery replacement |
 
+### Capability interfaces
+
+Two host-facing ports are named, versioned capability interfaces that an application
+may require and a host binds to a provider (see CONTRACT-003 and CONTRACT-004). The
+service inventory in `docs/services.json` records their providers.
+
+| Interface | Port | Promise |
+|-----------|------|---------|
+| `batten.data.relational/1` | `batten.tables.TablePort`: `prepare`, `execute(actor, operation, inputs, key, phase, mutation)`, `aclose` | Operations on an application's own records run for the calling `Actor`, and a mutation outcome is recoverable from its original invocation |
+| `batten.identity/1` | `batten.contracts.Identity`: `check(actor, operation)` | Each operation is allowed or refused for the calling `Actor` before it runs |
+
+**Identity, proposed additions (not built).** Version 1 may gain, without a major change,
+optional `Actor` claims for organisation groups and a provider that reads the identity a
+managed host forwards in request headers, so that Databricks Apps and the studio share
+one carrier. No code reads groups today. Operations stay allowed or refused through
+`Identity.check`; a claim never grants access by itself.
+
+A major version changes only for a breaking change; additive changes keep the same
+major. A provider lists the majors it supports in the inventory.
+
 ## Precedence and Compatibility
 
 Owner rulings and PRD govern scope; this contract governs the proposed public

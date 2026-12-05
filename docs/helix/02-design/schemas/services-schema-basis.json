@@ -54,7 +54,7 @@
   "gap": "Inspected business packs and actions describe domain data and operations, not Batten application exports, dependencies and deployment binding. Native core suffices for the five records; no new UMF vocabulary or ontology engine is selected.",
   "limits": [
     "Core schema checks declaration structure only",
-    "Relationship cardinality, revision integrity, visibility and authority require CONTRACT-008 semantic checks",
+    "Relationship cardinality, revision integrity, visibility and authority require CONTRACT-010 semantic checks",
     "No Python instance codecs, Arras registration or provider profile is qualified"
   ]
 }
