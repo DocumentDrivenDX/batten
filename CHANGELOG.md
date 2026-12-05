@@ -3,6 +3,13 @@
 All distributions share one version and one `v*` tag. Versions before 0.1.0a3 were
 separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
+## Unreleased
+
+- UMF 0.10.15: `umf-core`, `umf-codegen` and `umf-access` move to the unified 0.10.x line
+  (from 0.10.8, 0.10.8 and 0.1.0.dev8). Ranges are now `umf-access>=0.10.15,<0.11` and
+  `umf-codegen>=0.10.15,<0.11`; the `lintel` extra pins both exactly. CI builds the generated
+  executor from the `umf-v0.10.15` source and no longer builds `umf_access` from source.
+
 ## 0.1.0a3 - 2026-11-11
 
 First release from PyPI.
