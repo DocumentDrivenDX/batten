@@ -54,7 +54,10 @@ class DatabricksBindings:
 
     `ledger` must be durable: the store says so with `durable = True`. None of the stores in
     this repository does yet (SQLite and memory are refused), so a host that needs
-    capabilities cannot start until a PostgreSQL store exists (SD-002, second gap)."""
+    capabilities cannot start until a PostgreSQL store exists (SD-002, second gap).
+
+    `egress` should come from `egress_binding()` in `_egress.py`, which keeps the address
+    policy on and leaves host approval to the ledger."""
 
     ledger: Store
     policy: Policy = field(default_factory=Policy)
