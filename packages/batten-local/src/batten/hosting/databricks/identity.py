@@ -9,7 +9,7 @@ Two faces, one `check`:
   It never arrives over HTTP.
 
 The person's forwarded access token is held for the one request that carries it, in a
-`TokenVault`, and `VaultCredentials` hands it to governed data for that person's own call and
+`TokenVault`, and `ForwardedCredentials` hands it to governed data for that person's own call and
 nobody else's. Nothing here is durable. `Actor.delegation` is not used for the token: the
 generated UMF providers refuse an actor that carries one."""
 
@@ -24,8 +24,9 @@ from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Protocol, cast
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, build_opener
 from urllib.request import Request as HttpRequest
-from urllib.request import urlopen
 
 from batten.contracts import Actor
 from starlette.requests import Request
@@ -95,7 +96,7 @@ class TokenVault:
         return "TokenVault()"
 
 
-class VaultCredentials:
+class ForwardedCredentials:
     """`batten.governed.Credentials`: the person's own token from the vault.
 
     A batch actor, a service identity and anyone other than the person whose request is in
@@ -108,7 +109,7 @@ class VaultCredentials:
         return self._vault.token_for(actor)
 
     def __repr__(self) -> str:
-        return "VaultCredentials()"
+        return "ForwardedCredentials()"
 
 
 class TokenVerifier(Protocol):
@@ -117,11 +118,21 @@ class TokenVerifier(Protocol):
     def __call__(self, token: str) -> Awaitable[tuple[str, str] | None]: ...
 
 
+class _NoRedirect(HTTPRedirectHandler):
+    """A redirect would carry the bearer token to another host; refuse it."""
+
+    def redirect_request(self, *args: object, **kwargs: object) -> None:
+        return None
+
+
+_OPENER = build_opener(_NoRedirect)
+
+
 class WorkspaceMe:
     """Verifies a token by asking the workspace who it belongs to (SCIM `Me`).
 
     The caller sends only the token it was given, to the workspace host the deployment names,
-    with a short timeout and a small response cap. Any failure is `None`: unknown, never
+    to the workspace host only (no redirects), with a short timeout and a small response cap. Any failure is `None`: unknown, never
     "let it through"."""
 
     path = "/api/2.0/preview/scim/v2/Me"
@@ -135,9 +146,9 @@ class WorkspaceMe:
     def _fetch(self, token: str) -> tuple[str, str] | None:
         request = HttpRequest(self._url, headers={"Authorization": f"Bearer {token}"})
         try:
-            with urlopen(request, timeout=self._timeout) as response:
+            with _OPENER.open(request, timeout=self._timeout) as response:
                 body = response.read(self._limit + 1)
-        except (OSError, ValueError):
+        except (OSError, ValueError, HTTPError):
             return None
         if len(body) > self._limit:
             return None
@@ -219,7 +230,7 @@ class DatabricksIdentities:
             else JobIdentity(deployment, deployment.jobs)
         )
         self.vault = TokenVault(clock=clock)
-        self.credentials = VaultCredentials(self.vault)
+        self.credentials = ForwardedCredentials(self.vault)
         self._verifier, self._ttl, self._clock = verifier, verification_ttl, clock
         self._verified: dict[str, tuple[str, str, float]] = {}
 
@@ -307,6 +318,6 @@ __all__ = [
     "JobIdentity",
     "TokenVault",
     "TokenVerifier",
-    "VaultCredentials",
+    "ForwardedCredentials",
     "WorkspaceMe",
 ]

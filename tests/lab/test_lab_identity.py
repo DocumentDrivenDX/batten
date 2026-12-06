@@ -3,7 +3,7 @@ the batch actor and the credentials the way a host does, and uses governed data 
 
 Identity is not a `HostCapabilities` binding. A host supplies `HostServices.identity` and the
 capabilities see only the resulting `ExecutionScope.principal`; the one thing a capability
-receives from the provider is the person's credential, through `VaultCredentials`."""
+receives from the provider is the person's credential, through `ForwardedCredentials`."""
 
 from dataclasses import replace
 
@@ -12,7 +12,7 @@ from batten.asgi import LocalIdentities
 from batten.capabilities import GovernedBindingConfig, HostCapabilities
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.governed import GovernedError, source
-from batten.hosting.databricks.identity import TokenVault, VaultCredentials
+from batten.hosting.databricks.identity import ForwardedCredentials, TokenVault
 from conftest import SETTINGS, Capture, Gate
 
 SAM = Actor("user:sam@example.org", session="1@2")
@@ -21,7 +21,7 @@ TOKEN = "tok-sam"
 
 def context_for(bindings, vault: TokenVault, actor: Actor):
     governed = GovernedBindingConfig(
-        bindings["governed"].executor, VaultCredentials(vault)
+        bindings["governed"].executor, ForwardedCredentials(vault)
     )
     capture = Capture()
     rest = {name: value for name, value in bindings.items() if name != "governed"}

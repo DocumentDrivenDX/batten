@@ -97,7 +97,7 @@
     "JobIdentity",
     "TokenVault",
     "TokenVerifier",
-    "VaultCredentials",
+    "ForwardedCredentials",
     "WorkspaceMe"
   ],
   "batten.runtime": [

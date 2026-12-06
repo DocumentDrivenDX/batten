@@ -19,9 +19,9 @@ from batten.hosting.databricks._deployment import Deployment, action_grants, loa
 from batten.hosting.databricks._gate import RequestGate
 from batten.hosting.databricks.identity import (
     DatabricksIdentities,
+    ForwardedCredentials,
     TokenVault,
     TokenVerifier,
-    VaultCredentials,
     WorkspaceMe,
 )
 from starlette.applications import Starlette
@@ -286,8 +286,10 @@ async def test_a_duplicated_token_header_holds_nothing(deployment: Deployment) -
 def test_the_vault_hands_the_token_to_one_person_and_expires() -> None:
     now = [100.0]
     vault = TokenVault(ttl_seconds=30.0, clock=lambda: now[0])
-    credentials = VaultCredentials(vault)
-    assert repr(vault) == "TokenVault()" and repr(credentials) == "VaultCredentials()"
+    credentials = ForwardedCredentials(vault)
+    assert (
+        repr(vault) == "TokenVault()" and repr(credentials) == "ForwardedCredentials()"
+    )
     with vault.hold(PERSON, TOKEN):
         assert TOKEN not in repr(vault)
         assert vault.token_for(PERSON) == TOKEN
@@ -361,3 +363,39 @@ def test_verification_is_chosen_by_the_operator() -> None:
 async def test_the_workspace_verifier_fails_closed() -> None:
     me = WorkspaceMe("unreachable.invalid", timeout=0.2)
     assert await me("tok") is None
+
+
+async def test_the_workspace_verifier_never_follows_a_redirect() -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    received: list[str | None] = []
+
+    class Target(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            received.append(self.headers.get("authorization"))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"id": "123", "userName": "person@example.org"}')
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    target = HTTPServer(("127.0.0.1", 0), Target)
+
+    class Redirect(Target):
+        def do_GET(self) -> None:
+            self.send_response(302)
+            self.send_header("location", f"http://127.0.0.1:{target.server_port}/x")
+            self.end_headers()
+
+    first = HTTPServer(("127.0.0.1", 0), Redirect)
+    for server in (target, first):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        me = WorkspaceMe(f"127.0.0.1:{first.server_port}", scheme="http")
+        assert await me("tok") is None
+        assert received == []
+    finally:
+        target.shutdown()
+        first.shutdown()

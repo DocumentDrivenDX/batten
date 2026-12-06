@@ -42,7 +42,7 @@ warehouse or a PostgreSQL database.
 | Admit the application's hooks and declared capability settings | See "What is admitted" below |
 | Build `HostCapabilities` from operator bindings, with the permission ledger as the gate | `compose_capabilities` submits the manifest's requests to the ledger, reads the grants and builds the capabilities behind them. Construction is shared with the local host: `batten.capabilities.compose` (`compose`, `LateGate`, `CapabilityBindings`), which `LocalRuntime` now uses too |
 | Send capability audit into the host's own observation log | The host's `LocalObservations` is the capture passed to the capabilities, so capability audit lands in the same `audit.jsonl` as operation audit. It outlives the process only if `BATTEN_AUDIT_DIRECTORY` is on storage that does (an app's local disk may not be, **unverified**) |
-| Bind each person's identity through the capability context | `DatabricksIdentities` (`batten.hosting.databricks.identity`) is the Databricks provider of `batten.identity/1`. It holds the person's forwarded access token for the one request in a `TokenVault`, and `VaultCredentials` gives it only to that person's own call: a service identity, a batch actor or any other person gets none, so governed data is refused |
+| Bind each person's identity through the capability context | `DatabricksIdentities` (`batten.hosting.databricks.identity`) is the Databricks provider of `batten.identity/1`. It holds the person's forwarded access token for the one request in a `TokenVault`, and `ForwardedCredentials` gives it only to that person's own call: a service identity, a batch actor or any other person gets none, so governed data is refused |
 
 ### What is admitted, and what stays refused
 
