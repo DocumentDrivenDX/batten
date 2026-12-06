@@ -6,6 +6,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from batten.asgi import LocalIdentities
 from batten.capabilities import HostCapabilities, JobsBindingConfig
 from batten.contracts import (
     Actor,
@@ -16,7 +17,6 @@ from batten.contracts import (
     OperationCall,
     OperationOutcome,
 )
-from batten.hosting.local._identity import LocalIdentities
 from batten.hosting.local._jobs import LocalJobs
 from batten.jobs import StoreBackend, job
 from batten.jobs.sqlite import SqliteStore

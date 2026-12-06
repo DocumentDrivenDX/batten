@@ -42,7 +42,7 @@ warehouse or a PostgreSQL database.
 | Admit the application's hooks and declared capability settings | See "What is admitted" below |
 | Build `HostCapabilities` from operator bindings, with the permission ledger as the gate | `compose_capabilities` submits the manifest's requests to the ledger, reads the grants and builds the capabilities behind them. Construction is shared with the local host: `batten.capabilities.compose` (`compose`, `LateGate`, `CapabilityBindings`), which `LocalRuntime` now uses too |
 | Send capability audit into the host's own observation log | The host's `LocalObservations` is the capture passed to the capabilities, so capability audit lands in the same `audit.jsonl` as operation audit. It outlives the process only if `BATTEN_AUDIT_DIRECTORY` is on storage that does (an app's local disk may not be, **unverified**) |
-| Bind each person's identity through the capability context | `DatabricksIdentity` (`batten.hosting.databricks._identity`) is the Databricks provider of `batten.identity/1`. It holds the person's forwarded access token for the one request, and `ForwardedCredentials` gives it only to that person's own call: a service identity, a batch actor or any other person gets none, so governed data is refused |
+| Bind each person's identity through the capability context | `DatabricksIdentities` (`batten.hosting.databricks.identity`) is the Databricks provider of `batten.identity/1`. It holds the person's forwarded access token for the one request in a `TokenVault`, and `ForwardedCredentials` gives it only to that person's own call: a service identity, a batch actor or any other person gets none, so governed data is refused |
 
 ### What is admitted, and what stays refused
 
@@ -135,7 +135,7 @@ operators).
 | Capability | Today | What a Databricks deployment needs | Open |
 |---|---|---|---|
 | Relational data | Hosted PostgreSQL by DSN works; Lakebase designed (architecture.md, ADR-011) | Qualify against a real workspace database; Lakebase credential and endpoint handling | Whether Lakebase or an external PostgreSQL is the target |
-| Identity | Forwarded-user headers resolved by `DatabricksIdentity`; the capability lists only the local ASGI provider | Register that resolver as the Databricks provider of `batten.identity/1` and pass it through the capability context | Service-principal identity has an empty email; the hosted worker's acceptance is unverified |
+| Identity | Forwarded-user headers resolved by `DatabricksIdentities`, with per-operation role grants; the capability lists only the local ASGI provider until the identity probe has run | Run `scripts/probes/identity_probe.py` on the dev workspace, then record the provider | Service-principal identity has an empty email; the hosted worker's acceptance is unverified |
 | Object storage | Local filesystem only | A Volumes adapter over the Files API (CONTRACT-006): conditional publish, range reads, listing, upload recovery | Files API behavior with the app's credential, unverified |
 | Network egress | Standard-library HTTPS, host-independent | Wire it in the Databricks host; operator approvals through the ledger | Workspace network policy for app egress, unverified |
 | Secrets | Databricks scope provider exists | Wire it in the Databricks host; qualify against real scopes | Resource-based secret binding on Apps, unverified |

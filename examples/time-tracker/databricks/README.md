@@ -83,6 +83,14 @@ is excluded from App access. Print job definitions with
 `BATTEN_ENVIRONMENT_SHA256`, `BATTEN_POSTGRES_RESOURCE` and `BATTEN_AUDIT_DIRECTORY`. This
 path has not been run against a workspace. See `docs/helix/guide/developer/jobs.md`.
 
+## Identity verification
+
+The app requires `BATTEN_IDENTITY_VERIFICATION` (set to `headers` in `app.yaml`). `headers`
+trusts the Databricks Apps proxy to set `x-forwarded-email` and `x-forwarded-user`; `token`
+also asks the workspace (`/api/2.0/preview/scim/v2/Me`) whether the forwarded access token
+belongs to that person and needs user authorization enabled on the app. Neither has run on a
+workspace; `scripts/probes/identity_probe.py` is the probe.
+
 ## Provision and start
 
 Create a Databricks App and a dedicated Lakebase Autoscaling project with

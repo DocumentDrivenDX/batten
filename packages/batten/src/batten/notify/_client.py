@@ -2,23 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import string
-from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Protocol, TypeVar
 
 from batten.contracts import Actor
 
-from ._values import ChannelSpec, Message, NotifyError, Receipt
+from ._values import (
+    ChannelSpec,
+    Message,
+    NotifyError,
+    Receipt,
+    idempotency_digest,
+    valid_address,
+)
 
 KEY = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 MAX_VALUES = 32
 MAX_VALUE_CHARS = 1024
 T = TypeVar("T")
-Clock = Callable[[], datetime]
 
 
 class Authority(Protocol):
@@ -48,56 +53,80 @@ class Template:
 
 @dataclass(frozen=True)
 class Limits:
-    """At most `sends` accepted messages per channel in any `window_seconds`."""
+    """Operator ceilings for one channel. Every count is per `window_seconds` unless noted.
+
+    `sends` accepted sends per channel, `per_recipient` per recipient identity, `daily`
+    per channel in any 86,400 seconds. `None` means no such ceiling."""
 
     sends: int = 100
     window_seconds: float = 60.0
+    per_recipient: int | None = None
+    daily: int | None = None
+
+    def __post_init__(self) -> None:
+        counts = (self.sends, self.per_recipient, self.daily)
+        if any(c is not None and (type(c) is not int or c < 1) for c in counts):
+            raise ValueError("limits must be positive integers")
+        if not self.window_seconds > 0:
+            raise ValueError("limits window_seconds must be positive")
+
+
+@dataclass(frozen=True)
+class Reservation:
+    """Proof that this caller holds the claim on one key; `token` is random."""
+
+    channel: str
+    key: str
+    recipient: str
+    token: str
+
+
+class SendLedger(Protocol):
+    """Idempotency keys and ceilings. Delivery is at most one concurrent attempt per key and
+    at-least-once overall: a crash after the provider accepted and before `commit` lets a
+    later attempt send again once the lease ends."""
+
+    async def claim(
+        self,
+        channel: str,
+        key: str,
+        recipient: str,
+        template: str,
+        limits: Limits,
+        lease_seconds: float,
+    ) -> Receipt | Reservation:
+        """Reserve `key` and take one token from every applicable window, atomically.
+
+        A key already accepted returns its first `Receipt` (`invalid_request` if the
+        recipient or template differs); a live claim is `backpressure("in_flight")`; a full
+        window is `backpressure(channel)` and changes nothing."""
+        ...
+
+    async def commit(self, reservation: Reservation, provider_id: str) -> Receipt:
+        """Mark the key accepted. `unavailable` if the claim was lost to another attempt."""
+        ...
+
+    async def release(self, reservation: Reservation) -> None:
+        """Give the key back so a retry can claim it at once. Idempotent."""
+        ...
 
 
 @dataclass(frozen=True)
 class ChannelBinding:
+    """Operator binding for one channel.
+
+    `recipients` is an allowlist of identities (`None`: every identity the directory can
+    address). `lease_seconds` must exceed the backend's worst-case delivery time."""
+
     backend: Backend
     templates: Mapping[str, Template]
+    limits: Limits = Limits()
+    recipients: frozenset[str] | None = None
+    lease_seconds: float = 120.0
 
-
-class Ledger:
-    """Idempotency keys and rate windows, shared by every context of one host.
-
-    In memory: a restart forgets keys, so a retry across a restart can send again.
-    """
-
-    def __init__(
-        self,
-        limits: Limits = Limits(),
-        clock: Clock = lambda: datetime.now(UTC),
-        capacity: int = 10_000,
-    ) -> None:
-        self.limits, self._clock, self._capacity = limits, clock, capacity
-        self._receipts: OrderedDict[tuple[str, str], Receipt] = OrderedDict()
-        self._window: dict[str, deque[datetime]] = {}
-
-    def now(self) -> datetime:
-        return self._clock()
-
-    def seen(self, channel: str, key: str) -> Receipt | None:
-        return self._receipts.get((channel, key))
-
-    def take(self, channel: str) -> None:
-        """Count one send against the window, or raise `backpressure`."""
-        now = self._clock()
-        window = self._window.setdefault(channel, deque())
-        while (
-            window and (now - window[0]).total_seconds() >= self.limits.window_seconds
-        ):
-            window.popleft()
-        if len(window) >= self.limits.sends:
-            raise NotifyError("backpressure", channel)
-        window.append(now)
-
-    def record(self, receipt: Receipt) -> None:
-        self._receipts[(receipt.channel, receipt.key)] = receipt
-        while len(self._receipts) > self._capacity:
-            self._receipts.popitem(last=False)
+    def __post_init__(self) -> None:
+        if not self.lease_seconds > 0:
+            raise ValueError("lease_seconds must be positive")
 
 
 def _text(value: object) -> str:
@@ -147,7 +176,7 @@ class Notifications:
         specs: Sequence[ChannelSpec],
         bindings: Mapping[str, ChannelBinding],
         directory: Directory,
-        ledger: Ledger,
+        ledger: SendLedger,
         actor: Actor,
         authority: Authority | None = None,
     ) -> None:
@@ -190,27 +219,52 @@ class Notifications:
         binding = self._bindings[spec.id]
         if template not in spec.templates or template not in binding.templates:
             raise NotifyError("unknown_channel", template)
-        previous = self._ledger.seen(spec.id, key)
-        if previous is not None:
-            return previous
-        subject, body = _render(binding.templates[template], values)
-        address = await self._directory.address(recipient, spec.kind)
-        if address is None:
+        recipients = binding.recipients
+        if recipients is not None and recipient not in recipients:
             raise NotifyError("recipient_refused", spec.id)
-        self._ledger.take(spec.id)
-        try:
-            provider_id = await binding.backend.deliver(
-                Message(spec.id, spec.kind, address, subject, body)
-            )
-        except NotifyError:
-            raise
-        except Exception:
-            raise NotifyError("unavailable", spec.id) from None
-        receipt = Receipt(
-            spec.id, recipient, key, "accepted", provider_id, self._ledger.now()
+        subject, text = _render(binding.templates[template], values)
+        address = await self._directory.address(recipient, spec.kind)
+        if address is None or (spec.kind == "email" and not valid_address(address)):
+            raise NotifyError("recipient_refused", spec.id)
+        if not 0 < len(address) <= 254 or not address.isprintable():
+            raise NotifyError("recipient_refused", spec.id)
+        claimed = await self._ledger.claim(
+            spec.id, key, recipient, template, binding.limits, binding.lease_seconds
         )
-        self._ledger.record(receipt)
-        return receipt
+        if isinstance(claimed, Receipt):
+            return claimed
+        message = Message(
+            spec.id, spec.kind, address, subject, text, idempotency_digest(spec.id, key)
+        )
+        try:
+            provider_id = await binding.backend.deliver(message)
+        except BaseException as error:
+            await self._release(claimed)
+            if isinstance(error, NotifyError):
+                raise
+            if isinstance(error, Exception):
+                raise NotifyError("unavailable", spec.id) from None
+            raise
+        return await self._commit(claimed, provider_id)
+
+    async def _release(self, reservation: Reservation) -> None:
+        try:
+            await asyncio.shield(self._ledger.release(reservation))
+        except Exception:
+            pass  # the lease expires on its own
+
+    async def _commit(self, reservation: Reservation, provider_id: str) -> Receipt:
+        for attempt in range(2):
+            try:
+                return await asyncio.shield(
+                    self._ledger.commit(reservation, provider_id)
+                )
+            except NotifyError:
+                raise
+            except Exception:
+                if attempt:
+                    break
+        raise NotifyError("unavailable", reservation.channel)
 
     async def _run(self, name: str, call: Callable[[], Awaitable[T]]) -> T:
         outcome = "ok"
@@ -238,7 +292,7 @@ def create_notify(
     specs: Sequence[ChannelSpec],
     bindings: Mapping[str, ChannelBinding],
     directory: Directory,
-    ledger: Ledger,
+    ledger: SendLedger,
     actor: Actor,
     authority: Authority | None = None,
 ) -> Notifications:

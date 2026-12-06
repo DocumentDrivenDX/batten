@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ class Message:
     address: str
     subject: str
     body: str
+    idempotency: str = ""
 
 
 @dataclass(frozen=True)
@@ -78,3 +80,25 @@ def parse_channels(settings: object) -> tuple[ChannelSpec, ...]:
     if len({c.id for c in found}) != len(found):
         raise NotifyError("invalid_request", "channels")
     return found
+
+
+_ADDRESS_FORBIDDEN = frozenset(" \t\r\n,;<>\"'()[]\\")
+
+
+def valid_address(address: str) -> bool:
+    """One mailbox only: a single `@`, no whitespace, comma, semicolon, bracket, quote or
+    control character, at most 254 characters. A comma or newline cannot reach a second
+    recipient."""
+    if not 3 <= len(address) <= 254 or address.count("@") != 1:
+        return False
+    local, _, domain = address.partition("@")
+    if not local or not domain or domain.startswith(".") or domain.endswith("."):
+        return False
+    return not any(
+        c in _ADDRESS_FORBIDDEN or not c.isprintable() or ord(c) < 33 for c in address
+    )
+
+
+def idempotency_digest(channel: str, key: str) -> str:
+    """Hex SHA-256 of channel and key: what a provider may see, never the raw key."""
+    return hashlib.sha256(f"{channel}\0{key}".encode()).hexdigest()

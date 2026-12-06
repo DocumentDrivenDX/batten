@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from batten.governed import Credentials, Executor
 from batten.graph import Backend as GraphBackend
@@ -12,7 +12,8 @@ from batten.messaging import Limits as MessagingLimits
 from batten.messaging import PayloadCodec, Store
 from batten.model import AliasBinding, Spend
 from batten.network.egress import Caps, Transport
-from batten.notify import ChannelBinding, Directory, Ledger
+from batten.notify import ChannelBinding, Directory, SendLedger
+from batten.notify.memory import MemorySendLedger
 from batten.ontology import Backend as OntologyBackend
 from batten.realtime import Broker
 from batten.secrets import SecretSource
@@ -69,7 +70,7 @@ class NotifyBindingConfig:
 
     channels: Mapping[str, ChannelBinding]
     directory: Directory
-    ledger: Ledger = Ledger()
+    ledger: SendLedger = field(default_factory=MemorySendLedger)
 
 
 @dataclass(frozen=True)

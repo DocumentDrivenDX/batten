@@ -6,11 +6,10 @@ operator-approved page to PNG or PDF with bounded time and size. It is designed 
 application whose author you do not trust, so a manifest only *asks* and the operator
 *approves* each source by binding it.
 
-**Nothing renders until a provider exists.** Batten ships the client, the admission rules,
-the limits and a conformance catalogue. It does not ship a browser provider or its request filters.
-Until a provider passes the conformance cases against a real browser, treat the capability as
-enforced but unqualified. Request limiting is the boundary; it does not contain a renderer
-exploit (CONTRACT-025 "Residual risk").
+**The local host has one provider: `batten.chromium`**, `chrome-headless-shell` driven over the
+DevTools protocol on a pipe, with request limiting as the boundary. It is qualified on macOS only (see
+"Qualify a sandbox"). The Databricks host has no provider yet, so nothing renders there. Request
+limiting does not contain a renderer exploit (CONTRACT-025 "Residual risk").
 
 ## Declare
 
@@ -97,23 +96,68 @@ stops one source without touching the others.
 Each source is a request, `browser/source/<id>`, in the permission ledger (risk class
 `external`), and every render checks the ledger, so revoking the grant stops the next render.
 
+## The Chromium provider (local host)
+
+```python
+from batten.chromium import ChromiumConfig, SourceConfig
+
+LocalApplication(..., browser=ChromiumConfig(
+    {"brand": SourceConfig(sandbox=ID, hosts=("brand.example.com/public",), approved_by="ops")},
+    binary=Path("/opt/batten/chrome-headless-shell/chrome-headless-shell"),
+    sha256="<64 hex>",
+))
+```
+
+- **The binary is pinned.** `sha256` (or the digest recorded in `batten/chromium/pins.json`, which
+  holds only placeholders until a build is chosen) must match the file or nothing renders. Batten
+  downloads nothing. The host never reads the environment for the path or the digest.
+- **A binding cannot lie about the binary.** The provider computes `sandbox`
+  (`chrome-headless-shell/<version>/<sha256 prefix>/sandbox`), `profile` (`renderer-v1`) and `proxy`
+  (`inproc-connect-v1`); the host refuses to start (`unknown_source`) when a source says otherwise or when
+  the browser's own sandbox cannot start. An operator who accepts running without it writes the
+  same sandbox string with `+nosandbox` appended, which is the approval ADR-019 asks for.
+- **Three layers, all of which must agree.** Chromium's resolver rules; a per-job loopback proxy that
+  allows `CONNECT host:443` to approved hosts only, resolves once, requires every answer to be a public
+  address (the Azure wire server and metadata ranges are denied explicitly) and connects to the checked
+  address; and a DevTools interceptor that checks scheme, method (GET, HEAD, OPTIONS), host, port, path
+  prefix and the request count for every request, including redirects and out-of-process frames.
+- **Refused outright in version 1:** WebSockets, workers (the Fetch domain cannot be enabled on them, so
+  their requests cannot be checked), dialogs, downloads, popups and any navigation to a scheme other
+  than `https`.
+- **The browser's environment is empty:** only `HOME` and `TMPDIR` (a fresh profile and a directory
+  removed afterwards) and `LANG`, so no host secret reaches Chromium.
+- **Memory is a watchdog, not `RLIMIT_AS`:** Chromium reserves huge address ranges. A process-tree
+  poll (`ps`) kills the group on resident memory, process count or disk use; `RLIMIT_CPU` and
+  `RLIMIT_FSIZE` are kernel backstops. A poll can miss a fast burst, so the claim is bounded damage.
+- **WebSocket refusal is detection, not prevention:** the handshake is not paused, so bytes can reach an
+  approved host before the job is killed.
+- **Same-user reads of the host's environment:** on Linux the provider sets `PR_SET_DUMPABLE` to 0 on the host
+  so `/proc/<pid>/environ` is unreadable to the browser's user; macOS has no `/proc` but this does not stop a
+  same-user process reading the environment there. The browser runs as the host's own user and a renderer
+  exploit is not contained. The child's `oom_score_adj` is 1000, and `memory_budget_bytes` bounds concurrency
+  times the memory ceiling.
+
 ## Qualify a sandbox
 
 `batten.browser.conformance.CASES` lists the adversarial pages: loopback and private addresses,
 the metadata address, IPv6 loopback, a decimal-encoded address, a DNS rebind, a redirect to an
 internal host, blocked iframe, image and script subresources, `file:` and `data:` navigation,
 reads of the environment, filesystem and another render's cache, a page that never finishes, one
-that allocates without bound, one that forks, and an oversized screenshot. Serve them, render
-each through your provider, record `refused` or `killed`, and call
-`conformance.unqualified(results)`. Only an empty list qualifies.
+that allocates without bound, one that forks, an oversized screenshot, and eleven more: a
+WebSocket, WebRTC over UDP, `http:`, a non-443 port, a write method, a path-prefix escape, an error
+page that must not be returned as output, a loopback port the browser would reach directly, `blob:`
+navigation, a popup and a worker. Serve them, render each through your provider, record the outcome
+(`refused`, `killed`, `contained` where the page rendered but reached nothing, or `unavailable` for a
+failed main frame) and call `conformance.unqualified(results)`. Only an empty list qualifies.
+
+`python -m batten.chromium.qualify BINARY` runs all of them against a loopback HTTPS fixture with a
+fake resolver and a tripwire server that must see zero connections; the memory and fork cases use a
+stub binary because a page cannot fork. It needs the `openssl` command. The real-browser cases are
+integration tests (`pytest -m integration tests/chromium tests/lab`).
 
 ## Not built
 
-No sandbox or egress proxy provider, so the conformance cases have not run against anything.
-The proposed design runs the browser as a child of the host, because a Databricks app has no
-container runtime, and makes request limiting the boundary: resolver rules, an in-process proxy
-and per-request interception. It does not contain a renderer exploit (ADR-019, proposed, no
-code; CONTRACT-025 "Residual risk").
-Operator-wide limits beyond the concurrency cap, scripted interaction, login flows, and
-application-supplied HTML are out of version 1. Attestation of a third-party rendering service
-is open.
+No Databricks provider. Operator-wide limits beyond the concurrency cap, scripted interaction, login
+flows, and application-supplied HTML are out of version 1. Attestation of a third-party rendering
+service is open. The reaper removes only the job directories of dead hosts; the browser exits when the
+host's pipe closes.

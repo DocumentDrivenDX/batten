@@ -31,9 +31,11 @@ ddx:
 
 Built in `batten.browser`; see [the guide](../../guide/developer/headless-browser.md). The
 client, admission, limits, throttle, uniform refusals, output checks, audit and the permission
-ledger key `browser/source/<id>` are implemented and tested against a fake sandbox. No sandbox
-or egress proxy ships, so rules 1 and 2 are not yet implemented by any provider, and the conformance
-cases (`batten.browser.conformance`) have run against no real provider. Version 0.4.0 changes the
+ledger key `browser/source/<id>` are implemented and tested against a fake sandbox. The local
+host's provider (`batten.chromium`) implements rules 1 and 2 and passed the conformance cases
+(`batten.browser.conformance`, now thirty) against a real browser on macOS; memory is enforced by a
+process-tree watchdog, not address space, and WebSockets and workers are refused. The Databricks host has
+no provider. Version 0.4.0 changes the
 boundary: the browser must run where the host runs (a Databricks app has no container runtime), so
 request limiting, not isolation, is the boundary; see ADR-019 and "Residual risk" below. Differences from the
 design: the render target is the connection's host, or the first approved host when the source

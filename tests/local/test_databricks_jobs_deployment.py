@@ -11,20 +11,16 @@ from zipfile import ZipFile
 import pytest
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment
-from batten.hosting.databricks.__main__ import (
-    DatabricksIdentity,
-    definitions_command,
-    job_command,
-)
+from batten.hosting.databricks.__main__ import definitions_command, job_command
 from batten.hosting.databricks._deployment import Deployment, load, pin
 from batten.hosting.databricks._job import (
-    JobIdentity,
     invocation_key,
     request_from,
     run_job,
     timeout_for,
     wheel_task,
 )
+from batten.hosting.databricks.identity import DatabricksIdentities, JobIdentity
 from prepare_databricks_app import prepare
 
 SP = "service-principal:0a1b2c3d-1111-2222-3333-444455556666"
@@ -188,7 +184,7 @@ async def test_the_service_principal_cannot_sign_in_over_http(
     from starlette.requests import Request
 
     deployment = admitted[0]
-    http = DatabricksIdentity(deployment)
+    http = DatabricksIdentities(deployment)
     headers = [
         (b"x-forwarded-email", b"worker@example.org"),
         (b"x-forwarded-user", SP_ID.encode()),
@@ -196,7 +192,11 @@ async def test_the_service_principal_cannot_sign_in_over_http(
     assert http.resolve(Request({"type": "http", "headers": headers})) is None
     assert deployment.jobs is not None
     service = JobIdentity(deployment, deployment.jobs).actor()
-    assert service.kind == "batch" and not await http.check(service, "submit")
+    # The one provider admits the batch actor for declared functions only, never as a person.
+    assert service.kind == "batch"
+    assert await http.check(service, "submit")
+    assert not await http.check(service, "snapshot")
+    assert not await http.check(Actor(SP, session=SP_ID), "submit")
 
 
 async def test_job_identity_admits_only_the_batch_principal_for_declared_functions(
