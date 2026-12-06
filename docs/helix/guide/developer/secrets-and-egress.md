@@ -125,6 +125,22 @@ bindings; errors name the field, never a value:
 }
 ```
 
+An approved host name must resolve to public addresses: the transport refuses a name whose
+DNS answer is private, loopback, link-local (such as the cloud metadata address) or an
+IPv4-mapped form of one, and connects to the address it checked. To call a service on your
+own network from a local host, set `"allow_private_hosts": true` under `egress`; metadata
+addresses stay refused. One `timeout_ms` deadline covers the whole request; a POST that times
+out after it was sent has an unknown outcome, and the caller decides whether to repeat it.
+
+### On Databricks
+
+`batten.hosting.databricks._egress.egress_binding()` builds the binding (only `timeout_ms` and
+`response_bytes`); approved hosts and secret pairing come from ledger grants alone, and there
+is no way to allow private addresses. The workspace's serverless network policy is a second
+allowlist that Batten cannot see: a ledger-approved host that the policy blocks fails as
+`egress_failed`, and the attempt shows in `system.access.outbound_network`. Tested with fakes
+only; not yet run on a workspace.
+
 Use `"databricks_scope": "<scope>"` instead of `directory`, and pass
 `databricks_get=lambda scope, key: ...` (for example `dbutils.secrets.get`), to read a
 Databricks secret scope. `batten.secrets.databricks` imports no Databricks library.
@@ -134,5 +150,5 @@ Databricks secret scope. `batten.secrets.databricks` imports no Databricks libra
 
 ## Not built
 
-Private-network targets, a tested Databricks workspace client, and hooks in the approval
+A tested Databricks workspace client, a proxy mode, and hooks in the approval
 desk (none uses them yet).
