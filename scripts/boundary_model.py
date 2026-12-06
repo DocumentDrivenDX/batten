@@ -47,6 +47,7 @@ ROOTS = {
         "jobs",
         "jobs.databricks",
         "permissions",
+        "realtime.sse",
     ),
     "hosting.local": (
         "contracts",

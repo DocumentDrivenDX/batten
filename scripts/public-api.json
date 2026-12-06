@@ -369,6 +369,8 @@
   ],
   "batten.realtime": [
     "Access",
+    "Audience",
+    "AudienceAccess",
     "Authority",
     "Broker",
     "Channel",
@@ -378,6 +380,9 @@
     "Realtime",
     "RealtimeContext",
     "RealtimeError",
+    "Relay",
+    "RelayLost",
+    "Sent",
     "Subscription",
     "Validator",
     "channel",
@@ -385,6 +390,8 @@
     "parse_channels"
   ],
   "batten.realtime.sse": [
+    "Audit",
+    "audit_to",
     "events_route"
   ],
   "batten.governed": [

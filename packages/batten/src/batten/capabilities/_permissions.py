@@ -3,7 +3,7 @@ permissions at admission, and check the ledger at every call."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 
 from batten.jobs import ScheduleSpec
@@ -140,6 +140,11 @@ class PermissionRuntime:
     def egress_permit(self) -> Permit | None:
         """Asked before every request; None when no ledger is bound."""
         return None if self._guard is None else self._guard.egress
+
+    @property
+    def operation_guard(self) -> Callable[[str], Awaitable[bool]] | None:
+        """Asks the ledger whether an operation name may run; None when no ledger is bound."""
+        return None if self._guard is None else self._guard.allowed
 
     async def job_access(self, schedule: ScheduleSpec) -> bool:
         """The supervisor's per-firing check: stop a schedule whose grant was revoked."""

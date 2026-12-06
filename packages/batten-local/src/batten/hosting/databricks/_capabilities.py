@@ -22,6 +22,7 @@ from batten.capabilities import (
     ModelBindingConfig,
     OntologyBindingConfig,
     PermissionBindingConfig,
+    RealtimeBindingConfig,
     SecretsBinding,
     permission_drafts,
 )
@@ -54,7 +55,11 @@ class DatabricksBindings:
 
     `ledger` must be durable: the store says so with `durable = True`. None of the stores in
     this repository does yet (SQLite and memory are refused), so a host that needs
-    capabilities cannot start until a PostgreSQL store exists (SD-002, second gap)."""
+    capabilities cannot start until a PostgreSQL store exists (SD-002, second gap).
+
+    `realtime` is a broker with no relay: it reaches only the viewers on its own process, so a
+    deployment that declares realtime must run one instance (`compute_max_instances = 1`);
+    the app cannot read the instance count, so that stays the operator's assertion."""
 
     ledger: Store
     policy: Policy = field(default_factory=Policy)
@@ -64,6 +69,7 @@ class DatabricksBindings:
     ontology: OntologyBindingConfig | None = None
     model: ModelBindingConfig | None = None
     governed: Executor | None = None
+    realtime: RealtimeBindingConfig | None = None
     jobs_api: object | None = None
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
 
@@ -117,6 +123,7 @@ async def compose_capabilities(
             egress=bindings.egress,
             ontology=bindings.ontology,
             model=bindings.model,
+            realtime=bindings.realtime,
             governed=None
             if bindings.governed is None
             else GovernedBindingConfig(bindings.governed, credentials),

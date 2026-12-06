@@ -19,7 +19,8 @@ await channel(context, "invoices").publish({"id": "inv-1", "status": "paid"})
 await channel(context, "inbox").publish({"text": "Approved"}, to="sam")   # user scope
 ```
 
-`publish` returns how many connected subscribers received it. An `application` channel
+`publish` returns how many connected subscribers on this process received it; with a relay
+bound, viewers on other instances are not counted, so 0 does not mean nobody is watching. An `application` channel
 refuses `to`; a `user` channel requires it. Payloads must be JSON of at most 16 KiB unless the
 host binds a validator for the declared payload type (`invalid_value`). Each channel accepts
 at most `Limits.publishes` per window (`backpressure`). Every publish is audited as
@@ -29,9 +30,16 @@ at most `Limits.publishes` per window (`backpressure`). Every publish is audited
 
 `GET /api/realtime/<channel>` is a server-sent-events stream for the viewer's own session,
 added by `batten.realtime.sse.events_route`. A viewer without a session gets 403, an
-undeclared channel 404, and an identity the host's `Access` refuses 403. Each message is an
-`event: message` frame whose data is `{channel, value, at}`; comments keep the stream open.
-A slow viewer's queue holds `Limits.queue` messages and drops the oldest.
+undeclared channel 404, an identity the host's `Access` or the permission ledger refuses 403,
+and a person or process over its cap (`Limits.subscribers_per_subject`, default 8;
+`Limits.subscriptions`, default 1000) 429. Each message is an `event: message` frame whose data
+is `{channel, value, at}`; comments keep the stream open. A slow viewer's queue holds
+`Limits.queue` messages and drops the oldest.
+
+Subscribing is checked against the ledger key `realtime/channel/<id>`, the key that gates
+publishing, and asked again on every keepalive (15 s): a viewer whose grant is revoked, or who
+leaves the audience, stops receiving within one keepalive and the stream ends. Each subscribe is
+audited as `realtime:subscribe:<channel>` (`ok`, a refusal code, or `revoked`).
 
 ## Bind (host)
 
@@ -43,13 +51,35 @@ broker = Broker(access, validators={"invoice-event": is_invoice_event})
 HostCapabilities(gate, capture, settings, realtime=RealtimeBindingConfig(broker))
 ```
 
-`access.allowed(subject, channel)` decides who may subscribe. The local host builds a broker
-by itself when `realtime` is declared (any person who can log in may subscribe) and mounts the
-route; `LocalApplication.realtime` replaces it.
+`access.allowed(subject, channel)` decides who may subscribe. `AudienceAccess(audiences,
+is_person)` is the operator's list: `audiences` maps each channel id to `"everyone"` (every
+identity the host admits) or a set of subjects. A `user` channel needs no entry; an
+`application` channel with no entry, or an entry for an undeclared channel, refuses the host at
+admission (`capability_unavailable`).
+
+The local host builds a broker with `AudienceAccess` by itself when `realtime` is declared and
+mounts the route. Audiences come from `LocalApplication.realtime_audiences`, else from
+`realtime-audiences.json` in the data directory, else `everyone` for each application channel;
+`LocalRuntime.initialize` writes that file so the choice is visible and can be narrowed.
+`LocalApplication.realtime` replaces the broker. `LocalRuntime.serve` ends open streams before
+uvicorn waits for connections.
+
+The deployed Databricks host admits `realtime` when the operator passes
+`DatabricksBindings(realtime=RealtimeBindingConfig(broker))` and mounts the same route as the
+forwarded person. Stop it with `DrainingServer(config, broker.aclose)`: uvicorn waits for open
+connections before it stops the app, and a stream never ends by itself. Call `Broker.aclose()`
+yourself otherwise.
+
+A `Broker` may take a `relay` (the `Relay` protocol) that hands messages to the other instances
+of an app; `Broker.send` returns `Sent(local, relayed)`. A relay failure is absorbed: viewers
+here still get the message and the publish is audited `relay_lost`. No relay is shipped yet.
 
 ## Limits
 
-- The broker is in memory, so only viewers connected to the publishing process receive a
-  message. There is no Databricks or multi-host provider.
+- Without a relay the broker is in memory, so only viewers connected to the publishing process
+  receive a message. No relay ships yet, so a Databricks app that declares realtime must run
+  one instance (`compute_max_instances = 1`); the app cannot read the instance count.
+- Nothing has run on a Databricks workspace; whether its proxy buffers or times out a
+  long-lived event stream is not measured.
 - The browser client does not subscribe yet.
 - Payload types are not checked against UMF types.

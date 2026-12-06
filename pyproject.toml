@@ -35,14 +35,14 @@ max-public-methods = 15
 [tool.ty.environment]
 python = ".venv"
 python-version = "3.11"
-extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "scripts", "docs/helix/site", "examples/approval-desk/src"]
+extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime"]
 
 [tool.ty.src]
 include = ["packages", "scripts", "tests", "docs/helix/site", "examples/approval-desk/src"]
 
 [tool.pytest.ini_options]
 markers = ["integration: requires actual native services and installed browser artifacts"]
-pythonpath = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "scripts", "docs/helix/site", "examples/approval-desk/src"]
+pythonpath = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

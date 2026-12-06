@@ -6,9 +6,10 @@ import argparse
 import asyncio
 import json
 import os
+import socket
 import sys
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, replace
 from html import escape
@@ -21,6 +22,7 @@ from batten.contracts import (
     Actor,
     HostConfig,
     HostServices,
+    Observations,
     Operation,
     OperationCall,
     OperationOutcome,
@@ -28,13 +30,14 @@ from batten.contracts import (
 from batten.hosting.local.artifacts import LocalObservations, parse_json
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.permissions import PermissionsError
+from batten.realtime.sse import audit_to, events_route
 from batten.runtime import Host, create_host
 from batten.umf_postgres.local.hosted_worker import require_tls_dsn
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
-from starlette.routing import Route
+from starlette.routing import BaseRoute, Route
 
 from ._capabilities import DatabricksBindings, check_bindings, hosted_execution
 from ._deployment import Deployment, load
@@ -145,15 +148,73 @@ async def invoke(request: Request) -> Response:
     return JSONResponse(asdict(result), status_code=statuses.get(result.status, 200))
 
 
+@asynccontextmanager
+async def draining(bindings: DatabricksBindings | None) -> AsyncGenerator[None, None]:
+    """Open realtime streams end when the app stops, before the host drains."""
+    try:
+        yield
+    finally:
+        if bindings is not None and bindings.realtime is not None:
+            await bindings.realtime.broker.aclose()
+
+
+def app_routes(
+    bindings: DatabricksBindings | None,
+    identities: DatabricksIdentity,
+    keepalive: float,
+    log: Callable[[], Observations],
+) -> list[BaseRoute]:
+    """The app's routes. Declared realtime channels stream as the forwarded person, and
+    each subscribe is audited on `log()`."""
+    routes: list[BaseRoute] = [
+        Route("/", index),
+        Route("/assets/{name}", asset),
+        Route("/api/session", session),
+        Route("/api/operations/{operation}", invoke, methods=["POST"]),
+    ]
+    if bindings is not None and bindings.realtime is not None:
+
+        async def audit(actor: Actor, channel: str, outcome: str) -> None:
+            await audit_to(log())(actor, channel, outcome)
+
+        routes.append(
+            events_route(
+                bindings.realtime.broker,
+                identities.resolve,
+                keepalive=keepalive,
+                audit=audit,
+            )
+        )
+    return routes
+
+
+class DrainingServer(uvicorn.Server):
+    """uvicorn waits for open connections before it stops the app, and an event stream never
+    finishes by itself, so `drain` (end every stream) runs first on shutdown. Apps must exit
+    within 15 s of SIGTERM."""
+
+    def __init__(
+        self, config: uvicorn.Config, drain: Callable[[], Awaitable[None]]
+    ) -> None:
+        super().__init__(config)
+        self._drain = drain
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        await self._drain()
+        await super().shutdown(sockets)
+
+
 def create_app(
     deployment: Deployment,
     dsn: str,
     origin: str,
     audit: Path,
     bindings: DatabricksBindings | None = None,
+    realtime_keepalive: float = 15.0,
 ) -> Starlette:
     """The deployed app. A deployment that declares hooks or capability settings needs
-    `bindings` with a durable permission ledger, or this refuses to build."""
+    `bindings` with a durable permission ledger, or this refuses to build. Declared realtime
+    channels are served as server-sent events at `/api/realtime/<channel>`."""
     url = urlsplit(origin)
     if url.scheme != "https" or not url.hostname or origin != f"https://{url.hostname}":
         raise ValueError("expected canonical Databricks Apps HTTPS origin")
@@ -169,8 +230,7 @@ def create_app(
             audit.mkdir(parents=True, exist_ok=True, mode=0o700)
             log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
             try:
-                app.state.root = root
-                app.state.assets = assets_for(deployment, root)
+                app.state.root, app.state.assets = root, assets_for(deployment, root)
                 execution, gate = await hosted_execution(
                     deployment,
                     bindings,
@@ -186,8 +246,13 @@ def create_app(
                 async with host:
                     if not await host.admit(deployment.artifact):
                         raise RuntimeError("hosted release admission refused")
-                    app.state.host, app.state.scoped = host, deployment.composed
-                    yield
+                    app.state.host, app.state.scoped, app.state.log = (
+                        host,
+                        deployment.composed,
+                        log,
+                    )
+                    async with draining(bindings):
+                        yield
             finally:
                 await log.aclose()
 
@@ -218,12 +283,9 @@ def create_app(
 
     app = Starlette(
         lifespan=lifespan,
-        routes=[
-            Route("/", index),
-            Route("/assets/{name}", asset),
-            Route("/api/session", session),
-            Route("/api/operations/{operation}", invoke, methods=["POST"]),
-        ],
+        routes=app_routes(
+            bindings, identities, realtime_keepalive, lambda: app.state.log
+        ),
     )
     app.state.identities = identities
     app.add_middleware(BaseHTTPMiddleware, dispatch=request_gate)

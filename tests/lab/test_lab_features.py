@@ -2,6 +2,9 @@
 No hooks and no application code: the declaration admitted, the operator's local
 providers bound, and each capability called the way an application would call it."""
 
+import asyncio
+
+import pytest
 from batten.governed import source
 from batten.graph import PutEdge, PutNode, graph
 from batten.jobs import job, schedule
@@ -9,6 +12,7 @@ from batten.messaging import OutgoingMessage, for_resource, payloads
 from batten.model import alias
 from batten.notify import channel
 from batten.platform import assets
+from batten.realtime import AudienceAccess, Broker
 from batten.services import Binder, Operator, services
 from batten.vector import Item, collection
 from conftest import OPERATOR, Lab
@@ -104,12 +108,29 @@ async def test_the_graph_applies_atomically_and_keeps_history(lab: Lab):
     assert audited(lab, "graph:apply")
 
 
+@pytest.mark.parametrize("realtime_relay", ["none", "memory-bus"], indirect=True)
 async def test_a_realtime_publish_reaches_the_connected_viewer(lab: Lab):
     broker = lab.broker
     viewer = await broker.subscribe("invoices", "kim")
     delivered = await lab.context.realtime().channel("invoices").publish({"id": "i1"})
     message = await viewer.receive(0.1)
     assert delivered == 1 and message is not None and message.value == {"id": "i1"}
+    assert audited(lab, "realtime:publish:invoices")
+
+
+@pytest.mark.parametrize("realtime_relay", ["memory-bus"], indirect=True)
+async def test_a_realtime_publish_reaches_a_viewer_on_another_instance(lab: Lab):
+    assert lab.bus is not None
+    other = Broker(
+        AudienceAccess({"invoices": "everyone"}, lambda subject: True),
+        relay=lab.bus.instance(),
+    )
+    other.admit([lab.broker.spec("invoices")])
+    viewer = await other.subscribe("invoices", "kim")
+    await asyncio.sleep(0)
+    delivered = await lab.context.realtime().channel("invoices").publish({"id": "i2"})
+    message = await viewer.receive(0.1)
+    assert delivered == 0 and message is not None and message.value == {"id": "i2"}
     assert audited(lab, "realtime:publish:invoices")
 
 

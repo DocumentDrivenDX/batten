@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from _relay_fake import MemoryRelayBus
 from batten.browser import Job, Limits, SourceBinding
 from batten.capabilities import (
     BrowserBindingConfig,
@@ -49,7 +50,7 @@ from batten.platform import (
 )
 from batten.platform.local import LocalFilesProvider
 from batten.platform.sqlite import SqliteLedger
-from batten.realtime import Broker
+from batten.realtime import AudienceAccess, Broker
 from batten.services import parse_catalog
 from batten.services.sqlite import SqliteBindingStore
 from batten.vector.sqlite import SqliteVectorStore
@@ -109,11 +110,6 @@ class Sandbox:
 
     async def kill(self, job_id: str) -> None:
         return None
-
-
-class People:
-    async def allowed(self, subject, channel):
-        return True
 
 
 class Tokens:
@@ -192,7 +188,18 @@ async def platform(tmp_path: Path) -> PlatformBindingConfig:
 
 
 @pytest.fixture
-async def bindings(tmp_path: Path) -> dict[str, object]:
+def realtime_relay(request: pytest.FixtureRequest) -> str:
+    """`none` (one process) or `memory-bus` (the broker is one of several on a shared bus)."""
+    return str(getattr(request, "param", "none"))
+
+
+@pytest.fixture
+def bus(realtime_relay: str) -> MemoryRelayBus | None:
+    return MemoryRelayBus(clock) if realtime_relay == "memory-bus" else None
+
+
+@pytest.fixture
+async def bindings(tmp_path: Path, bus: MemoryRelayBus | None) -> dict[str, object]:
     """Every local provider the lab needs, keyed by `HostCapabilities` argument."""
     notify, gov = OPERATOR["notify"], OPERATOR["governed"]
     svc, brw, mdl = OPERATOR["services"], OPERATOR["browser"], OPERATOR["model"]
@@ -223,7 +230,12 @@ async def bindings(tmp_path: Path) -> dict[str, object]:
             }),
         ),
         "graph": GraphBindingConfig(SqliteGraphStore(tmp_path / "graph.db")),
-        "realtime": RealtimeBindingConfig(Broker(People())),
+        "realtime": RealtimeBindingConfig(
+            Broker(
+                AudienceAccess({"invoices": "everyone"}, lambda subject: True),
+                relay=None if bus is None else bus.instance(),
+            )
+        ),
         "governed": GovernedBindingConfig(catalog, Tokens()),
         "model": ModelBindingConfig(
             {"summarize": alias, "extract": alias}, Spend(clock)
@@ -265,11 +277,12 @@ class Lab:
     transport: Transport
     outbox: Outbox
     broker: Broker
+    bus: MemoryRelayBus | None
     services: ServicesBindingConfig
 
 
 @pytest.fixture
-async def lab(bindings) -> Lab:
+async def lab(bindings, bus: MemoryRelayBus | None) -> Lab:
     capture = Capture()
     caps = HostCapabilities(Gate(), capture, SETTINGS, **bindings)
     scope = ExecutionScope(ArtifactRef("lab", "d"), Actor("sam"), "req-1", 10**9, "l")
@@ -281,5 +294,6 @@ async def lab(bindings) -> Lab:
         cast(Transport, egress.transport),
         cast(Outbox, notify.channels["mail"].backend),
         cast(RealtimeBindingConfig, bindings["realtime"]).broker,
+        bus,
         cast(ServicesBindingConfig, bindings["services"]),
     )

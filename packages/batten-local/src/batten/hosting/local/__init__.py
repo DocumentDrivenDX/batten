@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import uuid
 from collections.abc import Callable, Mapping
@@ -38,8 +39,8 @@ from batten.contracts import (
 )
 from batten.jobs import StoreBackend
 from batten.jobs.sqlite import SqliteStore
-from batten.realtime import Broker
-from batten.realtime.sse import events_route
+from batten.realtime import Audience, AudienceAccess, Broker, parse_channels
+from batten.realtime.sse import audit_to, events_route
 from batten.runtime import create_host
 from batten.tables import TablePort
 from batten.umf_postgres.local import LocalTables, initialize
@@ -52,6 +53,33 @@ from ._observations import LocalObservations
 from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
 from ._server import ReadyServer
+
+AUDIENCES_FILE = "realtime-audiences.json"
+
+
+def read_audiences(path: Path) -> dict[str, Audience]:
+    """`{"audiences": {"<channel>": "everyone" | ["<subject>", ...]}}`; errors name no values."""
+    document = json.loads(path.read_text(encoding="utf-8"))
+    found = document.get("audiences") if isinstance(document, dict) else None
+    if not isinstance(found, dict) or set(document) != {"audiences"}:
+        raise ValueError("realtime audiences file must hold only an audiences object")
+    audiences: dict[str, Audience] = {}
+    for channel, who in found.items():
+        if who == "everyone":
+            audiences[str(channel)] = "everyone"
+        elif isinstance(who, list) and all(isinstance(s, str) for s in who):
+            audiences[str(channel)] = frozenset(who)
+        else:
+            raise ValueError(f"realtime audience of {channel} is not valid")
+    return audiences
+
+
+def write_audiences(path: Path, audiences: Mapping[str, Audience]) -> None:
+    shown = {
+        channel: who if who == "everyone" else sorted(who)
+        for channel, who in audiences.items()
+    }
+    path.write_text(json.dumps({"audiences": shown}, indent=2) + "\n", encoding="utf-8")
 
 
 @dataclass(frozen=True)
@@ -73,6 +101,8 @@ class LocalApplication:
     notify: NotifyBindingConfig | None = None
     graph: GraphBindingConfig | None = None
     realtime: RealtimeBindingConfig | None = None
+    realtime_audiences: Mapping[str, Audience] | None = None
+    realtime_keepalive: float = 15.0
     governed: GovernedBindingConfig | None = None
     models: ModelBindingConfig | None = None
     vectors: VectorBindingConfig | None = None
@@ -130,6 +160,7 @@ class LocalSettings:
 class LocalRuntime:
     def __init__(self, application: LocalApplication, settings: LocalSettings):
         self.application, self.settings = application, settings
+        self._audiences: Mapping[str, Audience] | None = None
         self._job_store: SqliteStore | None = None
         self.identities = LocalIdentities(
             application.people,
@@ -192,19 +223,29 @@ class LocalRuntime:
         self.jobs = self._build_jobs()
 
     def _realtime_binding(self) -> RealtimeBindingConfig | None:
-        """Declared channels get a broker; a person who can log in may subscribe."""
+        """Declared channels get a broker that serves the people in each channel's audience."""
         given = self.application.realtime
         if given is not None or "realtime" not in self.application.capability_settings:
             self._broker = given.broker if given else None
             return given
         people = self.application.people
-
-        class Everyone:
-            async def allowed(self, subject: str, channel: str) -> bool:
-                return subject in people
-
-        self._broker = Broker(Everyone())
+        self._audiences = self._realtime_audiences()
+        self._broker = Broker(AudienceAccess(self._audiences, people.__contains__))
         return RealtimeBindingConfig(self._broker)
+
+    def _realtime_audiences(self) -> Mapping[str, Audience]:
+        """The audiences the application was given, else the file `initialize` wrote, else
+        everyone for each declared application channel (what `initialize` writes)."""
+        if self.application.realtime_audiences is not None:
+            return self.application.realtime_audiences
+        path = self.settings.data / AUDIENCES_FILE
+        if path.is_file():
+            return read_audiences(path)
+        settings = self.application.capability_settings["realtime"]
+        channels = parse_channels(
+            settings["channels"] if isinstance(settings, Mapping) else None
+        )
+        return {c.id: "everyone" for c in channels if c.scope == "application"}
 
     def _jobs_binding(self) -> JobsBindingConfig | None:
         """Declared jobs or schedules need a service identity; the store is created lazily."""
@@ -241,6 +282,8 @@ class LocalRuntime:
             app.native_people,
             app.memberships,
         )
+        if self._broker is not None and self._audiences is not None:
+            write_audiences(self.settings.data / AUDIENCES_FILE, self._audiences)
 
     async def open(self) -> None:
         incident = uuid.uuid4().hex
@@ -283,6 +326,8 @@ class LocalRuntime:
             events_route(
                 self._broker,
                 lambda request: identities.resolve(request.cookies.get("batten_local")),
+                keepalive=self.application.realtime_keepalive,
+                audit=audit_to(self.observations),
             ),
         )
 
@@ -303,11 +348,14 @@ class LocalRuntime:
                 proxy_headers=False,
                 access_log=False,
                 log_level="warning",
-            )
+            ),
+            None if self._broker is None else self._broker.aclose,
         )
         await server.serve()
 
     async def aclose(self) -> None:
+        if self._broker is not None:
+            await self._broker.aclose()  # open streams end before the host drains
         if self.jobs is not None:
             await self.jobs.aclose()
         report = await self.host.aclose()

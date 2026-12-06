@@ -341,7 +341,9 @@ class HostCapabilities:
         if self._realtime_specs:
             if self._realtime_binding is None:
                 raise RealtimeError("capability_unavailable")
-            self._realtime_binding.broker.admit(self._realtime_specs)
+            self._realtime_binding.broker.admit(
+                self._realtime_specs, self.permissions.operation_guard
+            )
         if self._specs and self._egress_binding is None:
             raise EgressError("capability_unavailable", self._specs[0].id)
         if self._egress_binding is not None:

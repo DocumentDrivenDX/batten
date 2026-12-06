@@ -333,7 +333,7 @@
         "tests/realtime"
       ],
       "gaps": [
-        "In-memory broker; single process"
+        "Single-process broker; no relay ships, so instances do not share messages"
       ]
     },
     {
@@ -861,8 +861,8 @@
         "tests/realtime"
       ],
       "gaps": [
-        "One process: the broker is in memory, so a message reaches only viewers connected to the process that published it; no Databricks or multi-host provider",
-        "The local host's SSE route and default broker are not exercised by a local-host test",
+        "One process: without a relay a message reaches only viewers connected to the process that published it; the `Relay` seam and an in-memory test bus exist but no relay ships, so a Databricks app that declares realtime must run one instance",
+        "Realtime is wired into the deployed Databricks host and tested with fakes only; never run on a workspace, so the Databricks proxy's handling of a long-lived event stream is unmeasured",
         "Payload types are checked by a host validator or as bounded JSON, not by UMF types",
         "The browser client does not yet subscribe; browser-client is designed only"
       ],

@@ -23,6 +23,19 @@ class RealtimeError(Exception):
 
 
 @dataclass(frozen=True)
+class Limits:
+    """At most `publishes` per channel in any `window_seconds`; queues hold `queue` messages;
+    one person holds at most `subscribers_per_subject` streams and the process at most
+    `subscriptions`."""
+
+    publishes: int = 600
+    window_seconds: float = 60.0
+    queue: int = 64
+    subscribers_per_subject: int = 8
+    subscriptions: int = 1000
+
+
+@dataclass(frozen=True)
 class ChannelSpec:
     id: str
     payload: str
