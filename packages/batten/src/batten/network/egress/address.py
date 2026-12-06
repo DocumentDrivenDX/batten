@@ -23,12 +23,46 @@ Resolver = Callable[[str, int], Sequence[str]]
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
-METADATA = frozenset({
-    ipaddress.ip_address("169.254.169.254"),
-    ipaddress.ip_address("fd00:ec2::254"),
-})
+
+def _nets(*texts: str) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    return tuple(ipaddress.ip_network(text) for text in texts)
+
+
+# Explicit tables, so the answer does not depend on how a Python patch release classifies a
+# range. IPv4 is global unicast unless it is in one of these.
+V4_BLOCKED = _nets(
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "192.88.99.0/24",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "198.51.100.0/24",
+    "203.0.113.0/24",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+)
+# IPv6 is global unicast only inside 2000::/3 and outside these. Mapped, 6to4 and NAT64
+# forms are unwrapped and judged as the IPv4 address they carry.
+V6_GLOBAL = ipaddress.ip_network("2000::/3")
+V6_BLOCKED = _nets(
+    "2001::/23",
+    "2001:db8::/32",
+    "3fff::/20",
+)
+V4_PRIVATE_REFUSED = _nets(
+    "0.0.0.0/8", "169.254.169.254/32", "224.0.0.0/4", "240.0.0.0/4"
+)
+V6_PRIVATE_REFUSED = _nets("::/128", "fd00:ec2::254/128", "ff00::/8")
+MAPPED = ipaddress.ip_network("::ffff:0:0/96")
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
 NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+SIXTOFOUR = ipaddress.ip_network("2002::/16")
 
 
 class AddressPolicy(Protocol):
@@ -51,25 +85,19 @@ def system_resolver(host: str, port: int) -> list[str]:
 
 
 def _embedded(address: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
-    if address.ipv4_mapped is not None:
-        return address.ipv4_mapped
-    if address.sixtofour is not None:
-        return address.sixtofour
-    if address.teredo is not None:
-        return address.teredo[1]
-    if address in NAT64:
-        return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+    value = int(address)
+    if address in MAPPED or address in NAT64:
+        return ipaddress.IPv4Address(value & 0xFFFFFFFF)
+    if address in SIXTOFOUR:
+        return ipaddress.IPv4Address((value >> 80) & 0xFFFFFFFF)
     return None
 
 
-def _special(address: IPAddress) -> bool:
-    return (
-        address.is_unspecified
-        or address.is_multicast
-        or address.is_reserved
-        or address.is_loopback
-        or address.is_link_local
-    )
+def _within(
+    address: IPAddress,
+    networks: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...],
+) -> bool:
+    return any(address.version == net.version and address in net for net in networks)
 
 
 def _public(address: IPAddress) -> bool:
@@ -77,9 +105,12 @@ def _public(address: IPAddress) -> bool:
         inner = _embedded(address)
         if inner is not None:
             return _public(inner)
-        if address in NAT64_LOCAL or address.is_site_local:
-            return False
-    return not _special(address) and not address.is_private and address.is_global
+        return (
+            address in V6_GLOBAL
+            and address not in NAT64_LOCAL
+            and not _within(address, V6_BLOCKED)
+        )
+    return not _within(address, V4_BLOCKED)
 
 
 def _allowed_private(address: IPAddress) -> bool:
@@ -87,9 +118,8 @@ def _allowed_private(address: IPAddress) -> bool:
         inner = _embedded(address)
         if inner is not None:
             return _allowed_private(inner)
-    if address in METADATA or address.is_unspecified or address.is_multicast:
-        return False
-    return not address.is_reserved
+        return not _within(address, V6_PRIVATE_REFUSED)
+    return not _within(address, V4_PRIVATE_REFUSED)
 
 
 def _parse(text: str) -> IPAddress | None:

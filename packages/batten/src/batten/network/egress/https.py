@@ -14,6 +14,7 @@ Three rules hold for every request (CONTRACT-029):
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import http.client
 import socket
@@ -96,6 +97,7 @@ class HttpsTransport:
         policy: AddressPolicy | None = None,
         connect: Connect = _connect,
         wrap: Wrap = _wrap,
+        max_concurrent: int = 8,
     ) -> None:
         self._policy = policy or (
             PRIVATE_ALLOWED if allow_private_hosts else PUBLIC_ONLY
@@ -103,6 +105,21 @@ class HttpsTransport:
         self._resolver = resolver
         self._connect = connect
         self._wrap = wrap
+        # Egress has its own bounded pools, so slow servers cannot starve the default
+        # executor that storage and database calls use. Name resolution cannot be
+        # interrupted: it runs on a smaller pool and is abandoned at the deadline, so the
+        # threads a hostile resolver can hold are capped.
+        self._pool = concurrent.futures.ThreadPoolExecutor(
+            max_concurrent, thread_name_prefix="batten-egress"
+        )
+        self._lookups = concurrent.futures.ThreadPoolExecutor(
+            max(1, max_concurrent // 2), thread_name_prefix="batten-egress-dns"
+        )
+
+    @property
+    def address_policy(self) -> AddressPolicy:
+        """The policy applied to every answer; a host that must keep it on checks this."""
+        return self._policy
 
     async def send(
         self,
@@ -117,7 +134,8 @@ class HttpsTransport:
     ) -> RawResponse:
         try:
             return await asyncio.wait_for(
-                asyncio.to_thread(
+                asyncio.get_running_loop().run_in_executor(
+                    self._pool,
                     self._send,
                     host,
                     method,
@@ -131,7 +149,7 @@ class HttpsTransport:
             )
         except TimeoutError:
             raise EgressError("egress_limit") from None
-        except OSError:
+        except (OSError, http.client.HTTPException):
             raise EgressError("egress_failed") from None
 
     def _send(
@@ -145,7 +163,7 @@ class HttpsTransport:
         max_bytes: int,
     ) -> RawResponse:
         deadline = time.monotonic() + timeout_ms / 1000
-        addresses = self._policy.check(self._resolver(host, PORT))
+        addresses = self._policy.check(self._resolve(host, deadline))
         connection = _Pinned(host, addresses, deadline, self._connect, self._wrap)
         expired = threading.Event()
         watchdog = threading.Timer(
@@ -172,6 +190,14 @@ class HttpsTransport:
             watchdog.cancel()
             connection.close()
 
+    def _resolve(self, host: str, deadline: float) -> list[str]:
+        lookup = self._lookups.submit(self._resolver, host, PORT)
+        try:
+            return list(lookup.result(max(deadline - time.monotonic(), 0)))
+        except concurrent.futures.TimeoutError:
+            lookup.cancel()
+            raise TimeoutError from None
+
     @staticmethod
     def _exchange(
         connection: _Pinned,
@@ -184,6 +210,7 @@ class HttpsTransport:
     ) -> RawResponse:
         connection.request(method, target, body=body, headers=dict(headers))
         reply = connection.getresponse()
+        expected = reply.length
         data = bytearray()
         while len(data) <= max_bytes:
             if time.monotonic() >= deadline:
@@ -192,6 +219,8 @@ class HttpsTransport:
             if not chunk:
                 break
             data += chunk
+        if expected is not None and len(data) <= max_bytes and len(data) != expected:
+            raise OSError  # the server closed before the declared length
         return RawResponse(
             reply.status,
             {key: value for key, value in reply.getheaders()},

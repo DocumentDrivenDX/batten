@@ -47,6 +47,7 @@ ROOTS = {
         "jobs",
         "jobs.databricks",
         "network.egress",
+        "network.egress.address",
         "network.egress.https",
         "permissions",
     ),

@@ -48,8 +48,10 @@ the approved name, so a changed DNS answer between check and connect cannot be u
 refusal carries no address. The rule is on by default on every host. A local operator may set
 `allow_private_hosts` in the profile, which lets private, loopback and link-local answers
 through (never the metadata addresses, unspecified, multicast or reserved ones); a deployed
-Databricks host has no such setting. One deadline (`timeout_ms`) covers connect, handshake,
-request, headers and body; passing it is `egress_limit`.
+Databricks host has no such setting. One deadline (`timeout_ms`) covers name resolution, connect, handshake,
+request, headers and body; passing it is `egress_limit`. A malformed or truncated reply is
+`egress_failed`. Egress uses its own bounded thread pools. A deployed host refuses to start with an
+egress transport that does not report the public-address policy.
 
 On Databricks the host passes the same transport. Approved hosts and secret pairing come only
 from ledger grants. The workspace's serverless network policy is a second, independent allowlist

@@ -18,11 +18,13 @@ from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._capabilities import (
     DatabricksBindings,
     NoCredentials,
+    check_bindings,
     compose_capabilities,
 )
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._egress import egress_binding
 from batten.network.egress import RawResponse
+from batten.network.egress.address import PRIVATE_ALLOWED, PUBLIC_ONLY
 from batten.network.egress.https import HttpsTransport
 from batten.permissions import Approver, Ledger, PermissionsError, Policy
 from test_databricks_capabilities import OPS, DurableStore, Provider
@@ -49,6 +51,8 @@ class Source:
 
 class Transport:
     """A fake of the outside world: every request succeeds and is recorded."""
+
+    address_policy = PUBLIC_ONLY
 
     def __init__(self) -> None:
         self.headers: list[Mapping[str, str]] = []
@@ -155,3 +159,24 @@ async def test_the_lab_egress_features_pass_through_the_host_construction(
         ("egress:crm", "POST 200"),
         ("egress:public-feed", "GET 200"),
     ]
+
+
+class Unchecked(Transport):
+    """A transport that reports no address policy."""
+
+    address_policy = None
+
+
+async def test_the_host_refuses_a_transport_without_the_public_address_policy(
+    tmp_path: Path,
+) -> None:
+    host_deployment = deployment(tmp_path)
+    store = DurableStore()
+    check_bindings(host_deployment, bindings(store, Transport()))
+    for transport in (Unchecked(), HttpsTransport(allow_private_hosts=True)):
+        refused = DatabricksBindings(
+            store, egress=replace(egress_binding(), transport=transport)
+        )
+        with pytest.raises(ValueError, match="public-address policy"):
+            check_bindings(host_deployment, refused)
+    assert PRIVATE_ALLOWED is not PUBLIC_ONLY

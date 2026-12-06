@@ -7,7 +7,7 @@ them on port 443? If the Apps runtime routes egress through a proxy that changes
 need a proxy mode (CONTRACT-029, workspace policy note).
 
 It deploys a tiny stdlib-only app named `batten-test-egress-probe`, asks it to resolve and
-connect to public hosts, prints a classification, and always deletes the app. It touches only
+connect to public hosts, prints a classification, and always deletes the app. It changes no network policy (that is account-level and not allowed here) and touches only
 the CLI profile `ashlar-dev` and sends nothing but a public hostname lookup and a TLS
 handshake. Nothing is written to the repository.
 
@@ -86,6 +86,27 @@ def cli(*args: str, profile: str) -> str:
     return done.stdout
 
 
+def outbound_network(profile: str, warehouse: str) -> str:
+    """The workspace's own record of denied or logged outbound attempts. The table may be
+    absent or unreadable for this principal; the failure is printed, not hidden."""
+    body = {
+        "warehouse_id": warehouse,
+        "wait_timeout": "30s",
+        "statement": "SELECT * FROM system.access.outbound_network ORDER BY 1 DESC LIMIT 20",
+    }
+    try:
+        return cli(
+            "api",
+            "post",
+            "/api/2.0/sql/statements",
+            "--json",
+            json.dumps(body),
+            profile=profile,
+        )
+    except subprocess.CalledProcessError as error:
+        return f"outbound_network not readable: {error.stderr.strip()[:200]}"
+
+
 def wait_for_url(profile: str) -> str:
     for _ in range(60):
         info = json.loads(cli("apps", "get", APP, "-o", "json", profile=profile))
@@ -100,6 +121,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", default=PROFILE)
     parser.add_argument("--workspace-dir", required=True)
+    parser.add_argument(
+        "--warehouse-id",
+        help="also read recent rows of system.access.outbound_network through this SQL warehouse",
+    )
     args = parser.parse_args()
     if args.profile != PROFILE:
         raise SystemExit(f"this probe runs on the {PROFILE} profile only")
@@ -143,6 +168,8 @@ def main() -> None:
                 for item in report
             )
             print("address policy compatible:", usable)
+            if args.warehouse_id:
+                print(outbound_network(profile, args.warehouse_id))
             sys.exit(0 if usable else 1)
         finally:
             if created:

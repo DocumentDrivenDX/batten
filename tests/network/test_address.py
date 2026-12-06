@@ -1,5 +1,7 @@
 """The address policy over a table of fabricated answers (CONTRACT-029, rule 2)."""
 
+from ipaddress import ip_address
+
 import pytest
 from batten.network.egress import EgressError
 from batten.network.egress.address import (
@@ -9,7 +11,14 @@ from batten.network.egress.address import (
     system_resolver,
 )
 
-PUBLIC = ["93.184.216.34", "8.8.8.8", "2606:2800:220:1:248:1893:25c8:1946"]
+PUBLIC = [
+    "93.184.216.34",
+    "8.8.8.8",
+    "2606:2800:220:1:248:1893:25c8:1946",
+    "::ffff:8.8.8.8",
+    "2002:0808:0808::1",
+    "64:ff9b::808:808",
+]
 REFUSED = [
     "10.0.0.5",
     "172.16.4.1",
@@ -31,6 +40,11 @@ REFUSED = [
     "::ffff:127.0.0.1",
     "::ffff:10.1.2.3",
     "::ffff:169.254.169.254",
+    "192.0.2.1",
+    "198.18.0.1",
+    "2001:db8::1",
+    "2001::1",
+    "100::1",
     "2002:7f00:1::1",
     "2002:0a00:0001::1",
     "64:ff9b::a00:1",
@@ -45,7 +59,7 @@ REFUSED = [
 
 @pytest.mark.parametrize("answer", PUBLIC)
 def test_public_unicast_answers_pass(answer):
-    assert public_unicast_only([answer]) == [answer]
+    assert public_unicast_only([answer]) == [str(ip_address(answer))]
 
 
 @pytest.mark.parametrize("answer", REFUSED)

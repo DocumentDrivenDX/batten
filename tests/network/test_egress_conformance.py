@@ -271,3 +271,44 @@ async def test_each_hosts_binding_applies_the_address_policy_by_default(
             timeout_ms=500,
             max_bytes=10,
         )
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"garbage\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nshort",
+        b"HTTP/1.1 200 OK\r\n" + b"X: " + b"a" * 70000 + b"\r\n\r\n",
+    ],
+    ids=["bad-status", "incomplete-read", "line-too-long"],
+)
+async def test_malformed_replies_are_egress_failed_without_server_text(data):
+    net = Net(data)
+    with pytest.raises(EgressError) as error:
+        await connection(net, Resolver([PUBLIC])).request("GET", "/x")
+    assert error.value.code == "egress_failed" and "garbage" not in str(error.value)
+    assert net.sockets[0].closed
+
+
+async def test_a_hung_resolver_hits_the_deadline_and_cannot_pile_up_threads():
+    import threading
+
+    release = threading.Event()
+
+    def hung(host, port):
+        release.wait(5)
+        return [PUBLIC]
+
+    net = Net()
+    conn = connection(
+        net, hung, caps=Caps(timeout_ms=200, approved_hosts=HOSTS), max_concurrent=2
+    )
+    started = time.monotonic()
+    try:
+        for _ in range(4):
+            with pytest.raises(EgressError, match="egress_limit"):
+                await conn.request("GET", "/x")
+        assert time.monotonic() - started < 3
+        assert net.connects == []
+    finally:
+        release.set()
