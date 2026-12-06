@@ -149,6 +149,16 @@ class StorageAuthority:
         ).hexdigest()
 
     @property
+    def subject(self) -> str:
+        """Who is acting, for a provider that needs the person's own credential."""
+        return self._scope.principal.subject
+
+    @property
+    def kind(self) -> str:
+        """`person`, `service` or `batch`: only a person has a credential of their own."""
+        return self._scope.principal.kind
+
+    @property
     def identity(self) -> str:
         """Stable across invocations of one person, application, resource and profile."""
         return self._identity

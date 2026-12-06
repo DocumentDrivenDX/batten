@@ -54,3 +54,29 @@ Build and prove the installed artifact from the repository root using the common
 quality command in the root README. `tests/storage/test_distribution.py` builds a
 wheel, installs without dependencies into a clean environment, and checks imports.
 This source wheel has not been uploaded to a package registry.
+
+## Unity Catalog Volumes (Databricks)
+
+`batten.databricks.volumes` is an adapter over the Files API 3.0 (Beta) for a Unity Catalog
+volume. It is stdlib only: the host supplies a `FilesApi` (one blocking request method) and
+`batten.hosting.databricks` supplies the `http.client` transport and the operator's
+`volumesBinding`. Tests run it against `batten.databricks.volumes.fake.FakeFilesApi`, which models
+only documented behaviour; every assumption about what the service does is a named switch there.
+**It has not run against a workspace.** Probes P1 to P14 (`batten.hosting.databricks._probes`)
+ask what the service really does; until a run changes `PROVEN_ON_WORKSPACE`, the adapter claims
+only reads, ranges, digest-verified transfers and multipart upload. A requirement for
+`create_only`, `conditional_replace` or `conditional_delete` is refused at admission, and
+atomic publication and `resumable_upload` are not offered.
+
+- **Credential.** The default is the signed-in person's own forwarded token (`authority_ref`
+  absent or `person`). Background jobs, batches and service callers have no person and are
+  refused (`denied`, nothing sent). A token is valid for the request that carried it; an upload
+  that spans requests gets a fresh token each call and fails `denied` once the person is gone.
+  `authority_ref: app` uses the app's service principal and is an explicit choice.
+- **Sessions and cursors** are process-local: after a restart an upload is `upload_invalid` and a
+  cursor `cursor_invalid`.
+- **Orphaned uploads.** Each open native upload is journaled under `<root>/.batten-uploads/`.
+  An operator aborts expired ones with
+  `uv run python -m batten.hosting.databricks._sweep --host https://<workspace> --token-file <file> --root <volume root>`
+  (report only; add `--apply`). A session the operator's credential may not abort is kept and
+  listed by journal name.

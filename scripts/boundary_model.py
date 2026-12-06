@@ -30,6 +30,7 @@ ROOTS = {
     "platform.local": ("platform",),
     "platform.sqlite": ("platform",),
     "databricks": ("contracts", "storage", "platform"),
+    "databricks.volumes": ("contracts", "storage"),
     "gateway": ("contracts",),
     "arras": ("contracts",),
     "tether": ("contracts",),
@@ -48,6 +49,7 @@ ROOTS = {
         "jobs.databricks",
         "permissions",
         "storage",
+        "databricks.volumes",
     ),
     "hosting.local": (
         "contracts",
