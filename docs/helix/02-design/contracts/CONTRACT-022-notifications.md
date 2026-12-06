@@ -56,16 +56,18 @@ address or credential.
 
 1. Recipients are identities known to the host, not free-form addresses, unless the binding allows it.
 2. Messages are built from declared templates and typed values; the application supplies no raw header.
-3. `send` is idempotent by a caller key and bounded by a rate limit per channel. A repeat key returns the first receipt and sends nothing; the ledger is in memory.
-4. The audit trail records channel, recipient identity and outcome, never the body.
+3. `send` is idempotent by a caller key through a `SendLedger`. `claim` reserves the key and takes the rate tokens in one step before delivery; `commit` records the receipt; `release` frees the key after a failed delivery. A repeat key returns the first receipt and sends nothing; a live claim is `backpressure` (`in_flight`); reusing a key with another recipient or template is `invalid_request`. A replay renders the template and looks up the directory before `claim`. Delivery is at most one concurrent attempt per key and at-least-once overall: a crash after the provider accepted and before `commit`, a lease that ends first, or an ambiguous provider failure can send again. The only ledger is in memory and forgets keys on restart.
+4. The operator bounds each channel: sends per window, a daily cap, a per-recipient window, and an allowlist of identities (checked before the directory; a refused identity is `recipient_refused`). A full window is `backpressure`. Ceilings are binding settings, not grant parameters.
+5. The audit trail records channel, recipient identity and outcome, never the body.
 
 ## Error Semantics
 
 | Condition | Error | Retry |
 |-----------|-------|-------|
 | Channel or template not declared | `unknown_channel` | No |
-| Recipient refused | `recipient_refused` | No |
-| Rate limit | `backpressure` | Yes |
+| Recipient refused (not allowed, no address, invalid address, or the provider permanently refused it) | `recipient_refused` | No |
+| Rate limit, or a key already in flight | `backpressure` | Yes |
+| Key reused with another recipient or template | `invalid_request` | No |
 | Provider failure | `unavailable` | Yes |
 | Malformed key, value or declaration | `invalid_request` | No |
 | Scope no longer live | `permission_denied` | No |
@@ -74,4 +76,4 @@ address or credential.
 ## Open Questions
 
 1. Whether notifications are a client of messaging (CONTRACT-007) in the provider. Resolved for now: no; a backend is a small protocol.
-2. Which chat services are in the first provider. Open: only SMTP email ships.
+2. Which chat services are in the first provider. Resolved: none natively; a chat channel uses the generic HTTPS backend with a directory that returns a chat id. Not run against any service.

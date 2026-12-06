@@ -284,17 +284,19 @@
       "imports": [
         "batten.notify",
         "batten.notify.memory",
-        "batten.notify.smtp"
+        "batten.notify.smtp",
+        "batten.notify.https"
       ],
-      "summary": "Declared notification channels: templated messages to identities the host can address, idempotent by key, rate limited, audited without the body, with an SMTP email backend and an in-memory outbox.",
+      "summary": "Declared notification channels: templated messages to identities the host can address, idempotent by key through a send ledger, held to operator ceilings (per channel, per recipient, daily, recipient allowlist), audited without the body, with SMTP and generic HTTPS JSON backends and an in-memory outbox and ledger.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-022-notifications.md",
       "guide": "docs/helix/guide/developer/notifications.md",
       "tests": [
         "tests/notify"
       ],
       "gaps": [
-        "SMTP backend tested only for refusal paths; no relay ran it",
-        "No chat backend"
+        "The HTTPS backend is tested against a fake transport only; no vendor's request schema was checked",
+        "SMTP is tested against a local sink, not a real relay",
+        "The only send ledger is in memory; the PostgreSQL ledger is not built, so the Databricks host refuses notification channels"
       ]
     },
     {
@@ -825,8 +827,10 @@
         "tests/notify"
       ],
       "gaps": [
-        "Only an SMTP email backend ships; a chat service backend is not built, though a host can bind any backend to a chat channel",
-        "Idempotency keys and rate windows are in memory and are forgotten on restart",
+        "Only SMTP and a generic HTTPS JSON backend ship; no vendor adapter and no OAuth-flow backend",
+        "Idempotency keys survive a restart only with a durable send ledger, which is not built; the local ledger is in memory",
+        "Delivery is at-least-once: a crash after the provider accepted can send again once the claim lease ends",
+        "The Databricks host does not admit notification channels yet",
         "Recipients are single identities; groups are not built",
         "Delivery tracking beyond accepted or refused is outside version 1"
       ],
@@ -838,6 +842,13 @@
         {
           "host": "local",
           "name": "batten.notify.smtp",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "local",
+          "name": "batten.notify.https",
           "majors": [
             1
           ]

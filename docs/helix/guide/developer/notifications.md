@@ -29,7 +29,11 @@ receipt = await channel(context, "mail").send(
   from the operator's template, filled from `$name` placeholders; a missing value, or a
   line break in a subject, is `invalid_request`. The application supplies no header.
 - `key` makes the send idempotent per channel: a repeat returns the first receipt and sends
-  nothing. A channel accepts at most `Limits.sends` messages per window, else `backpressure`.
+  nothing; a key reused for another recipient or template is `invalid_request`. A send in flight
+  under the same key is `backpressure`. Delivery is at-least-once: a crash after the provider
+  accepted can send again once the claim lease ends.
+- The operator sets ceilings per channel: `Limits(sends, window_seconds, per_recipient, daily)`
+  and a `recipients` allowlist. A full window is `backpressure`.
 - The audit trail records `notify:send:<channel>:<recipient>` and the outcome. It never
   records the address or the body.
 
@@ -37,26 +41,39 @@ receipt = await channel(context, "mail").send(
 
 ```python
 from batten.capabilities import HostCapabilities, NotifyBindingConfig
-from batten.notify import ChannelBinding, Ledger, Limits, Template
+from batten.notify import ChannelBinding, Limits, Template
+from batten.notify.memory import MemorySendLedger
 from batten.notify.smtp import SmtpBackend
 
 binding = NotifyBindingConfig(
     {"mail": ChannelBinding(SmtpBackend(host, 587, "noreply@example.test", user, password),
-                            {"invoice-paid": Template("Invoice $number", "Hi $name, paid.")})},
+                            {"invoice-paid": Template("Invoice $number", "Hi $name, paid.")},
+                            Limits(sends=100, window_seconds=60, per_recipient=5, daily=2000),
+                            recipients=frozenset({"sam"}))},   # omit to allow every addressable identity
     directory,                      # async address(recipient, kind) -> str | None
-    Ledger(Limits(sends=100, window_seconds=60)),
+    MemorySendLedger(),             # any SendLedger: claim, commit, release
 )
 HostCapabilities(gate, capture, settings, notify=binding)
 ```
 
 Admission refuses a declared channel or template without a binding
 (`capability_unavailable`). `LocalApplication.notify` carries the binding in the local host.
-`batten.notify.memory` has an `Outbox` and `MemoryDirectory` for tests. Any object with
-`async deliver(message) -> str` is a backend, which is how a chat service is bound.
+`batten.notify.memory` has an `Outbox`, `MemoryDirectory` and `MemorySendLedger`. Any object with
+`async deliver(message) -> str` is a backend.
+
+`batten.notify.https.HttpsBackend` posts a JSON skeleton you write to one host (port 443) through
+the egress `Transport`. Each string leaf may use `$to`, `$subject`, `$body` and `$sender`; values
+fill one leaf at a time, so they cannot add keys. The credential comes from an async `key()` you
+back with `batten.secrets`. Set `success_json` for an API that answers 200 with an error body, or
+a refusal will be recorded as accepted. `SmtpBackend` takes `tls="starttls"` or `"implicit"` and
+a `context` for what to trust.
+
+A local profile can carry the same settings in a `notify` section (`channels` and a `directory`
+of identity to `{email, chat}`); a credential names a purpose from `secrets.purposes`.
 
 ## Limits
 
-- Only an SMTP email backend ships; it uses STARTTLS and has not run against a relay.
-- Idempotency keys and rate windows are in memory and forgotten on restart.
+- SMTP and the generic HTTPS backend ship. SMTP is tested against a local sink and the HTTPS backend against a fake transport; neither has run against a real relay or provider.
+- The only send ledger is in memory: keys and windows are forgotten on restart, and two instances do not share them. The Databricks host does not admit notification channels until a durable ledger exists.
 - Recipients are single identities; there are no groups.
 - Delivery is accepted or refused only; there is no delivery tracking.

@@ -6,15 +6,23 @@ from ._client import (
     Channel,
     ChannelBinding,
     Directory,
-    Ledger,
     Limits,
     Notifications,
     NotifyContext,
+    Reservation,
+    SendLedger,
     Template,
     channel,
     create_notify,
 )
-from ._values import ChannelSpec, Message, NotifyError, Receipt, parse_channels
+from ._values import (
+    ChannelSpec,
+    Message,
+    NotifyError,
+    Receipt,
+    parse_channels,
+    valid_address,
+)
 
 __all__ = [
     "Authority",
@@ -23,15 +31,17 @@ __all__ = [
     "ChannelBinding",
     "ChannelSpec",
     "Directory",
-    "Ledger",
     "Limits",
     "Message",
     "Notifications",
     "NotifyContext",
     "NotifyError",
     "Receipt",
+    "Reservation",
+    "SendLedger",
     "Template",
     "channel",
     "create_notify",
     "parse_channels",
+    "valid_address",
 ]

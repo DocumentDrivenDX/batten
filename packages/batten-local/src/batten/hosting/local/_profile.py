@@ -8,14 +8,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from batten.capabilities import EgressBinding, SecretsBinding
+from batten.capabilities import EgressBinding, NotifyBindingConfig, SecretsBinding
 from batten.network.egress import Caps
 from batten.network.egress.https import HttpsTransport
+from batten.notify.memory import MemoryDirectory, MemorySendLedger
 from batten.secrets import SecretSource
 from batten.secrets.databricks import DatabricksScopeSource
 from batten.secrets.file import FileSecretSource
 
-TOP = {"secrets", "egress", "permissions"}
+from ._notify import build_notify
+
+TOP = {"secrets", "egress", "permissions", "notify"}
+NOTIFY = {"channels", "directory"}
 PERMISSIONS = {"mode", "ledger"}
 SECRETS = {"purposes", "directory", "databricks_scope"}
 EGRESS = {"timeout_ms", "response_bytes", "approved_hosts", "secret_hosts"}
@@ -34,6 +38,7 @@ class CapabilityProfile:
     secrets: SecretsBinding | None
     egress: EgressBinding | None
     permissions: PermissionsProfile | None = None
+    notify: NotifyBindingConfig | None = None
 
 
 def _merge(base: dict[str, object], layer: Mapping[str, object]) -> dict[str, object]:
@@ -135,6 +140,37 @@ def _permissions(section: Mapping[str, object]) -> PermissionsProfile:
     return PermissionsProfile(Path(ledger))
 
 
+class _NoSecrets:
+    async def read(self, key: str) -> str | None:
+        return None
+
+
+def _notify(
+    section: Mapping[str, object], secrets: SecretsBinding | None
+) -> NotifyBindingConfig:
+    """Channels as `build_notify` reads them, plus `directory`: identity to `{email, chat}`.
+    A credential names a purpose from `secrets.purposes`. Keys live in memory unless the
+    application binds a durable ledger."""
+    _unknown("notify.", section, NOTIFY)
+    people = _mapping(section.get("directory", {}), "notify.directory")
+    addresses: dict[tuple[str, str], str] = {}
+    for who, entry in people.items():
+        fields = _mapping(entry, "notify.directory")
+        _unknown("notify.directory.", fields, {"email", "chat"})
+        for kind, value in fields.items():
+            if not isinstance(value, str) or not value:
+                raise ValueError("profile field notify.directory entries must be text")
+            addresses[(who, "email" if kind == "email" else "chat")] = value
+    return build_notify(
+        {"channels": section.get("channels", {})},
+        ledger=MemorySendLedger(),
+        directory=MemoryDirectory(addresses),
+        secrets=secrets.source if secrets is not None else _NoSecrets(),
+        key_for=secrets.bindings if secrets is not None else {},
+        transport=HttpsTransport(),
+    ).binding
+
+
 def load_profile(
     layers: Sequence[Path],
     *,
@@ -146,13 +182,20 @@ def load_profile(
     secrets = merged.get("secrets")
     egress = merged.get("egress")
     permissions = merged.get("permissions")
-    return CapabilityProfile(
+    notify = merged.get("notify")
+    secrets_binding = (
         _secrets(_mapping(secrets, "secrets"), databricks_get)
         if secrets is not None
-        else None,
+        else None
+    )
+    return CapabilityProfile(
+        secrets_binding,
         _egress(_mapping(egress, "egress")) if egress is not None else None,
         _permissions(_mapping(permissions, "permissions"))
         if permissions is not None
+        else None,
+        _notify(_mapping(notify, "notify"), secrets_binding)
+        if notify is not None
         else None,
     )
 

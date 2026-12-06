@@ -38,7 +38,8 @@ from batten.messaging.sqlite import SqliteMessageStore
 from batten.model import AliasBinding, Budget, Reply, Spend
 from batten.network.egress import Caps, RawResponse
 from batten.notify import ChannelBinding, Template
-from batten.notify.memory import MemoryDirectory, Outbox
+from batten.notify import Limits as NotifyLimits
+from batten.notify.memory import MemoryDirectory, MemorySendLedger, Outbox
 from batten.ontology.arras import ArrasBackend
 from batten.platform import (
     Approval,
@@ -217,10 +218,15 @@ async def bindings(tmp_path: Path) -> dict[str, object]:
         "ontology": OntologyBindingConfig(ArrasBackend(lambda actor: session)),
         "jobs": JobsBindingConfig(StoreBackend(SqliteStore(tmp_path / "jobs.db"))),
         "notify": NotifyBindingConfig(
-            {"mail": ChannelBinding(Outbox(), templates)},
+            {
+                "mail": ChannelBinding(
+                    Outbox(), templates, NotifyLimits(sends=100, per_recipient=2)
+                )
+            },
             MemoryDirectory({
                 (who, "email"): address for who, address in notify["directory"].items()
             }),
+            MemorySendLedger(clock),
         ),
         "graph": GraphBindingConfig(SqliteGraphStore(tmp_path / "graph.db")),
         "realtime": RealtimeBindingConfig(Broker(People())),
