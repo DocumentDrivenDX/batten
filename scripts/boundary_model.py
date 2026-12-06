@@ -22,7 +22,13 @@ ROOTS = {
     "messaging": ("contracts",),
     "lakebase": ("contracts",),
     "browser": ("contracts",),
-    "chromium": ("contracts", "browser", "capabilities"),
+    "chromium": (
+        "contracts",
+        "browser",
+        "capabilities",
+        "network.egress",
+        "network.egress.address",
+    ),
     "permissions": ("contracts",),
     "permissions.sqlite": ("permissions",),
     "services": ("contracts",),
@@ -47,6 +53,9 @@ ROOTS = {
         "governed",
         "jobs",
         "jobs.databricks",
+        "network.egress",
+        "network.egress.address",
+        "network.egress.https",
         "permissions",
     ),
     "hosting.local": (
@@ -60,6 +69,7 @@ ROOTS = {
         "secrets.file",
         "secrets.databricks",
         "network.egress",
+        "network.egress.address",
         "network.egress.https",
         "jobs",
         "jobs.sqlite",
@@ -115,7 +125,8 @@ ROOTS = {
     "secrets.file": ("secrets",),
     "secrets.databricks": (),
     "network.egress": ("secrets",),
-    "network.egress.https": ("network.egress",),
+    "network.egress.address": ("network.egress",),
+    "network.egress.https": ("network.egress", "network.egress.address"),
 }
 VENDORS = {
     "packaging": {"packaging"},

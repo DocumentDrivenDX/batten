@@ -39,6 +39,26 @@ permission ledger bound (CONTRACT-027), both come from approved grants, a grante
 the connection, and each request asks the ledger again, so revoking a host or a pairing stops the
 next request. Only HTTPS over the standard library is provided.
 
+The address rule: the host resolves an approved name once, and every answer must be a public
+unicast address. Private, loopback, link-local (cloud metadata included), CGNAT, unique-local,
+unspecified, multicast and reserved answers, and IPv4-mapped, 6to4, Teredo and NAT64 forms of
+them, are refused as `egress_refused` before any connection, and one bad answer refuses the
+name. The socket goes to the checked address and TLS still verifies the certificate against
+the approved name, so a changed DNS answer between check and connect cannot be used. The
+refusal carries no address. The rule is on by default on every host. A local operator may set
+`allow_private_hosts` in the profile, which lets private, loopback and link-local answers
+through (never the metadata addresses, unspecified, multicast or reserved ones); a deployed
+Databricks host has no such setting. One deadline (`timeout_ms`) covers name resolution, connect, handshake,
+request, headers and body; passing it is `egress_limit`. A malformed or truncated reply is
+`egress_failed`. Egress uses its own bounded thread pools. A deployed host refuses to start with an
+egress transport that does not report the public-address policy.
+
+On Databricks the host passes the same transport. Approved hosts and secret pairing come only
+from ledger grants. The workspace's serverless network policy is a second, independent allowlist
+that Batten cannot read or change: a host approved in the ledger but blocked there fails as
+`egress_failed`. Whether a deployed app reaches the public internet through an address the rule
+accepts has not been run on a workspace.
+
 ## Purpose
 
 Let an application call another service's HTTP API over a declared, reviewable set of
@@ -99,11 +119,12 @@ strings, headers and bodies are not captured.
 | Method not declared | `method_not_allowed` | No |
 | Scope closed or expired | `permission_denied` | No |
 | Redirect off host | `egress_refused` | No |
-| Timeout or size cap | `egress_limit` | Caller decides |
+| Name resolves to a non-public address | `egress_refused` | No |
+| Total time over `timeout_ms`, or size cap | `egress_limit` | Caller decides |
 | Remote or transport failure | `egress_failed` | Caller decides |
 
 ## Open Questions
 
 1. Whether `umf.connect` lives here, beside CONTRACT-009, or stays a UMF extension
    package with the studio. This contract works with either.
-2. Whether private-network targets are ever allowed, and under what binding.
+2. Whether a deployed host should ever allow private-network targets (today only a local operator can, with `allow_private_hosts`).

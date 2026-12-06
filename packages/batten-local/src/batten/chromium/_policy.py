@@ -9,37 +9,14 @@ from collections.abc import Iterable
 from typing import Protocol
 from urllib.parse import unquote, urlsplit
 
+from batten.network.egress import EgressError
+from batten.network.egress.address import PRIVATE_ALLOWED, PUBLIC_ONLY
+
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 RESOLVER_CAP_MS = 800
 
-# Public-looking addresses that are not safe, plus every non-global range. Azure's wire
-# server answers on a public address, so `is_global` alone would accept it.
-DENIED = tuple(
-    ipaddress.ip_network(n)
-    for n in (
-        "0.0.0.0/8",
-        "10.0.0.0/8",
-        "100.64.0.0/10",
-        "127.0.0.0/8",
-        "169.254.0.0/16",
-        "172.16.0.0/12",
-        "192.0.0.0/24",
-        "192.168.0.0/16",
-        "198.18.0.0/15",
-        "224.0.0.0/4",
-        "240.0.0.0/4",
-        "255.255.255.255/32",
-        "168.63.129.16/32",
-        "::/128",
-        "::1/128",
-        "fc00::/7",
-        "fe80::/10",
-        "ff00::/8",
-    )
-)
-NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
-TEREDO = ipaddress.ip_network("2001::/32")
-SIX_TO_FOUR = ipaddress.ip_network("2002::/16")
+# Public-looking addresses the egress rule accepts but a render must still refuse.
+EXTRA_DENIED = (ipaddress.ip_network("168.63.129.16/32"),)
 
 
 class Resolver(Protocol):
@@ -62,44 +39,35 @@ class SystemResolver:
         return list(dict.fromkeys(str(entry[4][0]) for entry in found))
 
 
-def _embedded(address: IPAddress) -> list[IPAddress]:
-    """The IPv4 addresses an IPv6 address carries (mapped, NAT64, 6to4, Teredo)."""
-    if isinstance(address, ipaddress.IPv4Address):
-        return []
-    inner: list[IPAddress] = []
-    if address.ipv4_mapped is not None:
-        inner.append(address.ipv4_mapped)
-    if any(address in net for net in NAT64):
-        inner.append(ipaddress.IPv4Address(address.packed[-4:]))
-    if address in SIX_TO_FOUR:
-        inner.append(ipaddress.IPv4Address(address.packed[2:6]))
-    if address in TEREDO:
-        server = ipaddress.IPv4Address(address.packed[4:8])
-        client = ipaddress.IPv4Address(bytes(b ^ 0xFF for b in address.packed[-4:]))
-        inner.extend((server, client))
-    return inner
+def _inner(address: IPAddress) -> IPAddress:
+    """The IPv4 an IPv4-mapped IPv6 address carries, else the address itself."""
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
 
 
 class AddressPolicy:
-    """Public unicast only, after unwrapping any embedded IPv4, minus explicit denies."""
+    """The egress rule (`batten.network.egress.address`: public unicast only, embedded IPv4
+    unwrapped) plus the Azure wire server and the operator's own deny list. One implementation
+    of the address rule; this adds only what a browser must refuse beyond it."""
 
     def __init__(self, deny: Iterable[str] = (), allow_private: bool = False) -> None:
-        self._extra = tuple(ipaddress.ip_network(n) for n in deny)
-        self._allow_private = allow_private
+        self._extra = EXTRA_DENIED + tuple(ipaddress.ip_network(n) for n in deny)
+        self._rule = PRIVATE_ALLOWED if allow_private else PUBLIC_ONLY
 
     def allows(self, text: str) -> bool:
         try:
             address = ipaddress.ip_address(text)
         except ValueError:
             return False
-        return all(self._one(a) for a in (address, *_embedded(address)))
-
-    def _one(self, address: IPAddress) -> bool:
-        if any(address in net for net in self._extra):
+        inner = _inner(address)
+        if any(address in n or inner in n for n in self._extra):
             return False
-        if self._allow_private:
-            return not address.is_multicast and not address.is_unspecified
-        return address.is_global and not any(address in net for net in DENIED)
+        try:
+            self._rule.check([text])
+        except EgressError:
+            return False
+        return True
 
     def all_allowed(self, answers: Iterable[str]) -> bool:
         listed = list(answers)
