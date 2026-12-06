@@ -107,7 +107,8 @@
       ],
       "gaps": [
         "Loopback development identities only; no organisation groups or production authentication",
-        "Group claims and a forwarded-header provider are proposed in CONTRACT-001, not built"
+        "Group claims and a forwarded-header provider are proposed in CONTRACT-001, not built",
+        "`DatabricksIdentity` (forwarded-user headers; the person's own token for governed data) is built into the Databricks host as the Databricks provider of this capability but has not run on a Databricks app, so Databricks is not recorded as a provider host"
       ],
       "interface": {
         "id": "batten.identity",
@@ -222,7 +223,8 @@
         "tests/local"
       ],
       "gaps": [
-        "Not an embedded or production host"
+        "Not an embedded or production host",
+        "Over HTTP a hooked operation is denied (`no_scope`): the ASGI invoke route opens no execution scope, so hooks run only from jobs or direct scoped calls"
       ]
     },
     {
@@ -231,9 +233,10 @@
       "kind": "module",
       "package": "novirhyza-batten",
       "imports": [
-        "batten.capabilities"
+        "batten.capabilities",
+        "batten.capabilities.compose"
       ],
-      "summary": "HostCapabilities admits declared secrets, connections, ontology, jobs and schedules against operator bindings; hooks (`with_hooks`) run around operations with a context bound to a live scope and required audit.",
+      "summary": "HostCapabilities admits declared secrets, connections, ontology, jobs and schedules against operator bindings; hooks (`with_hooks`) run around operations with a context bound to a live scope and required audit. `batten.capabilities.compose` is the host composition both hosts share: `compose` builds the capabilities and wraps execution in hooks, `LateGate` and `CapabilityBindings` carry what it needs.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-028-secrets.md",
       "guide": "docs/helix/guide/developer/secrets-and-egress.md",
       "tests": [
@@ -467,7 +470,7 @@
         "tests/permissions"
       ],
       "gaps": [
-        "SQLite log only"
+        "SQLite log only; a deployed Databricks host refuses a ledger that is not durable, so with no PostgreSQL store it cannot start with capabilities"
       ]
     },
     {

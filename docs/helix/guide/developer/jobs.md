@@ -142,7 +142,9 @@ job parameters and the idempotency key is `sha256(function:run_key)[:32]`.
 - **The Databricks entry point is untested against a workspace and the generated worker.** The
   service-principal identity carries an empty email; whether the generated hosted worker
   accepts that is unverified.
-- **Declared hooks stay banned on Databricks**, so a deployed app starts runs only from
+- **Hooks on Databricks need operator bindings and a durable permission ledger.** The deployed
+  host can now run declared hooks (see SD-002), but no durable ledger store exists yet, so a
+  deployed app starts runs only from
   schedules or an operator, not from application hooks.
 - **Owner confirmation of a schedule** (`confirmation_required`) is not built.
 - **Databricks schedules do not recheck access at firing**; they run as the job's own

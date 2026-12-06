@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, cast
@@ -29,6 +30,20 @@ JOBS_REQUIREMENTS = {
     "jobs": "batten.jobs.runs",
     "schedules": "batten.jobs.schedules",
 }
+CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0"}
+# Declared settings a deployed host can admit: the five capabilities with a Databricks
+# provider plus the host-independent ones. Everything else HostCapabilities knows (notify,
+# graph, realtime, vectors, messaging, platform assets, browser, service binding) needs a
+# durable store or a provider this host does not build, so a release that declares one is
+# refused here rather than failing later.
+CAPABILITY_REQUIREMENTS = {
+    "secrets": "batten.secrets",
+    "connections": "batten.network.egress",
+    "ontology": "batten.ontology",
+    "governed_data": "batten.data.catalog",
+    "model": "batten.model",
+}
+REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")
 MAX_ARCHIVE = 4 * 1024 * 1024
 
@@ -195,6 +210,13 @@ class Deployment:
     title: str
     resource: str
     jobs: JobsPlan | None = None
+    settings: Mapping[str, object] = field(default_factory=dict)
+    hooks: tuple[str, ...] = ()
+
+    @property
+    def composed(self) -> bool:
+        """Whether the host must build capabilities: hooks or declared capability settings."""
+        return bool(self.hooks or set(self.settings) - set(JOBS_REQUIREMENTS))
 
 
 @dataclass(frozen=True)
@@ -216,23 +238,46 @@ class JobsPlan:
 
 
 def job_requirements(requires: object) -> dict[str, dict[str, Any]]:
-    """The jobs and schedules requirements after the relational one; settings are parsed."""
+    """The requirements after the relational one, by id; each settings object is kept as is.
+
+    Jobs and schedules also take a Databricks binding in the host document; the capability
+    requirements take none, because their operator bindings are code the operator runs."""
     if not isinstance(requires, list) or requires[:1] != [REQUIREMENT]:
         raise ValueError("unsupported application composition")
     extras: dict[str, dict[str, Any]] = {}
     for item in requires[1:]:
         entry = object_fields(item, "id interface required settings", "requirement")
         name = entry["id"]
-        expected = {"id": JOBS_REQUIREMENTS.get(name), "version": "1"}
+        expected = {"id": REQUIREMENTS.get(name), "version": "1"}
         if (
             name in extras
             or entry["interface"] != expected
             or entry["required"] is not True
             or not isinstance(entry["settings"], dict)
+            or (name not in JOBS_REQUIREMENTS and set(entry["settings"]) != {name})
         ):
-            raise ValueError("unsupported jobs requirement")
+            raise ValueError("unsupported requirement")
         extras[name] = entry
     return extras
+
+
+def declared_hooks(value: object, operations: tuple[str, ...]) -> tuple[str, ...]:
+    """Hooks are named by operation only. The release never supplies code: the operator's
+    composition must supply exactly this set, so a hook cannot be added or dropped without a
+    new approved descriptor."""
+    if not isinstance(value, list):
+        raise ValueError("unsupported application composition")
+    names = [
+        object_fields(item, "operation", "hook declaration")["operation"]
+        for item in value
+    ]
+    if (
+        any(not isinstance(n, str) for n in names)
+        or len(set(names)) != len(names)
+        or not set(names) <= set(operations)
+    ):
+        raise ValueError("hook names an operation the application does not declare")
+    return tuple(names)
 
 
 def parse_plan(
@@ -288,19 +333,26 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         "version": host["version"],
     }:
         raise ValueError("deployment document pins differ")
-    if app["sdk"] != "batten/0.1" or app["hooks"] != []:
+    if app["sdk"] != "batten/0.1":
         raise ValueError("unsupported application composition")
     extras = job_requirements(app["requires"])
+    jobs_extras = {k: v for k, v in extras.items() if k in JOBS_REQUIREMENTS}
+    composed = bool(app["hooks"] or set(extras) - set(JOBS_REQUIREMENTS))
     if (
         host["mode"] != "standalone"
-        or host["modules"] != [MODULE, *([JOBS_MODULE] if extras else [])]
+        or host["modules"]
+        != [
+            MODULE,
+            *([JOBS_MODULE] if jobs_extras else []),
+            *([CAPABILITIES_MODULE] if composed else []),
+        ]
         or host["identity"] != IDENTITY
         or host["limits"] != {"bytes": 1_048_576, "items": 1000, "depth": 32}
         or host["cohort"] != installed_cohort()
     ):
         raise ValueError("unsupported standalone host profile")
     if not isinstance(host["bindings"], list) or len(host["bindings"]) != 1 + len(
-        extras
+        jobs_extras
     ):
         raise ValueError("exactly the declared bindings required")
     binding = object_fields(
@@ -341,7 +393,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     doc = cast(dict[str, Any], parse_json(source.decode()))
     people = principals(env, doc["extensions"]["umf.app"])
     operations = tuple(command.value["operations"])
-    plan = _jobs_plan(host["bindings"][1:], extras, consumer, operations, people)
+    hooks = declared_hooks(app["hooks"], operations)
+    plan = _jobs_plan(host["bindings"][1:], jobs_extras, consumer, operations, people)
+    settings = {name: _setting(name, entry) for name, entry in extras.items()}
     return Deployment(
         artifact,
         command,
@@ -353,7 +407,15 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         title,
         resource,
         plan,
+        settings,
+        hooks,
     )
+
+
+def _setting(name: str, entry: dict[str, Any]) -> object:
+    """The declared value as `HostCapabilities` takes it: a jobs entry carries its list in
+    `settings[name]` as well."""
+    return entry["settings"][name]
 
 
 def _jobs_plan(

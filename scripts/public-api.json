@@ -252,6 +252,12 @@
     "permission_drafts",
     "with_hooks"
   ],
+  "batten.capabilities.compose": [
+    "CapabilityBindings",
+    "Composition",
+    "LateGate",
+    "compose"
+  ],
   "batten.secrets.databricks": [
     "DatabricksScopeSource"
   ],
