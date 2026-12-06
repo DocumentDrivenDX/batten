@@ -29,6 +29,7 @@ from batten.capabilities import (
     VectorBindingConfig,
 )
 from batten.capabilities.compose import CapabilityBindings, LateGate, compose
+from batten.chromium import ChromiumConfig, build_browser_binding
 from batten.contracts import (
     Actor,
     ArtifactRef,
@@ -48,6 +49,7 @@ from starlette.applications import Starlette
 from starlette.routing import BaseRoute
 
 from ._jobs import LocalJobs
+from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
 from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
@@ -109,7 +111,7 @@ class LocalApplication:
     platform: PlatformBindingConfig | None = None
     services: ServicesBindingConfig | None = None
     permissions: PermissionBindingConfig | None = None
-    browser: BrowserBindingConfig | None = None
+    browser: BrowserBindingConfig | ChromiumConfig | None = None
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     job_subject: str | None = None
     job_interval_seconds: float = 15.0
@@ -202,7 +204,7 @@ class LocalRuntime:
                 platform=application.platform,
                 services=application.services,
                 permissions=application.permissions,
-                browser=application.browser,
+                browser=self._browser_binding(),
             ),
             execution,
             application.hooks,
@@ -220,6 +222,14 @@ class LocalRuntime:
         )
         gate.bind(self.host)
         self.jobs = self._build_jobs()
+
+    def _browser_binding(self) -> BrowserBindingConfig | None:
+        """Chromium configuration is verified against its pin and attested here, so the host
+        refuses to start when a source's strings differ from what the provider computed."""
+        given = self.application.browser
+        if isinstance(given, ChromiumConfig):
+            return build_browser_binding(given)
+        return given
 
     def _realtime_binding(self) -> RealtimeBindingConfig | None:
         """Declared channels get a broker that serves the people in each channel's audience."""
@@ -365,11 +375,13 @@ class LocalRuntime:
 
 
 __all__ = [
+    "BuiltNotify",
     "CapabilityProfile",
     "LocalApplication",
     "LocalRuntime",
     "LocalSettings",
     "PermissionsProfile",
     "bind_permissions",
+    "build_notify",
     "load_profile",
 ]

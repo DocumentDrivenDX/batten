@@ -307,17 +307,19 @@
       "imports": [
         "batten.notify",
         "batten.notify.memory",
-        "batten.notify.smtp"
+        "batten.notify.smtp",
+        "batten.notify.https"
       ],
-      "summary": "Declared notification channels: templated messages to identities the host can address, idempotent by key, rate limited, audited without the body, with an SMTP email backend and an in-memory outbox.",
+      "summary": "Declared notification channels: templated messages to identities the host can address, idempotent by key through a send ledger, held to operator ceilings (per channel, per recipient, daily, recipient allowlist), audited without the body, with SMTP and generic HTTPS JSON backends and an in-memory outbox and ledger.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-022-notifications.md",
       "guide": "docs/helix/guide/developer/notifications.md",
       "tests": [
         "tests/notify"
       ],
       "gaps": [
-        "SMTP backend tested only for refusal paths; no relay ran it",
-        "No chat backend"
+        "The HTTPS backend is tested against a fake transport only; no vendor's request schema was checked",
+        "SMTP is tested against a local sink, not a real relay",
+        "The only send ledger is in memory; the PostgreSQL ledger is not built, so the Databricks host refuses notification channels"
       ]
     },
     {
@@ -848,8 +850,10 @@
         "tests/notify"
       ],
       "gaps": [
-        "Only an SMTP email backend ships; a chat service backend is not built, though a host can bind any backend to a chat channel",
-        "Idempotency keys and rate windows are in memory and are forgotten on restart",
+        "Only SMTP and a generic HTTPS JSON backend ship; no vendor adapter and no OAuth-flow backend",
+        "Idempotency keys survive a restart only with a durable send ledger, which is not built; the local ledger is in memory",
+        "Delivery is at-least-once: a crash after the provider accepted can send again once the claim lease ends",
+        "The Databricks host does not admit notification channels yet",
         "Recipients are single identities; groups are not built",
         "Delivery tracking beyond accepted or refused is outside version 1"
       ],
@@ -861,6 +865,13 @@
         {
           "host": "local",
           "name": "batten.notify.smtp",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "local",
+          "name": "batten.notify.https",
           "majors": [
             1
           ]
@@ -1034,14 +1045,14 @@
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "An app renders or screenshots pages: brand capture, PDFs, previews. The client and its enforcement are built (module browser); the capability stays designed until a browser provider with request limiting exists and passes the conformance cases.",
+      "summary": "An app renders or screenshots pages: brand capture, PDFs, previews. The client and its enforcement are built (module browser), and the local host has a browser provider (batten.chromium, chrome-headless-shell over the DevTools protocol) that passed every conformance case against a real browser on macOS. The capability stays designed until the Databricks host has a provider too.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-025-headless-browser.md",
       "guide": "docs/helix/guide/developer/headless-browser.md",
       "design": "docs/helix/02-design/adr/ADR-019-headless-browser-sandbox-provider.md",
       "tests": [],
       "gaps": [
-        "No browser provider ships; nothing can render. It must run where the host runs (a Databricks app has no container runtime), so request limiting is the boundary (ADR-019)",
-        "The conformance cases are a catalogue; none has run against a real sandbox and proxy",
+        "No Databricks provider; it must run where the host runs (a Databricks app has no container runtime), so request limiting is the boundary (ADR-019)",
+        "The local provider is qualified on macOS only; no browser build is pinned in pins.json, so an operator supplies the binary and its sha256",
         "Version 1 has no scripted interaction, login flow or application-supplied HTML"
       ],
       "interface": {
@@ -1051,7 +1062,8 @@
       "providers": [],
       "settings_schema": "docs/helix/02-design/schemas/headless-browser.schema.json",
       "implemented_by": [
-        "browser"
+        "browser",
+        "chromium"
       ]
     },
     {
@@ -1070,7 +1082,28 @@
         "tests/browser"
       ],
       "gaps": [
-        "Tested against a fake sandbox only; no provider has passed the conformance cases"
+        "Tested against a fake sandbox here; the local provider in the chromium module has passed the conformance cases, the Databricks host has none"
+      ]
+    },
+    {
+      "id": "chromium",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.chromium",
+        "batten.chromium.config",
+        "batten.chromium.qualify"
+      ],
+      "summary": "The local host's headless browser provider: chrome-headless-shell on a DevTools pipe behind a per-job CONNECT-only proxy and request interception, a sha256-pinned binary, a scrubbed child environment, a memory and process watchdog, provider-computed binding strings, and a runner for the conformance catalogue against a loopback HTTPS fixture.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-025-headless-browser.md",
+      "guide": "docs/helix/guide/developer/headless-browser.md",
+      "tests": [
+        "tests/chromium"
+      ],
+      "gaps": [
+        "Qualified on macOS only; no browser build is pinned in pins.json, so an operator supplies the binary and its sha256",
+        "Real-browser tests are integration tests and need a Playwright-installed chrome-headless-shell"
       ]
     },
     {

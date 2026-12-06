@@ -120,6 +120,21 @@ A CONNECT proxy cannot see paths, so a path prefix could not be enforced.
   native job rather than the default `check` job.
 - Each render pays process start-up; rendering is rate limited anyway.
 
+## Amendments from the first provider
+
+`batten.chromium` (local host) settled these:
+
+1. **Memory is a watchdog, not address space.** V8 and Chromium reserve huge virtual ranges, so `RLIMIT_AS` stops
+   the launch. A poll of the process tree kills the group on resident memory, process count or disk use;
+   `RLIMIT_CPU` and `RLIMIT_FSIZE` stay as kernel backstops. `RLIMIT_NPROC` counts the whole OS user, so it is not set.
+2. **WebSockets and workers are refused in version 1.** The debugging protocol's Fetch domain does not pause a
+   WebSocket handshake and cannot be enabled on a worker, so their paths and methods cannot be checked.
+3. **Chrome for Testing `chrome-headless-shell`, driven directly over a pipe** answers the browser choice. The
+   binary is pinned by sha256; a binding's `sandbox`, `profile` and `proxy` strings are computed by the provider and
+   the host refuses to start when they differ. Running without the browser's own sandbox is an operator-approved
+   state written as the sandbox string plus `+nosandbox`.
+4. **The Azure wire server (168.63.129.16) is an explicit address deny**; it is public-looking, so `is_global` accepts it.
+
 ## Open questions
 
 - Which browser: Chromium headless shell driven directly over the debugging protocol, or a

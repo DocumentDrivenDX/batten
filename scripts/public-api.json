@@ -56,12 +56,14 @@
     "TablePort"
   ],
   "batten.hosting.local": [
+    "BuiltNotify",
     "CapabilityProfile",
     "LocalApplication",
     "LocalRuntime",
     "LocalSettings",
     "PermissionsProfile",
     "bind_permissions",
+    "build_notify",
     "load_profile"
   ],
   "batten.umf_postgres": [
@@ -230,15 +232,19 @@
     "Throttle",
     "admit",
     "create_browser",
+    "host_ok",
     "parse_declaration",
-    "source"
+    "source",
+    "split_entry"
   ],
   "batten.browser.conformance": [
     "CASES",
+    "CONTAINED",
     "Case",
     "KILLED",
     "NAMES",
     "REFUSED",
+    "UNAVAILABLE",
     "unqualified"
   ],
   "batten.capabilities": [
@@ -342,24 +348,31 @@
     "ChannelBinding",
     "ChannelSpec",
     "Directory",
-    "Ledger",
     "Limits",
     "Message",
     "Notifications",
     "NotifyContext",
     "NotifyError",
     "Receipt",
+    "Reservation",
+    "SendLedger",
     "Template",
     "channel",
     "create_notify",
-    "parse_channels"
+    "parse_channels",
+    "valid_address"
   ],
   "batten.notify.memory": [
     "MemoryDirectory",
+    "MemorySendLedger",
     "Outbox"
   ],
   "batten.notify.smtp": [
     "SmtpBackend"
+  ],
+  "batten.notify.https": [
+    "HttpsBackend",
+    "HttpsBackendConfig"
   ],
   "batten.graph": [
     "Authority",
@@ -627,5 +640,23 @@
   ],
   "batten.permissions.sqlite": [
     "SqliteEventStore"
+  ],
+  "batten.chromium": [
+    "AddressPolicy",
+    "BinaryPin",
+    "ChromiumConfig",
+    "ChromiumSandbox",
+    "Resolver",
+    "SourceConfig",
+    "build_browser_binding"
+  ],
+  "batten.chromium.qualify": [
+    "run_cases"
+  ],
+  "batten.chromium.config": [
+    "ChromiumConfig",
+    "SourceConfig",
+    "build_browser_binding",
+    "source_from"
   ]
 }

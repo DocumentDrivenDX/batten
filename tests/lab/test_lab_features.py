@@ -3,19 +3,22 @@ No hooks and no application code: the declaration admitted, the operator's local
 providers bound, and each capability called the way an application would call it."""
 
 import asyncio
+from dataclasses import replace
 
 import pytest
+from batten.capabilities import HostCapabilities
+from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.governed import source
 from batten.graph import PutEdge, PutNode, graph
 from batten.jobs import job, schedule
 from batten.messaging import OutgoingMessage, for_resource, payloads
 from batten.model import alias
-from batten.notify import channel
+from batten.notify import NotifyError, channel
 from batten.platform import assets
 from batten.realtime import AudienceAccess, Broker
 from batten.services import Binder, Operator, services
 from batten.vector import Item, collection
-from conftest import OPERATOR, Lab
+from conftest import OPERATOR, SETTINGS, Capture, Gate, Lab
 
 # `lab.capture.frames` holds (subject, operation, status) for every audited call.
 
@@ -88,6 +91,51 @@ async def test_a_notification_renders_the_template_and_sends_once(lab: Lab):
         "Hi Sam",
     )
     assert "Invoice" not in repr(lab.capture.frames)
+
+
+async def test_a_notification_is_sent_once_across_two_hosts(bindings):
+    """Two hosts that share a ledger and a provider send one message for one key."""
+    first = bindings["notify"]
+    second = replace(first)  # a second binding value over the same ledger and backend
+    hosts = []
+    for notify in (first, second):
+        caps = HostCapabilities(
+            Gate(), Capture(), SETTINGS, **{**bindings, "notify": notify}
+        )
+        scope = ExecutionScope(ArtifactRef("lab", "d"), Actor("sam"), "r", 10**9, "l")
+        hosts.append(caps.context(scope))
+    values = {"name": "Sam", "number": 7, "state": "paid"}
+    one = await channel(hosts[0], "mail").send("sam", "welcome", values, key="shared")
+    two = await channel(hosts[1], "mail").send("sam", "welcome", values, key="shared")
+    assert one == two and len(first.channels["mail"].backend.messages) == 1
+
+
+async def test_a_notification_stops_at_the_operator_ceiling(lab: Lab):
+    values = {"name": "Sam", "number": 7, "state": "paid"}
+    mail = channel(lab.context, "mail")
+    for key in ("a", "b"):
+        await mail.send("sam", "welcome", values, key=key)
+    with pytest.raises(
+        NotifyError, match="backpressure"
+    ):  # per_recipient=2 in the lab binding
+        await mail.send("sam", "welcome", values, key="c")
+    assert len(lab.outbox.messages) == 2
+    assert lab.capture.frames[-1][2] == "backpressure"
+
+
+async def test_notification_audit_omits_address_subject_body_and_values(lab: Lab):
+    values = {"name": "NAMEMARK", "number": 7, "state": "STATEMARK"}
+    await channel(lab.context, "mail").send("sam", "welcome", values, key="k")
+    seen = repr(lab.capture.frames)
+    for planted in (
+        OPERATOR["notify"]["directory"]["sam"],
+        "NAMEMARK",
+        "STATEMARK",
+        "Invoice",
+        "Hi ",
+    ):
+        assert planted not in seen
+    assert audited(lab, "notify:send:mail:sam")
 
 
 async def test_the_graph_applies_atomically_and_keeps_history(lab: Lab):

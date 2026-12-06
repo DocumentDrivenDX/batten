@@ -21,7 +21,9 @@ from ._values import (
     Refused,
     Rendered,
     SourceSpec,
+    host_ok,
     parse_declaration,
+    split_entry,
 )
 
 __all__ = [
@@ -42,6 +44,8 @@ __all__ = [
     "Throttle",
     "admit",
     "create_browser",
+    "host_ok",
     "parse_declaration",
     "source",
+    "split_entry",
 ]
