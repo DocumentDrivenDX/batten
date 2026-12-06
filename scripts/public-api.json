@@ -232,15 +232,19 @@
     "Throttle",
     "admit",
     "create_browser",
+    "host_ok",
     "parse_declaration",
-    "source"
+    "source",
+    "split_entry"
   ],
   "batten.browser.conformance": [
     "CASES",
+    "CONTAINED",
     "Case",
     "KILLED",
     "NAMES",
     "REFUSED",
+    "UNAVAILABLE",
     "unqualified"
   ],
   "batten.capabilities": [
@@ -629,5 +633,23 @@
   ],
   "batten.permissions.sqlite": [
     "SqliteEventStore"
+  ],
+  "batten.chromium": [
+    "AddressPolicy",
+    "BinaryPin",
+    "ChromiumConfig",
+    "ChromiumSandbox",
+    "Resolver",
+    "SourceConfig",
+    "build_browser_binding"
+  ],
+  "batten.chromium.qualify": [
+    "run_cases"
+  ],
+  "batten.chromium.config": [
+    "ChromiumConfig",
+    "SourceConfig",
+    "build_browser_binding",
+    "source_from"
   ]
 }

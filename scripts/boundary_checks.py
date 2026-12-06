@@ -10,6 +10,15 @@ from pathlib import Path
 
 from boundary_model import ROOTS, VENDORS, exports, imports, module, owner
 
+# The browser provider launches and watches a child process; these modules are the review.
+CHROMIUM_PROCESS = frozenset({
+    "batten.chromium._fixture",
+    "batten.chromium._pin",
+    "batten.chromium._sandbox",
+    "batten.chromium._watch",
+    "batten.chromium.config",
+})
+
 
 def edge(source: str, target: str, symbol: str) -> None:
     current = owner(source)
@@ -42,6 +51,7 @@ def edge(source: str, target: str, symbol: str) -> None:
                     "version",
                 ),
             }
+            and not (source in CHROMIUM_PROCESS and target == "subprocess")
             and not (
                 source == "batten.umf_postgres.local.app_worker"
                 and target == "subprocess"
