@@ -944,6 +944,7 @@
       "package": "novirhyza-batten",
       "imports": [
         "batten.network.egress",
+        "batten.network.egress.address",
         "batten.network.egress.https"
       ],
       "summary": "An app calls another service's API over a declared set of hosts.",
@@ -953,7 +954,7 @@
         "tests/network"
       ],
       "gaps": [
-        "Standard-library HTTPS transport only; no private-network targets",
+        "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness",
         "Hooks receive the context, but the approval desk defines none"
       ],
       "interface": {

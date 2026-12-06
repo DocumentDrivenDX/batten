@@ -46,6 +46,9 @@ ROOTS = {
         "governed",
         "jobs",
         "jobs.databricks",
+        "network.egress",
+        "network.egress.address",
+        "network.egress.https",
         "permissions",
         "notify",
         "network.egress",
@@ -62,6 +65,7 @@ ROOTS = {
         "secrets.file",
         "secrets.databricks",
         "network.egress",
+        "network.egress.address",
         "network.egress.https",
         "notify",
         "notify.memory",
@@ -122,7 +126,8 @@ ROOTS = {
     "secrets.file": ("secrets",),
     "secrets.databricks": (),
     "network.egress": ("secrets",),
-    "network.egress.https": ("network.egress",),
+    "network.egress.address": ("network.egress",),
+    "network.egress.https": ("network.egress", "network.egress.address"),
 }
 VENDORS = {
     "packaging": {"packaging"},
