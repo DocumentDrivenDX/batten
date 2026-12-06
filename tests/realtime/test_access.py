@@ -148,3 +148,26 @@ async def test_aclose_ends_a_stream_with_a_final_comment():
     assert b": closed\n\n" in bodies
     await asyncio.wait_for(task, 2)
     hold.set()
+
+
+async def test_a_busy_channel_is_rechecked_on_the_timer_not_only_when_idle():
+    ledger = Ledger()
+    broker = Broker(access({"invoices": "everyone"}))
+    broker.admit(SPECS, ledger.allowed)
+    route = events_route(broker, lambda r: Actor("sam"), keepalive=0.1)
+    task, sent, hold = await call(Starlette(routes=[route]), "/api/realtime/invoices")
+    await sent.get()
+    await sent.get()
+    spec = broker.spec("invoices")
+
+    async def chatter():
+        while not task.done():
+            broker.publish(spec, 1, None)  # a message every few ms: receive never idles
+            await asyncio.sleep(0.005)
+
+    talking = asyncio.create_task(chatter())
+    await asyncio.sleep(0.15)
+    ledger.denied.add("realtime:subscribe:invoices")
+    await asyncio.wait_for(task, 2)
+    await talking
+    hold.set()

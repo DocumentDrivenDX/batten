@@ -156,7 +156,7 @@ async def test_a_person_receives_messages_and_a_disconnect_removes_the_subscript
             body = json.loads(got.split(b"data: ", 1)[1].split(b"\n\n")[0])
             assert body["channel"] == "invoices" and body["value"] == {"id": "i1"}
         # The client hung up through `request_gate`: nothing keeps the subscription.
-        await eventually(lambda: app.broker.count() == 0)
+        await eventually(lambda: app.broker.count() == 0, timeout=1.0)
 
 
 async def test_a_user_channel_reaches_only_the_person_it_is_for(
