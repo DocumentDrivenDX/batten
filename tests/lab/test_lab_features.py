@@ -294,11 +294,11 @@ async def test_storage_assembles_a_multipart_upload_in_part_order(lab: Lab):
     store = attachments(lab)
     upload = await store.begin_upload("assembled.bin")
     second = await store.write_part(upload.upload, 2, b"world")
-    first = await store.write_part(upload.upload, 1, b"hello ")
+    first = await store.write_part(upload.upload, 1, b"hello " * 3)
     receipt = await store.complete_upload(upload.upload, [first, second])
-    assert receipt.info.size_bytes == 11
+    assert receipt.info.size_bytes == 23
     async with store.open_read("assembled.bin") as stream:
-        assert b"".join([c async for c in stream]) == b"hello world"
+        assert b"".join([c async for c in stream]) == b"hello hello hello world"
     assert (await store.abort_upload(upload.upload)).outcome == "already_complete"
 
 

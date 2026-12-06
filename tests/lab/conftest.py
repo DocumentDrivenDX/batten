@@ -30,6 +30,8 @@ from batten.capabilities import (
     VectorBindingConfig,
 )
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
+from batten.databricks.volumes import AppSource, VolumeJournal, create_provider
+from batten.databricks.volumes.fake import FakeFilesApi
 from batten.governed.sqlite import SqliteCatalog
 from batten.graph.sqlite import SqliteGraphStore
 from batten.jobs import StoreBackend
@@ -38,7 +40,7 @@ from batten.messaging.codecs import JsonUtf8Codec
 from batten.messaging.sqlite import SqliteMessageStore
 from batten.model import AliasBinding, Budget, Reply, Spend
 from batten.network.egress import Caps, RawResponse
-from batten.notify import ChannelBinding, Template
+from batten.notify import ChannelBinding, Ledger, Template
 from batten.notify.memory import MemoryDirectory, Outbox
 from batten.ontology.arras import ArrasBackend
 from batten.platform import (
@@ -196,7 +198,7 @@ async def platform(tmp_path: Path) -> PlatformBindingConfig:
 
 
 # Every provider the lab's declared storage is run against; the declaration never changes.
-STORAGE_KINDS = ["local"]
+STORAGE_KINDS = ["local", "volumes-fake"]
 
 
 async def storage_provider(kind: str, tmp_path: Path) -> StorageProvider:
@@ -205,6 +207,20 @@ async def storage_provider(kind: str, tmp_path: Path) -> StorageProvider:
     if kind == "local":
         await initialize(tmp_path / "objects")
         return create_store(tmp_path / "objects", limits)
+    if kind == "volumes-fake":
+        # Built exactly as the Databricks host builds it, on the fake Files API. The three
+        # conditional-write features are assumed here; only a workspace run can claim them.
+        return create_provider(
+            AppSource(FakeFilesApi()),
+            "/Volumes/fabricated/lab/objects/lab",
+            limits,
+            journal=VolumeJournal("/Volumes/fabricated/lab/objects/lab"),
+            assume_features=frozenset({
+                "create_only",
+                "conditional_replace",
+                "conditional_delete",
+            }),
+        )
     raise ValueError(kind)
 
 
@@ -247,6 +263,9 @@ async def bindings_for(tmp_path: Path, provider: StorageProvider) -> dict[str, o
             MemoryDirectory({
                 (who, "email"): address for who, address in notify["directory"].items()
             }),
+            # `NotifyBindingConfig` defaults to one shared `Ledger`; a fresh one per run keeps
+            # a repeated lab run from seeing the last run's idempotency keys.
+            Ledger(),
         ),
         "graph": GraphBindingConfig(SqliteGraphStore(tmp_path / "graph.db")),
         "realtime": RealtimeBindingConfig(Broker(People())),

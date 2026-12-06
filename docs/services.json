@@ -150,7 +150,9 @@
       "package": "novirhyza-batten-storage",
       "imports": [
         "batten.storage",
-        "batten.storage.local"
+        "batten.storage.local",
+        "batten.databricks.volumes",
+        "batten.databricks.volumes.fake"
       ],
       "summary": "Scoped byte objects: conditional writes, pinned range reads, integrity verification, bounded listing, multipart uploads, with a local managed-directory provider.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-006-object-storage.md",
@@ -159,7 +161,7 @@
         "tests/storage"
       ],
       "gaps": [
-        "Only the local POSIX provider ships; no remote adapters"
+        "Only the local POSIX provider is recorded; the Unity Catalog Volumes adapter has not run on a workspace"
       ],
       "interface": {
         "id": "batten.storage.objects",

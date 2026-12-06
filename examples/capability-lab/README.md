@@ -23,7 +23,8 @@ grants it.
 the host builds for a scope: a secret, a connection with and without a secret, an ontology
 read and invoke, a job and both kinds of schedule, a notification, graph writes with history,
 a realtime publish, governed data, a model alias with structured output, vector search,
-queue and topic messaging, object storage (conditional writes, ranges, listing, multipart),
+queue and topic messaging, object storage (conditional writes, ranges, listing, multipart; run against the local
+provider and against the Volumes adapter over a fake Files API),
 platform assets, a service binding and a browser render. Each call
 is also checked in the audit frames. No hooks are involved.
 

@@ -55,6 +55,28 @@
     "create_store",
     "initialize"
   ],
+  "batten.databricks.volumes": [
+    "ActorAuthority",
+    "AppSource",
+    "FilesApi",
+    "FilesBounds",
+    "FilesResponse",
+    "FilesSource",
+    "NoJournal",
+    "PersonSource",
+    "SweepReport",
+    "UploadJournal",
+    "VolumeJournal",
+    "VolumesProvider",
+    "VolumesStore",
+    "create_provider",
+    "sweep"
+  ],
+  "batten.databricks.volumes.fake": [
+    "FakeFilesApi",
+    "FakeResponse",
+    "Switches"
+  ],
   "batten.tables": [
     "TablePort"
   ],
