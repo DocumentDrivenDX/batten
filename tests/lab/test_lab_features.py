@@ -3,10 +3,17 @@ No hooks and no application code: the declaration admitted, the operator's local
 providers bound, and each capability called the way an application would call it."""
 
 import asyncio
+import hashlib
 from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
-from batten.capabilities import HostCapabilities
+from batten.capabilities import (
+    HostCapabilities,
+    PermissionBindingConfig,
+    permission_drafts,
+)
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.governed import source
 from batten.graph import PutEdge, PutNode, graph
@@ -14,9 +21,13 @@ from batten.jobs import job, schedule
 from batten.messaging import OutgoingMessage, for_resource, payloads
 from batten.model import alias
 from batten.notify import NotifyError, channel
+from batten.permissions import LOCAL_APPROVER, LOCAL_POLICY, Ledger, default_allow
+from batten.permissions.sqlite import SqliteEventStore
 from batten.platform import assets
 from batten.realtime import AudienceAccess, Broker
 from batten.services import Binder, Operator, services
+from batten.storage import Absent, Any, Digest, Matches, StorageError
+from batten.storage import for_resource as storage_for
 from batten.vector import Item, collection
 from conftest import OPERATOR, SETTINGS, Capture, Gate, Lab
 
@@ -260,3 +271,149 @@ async def test_the_browser_renders_an_approved_source(lab: Lab):
     rendered = await lab.context.browser().source("brand").render(format="png")
     assert rendered.content_type == "image/png" and rendered.data.startswith(b"\x89PNG")
     assert audited(lab, "browser:render:brand")
+
+
+FAB = OPERATOR["storage"]["fabricated"]
+
+
+def attachments(lab: Lab):
+    return storage_for(lab.context, OPERATOR["storage"]["resource"])
+
+
+async def test_storage_creates_once_and_replaces_only_the_version_it_read(lab: Lab):
+    store, body = attachments(lab), FAB["body"].encode()
+    first = await store.write(FAB["key"], body, condition=Absent())
+    with pytest.raises(StorageError) as taken:
+        await store.write(FAB["key"], b"other", condition=Absent())
+    assert (taken.value.code, taken.value.effect) == ("precondition_failed", "none")
+    second = await store.write(
+        FAB["key"], b"newer", condition=Matches(first.info.version)
+    )
+    with pytest.raises(StorageError) as stale:
+        await store.write(FAB["key"], b"stale", condition=Matches(first.info.version))
+    assert stale.value.code == "precondition_failed"
+    assert (await store.stat(FAB["key"])).version == second.info.version
+    with pytest.raises(StorageError) as missing:
+        await store.write("absent.txt", b"x", condition=Matches(first.info.version))
+    assert missing.value.code == "precondition_failed"
+
+
+async def test_storage_deletes_conditionally_and_repeats_safely(lab: Lab):
+    store = attachments(lab)
+    written = await store.write(FAB["key"], b"v1")
+    changed = await store.write(FAB["key"], b"v2", condition=Any())
+    with pytest.raises(StorageError) as stale:
+        await store.delete(FAB["key"], condition=Matches(written.info.version))
+    assert stale.value.code == "precondition_failed"
+    deleted = await store.delete(FAB["key"], condition=Matches(changed.info.version))
+    assert deleted.outcome == "deleted"
+    assert (await store.delete(FAB["key"])).outcome == "absent"
+    assert audited(lab, "storage:delete:attachments")
+
+
+async def test_storage_reads_a_range_and_verifies_the_digest(lab: Lab):
+    store, body = attachments(lab), FAB["body"].encode()
+    digest = Digest("sha256", hashlib.sha256(body).hexdigest())
+    receipt = await store.write(FAB["key"], body, expected_digest=digest)
+    assert receipt.verification is not None and receipt.verification.digest == digest
+    async with store.open_read(
+        FAB["key"], offset=2, length=4, condition=Matches(receipt.info.version)
+    ) as ranged:
+        assert b"".join([c async for c in ranged]) == body[2:6]
+        assert ranged.selection.object_size_bytes == len(body)
+    async with store.open_read(FAB["key"], expected_digest=digest) as whole:
+        assert b"".join([c async for c in whole]) == body
+    wrong = Digest("sha256", hashlib.sha256(b"wrong").hexdigest())
+    with pytest.raises(StorageError) as mismatch:
+        async with store.open_read(FAB["key"], expected_digest=wrong) as bad:
+            [c async for c in bad]
+    assert mismatch.value.code == "integrity_mismatch"
+
+
+async def test_storage_lists_shallow_and_recursive_with_a_cursor(lab: Lab):
+    store = attachments(lab)
+    for key in ("a.txt", "b.txt", "c.txt", "d/e.txt", "d/f/g.txt"):
+        await store.write(key, b"x")
+    # Drain each walk: an undrained cursor is a pre-existing local provider hazard (note).
+    shallow, cursor = [], None
+    while True:
+        part = await store.list(cursor=cursor, limit=2)
+        assert len(part.items) + len(part.common_prefixes) <= 2
+        shallow += [i.key for i in part.items] + list(part.common_prefixes)
+        if (cursor := part.next_cursor) is None:
+            break
+    assert sorted(shallow) == ["a.txt", "b.txt", "c.txt", "d/"]
+    seen: set[str] = set()
+    page = await store.list(recursive=True, limit=2)
+    while True:
+        assert len(page.items) <= 2
+        seen |= {item.key for item in page.items}
+        if page.next_cursor is None:
+            break
+        page = await store.list(recursive=True, cursor=page.next_cursor, limit=2)
+    assert seen == {"a.txt", "b.txt", "c.txt", "d/e.txt", "d/f/g.txt"}
+    assert audited(lab, "storage:list:attachments")
+
+
+async def test_storage_assembles_a_multipart_upload_in_part_order(lab: Lab):
+    store = attachments(lab)
+    upload = await store.begin_upload("assembled.bin")
+    second = await store.write_part(upload.upload, 2, b"world")
+    first = await store.write_part(upload.upload, 1, b"hello " * 3)
+    receipt = await store.complete_upload(upload.upload, [first, second])
+    assert receipt.info.size_bytes == 23
+    async with store.open_read("assembled.bin") as stream:
+        assert b"".join([c async for c in stream]) == b"hello hello hello world"
+    assert (await store.abort_upload(upload.upload)).outcome == "already_complete"
+
+
+async def test_storage_audits_the_resource_and_outcome_but_never_a_key(lab: Lab):
+    store = attachments(lab)
+    await store.write(FAB["key"], FAB["body"].encode())
+    assert audited(lab, "storage:write:attachments")
+    frames = repr(lab.capture.frames)
+    for secret in (FAB["key"], FAB["body"]):
+        assert secret not in frames
+    with pytest.raises(StorageError):
+        await store.write(FAB["key"], b"again")
+    failed = [s for _, op, s in lab.capture.frames if s.startswith("precondition")]
+    assert failed and "incident=" in failed[0]
+
+
+async def test_storage_refuses_what_the_application_did_not_declare(lab: Lab):
+    with pytest.raises(StorageError) as unknown:
+        storage_for(lab.context, "not-declared")
+    assert unknown.value.code == "denied"
+    store = attachments(lab)
+    first = await store.write(FAB["key"], b"x")
+    # `resumable_upload` was not requested, so a durable-resume claim is refused or ignored.
+    session = await store.begin_upload("pending.bin")
+    assert session.state == "open"
+    assert first.info.version
+
+
+async def test_the_ledger_stops_storage_writes_once_the_grant_is_revoked(
+    bindings, tmp_path: Path
+):
+    ledger = Ledger(
+        SqliteEventStore(tmp_path / "p.db"), LOCAL_POLICY, lambda: datetime.now(UTC)
+    )
+    drafts = permission_drafts(SETTINGS)
+    grants = await default_allow(ledger, "capability-lab", "r1", "a" * 64, drafts)
+    caps = HostCapabilities(
+        Gate(),
+        Capture(),
+        SETTINGS,
+        **bindings,
+        permissions=PermissionBindingConfig(ledger, "capability-lab", "r1", grants),
+    )
+    scope = ExecutionScope(ArtifactRef("lab", "d"), Actor("sam"), "req-1", 10**9, "l")
+    store = caps.context(scope).storage("attachments")
+    await store.write(FAB["key"], b"allowed")
+    item = next(i for i in grants.items if i.key == "storage/resource/attachments")
+    await ledger.revoke(ledger._state.granted[item.request], "audit", LOCAL_APPROVER)
+    with pytest.raises(StorageError) as denied:
+        await store.write("other.txt", b"blocked")
+    assert (denied.value.code, denied.value.effect) == ("denied", "none")
+    with pytest.raises(StorageError):
+        await store.stat(FAB["key"])

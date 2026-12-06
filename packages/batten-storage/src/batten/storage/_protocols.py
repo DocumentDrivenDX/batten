@@ -17,6 +17,7 @@ from ._values import (
     ObjectInfo,
     PartPage,
     PartReceipt,
+    ProviderProfile,
     ReadCondition,
     ReadSelection,
     TransferVerification,
@@ -107,6 +108,16 @@ class ObjectStore(Protocol):
         self, upload: UploadRef, parts: Sequence[PartReceipt]
     ) -> WriteReceipt: ...
     async def abort_upload(self, upload: UploadRef) -> AbortReceipt: ...
+    async def aclose(self) -> None: ...
+
+
+class StorageProvider(Protocol):
+    """What a host binds for one resource: a profile, a readiness step and per-scope stores."""
+
+    @property
+    def profile(self) -> ProviderProfile: ...
+    async def prepare(self) -> None: ...
+    def bind(self, authority: Authority) -> ObjectStore: ...
     async def aclose(self) -> None: ...
 
 

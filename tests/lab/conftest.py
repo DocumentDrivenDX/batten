@@ -27,9 +27,12 @@ from batten.capabilities import (
     RealtimeBindingConfig,
     SecretsBinding,
     ServicesBindingConfig,
+    StorageBindingConfig,
     VectorBindingConfig,
 )
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
+from batten.databricks.volumes import AppSource, VolumeJournal, create_provider
+from batten.databricks.volumes.fake import FakeFilesApi
 from batten.governed.sqlite import SqliteCatalog
 from batten.graph.sqlite import SqliteGraphStore
 from batten.jobs import StoreBackend
@@ -54,6 +57,9 @@ from batten.platform.sqlite import SqliteLedger
 from batten.realtime import AudienceAccess, Broker
 from batten.services import parse_catalog
 from batten.services.sqlite import SqliteBindingStore
+from batten.storage import Limits as StorageLimits
+from batten.storage import StorageProvider
+from batten.storage.local import create_store, initialize
 from batten.vector.sqlite import SqliteVectorStore
 
 LAB = Path(__file__).resolve().parents[2] / "examples/capability-lab"
@@ -199,9 +205,47 @@ def bus(realtime_relay: str) -> MemoryRelayBus | None:
     return MemoryRelayBus(clock) if realtime_relay == "memory-bus" else None
 
 
-@pytest.fixture
-async def bindings(tmp_path: Path, bus: MemoryRelayBus | None) -> dict[str, object]:
-    """Every local provider the lab needs, keyed by `HostCapabilities` argument."""
+# Every provider the lab's declared storage is run against; the declaration never changes.
+STORAGE_KINDS = ["local", "volumes-fake"]
+
+
+async def storage_provider(kind: str, tmp_path: Path) -> StorageProvider:
+    """A storage provider for one kind, built from the operator's limits and not yet prepared."""
+    limits = StorageLimits(**OPERATOR["storage"]["limits"])
+    if kind == "local":
+        await initialize(tmp_path / "objects")
+        return create_store(tmp_path / "objects", limits)
+    if kind == "volumes-fake":
+        # Built exactly as the Databricks host builds it, on the fake Files API. The three
+        # conditional-write features are assumed here; only a workspace run can claim them.
+        return create_provider(
+            AppSource(FakeFilesApi()),
+            "/Volumes/fabricated/lab/objects/lab",
+            limits,
+            journal=VolumeJournal("/Volumes/fabricated/lab/objects/lab"),
+            assume_features=frozenset({
+                "create_only",
+                "conditional_replace",
+                "conditional_delete",
+            }),
+        )
+    raise ValueError(kind)
+
+
+@pytest.fixture(params=STORAGE_KINDS)
+async def bindings(request, tmp_path: Path, bus: MemoryRelayBus | None):
+    """Every provider the lab needs, keyed by `HostCapabilities` argument."""
+    provider = await storage_provider(request.param, tmp_path)
+    await provider.prepare()
+    try:
+        yield await bindings_for(tmp_path, provider, bus)
+    finally:
+        await provider.aclose()
+
+
+async def bindings_for(
+    tmp_path: Path, provider: StorageProvider, bus: MemoryRelayBus | None = None
+) -> dict[str, object]:
     notify, gov = OPERATOR["notify"], OPERATOR["governed"]
     svc, brw, mdl = OPERATOR["services"], OPERATOR["browser"], OPERATOR["model"]
     templates = {
@@ -252,6 +296,7 @@ async def bindings(tmp_path: Path, bus: MemoryRelayBus | None) -> dict[str, obje
             {"review-json-v1": JsonUtf8Codec()},
             frozenset(OPERATOR["messaging"]["reasons"]),
         ),
+        "storage": StorageBindingConfig({OPERATOR["storage"]["resource"]: provider}),
         "platform": await platform(tmp_path),
         "services": ServicesBindingConfig(
             parse_catalog(svc["catalog"]),

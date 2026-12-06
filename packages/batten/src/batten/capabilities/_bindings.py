@@ -17,6 +17,7 @@ from batten.notify.memory import MemorySendLedger
 from batten.ontology import Backend as OntologyBackend
 from batten.realtime import Broker
 from batten.secrets import SecretSource
+from batten.storage import StorageProvider
 from batten.vector import Backend as VectorBackend
 from batten.vector import Limits as VectorLimits
 
@@ -111,3 +112,13 @@ class MessagingBindingConfig:
     reason_codes: frozenset[str]
     limits: MessagingLimits = MessagingLimits()
     features: frozenset[str] = SUPPORTED_FEATURES
+
+
+@dataclass(frozen=True)
+class StorageBindingConfig:
+    """Operator configuration: the provider behind each declared storage resource.
+
+    The host owns each provider's lifecycle: `await prepare()` before serving, `aclose()` at
+    shutdown. Admission reads `profile` and does no I/O."""
+
+    resources: Mapping[str, StorageProvider]

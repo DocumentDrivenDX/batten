@@ -26,6 +26,7 @@ from batten.capabilities import (
     RealtimeBindingConfig,
     SecretsBinding,
     ServicesBindingConfig,
+    StorageBindingConfig,
     VectorBindingConfig,
 )
 from batten.capabilities.compose import CapabilityBindings, LateGate, compose
@@ -43,6 +44,7 @@ from batten.jobs.sqlite import SqliteStore
 from batten.realtime import Audience, AudienceAccess, Broker, parse_channels
 from batten.realtime.sse import audit_to, events_route
 from batten.runtime import create_host
+from batten.storage import StorageProvider
 from batten.tables import TablePort
 from batten.umf_postgres.local import LocalTables, initialize
 from starlette.applications import Starlette
@@ -112,6 +114,7 @@ class LocalApplication:
     services: ServicesBindingConfig | None = None
     permissions: PermissionBindingConfig | None = None
     browser: BrowserBindingConfig | ChromiumConfig | None = None
+    storage: StorageBindingConfig | None = None
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     job_subject: str | None = None
     job_interval_seconds: float = 15.0
@@ -205,6 +208,7 @@ class LocalRuntime:
                 services=application.services,
                 permissions=application.permissions,
                 browser=self._browser_binding(),
+                storage=application.storage,
             ),
             execution,
             application.hooks,
@@ -310,12 +314,23 @@ class LocalRuntime:
             await self.observations.capture(
                 Actor("system"), "startup", incident, "succeeded", False
             )
+            for provider in self._storage_providers():
+                await provider.prepare()
             if self.jobs is not None:
                 await self.jobs.start()
         except BaseException:
+            await self._close_storage()
             await self.tables.aclose()
             await self.observations.aclose()
             raise
+
+    def _storage_providers(self) -> tuple[StorageProvider, ...]:
+        binding = self.application.storage
+        return () if binding is None else tuple(binding.resources.values())
+
+    async def _close_storage(self) -> None:
+        for provider in self._storage_providers():
+            await provider.aclose()
 
     def app(self) -> Starlette:
         return create_app(
@@ -370,6 +385,7 @@ class LocalRuntime:
         report = await self.host.aclose()
         if report.state != "closed":
             raise RuntimeError("local host still draining; resources retained")
+        await self._close_storage()
         await self.tables.aclose()
         await self.observations.aclose()
 

@@ -39,6 +39,7 @@ FAMILIES = {
     "realtime/channel",
     "governed/table",
     "messaging/resource",
+    "storage/resource",
     "vector/resource",
     "graph/resource",
     "graph/write",
@@ -71,7 +72,7 @@ def test_every_declaration_parses_into_something():
     assert declared.jobs and declared.schedules and declared.messages
     assert declared.collections and declared.consumer
     assert declared.graph and declared.platform and declared.browser
-    assert declared.ontology
+    assert declared.ontology and declared.storage
 
 
 def test_it_asks_for_every_kind_of_permission_and_every_risk_class():
@@ -124,6 +125,7 @@ async def test_the_whole_lab_is_admitted_with_local_providers(bindings):
         ctx.assets(),
         ctx.services(),
         ctx.browser(),
+        ctx.storage("attachments"),
     ]
     assert all(client is not None for client in clients)
 

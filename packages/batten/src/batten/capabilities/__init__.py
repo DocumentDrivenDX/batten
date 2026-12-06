@@ -9,7 +9,6 @@ required capture. Every capability the SDK ships comes through `HostCapabilities
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import TypeVar, cast
 
 from batten.browser import Browser
 from batten.contracts import ExecutionScope
@@ -111,6 +110,7 @@ from ._bindings import (
     OntologyBindingConfig,
     RealtimeBindingConfig,
     SecretsBinding,
+    StorageBindingConfig,
     VectorBindingConfig,
 )
 from ._browser import BrowserBindingConfig, BrowserWiring
@@ -125,8 +125,8 @@ from ._hooks import (
 )
 from ._permissions import PermissionBindingConfig, PermissionRuntime
 from ._services import ServicesBindingConfig, ServicesWiring
+from ._storage import ScopedClients, StorageWiring
 
-T = TypeVar("T")
 SETTINGS_KEYS = frozenset({
     "secrets",
     "connections",
@@ -143,20 +143,15 @@ SETTINGS_KEYS = frozenset({
     "platform_assets",
     "browser",
     "service_binding",
+    "storage",
 })
 
 
-class InvocationContext:
+class InvocationContext(ScopedClients["HostCapabilities"]):
     """Satisfies `SecretsContext`, `EgressContext` and every capability context for one live scope."""
 
     def __init__(self, owner: HostCapabilities, scope: ExecutionScope):
-        self._owner, self._scope = owner, scope
-        self._made: dict[str, object] = {}
-
-    def _once(self, name: str, build: Callable[[ExecutionScope], T]) -> T:
-        if name not in self._made:
-            self._made[name] = build(self._scope)
-        return cast(T, self._made[name])
+        super().__init__(owner, scope)
 
     def services(self) -> Services:
         return self._once("services", self._owner.service_binding.build)
@@ -226,6 +221,7 @@ class HostCapabilities:
         platform: PlatformBindingConfig | None = None,
         browser: BrowserBindingConfig | None = None,
         services: ServicesBindingConfig | None = None,
+        storage: StorageBindingConfig | None = None,
         permissions: PermissionBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
@@ -249,6 +245,7 @@ class HostCapabilities:
         self._notify_binding = notify
         self._graph_binding = graph
         self._messaging_binding = messaging
+        self.stores = StorageWiring(settings.get("storage"), storage, gate, capture)
         self.service_binding = ServicesWiring(
             settings.get("service_binding"), services, gate, capture
         )
@@ -338,6 +335,7 @@ class HostCapabilities:
             if declared and binding_found is None:
                 raise error("capability_unavailable")
         self._admit_channels()
+        self.stores.admit()
         if self._realtime_specs:
             if self._realtime_binding is None:
                 raise RealtimeError("capability_unavailable")
@@ -487,6 +485,7 @@ __all__ = [
     "PermissionBindingConfig",
     "PlatformBindingConfig",
     "ServicesBindingConfig",
+    "StorageBindingConfig",
     "ModelBindingConfig",
     "NotifyBindingConfig",
     "OntologyBindingConfig",

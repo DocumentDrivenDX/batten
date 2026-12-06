@@ -137,5 +137,34 @@
       "bad-input",
       "try-later"
     ]
+  },
+  "storage": {
+    "resource": "attachments",
+    "limits": {
+      "max_object_bytes": 1048576,
+      "max_chunk_bytes": 4096,
+      "max_page_items": 2,
+      "max_scan_entries": 100,
+      "max_key_bytes": 256,
+      "max_depth": 8,
+      "max_cursor_bytes": 4096,
+      "cursor_ttl_seconds": 60,
+      "operation_timeout_ms": 10000,
+      "max_transfer_buffer_bytes": 65536,
+      "max_active_transfers": 4,
+      "max_parts": 8,
+      "max_part_bytes": 1024,
+      "max_active_uploads": 4,
+      "max_retained_uploads": 8,
+      "upload_ttl_seconds": 60,
+      "max_parallel_parts": 2,
+      "max_backend_requests_per_page": 8,
+      "max_page_buffer_bytes": 65536,
+      "max_retry_attempts": 3
+    },
+    "fabricated": {
+      "key": "reviews/demo.txt",
+      "body": "Fabricated review"
+    }
   }
 }

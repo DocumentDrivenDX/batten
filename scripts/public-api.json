@@ -37,20 +37,45 @@
     "ProviderProfile",
     "ReadCondition",
     "ReadSelection",
+    "Requirement",
     "StorageContext",
     "StorageError",
+    "StorageProvider",
     "TransferVerification",
     "UploadInfo",
     "UploadRef",
     "WriteCondition",
     "WriteReceipt",
-    "for_resource"
+    "for_resource",
+    "parse_requirements"
   ],
   "batten.storage.local": [
     "LocalProvider",
     "LocalStore",
     "create_store",
     "initialize"
+  ],
+  "batten.databricks.volumes": [
+    "ActorAuthority",
+    "AppSource",
+    "FilesApi",
+    "FilesBounds",
+    "FilesResponse",
+    "FilesSource",
+    "NoJournal",
+    "PersonSource",
+    "SweepReport",
+    "UploadJournal",
+    "VolumeJournal",
+    "VolumesProvider",
+    "VolumesStore",
+    "create_provider",
+    "sweep"
+  ],
+  "batten.databricks.volumes.fake": [
+    "FakeFilesApi",
+    "FakeResponse",
+    "Switches"
   ],
   "batten.tables": [
     "TablePort"
@@ -271,6 +296,7 @@
     "ScopeGate",
     "SecretsBinding",
     "ServicesBindingConfig",
+    "StorageBindingConfig",
     "VectorBindingConfig",
     "permission_drafts",
     "with_hooks"

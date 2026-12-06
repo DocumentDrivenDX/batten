@@ -23,6 +23,7 @@ GUARDED = {
     "governed": "governed/table",
     "platform": "platform/requirement",
     "browser": "browser/source",
+    "storage": "storage/resource",
 }
 SINGLE = frozenset({"graph", "ontology", "services"})
 _CODES = {

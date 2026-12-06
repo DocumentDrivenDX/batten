@@ -1,6 +1,14 @@
 """Portable Batten storage API. Importing it never imports a backend."""
 
-from ._protocols import Authority, ObjectRead, ObjectStore, StorageContext, for_resource
+from ._protocols import (
+    Authority,
+    ObjectRead,
+    ObjectStore,
+    StorageContext,
+    StorageProvider,
+    for_resource,
+)
+from ._requirements import Requirement, parse_requirements
 from ._values import (
     AbortReceipt,
     Absent,
@@ -48,7 +56,9 @@ __all__ = [
     "ProviderProfile",
     "ReadCondition",
     "ReadSelection",
+    "Requirement",
     "StorageContext",
+    "StorageProvider",
     "StorageError",
     "TransferVerification",
     "UploadInfo",
@@ -56,4 +66,5 @@ __all__ = [
     "WriteCondition",
     "WriteReceipt",
     "for_resource",
+    "parse_requirements",
 ]
