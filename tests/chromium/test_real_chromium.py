@@ -28,6 +28,7 @@ from batten.chromium.qualify import (
     _job,
     make_sandbox,
     new_fixture,
+    run_case,
     run_cases,
 )
 from chromium_support import require_browser
@@ -102,3 +103,10 @@ async def test_a_binding_built_from_configuration_renders(fixture):
     assert page.data.startswith(b"\x89PNG")
     pdf = await browser.source("brand").render(format="pdf", path="/public/ok")
     assert pdf.data.startswith(b"%PDF-")
+
+
+async def test_a_redirect_to_an_unapproved_public_host_is_refused(fixture):
+    fixture.resolver.table["other.example.com"] = [["93.184.216.35"]]
+    plan = Plan("redirect-public", "/public/redirect-public")
+    assert await run_case(make_sandbox(PIN, fixture), fixture, plan) == "refused"
+    assert "other.example.com" not in fixture.resolver.calls

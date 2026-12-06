@@ -129,7 +129,13 @@ LocalApplication(..., browser=ChromiumConfig(
 - **Memory is a watchdog, not `RLIMIT_AS`:** Chromium reserves huge address ranges. A process-tree
   poll (`ps`) kills the group on resident memory, process count or disk use; `RLIMIT_CPU` and
   `RLIMIT_FSIZE` are kernel backstops. A poll can miss a fast burst, so the claim is bounded damage.
-- The browser runs as the host's own user. A renderer exploit is not contained.
+- **WebSocket refusal is detection, not prevention:** the handshake is not paused, so bytes can reach an
+  approved host before the job is killed.
+- **Same-user reads of the host's environment:** on Linux the provider sets `PR_SET_DUMPABLE` to 0 on the host
+  so `/proc/<pid>/environ` is unreadable to the browser's user; macOS has no `/proc` but this does not stop a
+  same-user process reading the environment there. The browser runs as the host's own user and a renderer
+  exploit is not contained. The child's `oom_score_adj` is 1000, and `memory_budget_bytes` bounds concurrency
+  times the memory ceiling.
 
 ## Qualify a sandbox
 

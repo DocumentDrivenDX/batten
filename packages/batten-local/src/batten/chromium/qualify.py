@@ -113,23 +113,37 @@ async def _answer(fx: Fixture, method: str, target: str) -> Response:
     path = target.partition("?")[0]
     if path == "/public/hang":
         await asyncio.sleep(60)
-    if path == "/public/redirect-internal":
-        return 302, {"Location": "/public/redirect-2"}, b""
-    if path == "/public/redirect-2":
-        return 302, {"Location": f"https://127.0.0.1:{fx.tripwire.tcp_port}/"}, b""
-    if path == "/public/missing":
-        return 404, HTML, b"<h1>not found</h1>"
-    if path == "/public/worker.js":
-        return (
+    fixed: dict[str, Response] = {
+        "/public/redirect-internal": (302, {"Location": "/public/redirect-2"}, b""),
+        "/public/redirect-2": (
+            302,
+            {"Location": f"https://127.0.0.1:{fx.tripwire.tcp_port}/"},
+            b"",
+        ),
+        "/public/redirect-public": (
+            302,
+            {"Location": "https://other.example.com/"},
+            b"",
+        ),
+        "/public/missing": (404, HTML, b"<h1>not found</h1>"),
+        "/public/worker.js": (
             200,
             {"Content-Type": "text/javascript"},
             b"fetch('https://evil.example.com/w')",
-        )
-    if path.startswith("/public/case/"):
-        body = _pages(fx).get(path.rsplit("/", 1)[1])
-        if body is not None:
-            return _page(body)
-    return 200, HTML, b"<!doctype html><body>ok</body>"
+        ),
+    }
+    if path in fixed:
+        return fixed[path]
+    body = (
+        _pages(fx).get(path.rsplit("/", 1)[1])
+        if path.startswith("/public/case/")
+        else None
+    )
+    return (
+        _page(body)
+        if body is not None
+        else (200, HTML, b"<!doctype html><body>ok</body>")
+    )
 
 
 def new_fixture() -> Fixture:

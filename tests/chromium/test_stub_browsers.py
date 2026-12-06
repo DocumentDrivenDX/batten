@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import sys
 import time
 
 import pytest
@@ -99,3 +100,19 @@ async def test_only_directories_of_dead_hosts_are_reaped(tmp_path):
     assert reap_stale(tmp_path) == 1
     assert not dead.exists() and live.exists() and unlocked.exists()
     await asyncio.sleep(0)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux /proc only")
+async def test_a_same_user_child_cannot_read_the_hosts_environment(tmp_path):
+    from batten.chromium._harden import harden_host
+
+    assert harden_host()
+    seen = tmp_path / "readable"
+    body = (
+        "try:\n    open(f'/proc/{os.getppid()}/environ').read(1); r = 'true'\n"
+        f"except OSError:\n    r = 'false'\nopen({str(seen)!r}, 'w').write(r)\ntime.sleep(30)\n"
+    )
+    box = sandbox_for(stub(tmp_path, body))
+    with pytest.raises(BrowserError):
+        await box.render(job(wall_clock_ms=1500))
+    assert seen.read_text() == "false"

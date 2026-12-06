@@ -125,3 +125,14 @@ def test_source_from_parses_an_operator_entry():
     assert parsed.limits.wall_clock_ms == 20000 and parsed.formats == {"png"}
     with pytest.raises(BrowserError):
         source_from({"limits": {"nonsense": 1}})
+
+
+def test_concurrency_times_memory_must_fit_the_budget(tmp_path):
+    pin = stub(tmp_path, "")
+    sources = {"brand": source_for(pin)}  # default ceiling 1 GiB
+    refused(
+        config(pin, sources, memory_budget_bytes=4 << 30), "invalid_request"
+    )  # 8 x 1 GiB
+    assert build_browser_binding(
+        config(pin, sources, operator_concurrency=2, memory_budget_bytes=4 << 30)
+    )

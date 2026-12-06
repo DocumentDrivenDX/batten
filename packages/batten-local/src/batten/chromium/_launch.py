@@ -32,6 +32,12 @@ def main(argv: list[str]) -> None:
             os.close(fd)
         except OSError:
             pass
+    try:
+        # If the machine runs out of memory, the browser dies before the host does.
+        with open("/proc/self/oom_score_adj", "w") as handle:
+            handle.write("1000")
+    except OSError:
+        pass
     resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
     resource.setrlimit(resource.RLIMIT_FSIZE, (file_bytes, file_bytes))
     os.execve(command[0], command, environment)

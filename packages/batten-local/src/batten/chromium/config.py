@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -22,6 +23,7 @@ from batten.browser import (
 from batten.capabilities import BrowserBindingConfig
 
 from . import _flags
+from ._harden import harden_host
 from ._pin import BinaryPin, recorded_digest, version_of
 from ._policy import RESOLVER_CAP_MS, AddressPolicy, Resolver, SystemResolver
 from ._proxy import Dialer
@@ -63,6 +65,7 @@ class ChromiumConfig:
     spki: str | None = None
     resources: Resources = field(default_factory=Resources)
     selfcheck: bool = True
+    memory_budget_bytes: int | None = None
 
 
 def find_pin(config: ChromiumConfig) -> BinaryPin:
@@ -75,8 +78,10 @@ def identity(pin: BinaryPin, digest: str) -> str:
     return f"chrome-headless-shell/{version_of(pin.path)}/{digest[:16]}/sandbox"
 
 
-def sandbox_works(pin: BinaryPin) -> bool:
-    """Start the browser once with its sandbox on, scrubbed environment, throwaway profile."""
+def sandbox_works(pin: BinaryPin) -> tuple[bool, int]:
+    """Start the browser once with its sandbox on, scrubbed environment, throwaway profile.
+    Returns whether it started and how long that took in milliseconds."""
+    began = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="batten-probe-") as scratch:
         try:
             done = subprocess.run(
@@ -95,8 +100,8 @@ def sandbox_works(pin: BinaryPin) -> bool:
                 cwd=scratch,
             )
         except (OSError, subprocess.TimeoutExpired):
-            return False
-        return done.returncode == 0
+            return False, 0
+        return done.returncode == 0, int((time.monotonic() - began) * 1000)
 
 
 def _check_source(
@@ -119,6 +124,26 @@ def _check_source(
     return nosandbox
 
 
+def _check_memory(config: ChromiumConfig) -> None:
+    """Concurrent renders times their memory ceiling must fit the operator's budget, because a
+    poll cannot stop a fast allocation from taking the whole container."""
+    if config.memory_budget_bytes is None:
+        return
+    worst = max((s.limits.memory_bytes for s in config.sources.values()), default=0)
+    if config.operator_concurrency * worst > config.memory_budget_bytes:
+        raise BrowserError("invalid_request", "memory_budget")
+
+
+def _check_floors(config: ChromiumConfig, launch_ms: int) -> None:
+    """The client's floor starts before the browser launches, so a refusal that waits for
+    DNS takes launch time plus the resolver cap; a floor below that tells refusals apart."""
+    if any(
+        s.limits.refusal_floor_ms < launch_ms + RESOLVER_CAP_MS
+        for s in config.sources.values()
+    ):
+        raise BrowserError("invalid_request", "refusal_floor_ms")
+
+
 def build_browser_binding(
     config: ChromiumConfig,
     throttle: Throttle | None = None,
@@ -136,9 +161,15 @@ def build_browser_binding(
         name: _check_source(name, s, config, expected)
         for name, s in config.sources.items()
     }
-    if not all(modes.values()) and config.selfcheck and not sandbox_works(pin):
-        failing = next(n for n, m in modes.items() if not m)
-        raise BrowserError("unknown_source", failing)
+    _check_memory(config)
+    if config.selfcheck:
+        works, launch_ms = sandbox_works(pin)
+        if not works and not all(modes.values()):
+            raise BrowserError(
+                "unknown_source", next(n for n, m in modes.items() if not m)
+            )
+        _check_floors(config, launch_ms)
+    harden_host()
     attested = Attested(frozenset({expected, expected + _flags.NOSANDBOX}))
     policy = AddressPolicy(config.deny)
     backends = {
