@@ -31,16 +31,21 @@ from batten.permissions import PermissionsError
 from batten.runtime import Host, create_host
 from batten.umf_postgres.local.hosted_worker import require_tls_dsn
 from starlette.applications import Starlette
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from ._capabilities import DatabricksBindings, check_bindings, hosted_execution
 from ._deployment import Deployment, load
-from ._identity import DatabricksIdentity
+from ._gate import RequestGate
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
 from ._stage import stage
+from .identity import (
+    DatabricksIdentities,
+    TokenVerifier,
+    WorkspaceMe,
+)
 
 _HEADERS = {
     "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -151,14 +156,16 @@ def create_app(
     origin: str,
     audit: Path,
     bindings: DatabricksBindings | None = None,
+    verifier: TokenVerifier | None = None,
 ) -> Starlette:
     """The deployed app. A deployment that declares hooks or capability settings needs
-    `bindings` with a durable permission ledger, or this refuses to build."""
+    `bindings` with a durable permission ledger, or this refuses to build. With a `verifier`,
+    a request is admitted only when its forwarded token belongs to the forwarded person."""
     url = urlsplit(origin)
     if url.scheme != "https" or not url.hostname or origin != f"https://{url.hostname}":
         raise ValueError("expected canonical Databricks Apps HTTPS origin")
     check_bindings(deployment, bindings)
-    identities = DatabricksIdentity(deployment)
+    identities = DatabricksIdentities(deployment, verifier)
     operations = (Operation("snapshot", False),) + tuple(
         Operation(id, True) for id in deployment.operation_names
     )
@@ -169,7 +176,7 @@ def create_app(
             audit.mkdir(parents=True, exist_ok=True, mode=0o700)
             log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
             try:
-                app.state.root = root
+                app.state.root, app.state.log = root, log
                 app.state.assets = assets_for(deployment, root)
                 execution, gate = await hosted_execution(
                     deployment,
@@ -191,31 +198,6 @@ def create_app(
             finally:
                 await log.aclose()
 
-    async def request_gate(
-        request: Request, next_response: RequestResponseEndpoint
-    ) -> Response:
-        actor = identities.resolve(request)
-        if (
-            actor is None
-            or request.headers.getlist("x-forwarded-host") != [url.hostname]
-            or (
-                request.method not in {"GET", "HEAD"}
-                and request.headers.getlist("origin") != [origin]
-            )
-        ):
-            response = JSONResponse(
-                {"status": "denied", "code": "denied"}, status_code=403
-            )
-        else:
-            request.state.actor = actor
-            try:
-                with identities.bind(actor, request):
-                    response = await next_response(request)
-            except (ValueError, RecursionError):
-                response = JSONResponse({"status": "invalid"}, status_code=400)
-        response.headers.update(_HEADERS)
-        return response
-
     app = Starlette(
         lifespan=lifespan,
         routes=[
@@ -226,8 +208,22 @@ def create_app(
         ],
     )
     app.state.identities = identities
+    request_gate = RequestGate(
+        identities, cast(str, url.hostname), origin, app, _HEADERS
+    )
     app.add_middleware(BaseHTTPMiddleware, dispatch=request_gate)
     return app
+
+
+def verification_from(mode: str, host: str) -> TokenVerifier | None:
+    """`token`: the workspace vouches for each request's forwarded token. `headers`: trust the
+    Databricks Apps proxy to set the forwarded headers. The operator chooses; there is no
+    default, so neither is picked by omission."""
+    if mode == "headers":
+        return None
+    if mode != "token":
+        raise ValueError("BATTEN_IDENTITY_VERIFICATION must be headers or token")
+    return WorkspaceMe(host.removeprefix("https://").rstrip("/"))
 
 
 def admit(bundle: Path, deployment: Path) -> Deployment:
@@ -331,6 +327,10 @@ def main() -> None:
                 require_tls_dsn(os.environ["BATTEN_DATABASE_URL"]),
                 os.environ["BATTEN_APP_ORIGIN"],
                 Path(os.environ["BATTEN_AUDIT_DIRECTORY"]),
+                verifier=verification_from(
+                    os.environ["BATTEN_IDENTITY_VERIFICATION"],
+                    os.environ["DATABRICKS_HOST"],
+                ),
             )
             uvicorn.run(
                 app,

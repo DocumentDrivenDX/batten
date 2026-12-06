@@ -8,12 +8,12 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import cast
 
+from batten.asgi import LocalIdentities
 from batten.contracts import HostConfig, HostServices, Operation, OperationCall
 from batten.runtime import create_host
 from batten.umf_postgres.local.prepared import GuardedPostgres, load_prepared
 
 from ._bundle import parse_json, read_application
-from ._identity import LocalIdentities
 from ._observations import LocalObservations
 
 

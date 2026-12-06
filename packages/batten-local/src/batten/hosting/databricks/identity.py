@@ -1,0 +1,312 @@
+"""The Databricks provider of `batten.identity/1`.
+
+Two faces, one `check`:
+
+- a signed-in person, resolved from the headers Databricks Apps forwards
+  (`x-forwarded-email`, `x-forwarded-user`) against the deployment's roster, and allowed an
+  operation only when one of their roles is among the roles the application declares for it;
+- the environment's service principal, as a batch actor, for the declared job functions only.
+  It never arrives over HTTP.
+
+The person's forwarded access token is held for the one request that carries it, in a
+`TokenVault`, and `VaultCredentials` hands it to governed data for that person's own call and
+nobody else's. Nothing here is durable. `Actor.delegation` is not used for the token: the
+generated UMF providers refuse an actor that carries one."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import time
+from collections.abc import Awaitable, Callable, Generator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Protocol, cast
+from urllib.request import Request as HttpRequest
+from urllib.request import urlopen
+
+from batten.contracts import Actor
+from starlette.requests import Request
+
+from ._deployment import IDENTITY, Deployment, JobsPlan
+
+INTERFACE = {"id": "batten.identity", "version": "1"}
+TOKEN_HEADER = "x-forwarded-access-token"
+MAX_HEADER_BYTES = 256
+SNAPSHOT = "snapshot"
+UNVERIFIED = "unverified"
+
+
+class JobIdentity:
+    """Admits the service principal, as a batch actor, for the plan's functions only."""
+
+    def __init__(self, deployment: Deployment, plan: JobsPlan) -> None:
+        self._entry = deployment.identities[plan.run_as]
+        self._subject, self._functions = plan.run_as, plan.functions
+
+    def actor(self) -> Actor:
+        return Actor(self._subject, session=self._entry["id"], kind="batch")
+
+    async def check(self, actor: Actor, operation: str) -> bool:
+        return actor == self.actor() and operation in self._functions
+
+
+class TokenVault:
+    """Holds the signed-in person's token for one request, for that person only.
+
+    The hold lives in a context variable, so concurrent requests, including two from the same
+    person, never see each other's token, and it ends when the request does. A hold also
+    expires on its own after `ttl_seconds`. There is no table to bound and no reference to
+    leak: the token is never placed on an `Actor`, an operation input, an audit frame or a
+    log line, and the repr shows nothing."""
+
+    def __init__(
+        self, ttl_seconds: float = 30.0, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self._ttl, self._clock = ttl_seconds, clock
+        self._held: ContextVar[tuple[Actor, str, float] | None] = ContextVar(
+            "batten_forwarded_token", default=None
+        )
+
+    @contextmanager
+    def hold(self, actor: Actor, token: str | None) -> Generator[None]:
+        """Hold `token` for `actor` until the block ends. No token, no hold."""
+        held = None if token is None else (actor, token, self._clock() + self._ttl)
+        marker = self._held.set(held)
+        try:
+            yield
+        finally:
+            self._held.reset(marker)
+
+    def token_for(self, actor: Actor) -> str | None:
+        held = self._held.get()
+        if (
+            actor.kind != "person"
+            or held is None
+            or held[0] != actor
+            or self._clock() >= held[2]
+        ):
+            return None
+        return held[1]
+
+    def __repr__(self) -> str:
+        return "TokenVault()"
+
+
+class VaultCredentials:
+    """`batten.governed.Credentials`: the person's own token from the vault.
+
+    A batch actor, a service identity and anyone other than the person whose request is in
+    flight get nothing, so governed data is refused rather than run on borrowed authority."""
+
+    def __init__(self, vault: TokenVault) -> None:
+        self._vault = vault
+
+    async def credential(self, actor: Actor) -> str | None:
+        return self._vault.token_for(actor)
+
+    def __repr__(self) -> str:
+        return "VaultCredentials()"
+
+
+class TokenVerifier(Protocol):
+    """Who a workspace says this token belongs to: `(user id, user name)`, or None."""
+
+    def __call__(self, token: str) -> Awaitable[tuple[str, str] | None]: ...
+
+
+class WorkspaceMe:
+    """Verifies a token by asking the workspace who it belongs to (SCIM `Me`).
+
+    The caller sends only the token it was given, to the workspace host the deployment names,
+    with a short timeout and a small response cap. Any failure is `None`: unknown, never
+    "let it through"."""
+
+    path = "/api/2.0/preview/scim/v2/Me"
+
+    def __init__(
+        self, host: str, timeout: float = 3.0, limit: int = 4096, scheme: str = "https"
+    ) -> None:
+        self._url = f"{scheme}://{host}{self.path}"
+        self._timeout, self._limit = timeout, limit
+
+    def _fetch(self, token: str) -> tuple[str, str] | None:
+        request = HttpRequest(self._url, headers={"Authorization": f"Bearer {token}"})
+        try:
+            with urlopen(request, timeout=self._timeout) as response:
+                body = response.read(self._limit + 1)
+        except (OSError, ValueError):
+            return None
+        if len(body) > self._limit:
+            return None
+        try:
+            value = json.loads(body)
+        except ValueError:
+            return None
+        if not isinstance(value, dict):
+            return None
+        identifier, name = value.get("id"), value.get("userName")
+        if not isinstance(identifier, str) or not isinstance(name, str):
+            return None
+        return identifier, name
+
+    async def __call__(self, token: str) -> tuple[str, str] | None:
+        return await asyncio.to_thread(self._fetch, token)
+
+    def __repr__(self) -> str:
+        return "WorkspaceMe()"
+
+
+def _clean(value: str) -> bool:
+    return (
+        0 < len(value.encode()) <= MAX_HEADER_BYTES
+        and value.isprintable()
+        and "\n" not in value
+    )
+
+
+class ForwardedPeople:
+    """Resolves the forwarded person against the roster, and says why when it cannot."""
+
+    def __init__(self, people: Mapping[str, Mapping[str, object]]) -> None:
+        self.people = people
+
+    def identify(self, request: Request) -> Actor | str:
+        """The actor, or the reason class for refusing: `absent`, `ambiguous`, `malformed`,
+        `unknown` or `mismatch`. The reason never carries a header value."""
+        emails = request.headers.getlist("x-forwarded-email")
+        subjects = request.headers.getlist("x-forwarded-user")
+        if not emails and not subjects:
+            return "absent"
+        if len(emails) != 1 or len(subjects) != 1:
+            return "ambiguous"
+        if not _clean(emails[0]) or not _clean(subjects[0]):
+            return "malformed"
+        user = f"user:{emails[0]}"
+        entry = self.people.get(user)
+        if entry is None:
+            return "unknown"
+        if not hmac.compare_digest(subjects[0].encode(), str(entry["id"]).encode()):
+            return "mismatch"
+        return Actor(user, session=subjects[0])
+
+    def resolve(self, request: Request) -> Actor | None:
+        found = self.identify(request)
+        return found if isinstance(found, Actor) else None
+
+
+class DatabricksIdentities:
+    """Provider `databricks.apps.forwarded-user` of `batten.identity/1`."""
+
+    provider = IDENTITY
+
+    def __init__(
+        self,
+        deployment: Deployment,
+        verifier: TokenVerifier | None = None,
+        *,
+        verification_ttl: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.people = deployment.identities
+        self._grants = deployment.grants
+        self._forwarded = ForwardedPeople(self.people)
+        self._jobs = (
+            None
+            if deployment.jobs is None
+            else JobIdentity(deployment, deployment.jobs)
+        )
+        self.vault = TokenVault(clock=clock)
+        self.credentials = VaultCredentials(self.vault)
+        self._verifier, self._ttl, self._clock = verifier, verification_ttl, clock
+        self._verified: dict[str, tuple[str, str, float]] = {}
+
+    def identify(self, request: Request) -> Actor | str:
+        return self._forwarded.identify(request)
+
+    def resolve(self, request: Request) -> Actor | None:
+        return self._forwarded.resolve(request)
+
+    def batch_actor(self) -> Actor:
+        """The service principal as a batch actor; the deployment must declare jobs."""
+        if self._jobs is None:
+            raise ValueError("deployment declares no jobs")
+        return self._jobs.actor()
+
+    async def check(self, actor: Actor, operation: str) -> bool:
+        if actor.kind == "batch":
+            return self._jobs is not None and await self._jobs.check(actor, operation)
+        if actor.kind != "person" or not actor.subject.startswith("user:"):
+            return False
+        entry = self.people.get(actor.subject)
+        if (
+            entry is None
+            or actor.session is None
+            or not hmac.compare_digest(
+                actor.session.encode(), str(entry["id"]).encode()
+            )
+        ):
+            return False
+        return self._granted(entry, operation)
+
+    def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
+        """Roles the application declares for an operation narrow it; an operation with no
+        role list (a policy authorization, or none) is left to the worker's own check."""
+        if operation == SNAPSHOT or not self._grants:
+            return True
+        if operation not in self._grants:
+            return False
+        roles = self._grants[operation]
+        return roles is None or bool(roles & set(cast(list[str], entry["roles"])))
+
+    async def verified(self, actor: Actor, token: str | None) -> bool:
+        """With a verifier: the token must belong to the forwarded person. Without one, true.
+
+        A forged header cannot also bring a token the workspace attributes to that person.
+        The result is cached by the token's hash, never the token."""
+        if self._verifier is None:
+            return True
+        if token is None:
+            return False
+        key = hashlib.sha256(token.encode()).hexdigest()
+        now = self._clock()
+        cached = self._verified.get(key)
+        if cached is None or cached[2] <= now:
+            found = await self._verifier(token)
+            if found is None:
+                self._verified.pop(key, None)
+                return False
+            if len(self._verified) >= 1024:
+                self._verified.clear()
+            cached = (found[0], found[1], now + self._ttl)
+            self._verified[key] = cached
+        entry = self.people[actor.subject]
+        return (
+            hmac.compare_digest(cached[1].encode(), str(entry["email"]).encode())
+            and cached[0] == str(entry["id"]).split("@")[0]
+        )
+
+    @contextmanager
+    def bind(self, actor: Actor, request: Request) -> Generator[None]:
+        """Hold this request's token for `actor` until the request ends."""
+        tokens = request.headers.getlist(TOKEN_HEADER)
+        with self.vault.hold(actor, tokens[0] if len(tokens) == 1 else None):
+            yield
+
+    @staticmethod
+    def token_of(request: Request) -> str | None:
+        tokens = request.headers.getlist(TOKEN_HEADER)
+        return tokens[0] if len(tokens) == 1 and _clean(tokens[0]) else None
+
+
+__all__ = [
+    "DatabricksIdentities",
+    "ForwardedPeople",
+    "JobIdentity",
+    "TokenVault",
+    "TokenVerifier",
+    "VaultCredentials",
+    "WorkspaceMe",
+]
