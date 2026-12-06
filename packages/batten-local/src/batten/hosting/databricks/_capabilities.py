@@ -35,6 +35,7 @@ from batten.capabilities.compose import (
 from batten.contracts import Actor, Execution, Observations
 from batten.governed import Credentials, Executor
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
+from batten.network.egress.address import PUBLIC_ONLY
 from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
 
 from ._deployment import Deployment
@@ -59,7 +60,10 @@ class DatabricksBindings:
 
     `realtime` is a broker with no relay: it reaches only the viewers on its own process, so a
     deployment that declares realtime must run one instance (`compute_max_instances = 1`);
-    the app cannot read the instance count, so that stays the operator's assertion."""
+    the app cannot read the instance count, so that stays the operator's assertion.
+
+    `egress` should come from `egress_binding()` in `_egress.py`; `check_bindings` refuses a
+    transport that does not report the public-address policy (`address_policy`)."""
 
     ledger: Store
     policy: Policy = field(default_factory=Policy)
@@ -86,6 +90,12 @@ def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) 
         raise ValueError("a durable permission ledger is required")
     if bindings.policy == LOCAL_POLICY:
         raise ValueError("local default-allow policy refused on a deployed host")
+    if (
+        bindings.egress is not None
+        and getattr(bindings.egress.transport, "address_policy", None)
+        is not PUBLIC_ONLY
+    ):
+        raise ValueError("egress transport must apply the public-address policy")
     if set(bindings.hooks) != set(deployment.hooks):
         raise ValueError("operator hooks differ from the hooks the release declares")
 

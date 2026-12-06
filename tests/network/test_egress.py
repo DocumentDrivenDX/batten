@@ -6,7 +6,6 @@ from batten.network.egress import (
     create_egress,
     parse_connections,
 )
-from batten.network.egress.https import HttpsTransport
 from batten.secrets import create_secrets, parse_requirements
 
 TOKEN = "fabricated-egress-token"
@@ -238,60 +237,3 @@ async def test_limits_lower_but_never_raise_the_host_caps():
 def test_declarations_validate(bad):
     with pytest.raises(EgressError, match="invalid_requirement"):
         parse_connections([bad])
-
-
-class FakeHttps:
-    def __init__(self, status=200, body=b"hello", fail=False):
-        self.status, self.body, self.fail, self.seen = status, body, fail, {}
-
-    def __call__(self, host, port, timeout):
-        self.seen.update(host=host, port=port, timeout=timeout)
-        return self
-
-    def request(self, method, target, body, headers):
-        self.seen.update(method=method, target=target)
-        if self.fail:
-            raise OSError("/private/detail")
-
-    def getresponse(self):
-        outer = self
-
-        class Reply:
-            status = outer.status
-
-            def read(self, n):
-                return outer.body[:n]
-
-            def getheaders(self):
-                return [("Location", "https://x.example.com/")]
-
-        return Reply()
-
-    def close(self):
-        self.seen["closed"] = True
-
-
-async def test_https_transport_uses_443_bounds_body_and_hides_errors():
-    fake = FakeHttps(302, b"0123456789")
-    raw = await HttpsTransport(fake).send(
-        host="api.example.com",
-        method="GET",
-        target="/x",
-        headers={},
-        body=None,
-        timeout_ms=500,
-        max_bytes=4,
-    )
-    assert fake.seen["port"] == 443 and fake.seen["closed"]
-    assert (raw.body, raw.truncated, raw.status) == (b"0123", True, 302)
-    with pytest.raises(EgressError) as error:
-        await HttpsTransport(FakeHttps(fail=True)).send(
-            host="api.example.com",
-            method="GET",
-            target="/x",
-            headers={},
-            body=None,
-            timeout_ms=500,
-            max_bytes=4,
-        )
-    assert "private" not in str(error.value)

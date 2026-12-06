@@ -18,7 +18,13 @@ from batten.secrets.file import FileSecretSource
 TOP = {"secrets", "egress", "permissions"}
 PERMISSIONS = {"mode", "ledger"}
 SECRETS = {"purposes", "directory", "databricks_scope"}
-EGRESS = {"timeout_ms", "response_bytes", "approved_hosts", "secret_hosts"}
+EGRESS = {
+    "timeout_ms",
+    "response_bytes",
+    "approved_hosts",
+    "secret_hosts",
+    "allow_private_hosts",
+}
 
 
 @dataclass(frozen=True)
@@ -111,8 +117,11 @@ def _egress(section: Mapping[str, object]) -> EgressBinding:
         str(purpose): _hosts(names, "secret_hosts")
         for purpose, names in cast("dict[str, object]", paired).items()
     }
+    private = section.get("allow_private_hosts", False)
+    if type(private) is not bool:
+        raise ValueError("profile field egress.allow_private_hosts must be a boolean")
     return EgressBinding(
-        HttpsTransport(),
+        HttpsTransport(allow_private_hosts=private),
         Caps(cast("int", timeout), cast("int", size), approved, secret_hosts),
     )
 
