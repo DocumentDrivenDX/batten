@@ -1,0 +1,85 @@
+"""Probe app for the identity header-trust questions. Deployed only to a `batten-test-*` app.
+
+It answers GET with a JSON report of what the Databricks Apps proxy handed it. It reports header
+names, shapes and yes/no results; it never returns the access token, and it returns the
+forwarded email and user only as booleans against values the operator's probe driver says it
+forged. Stdlib only, so nothing needs installing in the app."""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+FORGED = "forged-probe@example.invalid"
+WATCHED = (
+    "x-forwarded-email",
+    "x-forwarded-user",
+    "x-forwarded-preferred-username",
+    "x-forwarded-access-token",
+    "x-forwarded-host",
+    "x-real-ip",
+    "x-request-id",
+)
+
+
+def me(token: str) -> dict[str, object]:
+    """Ask the workspace who this token is (SCIM Me); report only shape and status."""
+    host = os.environ.get("DATABRICKS_HOST", "").removeprefix("https://").rstrip("/")
+    request = urllib.request.Request(
+        f"https://{host}/api/2.0/preview/scim/v2/Me",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=3) as response:
+            body = json.loads(response.read(4096))
+            status = response.status
+    except Exception as error:
+        return {"ok": False, "error": type(error).__name__}
+    return {
+        "ok": True,
+        "status": status,
+        "id_is_digits": str(body.get("id", "")).isdigit(),
+        "has_userName": isinstance(body.get("userName"), str),
+    }
+
+
+def report(headers: dict[str, list[str]]) -> dict[str, object]:
+    email = headers.get("x-forwarded-email", [])
+    user = headers.get("x-forwarded-user", [])
+    token = headers.get("x-forwarded-access-token", [])
+    parts = token[0].split(".") if token else []
+    return {
+        "present": {name: len(headers.get(name, [])) for name in WATCHED},
+        "email_is_the_forged_value": email == [FORGED],
+        "user_matches_digits_at_digits": bool(user)
+        and all(part.isdigit() for part in user[0].split("@"))
+        and user[0].count("@") == 1,
+        "token_looks_like_jwt": len(parts) == 3,
+        "token_verification": me(token[0]) if len(token) == 1 else None,
+        "bound_host": "0.0.0.0",
+        "app_port_env_set": "DATABRICKS_APP_PORT" in os.environ,
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        headers: dict[str, list[str]] = {}
+        for name, value in self.headers.items():
+            headers.setdefault(name.lower(), []).append(value)
+        body = json.dumps(report(headers)).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
+
+if __name__ == "__main__":
+    HTTPServer(
+        ("0.0.0.0", int(os.environ["DATABRICKS_APP_PORT"])), Handler
+    ).serve_forever()

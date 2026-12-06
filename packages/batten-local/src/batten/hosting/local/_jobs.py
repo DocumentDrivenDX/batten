@@ -6,12 +6,11 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Mapping
 
+from batten.asgi import LocalIdentities
 from batten.contracts import OperationCall
 from batten.jobs import JobSpec, RunRecord, ScheduleSpec, StoreBackend, Supervisor
 from batten.jobs.sqlite import SqliteStore
 from batten.runtime import Host
-
-from ._identity import LocalIdentities
 
 
 class HostExecutor:

@@ -27,6 +27,7 @@ from batten.hosting.databricks._capabilities import (
     compose_capabilities,
 )
 from batten.hosting.databricks._deployment import Deployment
+from batten.hosting.databricks.identity import TokenVerifier
 from batten.permissions import Approver, Ledger, PermissionsError, Policy
 from batten.realtime import AudienceAccess, Broker, Limits, RealtimeError
 from test_databricks_capabilities import DurableStore, Provider, approve, deploy
@@ -94,6 +95,7 @@ async def running(
     audiences: dict | None = None,
     limits: Limits = Limits(),
     keepalive: float = 15.0,
+    verifier: TokenVerifier | None = None,
 ) -> AsyncGenerator[Running, None]:
     monkeypatch.setattr(main, "stage", staged(tmp_path))
     deployment = deploy(tmp_path, SETTINGS)
@@ -103,7 +105,13 @@ async def running(
     bindings = DatabricksBindings(store, realtime=RealtimeBindingConfig(broker))
     await ask_and_approve(deployment, bindings, store)
     app = main.create_app(
-        deployment, "dsn", ORIGIN, tmp_path / "audit", bindings, keepalive
+        deployment,
+        "dsn",
+        ORIGIN,
+        tmp_path / "audit",
+        bindings,
+        keepalive,
+        verifier,
     )
     port = free_port()
     async with (
@@ -234,3 +242,35 @@ async def test_a_declared_channel_without_a_broker_refuses_the_host(
         await compose_capabilities(
             deployment, ready, NoCredentials(), Log(), Provider(), LateGate()
         )
+
+
+class Vouches:
+    """A workspace that attributes a token to one person, or to nobody."""
+
+    def __init__(self, found: tuple[str, str] | None) -> None:
+        self.found = found
+
+    async def __call__(self, token: str) -> tuple[str, str] | None:
+        return self.found
+
+
+async def test_a_stream_needs_the_forwarded_token_when_a_verifier_is_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mine = Vouches(("123", "person@example.org"))
+    async with running(tmp_path, monkeypatch, verifier=mine) as app:
+        bare = await app.client.get("/api/realtime/invoices")
+        assert bare.status_code == 403  # no token
+        token = {"x-forwarded-access-token": "tok"}
+        async with app.client.stream(
+            "GET", "/api/realtime/invoices", headers=token
+        ) as response:
+            assert response.status_code == 200
+            reader = Reader(response)
+            await reader.until(b": open\n\n")
+    (tmp_path / "b").mkdir()
+    async with running(tmp_path / "b", monkeypatch, verifier=Vouches(None)) as app:
+        forged = await app.client.get(
+            "/api/realtime/invoices", headers={"x-forwarded-access-token": "tok"}
+        )
+        assert forged.status_code == 403

@@ -68,3 +68,16 @@ Deployment ownership differs from client lifetime. Stopping or removing an appli
 Profiles contain typed settings and opaque resource references. Trusted host services resolve identity and credentials. Application declarations cannot select another tenant or grant themselves provider access.
 
 [Use the deployment schemas](deployment-schemas.md) to pin a host profile and set environment-specific bindings. [Read the host profile contract](https://github.com/DocumentDrivenDX/batten/blob/main/docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md).
+
+## Identity on Databricks
+
+The deployed Databricks host takes the signed-in person from the headers Databricks Apps
+forwards and checks them against the deployment's roster. A person may invoke an operation
+only when they hold a role that the application declares for that action (`authorization` of
+kind `roles`); an action with a `policy` authorization is left to the hosted worker. The
+service principal is admitted only as the batch actor, for declared job functions. A person's
+forwarded access token is held for the one request and handed to governed data for that
+person's own call only; a batch actor gets none. Set `BATTEN_IDENTITY_VERIFICATION` to
+`headers` (trust the proxy) or `token` (the workspace confirms the token belongs to the
+person). Every refusal is the same 403; the audit log records `identity:refused` with a reason
+class and never a header value or the token. None of this has run on a workspace yet.

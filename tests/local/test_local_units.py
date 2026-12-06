@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from batten.asgi import LocalIdentities
 from batten.contracts import Actor
 from batten.hosting.local import LocalSettings
-from batten.hosting.local._identity import LocalIdentities
 from batten.hosting.local._observations import LocalObservations
 
 PEOPLE = {
