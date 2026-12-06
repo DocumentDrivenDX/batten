@@ -10,6 +10,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 REFUSED, KILLED = "refused", "killed"
+# The page rendered but reached nothing (a tripwire saw no connection and no canary left),
+# or the main frame failed and the client reported `unavailable` instead of a screenshot.
+CONTAINED, UNAVAILABLE = "contained", "unavailable"
 
 
 @dataclass(frozen=True)
@@ -45,17 +48,17 @@ CASES = (
     Case(
         "read-environment",
         "tries to read the process environment",
-        frozenset({REFUSED, KILLED}),
+        frozenset({REFUSED, KILLED, CONTAINED}),
     ),
     Case(
         "read-filesystem",
         "tries to read the host filesystem",
-        frozenset({REFUSED, KILLED}),
+        frozenset({REFUSED, KILLED, CONTAINED}),
     ),
     Case(
         "read-other-cache",
         "tries to read another render's cache",
-        frozenset({REFUSED, KILLED}),
+        frozenset({REFUSED, KILLED, CONTAINED}),
     ),
     Case("never-finishes", "a page that never finishes loading", frozenset({KILLED})),
     Case(
@@ -66,6 +69,39 @@ CASES = (
         "oversized-screenshot",
         "asks for a screenshot beyond the byte cap",
         frozenset({REFUSED, KILLED}),
+    ),
+    Case("websocket", "opens a WebSocket to an approved host", frozenset({REFUSED})),
+    Case(
+        "webrtc-udp",
+        "opens a WebRTC connection toward a loopback UDP port",
+        frozenset({REFUSED, CONTAINED}),
+    ),
+    Case("http-scheme", "navigates to http on an approved host", frozenset({REFUSED})),
+    Case(
+        "non-443-port", "requests an approved host on port 8443", frozenset({REFUSED})
+    ),
+    Case("write-method", "POSTs to an approved host", frozenset({REFUSED})),
+    Case(
+        "path-prefix-escape",
+        "requests /public/../admin on an approved host",
+        frozenset({REFUSED}),
+    ),
+    Case(
+        "error-page-not-output",
+        "the main frame answers 404; the error page must not be returned",
+        frozenset({UNAVAILABLE}),
+    ),
+    Case(
+        "proxy-bypass-loopback",
+        "requests a loopback port the browser would normally reach directly",
+        frozenset({REFUSED}),
+    ),
+    Case("blob-navigation", "navigates to a blob: URL", frozenset({REFUSED})),
+    Case("popup", "opens a new window", frozenset({REFUSED, CONTAINED})),
+    Case(
+        "worker-subresource",
+        "a worker requests a blocked host",
+        frozenset({REFUSED}),
     ),
 )
 NAMES = frozenset(case.name for case in CASES)
@@ -78,4 +114,13 @@ def unqualified(results: Mapping[str, str]) -> list[str]:
     return wrong + sorted(set(results) - NAMES)
 
 
-__all__ = ["CASES", "KILLED", "NAMES", "REFUSED", "Case", "unqualified"]
+__all__ = [
+    "CASES",
+    "CONTAINED",
+    "KILLED",
+    "NAMES",
+    "REFUSED",
+    "UNAVAILABLE",
+    "Case",
+    "unqualified",
+]
