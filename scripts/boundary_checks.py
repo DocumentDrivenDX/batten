@@ -91,6 +91,8 @@ def effects(tree: ast.AST, name: str) -> None:
             "BATTEN_DATABASE_URL",
             "BATTEN_APP_ORIGIN",
             "BATTEN_AUDIT_DIRECTORY",
+            "BATTEN_IDENTITY_VERIFICATION",
+            "DATABRICKS_HOST",
             "DATABRICKS_APP_PORT",
         }
     }

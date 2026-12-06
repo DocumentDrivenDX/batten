@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, cast
 
 import uvicorn
-from batten.asgi import create_app
+from batten.asgi import LocalIdentities, create_app
 from batten.contracts import (
     ArtifactRef,
     HostConfig,
@@ -25,7 +25,6 @@ from batten.umf_postgres.local.app_worker import AppWorkerPostgres
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._bundle import check_application, parse_json
-from ._identity import LocalIdentities
 from ._observations import LocalObservations
 from ._server import ReadyServer
 

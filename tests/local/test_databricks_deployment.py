@@ -8,8 +8,8 @@ from zipfile import ZipFile
 
 import pytest
 from batten.hosting.databricks import _deployment
-from batten.hosting.databricks.__main__ import DatabricksIdentity
 from batten.hosting.databricks._deployment import load, pin
+from batten.hosting.databricks.identity import DatabricksIdentities
 from prepare_databricks_app import prepare
 from starlette.requests import Request
 
@@ -86,7 +86,7 @@ async def test_identity_requires_exact_forwarded_email_and_subject(
     tmp_path: Path, release: tuple[Path, str]
 ) -> None:
     archive, approval = release
-    identity = DatabricksIdentity(load(tmp_path, archive, approval))
+    identity = DatabricksIdentities(load(tmp_path, archive, approval))
     email = (b"x-forwarded-email", b"person@example.org")
     subject = (b"x-forwarded-user", b"123@456")
 

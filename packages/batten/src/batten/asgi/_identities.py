@@ -31,6 +31,7 @@ class LocalIdentities:
         self._people = copy.deepcopy(dict(people))
         self.max_sessions, self.ttl = max_sessions, ttl_seconds
         self.sessions: dict[str, tuple[str, float]] = {}
+        self._service: dict[str, str] = {}
         self.revoked: set[str] = set()
 
     def login(self, subject: str) -> str | None:
@@ -49,7 +50,30 @@ class LocalIdentities:
         self.sessions[cookie] = (subject, time.monotonic() + self.ttl)
         return cookie
 
+    def service(self, subject: str) -> Actor | None:
+        """A batch actor for work the application starts itself; never reachable from HTTP."""
+        if subject not in self._people or subject in self.revoked:
+            return None
+        reference = secrets.token_urlsafe(32)
+        self._service[reference] = subject
+        return Actor(subject, reference, "batch")
+
+    def release(self, actor: Actor) -> None:
+        self._service.pop(actor.session or "", None)
+
+    def can(self, subject: str, operation: str) -> bool:
+        """Whether `subject` is still known, not revoked, and granted `operation`."""
+        person = self._people.get(subject)
+        return (
+            person is not None
+            and subject not in self.revoked
+            and operation in cast(list[str], person["operations"])
+        )
+
     def resolve(self, cookie: str | None) -> Actor | None:
+        service = self._service.get(cookie or "")
+        if service is not None and service not in self.revoked:
+            return Actor(service, cookie, "batch")
         value = self.sessions.get(cookie or "")
         if value is None or value[1] <= time.monotonic() or value[0] in self.revoked:
             return None

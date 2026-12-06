@@ -91,6 +91,15 @@
     "create_app",
     "create_registry"
   ],
+  "batten.hosting.databricks.identity": [
+    "DatabricksIdentities",
+    "ForwardedPeople",
+    "JobIdentity",
+    "TokenVault",
+    "TokenVerifier",
+    "ForwardedCredentials",
+    "WorkspaceMe"
+  ],
   "batten.runtime": [
     "Host",
     "create_host"

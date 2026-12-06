@@ -35,8 +35,8 @@ from batten.hosting.databricks._deployment import (
     job_requirements,
     load,
 )
-from batten.hosting.databricks._identity import DatabricksIdentity
 from batten.hosting.databricks._job import JobRequest, run_job
+from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.hosting.local.artifacts import LocalObservations
 from batten.permissions import (
     LOCAL_POLICY,
@@ -245,7 +245,7 @@ async def test_a_person_runs_governed_data_on_their_own_token(tmp_path: Path) ->
     deployment = deploy(tmp_path)
     store, api = DurableStore(), Api()
     ready, seen = bindings(api, store)
-    identity = DatabricksIdentity(deployment)
+    identity = DatabricksIdentities(deployment)
     log = LocalObservations(tmp_path / "audit", deployment.artifact.id, timeout_ms=5000)
     (tmp_path / "audit").mkdir()
     provider = Provider()
@@ -289,7 +289,7 @@ async def test_a_person_runs_governed_data_on_their_own_token(tmp_path: Path) ->
 async def test_forwarded_credentials_belong_to_the_signed_in_person_only(
     tmp_path: Path,
 ) -> None:
-    identity = DatabricksIdentity(deployment := deploy(tmp_path))
+    identity = DatabricksIdentities(deployment := deploy(tmp_path))
     person = Actor(USER, session="123@456")
     service = Actor(SP, session="x", kind="batch")
     credentials = identity.credentials

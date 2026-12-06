@@ -96,19 +96,22 @@
       "imports": [],
       "implemented_by": [
         "contracts",
-        "asgi"
+        "asgi",
+        "databricks-host"
       ],
       "summary": "Each operation is allowed or refused for the calling actor; the local host supplies loopback development identities.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
         "tests/asgi",
-        "tests/runtime/test_host.py"
+        "tests/runtime/test_host.py",
+        "tests/identity"
       ],
       "gaps": [
         "Loopback development identities only; no organisation groups or production authentication",
-        "Group claims and a forwarded-header provider are proposed in CONTRACT-001, not built",
-        "`DatabricksIdentity` (forwarded-user headers; the person's own token for governed data) is built into the Databricks host as the Databricks provider of this capability but has not run on a Databricks app, so Databricks is not recorded as a provider host"
+        "Group claims are proposed in CONTRACT-001, not built",
+        "The Databricks provider (`batten.hosting.databricks.identity`) has not run on a Databricks app, so Databricks is not recorded as a provider host; the identity probe has not been run",
+        "Per-operation grants on Databricks come from the roles an action declares; an action with a `policy` authorization is left to the hosted worker"
       ],
       "interface": {
         "id": "batten.identity",
@@ -225,6 +228,26 @@
       "gaps": [
         "Not an embedded or production host",
         "Over HTTP a hooked operation is denied (`no_scope`): the ASGI invoke route opens no execution scope, so hooks run only from jobs or direct scoped calls"
+      ]
+    },
+    {
+      "id": "databricks-host",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.hosting.databricks.identity"
+      ],
+      "summary": "The identity half of the deployed Databricks host: forwarded-user people against the deployment roster and the declared action roles, the service principal as the batch actor, and the request-scoped token vault that hands a person's own token to governed data.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md",
+      "guide": "docs/helix/guide/developer/hosting.md",
+      "tests": [
+        "tests/local",
+        "tests/identity"
+      ],
+      "gaps": [
+        "Has not run on a Databricks app; `scripts/probes/identity_probe.py` is the probe, not yet run",
+        "Header-only verification trusts the Apps proxy to set `x-forwarded-*`; token verification (`BATTEN_IDENTITY_VERIFICATION=token`) depends on the workspace SCIM `Me` endpoint, unproven"
       ]
     },
     {

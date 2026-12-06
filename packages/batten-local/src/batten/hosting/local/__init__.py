@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from batten.asgi import AppListing, create_app, create_registry
+from batten.asgi import AppListing, LocalIdentities, create_app, create_registry
 from batten.capabilities import (
     BrowserBindingConfig,
     EgressBinding,
@@ -46,7 +46,6 @@ from batten.umf_postgres.local import LocalTables, initialize
 from starlette.applications import Starlette
 from starlette.routing import BaseRoute
 
-from ._identity import LocalIdentities
 from ._jobs import LocalJobs
 from ._observations import LocalObservations
 from ._permissions import bind_permissions

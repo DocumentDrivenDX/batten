@@ -15,7 +15,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from batten.contracts import (
-    Actor,
     Execution,
     HostConfig,
     HostServices,
@@ -27,8 +26,9 @@ from batten.contracts import (
 from batten.hosting.local.artifacts import parse_json
 from batten.runtime import create_host
 
-from ._capabilities import DatabricksBindings, NoCredentials, hosted_execution
+from ._capabilities import DatabricksBindings, hosted_execution
 from ._deployment import Deployment, JobsPlan
+from .identity import DatabricksIdentities
 
 PACKAGE = "novirhyza-batten-local"
 ENTRY_POINT = "batten-databricks"
@@ -42,20 +42,6 @@ class JobRequest:
     inputs: Mapping[str, object]
     run_key: str
     started_by: str = ""
-
-
-class JobIdentity:
-    """Admits the service principal, as a batch actor, for the plan's functions only."""
-
-    def __init__(self, deployment: Deployment, plan: JobsPlan) -> None:
-        self._entry = deployment.identities[plan.run_as]
-        self._subject, self._functions = plan.run_as, plan.functions
-
-    def actor(self) -> Actor:
-        return Actor(self._subject, session=self._entry["id"], kind="batch")
-
-    async def check(self, actor: Actor, operation: str) -> bool:
-        return actor == self.actor() and operation in self._functions
 
 
 def request_from(
@@ -101,12 +87,12 @@ async def run_job(
         raise ValueError("deployment declares no jobs")
     if request.function not in plan.functions:
         raise ValueError("function is not declared as a job or schedule")
-    identity = JobIdentity(deployment, plan)
+    identity = DatabricksIdentities(deployment)
     operations = (Operation("snapshot", False),) + tuple(
         Operation(name, True) for name in deployment.operation_names
     )
     execution, gate = await hosted_execution(
-        deployment, bindings, NoCredentials(), observations, provider
+        deployment, bindings, identity.credentials, observations, provider
     )
     host = create_host(
         HostConfig(
@@ -121,7 +107,7 @@ async def run_job(
     async with host:
         if not await host.admit(deployment.artifact):
             raise RuntimeError("hosted release admission refused")
-        actor = identity.actor()
+        actor = identity.batch_actor()
         scope = await host.open_scope(actor, invocation_key(request))
         try:
             return await host.invoke(
