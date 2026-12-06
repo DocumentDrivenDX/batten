@@ -64,7 +64,7 @@ Admission refuses a declared channel or template without a binding
 `batten.notify.https.HttpsBackend` posts a JSON skeleton you write to one host (port 443) through
 the egress `Transport`. Each string leaf may use `$to`, `$subject`, `$body` and `$sender`; values
 fill one leaf at a time, so they cannot add keys. The credential comes from an async `key()` you
-back with `batten.secrets`. Set `success_json` for an API that answers 200 with an error body, or
+back with `batten.secrets`. Set `format` to `html` or `chat` when the service renders markup, so a value cannot inject a link or a mention. Set `success_json` for an API that answers 200 with an error body, or
 a refusal will be recorded as accepted. `SmtpBackend` takes `tls="starttls"` or `"implicit"` and
 a `context` for what to trust.
 

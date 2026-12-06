@@ -79,6 +79,16 @@ async def test_a_live_claim_is_in_flight_and_an_expired_one_is_reclaimed(ledger,
     assert (await ledger.commit(second, "p")).provider_id == "p"
 
 
+async def test_an_expired_claim_is_not_taken_over_with_different_content(ledger, clock):
+    await claim(ledger, lease=60)
+    clock.now += timedelta(seconds=61)
+    for other in ({"recipient": "alex"}, {"template": "other"}):
+        with pytest.raises(NotifyError) as error:
+            await claim(ledger, **other)
+        assert (error.value.code, error.value.detail) == ("invalid_request", "key")
+    assert isinstance(await claim(ledger), Reservation)  # same content reclaims
+
+
 async def test_release_frees_the_key_at_once_and_is_idempotent(ledger):
     first = await claim(ledger)
     await ledger.release(first)

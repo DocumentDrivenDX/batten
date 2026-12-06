@@ -9,12 +9,13 @@ with `batten.secrets`; the application never sees the credential.
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import string
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Literal, cast
 
 from batten.network.egress import EgressError, Transport
 from batten.notify import Message, NotifyError, valid_address
@@ -45,6 +46,9 @@ class HttpsBackendConfig:
     id_path: str | None = None  # dotted path to the provider message id
     refused_statuses: frozenset[int] = field(default_factory=frozenset)
     timeout_ms: int = 10_000  # 1 to 30,000
+    # How the service renders text: `html` escapes `& < > " '` in subject and body; `chat`
+    # escapes `& < >` (Slack-style markup such as <!channel>); `plain` sends text as it is.
+    format: Literal["plain", "html", "chat"] = "plain"
 
     def __repr__(self) -> str:
         return f"HttpsBackendConfig(host={self.host!r})"
@@ -62,6 +66,7 @@ class HttpsBackendConfig:
                 for h in (self.credential_header, self.idempotency_header)
             )
             or any(type(s) is not int for s in self.refused_statuses)
+            or self.format not in ("plain", "html", "chat")
         )
         if bad:
             raise ValueError("invalid https notify backend settings")
@@ -133,11 +138,18 @@ class HttpsBackend:
             )
         return headers
 
+    def _escape(self, text: str) -> str:
+        if self._config.format == "html":
+            return html.escape(text)
+        if self._config.format == "chat":
+            return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return text
+
     def _body(self, message: Message) -> bytes:
         names = {
             "to": message.address,
-            "subject": message.subject,
-            "body": message.body,
+            "subject": self._escape(message.subject),
+            "body": self._escape(message.body),
             "sender": self._config.sender,
         }
         body = json.dumps(_fill(self._config.request, names)).encode()

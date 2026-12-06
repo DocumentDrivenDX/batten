@@ -83,6 +83,23 @@ async def test_builds_the_request_and_sets_the_credential_only_in_its_header():
     assert SECRET not in repr(backend) and SECRET not in repr(config())
 
 
+async def test_text_is_escaped_for_the_service_that_renders_it():
+    nasty = "<!channel> <a href=x>&'\""
+    for fmt, expect in (
+        ("plain", nasty),
+        ("chat", "&lt;!channel&gt; &lt;a href=x&gt;&amp;'\""),
+        ("html", "&lt;!channel&gt; &lt;a href=x&gt;&amp;&#x27;&quot;"),
+    ):
+        transport = Recording(ok())
+        await HttpsBackend(transport, key, config(format=fmt)).deliver(
+            message(subject=nasty, body=nasty)
+        )
+        sent = json.loads(transport.calls[0]["body"])
+        assert sent["Subject"] == expect and sent["TextBody"] == expect
+    with pytest.raises(ValueError):
+        config(format="markdown")
+
+
 async def test_a_bare_header_value_and_no_credential():
     transport = Recording(ok())
     await HttpsBackend(

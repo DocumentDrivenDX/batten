@@ -6,7 +6,7 @@ from __future__ import annotations
 import ssl
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import cast
+from typing import Literal, cast
 
 from batten.capabilities import NotifyBindingConfig
 from batten.network.egress import Transport
@@ -19,7 +19,7 @@ CHANNEL = {"backend", "templates", "limits", "recipients", "lease_seconds"}
 LIMITS = {"sends", "window_seconds", "per_recipient", "daily"}
 HTTPS = {
     "kind", "host", "target", "request", "sender", "credential", "idempotency_header",
-    "success_json", "id_path", "refused_statuses", "timeout_ms",
+    "success_json", "id_path", "refused_statuses", "timeout_ms", "format",
 }  # fmt: skip
 SMTP = {"kind", "host", "port", "sender", "tls", "credential", "timeout"}
 CREDENTIAL = {"secret", "header", "scheme"}
@@ -90,6 +90,14 @@ def _secret_key(
     return mapped
 
 
+def _format(value: object) -> Literal["plain", "html", "chat"]:
+    if value in (None, "plain"):
+        return "plain"
+    if value in ("html", "chat"):
+        return cast("Literal['html', 'chat']", value)
+    raise ValueError("notify format must be plain, html or chat")
+
+
 def _pair(value: object) -> tuple[str, object] | None:
     if value is None:
         return None
@@ -144,6 +152,7 @@ def _https(
             id_path=cast("str | None", raw.get("id_path")),
             refused_statuses=frozenset(cast("list[int]", statuses)),
             timeout_ms=cast("int", raw.get("timeout_ms", 10_000)),
+            format=_format(raw.get("format")),
         )
     except (ValueError, TypeError):
         raise ValueError(f"notify setting {name} is invalid") from None
