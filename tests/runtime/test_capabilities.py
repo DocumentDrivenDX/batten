@@ -103,7 +103,7 @@ def test_admission_refuses_what_the_binding_cannot_satisfy():
     with pytest.raises(EgressError, match="capability_unavailable"):
         build(egress=False)
     with pytest.raises(ValueError, match="unknown capability setting"):
-        build({"storage": []})
+        build({"teleport": []})
     with pytest.raises(EgressError, match="invalid_requirement"):
         build({"connections": [{"id": "a", "host": "1.2.3.4", "methods": ["GET"]}]})
 
