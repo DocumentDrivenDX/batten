@@ -405,6 +405,14 @@ PROBES: dict[str, Callable[[Run], None]] = {
 }  # fmt: skip
 
 
+# P13 deliberately provokes rate limits and P14 needs an administrator to toggle a preview
+# setting: on a shared workspace both run only when named with --only. P12 needs a second
+# principal and person-token probes need a signed-in Apps session, so they are not nightly.
+DEFAULT = [
+    n for n in sorted(PROBES, key=lambda n: int(n[1:])) if n not in {"P13", "P14"}
+]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -440,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
         run.readonly_token = Path(args.readonly_token_file).read_text().strip()
     print(f"run directory: {root}")
     try:
-        for name in args.only or sorted(PROBES, key=lambda n: int(n[1:])):
+        for name in args.only or DEFAULT:
             PROBES[name](run)
     finally:
         if not args.keep:

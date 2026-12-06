@@ -104,6 +104,7 @@ def installed_cohort() -> dict[str, str]:
     packages = (
         "novirhyza-batten",
         "novirhyza-batten-local",
+        "novirhyza-batten-storage",
         "umf-core",
         "umf-access",
         "umf-codegen",

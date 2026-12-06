@@ -72,7 +72,10 @@ atomic publication and `resumable_upload` are not offered.
   absent or `person`). Background jobs, batches and service callers have no person and are
   refused (`denied`, nothing sent). A token is valid for the request that carried it; an upload
   that spans requests gets a fresh token each call and fails `denied` once the person is gone.
-  `authority_ref: app` uses the app's service principal and is an explicit choice.
+  Unity Catalog grants are per volume, so every person needs WRITE VOLUME on it: per-person mode
+  gives native attribution, not isolation inside the volume, and a person can write around the
+  app from a notebook. `prepare()` sends nothing; a directory one person's token made is not
+  assumed for another. `authority_ref: app` uses the app's service principal and is an explicit choice.
 - **Sessions and cursors** are process-local: after a restart an upload is `upload_invalid` and a
   cursor `cursor_invalid`.
 - **Orphaned uploads.** Each open native upload is journaled under `<root>/.batten-uploads/`.

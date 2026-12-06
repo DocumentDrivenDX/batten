@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 from batten.storage import Limits, ProviderProfile, StorageError
 
-from ._api import FilesApi, FilesResponse, FilesSource
+from ._api import ActorAuthority, FilesApi, FilesResponse, FilesSource
 from ._journal import UploadJournal
 from ._scope import CURRENT, Scope
 
@@ -27,7 +27,7 @@ class Core:
     journal: UploadJournal
     semaphore: asyncio.Semaphore
     ready: bool = False
-    parents: set[str] = field(default_factory=set)
+    parents: set[tuple[str, str]] = field(default_factory=set)
     scopes: set[Scope] = field(default_factory=set)
 
     async def idempotent(
@@ -68,10 +68,12 @@ class Core:
             attempt.count("retry_attempts")
 
     async def ensure_parent(self, scope: Scope, api: FilesApi, file_path_: str) -> None:
-        """Create missing ancestors (`mkdir -p`, idempotent); remember the last few made."""
+        """Create missing ancestors (`mkdir -p`, idempotent); remember the last few made per actor (a directory one person's token made proves nothing for another's)."""
         head, _, _ = file_path_.rpartition("/")
         directory = "directories" + head.removeprefix("files")
-        if directory in self.parents:
+        actor = scope.authority
+        who = (actor.subject if isinstance(actor, ActorAuthority) else "", directory)
+        if who in self.parents:
             return
         response = await scope.call(api, "PUT", directory)
         try:
@@ -83,4 +85,4 @@ class Core:
             response.close()
         if len(self.parents) >= PARENTS:
             self.parents.clear()
-        self.parents.add(directory)
+        self.parents.add(who)
