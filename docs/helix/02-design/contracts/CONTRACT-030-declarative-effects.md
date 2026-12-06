@@ -35,8 +35,8 @@ projection and workflows need constructs this version does not define, and versi
 revised against them before it is built. Today a capability can be declared in `requires` and approved
 in the permission ledger, but the only way an operation can use it is a procedural hook, a Python
 function that holds the capability context. That makes the escape hatch the default mechanism,
-and it keeps every capability out of hosts that admit no hook code (the Databricks standalone host
-requires `hooks: []`). This contract lets an operation declare what it does with a capability,
+and it keeps every capability out of hosts that admit no hook code (the Databricks standalone host admits
+hooks only as operation names the operator backs with code, and only with a durable ledger). This contract lets an operation declare what it does with a capability,
 and lets the host do it.
 
 ## Purpose

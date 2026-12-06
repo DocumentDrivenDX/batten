@@ -5,6 +5,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- The deployed Databricks host builds `HostCapabilities` and runs operator-supplied hooks, with the permission ledger as the gate. It admits hooks named by operation and declared secrets, connections, ontology, governed data, model, jobs and schedules, and refuses anything else, a ledger that is not durable and the local default-allow policy. `DatabricksIdentity` is the Databricks identity provider and hands a person's own token to governed data. The host composition is shared with the local host as `batten.capabilities.compose`. Tested with fakes only; nothing ran against Databricks, and without a PostgreSQL ledger store a deployed host with capabilities cannot start yet.
 - Local default-allow for the permission ledger: `default_allow` approves every request as `local-default`, recorded in the log; a ledger with the normal policy refuses it; a local profile's `permissions` section turns it on.
 - Graph writes, ontology reads and invocations and service use are separate permission requests checked on every call, like the other capabilities.
 - A checked service inventory (`docs/services.json`, `docs/SERVICES.md`, the microsite's Services

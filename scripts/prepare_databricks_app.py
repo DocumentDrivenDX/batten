@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from batten.hosting.databricks._deployment import (
+    CAPABILITIES_MODULE,
+    CAPABILITY_REQUIREMENTS,
     IDENTITY,
     JOBS_MODULE,
     JOBS_REQUIREMENTS,
@@ -73,18 +75,48 @@ def job_requirements(declared: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def read_capabilities(path: Path | None) -> dict[str, Any]:
+    """Declared hooks (operation names) and capability settings, keyed by setting name."""
+    if path is None:
+        return {}
+    value = parse_json(bounded(path).decode())
+    if not isinstance(value, dict) or not set(value) <= {
+        "hooks",
+        *CAPABILITY_REQUIREMENTS,
+    }:
+        raise ValueError("unsupported capabilities file")
+    return value
+
+
+def capability_requirements(declared: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": name,
+            "interface": {"id": interface, "version": "1"},
+            "required": True,
+            "settings": {name: declared[name]},
+        }
+        for name, interface in CAPABILITY_REQUIREMENTS.items()
+        if name in declared
+    ]
+
+
 def prepare(
     bundle: Path,
     folder: Path,
     identity_file: Path,
     resource: str,
     jobs_file: Path | None = None,
+    capabilities_file: Path | None = None,
 ) -> str:
     archive = bounded(bundle, MAX_ARCHIVE)
     artifact, _, _, source = prepare_release(archive)
     release = pin(artifact.id, source)
     declared = read_jobs(jobs_file)
     extras = job_requirements(declared)
+    capabilities = read_capabilities(capabilities_file)
+    hooks = [{"operation": name} for name in capabilities.get("hooks", [])]
+    composed = bool(hooks or capability_requirements(capabilities))
     identities = object_fields(
         parse_json(bounded(identity_file).decode()),
         "identityBindings roles",
@@ -107,9 +139,13 @@ def prepare(
             {
                 "id": f"{artifact.id}.composition",
                 "sdk": "batten/0.1",
-                "requires": [REQUIREMENT, *extras],
+                "requires": [
+                    REQUIREMENT,
+                    *extras,
+                    *capability_requirements(capabilities),
+                ],
                 "artifacts": artifacts,
-                "hooks": [],
+                "hooks": hooks,
             },
         ),
     )
@@ -130,7 +166,11 @@ def prepare(
             {
                 "id": f"{artifact.id}.databricks-apps",
                 "mode": "standalone",
-                "modules": [MODULE, *([JOBS_MODULE] if extras else [])],
+                "modules": [
+                    MODULE,
+                    *([JOBS_MODULE] if extras else []),
+                    *([CAPABILITIES_MODULE] if composed else []),
+                ],
                 "identity": IDENTITY,
                 "limits": {"bytes": 1_048_576, "items": 1000, "depth": 32},
                 "cohort": installed_cohort(),
@@ -187,13 +227,25 @@ def main() -> None:
     parser.add_argument("identities", type=Path)
     parser.add_argument("resource")
     parser.add_argument(
+        "--capabilities",
+        type=Path,
+        help="declared hooks and capability settings",
+    )
+    parser.add_argument(
         "--jobs",
         type=Path,
         help="declared jobs and schedules, with prefix and resource",
     )
     args = parser.parse_args()
     print(
-        prepare(args.bundle, args.directory, args.identities, args.resource, args.jobs)
+        prepare(
+            args.bundle,
+            args.directory,
+            args.identities,
+            args.resource,
+            args.jobs,
+            args.capabilities,
+        )
     )
 
 

@@ -15,7 +15,6 @@ from batten.capabilities import (
     GovernedBindingConfig,
     GraphBindingConfig,
     Hook,
-    HostCapabilities,
     JobsBindingConfig,
     MessagingBindingConfig,
     ModelBindingConfig,
@@ -27,13 +26,12 @@ from batten.capabilities import (
     SecretsBinding,
     ServicesBindingConfig,
     VectorBindingConfig,
-    with_hooks,
 )
+from batten.capabilities.compose import CapabilityBindings, LateGate, compose
 from batten.contracts import (
     Actor,
     ArtifactRef,
     Execution,
-    ExecutionScope,
     HostConfig,
     HostServices,
     Operation,
@@ -42,7 +40,7 @@ from batten.jobs import StoreBackend
 from batten.jobs.sqlite import SqliteStore
 from batten.realtime import Broker
 from batten.realtime.sse import events_route
-from batten.runtime import Host, create_host
+from batten.runtime import create_host
 from batten.tables import TablePort
 from batten.umf_postgres.local import LocalTables, initialize
 from starlette.applications import Starlette
@@ -129,16 +127,6 @@ class LocalSettings:
             raise ValueError("explicit positive local limits required")
 
 
-class _LateGate:
-    """Lets capabilities be built before the host they ask about."""
-
-    def __init__(self) -> None:
-        self.host: Host | None = None
-
-    def scope_active(self, scope: ExecutionScope) -> bool:
-        return self.host is not None and self.host.scope_active(scope)
-
-
 class LocalRuntime:
     def __init__(self, application: LocalApplication, settings: LocalSettings):
         self.application, self.settings = application, settings
@@ -163,33 +151,34 @@ class LocalRuntime:
             role: subject for subject, role in application.native_people.items()
         }
         execution = application.execution(self.tables.provider, subjects)
-        known = {operation.id for operation in application.operations}
-        if not set(application.hooks) <= known:
-            raise ValueError("hook names an operation the host does not admit")
-        gate = _LateGate()
+        gate = LateGate()
         # Refuses construction when declared secrets or connections cannot be admitted.
-        self.capabilities = HostCapabilities(
+        composed = compose(
             gate,
             self.observations,
             application.capability_settings,
-            secrets=application.secrets,
-            egress=application.egress,
-            ontology=application.ontology,
-            jobs=self._jobs_binding(),
-            notify=application.notify,
-            graph=application.graph,
-            realtime=self._realtime_binding(),
-            governed=application.governed,
-            model=application.models,
-            vector=application.vectors,
-            messaging=application.messaging,
-            platform=application.platform,
-            services=application.services,
-            permissions=application.permissions,
-            browser=application.browser,
+            CapabilityBindings(
+                secrets=application.secrets,
+                egress=application.egress,
+                ontology=application.ontology,
+                jobs=self._jobs_binding(),
+                notify=application.notify,
+                graph=application.graph,
+                realtime=self._realtime_binding(),
+                governed=application.governed,
+                model=application.models,
+                vector=application.vectors,
+                messaging=application.messaging,
+                platform=application.platform,
+                services=application.services,
+                permissions=application.permissions,
+                browser=application.browser,
+            ),
+            execution,
+            application.hooks,
+            {operation.id for operation in application.operations},
         )
-        if application.hooks:
-            execution = with_hooks(execution, application.hooks, self.capabilities)
+        self.capabilities, execution = composed.capabilities, composed.execution
         self.host = create_host(
             HostConfig(
                 application.artifact,
@@ -199,7 +188,7 @@ class LocalRuntime:
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
         )
-        gate.host = self.host
+        gate.bind(self.host)
         self.jobs = self._build_jobs()
 
     def _realtime_binding(self) -> RealtimeBindingConfig | None:

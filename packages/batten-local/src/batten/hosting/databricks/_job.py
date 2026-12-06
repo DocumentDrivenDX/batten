@@ -27,6 +27,7 @@ from batten.contracts import (
 from batten.hosting.local.artifacts import parse_json
 from batten.runtime import create_host
 
+from ._capabilities import DatabricksBindings, NoCredentials, hosted_execution
 from ._deployment import Deployment, JobsPlan
 
 PACKAGE = "novirhyza-batten-local"
@@ -90,7 +91,11 @@ async def run_job(
     provider: Execution,
     observations: Observations,
     request: JobRequest,
+    bindings: DatabricksBindings | None = None,
 ) -> OperationOutcome:
+    """Run one function. A deployment with hooks or capabilities runs it through the same
+    composition as the app, so a hook cannot be skipped by starting the function as a job;
+    without `bindings` that is refused."""
     plan = deployment.jobs
     if plan is None:
         raise ValueError("deployment declares no jobs")
@@ -100,6 +105,9 @@ async def run_job(
     operations = (Operation("snapshot", False),) + tuple(
         Operation(name, True) for name in deployment.operation_names
     )
+    execution, gate = await hosted_execution(
+        deployment, bindings, NoCredentials(), observations, provider
+    )
     host = create_host(
         HostConfig(
             deployment.artifact,
@@ -107,8 +115,9 @@ async def run_job(
             1,
             timeout_for(plan, request.function),
         ),
-        HostServices(identity, observations, provider, "owned"),
+        HostServices(identity, observations, execution, "owned"),
     )
+    gate.bind(host)
     async with host:
         if not await host.admit(deployment.artifact):
             raise RuntimeError("hosted release admission refused")

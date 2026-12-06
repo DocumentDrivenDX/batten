@@ -31,23 +31,59 @@ a run here, and are marked **unverified**.
 
 ## The first gap is the host, not a capability
 
-`batten.hosting.databricks` admits a release and serves operations, but it never builds
-`HostCapabilities` and runs no declared hooks. Only the local host
-(`batten.hosting.local`) constructs capabilities and wraps execution with `with_hooks`. So on a
-deployed app today none of the capabilities exist, including the five with a Databricks
-provider (governed data, scheduled jobs, background runs, secrets, the AI model). The secrets
-provider for a Databricks scope is reachable only through the local host profile, with an
-injected `databricks_get`. The jobs guide says the same: "deployed Databricks apps cannot use
-declared hooks".
+**Built (step 1), not run against a workspace.** `batten.hosting.databricks` used to admit a
+release and serve operations without building `HostCapabilities` or running hooks; only the local
+host did. It now builds them. Everything below was tested with fakes (a fake SQL API, an
+in-memory ledger store marked durable, a fake Jobs API); nothing ran against Databricks, a
+warehouse or a PostgreSQL database.
 
-Everything below depends on this prerequisite:
-
-| Needed | Why |
+| Needed | What the host does now |
 |---|---|
-| Admit the application's hooks and declared capability settings in the Databricks host | Nothing can call a capability otherwise |
-| Build `HostCapabilities` there from operator bindings, with the permission ledger as the gate | The use-time checks (CONTRACT-027) live in that construction |
-| Send capability audit into the host's own observation log | Audit must outlive the process |
-| Bind each person's identity through the capability context | Governed data refuses a service identity and needs the signed-in person's token |
+| Admit the application's hooks and declared capability settings | See "What is admitted" below |
+| Build `HostCapabilities` from operator bindings, with the permission ledger as the gate | `compose_capabilities` submits the manifest's requests to the ledger, reads the grants and builds the capabilities behind them. Construction is shared with the local host: `batten.capabilities.compose` (`compose`, `LateGate`, `CapabilityBindings`), which `LocalRuntime` now uses too |
+| Send capability audit into the host's own observation log | The host's `LocalObservations` is the capture passed to the capabilities, so capability audit lands in the same `audit.jsonl` as operation audit. It outlives the process only if `BATTEN_AUDIT_DIRECTORY` is on storage that does (an app's local disk may not be, **unverified**) |
+| Bind each person's identity through the capability context | `DatabricksIdentity` (`batten.hosting.databricks._identity`) is the Databricks provider of `batten.identity/1`. It holds the person's forwarded access token for the one request, and `ForwardedCredentials` gives it only to that person's own call: a service identity, a batch actor or any other person gets none, so governed data is refused |
+
+### What is admitted, and what stays refused
+
+Admitted:
+
+- **Hooks, by operation name.** The application descriptor's `hooks` is a list of
+  `{"operation": name}`. The release never carries hook code. The operator passes the code as
+  `DatabricksBindings.hooks`, and the set must equal the declared names exactly, so a hook
+  cannot be added or dropped without a new approved descriptor.
+- **Declared settings** for secrets, connections (egress), ontology, governed data, the AI
+  model, and jobs and schedules (the last two as before). They appear as requirements with
+  their `batten.*` interface ids; the host document lists the module
+  `batten.databricks.capabilities` when hooks or any of these are declared, so the approved
+  environment records that this host runs capabilities.
+- **Bindings are operator code**, not part of the approved descriptors: the secret scope and
+  `get`, the egress transport, the Arras backend, the model aliases, the SQL executor and the
+  Jobs API client. Only the jobs binding (prefix, run-as) stays in the host document.
+- A hooked operation runs inside a scope the Databricks route opens for the signed-in person.
+  The local host's HTTP route opens none, so over HTTP a hooked operation is denied there
+  (`no_scope`); that is a finding for the local host, not changed here. A Databricks job runs
+  the function through the same composition, so a hook cannot be skipped by starting the
+  function as a job.
+
+Refused:
+
+- Any other declared capability (notifications, graph, realtime, vector search, messaging,
+  platform assets, browser, service binding): they need a durable store or a provider this
+  host does not build. A release declaring one is refused at admission.
+- Hook code taken from the release, or an operator hook set that differs from the declared one.
+- A host with hooks or capabilities and no operator bindings.
+- **A permission ledger that is not durable.** The stores in this repository (memory, SQLite)
+  are refused; a store must say `durable = True`. No PostgreSQL store exists, so a deployed host
+  that declares hooks or capabilities cannot start yet. This is the explicit refusal the second
+  gap leaves open, not a silent SQLite file.
+- `LOCAL_POLICY` (default allow). A deployed host takes the normal policy, so a credential
+  needs two approvers and approval decides every request.
+- Governed data for anyone but a signed-in person with a forwarded token.
+
+The stock entry point (`python -m batten.hosting.databricks`) has no place to pass operator
+code, so it refuses such deployments; a deployed host that uses these is an operator program
+that calls `create_app(..., bindings)`. The command line for it is not built.
 
 ## The second gap is durable state
 
@@ -119,9 +155,8 @@ operators).
 
 ## Suggested order
 
-1. **Host.** Hooks, capability construction, audit and ledger binding in the Databricks host.
-   Without this no capability can be exercised on Databricks at all. The approval ledger
-   must be the gate from the first capability.
+1. **Host.** Built, not run on a workspace (see above). Remaining: a durable ledger store to
+   start it with, and a way to pass operator bindings without writing a program.
 2. **Durable stores and approval.** The PostgreSQL store family, starting with the permission
    ledger, then the requests table and approval app, then messaging, service binding, notification idempotency and graph.
 3. **Wire what already exists.** Secrets, egress, governed data, model, identity and jobs, then

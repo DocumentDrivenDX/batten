@@ -59,7 +59,12 @@ def identities(
     return {"identityBindings": bindings, "roles": roles}
 
 
-def build(tmp_path: Path, jobs: object, people: object) -> tuple[Path, Path, str]:
+def build(
+    tmp_path: Path,
+    jobs: object,
+    people: object,
+    capabilities: object | None = None,
+) -> tuple[Path, Path, str]:
     source = json.dumps({
         "id": "example.app",
         "umf": "0.10.0",
@@ -94,8 +99,17 @@ def build(tmp_path: Path, jobs: object, people: object) -> tuple[Path, Path, str
     if jobs is not None:
         jobs_file = tmp_path / "jobs.json"
         jobs_file.write_text(json.dumps(jobs))
+    capabilities_file = None
+    if capabilities is not None:
+        capabilities_file = tmp_path / "capabilities.json"
+        capabilities_file.write_text(json.dumps(capabilities))
     approval = prepare(
-        archive, tmp_path, people_file, "postgres:example/app", jobs_file
+        archive,
+        tmp_path,
+        people_file,
+        "postgres:example/app",
+        jobs_file,
+        capabilities_file,
     )
     return archive, tmp_path, approval
 

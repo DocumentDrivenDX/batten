@@ -7,19 +7,28 @@ import asyncio
 import json
 import os
 import sys
+import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from html import escape
 from pathlib import Path
 from typing import cast
 from urllib.parse import urlsplit
 
 import uvicorn
-from batten.contracts import Actor, HostConfig, HostServices, Operation, OperationCall
+from batten.contracts import (
+    Actor,
+    HostConfig,
+    HostServices,
+    Operation,
+    OperationCall,
+    OperationOutcome,
+)
 from batten.hosting.local.artifacts import LocalObservations, parse_json
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
-from batten.runtime import create_host
+from batten.permissions import PermissionsError
+from batten.runtime import Host, create_host
 from batten.umf_postgres.local.hosted_worker import require_tls_dsn
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -27,7 +36,9 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
+from ._capabilities import DatabricksBindings, check_bindings, hosted_execution
 from ._deployment import Deployment, load
+from ._identity import DatabricksIdentity
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
 from ._stage import stage
 
@@ -37,30 +48,6 @@ _HEADERS = {
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
 }
-
-
-class DatabricksIdentity:
-    def __init__(self, deployment: Deployment):
-        self.people = deployment.identities
-
-    def resolve(self, request: Request) -> Actor | None:
-        emails = request.headers.getlist("x-forwarded-email")
-        subjects = request.headers.getlist("x-forwarded-user")
-        if len(emails) != 1 or len(subjects) != 1:
-            return None
-        user = f"user:{emails[0]}"
-        entry = self.people.get(user)
-        if entry is None or subjects[0] != entry["id"]:
-            return None
-        return Actor(user, session=subjects[0])
-
-    async def check(self, actor: Actor, operation: str) -> bool:
-        entry = self.people.get(actor.subject)
-        return (
-            entry is not None
-            and actor.session == entry["id"]
-            and actor.kind == "person"
-        )
 
 
 def assets_for(deployment: Deployment, root: Path) -> Path:
@@ -97,6 +84,20 @@ async def session(request: Request) -> Response:
     return JSONResponse({"actor": request.app.state.identities.people[actor.subject]})
 
 
+async def call_in_scope(
+    host: Host, call: OperationCall, scoped: bool
+) -> OperationOutcome:
+    """Hooks run only inside a live scope, so a deployment that has them opens one for the
+    signed-in person around the call; others call the host as they always have."""
+    if not scoped:
+        return await host.invoke(call)
+    scope = await host.open_scope(call.actor, uuid.uuid4().hex)
+    try:
+        return await host.invoke(replace(call, scope=scope))
+    finally:
+        await host.close_scope(scope)
+
+
 async def invoke(request: Request) -> Response:
     actor = cast(Actor, request.state.actor)
     if (
@@ -126,15 +127,14 @@ async def invoke(request: Request) -> Response:
         or phase not in ("invoke", "observe")
     ):
         raise ValueError("invalid operation envelope")
-    result = await request.app.state.host.invoke(
-        OperationCall(
-            request.path_params["operation"],
-            cast(dict[str, object], inputs),
-            actor,
-            key,
-            phase,
-        )
+    call = OperationCall(
+        request.path_params["operation"],
+        cast(dict[str, object], inputs),
+        actor,
+        key,
+        phase,
     )
+    result = await call_in_scope(request.app.state.host, call, request.app.state.scoped)
     statuses = {
         "denied": 403,
         "invalid": 400,
@@ -145,10 +145,19 @@ async def invoke(request: Request) -> Response:
     return JSONResponse(asdict(result), status_code=statuses.get(result.status, 200))
 
 
-def create_app(deployment: Deployment, dsn: str, origin: str, audit: Path) -> Starlette:
+def create_app(
+    deployment: Deployment,
+    dsn: str,
+    origin: str,
+    audit: Path,
+    bindings: DatabricksBindings | None = None,
+) -> Starlette:
+    """The deployed app. A deployment that declares hooks or capability settings needs
+    `bindings` with a durable permission ledger, or this refuses to build."""
     url = urlsplit(origin)
     if url.scheme != "https" or not url.hostname or origin != f"https://{url.hostname}":
         raise ValueError("expected canonical Databricks Apps HTTPS origin")
+    check_bindings(deployment, bindings)
     identities = DatabricksIdentity(deployment)
     operations = (Operation("snapshot", False),) + tuple(
         Operation(id, True) for id in deployment.operation_names
@@ -162,14 +171,22 @@ def create_app(deployment: Deployment, dsn: str, origin: str, audit: Path) -> St
             try:
                 app.state.root = root
                 app.state.assets = assets_for(deployment, root)
+                execution, gate = await hosted_execution(
+                    deployment,
+                    bindings,
+                    identities.credentials,
+                    log,
+                    provider,
+                )
                 host = create_host(
                     HostConfig(deployment.artifact, operations, 4, 30.0),
-                    HostServices(identities, log, provider, "owned"),
+                    HostServices(identities, log, execution, "owned"),
                 )
+                gate.bind(host)
                 async with host:
                     if not await host.admit(deployment.artifact):
                         raise RuntimeError("hosted release admission refused")
-                    app.state.host = host
+                    app.state.host, app.state.scoped = host, deployment.composed
                     yield
             finally:
                 await log.aclose()
@@ -192,7 +209,8 @@ def create_app(deployment: Deployment, dsn: str, origin: str, audit: Path) -> St
         else:
             request.state.actor = actor
             try:
-                response = await next_response(request)
+                with identities.bind(actor, request):
+                    response = await next_response(request)
             except (ValueError, RecursionError):
                 response = JSONResponse({"status": "invalid"}, status_code=400)
         response.headers.update(_HEADERS)
@@ -220,13 +238,17 @@ def admit(bundle: Path, deployment: Path) -> Deployment:
 
 
 async def execute_job(
-    deployment: Deployment, dsn: str, audit: Path, request: JobRequest
+    deployment: Deployment,
+    dsn: str,
+    audit: Path,
+    request: JobRequest,
+    bindings: DatabricksBindings | None = None,
 ) -> int:
     with stage(deployment, dsn) as (provider, _):
         audit.mkdir(parents=True, exist_ok=True, mode=0o700)
         log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
         try:
-            outcome = await run_job(deployment, provider, log, request)
+            outcome = await run_job(deployment, provider, log, request, bindings)
         finally:
             await log.aclose()
     print(summary(outcome))
@@ -252,7 +274,7 @@ def job_command(argv: list[str]) -> int:
         dsn = require_tls_dsn(os.environ["BATTEN_DATABASE_URL"])
         audit = Path(os.environ["BATTEN_AUDIT_DIRECTORY"])
         return asyncio.run(execute_job(admitted, dsn, audit, request))
-    except (KeyError, OSError, ValueError, RuntimeError) as error:
+    except (KeyError, OSError, ValueError, RuntimeError, PermissionsError) as error:
         print(f"job refused: {error}", file=sys.stderr)
         return 2
 
