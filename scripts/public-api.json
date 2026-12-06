@@ -56,12 +56,14 @@
     "TablePort"
   ],
   "batten.hosting.local": [
+    "BuiltNotify",
     "CapabilityProfile",
     "LocalApplication",
     "LocalRuntime",
     "LocalSettings",
     "PermissionsProfile",
     "bind_permissions",
+    "build_notify",
     "load_profile"
   ],
   "batten.umf_postgres": [
@@ -342,24 +344,31 @@
     "ChannelBinding",
     "ChannelSpec",
     "Directory",
-    "Ledger",
     "Limits",
     "Message",
     "Notifications",
     "NotifyContext",
     "NotifyError",
     "Receipt",
+    "Reservation",
+    "SendLedger",
     "Template",
     "channel",
     "create_notify",
-    "parse_channels"
+    "parse_channels",
+    "valid_address"
   ],
   "batten.notify.memory": [
     "MemoryDirectory",
+    "MemorySendLedger",
     "Outbox"
   ],
   "batten.notify.smtp": [
     "SmtpBackend"
+  ],
+  "batten.notify.https": [
+    "HttpsBackend",
+    "HttpsBackendConfig"
   ],
   "batten.graph": [
     "Authority",

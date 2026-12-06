@@ -47,6 +47,7 @@ from starlette.applications import Starlette
 from starlette.routing import BaseRoute
 
 from ._jobs import LocalJobs
+from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
 from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
@@ -317,11 +318,13 @@ class LocalRuntime:
 
 
 __all__ = [
+    "BuiltNotify",
     "CapabilityProfile",
     "LocalApplication",
     "LocalRuntime",
     "LocalSettings",
     "PermissionsProfile",
     "bind_permissions",
+    "build_notify",
     "load_profile",
 ]
