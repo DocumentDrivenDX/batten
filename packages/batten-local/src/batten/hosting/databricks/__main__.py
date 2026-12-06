@@ -36,7 +36,12 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from ._capabilities import DatabricksBindings, check_bindings, hosted_execution
+from ._capabilities import (
+    DatabricksBindings,
+    check_bindings,
+    hosted_execution,
+    storage_lifecycle,
+)
 from ._deployment import Deployment, load
 from ._identity import DatabricksIdentity
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
@@ -183,7 +188,7 @@ def create_app(
                     HostServices(identities, log, execution, "owned"),
                 )
                 gate.bind(host)
-                async with host:
+                async with storage_lifecycle(bindings), host:
                     if not await host.admit(deployment.artifact):
                         raise RuntimeError("hosted release admission refused")
                     app.state.host, app.state.scoped = host, deployment.composed

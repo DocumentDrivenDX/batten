@@ -37,14 +37,17 @@
     "ProviderProfile",
     "ReadCondition",
     "ReadSelection",
+    "Requirement",
     "StorageContext",
     "StorageError",
+    "StorageProvider",
     "TransferVerification",
     "UploadInfo",
     "UploadRef",
     "WriteCondition",
     "WriteReceipt",
-    "for_resource"
+    "for_resource",
+    "parse_requirements"
   ],
   "batten.storage.local": [
     "LocalProvider",
@@ -248,6 +251,7 @@
     "ScopeGate",
     "SecretsBinding",
     "ServicesBindingConfig",
+    "StorageBindingConfig",
     "VectorBindingConfig",
     "permission_drafts",
     "with_hooks"

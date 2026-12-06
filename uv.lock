@@ -210,12 +210,14 @@ name = "novirhyza-batten"
 version = "0.1.0a3"
 source = { editable = "packages/batten" }
 dependencies = [
+    { name = "novirhyza-batten-storage" },
     { name = "starlette" },
     { name = "uvicorn" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "novirhyza-batten-storage", editable = "packages/batten-storage" },
     { name = "starlette", specifier = ">=1.10,<2" },
     { name = "uvicorn", specifier = ">=0.54,<1" },
 ]

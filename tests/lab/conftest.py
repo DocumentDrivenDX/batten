@@ -26,6 +26,7 @@ from batten.capabilities import (
     RealtimeBindingConfig,
     SecretsBinding,
     ServicesBindingConfig,
+    StorageBindingConfig,
     VectorBindingConfig,
 )
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
@@ -52,6 +53,9 @@ from batten.platform.sqlite import SqliteLedger
 from batten.realtime import Broker
 from batten.services import parse_catalog
 from batten.services.sqlite import SqliteBindingStore
+from batten.storage import Limits as StorageLimits
+from batten.storage import StorageProvider
+from batten.storage.local import create_store, initialize
 from batten.vector.sqlite import SqliteVectorStore
 
 LAB = Path(__file__).resolve().parents[2] / "examples/capability-lab"
@@ -191,9 +195,31 @@ async def platform(tmp_path: Path) -> PlatformBindingConfig:
     return PlatformBindingConfig(service, receipt, inventory, releases)
 
 
-@pytest.fixture
-async def bindings(tmp_path: Path) -> dict[str, object]:
-    """Every local provider the lab needs, keyed by `HostCapabilities` argument."""
+# Every provider the lab's declared storage is run against; the declaration never changes.
+STORAGE_KINDS = ["local"]
+
+
+async def storage_provider(kind: str, tmp_path: Path) -> StorageProvider:
+    """A storage provider for one kind, built from the operator's limits and not yet prepared."""
+    limits = StorageLimits(**OPERATOR["storage"]["limits"])
+    if kind == "local":
+        await initialize(tmp_path / "objects")
+        return create_store(tmp_path / "objects", limits)
+    raise ValueError(kind)
+
+
+@pytest.fixture(params=STORAGE_KINDS)
+async def bindings(request, tmp_path: Path):
+    """Every provider the lab needs, keyed by `HostCapabilities` argument."""
+    provider = await storage_provider(request.param, tmp_path)
+    await provider.prepare()
+    try:
+        yield await bindings_for(tmp_path, provider)
+    finally:
+        await provider.aclose()
+
+
+async def bindings_for(tmp_path: Path, provider: StorageProvider) -> dict[str, object]:
     notify, gov = OPERATOR["notify"], OPERATOR["governed"]
     svc, brw, mdl = OPERATOR["services"], OPERATOR["browser"], OPERATOR["model"]
     templates = {
@@ -234,6 +260,7 @@ async def bindings(tmp_path: Path) -> dict[str, object]:
             {"review-json-v1": JsonUtf8Codec()},
             frozenset(OPERATOR["messaging"]["reasons"]),
         ),
+        "storage": StorageBindingConfig({OPERATOR["storage"]["resource"]: provider}),
         "platform": await platform(tmp_path),
         "services": ServicesBindingConfig(
             parse_catalog(svc["catalog"]),

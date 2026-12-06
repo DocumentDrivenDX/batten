@@ -10,10 +10,13 @@ requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]
 authors = [{name = "Synaptiq"}]
-dependencies = ["starlette>=1.10,<2", "uvicorn>=0.54,<1"]
+dependencies = ["novirhyza-batten-storage==0.1.0a3", "starlette>=1.10,<2", "uvicorn>=0.54,<1"]
 
 [project.urls]
 Repository = "https://github.com/DocumentDrivenDX/batten"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/batten"]
+
+[tool.uv.sources]
+novirhyza-batten-storage = { workspace = true }

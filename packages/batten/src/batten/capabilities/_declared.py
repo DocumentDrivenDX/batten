@@ -24,6 +24,8 @@ from batten.realtime import ChannelSpec as RealtimeSpec
 from batten.realtime import RealtimeError
 from batten.realtime import parse_channels as parse_realtime
 from batten.secrets import SecretRequirement, parse_requirements
+from batten.storage import Requirement as StorageRequirement
+from batten.storage import parse_requirements as parse_storage
 from batten.vector import CollectionSpec, parse_collections
 
 
@@ -44,6 +46,7 @@ class Declared:
     browser: BrowserDeclaration | None = None
     ontology: OntologySpec | None = None
     consumer: str = ""
+    storage: tuple[StorageRequirement, ...] = ()
 
 
 def _consumer(settings: Mapping[str, object]) -> str:
@@ -87,6 +90,7 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         parse_browser(settings["browser"]) if "browser" in settings else None,
         parse_ontology(settings["ontology"]) if "ontology" in settings else None,
         _consumer(settings),
+        parse_storage(settings["storage"]) if "storage" in settings else (),
     )
 
 
@@ -125,6 +129,21 @@ def _jobs(declared: Declared) -> list[Draft]:
         Draft(f"jobs/run-as/{name}", dict(entry), True, "standing")
         for name, entry in sorted(by_function.items())
     ]
+
+
+def _storage(requirement: StorageRequirement) -> Draft:
+    # Reading is routine; a requirement that can change or remove objects is data access.
+    risk = "data" if requirement.operations & {"write", "delete"} else "routine"
+    return Draft(
+        f"storage/resource/{requirement.resource}",
+        {
+            "operations": sorted(requirement.operations),
+            "features": sorted(requirement.features),
+            "concurrency_domain": requirement.concurrency_domain,
+        },
+        True,
+        risk,
+    )
 
 
 def drafts_from(declared: Declared) -> tuple[Draft, ...]:
@@ -194,6 +213,7 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
         )
         for c in declared.collections
     ]
+    found += [_storage(r) for r in declared.storage]
     if declared.graph is not None:
         graph = declared.graph
         params: dict[str, object] = {

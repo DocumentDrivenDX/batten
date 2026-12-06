@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import hashlib
+import hmac
+from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from batten.contracts import Actor, ExecutionScope
 from batten.secrets import SecretsError
+from batten.storage import Requirement, StorageError
 
 
 class ScopeGate(Protocol):
@@ -110,3 +113,84 @@ class EgressAudit:
             f"{method} {status}",
             method != "GET",
         )
+
+
+_MUTATIONS = frozenset({"write", "delete"})
+_IDENTITY_DOMAIN = b"batten.storage.identity/1"
+
+
+class StorageAuthority:
+    """Adapts one scope to a provider's `Authority` for one resource.
+
+    A call must be inside the application's declaration (operation and features), the
+    scope's lease must be live and the ledger must still allow `storage:{op}:{resource}`;
+    all of that is decided before the provider touches anything. Audit carries the
+    resource, operation, outcome and counts, never keys, versions, upload ids or digests."""
+
+    def __init__(
+        self,
+        gate: ScopeGate,
+        scope: ExecutionScope,
+        capture: Capture,
+        requirement: Requirement,
+        revision: str,
+    ) -> None:
+        self._gate, self._scope, self._capture = gate, scope, capture
+        self._requirement = requirement
+        self._resource = requirement.resource
+        parts = (
+            scope.principal.subject,
+            scope.application.id,
+            requirement.resource,
+            revision,
+        )
+        self._identity = hmac.new(
+            _IDENTITY_DOMAIN, "\0".join(parts).encode(), hashlib.sha256
+        ).hexdigest()
+
+    @property
+    def identity(self) -> str:
+        """Stable across invocations of one person, application, resource and profile."""
+        return self._identity
+
+    async def check(self, operation: str, key: str, features: frozenset[str]) -> None:
+        requirement = self._requirement
+        if (
+            operation not in requirement.operations
+            or not features <= requirement.features
+            or not self._gate.scope_active(self._scope)
+        ):
+            raise StorageError("denied")
+        gate = self._gate
+        guarded = f"storage:{operation}:{self._resource}"
+        if isinstance(gate, PermissionGate) and not await gate.guard.allowed(guarded):
+            raise StorageError("denied")
+
+    async def observe(
+        self,
+        operation: str,
+        code: str,
+        effect: str,
+        incident_id: str,
+        metrics: Mapping[str, int | float | None],
+    ) -> None:
+        if code == "started":
+            return
+        status = (
+            _ok(metrics)
+            if code == "complete"
+            else f"{code} effect={effect} incident={incident_id}"
+        )
+        scope = self._scope
+        await self._capture.capture(
+            scope.principal,
+            f"storage:{operation}:{self._resource}",
+            scope.request_id,
+            status,
+            operation in _MUTATIONS,
+        )
+
+
+def _ok(metrics: Mapping[str, int | float | None]) -> str:
+    moved = int(metrics.get("bytes_read") or 0) + int(metrics.get("bytes_written") or 0)
+    return f"ok bytes={moved} items={int(metrics.get('returned_items') or 0)}"

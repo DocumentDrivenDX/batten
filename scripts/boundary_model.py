@@ -47,6 +47,7 @@ ROOTS = {
         "jobs",
         "jobs.databricks",
         "permissions",
+        "storage",
     ),
     "hosting.local": (
         "contracts",
@@ -66,6 +67,7 @@ ROOTS = {
         "realtime.sse",
         "permissions",
         "permissions.sqlite",
+        "storage",
     ),
     "app.approval": ("contracts", "runtime", "tables", "asgi", "hosting.local"),
     "mcp": ("contracts",),
@@ -109,6 +111,7 @@ ROOTS = {
         "services",
         "permissions",
         "browser",
+        "storage",
     ),
     "secrets.file": ("secrets",),
     "secrets.databricks": (),

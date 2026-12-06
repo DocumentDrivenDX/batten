@@ -28,6 +28,7 @@ from batten.capabilities import (
     RealtimeBindingConfig,
     SecretsBinding,
     ServicesBindingConfig,
+    StorageBindingConfig,
     VectorBindingConfig,
     with_hooks,
 )
@@ -71,6 +72,7 @@ class CapabilityBindings:
     services: ServicesBindingConfig | None = None
     permissions: PermissionBindingConfig | None = None
     browser: BrowserBindingConfig | None = None
+    storage: StorageBindingConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,7 @@ def compose(
         services=bindings.services,
         permissions=bindings.permissions,
         browser=bindings.browser,
+        storage=bindings.storage,
     )
     wrapped = with_hooks(execution, hooks, capabilities) if hooks else execution
     return Composition(capabilities, wrapped)

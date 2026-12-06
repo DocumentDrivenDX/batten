@@ -194,6 +194,29 @@
         ]
       }
     ],
+    "storage": [
+      {
+        "interface": "batten.storage.objects/1",
+        "resource": "attachments",
+        "operations": [
+          "read",
+          "stat",
+          "write",
+          "delete",
+          "list"
+        ],
+        "features": [
+          "create_only",
+          "conditional_replace",
+          "conditional_delete",
+          "conditional_read",
+          "read_range",
+          "verified_transfer",
+          "multipart_upload"
+        ],
+        "concurrency_domain": "adapter_managed"
+      }
+    ],
     "platform_assets": {
       "kind": "platform-assets",
       "requirement": "platform",

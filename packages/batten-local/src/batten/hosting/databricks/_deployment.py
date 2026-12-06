@@ -31,8 +31,9 @@ JOBS_REQUIREMENTS = {
     "schedules": "batten.jobs.schedules",
 }
 CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0"}
-# Declared settings a deployed host can admit: the five capabilities with a Databricks
-# provider plus the host-independent ones. Everything else HostCapabilities knows (notify,
+# Declared settings a deployed host can admit: the capabilities with a Databricks
+# provider (object storage also needs the operator to bind one) plus the
+# host-independent ones. Everything else HostCapabilities knows (notify,
 # graph, realtime, vectors, messaging, platform assets, browser, service binding) needs a
 # durable store or a provider this host does not build, so a release that declares one is
 # refused here rather than failing later.
@@ -42,6 +43,7 @@ CAPABILITY_REQUIREMENTS = {
     "ontology": "batten.ontology",
     "governed_data": "batten.data.catalog",
     "model": "batten.model",
+    "storage": "batten.storage.objects",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")

@@ -11,7 +11,8 @@ admission while a required one is not approved, and checks the ledger on every c
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
 from batten.capabilities import (
@@ -23,6 +24,7 @@ from batten.capabilities import (
     OntologyBindingConfig,
     PermissionBindingConfig,
     SecretsBinding,
+    StorageBindingConfig,
     permission_drafts,
 )
 from batten.capabilities.compose import (
@@ -35,6 +37,7 @@ from batten.contracts import Actor, Execution, Observations
 from batten.governed import Credentials, Executor
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
+from batten.storage import StorageProvider
 
 from ._deployment import Deployment
 
@@ -66,6 +69,7 @@ class DatabricksBindings:
     governed: Executor | None = None
     jobs_api: object | None = None
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
+    storage: StorageBindingConfig | None = None
 
 
 def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
@@ -121,6 +125,7 @@ async def compose_capabilities(
             if bindings.governed is None
             else GovernedBindingConfig(bindings.governed, credentials),
             jobs=_jobs(deployment, bindings),
+            storage=bindings.storage,
             permissions=PermissionBindingConfig(ledger, application, revision, grants),
         ),
         execution,
@@ -143,6 +148,24 @@ def _jobs(
         plan.schedules,
     )
     return JobsBindingConfig(backend)
+
+
+@asynccontextmanager
+async def storage_lifecycle(
+    bindings: DatabricksBindings | None,
+) -> AsyncGenerator[None, None]:
+    """Prepare every bound storage provider before the host serves; close them after."""
+    binding = None if bindings is None else bindings.storage
+    providers = [] if binding is None else list(binding.resources.values())
+    opened: list[StorageProvider] = []
+    try:
+        for provider in providers:
+            await provider.prepare()
+            opened.append(provider)
+        yield
+    finally:
+        for provider in reversed(opened):
+            await provider.aclose()
 
 
 async def hosted_execution(

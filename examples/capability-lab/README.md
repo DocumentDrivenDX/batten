@@ -3,7 +3,7 @@
 [capability-lab.settings.json](capability-lab.settings.json) declares one of everything an
 application can ask a Batten host for: secrets and egress, scheduled jobs (cron and interval),
 notifications, graph data, realtime channels, governed data, model aliases, vector search,
-messaging (queue and topic), platform assets, a headless browser source, an ontology and a
+messaging (queue and topic), object storage, platform assets, a headless browser source, an ontology and a
 service consumer. It is pure declaration: no application code, no hooks, no credentials, all
 names fabricated.
 
@@ -23,7 +23,8 @@ grants it.
 the host builds for a scope: a secret, a connection with and without a secret, an ontology
 read and invoke, a job and both kinds of schedule, a notification, graph writes with history,
 a realtime publish, governed data, a model alias with structured output, vector search,
-queue and topic messaging, platform assets, a service binding and a browser render. Each call
+queue and topic messaging, object storage (conditional writes, ranges, listing, multipart),
+platform assets, a service binding and a browser render. Each call
 is also checked in the audit frames. No hooks are involved.
 
 ## Next
