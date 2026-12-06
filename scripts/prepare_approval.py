@@ -8,7 +8,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-PACKAGES = ("batten", "batten-local")
+PACKAGES = ("batten-storage", "batten", "batten-local")
 FIND_LINKS = "https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2"
 
 

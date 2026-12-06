@@ -217,6 +217,14 @@
     "create_egress",
     "parse_connections"
   ],
+  "batten.network.egress.address": [
+    "AddressPolicy",
+    "PRIVATE_ALLOWED",
+    "PUBLIC_ONLY",
+    "Resolver",
+    "public_unicast_only",
+    "system_resolver"
+  ],
   "batten.network.egress.https": [
     "HttpsTransport"
   ],

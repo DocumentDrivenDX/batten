@@ -1,7 +1,9 @@
 import json
+import socket
 
 import pytest
 from batten.hosting.local import load_profile
+from batten.network.egress import EgressError
 from batten.secrets.databricks import DatabricksScopeSource
 
 
@@ -71,6 +73,7 @@ def test_unknown_fields_are_named_without_values(tmp_path, document, field):
         {"secrets": {"databricks_scope": "s"}},
         {"secrets": {"directory": "/x", "purposes": {"a": 1}}},
         {"egress": {"timeout_ms": 0}},
+        {"egress": {"allow_private_hosts": "yes"}},
         {"egress": {"approved_hosts": "a.example.com"}},
         {"egress": {"secret_hosts": ["a"]}},
         {"egress": {"secret_hosts": {"p": "a.example.com"}}},
@@ -161,3 +164,37 @@ async def test_no_permissions_section_binds_no_ledger(tmp_path):
 def test_a_bad_permissions_section_is_refused(tmp_path, section):
     with pytest.raises(ValueError):
         load_profile([write(tmp_path / "a.json", {"permissions": section})])
+
+
+async def test_private_hosts_are_off_unless_the_operator_allows_them(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda name, port, type: [(socket.AF_INET, type, 6, "", ("10.0.0.5", port))],
+    )
+
+    def unreachable(address, timeout):
+        raise OSError("down")
+
+    monkeypatch.setattr(socket, "create_connection", unreachable)
+    off = load_profile([write(tmp_path / "a.json", {"egress": {}})])
+    on = load_profile([
+        write(tmp_path / "b.json", {"egress": {"allow_private_hosts": True}})
+    ])
+    assert off.egress is not None and on.egress is not None
+    codes = []
+    for binding in (off.egress, on.egress):
+        with pytest.raises(EgressError) as error:
+            await binding.transport.send(
+                host="api.example.com",
+                method="GET",
+                target="/",
+                headers={},
+                body=None,
+                timeout_ms=500,
+                max_bytes=10,
+            )
+        codes.append(error.value.code)
+    assert codes == ["egress_refused", "egress_failed"]
