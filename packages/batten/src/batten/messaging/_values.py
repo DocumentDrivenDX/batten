@@ -70,6 +70,8 @@ class Limits:
     message_retention_ms: int = 604_800_000
     dedup_ms: int = 86_400_000
     recovery_ms: int = 86_400_000
+    max_inflight_per_owner: int = 1000  # leased deliveries per (resource, subscription)
+    terminal_retention_ms: int = 2_592_000_000  # how long `maintain` keeps settled rows
 
     def __post_init__(self) -> None:
         values = [getattr(self, name) for name in self.__dataclass_fields__]
@@ -78,6 +80,7 @@ class Limits:
             <= self.max_claim_lifetime_ms
             <= self.message_retention_ms
             and self.dedup_ms <= self.message_retention_ms
+            and self.recovery_ms <= self.terminal_retention_ms
         )
         if not all(type(v) is int and v >= 1 for v in values) or not ordered:
             raise MessagingError("invalid_request")
