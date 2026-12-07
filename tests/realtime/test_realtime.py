@@ -219,3 +219,29 @@ async def test_sse_route_streams_to_the_session_viewer_and_refuses_others():
             break
     assert broker.publish(spec, 1, None) == 0
     await asyncio.wait_for(task, 2)
+
+
+class Raw:
+    """An authority whose check fails with something that is not a capability error."""
+
+    def __init__(self):
+        self.seen = []
+
+    async def check(self, operation):
+        raise RuntimeError("raw failure")
+
+    async def observe(self, operation, outcome, mutation):
+        self.seen.append((operation, outcome))
+
+
+async def test_a_crashed_call_is_not_audited_as_ok():
+    from batten.contracts import Actor
+    from batten.realtime import create_realtime
+
+    authority = Raw()
+    broker = Broker(People())
+    broker.admit(parse_channels(SETTINGS["realtime"]["channels"]))
+    realtime = create_realtime(broker, Actor("alex"), authority)
+    with pytest.raises(RuntimeError):
+        await realtime.channel("invoices").publish({"a": 1})
+    assert authority.seen and authority.seen[0][1] != "ok"

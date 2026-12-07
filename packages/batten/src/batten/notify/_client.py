@@ -275,6 +275,9 @@ class Notifications:
         except NotifyError as error:
             outcome = error.code
             raise
+        except Exception:
+            outcome = "failed"
+            raise
         finally:
             if self._authority is not None:
                 await self._authority.observe(name, outcome, True)

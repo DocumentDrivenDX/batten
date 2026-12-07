@@ -293,6 +293,9 @@ class Realtime:
         except RealtimeError as error:
             outcome[0] = error.code
             raise
+        except Exception:
+            outcome[0] = "failed"
+            raise
         finally:
             if self._authority is not None:
                 await self._authority.observe(name, outcome[0], False)

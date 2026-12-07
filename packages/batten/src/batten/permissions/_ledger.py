@@ -64,7 +64,9 @@ class Ledger:
                     apply(self._state, event)
                 if len(batch) < BATCH:
                     return
-        except OSError:
+        except PermissionsError:
+            raise
+        except Exception:
             raise PermissionsError("ledger_unavailable") from None
 
     async def _commit(self, plan: Callable[[State, Emitter], R]) -> R:
@@ -81,7 +83,7 @@ class Ledger:
                 if error.code == "approval_conflict":
                     continue
                 raise
-            except OSError:
+            except Exception:
                 raise PermissionsError("ledger_unavailable") from None
             for event in emit.events:
                 apply(self._state, event)
@@ -425,7 +427,12 @@ class Ledger:
         return None
 
     async def events(self, after: int = 0, limit: int = 100) -> Sequence[Event]:
-        return await self._store.read(after, limit)
+        try:
+            return await self._store.read(after, limit)
+        except PermissionsError:
+            raise
+        except Exception:
+            raise PermissionsError("ledger_unavailable") from None
 
     async def verify(self) -> bool:
         """Recompute the hash chain over the whole log."""

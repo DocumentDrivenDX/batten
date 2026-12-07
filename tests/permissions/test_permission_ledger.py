@@ -412,3 +412,31 @@ async def test_a_gap_in_the_log_is_unavailable_not_applied():
         await reader.grants("review-queue", "r1")
     assert code(caught) == "ledger_unavailable"
 
+
+
+class Broken:
+    """A store whose failures are not OSError, such as a database driver's."""
+
+    async def read(self, after, limit):
+        raise RuntimeError("driver text that must not escape")
+
+    async def append(self, expected, events):
+        raise RuntimeError("driver text that must not escape")
+
+
+async def test_any_store_failure_is_ledger_unavailable():
+    ledger, _ = build(Broken())
+    with pytest.raises(PermissionsError) as caught:
+        await ledger.grants("review-queue", "r1")
+    assert code(caught) == "ledger_unavailable"
+    live = LiveGrants(ledger, "review-queue", "r1")
+    assert await live.status(HOST.key) == "unavailable"
+    appends, _ = build(Appends())
+    with pytest.raises(PermissionsError) as caught:
+        await submit(appends, [HOST])
+    assert code(caught) == "ledger_unavailable"
+
+
+class Appends(MemoryStore):
+    async def append(self, expected, events):
+        raise RuntimeError("driver text that must not escape")
