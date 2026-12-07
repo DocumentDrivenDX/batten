@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import cast
 
-from batten.contracts import OperationCall
+from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.runtime import Host
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -37,7 +38,12 @@ async def body(request: Request, maximum: int) -> dict[str, object]:
 
 class Routes:
     def __init__(
-        self, host: Host, sessions: LocalSessions, assets: Path, max_body_bytes: int
+        self,
+        host: Host,
+        sessions: LocalSessions,
+        assets: Path,
+        max_body_bytes: int,
+        api_digest: str | None,
     ):
         self.host, self.sessions, self.assets, self.max_body_bytes = (
             host,
@@ -45,6 +51,8 @@ class Routes:
             assets,
             max_body_bytes,
         )
+
+        self.api_digest = api_digest
 
     @asynccontextmanager
     async def lifetime(self, app: Starlette) -> AsyncGenerator[None, None]:
@@ -92,27 +100,19 @@ class Routes:
         actor = self.sessions.resolve(request.cookies.get("batten_local"))
         if actor is None:
             return JSONResponse({"status": "denied", "code": "denied"}, status_code=403)
-        value = await body(request, self.max_body_bytes)
-        if not {"inputs"} <= set(value) <= {"inputs", "key", "phase"} or not isinstance(
-            value["inputs"], dict
-        ):
+        if self.api_digest is not None and request.headers.getlist("x-lintel-api") != [
+            self.api_digest
+        ]:
+            return JSONResponse({"status": "precondition_failed"}, status_code=412)
+        try:
+            call = _operation_call(
+                request.path_params["operation"],
+                actor,
+                await body(request, self.max_body_bytes),
+            )
+        except ValueError:
             return JSONResponse({"status": "invalid"}, status_code=400)
-        key, phase = (value.get("key"), value.get("phase", "invoke"))
-        if (
-            key is not None
-            and (not isinstance(key, str))
-            or not isinstance(phase, str)
-            or phase not in {"invoke", "observe"}
-        ):
-            return JSONResponse({"status": "invalid"}, status_code=400)
-        call = OperationCall(
-            request.path_params["operation"],
-            cast(dict[str, object], value["inputs"]),
-            actor,
-            key,
-            phase,
-        )
-        outcome = await self.host.invoke(call)
+        outcome = await self._dispatch(call)
         codes = {
             "denied": 403,
             "invalid": 400,
@@ -121,3 +121,49 @@ class Routes:
             "uncertain": 202,
         }
         return JSONResponse(asdict(outcome), status_code=codes.get(outcome.status, 200))
+
+    async def _dispatch(self, call: OperationCall) -> OperationOutcome:
+        if self.api_digest is None:
+            return await self.host.invoke(call)
+        try:
+            scope = await self.host.open_scope(
+                call.actor, uuid.uuid4().hex, api_digest=self.api_digest
+            )
+        except (RuntimeError, ValueError):
+            return OperationOutcome(
+                "unavailable", call.key or "", {}, "scope_unavailable"
+            )
+        try:
+            return await self.host.invoke(replace(call, scope=scope))
+        finally:
+            await self.host.close_scope(scope)
+
+
+def _operation_call(
+    operation: str, actor: Actor, value: dict[str, object]
+) -> OperationCall:
+    inputs = value.get("inputs")
+    key = value.get("key")
+    phase = value.get("phase", "invoke")
+    confirmation = value.get("confirmation")
+    if (
+        not isinstance(inputs, dict)
+        or value.keys() - {"inputs", "key", "phase", "confirmation"}
+        or (key is not None and not isinstance(key, str))
+        or not isinstance(phase, str)
+        or phase not in {"invoke", "observe"}
+        or (
+            "confirmation" in value
+            and (not isinstance(confirmation, str) or not confirmation)
+        )
+        or (phase == "observe" and confirmation is not None)
+    ):
+        raise ValueError("invalid operation call")
+    return OperationCall(
+        operation,
+        inputs,
+        actor,
+        key,
+        phase,
+        confirmation=cast(str | None, confirmation),
+    )
