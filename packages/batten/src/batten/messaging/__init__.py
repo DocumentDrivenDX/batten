@@ -12,7 +12,7 @@ from ._client import (
     for_resource,
     payloads,
 )
-from ._store import Store
+from ._store import Store, message_digest
 from ._values import (
     CODES,
     Delivery,
@@ -48,6 +48,7 @@ __all__ = [
     "Subscription",
     "create_messaging",
     "for_resource",
+    "message_digest",
     "parse_requirements",
     "payloads",
 ]

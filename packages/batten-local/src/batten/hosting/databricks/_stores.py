@@ -17,6 +17,7 @@ from batten.postgres import (
     StoreFamily,
     migrate,
 )
+from batten.postgres.messaging import COMPONENT as MESSAGING
 from batten.postgres.notify import COMPONENT as NOTIFY
 from batten.postgres.permissions import COMPONENT as PERMISSIONS
 from batten.postgres.realtime import COMPONENT as REALTIME
@@ -29,6 +30,7 @@ COMPONENTS: Mapping[str, Component] = {
     "permissions": PERMISSIONS,
     "notify": NOTIFY,
     "realtime": REALTIME,
+    "messaging": MESSAGING,
 }
 MIN_KEY_BYTES = 32
 

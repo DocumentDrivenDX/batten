@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import LiteralString, cast
 
 import psycopg
+from batten.postgres.messaging import COMPONENT as MESSAGING
 from batten.postgres.notify import COMPONENT as NOTIFY
 from batten.postgres.permissions import COMPONENT as PERMISSIONS
 from batten.postgres.realtime import COMPONENT as REALTIME
@@ -20,7 +21,7 @@ SCHEMA = "batten_store"
 LOGIN = "batten_store_login"
 PROVISIONER = "batten_store_provisioner"
 TEMPLATE = "batten_store_template"
-COMPONENTS = (PERMISSIONS, NOTIFY, REALTIME)
+COMPONENTS = (PERMISSIONS, MESSAGING, NOTIFY, REALTIME)
 
 
 def q(text: str) -> sql.SQL:

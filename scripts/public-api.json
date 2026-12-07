@@ -544,6 +544,7 @@
     "Subscription",
     "create_messaging",
     "for_resource",
+    "message_digest",
     "parse_requirements",
     "payloads"
   ],
@@ -695,6 +696,11 @@
     "StoreUnavailable",
     "database_now",
     "migrate"
+  ],
+  "batten.postgres.messaging": [
+    "COMPONENT",
+    "MaintenanceReport",
+    "PostgresMessageStore"
   ],
   "batten.postgres.permissions": [
     "COMPONENT",

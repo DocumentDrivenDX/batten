@@ -136,3 +136,11 @@ def check_declared(declared: set[str], plan: StoresPlan | None) -> StoresPlan | 
             "notification channels need the stores binding's notify setting"
         )
     return plan
+
+
+def check_stores(settings: Mapping[str, object], plan: StoresPlan | None) -> None:
+    """A capability that keeps state in the store schema is admitted only when the stores
+    binding lists its component."""
+    listed = plan.components if plan is not None else ()
+    if "messaging" in settings and "messaging" not in listed:
+        raise ValueError("messaging requires the stores binding to list messaging")

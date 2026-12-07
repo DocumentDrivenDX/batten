@@ -35,8 +35,8 @@ JOBS_REQUIREMENTS = {
 CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0"}
 # Declared settings a deployed host can admit: the capabilities with a Databricks provider
 # (object storage also needs an operator binding), the host-independent ones, realtime
-# (a relay through the stores binding, or one instance with an operator broker) and
-# notification channels (a send ledger from the stores binding). The rest needs a durable
+# (a relay through the stores binding, or one instance with an operator broker),
+# notification channels and messaging (state in the store schema). The rest needs a durable
 # store or provider this host does not build, so a release declaring one is refused here.
 CAPABILITY_REQUIREMENTS = {
     "secrets": "batten.secrets",
@@ -47,6 +47,7 @@ CAPABILITY_REQUIREMENTS = {
     "storage": "batten.storage.objects",
     "realtime": "batten.realtime.channels",
     "channels": "batten.notify",
+    "messaging": "batten.messaging.channels",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")
