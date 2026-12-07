@@ -54,6 +54,9 @@ from batten.platform import (
 )
 from batten.platform.local import LocalFilesProvider
 from batten.platform.sqlite import SqliteLedger
+from batten.postgres import StoreFamily
+from batten.postgres.services import PostgresBindingStore
+from batten.postgres.vector import PostgresVectorStore
 from batten.realtime import AudienceAccess, Broker
 from batten.services import parse_catalog
 from batten.services.sqlite import SqliteBindingStore
@@ -232,19 +235,35 @@ async def storage_provider(kind: str, tmp_path: Path) -> StorageProvider:
     raise ValueError(kind)
 
 
+@pytest.fixture(
+    params=["sqlite", pytest.param("postgres", marks=pytest.mark.integration)]
+)
+def stores(request: pytest.FixtureRequest) -> StoreFamily | None:
+    """The PostgreSQL store family the lab's stateful stores run on, or None for SQLite."""
+    if request.param == "sqlite":
+        return None
+    family: StoreFamily = request.getfixturevalue("store_family")
+    return family
+
+
 @pytest.fixture(params=STORAGE_KINDS)
-async def bindings(request, tmp_path: Path, bus: MemoryRelayBus | None):
+async def bindings(
+    request, tmp_path: Path, bus: MemoryRelayBus | None, stores: StoreFamily | None
+):
     """Every provider the lab needs, keyed by `HostCapabilities` argument."""
     provider = await storage_provider(request.param, tmp_path)
     await provider.prepare()
     try:
-        yield await bindings_for(tmp_path, provider, bus)
+        yield await bindings_for(tmp_path, provider, bus, stores)
     finally:
         await provider.aclose()
 
 
 async def bindings_for(
-    tmp_path: Path, provider: StorageProvider, bus: MemoryRelayBus | None = None
+    tmp_path: Path,
+    provider: StorageProvider,
+    bus: MemoryRelayBus | None = None,
+    family: StoreFamily | None = None,
 ) -> dict[str, object]:
     notify, gov = OPERATOR["notify"], OPERATOR["governed"]
     svc, brw, mdl = OPERATOR["services"], OPERATOR["browser"], OPERATOR["model"]
@@ -290,7 +309,11 @@ async def bindings_for(
         "model": ModelBindingConfig(
             {"summarize": alias, "extract": alias}, Spend(clock)
         ),
-        "vector": VectorBindingConfig(SqliteVectorStore(tmp_path / "vectors.db")),
+        "vector": VectorBindingConfig(
+            SqliteVectorStore(tmp_path / "vectors.db")
+            if family is None
+            else PostgresVectorStore(family.source, family.scope)
+        ),
         "messaging": MessagingBindingConfig(
             SqliteMessageStore(tmp_path / "messages.db", clock),
             {"review-json-v1": JsonUtf8Codec()},
@@ -300,7 +323,9 @@ async def bindings_for(
         "platform": await platform(tmp_path),
         "services": ServicesBindingConfig(
             parse_catalog(svc["catalog"]),
-            SqliteBindingStore(tmp_path / "bindings.db"),
+            SqliteBindingStore(tmp_path / "bindings.db")
+            if family is None
+            else PostgresBindingStore(family.source, family.scope),
             svc["deployment"],
             set(svc["admitted"]).__contains__,
             lambda who, export: who in svc["granted"],

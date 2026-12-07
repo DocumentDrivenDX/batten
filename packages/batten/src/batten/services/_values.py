@@ -19,6 +19,7 @@ CODES = frozenset({
     "binding_stale",
     "component_cycle",
     "limit_exceeded",
+    "store_unavailable",
 })
 TRANSPORTS = frozenset({"graph", "table", "api", "messaging"})
 HEX = frozenset("0123456789abcdef")
@@ -176,6 +177,29 @@ def _requirement(i: Mapping[str, object]) -> ServiceRequirement:
         required,
         chosen or None,
     )
+
+
+MAX_FIELD = 512
+
+
+def check_binding(binding: ServiceBinding) -> None:
+    """What every store accepts: non-empty fields without NUL or control characters, at most
+    512 characters each, and a lowercase hex SHA-256. One rule, so SQLite and PostgreSQL
+    agree about what they can hold."""
+    for name, value in binding.__dict__.items():
+        if not isinstance(value, str) or not value:
+            raise ServicesError("declaration_invalid", name)
+        if len(value) > MAX_FIELD:
+            raise ServicesError("limit_exceeded", name)
+        if any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ServicesError("declaration_invalid", name)
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ServicesError("declaration_invalid", name) from None
+    digest = binding.evidence_sha256
+    if len(digest) != 64 or set(digest) - HEX:
+        raise ServicesError("artifact_invalid", "evidence_sha256")
 
 
 def parse_binding(i: Mapping[str, object]) -> ServiceBinding:

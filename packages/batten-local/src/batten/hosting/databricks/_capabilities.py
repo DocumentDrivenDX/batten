@@ -25,7 +25,9 @@ from batten.capabilities import (
     PermissionBindingConfig,
     RealtimeBindingConfig,
     SecretsBinding,
+    ServicesBindingConfig,
     StorageBindingConfig,
+    VectorBindingConfig,
     permission_drafts,
 )
 from batten.capabilities.compose import (
@@ -41,9 +43,13 @@ from batten.network.egress.address import PUBLIC_ONLY
 from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
 from batten.postgres import StoreFamily
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
+from batten.postgres.services import PostgresBindingStore
+from batten.postgres.vector import PostgresVectorStore
 from batten.storage import StorageProvider
+from batten.vector import Limits as VectorLimits
 
 from ._deployment import Deployment
+from ._services import ServicesBinding
 
 REQUESTED_BY = "databricks-host"
 
@@ -90,6 +96,8 @@ class DatabricksBindings:
     jobs_api: object | None = None
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
     storage: StorageBindingConfig | None = None
+    vector_limits: VectorLimits = field(default_factory=VectorLimits)
+    services: ServicesBinding | None = None
 
 
 def effective_bindings(
@@ -196,11 +204,50 @@ async def compose_capabilities(
             else GovernedBindingConfig(bindings.governed, credentials),
             jobs=_jobs(deployment, bindings),
             storage=bindings.storage,
+            vector=_vector(deployment, bindings, family),
+            services=_services(deployment, bindings, family),
             permissions=PermissionBindingConfig(ledger, application, revision, grants),
         ),
         execution,
         bindings.hooks,
         deployment.operation_names,
+    )
+
+
+def _component(deployment: Deployment, name: str, family: StoreFamily | None) -> bool:
+    plan = deployment.stores
+    return family is not None and plan is not None and name in plan.components
+
+
+def _vector(
+    deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
+) -> VectorBindingConfig | None:
+    """pgvector in the family's schema, when the release declares `vector_search` and the
+    stores binding lists `vector`. Without the component the declaration is refused."""
+    if family is None or not _component(deployment, "vector", family):
+        return None
+    store = PostgresVectorStore(family.source, family.scope)
+    return VectorBindingConfig(store, bindings.vector_limits)
+
+
+def _services(
+    deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
+) -> ServicesBindingConfig | None:
+    """The operator's catalog with the PostgreSQL binding store. Both are needed: a missing
+    one leaves the declaration refused at admission."""
+    given = bindings.services
+    if (
+        family is None
+        or given is None
+        or not _component(deployment, "services", family)
+    ):
+        return None
+    return ServicesBindingConfig(
+        given.catalog,
+        PostgresBindingStore(family.source, family.scope),
+        given.deployment,
+        given.admitted,
+        given.grants,
     )
 
 

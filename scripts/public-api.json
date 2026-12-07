@@ -616,6 +616,7 @@
     "ServicesError",
     "Store",
     "TRANSPORTS",
+    "check_binding",
     "create_services",
     "digest_of",
     "evidence_for",
@@ -700,5 +701,13 @@
     "COMPONENT",
     "LedgerKeys",
     "PostgresEventStore"
+  ],
+  "batten.postgres.services": [
+    "COMPONENT",
+    "PostgresBindingStore"
+  ],
+  "batten.postgres.vector": [
+    "COMPONENT",
+    "PostgresVectorStore"
   ]
 }

@@ -1,8 +1,8 @@
 """Vector store in one SQLite file with exact (brute-force) ranking.
 
 Every query scans the collection, so it suits local use and small corpora, not millions of
-items. Writes are immediate transactions and safe across processes on one machine. It is
-not pgvector, the provider the contract names first.
+items. Writes are immediate transactions and safe across processes on one machine. The
+shared, durable provider is `batten.postgres.vector`.
 """
 
 from __future__ import annotations
@@ -43,6 +43,14 @@ def score(metric: str, a: Sequence[float], b: Sequence[float]) -> float:
         return dot
     norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
     return dot / norm if norm else 0.0
+
+
+def same(held: object, wanted: Scalar) -> bool:
+    """Filter equality as the other providers define it: a boolean matches only a boolean,
+    numbers compare by value, and null matches an explicit null or a missing field."""
+    if isinstance(held, bool) or isinstance(wanted, bool):
+        return isinstance(held, bool) and isinstance(wanted, bool) and held == wanted
+    return bool(held == wanted)
 
 
 class SqliteVectorStore:
@@ -144,7 +152,7 @@ class SqliteVectorStore:
                 held = json.loads(raw)
                 if not can_read(json.loads(readers), subject):
                     continue
-                if any(held.get(key) != value for key, value in fields.items()):
+                if not all(same(held.get(key), value) for key, value in fields.items()):
                     continue
                 found.append(
                     Match(ident, score(spec.metric, vector, json.loads(stored)), held)

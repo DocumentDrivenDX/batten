@@ -53,11 +53,33 @@ HostCapabilities(gate, capture, settings,
 ```
 
 `LocalApplication.vectors` carries the binding in the local host. Any object that satisfies
-`batten.vector.Backend` can be bound, which is where pgvector will go.
+`batten.vector.Backend` can be bound.
+
+### PostgreSQL (pgvector)
+
+`batten.postgres.vector.PostgresVectorStore(source, scope)` stores items in the `vector_items`
+table of the PostgreSQL store family (`batten.postgres`). On the Databricks host, list `vector`
+in the `batten.postgres.stores` binding's `components` and declare `vector_search`; the host
+builds the store (`DatabricksBindings.vector_limits` sets `Limits`). The extension is created
+by the provisioning identity (`stores-migrate`), never at runtime; the store finds its schema
+from `pg_extension` and qualifies every type and operator, because store transactions run with
+`search_path = pg_catalog`.
+
+A query ranks only items the caller may read, inside one statement, so asking for `k` returns
+`k` readable items when that many exist. Not guaranteed: `readers` is a snapshot taken at
+upsert, so revoking access to a source record does not change indexed items until the caller
+upserts again; a person who can read an item can replace or delete it; and
+`permission_denied` on upsert or delete tells the caller the id exists. To change a
+collection's dimensions use a new collection id: rows with the old dimension are skipped, and
+stay until deleted. A persistent `unavailable` on `query` can mean the collection is too
+large to scan within `scan_timeout_ms` (default 5 s).
 
 ## Limits
 
-- The SQLite store ranks exactly by scanning the collection on every query, so it suits local
-  use and small corpora. It is single-machine. pgvector is not built.
+- Both stores rank exactly by scanning the collection on every query: SQLite suits local use
+  and small corpora and is single-machine; pgvector suits tens of thousands of items per
+  collection (unmeasured) and has no approximate index.
+- Filters are type-aware: `True` does not match `1`; null matches a missing field. Values with
+  NUL or lone surrogates, non-finite numbers and components beyond float32 are refused.
 - `readers` is supplied by the caller; it is not derived from a source record's grants.
 - Vectors only; no keyword search.

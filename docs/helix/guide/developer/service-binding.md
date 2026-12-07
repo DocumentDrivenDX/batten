@@ -33,9 +33,24 @@ profile the host has not qualified: `service_incompatible`. A hidden export is t
 absent one. `startup_order` returns applications providers-first and raises `component_cycle`
 for a required cycle.
 
-`issue` records an immutable revision named by the requirement and the evidence digest; a new
+`issue` records an immutable revision named by the requirement, the evidence digest and the resource (the same resolution bound to another resource is a new revision); a new
 catalog, descriptor, deployment or contract gives a new revision that must be activated again.
 Without `may_bind` every call is `denied`.
+
+## Stores
+
+`SqliteBindingStore` is for one machine. `batten.postgres.services.PostgresBindingStore(source,
+scope)` is the shared, durable store of the PostgreSQL store family: revisions cannot be updated
+or deleted by the runtime role, an activation must name a revision of the same requirement (a
+composite key), and every activation and retirement is logged. A store that cannot be read
+raises `store_unavailable` on both stores, even for an optional requirement; nothing is cached.
+
+On the Databricks host list `services` in the stores binding's `components`, and give
+`DatabricksBindings.services` a `ServicesBinding(catalog, deployment, admitted, grants)` where
+`catalog = load_catalog(path, sha256, artifacts)` refuses a file whose SHA-256 differs from the
+operator's pin. A new catalog is a new pin and a redeploy; bindings issued under the old one are
+`binding_stale` until reissued. The host has no operator command yet: issue and activate with
+`Binder` over a `PostgresBindingStore` in operator code.
 
 ## Use (the app)
 

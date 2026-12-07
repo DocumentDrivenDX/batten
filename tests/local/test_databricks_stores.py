@@ -160,8 +160,8 @@ def test_the_key_is_base64url_of_at_least_32_bytes() -> None:
 def test_components_the_host_cannot_build_are_refused_before_serving(
     tmp_path: Path,
 ) -> None:
-    deployment = deploy(tmp_path, declared(components=["permissions", "services"]))
-    with pytest.raises(ValueError, match="store component not available: services"):
+    deployment = deploy(tmp_path, declared(components=["permissions", "messaging"]))
+    with pytest.raises(ValueError, match="store component not available: messaging"):
         components_of(deployment)
     ready = deploy(tmp_path, declared())
     assert [c.name for c in components_of(ready)] == ["permissions"]
@@ -222,3 +222,68 @@ async def test_the_host_opens_the_family_only_after_provisioning(
         ledger = Ledger(built.ledger, Policy())
         await ledger.submit("app", "r1", "a" * 64, [], requested_by="host")
         assert await ledger.verify()
+
+
+def test_vector_and_services_are_built_only_from_the_declared_components(
+    tmp_path: Path,
+) -> None:
+    from batten.hosting.databricks._capabilities import _services, _vector
+    from batten.hosting.databricks._services import ServicesBinding
+    from batten.postgres.services import PostgresBindingStore
+    from batten.postgres.vector import PostgresVectorStore
+    from batten.services import Catalog
+
+    plain = deploy(tmp_path, declared())
+    full = deploy(tmp_path, declared(components=["permissions", "services", "vector"]))
+    given = DatabricksBindings(
+        services=ServicesBinding(Catalog(), "prod", lambda a: True, lambda s, e: True)
+    )
+    assert [c.name for c in components_of(full)] == [
+        "permissions",
+        "services",
+        "vector",
+    ]
+    assert _vector(plain, given, family()) is None
+    assert _services(plain, given, family()) is None
+    assert _vector(full, given, None) is None
+    built = _vector(full, given, family())
+    assert built is not None and isinstance(built.backend, PostgresVectorStore)
+    config = _services(full, given, family())
+    assert config is not None and isinstance(config.store, PostgresBindingStore)
+    assert _services(full, DatabricksBindings(), family()) is None  # no catalog
+
+
+def test_the_catalog_file_is_pinned_by_its_sha256(tmp_path: Path) -> None:
+    import hashlib
+
+    from batten.hosting.databricks._services import load_catalog
+    from batten.services import ServicesError
+
+    path = tmp_path / "catalog.json"
+    path.write_text('{"applications": []}')
+    pin = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert load_catalog(path, pin).applications == ()
+    path.write_text('{"applications": [ ]}')  # one byte differs
+    with pytest.raises(ServicesError, match="artifact_invalid"):
+        load_catalog(path, pin)
+
+
+@pytest.mark.parametrize(
+    ("name", "interface"),
+    [
+        ("vector_search", "batten.search.vector"),
+        ("service_binding", "batten.services.binding"),
+    ],
+)
+def test_vector_search_and_service_binding_requirements_are_admitted(
+    name: str, interface: str
+) -> None:
+    from batten.hosting.databricks._deployment import REQUIREMENT, job_requirements
+
+    entry = {
+        "id": name,
+        "interface": {"id": interface, "version": "1"},
+        "required": True,
+        "settings": {name: {}},
+    }
+    assert set(job_requirements([REQUIREMENT, entry])) == {name}

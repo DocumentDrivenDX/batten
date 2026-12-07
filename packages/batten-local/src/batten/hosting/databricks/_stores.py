@@ -18,12 +18,18 @@ from batten.postgres import (
     migrate,
 )
 from batten.postgres.permissions import COMPONENT as PERMISSIONS
+from batten.postgres.services import COMPONENT as SERVICES
+from batten.postgres.vector import COMPONENT as VECTOR
 
 from ._deployment import Deployment
 
 # Each provider adds its component here as it is built; a component the admission grammar
 # names but this table lacks is refused before serving.
-COMPONENTS: Mapping[str, Component] = {"permissions": PERMISSIONS}
+COMPONENTS: Mapping[str, Component] = {
+    "permissions": PERMISSIONS,
+    "services": SERVICES,
+    "vector": VECTOR,
+}
 MIN_KEY_BYTES = 32
 
 
