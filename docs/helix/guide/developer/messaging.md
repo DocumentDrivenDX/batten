@@ -37,6 +37,29 @@ MessagingBindingConfig(SqliteMessageStore(path), {"review-json-v1": JsonUtf8Code
 
 A host that cannot meet a declared feature or profile refuses admission with `unsupported`.
 
+`Limits` also bounds the leases in flight per subscription (`max_inflight_per_owner`, default
+1000; a receive past it raises `limit_exceeded` with no effect) and how long settled rows are
+kept (`terminal_retention_ms`, default 30 days, never shorter than `recovery_ms`).
+
+### On PostgreSQL (the Databricks host)
+
+The deployed Databricks host builds the store in the stores schema. The release declares
+`messaging` as usual, the host document's `batten.postgres.stores` binding lists the
+`messaging` component (without it admission is refused), and the operator passes a
+`MessagingOperator(codecs, reason_codes, limits)` in `DatabricksBindings.messaging`.
+`stores-migrate` creates the tables. At start the host adds the declared resources and
+subscriptions (`PostgresMessageStore.provision`; it only adds), refuses to start when a
+resource was provisioned with another mode or subscription set, and runs one housekeeping
+pass. Several app instances share the queue: claims use `FOR UPDATE SKIP LOCKED`, and a
+lease is a deadline in a row, so a crashed instance's work returns when the lease passes.
+
+`PostgresMessageStore.maintain(limits)` makes expired and exhausted deliveries terminal and
+deletes messages whose retention and `terminal_retention_ms` have both passed; call it from a
+schedule you own (hourly is enough). The store runs no background task, but a consumer that
+polls keeps the database awake: waiting receives back off from 100 ms to 1 s between polls.
+Time is the database's clock. Publishers of one resource take turns on a row lock for one
+insert, and consumers of one subscription take turns on a row lock for one claim.
+
 ## Use
 
 ```python
@@ -65,5 +88,6 @@ payloads, headers or receipts.
 
 ## Not built
 
-The PostgreSQL provider, `transactional_publish` and `stage`, operator redrive, topology
-reconciliation, per-owner fairness, a host-owned consumer loop and UMF-qualified payloads.
+`transactional_publish` and `stage` (no provider supports them), operator redrive, topology
+reconciliation, scheduling across tenants, a host-owned consumer loop and UMF-qualified
+payloads. The local host does not build the PostgreSQL store.
