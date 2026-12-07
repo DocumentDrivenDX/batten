@@ -1,0 +1,131 @@
+"""Fixtures for the PostgreSQL store family (integration tier only).
+
+`pg_server` starts a native PostgreSQL 18 cluster through pgserver on a Unix socket, never
+TCP. The roles it creates mirror the deployment: a login that runs store code, and a
+non-superuser provisioner with `CREATEROLE` that runs `migrate`."""
+
+from __future__ import annotations
+
+import asyncio
+import secrets
+import tempfile
+from collections.abc import AsyncIterator, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import psycopg
+import pytest
+from batten.postgres import ConnectionSource, SourceSettings, StoreFamily, migrate
+from batten.postgres.permissions import LedgerKeys
+from pgsupport import (
+    COMPONENTS,
+    LOGIN,
+    PROVISIONER,
+    SCHEMA,
+    TEMPLATE,
+    PgServer,
+)
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
+
+
+@pytest.fixture(scope="session")
+def pg_server() -> Iterator[PgServer]:
+    from pgserver.postgres_server import get_server
+
+    with tempfile.TemporaryDirectory(prefix="batten-pg-") as data:
+        server = get_server(Path(data) / "pgdata", cleanup_mode="stop")
+        try:
+            base = server.get_uri()
+            assert str(conninfo_to_dict(base).get("host", "")).startswith(
+                "/"
+            )  # Unix socket
+            pg = PgServer(base)
+            with psycopg.connect(pg.admin, autocommit=True) as admin:
+                admin.execute(
+                    sql.SQL("CREATE ROLE {} LOGIN NOSUPERUSER").format(
+                        sql.Identifier(LOGIN)
+                    )
+                )
+                admin.execute(
+                    sql.SQL("CREATE ROLE {} LOGIN CREATEROLE NOSUPERUSER").format(
+                        sql.Identifier(PROVISIONER)
+                    )
+                )
+                admin.execute(
+                    sql.SQL("CREATE DATABASE {}").format(sql.Identifier(TEMPLATE))
+                )
+                admin.execute(
+                    sql.SQL("GRANT CREATE ON DATABASE {} TO {}").format(
+                        sql.Identifier(TEMPLATE), sql.Identifier(PROVISIONER)
+                    )
+                )
+            # A thread of its own: a loop may already be running in the caller.
+            with ThreadPoolExecutor(1) as pool:
+                pool.submit(
+                    asyncio.run,
+                    migrate(
+                        pg.conninfo(PROVISIONER, TEMPLATE), SCHEMA, [LOGIN], COMPONENTS
+                    ),
+                ).result()
+            yield pg
+        finally:
+            server.cleanup()
+
+
+@pytest.fixture
+def new_database(pg_server: PgServer) -> Iterator[Callable[[bool], str]]:
+    """Creates databases and drops them afterwards. `template=False` gives an empty one
+    where the provisioner may create things."""
+    made: list[str] = []
+
+    def make(template: bool = True) -> str:
+        name = f"t_{secrets.token_hex(6)}"
+        extra = (
+            sql.SQL(" TEMPLATE {}").format(sql.Identifier(TEMPLATE))
+            if template
+            else sql.SQL("")
+        )
+        pg_server.execute(
+            sql.SQL("CREATE DATABASE {}{}").format(sql.Identifier(name), extra)
+        )
+        if not template:
+            pg_server.execute(
+                sql.SQL("GRANT CREATE ON DATABASE {} TO {}").format(
+                    sql.Identifier(name), sql.Identifier(PROVISIONER)
+                )
+            )
+        made.append(name)
+        return name
+
+    yield make
+    for name in made:
+        pg_server.execute(
+            sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
+                sql.Identifier(name)
+            )
+        )
+
+
+@pytest.fixture
+def store_database(pg_server: PgServer, new_database: Callable[[bool], str]) -> str:
+    """Runtime conninfo for a fresh database cloned from the migrated template."""
+    return pg_server.conninfo(LOGIN, new_database(True))
+
+
+@pytest.fixture
+def ledger_keys() -> LedgerKeys:
+    return LedgerKeys(secrets.token_bytes(32))
+
+
+@pytest.fixture
+async def store_source(store_database: str) -> AsyncIterator[ConnectionSource]:
+    source = ConnectionSource(SourceSettings(store_database, SCHEMA, max_size=4))
+    await source.prepare(COMPONENTS)
+    yield source
+    await source.aclose()
+
+
+@pytest.fixture
+async def store_family(store_source: ConnectionSource) -> StoreFamily:
+    return StoreFamily(store_source, "test-app")

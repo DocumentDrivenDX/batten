@@ -1246,17 +1246,25 @@
     },
     {
       "id": "postgres-services",
-      "status": "designed",
+      "status": "shipped",
       "kind": "module",
-      "package": null,
-      "imports": [],
-      "summary": "PostgreSQL 18 execution, sessions and the messaging provider (proposed batten.postgres). The shipped PostgreSQL provider is umf-postgres.",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.postgres",
+        "batten.postgres.permissions"
+      ],
+      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, and the permission ledger store with a keyed MAC on every row. The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
       "guide": null,
-      "tests": [],
+      "tests": [
+        "tests/stores",
+        "tests/permissions/test_permission_store.py"
+      ],
       "gaps": [
-        "Messaging provider and session services not built; umf-postgres covers table execution only"
+        "No guide",
+        "Messaging, services, platform, graph, notify, realtime and vector stores not built",
+        "Not yet run on a Databricks workspace"
       ]
     },
     {

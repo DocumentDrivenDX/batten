@@ -413,7 +413,6 @@ async def test_a_gap_in_the_log_is_unavailable_not_applied():
     assert code(caught) == "ledger_unavailable"
 
 
-
 class Broken:
     """A store whose failures are not OSError, such as a database driver's."""
 

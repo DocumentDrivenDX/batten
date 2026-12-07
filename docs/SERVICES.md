@@ -92,7 +92,7 @@ are tested, but no sandbox or egress proxy ships, so nothing can render.
 | packaging | none | designed | none | Wheel metadata, artifact verification, digest and dependency checks (proposed batten.packaging). | Proposed in architecture.md; not built |
 | testing | none | designed | none | Portable doubles, outcome recorders and public-port conformance runners (proposed batten.testing). | Proposed in architecture.md; not built |
 | workers | none | designed | none | Worker transport, signed authority envelope, process supervision and limits (proposed batten.workers). | Proposed in architecture.md; not built |
-| postgres-services | none | designed | none | PostgreSQL 18 execution, sessions and the messaging provider (proposed batten.postgres). The shipped PostgreSQL provider is umf-postgres. | Messaging provider and session services not built; umf-postgres covers table execution only |
+| postgres-services | `batten.postgres`, `batten.postgres.permissions` | shipped | novirhyza-batten-local | batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, and the permission ledger store with a keyed MAC on every row. The shipped PostgreSQL table provider is umf-postgres. | No guide; Messaging, services, platform, graph, notify, realtime and vector stores not built; Not yet run on a Databricks workspace |
 | lakebase | none | designed | none | Lakebase endpoint, role and credential integration (proposed batten.lakebase). | Proposed in architecture.md; not built |
 | databricks | none | designed | none | Warehouse choice, Unity Catalog files and grants, jobs, lineage and the native deployment adapter (proposed batten.databricks); the expected first provider for storage and platform assets on Databricks. | Proposed in architecture.md; not built |
 | gateway | none | designed | none | Model gateway completion and embedding translation, aliases and budgets (proposed batten.gateway); the expected provider for the ai-model request. | Proposed in architecture.md; not built |
@@ -157,7 +157,7 @@ table port plus the UMF/Weft provider.
 | packaging | designed | none | none |
 | testing | designed | none | none |
 | workers | designed | none | none |
-| postgres-services | designed | none | CONTRACT-007 |
+| postgres-services | shipped | none | CONTRACT-007 |
 | lakebase | designed | none | none |
 | databricks | designed | none | none |
 | gateway | designed | none | none |

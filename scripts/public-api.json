@@ -684,5 +684,21 @@
     "SourceConfig",
     "build_browser_binding",
     "source_from"
+  ],
+  "batten.postgres": [
+    "Component",
+    "ConnectionSource",
+    "Grant",
+    "Migration",
+    "SourceSettings",
+    "StoreFamily",
+    "StoreUnavailable",
+    "database_now",
+    "migrate"
+  ],
+  "batten.postgres.permissions": [
+    "COMPONENT",
+    "LedgerKeys",
+    "PostgresEventStore"
   ]
 }
