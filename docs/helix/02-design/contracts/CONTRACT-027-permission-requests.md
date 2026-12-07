@@ -172,12 +172,19 @@ only, never bodies or values.
 
 ### Persistence
 
-Version 1 stores the ledger in SQLite (WAL, `BEGIN IMMEDIATE`, lazy schema). A PostgreSQL store
-follows the host profile. Tables: `events` (append-only; `seq`, `at`, `kind`, `subject`,
-`actor`, `body`, `previous_hash`, `hash`), and projections `requests`, `decisions`, `grants`
-rebuilt from events. Writes append an event and update projections in one transaction. The head
-hash is exported with each operator report so tampering with history is detectable; receipts and
-future attestations may sign it with the operator key.
+Version 1 stores the ledger in SQLite (WAL, `BEGIN IMMEDIATE`, lazy schema) or, on a deployed
+host, in PostgreSQL (`batten.postgres.permissions.PostgresEventStore`, ADR-021). Both keep
+`events` (append-only; `seq`, `at`, `kind`, `subject`, `actor`, `body`, `previous_hash`, `hash`);
+the projections `requests`, `decisions`, `grants` are rebuilt from events in memory. The head
+hash is exported with each operator report so tampering with history is detectable.
+
+The PostgreSQL store also keeps a head row per ledger and puts `key_id` and an HMAC-SHA256
+`mac` on every event and on the head row. The key is held outside the database
+(`BATTEN_LEDGER_KEY`). `append` locks the head, checks the chain from it and writes events and
+head in one transaction; `read` verifies every MAC, that `seq` has no gap, and that the head
+matches. A failed check is `ledger_unavailable` with detail `integrity` and callers fail
+closed. A truncation that is replayed with an older valid head row against a freshly started
+instance is not detected; the exported head hash is the check for that.
 
 Nothing is deleted. Free text may be redacted (replaced by its digest) on legal request, as an
 event. Retention of events is indefinite unless the operator's policy states otherwise.

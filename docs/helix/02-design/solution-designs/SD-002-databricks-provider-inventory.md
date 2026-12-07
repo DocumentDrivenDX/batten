@@ -73,10 +73,10 @@ Refused:
   host does not build. A release declaring one is refused at admission.
 - Hook code taken from the release, or an operator hook set that differs from the declared one.
 - A host with hooks or capabilities and no operator bindings.
-- **A permission ledger that is not durable.** The stores in this repository (memory, SQLite)
-  are refused; a store must say `durable = True`. No PostgreSQL store exists, so a deployed host
-  that declares hooks or capabilities cannot start yet. This is the explicit refusal the second
-  gap leaves open, not a silent SQLite file.
+- **A permission ledger that is not durable.** Memory and SQLite stores are refused; a store
+  must say `durable = True`. The host builds `PostgresEventStore` itself when the host document
+  declares the `batten.postgres.stores` binding with `permissions` (ADR-021); it has not run on a
+  workspace yet.
 - `LOCAL_POLICY` (default allow). A deployed host takes the normal policy, so a credential
   needs two approvers and approval decides every request.
 - Governed data for anyone but a signed-in person with a forwarded token.
@@ -91,6 +91,10 @@ Most shipped capabilities keep state in a SQLite file or in memory. A Databricks
 disk is expected to be lost when the app restarts or moves (**unverified**), and an app may run
 more than one instance (**unverified**). SQLite and memory are therefore not acceptable for
 the permission ledger, messages, graph data and the like.
+
+**Built so far** (ADR-021): `batten.postgres` (connection source, migration runner) and the
+permission ledger store. The other components are not built, and nothing has run on a
+workspace. The paragraph below is the original statement of the gap.
 
 The deployed host already requires a TLS PostgreSQL DSN for application data (`require_tls_dsn`
 in `hosted_worker.py`). A single family of PostgreSQL stores, one per existing `Store` or

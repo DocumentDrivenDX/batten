@@ -29,6 +29,14 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--workspace-config",
+        default=None,
+        help="JSON file written by scripts/workspace_stores.py for the workspace probes",
+    )
+
+
 @pytest.fixture(scope="session")
 def pg_server() -> Iterator[PgServer]:
     from pgserver.postgres_server import get_server

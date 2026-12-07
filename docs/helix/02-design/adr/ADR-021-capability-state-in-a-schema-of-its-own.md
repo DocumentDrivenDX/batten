@@ -1,0 +1,50 @@
+---
+ddx:
+  id: ADR-021
+  type: adr
+  activity: design
+  authoring:
+    home: repo
+  links:
+    - id: ADR-011
+      kind: informed_by
+    - id: ADR-018
+      kind: informed_by
+    - id: CONTRACT-027
+      kind: informed_by
+---
+
+# ADR-021: Capability state lives in a schema of its own in the application's database
+
+**Status**: Accepted for the permission ledger; other components follow
+
+## Problem
+
+Capabilities need durable, shared state on a deployed host (the permission ledger first).
+The application's own schema is UMF-managed with guard roles, and the same database is the
+only one a Databricks app is known to have.
+
+## Decision
+
+- One package, `batten.postgres`, in `batten-local`: a connection source, a migration runner
+  and one subroot per component (`batten.postgres.permissions`), each exporting a public
+  `COMPONENT`. Portable packages never import it.
+- One schema (default `batten_store`) owned by `<schema>_owner`; code runs as
+  `<schema>_runtime`, which each login holds `WITH INHERIT FALSE, SET TRUE`. The roles protect
+  against mistakes, not against anyone who can log in with the application's credentials.
+- The host builds the family from the admitted deployment. The host document declares it as a
+  `batten.postgres.stores` binding on the application's own database with
+  `sharesApplicationData: true`; the operator approves the sharing by pinning the document.
+- `ConnectionSource.run(work)` is the only transaction API: shielded from cancellation, retried
+  only before COMMIT, an ambiguous COMMIT surfaced. Connections never prepare statements.
+- `migrate` does roles, schema, grants and every component migration in one transaction under
+  an advisory lock. Startup never migrates; it accepts a schema newer than the code only when
+  the extra migrations are additive.
+- The ledger is tamper-evident with a keyed MAC on every event and the head row, keyed from
+  outside the database (`BATTEN_LEDGER_KEY`, a Databricks secret resource).
+
+## Consequences
+
+A deployed release can start with a durable ledger and no operator code. Provisioning needs a
+separate identity (`--provision`, `stores-migrate`). Whether a real Lakebase database accepts
+the role and grant steps is a probe to run, not an assumption.
