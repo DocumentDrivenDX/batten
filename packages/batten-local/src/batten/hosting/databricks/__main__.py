@@ -30,6 +30,7 @@ from batten.contracts import (
 from batten.hosting.local.artifacts import LocalObservations, parse_json
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.permissions import PermissionsError
+from batten.postgres.permissions import LedgerKeys
 from batten.realtime.sse import audit_to, events_route
 from batten.runtime import Host, create_host
 from batten.umf_postgres.local.hosted_worker import require_tls_dsn
@@ -42,13 +43,17 @@ from starlette.routing import BaseRoute, Route
 from ._capabilities import (
     DatabricksBindings,
     check_bindings,
+    effective_bindings,
     hosted_execution,
     storage_lifecycle,
+    with_ledger,
 )
 from ._deployment import Deployment, load
 from ._gate import RequestGate
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
 from ._stage import stage
+from ._stores import ledger_key as decode_ledger_key
+from ._stores import migrate_arguments, needs_key, provision_stores, store_family
 from .identity import (
     DatabricksIdentities,
     TokenVerifier,
@@ -226,15 +231,21 @@ def create_app(
     bindings: DatabricksBindings | None = None,
     realtime_keepalive: float = 15.0,
     verifier: TokenVerifier | None = None,
+    ledger_key: bytes | None = None,
+    authors: tuple[str, ...] = (),
 ) -> Starlette:
     """The deployed app. A deployment that declares hooks or capability settings needs
     `bindings` with a durable permission ledger, or this refuses to build. With a `verifier`,
     a request is admitted only when its forwarded token belongs to the forwarded person.
-    Declared realtime channels are served as server-sent events at `/api/realtime/<channel>`."""
+    Declared realtime channels are served as server-sent events at `/api/realtime/<channel>`.
+    A stores binding with `permissions` builds the ledger and needs `ledger_key`; `authors`
+    are recorded on every request the host submits."""
     url = urlsplit(origin)
     if url.scheme != "https" or not url.hostname or origin != f"https://{url.hostname}":
         raise ValueError("expected canonical Databricks Apps HTTPS origin")
+    bindings = effective_bindings(deployment, bindings, authors)
     check_bindings(deployment, bindings)
+    keys = None if ledger_key is None else LedgerKeys(ledger_key)
     identities = DatabricksIdentities(deployment, verifier)
     operations = (Operation("snapshot", False),) + tuple(
         Operation(id, True) for id in deployment.operation_names
@@ -248,24 +259,27 @@ def create_app(
             try:
                 app.state.root, app.state.log = root, log
                 app.state.assets = assets_for(deployment, root)
-                execution, gate = await hosted_execution(
-                    deployment,
-                    bindings,
-                    identities.credentials,
-                    log,
-                    provider,
-                )
-                host = create_host(
-                    HostConfig(deployment.artifact, operations, 4, 30.0),
-                    HostServices(identities, log, execution, "owned"),
-                )
-                gate.bind(host)
-                async with storage_lifecycle(bindings), host:
-                    if not await host.admit(deployment.artifact):
-                        raise RuntimeError("hosted release admission refused")
-                    app.state.host, app.state.scoped = host, deployment.composed
-                    async with draining(bindings):
-                        yield
+                async with store_family(deployment, dsn) as family:
+                    live = with_ledger(bindings, family, keys)
+                    execution, gate = await hosted_execution(
+                        deployment,
+                        live,
+                        identities.credentials,
+                        log,
+                        provider,
+                        family,
+                    )
+                    host = create_host(
+                        HostConfig(deployment.artifact, operations, 4, 30.0),
+                        HostServices(identities, log, execution, "owned"),
+                    )
+                    gate.bind(host)
+                    async with storage_lifecycle(live), host:
+                        if not await host.admit(deployment.artifact):
+                            raise RuntimeError("hosted release admission refused")
+                        app.state.host, app.state.scoped = host, deployment.composed
+                        async with draining(live):
+                            yield
             finally:
                 await log.aclose()
 
@@ -307,16 +321,44 @@ async def execute_job(
     audit: Path,
     request: JobRequest,
     bindings: DatabricksBindings | None = None,
+    ledger_key: bytes | None = None,
+    authors: tuple[str, ...] = (),
 ) -> int:
+    bindings = effective_bindings(deployment, bindings, authors)
+    keys = None if ledger_key is None else LedgerKeys(ledger_key)
     with stage(deployment, dsn) as (provider, _):
         audit.mkdir(parents=True, exist_ok=True, mode=0o700)
         log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
         try:
-            outcome = await run_job(deployment, provider, log, request, bindings)
+            async with store_family(deployment, dsn) as family:
+                outcome = await run_job(
+                    deployment,
+                    provider,
+                    log,
+                    request,
+                    with_ledger(bindings, family, keys),
+                    family,
+                )
         finally:
             await log.aclose()
     print(summary(outcome))
     return 0 if outcome.status == "succeeded" else 1
+
+
+def key_from_environment(deployment: Deployment) -> bytes | None:
+    """The ledger key, read only when the host builds the ledger."""
+    if not needs_key(deployment):
+        return None
+    return decode_ledger_key(os.environ["BATTEN_LEDGER_KEY"])
+
+
+def authors_from_environment() -> tuple[str, ...]:
+    """Identities that wrote the release, comma separated; none when unset."""
+    try:
+        raw = os.environ["BATTEN_MANIFEST_AUTHORS"]
+    except KeyError:
+        return ()
+    return tuple(item.strip() for item in raw.split(",") if item.strip())
 
 
 def job_command(argv: list[str]) -> int:
@@ -337,9 +379,38 @@ def job_command(argv: list[str]) -> int:
         )
         dsn = require_tls_dsn(os.environ["BATTEN_DATABASE_URL"])
         audit = Path(os.environ["BATTEN_AUDIT_DIRECTORY"])
-        return asyncio.run(execute_job(admitted, dsn, audit, request))
+        return asyncio.run(
+            execute_job(
+                admitted,
+                dsn,
+                audit,
+                request,
+                ledger_key=key_from_environment(admitted),
+                authors=authors_from_environment(),
+            )
+        )
     except (KeyError, OSError, ValueError, RuntimeError, PermissionsError) as error:
         print(f"job refused: {error}", file=sys.stderr)
+        return 2
+
+
+def stores_migrate_command(argv: list[str]) -> int:
+    """`stores-migrate BUNDLE DEPLOYMENT --login ROLE ...`: create or upgrade the store schema."""
+    args = migrate_arguments(argv)
+    try:
+        admitted = admit(args.bundle, args.deployment)
+        done = asyncio.run(
+            provision_stores(
+                admitted,
+                require_tls_dsn(os.environ["BATTEN_PROVISION_DATABASE_URL"]),
+                args.login,
+                adopt_roles=args.adopt_roles,
+            )
+        )
+        print(json.dumps(done, sort_keys=True))
+        return 0
+    except (KeyError, OSError, ValueError) as error:
+        print(f"stores-migrate refused: {error}", file=sys.stderr)
         return 2
 
 
@@ -369,7 +440,11 @@ def definitions_command(argv: list[str]) -> int:
 
 
 def main() -> None:
-    commands = {"job": job_command, "job-definitions": definitions_command}
+    commands = {
+        "job": job_command,
+        "job-definitions": definitions_command,
+        "stores-migrate": stores_migrate_command,
+    }
     if len(sys.argv) > 1 and sys.argv[1] in commands:
         raise SystemExit(commands[sys.argv[1]](sys.argv[2:]))
     parser = argparse.ArgumentParser(prog="python -m batten.hosting.databricks")
@@ -387,6 +462,14 @@ def main() -> None:
                     args.provision,
                     seed=args.seed_fixtures,
                 )
+            if admitted.stores is not None:
+                asyncio.run(
+                    provision_stores(
+                        admitted,
+                        require_tls_dsn(os.environ["BATTEN_PROVISION_DATABASE_URL"]),
+                        [args.provision],
+                    )
+                )
         elif args.seed_fixtures:
             raise ValueError("fixture seeding requires explicit provisioning")
         else:
@@ -399,6 +482,8 @@ def main() -> None:
                     os.environ["BATTEN_IDENTITY_VERIFICATION"],
                     os.environ["DATABRICKS_HOST"],
                 ),
+                ledger_key=key_from_environment(admitted),
+                authors=authors_from_environment(),
             )
             uvicorn.run(
                 app,

@@ -25,6 +25,10 @@ from batten.hosting.databricks._deployment import (
     object_fields,
     pin,
 )
+from batten.hosting.databricks._stores_binding import (
+    STORES_PROVIDER,
+    STORES_REQUIREMENT,
+)
 from batten.hosting.local.artifacts import parse_json, prepare_release
 
 
@@ -76,12 +80,15 @@ def job_requirements(declared: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def read_capabilities(path: Path | None) -> dict[str, Any]:
-    """Declared hooks (operation names) and capability settings, keyed by setting name."""
+    """Declared hooks (operation names), capability settings keyed by setting name, and
+    `stores`: the settings of the `batten.postgres.stores` binding. `stores` may carry
+    `resource`, which defaults to the application's own database."""
     if path is None:
         return {}
     value = parse_json(bounded(path).decode())
     if not isinstance(value, dict) or not set(value) <= {
         "hooks",
+        "stores",
         *CAPABILITY_REQUIREMENTS,
     }:
         raise ValueError("unsupported capabilities file")
@@ -98,6 +105,25 @@ def capability_requirements(declared: dict[str, Any]) -> list[dict[str, Any]]:
         }
         for name, interface in CAPABILITY_REQUIREMENTS.items()
         if name in declared
+    ]
+
+
+def stores_binding(
+    consumer: dict[str, str], resource: str, declared: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    if declared is None:
+        return []
+    settings = {k: v for k, v in declared.items() if k != "resource"}
+    return [
+        {
+            "consumer": consumer,
+            "requirement": STORES_REQUIREMENT,
+            "provider": STORES_PROVIDER,
+            "placement": "in-process",
+            "ownership": "borrowed",
+            "resource": declared.get("resource", resource),
+            "settings": settings,
+        }
     ]
 
 
@@ -190,6 +216,7 @@ def prepare(
                         )
                         for item in extras
                     ),
+                    *stores_binding(consumer, resource, capabilities.get("stores")),
                 ],
             },
         ),

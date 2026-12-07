@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from batten.capabilities import (
     EgressBinding,
@@ -39,6 +39,8 @@ from batten.governed import Credentials, Executor
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.network.egress.address import PUBLIC_ONLY
 from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
+from batten.postgres import StoreFamily
+from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from batten.storage import StorageProvider
 
 from ._deployment import Deployment
@@ -57,9 +59,16 @@ class NoCredentials:
 class DatabricksBindings:
     """What the operator supplies to a deployed host, in code the operator runs.
 
-    `ledger` must be durable: the store says so with `durable = True`. None of the stores in
-    this repository does yet (SQLite and memory are refused), so a host that needs
-    capabilities cannot start until a PostgreSQL store exists (SD-002, second gap).
+    The permission ledger is durable, from one of two places and never both. When the host
+    document declares the `batten.postgres.stores` binding with `permissions`, leave `ledger`
+    None and the host builds `PostgresEventStore` in that schema (the production path). Without
+    that component, `ledger` must be a store that says `durable = True`; SQLite and memory are
+    refused.
+
+    `authors` are the identities of whoever wrote or published the release. They are recorded
+    on every request the host submits, so none of them can approve it (`approval_self`). A
+    request id leaves authors out, so they must be set before the first real submit: a request
+    already in the ledger keeps the authors it was stored with.
 
     `realtime` is a broker with no relay: it reaches only the viewers on its own process, so a
     deployment that declares realtime must run one instance (`compute_max_instances = 1`);
@@ -68,7 +77,8 @@ class DatabricksBindings:
     `egress` should come from `egress_binding()` in `_egress.py`; `check_bindings` refuses a
     transport that does not report the public-address policy (`address_policy`)."""
 
-    ledger: Store
+    ledger: Store | None = None
+    authors: tuple[str, ...] = ()
     policy: Policy = field(default_factory=Policy)
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     secrets: SecretsBinding | None = None
@@ -82,6 +92,38 @@ class DatabricksBindings:
     storage: StorageBindingConfig | None = None
 
 
+def effective_bindings(
+    deployment: Deployment,
+    bindings: DatabricksBindings | None,
+    authors: tuple[str, ...] = (),
+) -> DatabricksBindings | None:
+    """A release whose only operator input is the ledger can start without operator code:
+    composed, no hooks, and a stores binding that lists `permissions`."""
+    plan = deployment.stores
+    if (
+        bindings is None
+        and deployment.composed
+        and not deployment.hooks
+        and plan is not None
+        and "permissions" in plan.components
+    ):
+        return DatabricksBindings(authors=authors)
+    return bindings
+
+
+def with_ledger(
+    bindings: DatabricksBindings | None,
+    family: StoreFamily | None,
+    keys: LedgerKeys | None,
+) -> DatabricksBindings | None:
+    """Give the bindings the family's ledger when the operator supplied none."""
+    if bindings is None or bindings.ledger is not None or family is None:
+        return bindings
+    if keys is None:
+        raise ValueError("BATTEN_LEDGER_KEY required")
+    return replace(bindings, ledger=PostgresEventStore(family.source, keys=keys))
+
+
 def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     """Refuse early, before the app serves, anything that would leave a gate open."""
     if not deployment.composed:
@@ -90,7 +132,14 @@ def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) 
         raise ValueError(
             "deployment declares hooks or capabilities; operator bindings required"
         )
-    if getattr(bindings.ledger, "durable", False) is not True:
+    plan = deployment.stores
+    declared = plan is not None and "permissions" in plan.components
+    if bindings.ledger is None:
+        if not declared:
+            raise ValueError("a durable permission ledger is required")
+    elif declared:
+        raise ValueError("two permission ledgers declared")
+    elif getattr(bindings.ledger, "durable", False) is not True:
         raise ValueError("a durable permission ledger is required")
     if bindings.policy == LOCAL_POLICY:
         raise ValueError("local default-allow policy refused on a deployed host")
@@ -111,12 +160,15 @@ async def compose_capabilities(
     capture: Observations,
     execution: Execution,
     gate: LateGate,
+    family: StoreFamily | None = None,
 ) -> Composition:
     """Submit the manifest's requests, read the grants, and build capabilities behind them.
 
     Raises a permission error (`permission_pending`, `permission_denied`, ...) while a required
     permission is not approved. `gate` is bound to the host by the caller once it exists."""
     check_bindings(deployment, bindings)
+    if bindings.ledger is None:
+        raise ValueError("a durable permission ledger is required")
     ledger = Ledger(bindings.ledger, bindings.policy)
     application, revision = deployment.artifact.id, deployment.artifact.digest
     settings = deployment.settings
@@ -126,6 +178,7 @@ async def compose_capabilities(
         hashlib.sha256(revision.encode()).hexdigest(),
         permission_drafts(settings),
         requested_by=REQUESTED_BY,
+        authors=bindings.authors,
     )
     grants = await ledger.grants(application, revision)
     return compose(
@@ -191,6 +244,7 @@ async def hosted_execution(
     credentials: Credentials,
     capture: Observations,
     provider: Execution,
+    family: StoreFamily | None = None,
 ) -> tuple[Execution, LateGate]:
     """The execution to give the host, and the gate to bind to that host once it exists:
     the provider itself when the deployment declares neither hooks nor capabilities,
@@ -201,6 +255,6 @@ async def hosted_execution(
     if bindings is None:
         raise ValueError("deployment declares hooks or capabilities; bindings required")
     built = await compose_capabilities(
-        deployment, bindings, credentials, capture, provider, gate
+        deployment, bindings, credentials, capture, provider, gate, family
     )
     return built.execution, gate

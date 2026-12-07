@@ -16,6 +16,8 @@ from batten.hosting.local.artifacts import parse_json, prepare_release
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.umf_postgres.local.prepared import PreparedCommand
 
+from ._stores_binding import StoresPlan, stores_plan
+
 PROFILE = "umf.app.hosted-postgres/1"
 MODULE = {"id": "batten.databricks.apps", "version": "0.1.0"}
 IDENTITY = "databricks.apps.forwarded-user"
@@ -112,6 +114,7 @@ def installed_cohort() -> dict[str, str]:
         "umf-codegen",
         "umf-weft",
         "psycopg",
+        "psycopg-pool",
         "pgserver-pg18",
         "starlette",
         "uvicorn",
@@ -218,6 +221,7 @@ class Deployment:
     settings: Mapping[str, object] = field(default_factory=dict)
     hooks: tuple[str, ...] = ()
     grants: Mapping[str, frozenset[str] | None] = field(default_factory=dict)
+    stores: StoresPlan | None = None
 
     @property
     def composed(self) -> bool:
@@ -357,10 +361,8 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         or host["cohort"] != installed_cohort()
     ):
         raise ValueError("unsupported standalone host profile")
-    if not isinstance(host["bindings"], list) or len(host["bindings"]) != 1 + len(
-        jobs_extras
-    ):
-        raise ValueError("exactly the declared bindings required")
+    count = 1 + len(jobs_extras)
+    _declared_bindings(host["bindings"], count, composed)
     binding = object_fields(
         host["bindings"][0],
         "consumer requirement provider placement ownership resource settings",
@@ -400,7 +402,10 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     people = principals(env, doc["extensions"]["umf.app"])
     operations = tuple(command.value["operations"])
     hooks = declared_hooks(app["hooks"], operations)
-    plan = _jobs_plan(host["bindings"][1:], jobs_extras, consumer, operations, people)
+    plan = _jobs_plan(
+        host["bindings"][1:count], jobs_extras, consumer, operations, people
+    )
+    stores = stores_plan(host["bindings"][count:], consumer, resource)
     settings = {name: _setting(name, entry) for name, entry in extras.items()}
     return Deployment(
         artifact,
@@ -416,6 +421,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         settings,
         hooks,
         action_grants(doc),
+        stores,
     )
 
 
@@ -481,3 +487,11 @@ def _jobs_plan(
     ):
         raise ValueError("unsupported jobs binding")
     return JobsPlan(jobs, schedules, prefix, run_as, resource)
+
+
+def _declared_bindings(bindings: object, count: int, composed: bool) -> None:
+    """The app-data binding, one per jobs requirement, and for a composed release one more:
+    the stores binding."""
+    allowed = {count, *([count + 1] if composed else [])}
+    if not isinstance(bindings, list) or len(bindings) not in allowed:
+        raise ValueError("exactly the declared bindings required")
