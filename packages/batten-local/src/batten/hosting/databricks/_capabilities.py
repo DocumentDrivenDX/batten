@@ -21,6 +21,7 @@ from batten.capabilities import (
     Hook,
     JobsBindingConfig,
     ModelBindingConfig,
+    NotifyBindingConfig,
     OntologyBindingConfig,
     PermissionBindingConfig,
     RealtimeBindingConfig,
@@ -40,10 +41,14 @@ from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.network.egress.address import PUBLIC_ONLY
 from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
 from batten.postgres import StoreFamily
+from batten.postgres.notify import PostgresSendLedger
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
+from batten.postgres.realtime import PostgresRealtimeRelay
+from batten.realtime import AudienceAccess, Broker
 from batten.storage import StorageProvider
 
 from ._deployment import Deployment
+from ._notify import notify_binding
 
 REQUESTED_BY = "databricks-host"
 
@@ -70,9 +75,16 @@ class DatabricksBindings:
     request id leaves authors out, so they must be set before the first real submit: a request
     already in the ledger keeps the authors it was stored with.
 
-    `realtime` is a broker with no relay: it reaches only the viewers on its own process, so a
-    deployment that declares realtime must run one instance (`compute_max_instances = 1`);
-    the app cannot read the instance count, so that stays the operator's assertion.
+    Realtime has two sources, never both. When the stores binding lists `realtime` and gives
+    `audiences`, the host builds the broker with the PostgreSQL relay, so viewers on every
+    instance receive a message (up to five instances); leave `realtime` None. Otherwise
+    `realtime` is an operator broker with no relay: it reaches only the viewers on its own
+    process, so the deployment must run one instance (`compute_max_instances = 1`); the app
+    cannot read the instance count, so that stays the operator's assertion.
+
+    Notification channels come from the stores binding's `notify` setting: the host builds the
+    channels with the PostgreSQL send ledger, the `secrets` source (credential names) and the
+    `egress` transport, so both must be bound.
 
     `egress` should come from `egress_binding()` in `_egress.py`; `check_bindings` refuses a
     transport that does not report the public-address policy (`address_policy`)."""
@@ -124,6 +136,63 @@ def with_ledger(
     return replace(bindings, ledger=PostgresEventStore(family.source, keys=keys))
 
 
+def with_realtime(
+    bindings: DatabricksBindings | None,
+    deployment: Deployment,
+    family: StoreFamily | None,
+) -> DatabricksBindings | None:
+    """Give the bindings a broker that relays through the family when the stores binding
+    declares audiences."""
+    plan = deployment.stores
+    if (
+        bindings is None
+        or family is None
+        or plan is None
+        or plan.audiences is None
+        or "realtime" not in deployment.settings
+    ):
+        return bindings
+    relay = PostgresRealtimeRelay(family.source, family.scope)
+    access = AudienceAccess(plan.audiences, deployment.identities.__contains__)
+    return replace(
+        bindings, realtime=RealtimeBindingConfig(Broker(access, relay=relay))
+    )
+
+
+async def notifications(
+    deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
+) -> NotifyBindingConfig | None:
+    """The notification binding for declared channels, over the family's send ledger."""
+    plan = deployment.stores
+    if "channels" not in deployment.settings:
+        return None
+    if family is None or plan is None or plan.notify is None:
+        raise ValueError(
+            "notification channels need the stores binding's notify setting"
+        )
+    if bindings.secrets is None or bindings.egress is None:
+        raise ValueError("notification channels need the secrets and egress bindings")
+    return await notify_binding(
+        plan.notify,
+        ledger=PostgresSendLedger(family.source, family.scope),
+        secrets=bindings.secrets.source,
+        transport=bindings.egress.transport,
+        roster=deployment.identities,
+    )
+
+
+def one_broker(deployment: Deployment, bindings: DatabricksBindings) -> None:
+    """Realtime comes from the operator or from the stores binding, never both."""
+    plan = deployment.stores
+    if (
+        plan is not None
+        and plan.audiences is not None
+        and "realtime" in deployment.settings
+        and bindings.realtime is not None
+    ):
+        raise ValueError("two realtime brokers declared")
+
+
 def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     """Refuse early, before the app serves, anything that would leave a gate open."""
     if not deployment.composed:
@@ -141,6 +210,7 @@ def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) 
         raise ValueError("two permission ledgers declared")
     elif getattr(bindings.ledger, "durable", False) is not True:
         raise ValueError("a durable permission ledger is required")
+    one_broker(deployment, bindings)
     if bindings.policy == LOCAL_POLICY:
         raise ValueError("local default-allow policy refused on a deployed host")
     if (
@@ -191,6 +261,7 @@ async def compose_capabilities(
             ontology=bindings.ontology,
             model=bindings.model,
             realtime=bindings.realtime,
+            notify=await notifications(deployment, bindings, family),
             governed=None
             if bindings.governed is None
             else GovernedBindingConfig(bindings.governed, credentials),

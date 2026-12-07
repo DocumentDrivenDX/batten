@@ -31,7 +31,6 @@ from batten.hosting.local.artifacts import LocalObservations, parse_json
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.permissions import PermissionsError
 from batten.postgres.permissions import LedgerKeys
-from batten.realtime.sse import audit_to, events_route
 from batten.runtime import Host, create_host
 from batten.umf_postgres.local.hosted_worker import require_tls_dsn
 from starlette.applications import Starlette
@@ -47,10 +46,12 @@ from ._capabilities import (
     hosted_execution,
     storage_lifecycle,
     with_ledger,
+    with_realtime,
 )
 from ._deployment import Deployment, load
 from ._gate import RequestGate
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
+from ._realtime import host_built_route, realtime_route
 from ._stage import stage
 from ._stores import ledger_key as decode_ledger_key
 from ._stores import migrate_arguments, needs_key, provision_stores, store_family
@@ -188,22 +189,7 @@ def app_routes(
         Route("/api/operations/{operation}", invoke, methods=["POST"]),
     ]
     if bindings is not None and bindings.realtime is not None:
-
-        def admitted(request: Request) -> Actor | None:
-            """The person `RequestGate` verified; the stream never re-reads headers."""
-            return getattr(request.state, "actor", None)
-
-        async def audit(actor: Actor, channel: str, outcome: str) -> None:
-            await audit_to(log())(actor, channel, outcome)
-
-        routes.append(
-            events_route(
-                bindings.realtime.broker,
-                admitted,
-                keepalive=keepalive,
-                audit=audit,
-            )
-        )
+        routes.append(realtime_route(bindings.realtime.broker, keepalive, log))
     return routes
 
 
@@ -260,7 +246,14 @@ def create_app(
                 app.state.root, app.state.log = root, log
                 app.state.assets = assets_for(deployment, root)
                 async with store_family(deployment, dsn) as family:
-                    live = with_ledger(bindings, family, keys)
+                    live = with_realtime(
+                        with_ledger(bindings, family, keys), deployment, family
+                    )
+                    app.router.routes.extend(
+                        host_built_route(
+                            live, bindings, realtime_keepalive, lambda: app.state.log
+                        )
+                    )
                     execution, gate = await hosted_execution(
                         deployment,
                         live,
@@ -331,14 +324,13 @@ async def execute_job(
         log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
         try:
             async with store_family(deployment, dsn) as family:
-                outcome = await run_job(
-                    deployment,
-                    provider,
-                    log,
-                    request,
-                    with_ledger(bindings, family, keys),
-                    family,
+                live = with_realtime(
+                    with_ledger(bindings, family, keys), deployment, family
                 )
+                async with draining(live):
+                    outcome = await run_job(
+                        deployment, provider, log, request, live, family
+                    )
         finally:
             await log.aclose()
     print(summary(outcome))

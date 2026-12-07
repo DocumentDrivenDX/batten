@@ -700,5 +700,13 @@
     "COMPONENT",
     "LedgerKeys",
     "PostgresEventStore"
+  ],
+  "batten.postgres.notify": [
+    "COMPONENT",
+    "PostgresSendLedger"
+  ],
+  "batten.postgres.realtime": [
+    "COMPONENT",
+    "PostgresRealtimeRelay"
   ]
 }

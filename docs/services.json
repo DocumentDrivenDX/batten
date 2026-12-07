@@ -321,7 +321,7 @@
       "gaps": [
         "The HTTPS backend is tested against a fake transport only; no vendor's request schema was checked",
         "SMTP is tested against a local sink, not a real relay",
-        "The only send ledger is in memory; the PostgreSQL ledger is not built, so the Databricks host refuses notification channels"
+        "The PostgreSQL send ledger and the Databricks host admission of notification channels have not run on a workspace"
       ]
     },
     {
@@ -360,7 +360,7 @@
         "tests/realtime"
       ],
       "gaps": [
-        "Single-process broker; no relay ships, so instances do not share messages"
+        "Without a relay the broker is single-process; the PostgreSQL relay is a polled table (about two queries a second per instance with a viewer), tested on native PostgreSQL only"
       ]
     },
     {
@@ -853,9 +853,10 @@
       ],
       "gaps": [
         "Only SMTP and a generic HTTPS JSON backend ship; no vendor adapter and no OAuth-flow backend",
-        "Idempotency keys survive a restart only with a durable send ledger, which is not built; the local ledger is in memory",
+        "Idempotency keys survive a restart only with the PostgreSQL send ledger, which the local host does not build; the local ledger is in memory",
         "Delivery is at-least-once: a crash after the provider accepted can send again once the claim lease ends",
-        "The Databricks host does not admit notification channels yet",
+        "The Databricks host admits notification channels over the PostgreSQL send ledger, tested with fakes and a native PostgreSQL only; never run on a workspace, and whether an app can reach a mail or chat API through the workspace egress policy is unmeasured",
+        "Windows in the PostgreSQL ledger are fixed buckets, so a ceiling may admit up to twice its count across a bucket boundary",
         "Recipients are single identities; groups are not built",
         "Delivery tracking beyond accepted or refused is outside version 1"
       ],
@@ -897,7 +898,8 @@
         "tests/realtime"
       ],
       "gaps": [
-        "One process: without a relay a message reaches only viewers connected to the process that published it; the `Relay` seam and an in-memory test bus exist but no relay ships, so a Databricks app that declares realtime must run one instance",
+        "The local host runs one process with no relay; `publish` returns the viewers reached on the publishing instance only, so 0 does not mean nobody is watching",
+        "On several Databricks instances a message is held in the store schema for up to 30 s so other instances can deliver it, and a message purged before an instance read it is lost without a signal; never run on a workspace",
         "Realtime is wired into the deployed Databricks host and tested with fakes only; never run on a workspace, so the Databricks proxy's handling of a long-lived event stream is unmeasured",
         "Payload types are checked by a host validator or as bounded JSON, not by UMF types",
         "The browser client does not yet subscribe; browser-client is designed only"
@@ -1251,9 +1253,11 @@
       "package": "novirhyza-batten-local",
       "imports": [
         "batten.postgres",
-        "batten.postgres.permissions"
+        "batten.postgres.permissions",
+        "batten.postgres.notify",
+        "batten.postgres.realtime"
       ],
-      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, and the permission ledger store with a keyed MAC on every row. The shipped PostgreSQL table provider is umf-postgres.",
+      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the notification send ledger, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
       "guide": null,
@@ -1263,7 +1267,7 @@
       ],
       "gaps": [
         "No guide",
-        "Messaging, services, platform, graph, notify, realtime and vector stores not built",
+        "Messaging, services, platform, graph and vector stores not built",
         "Not yet run on a Databricks workspace"
       ]
     },

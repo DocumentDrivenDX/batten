@@ -17,13 +17,19 @@ from batten.postgres import (
     StoreFamily,
     migrate,
 )
+from batten.postgres.notify import COMPONENT as NOTIFY
 from batten.postgres.permissions import COMPONENT as PERMISSIONS
+from batten.postgres.realtime import COMPONENT as REALTIME
 
 from ._deployment import Deployment
 
 # Each provider adds its component here as it is built; a component the admission grammar
 # names but this table lacks is refused before serving.
-COMPONENTS: Mapping[str, Component] = {"permissions": PERMISSIONS}
+COMPONENTS: Mapping[str, Component] = {
+    "permissions": PERMISSIONS,
+    "notify": NOTIFY,
+    "realtime": REALTIME,
+}
 MIN_KEY_BYTES = 32
 
 

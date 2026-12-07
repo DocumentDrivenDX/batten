@@ -16,7 +16,7 @@ from batten.hosting.local.artifacts import parse_json, prepare_release
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.umf_postgres.local.prepared import PreparedCommand
 
-from ._stores_binding import StoresPlan, stores_plan
+from ._stores_binding import StoresPlan, check_declared, stores_plan
 
 PROFILE = "umf.app.hosted-postgres/1"
 MODULE = {"id": "batten.databricks.apps", "version": "0.1.0"}
@@ -33,13 +33,11 @@ JOBS_REQUIREMENTS = {
     "schedules": "batten.jobs.schedules",
 }
 CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0"}
-# Declared settings a deployed host can admit: the capabilities with a Databricks
-# provider (object storage also needs the operator to bind one) plus the
-# host-independent ones, and realtime on a single instance (its broker is in memory; see
-# `DatabricksBindings.realtime`). Everything else HostCapabilities knows (notify, graph,
-# vectors, messaging, platform assets, browser, service binding) needs a
-# durable store or a provider this host does not build, so a release that declares one is
-# refused here rather than failing later.
+# Declared settings a deployed host can admit: the capabilities with a Databricks provider
+# (object storage also needs an operator binding), the host-independent ones, realtime
+# (a relay through the stores binding, or one instance with an operator broker) and
+# notification channels (a send ledger from the stores binding). The rest needs a durable
+# store or provider this host does not build, so a release declaring one is refused here.
 CAPABILITY_REQUIREMENTS = {
     "secrets": "batten.secrets",
     "connections": "batten.network.egress",
@@ -48,6 +46,7 @@ CAPABILITY_REQUIREMENTS = {
     "model": "batten.model",
     "storage": "batten.storage.objects",
     "realtime": "batten.realtime.channels",
+    "channels": "batten.notify",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")
@@ -405,7 +404,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     plan = _jobs_plan(
         host["bindings"][1:count], jobs_extras, consumer, operations, people
     )
-    stores = stores_plan(host["bindings"][count:], consumer, resource)
+    stores = check_declared(
+        set(extras), stores_plan(host["bindings"][count:], consumer, resource)
+    )
     settings = {name: _setting(name, entry) for name, entry in extras.items()}
     return Deployment(
         artifact,
