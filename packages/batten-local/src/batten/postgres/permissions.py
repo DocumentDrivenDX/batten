@@ -117,6 +117,9 @@ class PostgresEventStore:
     # -- read ---------------------------------------------------------------------
 
     async def read(self, after: int, limit: int) -> Sequence[Event]:
+        # A concurrent read can finish ahead of this older snapshot.
+        minimum_head = max(after, self._seen)
+
         async def work(cur: AsyncCursor[Any]) -> tuple[Any, list[Any], bool]:
             head = await self._head(cur)
             if head is None:
@@ -141,17 +144,17 @@ class PostgresEventStore:
             head, rows, orphaned = await self._source.run(work)
         except StoreUnavailable:
             raise PermissionsError("ledger_unavailable") from None
-        if orphaned:
+        if orphaned or (head is None and minimum_head > 0):
             raise _integrity()
         if head is None:
             return []
-        return self._verified(head, rows, after, limit)
+        return self._verified(head, rows, after, limit, minimum_head)
 
     def _verified(
-        self, head: Any, rows: list[Any], after: int, limit: int
+        self, head: Any, rows: list[Any], after: int, limit: int, minimum_head: int
     ) -> list[Event]:
         seq, hash = self._check_head(head)
-        if seq < after or seq < self._seen:
+        if seq < minimum_head:
             raise _integrity()
         events: list[Event] = []
         expected = after

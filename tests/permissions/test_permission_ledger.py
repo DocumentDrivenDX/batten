@@ -402,6 +402,30 @@ async def test_concurrent_loads_apply_each_event_once():
     assert host.id in {p.request.id for p in await reader.pending(OPS)}
 
 
+async def test_late_append_response_does_not_project_events_twice():
+    committed, resume = asyncio.Event(), asyncio.Event()
+
+    class DelayedAppend(MemoryStore):
+        async def append(self, expected, events):
+            await super().append(expected, events)
+            if expected == 0:
+                committed.set()
+                await resume.wait()
+
+    store = DelayedAppend()
+    ledger, _ = build(store)
+    earlier = asyncio.create_task(submit(ledger, [HOST]))
+    try:
+        await asyncio.wait_for(committed.wait(), timeout=5)
+        (before,) = await ledger.pending(OPS)
+    finally:
+        resume.set()
+        await earlier
+    (after,) = await ledger.pending(OPS)
+    assert after.request.id == before.request.id
+    assert after.version == before.version == 1
+
+
 async def test_a_gap_in_the_log_is_unavailable_not_applied():
     store = MemoryStore()
     writer, _ = build(store)

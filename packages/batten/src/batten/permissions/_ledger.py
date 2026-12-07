@@ -49,19 +49,20 @@ class Ledger:
 
     # -- plumbing -----------------------------------------------------------------
 
+    def _apply_new(self, events: Sequence[Event]) -> None:
+        for event in events:
+            if event.seq <= self._state.version:
+                continue
+            if event.seq != self._state.version + 1:
+                raise PermissionsError("ledger_unavailable", "integrity")
+            apply(self._state, event)
+
     async def _load(self) -> None:
-        """Fold in what the store has past this ledger's version. Another call may have
-        advanced the version while this one waited on the store, so events already applied
-        are skipped, and a gap is refused rather than folded in."""
+        """Fold in what the store has past this ledger's version."""
         try:
             while True:
                 batch = await self._store.read(self._state.version, BATCH)
-                for event in batch:
-                    if event.seq <= self._state.version:
-                        continue
-                    if event.seq != self._state.version + 1:
-                        raise PermissionsError("ledger_unavailable", "integrity")
-                    apply(self._state, event)
+                self._apply_new(batch)
                 if len(batch) < BATCH:
                     return
         except PermissionsError:
@@ -85,8 +86,7 @@ class Ledger:
                 raise
             except Exception:
                 raise PermissionsError("ledger_unavailable") from None
-            for event in emit.events:
-                apply(self._state, event)
+            self._apply_new(emit.events)
             return result
         raise PermissionsError("approval_conflict")
 

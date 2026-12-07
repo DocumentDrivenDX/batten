@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
@@ -185,3 +186,30 @@ async def test_keys_are_never_in_a_repr_or_an_error(stores, ledger_keys):
     assert repr(ledger_keys.current) not in repr(ledger_keys)
     with pytest.raises(ValueError, match="32 bytes"):
         LedgerKeys(b"short")
+
+
+async def test_reads_can_complete_out_of_snapshot_order(stores, monkeypatch):
+    store = stores(None)
+    first = events(1)
+    await store.append(0, first)
+    started, resume = asyncio.Event(), asyncio.Event()
+    run = store._source.run
+
+    async def delay_first(work):
+        result = await run(work)
+        if not started.is_set():
+            started.set()
+            await resume.wait()
+        return result
+
+    monkeypatch.setattr(store._source, "run", delay_first)
+    earlier = asyncio.create_task(store.read(0, 10))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        second = events(1, first[-1].hash, start=1)
+        await store.append(1, second)
+        assert list(await store.read(0, 10)) == first + second
+    finally:
+        resume.set()
+        await earlier
+    assert list(earlier.result()) == first
