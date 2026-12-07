@@ -17,14 +17,13 @@ from batten.postgres import (
     StoreFamily,
     migrate,
 )
-from batten.postgres.graph import COMPONENT as GRAPH
 from batten.postgres.permissions import COMPONENT as PERMISSIONS
 
 from ._deployment import Deployment
 
 # Each provider adds its component here as it is built; a component the admission grammar
 # names but this table lacks is refused before serving.
-COMPONENTS: Mapping[str, Component] = {"permissions": PERMISSIONS, "graph": GRAPH}
+COMPONENTS: Mapping[str, Component] = {"permissions": PERMISSIONS}
 MIN_KEY_BYTES = 32
 
 

@@ -416,7 +416,6 @@
     "PutNode",
     "Receipt",
     "Revision",
-    "change_digest",
     "create_graph",
     "graph",
     "parse_graph"
@@ -696,10 +695,6 @@
     "StoreUnavailable",
     "database_now",
     "migrate"
-  ],
-  "batten.postgres.graph": [
-    "COMPONENT",
-    "PostgresGraphStore"
   ],
   "batten.postgres.permissions": [
     "COMPONENT",

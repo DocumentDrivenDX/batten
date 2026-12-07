@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from typing import LiteralString, cast
 
 import psycopg
-from batten.postgres.graph import COMPONENT as GRAPH
 from batten.postgres.permissions import COMPONENT as PERMISSIONS
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
@@ -19,7 +18,7 @@ SCHEMA = "batten_store"
 LOGIN = "batten_store_login"
 PROVISIONER = "batten_store_provisioner"
 TEMPLATE = "batten_store_template"
-COMPONENTS = (PERMISSIONS, GRAPH)
+COMPONENTS = (PERMISSIONS,)
 
 
 def q(text: str) -> sql.SQL:

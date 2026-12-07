@@ -13,7 +13,6 @@ from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._capabilities import (
     DatabricksBindings,
     NoCredentials,
-    _graph,
     check_bindings,
     compose_capabilities,
     effective_bindings,
@@ -24,7 +23,6 @@ from batten.hosting.databricks._stores import components_of, ledger_key, needs_k
 from batten.hosting.databricks._stores_binding import StoresPlan
 from batten.permissions import Approver, Ledger, PermissionsError, Policy
 from batten.postgres import ConnectionSource, SourceSettings, StoreFamily
-from batten.postgres.graph import PostgresGraphStore
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from test_databricks_capabilities import (
     CAPABILITIES,
@@ -202,44 +200,6 @@ async def test_the_authors_the_host_records_cannot_approve_the_request(
     )
 
 
-GRAPH = {"graph": "work", "node_types": ["task"], "edge_types": ["blocks"]}
-
-
-def graph_release(**changes: object) -> dict[str, object]:
-    return {**CAPABILITIES, "graph_data": GRAPH, "stores": {**STORES, **changes}}
-
-
-def test_a_graph_needs_the_stores_binding_to_list_it(tmp_path: Path) -> None:
-    operator, _ = bindings(Api())
-    listed = deploy(tmp_path, graph_release(components=["graph"]))
-    check_bindings(listed, operator)
-    assert [c.name for c in components_of(listed)] == ["graph"]
-    both_dir = tmp_path / "both"
-    both_dir.mkdir()
-    both = deploy(both_dir, graph_release(components=["permissions", "graph"]))
-    check_bindings(both, DatabricksBindings(hooks=operator.hooks))
-    unlisted_dir = tmp_path / "unlisted"
-    unlisted_dir.mkdir()
-    unlisted = deploy(unlisted_dir, graph_release())
-    with pytest.raises(ValueError, match="graph_data needs a stores binding"):
-        check_bindings(unlisted, operator)
-    bare_dir = tmp_path / "bare"
-    bare_dir.mkdir()
-    bare = deploy(bare_dir, {**CAPABILITIES, "graph_data": GRAPH})
-    with pytest.raises(ValueError, match="graph_data needs a stores binding"):
-        check_bindings(bare, operator)
-
-
-def test_the_graph_is_built_on_the_family_under_the_declared_name(
-    tmp_path: Path,
-) -> None:
-    deployment = deploy(tmp_path, graph_release(components=["graph"]))
-    config = _graph(deployment, family())
-    assert config is not None and isinstance(config.backend, PostgresGraphStore)
-    with pytest.raises(ValueError, match="graph_data needs a stores binding"):
-        _graph(deployment, None)
-
-
 @pytest.mark.integration
 async def test_the_host_opens_the_family_only_after_provisioning(
     tmp_path: Path, pg_server, new_database
@@ -262,29 +222,3 @@ async def test_the_host_opens_the_family_only_after_provisioning(
         ledger = Ledger(built.ledger, Policy())
         await ledger.submit("app", "r1", "a" * 64, [], requested_by="host")
         assert await ledger.verify()
-
-
-@pytest.mark.integration
-async def test_the_host_provisions_and_serves_the_declared_graph(
-    tmp_path: Path, pg_server, new_database
-) -> None:
-    from datetime import UTC, datetime
-
-    from batten.graph import PutNode
-    from batten.hosting.databricks._stores import provision_stores, store_family
-    from pgsupport import LOGIN, PROVISIONER
-
-    deployment = deploy(tmp_path, graph_release(components=["permissions", "graph"]))
-    database = new_database(False)
-    admin = pg_server.conninfo(PROVISIONER, database)
-    done = await provision_stores(deployment, admin, [LOGIN])
-    assert done == {"permissions": 1, "graph": 1}
-    async with store_family(deployment, pg_server.conninfo(LOGIN, database)) as opened:
-        config = _graph(deployment, opened)
-        assert config is not None
-        now = datetime(2026, 1, 1, tzinfo=UTC)
-        receipt = await config.backend.apply(
-            [PutNode("t1", "task", {"title": "Ship"})], "k", "ops", now, True
-        )
-        assert receipt.revision == 1
-        assert [r.entity for r in await config.backend.feed(0, 10)] == ["node:t1"]

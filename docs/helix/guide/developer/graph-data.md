@@ -53,21 +53,10 @@ HostCapabilities(gate, capture, settings, graph=GraphBindingConfig(SqliteGraphSt
 ```
 
 `LocalApplication.graph` carries the binding in the local host. Any object that satisfies
-`batten.graph.Backend` can be bound.
-
-On the deployed Databricks host the release declares `graph_data` and its stores binding lists
-`graph` in `components`; the host builds `PostgresGraphStore` (`batten.postgres.graph`) on the
-stores connection source, in the stores schema and keyed by the application and the declared
-graph name. A release that declares `graph_data` without that component is refused before it
-serves. `stores-migrate` creates the tables. The PostgreSQL store has not run on a Databricks
-workspace.
+`batten.graph.Backend` can be bound, which is where a Truss provider will go.
 
 ## Limits
 
-- Providers are a SQLite file for one machine and the PostgreSQL store for the Databricks host. There is no Truss provider.
-- Commits to one graph take one row lock, so writers queue; a write that waits past the lock timeout is `unavailable`, and the caller retries with the same `receipt_key` (the store returns the committed receipt or applies once, also after a lost response to a commit).
-- Order and resume by `revision`, never by `Revision.at`: `at` is the time the caller asserted.
-- The graph is per application, not per person: anyone granted `graph/resource/<graph>` reads every node.
-- Sharing a database with the application's tables does not share a transaction. Treat the graph as derived state and derive each `receipt_key` from the relational record's id and version, so repeating a write is safe.
+- The only provider is a SQLite file for one machine. The Truss provider is not built.
 - Values are not checked against UMF types.
-- A graph and a relational table do not share a transaction (see above).
+- A graph and a relational table do not share a transaction.

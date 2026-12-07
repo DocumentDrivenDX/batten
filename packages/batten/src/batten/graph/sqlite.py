@@ -7,10 +7,12 @@ processes on one machine. It is not a network database and not the Truss provide
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import sqlite3
 from collections.abc import Callable, Sequence
 from contextlib import closing
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypeVar
@@ -25,7 +27,6 @@ from batten.graph import (
     PutNode,
     Receipt,
     Revision,
-    change_digest,
 )
 
 T = TypeVar("T")
@@ -77,6 +78,13 @@ def _revision(row: Sequence[object]) -> Revision:
     )
 
 
+def _digest(changes: Sequence[Change]) -> str:
+    text = json.dumps(
+        [[type(c).__name__, asdict(c)] for c in changes], sort_keys=True, default=str
+    )
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def _check(current: int | None, expect: int | None) -> None:
     if expect is not None and (current or 0) != expect:
         raise GraphError("precondition_failed", "version")
@@ -120,7 +128,7 @@ class SqliteGraphStore:
         now: datetime,
         history: bool,
     ) -> Receipt:
-        digest = change_digest(changes)
+        digest = _digest(changes)
 
         def work(db: sqlite3.Connection) -> Receipt:
             row = db.execute(

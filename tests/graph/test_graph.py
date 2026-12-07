@@ -1,7 +1,6 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
-import graphstores
 import pytest
 from batten.capabilities import GraphBindingConfig, HostCapabilities
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
@@ -14,6 +13,7 @@ from batten.graph import (
     graph,
     parse_graph,
 )
+from batten.graph.sqlite import SqliteGraphStore
 
 SETTINGS = {
     "graph_data": {
@@ -42,7 +42,7 @@ class Capture:
 
 def build(tmp_path: Path, settings=SETTINGS):
     gate, capture = Gate(), Capture()
-    store = graphstores.make()
+    store = SqliteGraphStore(tmp_path / "graph.sqlite3")
     caps = HostCapabilities(gate, capture, settings, graph=GraphBindingConfig(store))
     scope = ExecutionScope(ArtifactRef("a", "d"), Actor("alex"), "req-1", 10**9, "l")
     return caps.context(scope), gate, capture, store
@@ -173,7 +173,7 @@ async def test_history_needs_declaration_and_scope_must_be_live(tmp_path):
 async def test_store_is_durable_across_instances(tmp_path):
     g = graph(build(tmp_path)[0])
     await g.apply(SEED, receipt_key="seed")
-    again = graphstores.make()
+    again = SqliteGraphStore(tmp_path / "graph.sqlite3")
     assert must(await again.get_node("sam")).properties == {"name": "Sam"}
     receipt = await again.apply(SEED, "seed", "x", datetime.now(UTC), True)
     assert receipt.revision == 1

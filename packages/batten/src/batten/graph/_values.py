@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime
 
 NAME = re.compile(r"[a-z][a-z0-9-]{0,62}")
@@ -157,12 +156,3 @@ def check_properties(properties: object) -> Mapping[str, object]:
     if size > MAX_RECORD_BYTES:
         raise GraphError("invalid_value", "properties")
     return properties
-
-
-def change_digest(changes: Sequence[Change]) -> str:
-    """The canonical hash of a list of changes, which a store keeps to tell a replay of a
-    `receipt_key` from a different request under the same key."""
-    text = json.dumps(
-        [[type(c).__name__, asdict(c)] for c in changes], sort_keys=True, default=str
-    )
-    return hashlib.sha256(text.encode()).hexdigest()
