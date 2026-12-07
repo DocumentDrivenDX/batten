@@ -26,6 +26,7 @@ from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._bundle import check_application, parse_json
 from ._observations import LocalObservations
+from ._prepared_cli import installation_sql
 from ._server import ReadyServer
 
 
@@ -158,7 +159,7 @@ async def _run(
         data, command, root / "worker.mjs", root / "application.umf.json"
     )
     if args.init:
-        await provider.initialize()
+        await provider.initialize(ddl=installation_sql(args, command))
     identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
     observations = LocalObservations(data, artifact.id, timeout_ms=30_000)
     host = create_host(

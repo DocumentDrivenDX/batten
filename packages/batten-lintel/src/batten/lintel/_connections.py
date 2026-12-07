@@ -53,7 +53,11 @@ def prepare_connection_admission(
     """Join prepared roots to opaque Host operation IDs before constructing Host."""
 
     _check_admission_pins(config, prepared_api, native, executor)
-    roots = {root.ref: root for root in config.record_roots}
+    roots = {
+        root.ref: root
+        for root in config.record_roots
+        if type(root) is ExposureRecordRoot
+    }
     if len(roots) != len(config.record_roots):
         raise ValueError("prepared API Record root references are duplicated")
     limits = _mapping(prepared_api.host_profile.get("limits"))

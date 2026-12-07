@@ -8,22 +8,16 @@ import json
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import psycopg
 from batten.contracts import Identity
 from batten.umf_postgres import NativeBinding, UmfTableProvider, create_umf_provider
 from opentelemetry.trace import TracerProvider
 from pgserver.postgres_server import get_server
-from umf_access.unified import (
-    AsyncSession,
-    NativeTableBinding,
-    SessionIdentity,
-    SessionPolicy,
-    observe_table_head_async,
-)
 
-from ._deployment import initialize as initialize_sync
+if TYPE_CHECKING:
+    from umf_access.unified import AsyncSession, SessionIdentity
 
 _T = TypeVar("_T")
 
@@ -44,6 +38,8 @@ async def initialize(
     people: dict[str, str],
     memberships: dict[str, list[str]],
 ) -> None:
+    from ._deployment import initialize as initialize_sync
+
     await settled(
         lambda: initialize_sync(data, model, configuration, people, memberships)
     )
@@ -65,6 +61,8 @@ class LocalTables:
         self.provider = create_umf_provider(self._native, authority)
 
     async def open(self) -> None:
+        from umf_access.unified import SessionIdentity, observe_table_head_async
+
         await settled(self._open)
         await self.provider.prepare()
         if self._session is None:
@@ -107,6 +105,8 @@ class LocalTables:
             await connection.close()
 
     def _native(self) -> NativeBinding:
+        from umf_access.unified import AsyncSession, NativeTableBinding, SessionPolicy
+
         metadata = self.metadata
         settings = SessionPolicy(
             metadata["people"],

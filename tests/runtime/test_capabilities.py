@@ -1,10 +1,14 @@
+from types import SimpleNamespace
+
 import pytest
 from batten.capabilities import EgressBinding, HostCapabilities, SecretsBinding
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.network.egress import Caps, EgressError, RawResponse, parse_connections
 from batten.secrets import SecretsError
+from batten.secrets.cloudflare import CloudflareSecretSource
 
 TOKEN = "fabricated-wired-token"
+BINDING_NAME = "CRM_SECRET"
 SETTINGS = {
     "secrets": [{"purpose": "crm-api", "description": "CRM token"}],
     "connections": [
@@ -40,11 +44,6 @@ class Capture:
         self.frames.append((actor.subject, operation, invocation, status, mutation))
 
 
-class Source:
-    async def read(self, key):
-        return TOKEN
-
-
 class Transport:
     def __init__(self):
         self.calls = []
@@ -62,11 +61,12 @@ def scope():
 
 def build(settings=SETTINGS, secrets=True, egress=True):
     gate, capture, transport = Gate(), Capture(), Transport()
+    source = CloudflareSecretSource(SimpleNamespace(**{BINDING_NAME: TOKEN}))
     caps = HostCapabilities(
         gate,
         capture,
         settings,
-        secrets=SecretsBinding({"crm-api": "k"}, Source()) if secrets else None,
+        secrets=SecretsBinding({"crm-api": BINDING_NAME}, source) if secrets else None,
         egress=EgressBinding(transport, HOSTS) if egress else None,
     )
     return caps, gate, capture, transport
@@ -83,6 +83,7 @@ async def test_secret_and_call_run_in_scope_and_audit_without_values():
         ("alice", "egress:crm", "req-1", "POST 200", True),
     ]
     assert TOKEN not in repr(capture.frames)
+    assert BINDING_NAME not in repr(capture.frames)
 
 
 async def test_closed_scope_is_refused_before_any_effect():

@@ -18,7 +18,7 @@ ddx:
 
 **Contract ID**: CONTRACT-016
 **Type**: optional transport adapter
-**Version**: 0.1.0; module `batten.lintel`, extra `novirhyza-batten-local[lintel]`
+**Version**: 0.1.0. The `batten.lintel` module is distributed as `novirhyza-batten-lintel`. Install `novirhyza-batten-local[lintel]` for the PostgreSQL composition or `novirhyza-batten-lintel[d1]` for the prepared D1 composition.
 **Related**: CONTRACT-001/012; `packages/batten-local/README.md`
 
 ## Purpose
@@ -31,9 +31,8 @@ reach data. This records current behavior; it adds none.
 
 The adapter exposes read and command operations through Lintel (GraphQL and Relay from
 UMF). It is a transport. It does not authenticate, store data, define operations or
-choose which are public. Not covered: subscriptions, a TypeScript client, mounting on
-the approval desk, and any Lintel version other than the pinned `lintel-api==0.1.0a6`,
-which is itself an alpha and may change.
+choose which are public. PostgreSQL qualification pins `lintel-api==0.1.0a6`.
+Prepared D1 API 3 requires the `lintel-api==0.1.0a8` D1 profile validator.
 
 ## Normative Surface
 
@@ -56,6 +55,13 @@ Public names are in `scripts/public-api.json`: `ExposureConfig`, `ExposureOperat
    actor comes from `resolve_actor`, never from the request body.
 5. **Import isolation.** Generic core and ASGI code import neither Lintel nor GraphQL.
    Nothing loads the adapter unless the application imports it.
+
+For a D1 Record root, `D1ExposureRecordRoot` pins the source, artifact, binding,
+Record key and Field wrappers. The host's application digest is the source
+digest. `d1_selected_capabilities` derives the exact selected-execution pins
+from the prepared API and D1 artifact. `LintelExecution` verifies those pins
+against the host before serving queries. Lintel sends Relay connection
+selections through Batten's prepared request scope.
 
 ## Compatibility
 

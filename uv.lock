@@ -10,6 +10,7 @@ resolution-markers = [
 members = [
     "batten-development",
     "novirhyza-batten",
+    "novirhyza-batten-d1",
     "novirhyza-batten-storage",
 ]
 
@@ -366,6 +367,17 @@ requires-dist = [
     { name = "starlette", specifier = ">=1.10,<2" },
     { name = "uvicorn", specifier = ">=0.54,<1" },
 ]
+
+[[package]]
+name = "novirhyza-batten-d1"
+version = "0.1.0a3"
+source = { editable = "packages/batten-d1" }
+dependencies = [
+    { name = "novirhyza-batten" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "novirhyza-batten", editable = "packages/batten" }]
 
 [[package]]
 name = "novirhyza-batten-storage"

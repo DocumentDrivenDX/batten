@@ -197,6 +197,8 @@ def checked_record_roots(
         dict(native.operations)
     )
     for exposed in config.record_roots:
+        if type(exposed) is not ExposureRecordRoot:
+            raise ValueError("PostgreSQL requires PostgreSQL Record roots")
         operation = host.operations.get(exposed.host_operation)
         matches = [
             root

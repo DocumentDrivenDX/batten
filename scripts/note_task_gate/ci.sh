@@ -12,14 +12,28 @@ fi
 cleanup() {
     "$python" -c 'import shutil,sys; from pathlib import Path
 root = Path(sys.argv[1])
-packet = root / "20261111"
-if packet.is_dir():
-    shutil.rmtree(packet)
+for name in ("20261111", "catalog-wheels"):
+    data = root / name
+    if data.is_dir():
+        shutil.rmtree(data)
 (root / "packet.tar.gz").unlink(missing_ok=True)' "$directory"
 }
 trap cleanup EXIT
 "$python" scripts/note_task_gate/prepare_ci.py "$directory"
 args=()
+if [ "$target" = verify ] || [ "$target" = workers ]; then
+    if [ "$target" = workers ] || [ -n "${BATTEN_CATALOG_RELEASE:-}${BATTEN_CATALOG_ASSET_SHA256:-}${BATTEN_CATALOG_LOCK_SHA256:-}" ]; then
+        "$python" scripts/note_task_gate/prepare_catalog_ci.py "$directory" \
+            --release "${BATTEN_CATALOG_RELEASE:?Set the catalog release tag}" \
+            --asset-sha256 "${BATTEN_CATALOG_ASSET_SHA256:?Set the catalog archive digest}" \
+            --lock-sha256 "${BATTEN_CATALOG_LOCK_SHA256:?Set the catalog wheel lock digest}"
+        args+=(--catalog-wheelhouse "$directory/catalog-wheels"
+               --catalog-lock-sha256 "$BATTEN_CATALOG_LOCK_SHA256")
+        if [ "$target" = workers ]; then
+            target=workers-catalog
+        fi
+    fi
+fi
 case "$target" in
     verify|linux) ;;
     macos)
@@ -31,7 +45,7 @@ case "$target" in
                --workspace-host "${BATTEN_DATABRICKS_HOST:?Set the workspace host}"
                --workspace-id "${BATTEN_DATABRICKS_WORKSPACE_ID:?Set the workspace ID}")
         ;;
-    workers)
+    workers|workers-catalog)
         args+=(--cloudflare-account "${CLOUDFLARE_ACCOUNT_ID:?Select the qualification account}")
         ;;
     *) echo "Unknown gate target" >&2; exit 2 ;;

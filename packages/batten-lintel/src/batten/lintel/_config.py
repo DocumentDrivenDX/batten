@@ -13,7 +13,7 @@ from batten.runtime import Host
 
 from lintel.ports import ElementRef, OperationRef
 
-from ._record_root import ExposureRecordRoot
+from ._record_root import D1ExposureRecordRoot, ExposureRecordRoot
 
 if TYPE_CHECKING:
     from umf_access_generated_executor import AdmittedNativeTable
@@ -45,7 +45,7 @@ class ExposureConfig:
     source_digest: str
     operations: tuple[ExposureOperation, ...]
     capabilities: Mapping[str, str]
-    record_roots: tuple[ExposureRecordRoot, ...] = ()
+    record_roots: tuple[ExposureRecordRoot | D1ExposureRecordRoot, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(

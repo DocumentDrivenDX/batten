@@ -6,8 +6,10 @@ import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile
 
+import prepare_databricks_app
 import pytest
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment
@@ -99,14 +101,19 @@ def build(
     if capabilities is not None:
         capabilities_file = tmp_path / "capabilities.json"
         capabilities_file.write_text(json.dumps(capabilities))
-    approval = prepare(
-        archive,
-        tmp_path,
-        people_file,
-        "postgres:example/app",
-        jobs_file,
-        capabilities_file,
-    )
+    # This shared host fixture has a synthetic command and worker. SQL is
+    # exercised separately with a real prepared PostgreSQL model.
+    with patch.object(
+        prepare_databricks_app, "compile_install_statements", return_value=["SELECT 1"]
+    ):
+        approval = prepare(
+            archive,
+            tmp_path,
+            people_file,
+            "postgres:example/app",
+            jobs_file,
+            capabilities_file,
+        )
     return archive, tmp_path, approval
 
 

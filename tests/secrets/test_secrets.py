@@ -1,5 +1,6 @@
 import copy
 import pickle
+from types import SimpleNamespace
 
 import pytest
 from batten.secrets import (
@@ -9,6 +10,7 @@ from batten.secrets import (
     parse_requirements,
     resolve,
 )
+from batten.secrets.cloudflare import CloudflareSecretSource
 from batten.secrets.file import FileSecretSource
 
 VALUE = "fabricated-token-value"
@@ -138,4 +140,13 @@ async def test_file_source_reads_only_inside_its_directory(tmp_path):
     assert await source.read("crm") == VALUE
     assert await source.read("missing") is None
     for key in ("../outside-secret", "a/b", "..", "link", ".hidden/x", ""):
+        assert await source.read(key) is None
+
+
+async def test_cloudflare_source_returns_only_named_text_bindings():
+    env = SimpleNamespace(CRM_SECRET=VALUE, DB=object())
+    setattr(env, "__hidden__", VALUE)
+    source = CloudflareSecretSource(env)
+    assert await source.read("CRM_SECRET") == VALUE
+    for key in ("DB", "MISSING", "__hidden__", "CRM.SECRET"):
         assert await source.read(key) is None

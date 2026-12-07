@@ -76,20 +76,25 @@ JS
 shasum -a 256 submit.prepared.json
 ```
 
-Supply the independently reviewed command digest and a fabricated local
-actor to Batten. The prepared artifact contains native SQL, so treat it as
-trusted executable deployment input.
+Use Batten's `authoring` extra in the build environment to issue the
+PostgreSQL install plan. Review the plan and the command artifact as
+executable deployment inputs and retain their digests.
 
 ```sh
+python scripts/prepare_postgres_install.py studio-time-tracker.bab postgres-install.json \
+  --prepared submit.prepared.json --prepared-sha256 REVIEWED_SHA256
+
 batten run studio-time-tracker.bab --init --data .local/studio-time-tracker \
   --prepared submit.prepared.json --prepared-sha256 REVIEWED_SHA256 \
+  --postgres-install postgres-install.json --postgres-install-sha256 REVIEWED_INSTALL_SHA256 \
   --actor priya --operation submit-invoice \
   --key 00000000000040008000000000000021 \
   --inputs '{"target":"d-acme","submitted_on":"2026-11-12"}'
 ```
 
-This call returns `RECEIPTS`. To observe the same recorded rejection, remove
-`--init`, keep the actor, key and inputs, and add `--phase observe`.
+This call returns `RECEIPTS`. To observe the same recorded rejection, omit
+`--init` and the two install-plan flags, keep the actor, key and inputs,
+and add `--phase observe`.
 The prepared runner admits the selected operation only.
 
 ## Package the entire Studio app
@@ -114,7 +119,9 @@ Review the executable artifact and compute the SHA-256 of the manifest.
 Then initialize it once and start it from the same workspace.
 
 ```sh
-batten run time-tracker.bab --init --prepared-sha256 REVIEWED_MANIFEST_SHA256
+python scripts/prepare_postgres_install.py time-tracker.bab postgres-install.json
+batten run time-tracker.bab --init --prepared-sha256 REVIEWED_MANIFEST_SHA256 \
+  --postgres-install postgres-install.json --postgres-install-sha256 REVIEWED_INSTALL_SHA256
 batten run time-tracker.bab
 ```
 

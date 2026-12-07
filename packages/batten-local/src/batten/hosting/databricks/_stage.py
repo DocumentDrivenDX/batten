@@ -24,7 +24,12 @@ def stage(
         source.write_bytes(deployment.source)
         yield (
             HostedWorkerPostgres(
-                worker, source, deployment.command, dsn, deployment.identities
+                worker,
+                source,
+                deployment.command,
+                dsn,
+                deployment.identities,
+                ddl=deployment.ddl,
             ),
             root,
         )

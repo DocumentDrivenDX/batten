@@ -15,11 +15,11 @@ import uvicorn
 from batten.asgi import AppListing
 from batten.contracts import OperationCall
 from batten.tables import TablePort
+from batten.tables.execution import TableExecution
 
 from . import LocalApplication, LocalRuntime, LocalSettings
 from ._app_cli import run_bundled_app
 from ._bundle import Bundle, archive_files, load_bundle, parse_json
-from ._bundle_execution import BundleExecution
 from ._prepared_cli import run_prepared
 from ._server import ReadyServer
 
@@ -29,8 +29,8 @@ _SUBJECT = "local"
 def _definition(bundle: Bundle, model: Path, assets: Path) -> LocalApplication:
     ids = [operation.id for operation in bundle.operations]
 
-    def execution(tables: TablePort, subjects: object) -> BundleExecution:
-        return BundleExecution(tables, bundle.operations)
+    def execution(tables: TablePort, subjects: object) -> TableExecution:
+        return TableExecution(tables, bundle.operations)
 
     return LocalApplication(
         AppListing("bundle", bundle.title, "Local declarative application", "app.svg"),
@@ -91,8 +91,25 @@ async def _serve(runtime: LocalRuntime) -> int:
     return 0
 
 
+def _check_install_args(args: argparse.Namespace, *, prepared: bool) -> None:
+    if (args.postgres_install is None) != (args.postgres_install_sha256 is None):
+        raise ValueError("supply both --postgres-install and --postgres-install-sha256")
+    if args.postgres_install is not None:
+        if not args.init:
+            raise ValueError("--postgres-install is only used with --init")
+        if not prepared:
+            raise ValueError("--postgres-install requires a prepared bundle or command")
+    elif prepared and args.init:
+        raise ValueError(
+            "prepared initialization requires an approved PostgreSQL install plan"
+        )
+
+
 async def _run(args: argparse.Namespace) -> int:
     files = archive_files(args.bundle)
+    _check_install_args(
+        args, prepared="worker.mjs" in files or args.prepared is not None
+    )
     if "worker.mjs" in files:
         return await run_bundled_app(args, files)
     if args.prepared is not None:
@@ -150,6 +167,10 @@ def main() -> None:
         "--prepared", type=Path, help="separately trusted native command artifact"
     )
     run.add_argument("--prepared-sha256")
+    run.add_argument(
+        "--postgres-install", type=Path, help="build-issued SQL installation plan"
+    )
+    run.add_argument("--postgres-install-sha256")
     run.add_argument("--actor")
     run.add_argument("--operation")
     run.add_argument("--inputs", default="{}")

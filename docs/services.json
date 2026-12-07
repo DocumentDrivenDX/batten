@@ -43,9 +43,10 @@
       "kind": "module",
       "package": "novirhyza-batten",
       "imports": [
-        "batten.tables"
+        "batten.tables",
+        "batten.tables.execution"
       ],
-      "summary": "TablePort: prepare, execute and aclose; implemented by the UMF/Weft provider.",
+      "summary": "TablePort provides prepare, execute and aclose. TableExecution dispatches declared host operations through that port.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -71,7 +72,7 @@
         "tests/umf_postgres"
       ],
       "gaps": [
-        "PostgreSQL 18 via pgserver only"
+        "PostgreSQL 18 via pgserver is the released provider. The prepared Note/Task D1 candidate passed the managed Workers replay."
       ],
       "interface": {
         "id": "batten.data.relational",
@@ -87,6 +88,18 @@
         }
       ],
       "settings_schema": "docs/helix/02-design/schemas/relational-data.schema.json"
+    },
+    {
+      "id": "d1-execution",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-d1",
+      "imports": ["batten.d1", "batten.d1.writes", "batten.d1.migrations"],
+      "summary": "Run prepared UMF D1 commands, joins and selected connections, and apply pinned forward migrations through a deployment binding.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
+      "guide": "packages/batten-d1/README.md",
+      "tests": ["tests/d1"],
+      "gaps": ["Managed Workers qualification covers the prepared Note/Task fixture. The D1 host composition and catalog permission ledger still require release qualification."]
     },
     {
       "id": "identity",
@@ -199,6 +212,7 @@
         "batten.umf_postgres.generated_table",
         "batten.umf_postgres.local.app_worker",
         "batten.umf_postgres.local.hosted_worker",
+        "batten.umf_postgres.local.install_plan",
         "batten.umf_postgres.local.prepared"
       ],
       "summary": "UmfTableProvider: TablePort over UMF/Weft tables on PostgreSQL 18, including generated read, batch, command, relationship and connection routes.",
@@ -504,19 +518,21 @@
       "id": "lintel-graphql",
       "status": "shipped",
       "kind": "module",
-      "package": "novirhyza-batten-local[lintel]",
+      "package": "novirhyza-batten-lintel",
       "imports": [
         "batten.lintel",
         "batten.lintel.asgi"
       ],
       "summary": "Optional Lintel GraphQL exposure of configured operations and records; every request crosses the host's admission, permission and audit gates.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-016-lintel-exposure.md",
-      "guide": "packages/batten-local/README.md",
+      "guide": "packages/batten-lintel/README.md",
       "tests": [
-        "tests/runtime/test_lintel_host.py"
+        "tests/runtime/test_lintel_host.py",
+        "tests/d1/test_d1_lintel.py"
       ],
       "gaps": [
-        "Not mounted on the approval desk (see ROADMAP)"
+        "The D1 path requires Lintel 0.1.0a8. The prior catalog dependency 0.1.0a6 admits the PostgreSQL path.",
+        "Approval Desk GraphQL mounting is open (see ROADMAP)"
       ]
     },
     {
@@ -928,7 +944,8 @@
       "imports": [
         "batten.secrets",
         "batten.secrets.file",
-        "batten.secrets.databricks"
+        "batten.secrets.databricks",
+        "batten.secrets.cloudflare"
       ],
       "summary": "An app signs in to another service with a credential the host holds, referenced by purpose and never by value.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-028-secrets.md",
@@ -938,6 +955,7 @@
       ],
       "gaps": [
         "Databricks source takes a caller-supplied client; none is tested against a workspace",
+        "Cloudflare source is covered by capability composition tests; a managed Workers host binding remains unqualified",
         "Hooks receive the context, but the approval desk defines none"
       ],
       "interface": {

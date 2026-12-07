@@ -262,7 +262,17 @@ def wait_for(check, *, limit=240):
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "target", choices=("verify", "macos", "linux", "apps", "workers", "all")
+        "target",
+        choices=(
+            "verify",
+            "macos",
+            "linux",
+            "apps",
+            "workers",
+            "verify-catalog",
+            "workers-catalog",
+            "all",
+        ),
     )
     parser.add_argument("--packet", required=True, type=Path)
     parser.add_argument("--receipt", required=True, type=Path)
@@ -274,7 +284,37 @@ def parse_args():
     parser.add_argument("--workspace-host")
     parser.add_argument("--workspace-id")
     parser.add_argument("--cloudflare-account")
+    parser.add_argument("--catalog-wheelhouse", type=Path)
+    parser.add_argument("--catalog-lock-sha256")
     return parser.parse_args()
+
+
+def verify_catalog_inputs(args):
+    from catalog import wheel_pins
+
+    require(
+        args.catalog_wheelhouse and args.catalog_lock_sha256,
+        "catalog wheelhouse and lock pin required",
+    )
+    return {
+        "wheelLockSha256": args.catalog_lock_sha256,
+        "wheels": wheel_pins(args.catalog_wheelhouse, args.catalog_lock_sha256),
+    }
+
+
+def execute_target(args, packet, work, target, run_id):
+    if target in {"macos", "linux"}:
+        return local(args, packet, work, target, run_id)
+    if target in {"verify-catalog", "workers-catalog"}:
+        from catalog import qualify
+
+        return qualify(
+            args, packet, work, run_id, verify_only=target == "verify-catalog"
+        )
+    import cloud
+
+    execute = cloud.apps if target == "apps" else cloud.workers
+    return execute(args, packet, work, run_id)
 
 
 def main():
@@ -304,17 +344,13 @@ def main():
         output["verifiedFiles"] = verify(packet)
         for target in targets:
             if target == "verify":
+                if args.catalog_wheelhouse or args.catalog_lock_sha256:
+                    output["catalog"] = verify_catalog_inputs(args)
                 continue
             with tempfile.TemporaryDirectory(prefix="ntg-", dir="/tmp") as directory:
-                work = Path(directory)
-                if target in {"macos", "linux"}:
-                    result = local(args, packet, work, target, run_id)
-                else:
-                    import cloud
-
-                    execute = cloud.apps if target == "apps" else cloud.workers
-                    result = execute(args, packet, work, run_id)
-                output["targets"][target] = result
+                output["targets"][target] = execute_target(
+                    args, packet, Path(directory), target, run_id
+                )
         output["status"] = "pass"
     except BaseException as error:
         output["status"] = "failed"

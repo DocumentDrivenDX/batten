@@ -6,7 +6,8 @@ import subprocess
 from pathlib import Path
 
 MAX_FILE_BYTES = 1_000_000
-MAX_TREE_BYTES = 4_000_000
+# Allow the checked service catalog and small synthetic conformance fixtures.
+MAX_TREE_BYTES = 4_250_000
 
 
 def problems(sizes: dict[str, int]) -> list[str]:

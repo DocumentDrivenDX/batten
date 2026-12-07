@@ -13,7 +13,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from . import settled
 from .app_worker import AppWorkerPostgres
-from .prepared import PreparedCommand, _ddl
+from .prepared import PreparedCommand
 
 
 def require_tls_dsn(dsn: str) -> str:
@@ -42,10 +42,13 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         command: PreparedCommand,
         dsn: str,
         principals: dict[str, dict[str, Any]],
+        *,
+        ddl: tuple[str, ...] = (),
     ):
         super().__init__(source.parent, command, worker, source)
         self._uri = make_conninfo(dsn, connect_timeout=5)
         self.principals = principals
+        self.ddl = ddl
 
     async def prepare(self) -> None:
         await settled(self._check_installation)
@@ -63,9 +66,10 @@ class HostedWorkerPostgres(AppWorkerPostgres):
                 raise ValueError("hosted database installation pin differs")
 
     def provision(self, administrator: str, runtime_role: str, *, seed: bool) -> None:
-        steps = _ddl(self.command)
+        if not self.ddl:
+            raise ValueError("an approved PostgreSQL installation plan is required")
         with psycopg.connect(administrator, connect_timeout=5) as db:
-            self._install(db, steps, seed=seed)
+            self._install(db, self.ddl, seed=seed)
             db.execute(
                 "CREATE TABLE batten_guard.installation (digest text PRIMARY KEY)"
             )

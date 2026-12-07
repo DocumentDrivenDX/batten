@@ -8,19 +8,21 @@ documents and stores application rows and action receipts in Lakebase.
 ## Stage the release
 
 Set `APP_SOURCE` to an absolute path outside the Git checkout. From the
-Batten checkout, build the two wheels for that directory.
+Batten checkout, build the three wheels for that directory.
 
 ```sh
 mkdir -p "$APP_SOURCE/deployment" "$APP_SOURCE/wheels"
+uv build --wheel packages/batten-storage --out-dir "$APP_SOURCE/wheels"
 uv build --wheel packages/batten --out-dir "$APP_SOURCE/wheels"
 uv build --wheel packages/batten-local --out-dir "$APP_SOURCE/wheels"
 cp examples/time-tracker/databricks/app.yaml "$APP_SOURCE/app.yaml"
 ```
 
-Install these wheels in the Python environment that generates the deployment
-documents. In the app source directory's `requirements.txt`, list the wheels
+Install these wheels with the Batten local `authoring` extra in the build
+environment that generates the deployment documents. In the app source
+directory's `requirements.txt`, list the runtime wheels
 as `./wheels/<filename>.whl` and pin the same dependencies used for document
-generation. Resolve for Databricks Apps' Linux and Python version. For
+generation's runtime cohort. Resolve for Databricks Apps' Linux and Python version. For
 `pgserver-pg18==18.6.1`, include the release wheel index shown in the Batten
 quickstart. The App supplies Node.js for the bundled worker. [Databricks Apps environment](https://learn.microsoft.com/en-us/azure/databricks/dev-tools/databricks-apps/system-env)
 
@@ -45,18 +47,19 @@ key of the application's identity record. Assign only roles declared by the
 portable application. The worker receives the mapped principal, key, roles,
 and a host clock from the adapter.
 
-Run the preparation script from the Batten checkout with the same installed
-cohort as the deployed service.
+Run the preparation script from the Batten checkout. The build environment
+uses the same runtime cohort as the deployed service plus the authoring extra.
 
 ```sh
 python scripts/prepare_databricks_app.py "$APP_SOURCE/time-tracker.bab" \
   "$APP_SOURCE/deployment" identities.json postgres:example/time-tracker
 ```
 
-The script writes three separate UMF deployment documents under `deployment/`.
+The script compiles PostgreSQL schema statements into `postgres-install.json`
+and writes three UMF deployment documents under `deployment/`.
 
 - `application.umf.json` pins the unchanged archive, the portable UMF document
-  inside it, and the hosted worker and renderer files.
+  inside it, the schema install plan, and the hosted worker and renderer files.
 - `host.umf.json` binds the Databricks Apps identity provider and the borrowed
   PostgreSQL resource.
 - `environment.umf.json` pins both deployment documents and the portable
@@ -113,8 +116,9 @@ python -m batten.hosting.databricks time-tracker.bab deployment --provision APP_
 
 For the fabricated time-tracker scenario, append `--seed-fixtures` at initial
 provisioning. Otherwise provide the application's initial data separately.
-Provisioning installs the schema and records the archive manifest digest in
-Lakebase. Store the runtime login's connection string in a workspace secret.
+Provisioning applies the approved schema install plan without a compiler and
+records the archive manifest digest in Lakebase. Store the runtime login's
+connection string in a workspace secret.
 Add it to the App as a Secret resource named `batten-postgres-dsn` with read
 access for the App's service principal. Grant the intended user `CAN USE`
 permission on the App.

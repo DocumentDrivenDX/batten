@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from zipfile import ZipFile
 
+import prepare_databricks_app
 import pytest
 from batten.asgi import LocalIdentities
 from batten.contracts import Actor, Identity
@@ -113,6 +114,12 @@ def databricks(tmp_path: Path) -> Subject:
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    # This conformance fixture exercises identity against a synthetic deployment.
+    monkeypatch.setattr(
+        prepare_databricks_app,
+        "compile_install_statements",
+        lambda _command: ["SELECT 1"],
+    )
 
 
 @pytest.fixture(params=[local, databricks], ids=["local", "databricks"])

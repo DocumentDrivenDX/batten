@@ -7,9 +7,10 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Protocol
 
 from batten.contracts import Actor, Identity
-from umf_access.unified import SessionIdentity
 
 if TYPE_CHECKING:
+    from umf_access.unified import SessionIdentity
+
     from .generated_batch import (
         GeneratedBatchBinding,
         GeneratedBatchExecution,
@@ -83,6 +84,8 @@ class UmfTableProvider:
         native = self._native
         if native is None:
             raise RuntimeError("provider is not prepared")
+        from umf_access.unified import SessionIdentity
+
         request: dict[str, object] = {
             "contract": "umf.access/1",
             "schema": native.schema,

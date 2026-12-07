@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
+import prepare_databricks_app
 import pytest
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import load, pin
@@ -18,6 +19,11 @@ from starlette.requests import Request
 def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
     # The unit suite imports the optional host from source without its wheel metadata.
     monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(
+        prepare_databricks_app,
+        "compile_install_statements",
+        lambda _command: ["SELECT 1"],
+    )
     directory = tmp_path
     source = json.dumps({
         "id": "example.app",
@@ -74,10 +80,11 @@ def test_deployment_uses_separate_worker_and_rejects_bad_pins(
     deployment = load(tmp_path, archive, approval)
     assert deployment.worker == b"hosted worker.mjs"
     assert deployment.operation_names == ("submit",)
+    assert deployment.ddl == ("SELECT 1",)
     assert archive.read_bytes() == original
     with pytest.raises(ValueError, match="environment approval digest differs"):
         load(tmp_path, archive, "wrong")
-    (tmp_path / "worker.mjs").write_bytes(b"changed worker")
+    (tmp_path / "postgres-install.json").write_bytes(b"changed install plan")
     with pytest.raises(ValueError, match="release or hosted artifact pins differ"):
         load(tmp_path, archive, approval)
 

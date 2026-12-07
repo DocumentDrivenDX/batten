@@ -30,6 +30,8 @@ from batten.hosting.databricks._stores_binding import (
     STORES_REQUIREMENT,
 )
 from batten.hosting.local.artifacts import parse_json, prepare_release
+from batten.umf_postgres.local.install_plan import INSTALL_PLAN, write_install_plan
+from prepare_postgres_install import compile_install_statements
 
 
 def write_descriptor(directory: Path, kind: str, payload: dict[str, Any]) -> bytes:
@@ -136,7 +138,9 @@ def prepare(
     capabilities_file: Path | None = None,
 ) -> str:
     archive = bounded(bundle, MAX_ARCHIVE)
-    artifact, _, _, source = prepare_release(archive)
+    artifact, command, _, source = prepare_release(archive)
+    installation = write_install_plan(command, compile_install_statements(command))
+    (folder / INSTALL_PLAN).write_bytes(installation)
     release = pin(artifact.id, source)
     declared = read_jobs(jobs_file)
     extras = job_requirements(declared)
@@ -156,6 +160,7 @@ def prepare(
             pin(name, bounded(folder / name, MAX_ARCHIVE))
             for name in ("app.js", "app.css")
         ),
+        pin(INSTALL_PLAN, installation),
     ]
     consumer = pin(
         f"{artifact.id}.composition",

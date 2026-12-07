@@ -14,6 +14,7 @@ from typing import Any, cast
 from batten.contracts import ArtifactRef
 from batten.hosting.local.artifacts import parse_json, prepare_release
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
+from batten.umf_postgres.local.install_plan import INSTALL_PLAN, read_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._stores_binding import StoresPlan, stores_plan
@@ -109,10 +110,6 @@ def installed_cohort() -> dict[str, str]:
         "novirhyza-batten",
         "novirhyza-batten-local",
         "novirhyza-batten-storage",
-        "umf-core",
-        "umf-access",
-        "umf-codegen",
-        "umf-weft",
         "psycopg",
         "psycopg-pool",
         "pgserver-pg18",
@@ -217,6 +214,7 @@ class Deployment:
     renderer: dict[str, bytes]
     title: str
     resource: str
+    ddl: tuple[str, ...]
     jobs: JobsPlan | None = None
     settings: Mapping[str, object] = field(default_factory=dict)
     hooks: tuple[str, ...] = ()
@@ -386,7 +384,6 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         or env["publish"] != {"publishers": [], "approvers": [], "approval": "none"}
     ):
         raise ValueError("unsupported PostgreSQL binding or environment policy")
-    # Verify and parse the same bytes. Never extract or execute local archive members.
     archived = bounded(archive, MAX_ARCHIVE)
     artifact, command, title, source = prepare_release(archived)
     release = pin(artifact.id, source)
@@ -394,9 +391,14 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     renderer = {
         name: bounded(directory / name, MAX_ARCHIVE) for name in ("app.js", "app.css")
     }
-    pins = [release, pin("bundle", archived), pin(PROFILE, worker)]
-    pins += [pin(name, raw) for name, raw in renderer.items()]
-    if env["release"] != release or app["artifacts"] != pins:
+    installation = bounded(directory / INSTALL_PLAN, MAX_ARCHIVE)
+    if env["release"] != release or app["artifacts"] != [
+        release,
+        pin("bundle", archived),
+        pin(PROFILE, worker),
+        *(pin(name, raw) for name, raw in renderer.items()),
+        pin(INSTALL_PLAN, installation),
+    ]:
         raise ValueError("release or hosted artifact pins differ")
     doc = cast(dict[str, Any], parse_json(source.decode()))
     people = principals(env, doc["extensions"]["umf.app"])
@@ -417,6 +419,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         renderer,
         title,
         resource,
+        read_install_plan(command, installation),
         plan,
         settings,
         hooks,
