@@ -617,6 +617,7 @@
     "ServicesError",
     "Store",
     "TRANSPORTS",
+    "check_binding",
     "create_services",
     "digest_of",
     "evidence_for",
@@ -714,5 +715,13 @@
   "batten.postgres.realtime": [
     "COMPONENT",
     "PostgresRealtimeRelay"
+  ],
+  "batten.postgres.services": [
+    "COMPONENT",
+    "PostgresBindingStore"
+  ],
+  "batten.postgres.vector": [
+    "COMPONENT",
+    "PostgresVectorStore"
   ]
 }

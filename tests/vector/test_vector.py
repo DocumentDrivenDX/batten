@@ -1,9 +1,9 @@
-from pathlib import Path
 from typing import Any
 
 import pytest
 from batten.capabilities import HostCapabilities, VectorBindingConfig
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
+from batten.postgres.vector import PostgresVectorStore
 from batten.vector import Item, Limits, VectorError, collection, parse_collections
 from batten.vector.sqlite import SqliteVectorStore, score
 
@@ -36,9 +36,20 @@ def wrong(value) -> Any:
     return value
 
 
-def build(tmp_path: Path, who="sam", limits=Limits()):
+@pytest.fixture(
+    params=["sqlite", pytest.param("postgres", marks=pytest.mark.integration)]
+)
+def make_store(request, tmp_path):
+    """A new handle on the same state each call, for either provider."""
+    if request.param == "sqlite":
+        return lambda: SqliteVectorStore(tmp_path / "vectors.sqlite3")
+    family = request.getfixturevalue("store_family")
+    return lambda: PostgresVectorStore(family.source, family.scope)
+
+
+def build(make_store, who="sam", limits=Limits()):
     gate, capture = Gate(), Capture()
-    store = SqliteVectorStore(tmp_path / "vectors.sqlite3")
+    store = make_store()
     caps = HostCapabilities(
         gate, capture, SETTINGS, vector=VectorBindingConfig(store, limits)
     )
@@ -53,11 +64,11 @@ ITEMS = [
 ]
 
 
-async def test_upsert_and_ranked_query_with_filter(tmp_path):
-    ctx, _, capture = build(tmp_path)
+async def test_upsert_and_ranked_query_with_filter(make_store):
+    ctx, _, capture = build(make_store)
     docs = collection(ctx, "docs")
     assert await docs.upsert([ITEMS[0], ITEMS[1]]) == 2
-    kim, *_ = build(tmp_path, "kim")
+    kim, *_ = build(make_store, "kim")
     await collection(kim, "docs").upsert([ITEMS[2]])
     found = await docs.query([1, 0, 0], k=5)
     assert [m.id for m in found] == ["a", "b"]  # c is kim's alone
@@ -69,10 +80,10 @@ async def test_upsert_and_ranked_query_with_filter(tmp_path):
     assert "0.9" not in repr(capture.frames)
 
 
-async def test_a_query_never_returns_what_the_caller_cannot_read(tmp_path):
-    sam, *_ = build(tmp_path, "sam")
-    kim, *_ = build(tmp_path, "kim")
-    zoe, *_ = build(tmp_path, "zoe")
+async def test_a_query_never_returns_what_the_caller_cannot_read(make_store):
+    sam, *_ = build(make_store, "sam")
+    kim, *_ = build(make_store, "kim")
+    zoe, *_ = build(make_store, "zoe")
     await collection(sam, "docs").upsert([ITEMS[0], ITEMS[1]])
     await collection(kim, "docs").upsert([ITEMS[2]])
     assert {m.id for m in await collection(kim, "docs").query([1, 1, 0], k=9)} == {
@@ -104,15 +115,15 @@ def test_metrics_score_higher_is_better():
     assert score("l2", [0, 0], [3, 4]) == -5.0
 
 
-async def test_l2_ranks_nearest_first(tmp_path):
-    ctx, *_ = build(tmp_path)
+async def test_l2_ranks_nearest_first(make_store):
+    ctx, *_ = build(make_store)
     geo = collection(ctx, "geo")
     await geo.upsert([Item("near", [1, 1], ["*"]), Item("far", [9, 9], ["*"])])
     assert [m.id for m in await geo.query([0, 0], k=2)] == ["near", "far"]
 
 
-async def test_refusals_carry_stable_codes(tmp_path):
-    ctx, gate, capture = build(tmp_path, limits=Limits(max_k=3, max_batch=2))
+async def test_refusals_carry_stable_codes(make_store):
+    ctx, gate, capture = build(make_store, limits=Limits(max_k=3, max_batch=2))
     docs = collection(ctx, "docs")
     with pytest.raises(VectorError, match="unknown_collection"):
         collection(ctx, "nope")
@@ -158,7 +169,7 @@ async def test_refusals_carry_stable_codes(tmp_path):
     assert capture.frames[-1][2] == "permission_denied"
 
 
-async def test_backend_failures_are_unavailable(tmp_path):
+async def test_backend_failures_are_unavailable(make_store):
     class Down:
         async def query(self, *args):
             raise OSError("down")
@@ -172,10 +183,10 @@ async def test_backend_failures_are_unavailable(tmp_path):
         await collection(caps.context(scope), "docs").query([1, 0, 0])
 
 
-async def test_store_is_durable_across_instances(tmp_path):
-    ctx, *_ = build(tmp_path)
+async def test_store_is_durable_across_instances(make_store):
+    ctx, *_ = build(make_store)
     await collection(ctx, "docs").upsert([ITEMS[0]])
-    again, *_ = build(tmp_path)
+    again, *_ = build(make_store)
     assert [m.id for m in await collection(again, "docs").query([1, 0, 0])] == ["a"]
 
 
@@ -201,3 +212,43 @@ def test_bad_declarations_are_refused(bad):
 def test_admission_needs_a_binding():
     with pytest.raises(VectorError, match="capability_unavailable"):
         HostCapabilities(Gate(), Capture(), SETTINGS)
+
+
+@pytest.mark.parametrize("value", [float("inf"), -float("inf"), "a\x00b", "\ud800"])
+async def test_values_a_store_cannot_hold_are_refused_for_every_provider(
+    make_store, value
+):
+    ctx, *_ = build(make_store)
+    docs = collection(ctx, "docs")
+    with pytest.raises(VectorError, match="invalid_value"):
+        await docs.upsert([Item("x", [1, 0, 0], ["*"], {"kind": value})])
+    with pytest.raises(VectorError, match="invalid_value"):
+        await docs.query([1, 0, 0], filter={"kind": value})
+
+
+async def test_vectors_beyond_float32_and_readers_with_nul_are_refused(make_store):
+    ctx, *_ = build(make_store)
+    docs = collection(ctx, "docs")
+    with pytest.raises(VectorError, match="invalid_value"):
+        await docs.query([1e39, 0, 0])
+    with pytest.raises(VectorError, match="invalid_request"):
+        await docs.upsert([Item("x", [1, 0, 0], ["a\x00"])])
+
+
+async def test_filter_equality_is_type_aware_and_null_matches_missing(make_store):
+    ctx, *_ = build(make_store)
+    docs = collection(ctx, "docs")
+    await docs.upsert([
+        Item("one", [1, 0, 0], ["*"], {"year": 1}),
+        Item("yes", [1, 0, 0], ["*"], {"year": True}),
+        Item("none", [1, 0, 0], ["*"], {"year": None}),
+        Item("gone", [1, 0, 0], ["*"], {}),
+    ])
+
+    async def ids(**flt):
+        return sorted(m.id for m in await docs.query([1, 0, 0], k=9, filter=flt))
+
+    assert await ids(year=1) == ["one"]
+    assert await ids(year=1.0) == ["one"]
+    assert await ids(year=True) == ["yes"]
+    assert await ids(year=None) == ["gone", "none"]

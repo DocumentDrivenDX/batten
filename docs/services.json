@@ -607,15 +607,17 @@
         "tests/services"
       ],
       "gaps": [
-        "CONTRACT-009 declares no capability interface ID",
-        "No settings schema for the `service_binding` key, which holds only the consumer application revision",
+        "The PostgreSQL binding store (batten.postgres.services) is built and admitted by the Databricks host with an operator-pinned catalog, but has not run on a Databricks workspace and has no databricks provider entry yet; the host has no operator command to issue and activate bindings",
         "Graph discovery through Arras is not built: the catalog snapshot is supplied by the operator as records",
         "No transport accessors: a binding yields the transport, its pinned profile and an opaque resource, and the transport's own capability does the call",
         "No retirement check for active dependents and no drain or replacement flow",
         "Artifact bytes are checked against their digests, but UMF semantic validation of contracts and descriptors is not built",
         "No check that a platform resource release and deployment receipt used by an export are verified"
       ],
-      "interface": null,
+      "interface": {
+        "id": "batten.services.binding",
+        "version": "1"
+      },
       "providers": [
         {
           "host": "local",
@@ -623,9 +625,16 @@
           "majors": [
             1
           ]
+        },
+        {
+          "host": "local",
+          "name": "batten.postgres.services",
+          "majors": [
+            1
+          ]
         }
       ],
-      "settings_schema": null,
+      "settings_schema": "docs/helix/02-design/schemas/service-binding.schema.json",
       "implemented_by": [
         "service-binding-core"
       ]
@@ -1163,8 +1172,9 @@
         "tests/vector"
       ],
       "gaps": [
-        "The only provider is a SQLite file with exact brute-force ranking: it scans the collection per query, so it suits local use and small corpora, and is single-machine",
-        "The pgvector provider the contract names first is not built",
+        "Ranking is exact on both providers (a scan of the collection per query), so it suits corpora of tens of thousands of items; no approximate index exists",
+        "The pgvector provider (batten.postgres.vector) has not run on a Databricks workspace: it is built and admitted by the Databricks host but has no databricks provider entry yet",
+        "The SQLite provider is single-machine; the PostgreSQL provider has no per-collection item cap",
         "Item access is an explicit list of reader identities supplied by the caller; deriving it from a source record's grants is not built",
         "Vectors only: Batten does not produce embeddings, and keyword search is not part of this interface"
       ],
@@ -1176,6 +1186,13 @@
         {
           "host": "local",
           "name": "batten.vector.sqlite",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "local",
+          "name": "batten.postgres.vector",
           "majors": [
             1
           ]
@@ -1256,19 +1273,23 @@
         "batten.postgres.messaging",
         "batten.postgres.notify",
         "batten.postgres.permissions",
-        "batten.postgres.realtime"
+        "batten.postgres.realtime",
+        "batten.postgres.services",
+        "batten.postgres.vector"
       ],
-      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the notification send ledger, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
+      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the vector and service-binding stores, the notification send ledger, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
       "guide": null,
       "tests": [
         "tests/stores",
-        "tests/permissions/test_permission_store.py"
+        "tests/permissions/test_permission_store.py",
+        "tests/vector",
+        "tests/services"
       ],
       "gaps": [
         "No guide",
-        "Services, platform, graph and vector stores not built",
+        "Platform and graph stores not built",
         "Not yet run on a Databricks workspace"
       ]
     },

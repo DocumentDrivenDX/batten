@@ -35,7 +35,7 @@ Index text and records and search them by meaning or keywords, returning ranked 
 
 Version 1 is an index per declared collection, upsert and delete of documents, and top-k queries with a filter. Embedding model hosting is `batten.model/1`'s concern. Cross-collection joins and reranking pipelines are outside version 1.
 
-Built in `batten.vector`; see [the guide](../../guide/developer/vector-search.md). The only provider is a SQLite file with exact ranking; pgvector is not built. Differences from the first design: the host settings key is `vector_search` (its value holds `collections`); an `Item` is `{id, vector, readers, fields}` where `readers` lists the identities that may see the source record, or `*` for everyone; `query(vector, *, k, filter)` filters by equality on declared `filter_fields` and returns matches `{id, score, fields}` with a higher-is-better score for every metric (cosine similarity, dot product, or minus L2 distance); `upsert` and `delete` return counts.
+Built in `batten.vector`; see [the guide](../../guide/developer/vector-search.md). Two providers rank exactly: a SQLite file (`batten.vector.sqlite`) and pgvector on PostgreSQL 18 (`batten.postgres.vector`), built by the Databricks host from the stores binding and opt-in locally; neither has an approximate index, and the pgvector provider has not run on a Databricks workspace. Differences from the first design: the host settings key is `vector_search` (its value holds `collections`); an `Item` is `{id, vector, readers, fields}` where `readers` lists the identities that may see the source record, or `*` for everyone; `query(vector, *, k, filter)` filters by equality on declared `filter_fields` and returns matches `{id, score, fields}` with a higher-is-better score for every metric (cosine similarity, dot product, or minus L2 distance); `upsert` and `delete` return counts.
 
 ## Normative Surface
 
@@ -57,7 +57,10 @@ address or credential.
 1. Every item carries the access information the provider needs to hide it from people who may not see its source; a query never returns an item the caller cannot read.
 2. Vectors must match the collection's dimensions.
 3. `query` is bounded by `k` and a host cap; upsert and delete are bounded by a host batch cap.
-4. The first provider is pgvector on PostgreSQL 18, which the local pgserver build already includes.
+4. The first shared provider is pgvector on PostgreSQL 18, which the local pgserver build already includes. It ranks exactly in SQL and applies the reader rule in the same statement as `ORDER BY ... LIMIT`, so `k` results are `k` readable items.
+5. Every provider refuses a non-finite number, a string with NUL or a lone surrogate, and a vector component beyond float32 range (`invalid_value`; a reader with such a string is `invalid_request`).
+6. Filter equality is type-aware: a boolean matches only a boolean, numbers compare by value, and null matches an explicit null or a missing field.
+7. Scores agree across providers to about 1e-5 relative (pgvector computes in float32), and ties break by `id`. A collection's items with a retired dimension are skipped, not an error.
 
 ## Error Semantics
 

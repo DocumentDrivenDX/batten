@@ -13,6 +13,7 @@ METRICS = frozenset({"cosine", "dot", "l2"})
 MAX_DIMENSIONS = 8192
 EVERYONE = "*"
 Scalar = str | int | float | bool | None
+FLOAT32_MAX = 3.4028234663852886e38
 
 
 class VectorError(Exception):
@@ -90,6 +91,18 @@ def parse_collections(settings: object) -> tuple[CollectionSpec, ...]:
     return found
 
 
+def storable_text(value: str) -> bool:
+    """Text every store can hold: no NUL and no lone surrogate (PostgreSQL `text` and
+    `jsonb` refuse both)."""
+    if "\x00" in value:
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def check_vector(vector: object, dimensions: int) -> tuple[float, ...]:
     """A vector of exactly `dimensions` finite numbers."""
     if not isinstance(vector, Sequence) or isinstance(vector, (str, bytes)):
@@ -102,6 +115,7 @@ def check_vector(vector: object, dimensions: int) -> tuple[float, ...]:
             isinstance(x, bool)
             or not isinstance(x, (int, float))
             or not math.isfinite(x)
+            or abs(x) > FLOAT32_MAX  # pgvector stores float4
         ):
             raise VectorError("invalid_value", "vector")
         numbers.append(float(x))

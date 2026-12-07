@@ -30,7 +30,7 @@ and a `kind`:
 | object-storage | `batten.storage.objects/1` | shipped | `batten.storage.local` (local) | CONTRACT-006 |
 | messaging | `batten.messaging.channels/1` | shipped | `batten.messaging.sqlite` (local) | CONTRACT-007 |
 | platform-assets | `batten.platform.assets/1` | shipped | `batten.platform.local` (local) | CONTRACT-010 |
-| service-binding | none declared | shipped | `batten.services.sqlite` (local) | CONTRACT-009 |
+| service-binding | `batten.services.binding/1` | shipped | `batten.services.sqlite` (local), `batten.postgres.services` (local) | CONTRACT-009 |
 | graph-data | `batten.data.graph/1` | shipped | `batten.graph.sqlite` (local) | CONTRACT-018 |
 | ontology | `batten.ontology/1` | shipped | `batten.ontology.arras` (local) | CONTRACT-019 |
 | governed-data | `batten.data.catalog/1` | shipped | `batten.governed.sqlite` (local), `batten.governed.databricks` (databricks) | CONTRACT-017 |
@@ -43,7 +43,7 @@ and a `kind`:
 | ai-model | `batten.model/1` | shipped | `batten.model.https` (local), `batten.model.https` (databricks) | CONTRACT-024 |
 | headless-browser | `batten.browser/1` | designed | none | CONTRACT-025 |
 | permission-requests | `batten.permissions/1` | shipped | `batten.permissions.sqlite` (local) | CONTRACT-027 |
-| vector-search | `batten.search.vector/1` | shipped | `batten.vector.sqlite` (local) | CONTRACT-026 |
+| vector-search | `batten.search.vector/1` | shipped | `batten.vector.sqlite` (local), `batten.postgres.vector` (local) | CONTRACT-026 |
 <!-- /services:capabilities -->
 
 No capability is in `requested` status now; the section on requests below says how to add one.
@@ -92,7 +92,7 @@ are tested, but no sandbox or egress proxy ships, so nothing can render.
 | packaging | none | designed | none | Wheel metadata, artifact verification, digest and dependency checks (proposed batten.packaging). | Proposed in architecture.md; not built |
 | testing | none | designed | none | Portable doubles, outcome recorders and public-port conformance runners (proposed batten.testing). | Proposed in architecture.md; not built |
 | workers | none | designed | none | Worker transport, signed authority envelope, process supervision and limits (proposed batten.workers). | Proposed in architecture.md; not built |
-| postgres-services | `batten.postgres`, `batten.postgres.messaging`, `batten.postgres.notify`, `batten.postgres.permissions`, `batten.postgres.realtime` | shipped | novirhyza-batten-local | batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the notification send ledger, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres. | No guide; Services, platform, graph and vector stores not built; Not yet run on a Databricks workspace |
+| postgres-services | `batten.postgres`, `batten.postgres.messaging`, `batten.postgres.notify`, `batten.postgres.permissions`, `batten.postgres.realtime`, `batten.postgres.services`, `batten.postgres.vector` | shipped | novirhyza-batten-local | batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the vector and service-binding stores, the notification send ledger, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres. | No guide; Platform and graph stores not built; Not yet run on a Databricks workspace |
 | lakebase | none | designed | none | Lakebase endpoint, role and credential integration (proposed batten.lakebase). | Proposed in architecture.md; not built |
 | databricks | none | designed | none | Warehouse choice, Unity Catalog files and grants, jobs, lineage and the native deployment adapter (proposed batten.databricks); the expected first provider for storage and platform assets on Databricks. | Proposed in architecture.md; not built |
 | gateway | none | designed | none | Model gateway completion and embedding translation, aliases and budgets (proposed batten.gateway); the expected provider for the ai-model request. | Proposed in architecture.md; not built |

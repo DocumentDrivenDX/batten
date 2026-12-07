@@ -21,6 +21,8 @@ from batten.postgres.messaging import COMPONENT as MESSAGING
 from batten.postgres.notify import COMPONENT as NOTIFY
 from batten.postgres.permissions import COMPONENT as PERMISSIONS
 from batten.postgres.realtime import COMPONENT as REALTIME
+from batten.postgres.services import COMPONENT as SERVICES
+from batten.postgres.vector import COMPONENT as VECTOR
 
 from ._deployment import Deployment
 
@@ -30,6 +32,8 @@ COMPONENTS: Mapping[str, Component] = {
     "permissions": PERMISSIONS,
     "notify": NOTIFY,
     "realtime": REALTIME,
+    "services": SERVICES,
+    "vector": VECTOR,
     "messaging": MESSAGING,
 }
 MIN_KEY_BYTES = 32
