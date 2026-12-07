@@ -121,6 +121,13 @@ def local(args, packet, work, target, run_id):
     copy_tree(packet / "postgres", work)
     copy_tree(packet / target, work)
     shutil.copyfile(HERE / "local.sh", work / "local.sh")
+    catalog_reader = None
+    if args.postgres_reader_wheels:
+        from postgres_catalog import stage_reader
+
+        catalog_reader = stage_reader(
+            args.postgres_reader_wheels, args.postgres_reader_manifest_sha256, work
+        )
     if target == "macos":
         require(
             os.uname().sysname == "Darwin" and os.uname().machine == "arm64",
@@ -236,7 +243,10 @@ def local(args, packet, work, target, run_id):
                 "mkdir -p /input/logs; ln -s /input/logs logs; bash local.sh linux",
                 timeout=240,
             )
-    return pg_results(work)
+    result = pg_results(work)
+    if catalog_reader is not None:
+        result["catalogReader"] = catalog_reader
+    return result
 
 
 def remove_container(name):
@@ -286,7 +296,18 @@ def parse_args():
     parser.add_argument("--cloudflare-account")
     parser.add_argument("--catalog-wheelhouse", type=Path)
     parser.add_argument("--catalog-lock-sha256")
-    return parser.parse_args()
+    parser.add_argument("--postgres-reader-wheels", type=Path)
+    parser.add_argument("--postgres-reader-manifest-sha256")
+    args = parser.parse_args()
+    if bool(args.postgres_reader_wheels) != bool(args.postgres_reader_manifest_sha256):
+        parser.error(
+            "supply both the PostgreSQL reader wheelhouse and its manifest digest"
+        )
+    if args.postgres_reader_wheels:
+        if args.target not in {"macos", "linux"}:
+            parser.error("a PostgreSQL reader wheelhouse requires macos or linux")
+        args.postgres_reader_wheels = args.postgres_reader_wheels.resolve(strict=True)
+    return args
 
 
 def verify_catalog_inputs(args):

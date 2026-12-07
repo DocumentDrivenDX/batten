@@ -15,7 +15,7 @@ DOWNLOAD = "https://github.com/DocumentDrivenDX/batten/releases/download"
 ASSET = "note-task-catalog-wheels.zip"
 
 
-def download(url: str, target: Path, digest: str) -> None:
+def download(url: str, target: Path, digest: str, *, maximum: int = MAX_BYTES) -> None:
     require(
         re.fullmatch(r"[0-9a-f]{64}", digest), "catalog release asset digest required"
     )
@@ -23,7 +23,7 @@ def download(url: str, target: Path, digest: str) -> None:
         size = 0
         while block := source.read(1024 * 1024):
             size += len(block)
-            require(size <= MAX_BYTES, "catalog release asset exceeds its size limit")
+            require(size <= maximum, "catalog release asset exceeds its size limit")
             output.write(block)
     require(sha(target) == digest, "catalog release asset pin differs")
 

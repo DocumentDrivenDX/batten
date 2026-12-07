@@ -12,7 +12,7 @@ fi
 cleanup() {
     "$python" -c 'import shutil,sys; from pathlib import Path
 root = Path(sys.argv[1])
-for name in ("20261111", "catalog-wheels"):
+for name in ("20261111", "catalog-wheels", "postgres-macos-wheels", "postgres-linux-wheels"):
     data = root / name
     if data.is_dir():
         shutil.rmtree(data)
@@ -34,6 +34,29 @@ if [ "$target" = verify ] || [ "$target" = workers ]; then
             target=workers-catalog
         fi
     fi
+fi
+postgres_reader() {
+    local host=$1 asset_sha manifest_sha
+    if [ "$host" = macos ]; then
+        asset_sha=${BATTEN_POSTGRES_MACOS_ASSET_SHA256:?Set the macOS reader archive digest}
+        manifest_sha=${BATTEN_POSTGRES_MACOS_MANIFEST_SHA256:?Set the macOS reader manifest digest}
+    else
+        asset_sha=${BATTEN_POSTGRES_LINUX_ASSET_SHA256:?Set the Linux reader archive digest}
+        manifest_sha=${BATTEN_POSTGRES_LINUX_MANIFEST_SHA256:?Set the Linux reader manifest digest}
+    fi
+    "$python" scripts/note_task_gate/prepare_postgres_ci.py "$directory" \
+        --target "$host" --release "${BATTEN_POSTGRES_RELEASE:?Set the PostgreSQL reader release}" \
+        --asset-sha256 "$asset_sha" --manifest-sha256 "$manifest_sha"
+    if [ "$target" = "$host" ]; then
+        args+=(--postgres-reader-wheels "$directory/postgres-$host-wheels"
+               --postgres-reader-manifest-sha256 "$manifest_sha")
+    fi
+}
+if [ "$target" = verify ] && [ -n "${BATTEN_POSTGRES_RELEASE:-}" ]; then
+    postgres_reader macos
+    postgres_reader linux
+elif [ "$target" = macos ] || [ "$target" = linux ]; then
+    postgres_reader "$target"
 fi
 case "$target" in
     verify|linux) ;;

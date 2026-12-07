@@ -44,8 +44,23 @@ workflow.
 When configured, the preflight receipt records the catalog wheel pins. The
 Workers runner requires all three pins and independently verifies the asset
 before deploying.
-The other three matrix entries continue to report against their pinned
-PostgreSQL runtimes.
+The Databricks Apps job uses the PostgreSQL runtimes in the original durable packet.
+
+## Catalog PostgreSQL readers
+
+The macOS and Linux jobs use platform-specific reader wheelhouses with the
+same generated Note/Task artifacts. Each wheelhouse contains only wheels,
+`reader.lock`, and `SHA256SUMS.json`. The manifest pins the lock and every
+wheel. The gate installs the reader offline and checks its installed files
+and compiler-free imports. The original packet supplies the separate,
+compiler-free administrator environment and migrations.
+
+The CI workflow reads `BATTEN_POSTGRES_RELEASE` for the release tag. Set
+`BATTEN_POSTGRES_MACOS_ASSET_SHA256` and
+`BATTEN_POSTGRES_LINUX_ASSET_SHA256` for the corresponding
+`note-task-postgres-macos.zip` and `note-task-postgres-linux.zip` assets.
+Use `BATTEN_POSTGRES_MACOS_MANIFEST_SHA256` and
+`BATTEN_POSTGRES_LINUX_MANIFEST_SHA256` for the manifest digests.
 
 On macOS, set `BATTEN_GATE_PYTHON` and `BATTEN_GATE_PG_BIN` to the executables
 pinned in `toolchain-20261111.json`. The gate downloads the pinned uv executable
