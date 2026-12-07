@@ -438,7 +438,7 @@
         "tests/messaging"
       ],
       "gaps": [
-        "No PostgreSQL store; SQLite is single-machine"
+        "SQLite is single-machine; the PostgreSQL store is batten.postgres.messaging"
       ]
     },
     {
@@ -532,9 +532,9 @@
         "tests/messaging"
       ],
       "gaps": [
-        "The only provider is a SQLite file: single machine, one writer at a time",
-        "The PostgreSQL provider the contract names first is not built, so transactional_publish and stage are refused as unsupported",
-        "No operator redrive of rejected or exhausted messages, no topology reconciliation, no per-owner fairness or in-flight budget, and no host-owned consumer loop",
+        "The local provider is a SQLite file: single machine, one writer at a time. The PostgreSQL store (batten.postgres.messaging) is built by the Databricks host from the stores binding and is not yet listed as a provider because it has not run on a workspace",
+        "transactional_publish and stage are refused as unsupported by every provider",
+        "No operator redrive of rejected or exhausted messages, no topology reconciliation, no scheduling across tenants (the in-flight budget is per subscription), and no host-owned consumer loop",
         "The one codec is UTF-8 JSON with no UMF schema validation; UMF-qualified profiles are not built",
         "Duplicate-publish detection lasts as long as message retention rather than a separate window"
       ],
@@ -1251,9 +1251,10 @@
       "package": "novirhyza-batten-local",
       "imports": [
         "batten.postgres",
+        "batten.postgres.messaging",
         "batten.postgres.permissions"
       ],
-      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, and the permission ledger store with a keyed MAC on every row. The shipped PostgreSQL table provider is umf-postgres.",
+      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, and the queue and topic store. The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
       "guide": null,
@@ -1263,7 +1264,7 @@
       ],
       "gaps": [
         "No guide",
-        "Messaging, services, platform, graph, notify, realtime and vector stores not built",
+        "Services, platform, graph, notify, realtime and vector stores not built",
         "Not yet run on a Databricks workspace"
       ]
     },

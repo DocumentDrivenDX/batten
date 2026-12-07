@@ -20,6 +20,7 @@ from batten.capabilities import (
     GovernedBindingConfig,
     Hook,
     JobsBindingConfig,
+    MessagingBindingConfig,
     ModelBindingConfig,
     OntologyBindingConfig,
     PermissionBindingConfig,
@@ -37,13 +38,18 @@ from batten.capabilities.compose import (
 from batten.contracts import Actor, Execution, Observations
 from batten.governed import Credentials, Executor
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
+from batten.messaging import Limits as MessagingLimits
+from batten.messaging import PayloadCodec
+from batten.messaging import parse_requirements as parse_messaging
 from batten.network.egress.address import PUBLIC_ONLY
 from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
 from batten.postgres import StoreFamily
+from batten.postgres.messaging import PostgresMessageStore
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from batten.storage import StorageProvider
 
 from ._deployment import Deployment
+from ._stores_binding import check_stores
 
 REQUESTED_BY = "databricks-host"
 
@@ -53,6 +59,17 @@ class NoCredentials:
 
     async def credential(self, actor: Actor) -> str | None:
         return None
+
+
+@dataclass(frozen=True)
+class MessagingOperator:
+    """What the operator decides for messaging: a codec for each payload profile the release
+    declares, the reason codes a consumer may give, and the bounds. The store is the host's:
+    it is built in the stores schema when the stores binding lists `messaging`."""
+
+    codecs: Mapping[str, PayloadCodec]
+    reason_codes: frozenset[str]
+    limits: MessagingLimits = MessagingLimits()
 
 
 @dataclass(frozen=True)
@@ -74,6 +91,12 @@ class DatabricksBindings:
     deployment that declares realtime must run one instance (`compute_max_instances = 1`);
     the app cannot read the instance count, so that stays the operator's assertion.
 
+    `messaging` supplies codecs, reason codes and limits; the host builds the queue and topic
+    store in the stores schema (the binding must list `messaging`), adds the declared
+    resources and subscriptions, refuses to start when they differ from what is already
+    provisioned, and runs the store's housekeeping once at start. A long-running host should
+    call `PostgresMessageStore.maintain` on its own schedule too.
+
     `egress` should come from `egress_binding()` in `_egress.py`; `check_bindings` refuses a
     transport that does not report the public-address policy (`address_policy`)."""
 
@@ -90,6 +113,7 @@ class DatabricksBindings:
     jobs_api: object | None = None
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
     storage: StorageBindingConfig | None = None
+    messaging: MessagingOperator | None = None
 
 
 def effective_bindings(
@@ -133,6 +157,7 @@ def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) 
             "deployment declares hooks or capabilities; operator bindings required"
         )
     plan = deployment.stores
+    check_stores(deployment.settings, plan)
     declared = plan is not None and "permissions" in plan.components
     if bindings.ledger is None:
         if not declared:
@@ -196,11 +221,32 @@ async def compose_capabilities(
             else GovernedBindingConfig(bindings.governed, credentials),
             jobs=_jobs(deployment, bindings),
             storage=bindings.storage,
+            messaging=await _messaging(deployment, bindings, family),
             permissions=PermissionBindingConfig(ledger, application, revision, grants),
         ),
         execution,
         bindings.hooks,
         deployment.operation_names,
+    )
+
+
+async def _messaging(
+    deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
+) -> MessagingBindingConfig | None:
+    """The messaging binding, or None when the release declares none or the operator or the
+    stores binding gives nothing to build it from (admission then refuses the release)."""
+    if "messaging" not in deployment.settings:
+        return None
+    operator = bindings.messaging
+    if operator is None or family is None:
+        return None
+    requirements = parse_messaging(deployment.settings["messaging"])
+    store = PostgresMessageStore(family.source, family.scope)
+    await store.provision(requirements)
+    await store.prepare(requirements)
+    await store.maintain(operator.limits)
+    return MessagingBindingConfig(
+        store, operator.codecs, operator.reason_codes, operator.limits
     )
 
 

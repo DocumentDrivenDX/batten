@@ -57,7 +57,7 @@ Queue Service (SQS) and NATS options. ADR-011 records design choices; provider a
 codec qualification are evidence obligations, not inferred owner decisions.
 
 
-Built in `batten.messaging`; see [the guide](../../guide/developer/messaging.md). The only provider is a SQLite file. Differences from the first design: the host settings key is `messaging` (a list of requirement objects); `transactional_publish` and `stage` are refused as `unsupported` because no PostgreSQL provider exists; there is no operator redrive, topology reconciliation, per-owner fairness or host-owned consumer loop; the one codec is UTF-8 JSON without UMF schema validation; duplicate-publish detection lasts as long as message retention.
+Built in `batten.messaging`; see [the guide](../../guide/developer/messaging.md). Providers are a SQLite file (local host) and `batten.postgres.messaging.PostgresMessageStore` (built by the Databricks host from the stores binding). Differences from the first design: the host settings key is `messaging` (a list of requirement objects); `transactional_publish` and `stage` are refused as `unsupported` by both providers; there is no `create_provider` factory (the host builds the store from its `StoreFamily` connection source and the operator supplies `MessagingOperator`) and no `profile_digests` closure check; the in-flight budget is per subscription (`max_inflight_per_owner`), with no scheduling across tenants; there is no operator redrive, topology reconciliation or host-owned consumer loop; the one codec is UTF-8 JSON without UMF schema validation; duplicate-publish detection lasts as long as message retention.
 
 ## Normative Surface
 
