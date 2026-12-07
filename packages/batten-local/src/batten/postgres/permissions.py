@@ -126,7 +126,14 @@ class PostgresEventStore:
                     ),
                     (self._ledger,),
                 )
-                return None, [], await cur.fetchone() is not None
+                if await cur.fetchone() is None:
+                    return None, [], False
+                # Each statement takes its own snapshot, so the first append can commit
+                # between the two: events and their head commit together, so a later
+                # statement sees the head too. Still none means events without a head.
+                head = await self._head(cur)
+                if head is None:
+                    return None, [], True
             await cur.execute(
                 self._q(
                     "SELECT seq, at, kind, subject, actor, body, previous_hash, hash,"
@@ -137,6 +144,10 @@ class PostgresEventStore:
             )
             return head, await cur.fetchall(), False
 
+        # The newest head seen before this read began: a read that started later must not see
+        # less. Reads that overlap on this instance may finish in any order, so what other
+        # reads record while this one runs is not a floor for it.
+        floor = self._seen
         try:
             head, rows, orphaned = await self._source.run(work)
         except StoreUnavailable:
@@ -145,13 +156,13 @@ class PostgresEventStore:
             raise _integrity()
         if head is None:
             return []
-        return self._verified(head, rows, after, limit)
+        return self._verified(head, rows, after, limit, floor)
 
     def _verified(
-        self, head: Any, rows: list[Any], after: int, limit: int
+        self, head: Any, rows: list[Any], after: int, limit: int, floor: int
     ) -> list[Event]:
         seq, hash = self._check_head(head)
-        if seq < after or seq < self._seen:
+        if seq < after or seq < floor:
             raise _integrity()
         events: list[Event] = []
         expected = after
