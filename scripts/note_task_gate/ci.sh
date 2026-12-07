@@ -16,7 +16,8 @@ for name in ("20261111", "catalog-wheels"):
     data = root / name
     if data.is_dir():
         shutil.rmtree(data)
-(root / "packet.tar.gz").unlink(missing_ok=True)' "$directory"
+for name in ("packet.tar.gz", "macos-uv"):
+    (root / name).unlink(missing_ok=True)' "$directory"
 }
 trap cleanup EXIT
 "$python" scripts/note_task_gate/prepare_ci.py "$directory"
@@ -37,7 +38,12 @@ fi
 case "$target" in
     verify|linux) ;;
     macos)
-        args+=(--uv "${BATTEN_GATE_UV:?Set the pinned uv executable path}"
+        gate_uv=${BATTEN_GATE_UV:-}
+        if [ -z "$gate_uv" ]; then
+            gate_uv="$directory/macos-uv"
+            "$python" scripts/note_task_gate/prepare_macos_uv.py "$gate_uv"
+        fi
+        args+=(--uv "$gate_uv"
                --pg-bin "${BATTEN_GATE_PG_BIN:-/opt/homebrew/bin}")
         ;;
     apps)

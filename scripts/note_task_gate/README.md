@@ -46,3 +46,8 @@ Workers runner requires all three pins and independently verifies the asset
 before deploying.
 The other three matrix entries continue to report against their pinned
 PostgreSQL runtimes.
+
+On macOS, set `BATTEN_GATE_PYTHON` and `BATTEN_GATE_PG_BIN` to the executables
+pinned in `toolchain-20261111.json`. The gate downloads the pinned uv executable
+from its release wheel and removes it after the run. Set `BATTEN_GATE_UV` to use a
+preinstalled copy with the same digest.
