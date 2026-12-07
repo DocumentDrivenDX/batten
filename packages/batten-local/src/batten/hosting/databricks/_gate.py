@@ -11,7 +11,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from .identity import TOKEN_HEADER, UNVERIFIED, DatabricksIdentities
+from .identity import TOKEN_HEADER, UNVERIFIED, DatabricksPersonIdentities
 
 
 class RequestGate:
@@ -23,7 +23,7 @@ class RequestGate:
 
     def __init__(
         self,
-        identities: DatabricksIdentities,
+        identities: DatabricksPersonIdentities,
         hostname: str,
         origin: str,
         app: Starlette,

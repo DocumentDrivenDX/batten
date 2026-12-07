@@ -49,6 +49,7 @@ ROOTS = {
     "umf_postgres": ("contracts", "tables"),
     "umf_postgres.local": ("contracts", "tables", "umf_postgres"),
     "hosting.databricks": (
+        "asgi",
         "contracts",
         "runtime",
         "hosting.local",

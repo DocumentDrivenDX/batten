@@ -44,7 +44,7 @@ workflow.
 When configured, the preflight receipt records the catalog wheel pins. The
 Workers runner requires all three pins and independently verifies the asset
 before deploying.
-The Databricks Apps job uses the PostgreSQL runtimes in the original durable packet.
+The Databricks Apps job uses its own x86-64 PostgreSQL reader wheelhouse.
 
 ## Catalog PostgreSQL readers
 
@@ -66,3 +66,10 @@ On macOS, set `BATTEN_GATE_PYTHON` and `BATTEN_GATE_PG_BIN` to the executables
 pinned in `toolchain-20261111.json`. The gate downloads the pinned uv executable
 from its release wheel and removes it after the run. Set `BATTEN_GATE_UV` to use a
 preinstalled copy with the same digest.
+
+For Databricks Apps, set `BATTEN_POSTGRES_APPS_RELEASE`,
+`BATTEN_POSTGRES_APPS_ASSET_SHA256`, and `BATTEN_POSTGRES_APPS_MANIFEST_SHA256`
+for the `note-task-postgres-apps.zip` archive. The Apps gate stages the prepared
+application and verifies the reader wheel installation and compiler absence
+before it exercises the deployed routes. It takes the separate administrator
+and prepared migrations from the shared durable packet.

@@ -72,6 +72,35 @@ def edge(source: str, target: str, symbol: str) -> None:
             raise ValueError(f"{source}: private platform API")
 
 
+DATABRICKS_INPUTS = {
+    "scripts.note_task_gate.catalog_apps": {
+        "APP_ORIGIN",
+        "DATABRICKS_APP_PORT",
+        "DATABRICKS_HOST",
+        "DATABRICKS_WORKSPACE_ID",
+        "FIXTURE_ADMIN_PYTHON",
+        "FIXTURE_DATABASE_URI",
+        "FIXTURE_SUBJECT_ID",
+        "FIXTURE_USERNAME",
+        "FIXTURE_WORKSPACE_HOST",
+        "FIXTURE_WORKSPACE_ID",
+    },
+    "batten.hosting.databricks.__main__": {
+        "BATTEN_ENVIRONMENT_SHA256",
+        "BATTEN_POSTGRES_RESOURCE",
+        "BATTEN_PROVISION_DATABASE_URL",
+        "BATTEN_DATABASE_URL",
+        "BATTEN_APP_ORIGIN",
+        "BATTEN_AUDIT_DIRECTORY",
+        "BATTEN_LEDGER_KEY",
+        "BATTEN_MANIFEST_AUTHORS",
+        "BATTEN_IDENTITY_VERIFICATION",
+        "DATABRICKS_HOST",
+        "DATABRICKS_APP_PORT",
+    },
+}
+
+
 def effects(tree: ast.AST, name: str) -> None:
     aliases: dict[str, str] = {}
     for statement in ast.walk(tree):
@@ -84,29 +113,15 @@ def effects(tree: ast.AST, name: str) -> None:
                 (entry.asname or entry.name, statement.module + "." + entry.name)
                 for entry in statement.names
             )
-    # Databricks supplies explicit operator inputs to its deployment entry point.
+    allowed_inputs = DATABRICKS_INPUTS.get(name, set())
     deployment_inputs = {
         node.value
         for node in ast.walk(tree)
-        if name == "batten.hosting.databricks.__main__"
-        and isinstance(node, ast.Subscript)
+        if isinstance(node, ast.Subscript)
         and isinstance(node.ctx, ast.Load)
         and ast.unparse(node.value) == "os.environ"
         and isinstance(node.slice, ast.Constant)
-        and node.slice.value
-        in {
-            "BATTEN_ENVIRONMENT_SHA256",
-            "BATTEN_POSTGRES_RESOURCE",
-            "BATTEN_PROVISION_DATABASE_URL",
-            "BATTEN_DATABASE_URL",
-            "BATTEN_APP_ORIGIN",
-            "BATTEN_AUDIT_DIRECTORY",
-            "BATTEN_LEDGER_KEY",
-            "BATTEN_MANIFEST_AUTHORS",
-            "BATTEN_IDENTITY_VERIFICATION",
-            "DATABRICKS_HOST",
-            "DATABRICKS_APP_PORT",
-        }
+        and node.slice.value in allowed_inputs
     }
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and aliases.get(node.id) in {

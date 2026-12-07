@@ -138,10 +138,17 @@ class WorkspaceMe:
     path = "/api/2.0/preview/scim/v2/Me"
 
     def __init__(
-        self, host: str, timeout: float = 3.0, limit: int = 4096, scheme: str = "https"
+        self,
+        host: str,
+        timeout: float = 3.0,
+        limit: int = 4096,
+        scheme: str = "https",
+        *,
+        require_active: bool = False,
     ) -> None:
         self._url = f"{scheme}://{host}{self.path}"
         self._timeout, self._limit = timeout, limit
+        self._require_active = require_active
 
     def _fetch(self, token: str) -> tuple[str, str] | None:
         request = HttpRequest(self._url, headers={"Authorization": f"Bearer {token}"})
@@ -156,7 +163,9 @@ class WorkspaceMe:
             value = json.loads(body)
         except ValueError:
             return None
-        if not isinstance(value, dict):
+        if not isinstance(value, dict) or (
+            self._require_active and value.get("active") is not True
+        ):
             return None
         identifier, name = value.get("id"), value.get("userName")
         if not isinstance(identifier, str) or not isinstance(name, str):
@@ -208,31 +217,31 @@ class ForwardedPeople:
         return found if isinstance(found, Actor) else None
 
 
-class DatabricksIdentities:
-    """Provider `databricks.apps.forwarded-user` of `batten.identity/1`."""
+class DatabricksPersonIdentities:
+    """Bind verified Apps proxy people to a roster and declared operation grants."""
 
     provider = IDENTITY
 
     def __init__(
         self,
-        deployment: Deployment,
+        people: dict[str, dict[str, object]],
+        grants: Mapping[str, frozenset[str] | None],
         verifier: TokenVerifier | None = None,
         *,
         verification_ttl: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.people = deployment.identities
-        self._grants = deployment.grants
+        self.people = people
+        self._grants = grants
         self._forwarded = ForwardedPeople(self.people)
-        self._jobs = (
-            None
-            if deployment.jobs is None
-            else JobIdentity(deployment, deployment.jobs)
-        )
         self.vault = TokenVault(clock=clock)
         self.credentials = ForwardedCredentials(self.vault)
         self._verifier, self._ttl, self._clock = verifier, verification_ttl, clock
         self._verified: dict[str, tuple[str, str, float]] = {}
+
+    @property
+    def verifies_tokens(self) -> bool:
+        return self._verifier is not None
 
     def identify(self, request: Request) -> Actor | str:
         return self._forwarded.identify(request)
@@ -240,15 +249,7 @@ class DatabricksIdentities:
     def resolve(self, request: Request) -> Actor | None:
         return self._forwarded.resolve(request)
 
-    def batch_actor(self) -> Actor:
-        """The service principal as a batch actor; the deployment must declare jobs."""
-        if self._jobs is None:
-            raise ValueError("deployment declares no jobs")
-        return self._jobs.actor()
-
     async def check(self, actor: Actor, operation: str) -> bool:
-        if actor.kind == "batch":
-            return self._jobs is not None and await self._jobs.check(actor, operation)
         if actor.kind != "person" or not actor.subject.startswith("user:"):
             return False
         entry = self.people.get(actor.subject)
@@ -265,8 +266,6 @@ class DatabricksIdentities:
     def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
         """Roles the application declares for an operation narrow it; an operation with no
         role list (a policy authorization, or none) is left to the worker's own check."""
-        if operation == SNAPSHOT or not self._grants:
-            return True
         if operation not in self._grants:
             return False
         roles = self._grants[operation]
@@ -312,8 +311,52 @@ class DatabricksIdentities:
         return tokens[0] if len(tokens) == 1 and _clean(tokens[0]) else None
 
 
+class DatabricksIdentities(DatabricksPersonIdentities):
+    """The deployed Apps roster, including its optional job service principal."""
+
+    def __init__(
+        self,
+        deployment: Deployment,
+        verifier: TokenVerifier | None = None,
+        *,
+        verification_ttl: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        super().__init__(
+            deployment.identities,
+            deployment.grants,
+            verifier,
+            verification_ttl=verification_ttl,
+            clock=clock,
+        )
+        self._jobs = (
+            None
+            if deployment.jobs is None
+            else JobIdentity(deployment, deployment.jobs)
+        )
+
+    def batch_actor(self) -> Actor:
+        """The service principal as a batch actor; the deployment must declare jobs."""
+        if self._jobs is None:
+            raise ValueError("deployment declares no jobs")
+        return self._jobs.actor()
+
+    async def check(self, actor: Actor, operation: str) -> bool:
+        if actor.kind == "batch":
+            return self._jobs is not None and await self._jobs.check(actor, operation)
+        return await super().check(actor, operation)
+
+    def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
+        return (
+            operation == SNAPSHOT
+            or not self._grants
+            or super()._granted(entry, operation)
+        )
+
+
 __all__ = [
     "DatabricksIdentities",
+    "DatabricksPersonIdentities",
     "ForwardedPeople",
     "JobIdentity",
     "TokenVault",

@@ -12,7 +12,7 @@ fi
 cleanup() {
     "$python" -c 'import shutil,sys; from pathlib import Path
 root = Path(sys.argv[1])
-for name in ("20261111", "catalog-wheels", "postgres-macos-wheels", "postgres-linux-wheels"):
+for name in ("20261111", "catalog-wheels", "postgres-macos-wheels", "postgres-linux-wheels", "postgres-apps-wheels"):
     data = root / name
     if data.is_dir():
         shutil.rmtree(data)
@@ -36,26 +36,41 @@ if [ "$target" = verify ] || [ "$target" = workers ]; then
     fi
 fi
 postgres_reader() {
-    local host=$1 asset_sha manifest_sha
-    if [ "$host" = macos ]; then
-        asset_sha=${BATTEN_POSTGRES_MACOS_ASSET_SHA256:?Set the macOS reader archive digest}
-        manifest_sha=${BATTEN_POSTGRES_MACOS_MANIFEST_SHA256:?Set the macOS reader manifest digest}
-    else
-        asset_sha=${BATTEN_POSTGRES_LINUX_ASSET_SHA256:?Set the Linux reader archive digest}
-        manifest_sha=${BATTEN_POSTGRES_LINUX_MANIFEST_SHA256:?Set the Linux reader manifest digest}
-    fi
+    local host=$1 asset_sha manifest_sha release
+    case "$host" in
+        macos)
+            asset_sha=${BATTEN_POSTGRES_MACOS_ASSET_SHA256:?Set the macOS reader archive digest}
+            manifest_sha=${BATTEN_POSTGRES_MACOS_MANIFEST_SHA256:?Set the macOS reader manifest digest}
+            release=${BATTEN_POSTGRES_RELEASE:?Set the PostgreSQL reader release}
+            ;;
+        linux)
+            asset_sha=${BATTEN_POSTGRES_LINUX_ASSET_SHA256:?Set the Linux reader archive digest}
+            manifest_sha=${BATTEN_POSTGRES_LINUX_MANIFEST_SHA256:?Set the Linux reader manifest digest}
+            release=${BATTEN_POSTGRES_RELEASE:?Set the PostgreSQL reader release}
+            ;;
+        apps)
+            asset_sha=${BATTEN_POSTGRES_APPS_ASSET_SHA256:?Set the Apps reader archive digest}
+            manifest_sha=${BATTEN_POSTGRES_APPS_MANIFEST_SHA256:?Set the Apps reader manifest digest}
+            release=${BATTEN_POSTGRES_APPS_RELEASE:?Set the Apps reader release}
+            ;;
+    esac
     "$python" scripts/note_task_gate/prepare_postgres_ci.py "$directory" \
-        --target "$host" --release "${BATTEN_POSTGRES_RELEASE:?Set the PostgreSQL reader release}" \
+        --target "$host" --release "$release" \
         --asset-sha256 "$asset_sha" --manifest-sha256 "$manifest_sha"
     if [ "$target" = "$host" ]; then
         args+=(--postgres-reader-wheels "$directory/postgres-$host-wheels"
                --postgres-reader-manifest-sha256 "$manifest_sha")
     fi
 }
-if [ "$target" = verify ] && [ -n "${BATTEN_POSTGRES_RELEASE:-}" ]; then
-    postgres_reader macos
-    postgres_reader linux
-elif [ "$target" = macos ] || [ "$target" = linux ]; then
+if [ "$target" = verify ]; then
+    if [ -n "${BATTEN_POSTGRES_RELEASE:-}" ]; then
+        postgres_reader macos
+        postgres_reader linux
+    fi
+    if [ -n "${BATTEN_POSTGRES_APPS_RELEASE:-}" ]; then
+        postgres_reader apps
+    fi
+elif [ "$target" = macos ] || [ "$target" = linux ] || [ "$target" = apps ]; then
     postgres_reader "$target"
 fi
 case "$target" in

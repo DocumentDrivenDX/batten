@@ -138,11 +138,13 @@
     "AppListing",
     "LocalIdentities",
     "LocalSessions",
+    "OperationIngress",
     "create_app",
     "create_registry"
   ],
   "batten.hosting.databricks.identity": [
     "DatabricksIdentities",
+    "DatabricksPersonIdentities",
     "ForwardedPeople",
     "JobIdentity",
     "TokenVault",
@@ -735,5 +737,8 @@
     "COMPONENT",
     "LedgerKeys",
     "PostgresEventStore"
+  ],
+  "batten.hosting.databricks.prepared": [
+    "create_app"
   ]
 }

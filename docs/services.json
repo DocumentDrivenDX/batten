@@ -252,9 +252,10 @@
       "kind": "module",
       "package": "novirhyza-batten-local",
       "imports": [
-        "batten.hosting.databricks.identity"
+        "batten.hosting.databricks.identity",
+        "batten.hosting.databricks.prepared"
       ],
-      "summary": "The identity half of the deployed Databricks host: forwarded-user people against the deployment roster and the declared action roles, the service principal as the batch actor, and the request-scoped token vault that hands a person's own token to governed data.",
+      "summary": "The Databricks request gate resolves a forwarded person against the roster and declared grants. It can serve a prepared Batten Host, with its own verified identity service, over the shared operation transport. The installed host also supplies the batch identity and request token vault.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [

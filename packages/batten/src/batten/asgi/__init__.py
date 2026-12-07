@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 from batten.runtime import Host
@@ -15,6 +14,7 @@ from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from ._identities import LocalIdentities
+from ._operations import OperationIngress
 from ._ports import LocalSessions
 from ._registry import AppListing, registry_app
 from ._routes import Routes
@@ -33,8 +33,6 @@ def create_app(
     """Mount loopback operations and optionally pin them to a prepared API."""
     if not origin.startswith("http://127.0.0.1:") or max_body_bytes < 1:
         raise ValueError("explicit loopback origin and request bound required")
-    if api_digest is not None and not re.fullmatch(r"[a-f0-9]{64}", api_digest):
-        raise ValueError("prepared API digest must be a SHA-256 digest")
     routes = Routes(host, sessions, assets, max_body_bytes, api_digest)
     app = Starlette(
         lifespan=routes.lifetime,
@@ -88,6 +86,7 @@ __all__ = [
     "AppListing",
     "LocalIdentities",
     "LocalSessions",
+    "OperationIngress",
     "create_app",
     "create_registry",
 ]

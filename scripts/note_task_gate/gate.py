@@ -304,8 +304,8 @@ def parse_args():
             "supply both the PostgreSQL reader wheelhouse and its manifest digest"
         )
     if args.postgres_reader_wheels:
-        if args.target not in {"macos", "linux"}:
-            parser.error("a PostgreSQL reader wheelhouse requires macos or linux")
+        if args.target not in {"macos", "linux", "apps"}:
+            parser.error("a PostgreSQL reader wheelhouse requires macos, linux or apps")
         args.postgres_reader_wheels = args.postgres_reader_wheels.resolve(strict=True)
     return args
 

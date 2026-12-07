@@ -36,7 +36,7 @@ def extract(archive: Path, directory: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--target", choices=("macos", "linux"), required=True)
+    parser.add_argument("--target", choices=("macos", "linux", "apps"), required=True)
     parser.add_argument("--release", required=True)
     parser.add_argument("--asset-sha256", required=True)
     parser.add_argument("--manifest-sha256", required=True)

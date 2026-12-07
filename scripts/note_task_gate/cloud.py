@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import re
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -41,6 +42,13 @@ def environment(args, root, app, identity):
         FIXTURE_WORKSPACE_ID=args.workspace_id,
     )
     require(variables["FIXTURE_SUBJECT_ID"].isdecimal(), "invalid fixture subject")
+    if args.postgres_reader_wheels:
+        username = identity["userName"]
+        require(
+            re.fullmatch(r"[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+", username),
+            "Apps catalog reader requires an explicit email principal",
+        )
+        variables["FIXTURE_USERNAME"] = username
     document = {
         "command": [
             "uv",
@@ -81,6 +89,7 @@ def apps(args, packet, work, run_id):
     stage = work / "deployment"
     copy_tree(packet / "postgres", stage)
     copy_tree(packet / "apps", stage)
+    catalog_reader = stage_apps_reader(args, stage)
     origin = environment(args, stage, app, identity)
     # Load the pinned client without writing bytecode into the staged tree.
     spec = importlib.util.spec_from_file_location(
@@ -105,10 +114,30 @@ def apps(args, packet, work, run_id):
         wait_for(lambda: idle_app(cli, args.app, "ACTIVE"), limit=480)
         wait_for(lambda: deploy_app(cli, args.app, remote), limit=480)
         token = json_call("databricks", "auth", "token", args.profile)["access_token"]
-        result = replay_apps(stage, origin, token, exercise)
+        result = replay_apps(stage, origin, token, exercise, catalog_reader)
     stopped = json_call(*cli, "apps", "get", args.app)
     require(stopped["compute_status"]["state"] == "STOPPED", "Apps cleanup unverified")
-    return {**result, "computeStopped": True, "workspaceSourceDeleted": True}
+    return {
+        **result,
+        **({"catalogReader": catalog_reader} if catalog_reader else {}),
+        "computeStopped": True,
+        "workspaceSourceDeleted": True,
+    }
+
+
+def stage_apps_reader(args, stage):
+    if not args.postgres_reader_wheels:
+        return None
+    from postgres_catalog import stage_reader
+
+    reader = stage_reader(
+        args.postgres_reader_wheels, args.postgres_reader_manifest_sha256, stage
+    )
+    shutil.rmtree(stage / "reader_wheels")
+    (stage / "catalog-reader-wheels").rename(stage / "reader_wheels")
+    (stage / "catalog-reader.lock").replace(stage / "reader.lock")
+    shutil.copyfile(HERE / "catalog_apps.py", stage / "reader_server.py")
+    return reader
 
 
 def deploy_app(cli, app, remote):
@@ -154,7 +183,7 @@ def stop_app(cli, app):
     wait_for(lambda: idle_app(cli, app, "STOPPED"), limit=330)
 
 
-def replay_apps(stage, origin, token, exercise):
+def replay_apps(stage, origin, token, exercise, catalog_reader=None):
     def diagnostics():
         request = urllib.request.Request(
             origin + "/__fixture/diagnostics",
@@ -177,11 +206,28 @@ def replay_apps(stage, origin, token, exercise):
         "Apps reader baseline differs",
     )
     verified = before["installedWheels"]
-    require(
-        verified["candidateImportsFromSitePackages"]
-        and len(verified["wheelFilesVerified"]) == 5,
-        "Apps did not load the candidate wheels",
-    )
+    if catalog_reader is None:
+        require(
+            verified["candidateImportsFromSitePackages"]
+            and len(verified["wheelFilesVerified"]) == 5,
+            "Apps did not load the candidate wheels",
+        )
+    else:
+        installed = verified["catalogReader"]
+        require(
+            installed["allRuntimeImportsFromWheelInstall"]
+            and installed["compilerModulesAbsent"]
+            and installed["machine"] == "x86_64"
+            and set(installed["distributions"])
+            >= {
+                "novirhyza-batten",
+                "novirhyza-batten-local",
+                "novirhyza-batten-lintel",
+                "novirhyza-batten-storage",
+            }
+            and len(installed["distributions"]) == len(catalog_reader["files"]) - 1,
+            "Apps catalog reader installation differs",
+        )
     for cohort in ("reader", "admin"):
         require(
             verified[f"{cohort}LockSha256"] == sha(stage / f"{cohort}.lock"),
