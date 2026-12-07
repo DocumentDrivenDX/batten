@@ -185,3 +185,39 @@ async def test_keys_are_never_in_a_repr_or_an_error(stores, ledger_keys):
     assert repr(ledger_keys.current) not in repr(ledger_keys)
     with pytest.raises(ValueError, match="32 bytes"):
         LedgerKeys(b"short")
+
+
+async def test_a_slow_read_that_finishes_after_a_newer_one_is_not_a_rollback(
+    stores, store_database, ledger_keys
+):
+    """Two reads on one instance: the first takes its snapshot at seq 1 but finishes after a
+    second read has already seen seq 2. That is concurrency, not a head moved back."""
+    import asyncio
+
+    class Held(ConnectionSource):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.calls = 0
+            self.release = asyncio.Event()
+
+        async def run(self, work, *, retry=True):
+            self.calls += 1
+            first = self.calls == 1
+            result = await super().run(work, retry=retry)
+            if first:
+                await self.release.wait()
+            return result
+
+    writer = stores(None)
+    await writer.append(0, events(1))
+    source = Held(SourceSettings(store_database, SCHEMA, max_size=2))
+    store = PostgresEventStore(source, keys=ledger_keys)
+    slow = asyncio.create_task(store.read(0, 10))
+    while source.calls < 1:
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.2)  # the slow read has its snapshot at seq 1
+    await writer.append(1, events(1, events(1)[0].hash, start=1))
+    assert len(await store.read(0, 10)) == 2
+    source.release.set()
+    assert len(await slow) == 1
+    await source.aclose()
