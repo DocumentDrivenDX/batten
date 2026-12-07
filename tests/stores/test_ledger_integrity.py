@@ -213,3 +213,29 @@ async def test_reads_can_complete_out_of_snapshot_order(stores, monkeypatch):
         resume.set()
         await earlier
     assert list(earlier.result()) == first
+
+
+async def test_initial_append_after_empty_snapshot_is_not_an_orphan(
+    stores, monkeypatch
+):
+    reader, writer = stores(None), stores(None)
+    observed, resume = asyncio.Event(), asyncio.Event()
+    head = reader._head
+
+    async def pause(cursor):
+        result = await head(cursor)
+        observed.set()
+        await resume.wait()
+        return result
+
+    monkeypatch.setattr(reader, "_head", pause)
+    initial = asyncio.create_task(reader.read(0, 10))
+    try:
+        await asyncio.wait_for(observed.wait(), timeout=5)
+        batch = events(1)
+        await writer.append(0, batch)
+    finally:
+        resume.set()
+        await initial
+    assert not initial.result()
+    assert list(await reader.read(0, 10)) == batch

@@ -121,15 +121,9 @@ class PostgresEventStore:
         minimum_head = max(after, self._seen)
 
         async def work(cur: AsyncCursor[Any]) -> tuple[Any, list[Any], bool]:
-            head = await self._head(cur)
+            head, orphaned = await self._head(cur)
             if head is None:
-                await cur.execute(
-                    self._q(
-                        "SELECT 1 FROM {}.permission_events WHERE ledger = %s LIMIT 1"
-                    ),
-                    (self._ledger,),
-                )
-                return None, [], await cur.fetchone() is not None
+                return None, [], orphaned
             await cur.execute(
                 self._q(
                     "SELECT seq, at, kind, subject, actor, body, previous_hash, hash,"
@@ -290,14 +284,20 @@ class PostgresEventStore:
     def _q(self, text: LiteralString) -> Any:
         return sql.SQL(text).format(sql.Identifier(self._source.settings.schema))
 
-    async def _head(self, cur: AsyncCursor[Any]) -> Any:
+    async def _head(self, cur: AsyncCursor[Any]) -> tuple[Any, bool]:
+        # Observe head and orphaned rows in the same READ COMMITTED snapshot.
         await cur.execute(
             self._q(
-                "SELECT seq, hash, key_id, mac FROM {}.permission_heads WHERE ledger = %s"
+                "SELECT h.seq, h.hash, h.key_id, h.mac, h.seq IS NULL AND EXISTS ("
+                " SELECT 1 FROM {0}.permission_events e WHERE e.ledger = requested.ledger)"
+                " FROM (VALUES (%s)) AS requested(ledger)"
+                " LEFT JOIN {0}.permission_heads h ON h.ledger = requested.ledger"
             ),
             (self._ledger,),
         )
-        return await cur.fetchone()
+        row = await cur.fetchone()
+        assert row is not None
+        return (None if row[0] is None else row[:4]), row[4]
 
 
 __all__ = ["COMPONENT", "LedgerKeys", "PostgresEventStore"]
