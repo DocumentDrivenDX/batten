@@ -372,3 +372,43 @@ async def test_unreadable_ledger_fails_closed(tmp_path: Path):
         HOST.key
     )
     assert Rule(frozenset({"operator"})).approvers == 1
+
+
+class SlowStore:
+    """Yields on every read, as a store that waits on a thread or a socket does."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def read(self, after, limit):
+        await asyncio.sleep(0)
+        return await self.inner.read(after, limit)
+
+    async def append(self, expected, events):
+        await self.inner.append(expected, events)
+
+
+async def test_concurrent_loads_apply_each_event_once():
+    store = MemoryStore()
+    writer, _ = build(store)
+    (host,) = await submit(writer, [HOST])
+    reader, _ = build(SlowStore(store))
+    await asyncio.gather(reader.grants("review-queue", "r1"), reader.pending(OPS))
+    fresh, _ = build(store)
+    expected = await fresh.pending(OPS)
+    assert [p.version for p in await reader.pending(OPS)] == [
+        p.version for p in expected
+    ]
+    assert host.id in {p.request.id for p in await reader.pending(OPS)}
+
+
+async def test_a_gap_in_the_log_is_unavailable_not_applied():
+    store = MemoryStore()
+    writer, _ = build(store)
+    await submit(writer, [HOST, TABLE])
+    store._events.pop(0)
+    reader, _ = build(store)
+    with pytest.raises(PermissionsError) as caught:
+        await reader.grants("review-queue", "r1")
+    assert code(caught) == "ledger_unavailable"
+

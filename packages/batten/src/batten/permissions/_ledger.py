@@ -50,10 +50,17 @@ class Ledger:
     # -- plumbing -----------------------------------------------------------------
 
     async def _load(self) -> None:
+        """Fold in what the store has past this ledger's version. Another call may have
+        advanced the version while this one waited on the store, so events already applied
+        are skipped, and a gap is refused rather than folded in."""
         try:
             while True:
                 batch = await self._store.read(self._state.version, BATCH)
                 for event in batch:
+                    if event.seq <= self._state.version:
+                        continue
+                    if event.seq != self._state.version + 1:
+                        raise PermissionsError("ledger_unavailable", "integrity")
                     apply(self._state, event)
                 if len(batch) < BATCH:
                     return
