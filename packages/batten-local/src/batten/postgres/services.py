@@ -101,7 +101,7 @@ class PostgresBindingStore:
                 self._t(
                     f"INSERT INTO {{schema}}.service_bindings (scope, {COLUMNS})"
                     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
-                    " ON CONFLICT (scope, id) DO NOTHING RETURNING id"
+                    " ON CONFLICT DO NOTHING RETURNING id"
                 ),
                 (self._scope, *row),
             )

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Protocol
 
 from ._values import (
@@ -13,6 +15,18 @@ from ._values import (
     Requirement,
     SettlementReceipt,
 )
+
+
+def message_digest(message: OutgoingMessage) -> str:
+    """The content digest every store compares to tell a repeat publish from a conflict."""
+    text = json.dumps([
+        message.payload.profile,
+        message.payload.body.hex(),
+        sorted(message.headers.items()),
+        message.correlation_id,
+        message.causation_id,
+    ])
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 class Store(Protocol):
