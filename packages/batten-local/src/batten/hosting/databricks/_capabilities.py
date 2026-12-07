@@ -18,6 +18,7 @@ from dataclasses import dataclass, field, replace
 from batten.capabilities import (
     EgressBinding,
     GovernedBindingConfig,
+    GraphBindingConfig,
     Hook,
     JobsBindingConfig,
     ModelBindingConfig,
@@ -36,10 +37,12 @@ from batten.capabilities.compose import (
 )
 from batten.contracts import Actor, Execution, Observations
 from batten.governed import Credentials, Executor
+from batten.graph import parse_graph
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.network.egress.address import PUBLIC_ONLY
 from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
 from batten.postgres import StoreFamily
+from batten.postgres.graph import PostgresGraphStore
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from batten.storage import StorageProvider
 
@@ -124,10 +127,19 @@ def with_ledger(
     return replace(bindings, ledger=PostgresEventStore(family.source, keys=keys))
 
 
+def _check_graph(deployment: Deployment) -> None:
+    plan = deployment.stores
+    if "graph_data" in deployment.settings and (
+        plan is None or "graph" not in plan.components
+    ):
+        raise ValueError("graph_data needs a stores binding that lists graph")
+
+
 def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     """Refuse early, before the app serves, anything that would leave a gate open."""
     if not deployment.composed:
         return
+    _check_graph(deployment)
     if bindings is None:
         raise ValueError(
             "deployment declares hooks or capabilities; operator bindings required"
@@ -196,12 +208,26 @@ async def compose_capabilities(
             else GovernedBindingConfig(bindings.governed, credentials),
             jobs=_jobs(deployment, bindings),
             storage=bindings.storage,
+            graph=_graph(deployment, family),
             permissions=PermissionBindingConfig(ledger, application, revision, grants),
         ),
         execution,
         bindings.hooks,
         deployment.operation_names,
     )
+
+
+def _graph(
+    deployment: Deployment, family: StoreFamily | None
+) -> GraphBindingConfig | None:
+    """The declared graph, stored in the family's schema; `check_bindings` has refused a
+    release that declares one without the component."""
+    if "graph_data" not in deployment.settings:
+        return None
+    if family is None:
+        raise ValueError("graph_data needs a stores binding that lists graph")
+    graph = parse_graph(deployment.settings["graph_data"]).graph
+    return GraphBindingConfig(PostgresGraphStore(family.source, family.scope, graph))
 
 
 def _jobs(

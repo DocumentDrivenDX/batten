@@ -15,7 +15,7 @@ designed but not built. Nothing here is a claim about the current release.
 - **Arras against a running service.** The ontology adapter ships (`batten.ontology.arras`)
   but is tested against stand-ins, not a running Arras. Arras has no adapter over Batten's
   tables, so relational and ontology data stay separate stores.
-- **Truss graph storage.** The graph capability ships over SQLite only. A UMF/Truss binding
+- **Truss graph storage.** The graph capability ships over SQLite and, on the Databricks host, a PostgreSQL store (not yet run on a workspace). A UMF/Truss binding
   waits on a Truss release carrying the relaxed `psycopg` pin: the fix is merged in
   DocumentDrivenDX/truss#65 and the latest release (0.0.55) predates it (ADR-017).
 - **Tether agent execution** and scoped retrieval.
@@ -26,7 +26,7 @@ designed but not built. Nothing here is a claim about the current release.
   ships but is untested. Not built: a cron-driven tick, owner confirmation of a
   schedule, and any run against a real workspace.
 - **Notifications, remaining work.** `batten.notify` ships SMTP and generic HTTPS JSON backends and an in-memory send ledger. Not built: the PostgreSQL send ledger (so the Databricks host admits no notification channels), groups, delivery tracking, vendor adapters, and any run against a real relay or provider.
-- **Graph data, remaining work.** `batten.graph` ships with a SQLite store. Not built: the Truss provider (waits on a Truss release with the psycopg 3.3.7 profile), UMF type checking of values, and a shared transaction with relational data.
+- **Graph data, remaining work.** `batten.graph` ships with a SQLite store and a PostgreSQL store for the Databricks host (not run on a workspace). Not built: the Truss provider (waits on a Truss release with the psycopg 3.3.7 profile), UMF type checking of values, and a shared transaction with relational data.
 - **Realtime, remaining work.** `batten.realtime` ships a broker with operator audiences, a ledger-checked server-sent-events route (local host and the deployed Databricks host, single instance), and the `Relay` seam. Not built: a relay that spans instances, any run on a Databricks workspace, browser client subscription, and UMF payload types.
 - **Governed data, remaining work.** `batten.governed` ships a Databricks SQL executor and a local SQLite catalog. Not built: a run against a workspace, token acquisition and refresh for each person, joins and aggregates, and lineage.
 - **AI model, remaining work.** `batten.model` ships aliases, budgets and two HTTPS providers. Not built: a run against a live service, durable spend, streaming, tool use and the `mcp` path for model-started writes.

@@ -333,7 +333,7 @@
         "batten.graph",
         "batten.graph.sqlite"
       ],
-      "summary": "A declared property graph: typed nodes and edges, atomic changes with version preconditions and idempotent receipts, exact edge reads, history and a committed change feed, over a SQLite store.",
+      "summary": "A declared property graph: typed nodes and edges, atomic changes with version preconditions and idempotent receipts, exact edge reads, history and a committed change feed, over a SQLite store; the PostgreSQL store is in postgres-services.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
       "guide": "docs/helix/guide/developer/graph-data.md",
       "tests": [
@@ -655,7 +655,7 @@
         "tests/graph"
       ],
       "gaps": [
-        "The only provider is a SQLite file store for one machine; the Truss provider named in the contract is not built (the psycopg pin fix is merged in Truss but unreleased, ADR-017)",
+        "The Databricks PostgreSQL store has not run on a workspace; there is no Truss provider, and none is planned until a Truss release carries the psycopg 3.3.7 profile (ADR-017)",
         "Values are checked as JSON scalars and lists of scalars, not against UMF types",
         "A graph and a relational table do not share a transaction",
         "No graph query language or algorithms, by design in version 1"
@@ -675,7 +675,8 @@
       ],
       "settings_schema": "docs/helix/02-design/schemas/graph-data.schema.json",
       "implemented_by": [
-        "graph"
+        "graph",
+        "postgres-services"
       ]
     },
     {
@@ -1251,19 +1252,21 @@
       "package": "novirhyza-batten-local",
       "imports": [
         "batten.postgres",
+        "batten.postgres.graph",
         "batten.postgres.permissions"
       ],
-      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, and the permission ledger store with a keyed MAC on every row. The shipped PostgreSQL table provider is umf-postgres.",
+      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, and the graph store. The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
       "guide": null,
       "tests": [
         "tests/stores",
-        "tests/permissions/test_permission_store.py"
+        "tests/permissions/test_permission_store.py",
+        "tests/graph"
       ],
       "gaps": [
         "No guide",
-        "Messaging, services, platform, graph, notify, realtime and vector stores not built",
+        "Messaging, services, platform, notify, realtime and vector stores not built",
         "Not yet run on a Databricks workspace"
       ]
     },

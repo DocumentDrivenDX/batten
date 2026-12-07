@@ -53,7 +53,7 @@ async def test_the_provisioner_without_superuser_installs_roles_schema_and_grant
         [LOGIN],
         [*COMPONENTS, things(THING)],
     )
-    assert done == {"permissions": 1, "things": 1}
+    assert done == {"permissions": 1, "graph": 1, "things": 1}
     flags = rows(
         pg_server,
         name,
@@ -87,9 +87,9 @@ async def test_migrate_is_idempotent_and_concurrent_runs_serialize(
             for _ in range(3)
         )
     )
-    assert all(r == {"permissions": 1, "things": 1} for r in runs)
+    assert all(r == {"permissions": 1, "graph": 1, "things": 1} for r in runs)
     count = rows(pg_server, name, f'SELECT count(*) FROM "{SCHEMA}".store_migrations')
-    assert count == [(2,)]
+    assert count == [(3,)]
 
 
 async def test_adopted_roles_must_exist_and_have_no_privileges(

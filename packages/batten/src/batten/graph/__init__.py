@@ -20,6 +20,7 @@ from ._values import (
     PutNode,
     Receipt,
     Revision,
+    change_digest,
     parse_graph,
 )
 
@@ -39,6 +40,7 @@ __all__ = [
     "PutNode",
     "Receipt",
     "Revision",
+    "change_digest",
     "create_graph",
     "graph",
     "parse_graph",

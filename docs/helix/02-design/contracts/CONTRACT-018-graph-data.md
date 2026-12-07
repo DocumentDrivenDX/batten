@@ -33,9 +33,9 @@ Store an application's entities and relationships as a property graph with typed
 
 ## Scope and Boundaries
 
-Version 1 is create, read and edit of nodes and edges with preconditions and idempotent receipts, history reads and committed feeds. Graph query languages, algorithms and cross-application graphs are outside version 1. The first provider is Truss on PostgreSQL 18; it exposes more than this interface does.
+Version 1 is create, read and edit of nodes and edges with preconditions and idempotent receipts, history reads and committed feeds. Graph query languages, algorithms and cross-application graphs are outside version 1. Providers: a SQLite file store (the local default) and a PostgreSQL store (the Databricks host's, in the stores schema). Truss on PostgreSQL 18 is a possible later provider; it exposes more than this interface does.
 
-Built in `batten.graph` with a SQLite store; see [the guide](../../guide/developer/graph-data.md). The Truss provider is not built. Differences from the first design: the host settings key is `graph_data` (its value is the settings object); `apply` takes changes `PutNode`, `PutEdge`, `DeleteNode`, `DeleteEdge` with an `expect` version precondition (None none, 0 absent, n at version n); `neighbors` returns edges; the client adds `get_node`, `get_edge` and `feed(after)`, a committed change feed in whole commits; a reused `receipt_key` with different changes is `precondition_failed`.
+Built in `batten.graph` with a SQLite store and a PostgreSQL store (`batten.postgres.graph`); see [the guide](../../guide/developer/graph-data.md). The PostgreSQL store has not run on a Databricks workspace. The Truss provider is not built. `Revision.at` is the time the caller asserted, not an ordering key: order and resume by `revision`. Differences from the first design: the host settings key is `graph_data` (its value is the settings object); `apply` takes changes `PutNode`, `PutEdge`, `DeleteNode`, `DeleteEdge` with an `expect` version precondition (None none, 0 absent, n at version n); `neighbors` returns edges; the client adds `get_node`, `get_edge` and `feed(after)`, a committed change feed in whole commits; a reused `receipt_key` with different changes is `precondition_failed`.
 
 ## Normative Surface
 
@@ -66,12 +66,12 @@ address or credential.
 | Type not declared | `unknown_type` | No |
 | Precondition failed | `precondition_failed` | After re-read |
 | Value fails its type | `invalid_value` | No |
-| Backend unavailable | `unavailable` | Yes |
+| Backend unavailable | `unavailable` | Yes, with the same `receipt_key` |
 | Malformed id, key, limit or change | `invalid_request` | No |
 | History or feed without `history` declared | `capability_unavailable` | No |
 | Scope no longer live | `permission_denied` | No |
 
 ## Open Questions
 
-1. How a graph and a relational table in one application share a transaction, if they can.
-2. Which Truss release is first qualified on Batten's `umf-weft` and psycopg versions (ADR-017).
+1. A graph and a relational table do not share a transaction, even in one PostgreSQL database: UMF writes application data in its own worker's transaction. Treat the graph as derived state and write to it with a `receipt_key` taken from the relational record's id and version; a repeated `apply` returns the first receipt or applies once, so a crash between the two writes is repaired by repeating it.
+2. Which Truss release, if any, is later qualified on Batten's `umf-weft` and psycopg versions (ADR-017).
