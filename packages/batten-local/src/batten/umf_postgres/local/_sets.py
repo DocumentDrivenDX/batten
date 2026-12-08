@@ -19,7 +19,14 @@ MAX_NODES = 64
 MAX_DEPTH = 8
 MAX_IN = 64
 MAX_LIMIT = 1000  # the executor's published ceiling
-COMPARE = {"eq": "=", "ne": "<>", "lt": "<", "lte": "<=", "gt": ">", "gte": ">="}
+COMPARE = {
+    "eq": sql.SQL("="),
+    "ne": sql.SQL("<>"),
+    "lt": sql.SQL("<"),
+    "lte": sql.SQL("<="),
+    "gt": sql.SQL(">"),
+    "gte": sql.SQL(">="),
+}
 _SCALAR = (str, int, float, bool)
 
 
@@ -125,7 +132,8 @@ def _predicate(node: Mapping[str, Any]) -> tuple[sql.Composable, list[Any]]:
     ((op, args),) = node.items()
     if op in {"and", "or"}:
         parts = [_predicate(child) for child in args]
-        joined = sql.SQL(f" {op.upper()} ").join(p for p, _ in parts)
+        glue = sql.SQL(" AND ") if op == "and" else sql.SQL(" OR ")
+        joined = glue.join(p for p, _ in parts)
         return sql.SQL("({})").format(joined), [v for _, vs in parts for v in vs]
     if op == "not":
         inner, values = _predicate(args)
@@ -133,7 +141,7 @@ def _predicate(node: Mapping[str, Any]) -> tuple[sql.Composable, list[Any]]:
     field = sql.Identifier(args[0])
     if op == "in":
         return sql.SQL("{} = ANY(%s)").format(field), [list(args[1])]
-    return sql.SQL(f"{{}} {COMPARE[op]} %s").format(field), [args[1]]
+    return sql.SQL("{} {} %s").format(field, COMPARE[op]), [args[1]]
 
 
 def _select(
