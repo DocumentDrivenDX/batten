@@ -64,6 +64,7 @@ ROOTS = {
         "network.egress",
         "network.egress.address",
         "network.egress.https",
+        "ontology.arras_http",
         "permissions",
         "postgres",
         "postgres.permissions",
@@ -133,6 +134,7 @@ ROOTS = {
     "notify.smtp": ("notify",),
     "notify.https": ("notify", "network.egress"),
     "ontology.arras": ("contracts", "ontology"),
+    "ontology.arras_http": ("contracts", "ontology", "network.egress"),
     "capabilities": (
         "contracts",
         "secrets",
