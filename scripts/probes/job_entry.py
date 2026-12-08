@@ -62,4 +62,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    code = main()
+    if code:  # the job runtime reports even SystemExit(0) as a failure
+        raise SystemExit(code)

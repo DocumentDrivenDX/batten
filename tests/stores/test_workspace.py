@@ -67,7 +67,7 @@ async def test_p1_p2_provision_as_the_workspace_identity_over_verified_tls() -> 
     await source.prepare([COMPONENT])
 
     async def work(cur):
-        return cur.connection.info.ssl_in_use
+        return cur.connection.pgconn.ssl_in_use
 
     assert await source.run(work) is True
     await source.aclose()
