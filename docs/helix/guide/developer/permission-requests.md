@@ -106,6 +106,42 @@ the schedule. A graph's reads check `graph/resource/<graph>` and `graph:apply` c
 `graph/write/<graph>`; ontology reads and invocations check their module or action; `services:use`
 checks the declared consumer. Each is a separate request, so revoking one leaves the others.
 
+## Approving on a deployed host
+
+A deployed host refuses a release while a required permission is pending, so approval cannot live
+in that release. Two operator paths share the ledger the host uses
+(`batten.postgres.permissions`, keyed by `BATTEN_LEDGER_KEY`):
+
+```sh
+export BATTEN_DATABASE_URL=...   # TLS, the stores runtime login
+export BATTEN_LEDGER_KEY=...
+batten-databricks permissions list --status pending
+batten-databricks permissions approve <request id or prefix> --as user:ana@example.com
+batten-databricks permissions reject  <request id> --as user:ana@example.com --note "why"
+batten-databricks permissions revoke  <grant or request id> --as user:ana@example.com --reason "why"
+batten-databricks permissions orphans --live-applications live.json   # a JSON list of application ids
+batten-databricks permissions prune --application <id> --as user:ana@example.com --reason "removed"
+```
+
+`--schema` and `--ledger` select the store schema and ledger name. `--as` names the person acting,
+who holds the `operator` role for the command, so the ledger's rules still hold: nobody approves a
+request the host submitted or they wrote (set `authors`, see `DatabricksBindings`), a credential
+needs two different people, and a decision names the version it saw. `orphans` lists applications
+that hold pending requests or live grants but are not in the list you give; `prune` withdraws their
+pending requests and revokes their grants, by explicit command only, because one ledger can serve
+several applications and hosts.
+
+`batten.asgi.approval.approval_app(ledger, identify, roles, origin)` is the portable approval app:
+`GET /api/requests` (what the signed-in approver may decide), `GET /api/grants`, `POST
+/api/requests/{id}/decide`, `POST /api/grants/{id}/revoke`, `GET /api/verify` and one page. The
+subject comes from `identify` and the roles from a `RoleSource` (`StaticRoles`); the request body
+cannot name either. A mutation needs the app's own `Origin` and a JSON body. A person who is not in
+the role table gets one `403`. On Databricks, `batten.hosting.databricks.approval` runs it as its own
+app from a static table of people and roles pinned by SHA-256, with the forwarded-user headers as
+identity (see `examples/permission-approval/databricks`). The app uses the default policy; give it
+the policy a host with custom rules uses. A job run reads the ledger when it starts, so a revoked
+required grant stops the next run; a run already in flight is not stopped.
+
 ## The log
 
 Events are appended with a hash chain: `ledger.verify()` recomputes it, `ledger.events()` exports it.
@@ -114,7 +150,8 @@ cannot fork history. Nothing is deleted.
 
 ## Not built
 
-An approver interface and notifications, a PostgreSQL store and the grant ID in audit frames. The
-profile section is the only way to switch on default-allow; the host's command line has no flag for it.
+Approver notifications, workspace-group roles, a history view and the grant ID in audit frames. The
+approval app and CLI have not run on a Databricks workspace. The profile section is the only way to
+switch on default-allow; the host's command line has no flag for it and a deployed host refuses it.
 Platform plan approval and service `may_bind` stay separate: they are operator actions on the
 platform and the catalog, not requests an application makes, and the application never calls them.

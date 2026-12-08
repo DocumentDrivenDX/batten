@@ -22,7 +22,7 @@ from ._values import (
     make_request,
     narrows,
 )
-from ._view import GrantSet, Item, Pending
+from ._view import GrantSet, Item, Listed, Pending
 
 R = TypeVar("R")
 Clock = Callable[[], datetime]
@@ -418,6 +418,19 @@ class Ledger:
             before = self._before(state, r)
             found.append(Pending(r, state.versions.get(r.id, 0), before))
         return tuple(sorted(found, key=lambda p: p.request.requested_at))
+
+    async def listing(self, application: str | None = None) -> tuple[Listed, ...]:
+        """Every request, oldest first, optionally of one application."""
+        await self._load()
+        state, found = self._state, []
+        for r in state.requests.values():
+            if application is not None and r.application != application:
+                continue
+            ident = state.granted.get(r.id)
+            until = state.grants[ident].valid_until if ident else None
+            version = state.versions.get(r.id, 0)
+            found.append(Listed(r, self._status(state, r.id), version, ident, until))
+        return tuple(sorted(found, key=lambda x: x.request.requested_at))
 
     def _before(self, state: State, r: Request) -> Mapping[str, object] | None:
         for old in state.requests.values():

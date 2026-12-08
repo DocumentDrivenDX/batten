@@ -275,11 +275,16 @@ async def test_messaging_publishes_receives_and_settles(lab: Lab):
         assert got.subscription == name
 
 
-async def test_platform_assets_resolve_to_what_the_deployment_made(lab: Lab):
+@pytest.mark.parametrize("platform_host", ["local", "databricks"], indirect=True)
+async def test_platform_assets_resolve_to_what_the_deployment_made(
+    lab: Lab, platform_host: str
+):
     client = assets(lab.context)
     assert client.requirements() == ("customer-table", "review-table")
     found = await client.resolve("review-table")
     assert found is not None and found.access == ("read", "write")
+    if platform_host == "databricks":  # the handle is opaque: no workspace name in it
+        assert "review_table" not in found.ref and "lab" not in found.ref.split("-")
     assert audited(lab, "platform:resolve:review-table")
 
 

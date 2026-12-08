@@ -144,3 +144,5 @@ def check_stores(settings: Mapping[str, object], plan: StoresPlan | None) -> Non
     listed = plan.components if plan is not None else ()
     if "messaging" in settings and "messaging" not in listed:
         raise ValueError("messaging requires the stores binding to list messaging")
+    if "platform_assets" in settings and "platform" not in listed:
+        raise ValueError("platform assets require the stores binding to list platform")

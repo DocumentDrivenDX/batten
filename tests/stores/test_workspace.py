@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -32,29 +31,20 @@ def setting(name: str) -> str:
     return CONFIG[name.lower()]
 
 
+def credential() -> str:
+    from databricks.sdk import WorkspaceClient
+
+    profile = CONFIG.get("profile")
+    if CONFIG.get("token"):  # inside a job: a bearer token handed over by the job entry
+        client = WorkspaceClient(host=CONFIG["workspace_url"], token=CONFIG["token"])
+    else:
+        client = WorkspaceClient(profile=profile) if profile else WorkspaceClient()
+    return str(client.postgres.generate_database_credential(setting("ENDPOINT")).token)
+
+
 async def token() -> str:
     """A fresh database credential for every new connection (P3)."""
-    process = await asyncio.create_subprocess_exec(
-        "databricks",
-        "--profile",
-        setting("PROFILE"),
-        "-o",
-        "json",
-        "database",
-        "generate-database-credential",
-        "--json",
-        json.dumps({
-            "request_id": os.urandom(8).hex(),
-            "instance_names": [setting("INSTANCE")],
-        }),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
-    out, _ = await process.communicate()
-    if process.returncode:
-        raise RuntimeError("credential unavailable")
-    value: str = json.loads(out)["token"]
-    return value
+    return await asyncio.to_thread(credential)
 
 
 def conninfo() -> str:
@@ -64,7 +54,7 @@ def conninfo() -> str:
         dbname=setting("DATABASE"),
         user=setting("USER"),
         sslmode="verify-full",
-        sslrootcert="system",
+        sslrootcert=CONFIG.get("sslrootcert", "system"),
     )
 
 
@@ -77,12 +67,9 @@ async def test_p1_p2_provision_as_the_workspace_identity_over_verified_tls() -> 
     await source.prepare([COMPONENT])
 
     async def work(cur):
-        await cur.execute(
-            "SELECT current_user, ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"
-        )
-        return await cur.fetchone()
+        return cur.connection.pgconn.ssl_in_use
 
-    assert (await source.run(work))[1] is True
+    assert await source.run(work) is True
     await source.aclose()
 
 
@@ -105,7 +92,7 @@ async def test_p3_p7_connections_outlive_a_token_and_prepare_nothing() -> None:
 
 
 async def test_first_call_after_restart() -> None:
-    """P4: after the script stopped and started the instance, the first run succeeds."""
+    """P4: after the endpoint suspended and the script waited for it, the first run succeeds."""
     source = ConnectionSource(SourceSettings(conninfo(), SCHEMA), password=token)
     await source.prepare([COMPONENT])
 

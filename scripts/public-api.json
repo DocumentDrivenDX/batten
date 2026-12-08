@@ -118,6 +118,21 @@
     "create_app",
     "create_registry"
   ],
+  "batten.asgi.approval": [
+    "ApprovalApp",
+    "Identify",
+    "RoleSource",
+    "StaticRoles",
+    "approval_app",
+    "decision_id"
+  ],
+  "batten.hosting.databricks.approval": [
+    "Approvers",
+    "create_approval_app",
+    "forwarded_identify",
+    "load_approvers",
+    "main"
+  ],
   "batten.hosting.databricks.identity": [
     "DatabricksIdentities",
     "ForwardedPeople",
@@ -580,6 +595,7 @@
     "AssetRef",
     "Assets",
     "AssetsContext",
+    "Audit",
     "Authority",
     "Change",
     "Context",
@@ -588,6 +604,7 @@
     "Inspector",
     "Ledger",
     "Manifest",
+    "NativeUnsettled",
     "Observed",
     "Output",
     "Package",
@@ -612,6 +629,20 @@
   "batten.platform.local": [
     "FORMAT",
     "LocalFilesProvider"
+  ],
+  "batten.platform.databricks": [
+    "FORMAT",
+    "PROVIDER",
+    "Binding",
+    "BundleApi",
+    "BundleProvider",
+    "Check",
+    "Limits",
+    "Marker",
+    "Operation",
+    "ReadOnly",
+    "ResourceState",
+    "RunState"
   ],
   "batten.platform.sqlite": [
     "SqliteLedger"
@@ -666,6 +697,7 @@
     "LOCAL_APPROVER",
     "LOCAL_POLICY",
     "Ledger",
+    "Listed",
     "LiveGrants",
     "MemoryStore",
     "Pending",
@@ -701,6 +733,7 @@
     "run_cases"
   ],
   "batten.chromium.config": [
+    "NOSANDBOX",
     "ChromiumConfig",
     "SourceConfig",
     "build_browser_binding",
@@ -749,5 +782,41 @@
   "batten.postgres.vector": [
     "COMPONENT",
     "PostgresVectorStore"
+  ],
+  "batten.lakebase": [
+    "LakebaseCredentials",
+    "LakebaseEndpoint",
+    "LakebaseError",
+    "LakebasePin"
+  ],
+  "batten.umf_postgres.hosted": [
+    "HostedConnection",
+    "NotConnected",
+    "dsn_connection",
+    "lakebase_connection",
+    "require_tls_dsn"
+  ],
+  "batten.umf_postgres.hosted_tables": [
+    "HostedTables",
+    "host_material",
+    "read_installation"
+  ],
+  "batten.umf_postgres.local.provision": [
+    "FLAGS",
+    "GUARD_ROLES",
+    "create_guard_roles",
+    "create_login_role",
+    "flags_of",
+    "grant_runtime",
+    "preflight"
+  ],
+  "batten.umf_postgres.local.tables": [
+    "apply_upgrade",
+    "install_tables",
+    "plan_upgrade"
+  ],
+  "batten.postgres.platform": [
+    "COMPONENT",
+    "PostgresLedger"
   ]
 }

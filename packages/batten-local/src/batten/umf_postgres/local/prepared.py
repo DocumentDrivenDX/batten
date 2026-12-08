@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 from umf_codegen import compile_table_deployment
 
 from . import settled
+from .provision import create_guard_roles
 
 _FIELDS = {
     "format",
@@ -123,13 +124,16 @@ class GuardedPostgres:
             server.cleanup()
 
     def _install(
-        self, connection: psycopg.Connection[Any], steps: list[str], *, seed: bool
+        self,
+        connection: psycopg.Connection[Any],
+        steps: list[str],
+        *,
+        seed: bool,
+        adopt_roles: bool = False,
     ) -> None:
         if connection.info.server_version // 10000 != 18:
             raise ValueError("PostgreSQL 18 required")
-        connection.execute("CREATE ROLE batten_guard_owner NOLOGIN")
-        connection.execute("CREATE ROLE batten_guard_runner NOLOGIN")
-        connection.execute("CREATE ROLE batten_guard_batch NOLOGIN")
+        create_guard_roles(connection, adopt=adopt_roles)
         connection.execute("CREATE SCHEMA app_data")
         for statement in steps:
             connection.execute(cast(LiteralString, statement))

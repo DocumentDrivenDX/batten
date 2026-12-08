@@ -82,6 +82,25 @@ class LocalFilesProvider:
     async def ready(self, ref: str, predicate: Ref) -> bool:
         return await asyncio.to_thread(self._dir(ref).is_dir)
 
+    async def check(self, package: str, files: Mapping[str, bytes]) -> None:
+        self._dir(package)
+        for name in files:
+            self._safe(name)
+
+    def supports_predicates(self, predicates: set[Ref]) -> bool:
+        return True  # existence is the only check
+
+    def output(self, native: str, output: str) -> str:
+        return native
+
+    def opaque(self, ref: str) -> str:
+        return ref
+
+    async def run_phase(
+        self, package: str, digest: str, phase: str, run_key: str
+    ) -> str:
+        raise AssetError("asset_unsupported", "initialization phase")
+
     async def permits(self, ref: str, access: tuple[str, ...]) -> bool:
         if self._grants is None:
             return True

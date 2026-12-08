@@ -47,7 +47,10 @@ def cli(*args: str) -> str:
 
 def deploy() -> str:
     spec = json.dumps({"name": APP, "description": "batten identity probe; delete me"})
-    cli("apps", "create", "--json", spec, "--no-wait")
+    existing = {a["name"] for a in json.loads(cli("apps", "list", "-o", "json"))}
+    if APP not in existing:
+        # `create` waits until the app's compute is active; `deploy` refuses before that.
+        cli("apps", "create", "--json", spec)
     user = json.loads(cli("current-user", "me", "-o", "json"))["userName"]
     path = f"/Workspace/Users/{user}/{APP}"
     with tempfile.TemporaryDirectory() as staged:

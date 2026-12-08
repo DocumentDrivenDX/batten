@@ -50,6 +50,9 @@ def edge(source: str, target: str, symbol: str) -> None:
                     "importlib.metadata",
                     "version",
                 ),
+                # The operator's `databricks` CLI for bundle deploys: an argument list, no
+                # shell, no application input in it (reviewed with the platform CLI).
+                ("batten.hosting.databricks._bundle", "subprocess", "run"),
             }
             and not (source in CHROMIUM_PROCESS and target == "subprocess")
             and not (
@@ -72,6 +75,15 @@ def edge(source: str, target: str, symbol: str) -> None:
             raise ValueError(f"{source}: private platform API")
 
 
+DEPLOYMENT_ENTRY_POINTS = {
+    "batten.hosting.databricks.__main__",
+    "batten.hosting.databricks._permissions_cli",
+    "batten.hosting.databricks.approval",
+    "batten.hosting.databricks._relational",
+    "batten.hosting.databricks._platform_cli",
+}
+
+
 def effects(tree: ast.AST, name: str) -> None:
     aliases: dict[str, str] = {}
     for statement in ast.walk(tree):
@@ -88,7 +100,7 @@ def effects(tree: ast.AST, name: str) -> None:
     deployment_inputs = {
         node.value
         for node in ast.walk(tree)
-        if name == "batten.hosting.databricks.__main__"
+        if name in DEPLOYMENT_ENTRY_POINTS
         and isinstance(node, ast.Subscript)
         and isinstance(node.ctx, ast.Load)
         and ast.unparse(node.value) == "os.environ"
@@ -106,6 +118,20 @@ def effects(tree: ast.AST, name: str) -> None:
             "BATTEN_IDENTITY_VERIFICATION",
             "DATABRICKS_HOST",
             "DATABRICKS_APP_PORT",
+            "DATABRICKS_CLIENT_ID",
+            "ENDPOINT_NAME",
+            "PGHOST",
+            "PGPORT",
+            "PGDATABASE",
+            "PGUSER",
+            "PGPASSWORD",
+            "BATTEN_LAKEBASE_CA_FILE",
+            "BATTEN_PLATFORM_DATABASE_URL",
+            "BATTEN_PLATFORM_KEY",
+            "DATABRICKS_CONFIG_PROFILE",
+            "BATTEN_APPROVERS_FILE",
+            "BATTEN_APPROVERS_SHA256",
+            "BATTEN_STORE_SCHEMA",
         }
     }
     for node in ast.walk(tree):

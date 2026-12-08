@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -27,6 +28,18 @@ class AssetError(Exception):
         code = code if code in CODES else "asset_denied"  # e.g. permission_denied
         super().__init__(code)
         self.code, self.detail = code, detail
+
+
+class NativeUnsettled(Exception):
+    """A native call failed after it may have taken effect. `operation` is the native
+    operation ID and `resources` the partial native resource IDs, for the receipt."""
+
+    def __init__(
+        self, operation: str = "", resources: Mapping[str, str] | None = None
+    ) -> None:
+        super().__init__("native effect unsettled")
+        self.operation = operation
+        self.resources = dict(resources or {})
 
 
 @dataclass(frozen=True)
@@ -60,6 +73,7 @@ class Package:
     sources: tuple[Ref, ...]
     outputs: tuple[Output, ...]
     depends_on: tuple[str, ...]
+    initialize: tuple[str, ...] = ()  # planned initialization phases, in order
 
 
 @dataclass(frozen=True)
@@ -176,7 +190,15 @@ def _package(value: object) -> Package:
         sources,
         outputs,
         _strings(item["depends_on"], "package"),
+        _phases(item["initialize"]) if "initialize" in item else (),
     )
+
+
+def _phases(value: object) -> tuple[str, ...]:
+    found = _strings(value, "initialize")
+    if not all(re.fullmatch(r"[a-z][a-z0-9_]{0,62}", name) for name in found):
+        raise _bad("initialize")
+    return found
 
 
 def _source(value: object) -> Source:
@@ -251,9 +273,12 @@ def parse_release(settings: object) -> Release:
 
 def source_digest(package: Package) -> str:
     """The digest of a package's complete source closure and format."""
-    return digest_of([
+    closure: list[object] = [
         package.format.id,
         package.format.version,
         package.entry.id,
         sorted((s.id, s.sha256) for s in package.sources),
-    ])
+    ]
+    if package.initialize:  # absent for a package without phases, so old digests hold
+        closure.append(list(package.initialize))
+    return digest_of(closure)

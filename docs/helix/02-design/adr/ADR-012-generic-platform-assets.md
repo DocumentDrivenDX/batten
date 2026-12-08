@@ -88,3 +88,9 @@ it does not qualify Batten's adapter or a selected CLI/API cohort.
 
 Preserves hexagonal architecture, platform adapter ownership and typed file
 configuration. No framework, runtime dependency or deployment authorization is added.
+
+## Note: module name and the operator/application split
+
+The provider is named `batten.databricks.platform` in receipts, but its module is
+`batten.platform.databricks`, following `batten.jobs.databricks`. Apply runs in the operator's CLI
+under a deployer identity; the application's service wraps the provider read-only and only inspects.
