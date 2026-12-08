@@ -736,11 +736,25 @@ The UMF compiler is a separate repository and is not edited here. For profile `/
 11. **Receipt retention and horizon** (3.6a). Recommend adopting an `issued_at` on the call, a 30-day
     default retention and a horizon row, so a pruned key can never run twice. Alternative: keep
     receipts forever in v1 and defer pruning, accepting unbounded growth.
-12. **Relationship to Fireweed.** Recommend keeping the reply as designed here (flat arrays,
-    host-built SQL) but aligning names (`expect`, `limit`, `assert`, `request_expired`-style
-    horizon) so a later move to a Fireweed program is mechanical. Decide with the compiler owners
-    whether the worker reply should instead be a Fireweed program, and whether Batten should call a
-    Fireweed executor on Lakebase; either still needs the same-database proof of 4.3.
+12. **Relationship to Fireweed: one family, two executors.** Recommend sharing the statement
+    vocabulary, not the executors, and doing it in stages:
+    1. Keep this design, with names aligned to Fireweed (`expect`, `limit`, `assert`, typed
+       rejections with the statement index, a request horizon).
+    2. Run a spike: write "submit a week, lock its entries, message the short ones" as a Fireweed
+       program and list what it lacks (identity and role gating, ledger-gated messages,
+       serializable semantics, deferred foreign keys, receipts carrying message IDs).
+    3. Then, with the compiler owners, decide whether the worker reply becomes that program, a
+       staged message becoming an `insert` into a queue in the same schema (the outbox), and whether
+       a Fireweed executor can serve Lakebase. Either way the same-database proof of 4.3 applies.
+
+    Isolation is part of the declared profile, not an implementation detail: Batten's action runs
+    `SERIALIZABLE` under an advisory lock, Fireweed runs read-committed with row locks and `assert`.
+    A program that is correct under one can race under the other, so the shared vocabulary states
+    each executor's isolation level and a program declares the weakest it tolerates. Performance
+    differences (Fireweed's unprepared, pipelined statements; Batten's threaded synchronous
+    connection) stay implementation details.
+
+    **How to share it (see section 11).** As a UMF extension package, defined in the UMF repository.
 
 ## 10. Prior art: the Fireweed DSL
 
@@ -764,3 +778,27 @@ this note's outbox. What this note takes from it:
 What is deliberately not taken: Fireweed runs at read-committed isolation with row locks and retries
 deadlocks, while Batten's action runs `SERIALIZABLE` under an advisory lock, so its concurrency
 rules do not carry over; and its queues are its own tables, not Batten's messaging store.
+
+## 11. Defining the shared vocabulary in UMF
+
+Both projects already register UMF extension packages: Batten's three (CONTRACT-014, schema format
+`umf-extension-package`, a JSON Schema validating a payload under `extensions`, semantic validators a
+separate obligation) and Fireweed's `fireweed.space` (API-009, with a `Semantics` that derives host
+capabilities and refuses a document whose extension it cannot check). CONTRACT-014 also says a
+portable application "can use versioned vocabularies for actions, rules or UI", and the worker is
+generated from such a vocabulary. So the shared vocabulary is one more package, owned by UMF, not by
+either host. This section only describes the shape; I have not read the UMF repository, and the
+names are placeholders.
+
+| Piece | Content | Owner |
+| --- | --- | --- |
+| Package `umf.program` (placeholder) | JSON Schema for a program: ordered statements (`insert`, `update`, `delete`, `assert`), addressing by key or flat `where`, `expect`, `limit`, typed rejection reasons with the statement index, bounded counts | UMF |
+| Program semantics | Atomic all-or-nothing, later statements see earlier ones, request id with fingerprint and replay, horizon and expiry, known versus unknown outcome | UMF, as normative text |
+| Isolation and capability profile | Each executor declares `isolation: serializable | read_committed` and which statements it supports; a program declares the weakest isolation it tolerates and needs; admission refuses a mismatch | UMF vocabulary, declared by each host through its `Semantics`-style capabilities |
+| Message statement | An `insert` into a queue that the program's executor co-locates with the tables; Batten's ledger gating and `transactional_publish` conformance stay Batten's | Batten extension over `umf.program` |
+| Compiler | Emits the worker (or the program) from the action vocabulary | UMF compiler |
+| Executors | Batten's guard-transaction executor (host-built SQL, receipts, identity) and Fireweed's `PgExecutor` | Each host project |
+
+A conformance suite shipped with the package (programs plus expected results and rejections) is what
+makes "same family" checkable; each executor runs it, and the isolation profile says which cases
+apply.
