@@ -62,7 +62,7 @@ volume. It is stdlib only: the host supplies a `FilesApi` (one blocking request 
 `batten.hosting.databricks` supplies the `http.client` transport and the operator's
 `volumesBinding`. Tests run it against `batten.databricks.volumes.fake.FakeFilesApi`, which models
 only documented behaviour; every assumption about what the service does is a named switch there.
-**It has not run against a workspace.** Probes P1 to P14 (`batten.hosting.databricks._probes`)
+**It has not worked against a workspace.** On the dev workspace (2026-12-08) every Files API 3.0 call was refused or answered 404: the service says the 3.0 API is not enabled, and an administrator must switch that preview on. Probes P1 to P14 (`batten.hosting.databricks._probes`)
 ask what the service really does; until a run changes `PROVEN_ON_WORKSPACE`, the adapter claims
 only reads, ranges, digest-verified transfers and multipart upload. A requirement for
 `create_only`, `conditional_replace` or `conditional_delete` is refused at admission, and
