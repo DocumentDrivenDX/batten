@@ -111,3 +111,34 @@ async def test_hook_without_a_scope_is_denied_and_never_runs():
     assert (result.status, result.code) == ("denied", "no_scope")
     assert ran == [] and echo.calls == 0
     await host.aclose()
+
+
+async def test_invoke_scoped_opens_a_scope_for_the_call_and_closes_it():
+    async def hook(call, context, proceed):
+        secret = await context.secrets().resolve("crm-api")
+        inner = await proceed()
+        return OperationOutcome(
+            "succeeded", inner.invocation, {"len": len(secret.reveal()), **inner.result}
+        )
+
+    host, capture, echo = await build({"a": hook})
+    result = await host.invoke_scoped(OperationCall("a", {}, ALEX))
+    assert result.status == "succeeded" and result.result == {"len": 22, "inner": "a"}
+    assert ("secret:crm-api", "resolved") in capture.frames
+    assert host._scopes == {}  # closed after the call
+    passthrough = await host.invoke_scoped(OperationCall("b", {}, ALEX))
+    assert passthrough.result == {"inner": "b"} and echo.calls == 2
+    await host.aclose()
+
+
+async def test_invoke_scoped_refuses_when_no_scope_can_be_opened():
+    host, capture, echo = await build({"a": lambda call, context, proceed: proceed()})
+    held = [await host.open_scope(ALEX, f"req-{n}") for n in range(2)]  # the limit is 2
+    busy = await host.invoke_scoped(OperationCall("a", {}, ALEX))
+    assert (busy.status, busy.code) == ("unavailable", "limit_exceeded")
+    assert echo.calls == 0 and ("a", "unavailable") in capture.frames
+    for scope in held:
+        await host.close_scope(scope)
+    await host.aclose()
+    closed = await host.invoke_scoped(OperationCall("a", {}, ALEX))
+    assert (closed.status, closed.code) == ("denied", "not_admitted")
