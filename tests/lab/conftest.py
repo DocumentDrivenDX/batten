@@ -3,6 +3,7 @@ from `capability-lab.operator.json`. Nothing here is application code."""
 
 import hashlib
 import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,10 +42,11 @@ from batten.messaging.codecs import JsonUtf8Codec
 from batten.messaging.sqlite import SqliteMessageStore
 from batten.model import AliasBinding, Budget, Reply, Spend
 from batten.network.egress import Caps, RawResponse
-from batten.notify import ChannelBinding, Template
+from batten.notify import ChannelBinding, SendLedger, Template
 from batten.notify import Limits as NotifyLimits
 from batten.notify.memory import MemoryDirectory, MemorySendLedger, Outbox
 from batten.ontology.arras import ArrasBackend
+from batten.ontology.arras_http import ArrasHttpBackend, parse_arras_binding
 from batten.platform import (
     Approval,
     Context,
@@ -54,6 +56,10 @@ from batten.platform import (
 )
 from batten.platform.local import LocalFilesProvider
 from batten.platform.sqlite import SqliteLedger
+from batten.postgres import ConnectionSource, SourceSettings, StoreFamily
+from batten.postgres.notify import PostgresSendLedger
+from batten.postgres.services import PostgresBindingStore
+from batten.postgres.vector import PostgresVectorStore
 from batten.realtime import AudienceAccess, Broker
 from batten.services import parse_catalog
 from batten.services.sqlite import SqliteBindingStore
@@ -61,6 +67,9 @@ from batten.storage import Limits as StorageLimits
 from batten.storage import StorageProvider
 from batten.storage.local import create_store, initialize
 from batten.vector.sqlite import SqliteVectorStore
+from pgrelay import PgRelayBus
+from pgsupport import SCHEMA
+from stub_arras import StubArras
 
 LAB = Path(__file__).resolve().parents[2] / "examples/capability-lab"
 SETTINGS = json.loads((LAB / "capability-lab.settings.json").read_text())["settings"]
@@ -201,8 +210,56 @@ def realtime_relay(request: pytest.FixtureRequest) -> str:
 
 
 @pytest.fixture
-def bus(realtime_relay: str) -> MemoryRelayBus | None:
-    return MemoryRelayBus(clock) if realtime_relay == "memory-bus" else None
+async def bus(
+    request: pytest.FixtureRequest, realtime_relay: str
+) -> AsyncIterator[MemoryRelayBus | PgRelayBus | None]:
+    """The shared bus for `memory-bus`, or one PostgreSQL database for `postgres-bus`."""
+    if realtime_relay == "postgres-bus":
+        shared = PgRelayBus(request.getfixturevalue("store_database"), clock, True)
+        yield shared
+        await shared.aclose()
+    else:
+        yield MemoryRelayBus(clock) if realtime_relay == "memory-bus" else None
+
+
+@pytest.fixture
+def send_ledger_kind(request: pytest.FixtureRequest) -> str:
+    """`memory` or `postgres`: the send ledger behind the lab's notification channel."""
+    return str(getattr(request, "param", "memory"))
+
+
+@pytest.fixture
+def ontology_kind(request: pytest.FixtureRequest) -> str:
+    """`session` (in-process Arras) or `http` (an Arras host over the egress transport)."""
+    return str(getattr(request, "param", "session"))
+
+
+def ontology_binding(kind: str, session: "Session") -> OntologyBindingConfig:
+    if kind == "session":
+        return OntologyBindingConfig(ArrasBackend(lambda actor: session))
+    http = OPERATOR["ontology"]["http"]
+    arras = StubArras(
+        {http["token"]: "sam"},
+        {"sam": {"shop"}},
+        {"sam": {"shop/place_order"}},
+    )
+    return OntologyBindingConfig(
+        ArrasHttpBackend(parse_arras_binding(http["settings"]), Tokens(), arras)
+    )
+
+
+@pytest.fixture
+async def send_ledger(
+    request: pytest.FixtureRequest, send_ledger_kind: str
+) -> AsyncIterator[SendLedger]:
+    if send_ledger_kind == "memory":
+        yield MemorySendLedger(clock)
+        return
+    source = ConnectionSource(
+        SourceSettings(request.getfixturevalue("store_database"), SCHEMA, max_size=4)
+    )
+    yield PostgresSendLedger(source, "lab.app", clock=clock)
+    await source.aclose()
 
 
 # Every provider the lab's declared storage is run against; the declaration never changes.
@@ -232,19 +289,44 @@ async def storage_provider(kind: str, tmp_path: Path) -> StorageProvider:
     raise ValueError(kind)
 
 
+@pytest.fixture(
+    params=["sqlite", pytest.param("postgres", marks=pytest.mark.integration)]
+)
+def stores(request: pytest.FixtureRequest) -> StoreFamily | None:
+    """The PostgreSQL store family the lab's stateful stores run on, or None for SQLite."""
+    if request.param == "sqlite":
+        return None
+    family: StoreFamily = request.getfixturevalue("store_family")
+    return family
+
+
 @pytest.fixture(params=STORAGE_KINDS)
-async def bindings(request, tmp_path: Path, bus: MemoryRelayBus | None):
+async def bindings(
+    request,
+    tmp_path: Path,
+    bus: MemoryRelayBus | PgRelayBus | None,
+    stores: StoreFamily | None,
+    send_ledger: SendLedger,
+    ontology_kind: str,
+):
     """Every provider the lab needs, keyed by `HostCapabilities` argument."""
     provider = await storage_provider(request.param, tmp_path)
     await provider.prepare()
     try:
-        yield await bindings_for(tmp_path, provider, bus)
+        yield await bindings_for(
+            tmp_path, provider, bus, stores, send_ledger, ontology_kind
+        )
     finally:
         await provider.aclose()
 
 
 async def bindings_for(
-    tmp_path: Path, provider: StorageProvider, bus: MemoryRelayBus | None = None
+    tmp_path: Path,
+    provider: StorageProvider,
+    bus: MemoryRelayBus | PgRelayBus | None = None,
+    family: StoreFamily | None = None,
+    send_ledger: SendLedger | None = None,
+    ontology_kind: str = "session",
 ) -> dict[str, object]:
     notify, gov = OPERATOR["notify"], OPERATOR["governed"]
     svc, brw, mdl = OPERATOR["services"], OPERATOR["browser"], OPERATOR["model"]
@@ -266,7 +348,7 @@ async def bindings_for(
                 secret_hosts={"crm-api": frozenset({"api.crm.example.com"})},
             ),
         ),
-        "ontology": OntologyBindingConfig(ArrasBackend(lambda actor: session)),
+        "ontology": ontology_binding(ontology_kind, session),
         "jobs": JobsBindingConfig(StoreBackend(SqliteStore(tmp_path / "jobs.db"))),
         "notify": NotifyBindingConfig(
             {
@@ -277,7 +359,7 @@ async def bindings_for(
             MemoryDirectory({
                 (who, "email"): address for who, address in notify["directory"].items()
             }),
-            MemorySendLedger(clock),
+            send_ledger or MemorySendLedger(clock),
         ),
         "graph": GraphBindingConfig(SqliteGraphStore(tmp_path / "graph.db")),
         "realtime": RealtimeBindingConfig(
@@ -290,7 +372,11 @@ async def bindings_for(
         "model": ModelBindingConfig(
             {"summarize": alias, "extract": alias}, Spend(clock)
         ),
-        "vector": VectorBindingConfig(SqliteVectorStore(tmp_path / "vectors.db")),
+        "vector": VectorBindingConfig(
+            SqliteVectorStore(tmp_path / "vectors.db")
+            if family is None
+            else PostgresVectorStore(family.source, family.scope)
+        ),
         "messaging": MessagingBindingConfig(
             SqliteMessageStore(tmp_path / "messages.db", clock),
             {"review-json-v1": JsonUtf8Codec()},
@@ -300,7 +386,9 @@ async def bindings_for(
         "platform": await platform(tmp_path),
         "services": ServicesBindingConfig(
             parse_catalog(svc["catalog"]),
-            SqliteBindingStore(tmp_path / "bindings.db"),
+            SqliteBindingStore(tmp_path / "bindings.db")
+            if family is None
+            else PostgresBindingStore(family.source, family.scope),
             svc["deployment"],
             set(svc["admitted"]).__contains__,
             lambda who, export: who in svc["granted"],
@@ -328,12 +416,12 @@ class Lab:
     transport: Transport
     outbox: Outbox
     broker: Broker
-    bus: MemoryRelayBus | None
+    bus: MemoryRelayBus | PgRelayBus | None
     services: ServicesBindingConfig
 
 
 @pytest.fixture
-async def lab(bindings, bus: MemoryRelayBus | None) -> Lab:
+async def lab(bindings, bus: MemoryRelayBus | PgRelayBus | None) -> Lab:
     capture = Capture()
     caps = HostCapabilities(Gate(), capture, SETTINGS, **bindings)
     scope = ExecutionScope(ArtifactRef("lab", "d"), Actor("sam"), "req-1", 10**9, "l")

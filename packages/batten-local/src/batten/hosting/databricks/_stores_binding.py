@@ -6,7 +6,9 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
+
+from batten.realtime import Audience
 
 STORES_PROVIDER = "batten.postgres.stores"
 STORES_REQUIREMENT = "capability-state"
@@ -32,6 +34,10 @@ BINDING_FIELDS = {
     "settings",
 }
 SETTING_FIELDS = {"schema", "components", "sharesApplicationData"}
+# Operator settings for stores-backed capabilities: `notify` is the notification binding
+# (channels, templates, limits; see `_notify.py`), `realtime` holds the per-channel
+# `audiences` ("everyone" or a list of subjects). Each needs its component listed.
+OPTIONAL_FIELDS = {"notify": "notify", "realtime": "realtime"}
 
 
 @dataclass(frozen=True)
@@ -40,6 +46,8 @@ class StoresPlan:
 
     schema: str
     components: tuple[str, ...]
+    notify: Mapping[str, object] | None = None
+    audiences: Mapping[str, Audience] | None = None
 
 
 def stores_plan(
@@ -58,7 +66,7 @@ def stores_plan(
         not isinstance(binding, dict)
         or not isinstance(settings, dict)
         or set(binding) != BINDING_FIELDS
-        or set(settings) != SETTING_FIELDS
+        or not SETTING_FIELDS <= set(settings) <= SETTING_FIELDS | set(OPTIONAL_FIELDS)
     ):
         raise ValueError("unsupported stores binding")
     schema, components = settings["schema"], settings["components"]
@@ -84,7 +92,50 @@ def stores_plan(
         or len(set(components)) != len(components)
     ):
         raise ValueError("unsupported stores binding")
-    return StoresPlan(schema, tuple(components))
+    for field, component in OPTIONAL_FIELDS.items():
+        if field in settings and component not in components:
+            raise ValueError(f"stores binding {field} needs the {component} component")
+    notify = settings.get("notify")
+    if "notify" in settings and not isinstance(notify, dict):
+        raise ValueError("unsupported stores binding")
+    return StoresPlan(
+        schema,
+        tuple(components),
+        cast("Mapping[str, object] | None", notify),
+        _audiences(settings["realtime"]) if "realtime" in settings else None,
+    )
+
+
+def _audiences(value: object) -> dict[str, Audience]:
+    """`{"audiences": {"<channel>": "everyone" | ["<subject>", ...]}}`; errors name no
+    values."""
+    found = value.get("audiences") if isinstance(value, dict) else None
+    if not isinstance(found, dict) or set(cast("dict[str, Any]", value)) != {
+        "audiences"
+    }:
+        raise ValueError("unsupported stores binding realtime")
+    audiences: dict[str, Audience] = {}
+    for channel, who in cast("dict[object, object]", found).items():
+        if not isinstance(channel, str):
+            raise ValueError("unsupported stores binding realtime")
+        if who == "everyone":
+            audiences[channel] = "everyone"
+        elif isinstance(who, list) and all(
+            isinstance(w, str) for w in cast("list[object]", who)
+        ):
+            audiences[channel] = frozenset(cast("list[str]", who))
+        else:
+            raise ValueError("unsupported stores binding realtime audience")
+    return audiences
+
+
+def check_declared(declared: set[str], plan: StoresPlan | None) -> StoresPlan | None:
+    """Notification channels need the stores binding's `notify` setting (their send ledger)."""
+    if "channels" in declared and (plan is None or plan.notify is None):
+        raise ValueError(
+            "notification channels need the stores binding's notify setting"
+        )
+    return plan
 
 
 def check_stores(settings: Mapping[str, object], plan: StoresPlan | None) -> None:

@@ -17,7 +17,7 @@ from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_sche
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, read_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
 
-from ._stores_binding import StoresPlan, stores_plan
+from ._stores_binding import StoresPlan, check_declared, stores_plan
 
 PROFILE = "umf.app.hosted-postgres/1"
 MODULE = {"id": "batten.databricks.apps", "version": "0.1.0"}
@@ -34,8 +34,6 @@ JOBS_REQUIREMENTS = {
     "schedules": "batten.jobs.schedules",
 }
 CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0"}
-# Admit declared capabilities backed by a host provider. Object storage needs an
-# operator binding, realtime uses one instance, and messaging uses the store schema.
 CAPABILITY_REQUIREMENTS = {
     "secrets": "batten.secrets",
     "connections": "batten.network.egress",
@@ -44,6 +42,9 @@ CAPABILITY_REQUIREMENTS = {
     "model": "batten.model",
     "storage": "batten.storage.objects",
     "realtime": "batten.realtime.channels",
+    "channels": "batten.notify",
+    "vector_search": "batten.search.vector",
+    "service_binding": "batten.services.binding",
     "messaging": "batten.messaging.channels",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
@@ -403,7 +404,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     plan = _jobs_plan(
         host["bindings"][1:count], jobs_extras, consumer, operations, people
     )
-    stores = stores_plan(host["bindings"][count:], consumer, resource)
+    stores = check_declared(
+        set(extras), stores_plan(host["bindings"][count:], consumer, resource)
+    )
     settings = {name: _setting(name, entry) for name, entry in extras.items()}
     return Deployment(
         artifact,

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "batten.services.binding.settings",
+  "title": "Service binding requirement settings",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "consumer"
+  ],
+  "properties": {
+    "consumer": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The application revision ID, in the operator's catalog, that consumes services."
+    }
+  }
+}

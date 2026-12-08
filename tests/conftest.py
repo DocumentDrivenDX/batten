@@ -18,11 +18,11 @@ import pytest
 from batten.postgres import ConnectionSource, SourceSettings, StoreFamily, migrate
 from batten.postgres.permissions import LedgerKeys
 from pgsupport import (
-    COMPONENTS,
     LOGIN,
     PROVISIONER,
     SCHEMA,
     TEMPLATE,
+    TEMPLATE_COMPONENTS,
     PgServer,
 )
 from psycopg import sql
@@ -68,12 +68,19 @@ def pg_server() -> Iterator[PgServer]:
                         sql.Identifier(TEMPLATE), sql.Identifier(PROVISIONER)
                     )
                 )
+            with psycopg.connect(
+                pg.conninfo("postgres", TEMPLATE), autocommit=True
+            ) as t:
+                t.execute("CREATE EXTENSION vector")
             # A thread of its own: a loop may already be running in the caller.
             with ThreadPoolExecutor(1) as pool:
                 pool.submit(
                     asyncio.run,
                     migrate(
-                        pg.conninfo(PROVISIONER, TEMPLATE), SCHEMA, [LOGIN], COMPONENTS
+                        pg.conninfo(PROVISIONER, TEMPLATE),
+                        SCHEMA,
+                        [LOGIN],
+                        TEMPLATE_COMPONENTS,
                     ),
                 ).result()
             yield pg
@@ -129,7 +136,7 @@ def ledger_keys() -> LedgerKeys:
 @pytest.fixture
 async def store_source(store_database: str) -> AsyncIterator[ConnectionSource]:
     source = ConnectionSource(SourceSettings(store_database, SCHEMA, max_size=4))
-    await source.prepare(COMPONENTS)
+    await source.prepare(TEMPLATE_COMPONENTS)
     yield source
     await source.aclose()
 

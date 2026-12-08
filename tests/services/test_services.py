@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from batten.capabilities import HostCapabilities, ServicesBindingConfig
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
+from batten.postgres.services import PostgresBindingStore
 from batten.services import (
     Binder,
     Limits,
@@ -275,9 +276,20 @@ def scope(who="sam"):
     return ExecutionScope(ArtifactRef("a", "d"), Actor(who), "req-1", 10**9, "l")
 
 
-async def test_issue_activate_use_and_staleness(tmp_path: Path):
+@pytest.fixture(
+    params=["sqlite", pytest.param("postgres", marks=pytest.mark.integration)]
+)
+def make_store(request, tmp_path: Path):
+    """A new handle on the same state each call, for either provider."""
+    if request.param == "sqlite":
+        return lambda: SqliteBindingStore(tmp_path / "b.db")
+    family = request.getfixturevalue("store_family")
+    return lambda: PostgresBindingStore(family.source, family.scope)
+
+
+async def test_issue_activate_use_and_staleness(make_store):
     catalog = parse_catalog(catalog_dict())
-    store = SqliteBindingStore(tmp_path / "b.db")
+    store = make_store()
     binder = Binder(catalog, QUALIFIED, store, "prod")
     with pytest.raises(ServicesError, match="denied"):
         await binder.issue("need@1", "res-1", Operator("mallory"))
@@ -365,10 +377,10 @@ async def staleness(catalog, store, binder, client, gate, capture, admitted):
 
 
 async def test_revisions_are_immutable_and_activation_checks_the_requirement(
-    tmp_path: Path,
+    make_store,
 ):
     catalog = parse_catalog(catalog_dict())
-    store = SqliteBindingStore(tmp_path / "b.db")
+    store = make_store()
     binder = Binder(catalog, QUALIFIED, store, "prod")
     binding = await binder.issue("need@1", "res-1", OPS)
     forged = type(binding)(**{**binding.__dict__, "resource_binding": "elsewhere"})
@@ -404,3 +416,65 @@ def test_admission(tmp_path: Path):
         HostCapabilities(gate, capture, {"service_binding": {"x": 1}}, services=config)
     with pytest.raises(ServicesError, match="service_unavailable"):
         services(HostCapabilities(gate, capture, {}).context(scope()))
+
+
+async def test_the_binding_id_includes_the_resource(make_store):
+    binder = Binder(parse_catalog(catalog_dict()), QUALIFIED, make_store(), "prod")
+    one = await binder.issue("need@1", "res-1", OPS)
+    two = await binder.issue("need@1", "res-2", OPS)
+    assert one.id != two.id and one.requirement_revision == two.requirement_revision
+
+
+async def test_history_keeps_revisions_in_issue_order_and_retire_is_idempotent(
+    make_store,
+):
+    first = make_store()
+    binder = Binder(parse_catalog(catalog_dict()), QUALIFIED, first, "prod")
+    one = await binder.issue("need@1", "res-1", OPS)
+    two = await binder.issue("need@1", "res-2", OPS)
+    await binder.activate(one, OPS)
+    await binder.activate(two, OPS)  # replaces
+    assert (await make_store().active("need@1")) == two  # a second handle sees it
+    await binder.retire("need@1", OPS)
+    await binder.retire("need@1", OPS)
+    assert await make_store().active("need@1") is None
+    assert [b.id for b in await first.history("need@1")] == [one.id, two.id]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "refusal"),
+    [
+        ("resource_binding", "a\x00b", "declaration_invalid"),
+        ("resource_binding", "x" * 513, "limit_exceeded"),
+        ("export_revision", "", "declaration_invalid"),
+        ("evidence_sha256", "G" * 64, "artifact_invalid"),
+    ],
+)
+async def test_both_stores_refuse_what_one_cannot_hold(
+    make_store, field, value, refusal
+):
+    binder = Binder(parse_catalog(catalog_dict()), QUALIFIED, make_store(), "prod")
+    good = await binder.issue("need@1", "res-1", OPS)
+    bad = type(good)(**{**good.__dict__, "id": "other", field: value})
+    with pytest.raises(ServicesError, match=refusal):
+        await make_store().issue(bad)
+
+
+async def test_long_and_non_ascii_text_round_trips(make_store):
+    store = make_store()
+    binder = Binder(parse_catalog(catalog_dict()), QUALIFIED, store, "prod")
+    binding = await binder.issue("need@1", "r\u00e9s-\U0001f600" + "y" * 400, OPS)
+    await binder.activate(binding, OPS)
+    assert await make_store().active("need@1") == binding
+
+
+async def test_an_unreadable_sqlite_store_is_store_unavailable(tmp_path: Path):
+    missing = SqliteBindingStore(tmp_path / "no" / "such" / "b.db", timeout=0.05)
+    with pytest.raises(ServicesError) as caught:
+        await missing.active("need@1")
+    assert str(caught.value) == "store_unavailable"
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    garbage = tmp_path / "bad.db"
+    garbage.write_bytes(b"not a database" * 100)
+    with pytest.raises(ServicesError, match="store_unavailable"):
+        await SqliteBindingStore(garbage).history("need@1")

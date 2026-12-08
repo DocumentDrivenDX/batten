@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol, TypeVar
@@ -17,6 +18,7 @@ from ._values import (
     Scalar,
     VectorError,
     check_vector,
+    storable_text,
 )
 
 T = TypeVar("T")
@@ -58,7 +60,9 @@ class Limits:
 
 def _scalar(value: object) -> Scalar:
     if value is None or isinstance(value, (str, int, float, bool)):
-        if isinstance(value, float) and value != value:
+        if isinstance(value, float) and not math.isfinite(value):
+            raise VectorError("invalid_value", "field")
+        if isinstance(value, str) and not storable_text(value):
             raise VectorError("invalid_value", "field")
         return value
     raise VectorError("invalid_value", "field")
@@ -114,7 +118,9 @@ class Vectors:
         readers = item.readers
         if not isinstance(readers, Sequence) or isinstance(readers, (str, bytes)):
             raise VectorError("invalid_request", "readers")
-        if not readers or not all(isinstance(r, str) and r for r in readers):
+        if not readers or not all(
+            isinstance(r, str) and r and storable_text(r) for r in readers
+        ):
             raise VectorError("invalid_request", "readers")
         fields = self._fields(spec, item.fields)
         vector = check_vector(item.vector, spec.dimensions)

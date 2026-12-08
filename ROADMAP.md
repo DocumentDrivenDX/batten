@@ -12,8 +12,12 @@ designed but not built. Nothing here is a claim about the current release.
   composition constructing the adapter. Generic core and ASGI code stay free of
   Lintel and GraphQL imports, and resolvers never call providers around
   admission, permissions or audit. Its promises are in CONTRACT-016.
-- **Arras against a running service.** The ontology adapter ships (`batten.ontology.arras`)
-  but is tested against stand-ins, not a running Arras. Arras has no adapter over Batten's
+- **Arras against a running service.** Two ontology adapters ship: `batten.ontology.arras`
+  (in-process) and `batten.ontology.arras_http` (an Arras host's operator surface, for the
+  Databricks host). Both are tested against stand-ins or a fake Arras host, not a running Arras.
+  Not built: the Arras host on Databricks itself (Arras ships no server and its owner is not
+  decided; the interface it must meet is in the ontology guide), a run against real Arras, and
+  a workspace run of the forwarded person token reaching it. Arras has no adapter over Batten's
   tables, so relational and ontology data stay separate stores.
 - **Truss graph storage.** The graph capability ships over SQLite only. A UMF/Truss binding
   waits on a Truss release carrying the relaxed `psycopg` pin: the fix is merged in
@@ -25,12 +29,12 @@ designed but not built. Nothing here is a claim about the current release.
   supervisor, Databricks Jobs backend; ADR-018). The Databricks job entry point
   ships but is untested. Not built: a cron-driven tick, owner confirmation of a
   schedule, and any run against a real workspace.
-- **Notifications, remaining work.** `batten.notify` ships SMTP and generic HTTPS JSON backends and an in-memory send ledger. Not built: the PostgreSQL send ledger (so the Databricks host admits no notification channels), groups, delivery tracking, vendor adapters, and any run against a real relay or provider.
+- **Notifications, remaining work.** `batten.notify` ships SMTP and generic HTTPS JSON backends, an in-memory send ledger and a PostgreSQL send ledger that the deployed Databricks host builds from the stores binding (tested on native PostgreSQL, never on a workspace). Not built: groups, delivery tracking, vendor adapters, the PostgreSQL ledger on the local host, and any run against a real relay, provider or workspace.
 - **Graph data, remaining work.** `batten.graph` ships with a SQLite store. Not built: the Truss provider (waits on a Truss release with the psycopg 3.3.7 profile), UMF type checking of values, and a shared transaction with relational data.
-- **Realtime, remaining work.** `batten.realtime` ships a broker with operator audiences, a ledger-checked server-sent-events route (local host and the deployed Databricks host, single instance), and the `Relay` seam. Not built: a relay that spans instances, any run on a Databricks workspace, browser client subscription, and UMF payload types.
+- **Realtime, remaining work.** `batten.realtime` ships a broker with operator audiences, a ledger-checked server-sent-events route (local host and the deployed Databricks host), the `Relay` seam and a PostgreSQL relay that the Databricks host builds from the stores binding for several instances (tested on native PostgreSQL only). Not built: any run on a Databricks workspace, a dropped-message signal to viewers, browser client subscription, and UMF payload types.
 - **Governed data, remaining work.** `batten.governed` ships a Databricks SQL executor and a local SQLite catalog. Not built: a run against a workspace, token acquisition and refresh for each person, joins and aggregates, and lineage.
 - **AI model, remaining work.** `batten.model` ships aliases, budgets and two HTTPS providers. Not built: a run against a live service, durable spend, streaming, tool use and the `mcp` path for model-started writes.
-- **Vector search, remaining work.** `batten.vector` ships a SQLite store with exact ranking. Not built: the pgvector provider, an approximate index, deriving `readers` from a source record's grants, and keyword search.
+- **Vector search, remaining work.** `batten.vector` ships a SQLite store and a pgvector store (`batten.postgres.vector`, opt-in locally and built by the Databricks host; not run on a workspace), both with exact ranking. Not built: an approximate index, deriving `readers` from a source record's grants, and keyword search.
 - **Messaging, remaining work.** `batten.messaging` ships queues, topics and a SQLite store. `batten.postgres.messaging` is the PostgreSQL store the Databricks host builds (not run on a workspace). Not built: `transactional_publish` and `stage`, operator redrive, topology reconciliation, scheduling across tenants, a host-owned consumer loop, profile digest pinning, and UMF-qualified payload profiles.
 - **Platform assets, remaining work.** `batten.platform` ships manifests, plans, approval, apply, receipts, recovery and inspection with a local files provider. Not built: the Databricks bundle provider, destroy and ownership transfer, planned initialization and migration phases, and externally attested receipts.
 - **Service binding, remaining work.** `batten.services` ships records, resolution, evidence, binding revisions and checked use over an operator-supplied catalog. Not built: discovery through Arras, transport accessors for graph, table, api and messaging bindings, retirement with dependents and drain, and UMF validation of contracts and descriptors.

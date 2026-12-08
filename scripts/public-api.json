@@ -363,6 +363,13 @@
   "batten.ontology.arras": [
     "ArrasBackend"
   ],
+  "batten.ontology.arras_http": [
+    "ArrasEndpoint",
+    "ArrasHttpBackend",
+    "Credentials",
+    "GatewayToken",
+    "parse_arras_binding"
+  ],
   "batten.jobs": [
     "Authority",
     "Backend",
@@ -654,6 +661,7 @@
     "ServicesError",
     "Store",
     "TRANSPORTS",
+    "check_binding",
     "create_services",
     "digest_of",
     "evidence_for",
@@ -746,5 +754,21 @@
   ],
   "batten.hosting.databricks.prepared": [
     "create_app"
+  ],
+  "batten.postgres.notify": [
+    "COMPONENT",
+    "PostgresSendLedger"
+  ],
+  "batten.postgres.realtime": [
+    "COMPONENT",
+    "PostgresRealtimeRelay"
+  ],
+  "batten.postgres.services": [
+    "COMPONENT",
+    "PostgresBindingStore"
+  ],
+  "batten.postgres.vector": [
+    "COMPONENT",
+    "PostgresVectorStore"
   ]
 }
