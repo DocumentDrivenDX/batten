@@ -210,7 +210,7 @@ admission rather than failing an action at run time.
 **Addressing.** `key` names one row. `where` is a map of declared-field equality tests
 (`{"week": "w-2026-14-ana", "locked": false}`, all ANDed), never an expression, so every
 statement stays host-built from validated identifiers and bound values. A `where` effect MUST carry
-`expect: {"min": m, "max": n}` and may carry `limit` (default 1000, ceiling 1000); the host locks at
+`expect: {"min": m, "max": n}`, MUST include at least one term on the record's key or an indexed field (an equality on an unindexed column would scan the table under the lock; the prepared declaration lists the indexed fields), and may carry `limit` (default 1000, ceiling 1000); the host locks at
 most `limit + 1` matching rows, rejects with `limit_exceeded` if more match, and rejects with
 `expect_unmet` if the count is outside `expect`. A `key` effect defaults to `expect: {1, 1}` and may
 state `{0, 1}` to allow a missing row. (This borrows the `expect` and `limit` rules of the Fireweed
@@ -226,7 +226,9 @@ infrastructure error.
 ### 3.3 Order and conflicts
 
 - Effects apply in array order, one statement each, on the one connection. A later effect sees an
-  earlier one's result.
+  earlier one's result. A `where` effect locks up to `limit + 1` matching rows in key order before it
+  checks `limit` and `expect`, so lock order is deterministic for any executor, including one that
+  runs below `SERIALIZABLE`.
 - **Version 1 rejects two `key` effects on the same `(record, key)`** with `effects_rejected` before any
   SQL runs. That covers update-twice, update-then-delete and delete-then-insert of one key. A worker
   that wants the end state of a row emits one effect for it. A record that has a `where` effect has
@@ -298,12 +300,26 @@ store is a fresh installation (the guard never migrates), so no old-shape receip
 
 Replay only works while the receipt exists. A pruned receipt would let an old retry run the action
 a second time. The Fireweed DSL closes that with an `issued_at` on each request and a per-space
-horizon: a request older than the horizon fails with `request_expired` and a pruned id can never run
-(section 10). Proposed for `/2`: receipts are retained for an operator-set period (default 30 days);
-the guard keeps a monotonically advancing horizon row; a prune advances it first; an invocation whose
-key was first used before the horizon is refused with `invalid` / `receipt_expired` and never
-re-run. This needs the host to know when a key was first minted (an `issued_at` carried with the
-call or in the key); see open question 11. Version 1 of the guard never prunes.
+horizon (section 10). Proposed for `/2`, with all four invariants together:
+
+1. **`issued_at`** is strict UTC RFC 3339, minted by the caller and resent unchanged on every retry;
+   it is part of the binding. Relative strings (`"now"`, bare dates) are refused, because accepting
+   `"now"` would defeat the horizon.
+2. **Future skew:** `issued_at` more than 5 minutes ahead of the store clock is `invalid`.
+3. **Persisted monotonic horizon.** Receipts are retained for an operator-set period (default 30
+   days). A prune first advances the horizon row to `now - retention`; a key whose `issued_at` is
+   before `max(horizon, now - retention)` is refused with `receipt_expired` and never re-run, even
+   after a clock rewind. The store clock (database time) is the one authority for `now`, `issued_at`
+   checks and expiry.
+4. **Rejections are recorded.** A worker refusal commits a receipt with its code (as today) and no
+   effects or messages; confirmed rollback is reported as rollback and an unknown COMMIT as
+   `uncertain`, never mixed. Whether a database failure such as `FOREIGN_KEY` is also recorded is
+   open question 14.
+
+This needs the host to carry `issued_at` with the call (open question 11). Version 1 of the guard
+never prunes. Read-only operations (`snapshot`, `observe`) carry no key and write no receipt, as
+today; a profile may mark other self-fenced operations caller-key-optional, but every action that
+creates rows or stages messages needs a key.
 
 ### 3.7 `observe`
 
@@ -498,6 +514,12 @@ Not atomic, and stated so in docs and contract:
 - Anything outside the database: brokers, email, webhooks. This is an outbox, not a distributed
   transaction.
 - Ordering across messages is not promised beyond the delivery sequence the store already has.
+
+**Edge cases, stated explicitly.** (a) A rejected or rolled-back action stages and emits nothing,
+even though a worker refusal persists its own receipt: the receipt holds no message IDs. (b) The
+pending-bytes check locks the resource row for the rest of the transaction, so concurrent stagers
+to one resource serialize on it. Under `SERIALIZABLE` with the advisory lock that is already true;
+an executor at a weaker isolation level must keep that lock and accept the contention.
 
 ### 4.7 Uncertainty and failure
 
@@ -760,6 +782,11 @@ The UMF compiler is a separate repository and is not edited here. For profile `/
 
 13. **Effect names and compiler mapping.** Recommend the worker reply adopt UMF's recipe kinds (`create`, `set`, `delete`) and move `assert` into declared preconditions, so there is one vocabulary from the action declaration to the worker. Decide with the compiler owners; the current names (`insert`, `update`) stay until then.
 
+14. **Record database failures as rejections?** Fireweed records a rejection (for example
+    `key_conflict`) and replays it; Batten records worker refusals but not `FOREIGN_KEY` or
+    `DUPLICATE_KEY`, so a retry re-runs and fails again. Recommend recording them in `/2` so a
+    retry returns the original rejection without re-running the worker.
+
 ## 10. Prior art: the Fireweed DSL
 
 Fireweed (`7thsense/fireweed`, API-008) is a data plane for queues and tables changed by a typed
@@ -811,9 +838,15 @@ in UMF):
    consumers, acknowledgement and notifications stay outside the transaction, as here. Batten adds
    ledger gating, limits and the same-database proof as host obligations, which UMF should list as
    executor obligations (`atomicity: single-store` already says "cross-store effects refuse").
-3. **An isolation and capability profile.** `tx/1` says "invariant transaction boundary" and
-   serialization guarantees without naming a level. Executors should declare `serializable` or
-   `read_committed` and which effect kinds they support; admission refuses a mismatch.
+3. **An isolation and capability profile.** `tx/1` states serialization guarantees without naming a
+   level. Executors declare `serializable` or `read_committed`, the effect kinds they support, and
+   **how guards are evaluated**: `external-snapshot` (a worker reads a snapshot and returns effects;
+   Batten) or `in-database` (predicates and guards run under row locks in the database; Fireweed).
+   The distinction matters: an external-snapshot program is safe only under `serializable` (or with a
+   per-row version check), while an in-database program is safe at `read_committed`. A program
+   declares what it needs; admission refuses a mismatch. Durability tiers (`fire_and_forget`,
+   `tracked`, `durable`) and zero-wait reads are Fireweed-specific and belong in a
+   `fireweed.durability` extension, not the base.
 4. **Naming.** Use UMF's effect kinds (`create`, `set`, `delete`) in the worker reply, or document
    the mapping from `insert`/`update`/`delete`. Batten's current reply uses the table vocabulary's
    names, so this is a decision for the compiler owners (open question 13).
@@ -821,14 +854,34 @@ in UMF):
    language-neutral fixture corpus for executors; propose one (schema, action, request, expected
    result or rejection, resulting state) that Batten's guard executor and Fireweed both run.
 
+**Layering** (adopted from the Fireweed review on umf#198): a **`tx/2`** base carrying the idempotency
+envelope (`issued_at`, horizon, binding conflict), confirmed rollback versus `indeterminate`, and the
+isolation and evaluation declaration, because single-row hosts need horizon safety too; the
+**`umf.actions.sets/1`** profile on top for bounded set mutation, so simple hosts need not implement
+it; and **CONTRACT-907 extensions** for `umf.actions.emit` (Batten) and `fireweed.queues` /
+`fireweed.durability` (Fireweed).
+
+**Scope of `sets/1` v1.** Selection is a conjunction of equality terms with at least one on a key or
+indexed field, reusing the expression language of `umf.actions.rules/1` (CONTRACT-901) as it grows
+(ranges, `in`, `is_null` are the first additions) rather than defining a second one. Deferred:
+server-side expressions, set add/remove, ordered JSON patches and merge rules, which matter only when
+the evaluator is the database instead of a worker. `on_limit: step` (return `matched`, `more`,
+`last`; each step a separate transaction and receipt) is optional because it departs from
+all-or-nothing. Fixtures are multi-step scenarios (`steps: [{set_now?, request, expect_response,
+expect_state?}]`) so replay, fingerprint conflict, horizon expiry and stepping are in the corpus;
+concurrency, crash and query-plan checks stay in each executor's own harness. The corpus is
+versioned in the UMF repository and each executor pins and runs it in its own CI.
+
 **What does not need proposing:** `assert` (UMF has preconditions with named rejections), the
 request fingerprint and replay (`key`, `lookup`, `indeterminate`), receipts, frames and
 authorization. Our `assert` effect kind should become a precondition in the action declaration; this
 note keeps it only until the compiler mapping is settled.
 
 **Fireweed** (section 10) lines up with the same vocabulary through `fireweed.space` and API-009.
-Its port waits until Batten is functional, as agreed; the shared fixtures in item 5 are what it will
-run then.
+It adopts the shared vocabulary and keeps its own executor and execution model (zero rows in host
+memory, predicates evaluated in the database, index discipline); Batten does not run Fireweed's
+executor and Fireweed does not run Batten's worker. The port waits until Batten is functional, as
+agreed; the shared fixtures are what it will run then.
 
 **Filed:** [DocumentDrivenDX/umf#198](https://github.com/DocumentDrivenDX/umf/issues/198) proposes
 items 1 to 3 and 5, and receipt retention (section 3.6a). Contract text follows once UMF agrees the
