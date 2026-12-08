@@ -16,7 +16,7 @@ from batten.hosting.local.artifacts import parse_json, prepare_release
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.umf_postgres.local.prepared import PreparedCommand
 
-from ._stores_binding import StoresPlan, stores_plan
+from ._stores_binding import StoresPlan, check_declared, stores_plan
 
 PROFILE = "umf.app.hosted-postgres/1"
 MODULE = {"id": "batten.databricks.apps", "version": "0.1.0"}
@@ -33,14 +33,9 @@ JOBS_REQUIREMENTS = {
     "schedules": "batten.jobs.schedules",
 }
 CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0"}
-# Declared settings a deployed host can admit: the capabilities with a Databricks
-# provider (object storage also needs the operator to bind one) plus the
-# host-independent ones, and realtime on a single instance (its broker is in memory; see
-# `DatabricksBindings.realtime`), and graph data, which the operator binds to a store such as
-# Truss (`_graph.py`). Everything else HostCapabilities knows (notify,
-# vectors, messaging, platform assets, browser, service binding) needs a
-# durable store or a provider this host does not build, so a release that declares one is
-# refused here rather than failing later.
+# Declared settings a deployed host can admit: Databricks-provided and host-independent
+# capabilities, realtime, notify, messaging, vector search and service binding (state in the
+# store schema), and graph data (the operator binds a store, `_graph.py`). Others are refused.
 CAPABILITY_REQUIREMENTS = {
     "secrets": "batten.secrets",
     "connections": "batten.network.egress",
@@ -50,6 +45,10 @@ CAPABILITY_REQUIREMENTS = {
     "storage": "batten.storage.objects",
     "realtime": "batten.realtime.channels",
     "graph_data": "batten.data.graph",
+    "channels": "batten.notify",
+    "vector_search": "batten.search.vector",
+    "service_binding": "batten.services.binding",
+    "messaging": "batten.messaging.channels",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")
@@ -407,7 +406,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     plan = _jobs_plan(
         host["bindings"][1:count], jobs_extras, consumer, operations, people
     )
-    stores = stores_plan(host["bindings"][count:], consumer, resource)
+    stores = check_declared(
+        set(extras), stores_plan(host["bindings"][count:], consumer, resource)
+    )
     settings = {name: _setting(name, entry) for name, entry in extras.items()}
     return Deployment(
         artifact,

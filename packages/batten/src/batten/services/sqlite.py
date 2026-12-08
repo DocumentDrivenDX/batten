@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import TypeVar
 
-from batten.services import ServiceBinding, ServicesError
+from batten.services import ServiceBinding, ServicesError, check_binding
 
 T = TypeVar("T")
 _COLUMNS = (
@@ -19,12 +19,12 @@ _COLUMNS = (
 
 
 class SqliteBindingStore:
-    def __init__(self, path: Path) -> None:
-        self._path = path
+    def __init__(self, path: Path, timeout: float = 30) -> None:
+        self._path, self._timeout = path, timeout
         self._ready = False
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self._path, timeout=30, isolation_level=None)
+        db = sqlite3.connect(self._path, timeout=self._timeout, isolation_level=None)
         db.execute("PRAGMA journal_mode=WAL")
         if not self._ready:
             db.execute(
@@ -50,9 +50,14 @@ class SqliteBindingStore:
                 db.execute("COMMIT")
                 return result
 
-        return await asyncio.to_thread(call)
+        try:
+            return await asyncio.to_thread(call)
+        except (sqlite3.Error, OSError):
+            raise ServicesError("store_unavailable") from None
 
     async def issue(self, binding: ServiceBinding) -> None:
+        check_binding(binding)
+
         def work(db: sqlite3.Connection) -> None:
             row = tuple(binding.__dict__.values())
             found = db.execute(

@@ -38,6 +38,9 @@ def things(*migrations: Migration) -> Component:
     return Component("things", migrations)
 
 
+INSTALLED = {**{c.name: 1 for c in COMPONENTS}, "things": 1}
+
+
 def rows(pg_server: PgServer, database: str, query: str, user: str = "postgres"):
     with psycopg.connect(pg_server.conninfo(user, database)) as conn:
         return conn.execute(q(query)).fetchall()
@@ -53,7 +56,7 @@ async def test_the_provisioner_without_superuser_installs_roles_schema_and_grant
         [LOGIN],
         [*COMPONENTS, things(THING)],
     )
-    assert done == {"permissions": 1, "things": 1}
+    assert done == INSTALLED
     flags = rows(
         pg_server,
         name,
@@ -87,9 +90,9 @@ async def test_migrate_is_idempotent_and_concurrent_runs_serialize(
             for _ in range(3)
         )
     )
-    assert all(r == {"permissions": 1, "things": 1} for r in runs)
+    assert all(r == INSTALLED for r in runs)
     count = rows(pg_server, name, f'SELECT count(*) FROM "{SCHEMA}".store_migrations')
-    assert count == [(2,)]
+    assert count == [(len(INSTALLED),)]
 
 
 async def test_adopted_roles_must_exist_and_have_no_privileges(

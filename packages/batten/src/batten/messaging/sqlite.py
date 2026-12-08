@@ -8,7 +8,6 @@ PostgreSQL provider the contract names first.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import secrets
 import sqlite3
@@ -30,6 +29,7 @@ from batten.messaging import (
     PublicationReceipt,
     Requirement,
     SettlementReceipt,
+    message_digest,
 )
 
 __all__ = ["SqliteMessageStore"]
@@ -59,17 +59,6 @@ def _stamp(moment: datetime) -> str:
 
 def _time(text: str) -> datetime:
     return datetime.fromisoformat(text)
-
-
-def _digest(message: OutgoingMessage) -> str:
-    text = json.dumps([
-        message.payload.profile,
-        message.payload.body.hex(),
-        sorted(message.headers.items()),
-        message.correlation_id,
-        message.causation_id,
-    ])
-    return hashlib.sha256(text.encode()).hexdigest()
 
 
 class SqliteMessageStore:
@@ -107,7 +96,7 @@ class SqliteMessageStore:
         publisher: str,
         limits: Limits,
     ) -> PublicationReceipt:
-        digest = _digest(message)
+        digest = message_digest(message)
         idempotent = "idempotent_publish" in requirement.features
 
         def receipt(accepted: str, repeated: bool) -> PublicationReceipt:
@@ -214,6 +203,14 @@ class SqliteMessageStore:
             "AND leased_until <= ?",
             (limits.max_attempts, stamp, resource, stamp),
         )
+        held = db.execute(
+            "SELECT COUNT(*) FROM deliveries WHERE resource = ? AND subscription = ? "
+            "AND state = 'leased'",
+            (resource, subscription),
+        ).fetchone()[0]
+        limit = min(limit, limits.max_inflight_per_owner - held)
+        if limit <= 0:
+            raise MessagingError("limit_exceeded")
         rows = db.execute(
             "SELECT d.delivery_id, d.attempt, m.message_id, m.profile, m.body, m.headers, "
             "m.correlation, m.causation, m.accepted_at FROM deliveries d JOIN messages m "

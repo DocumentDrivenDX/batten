@@ -66,19 +66,20 @@ uvicorn waits for connections.
 
 The deployed Databricks host admits `realtime` when the operator passes
 `DatabricksBindings(realtime=RealtimeBindingConfig(broker))` and mounts the same route as the
-forwarded person. Stop it with `DrainingServer(config, broker.aclose)`: uvicorn waits for open
+forwarded person. For an app on more than one instance (up to five), put `realtime` in the stores binding's `components` and give it `"realtime": {"audiences": {"<channel>": "everyone" | ["<subject>", ...]}}`; leave `DatabricksBindings.realtime` unset and the host builds the broker with the PostgreSQL relay (`batten.postgres.realtime`) in the store schema. Stop it with `DrainingServer(config, broker.aclose)`: uvicorn waits for open
 connections before it stops the app, and a stream never ends by itself. Call `Broker.aclose()`
 yourself otherwise.
 
 A `Broker` may take a `relay` (the `Relay` protocol) that hands messages to the other instances
 of an app; `Broker.send` returns `Sent(local, relayed)`. A relay failure is absorbed: viewers
-here still get the message and the publish is audited `relay_lost`. No relay is shipped yet.
+here still get the message and the publish is audited `relay_lost`. The PostgreSQL relay polls a table twice a second on each instance that has a viewer (none otherwise), holds a message in the store schema for up to 30 seconds, and shares the publish ceiling across instances in fixed buckets, so it may admit up to twice the ceiling across a bucket boundary. Order is kept per sender; a message purged before an instance read it is lost without a signal.
 
 ## Limits
 
 - Without a relay the broker is in memory, so only viewers connected to the publishing process
-  receive a message. No relay ships yet, so a Databricks app that declares realtime must run
-  one instance (`compute_max_instances = 1`); the app cannot read the instance count.
+  receive a message. A Databricks app on one instance may bind an operator broker
+  (`compute_max_instances = 1`; the app cannot read the instance count); on several it needs
+  the stores binding's relay. `publish` counts the viewers on the publishing instance only.
 - Nothing has run on a Databricks workspace; whether its proxy buffers or times out a
   long-lived event stream is not measured.
 - The browser client does not subscribe yet.

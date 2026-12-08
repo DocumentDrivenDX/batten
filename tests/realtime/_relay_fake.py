@@ -7,6 +7,7 @@ after it started watching. No network and no database."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -46,9 +47,17 @@ class MemoryRelayBus:
         cutoff = self.clock() - timedelta(seconds=self.retention)
         self.rows = [r for r in self.rows if r.message.at >= cutoff]
 
-    def poll(self) -> None:
+    async def poll(self) -> None:
         for handle in self.handles:
             handle.poll()
+
+    async def settle(self) -> None:
+        """Let the brokers' watch calls finish."""
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+    async def aclose(self) -> None:
+        pass
 
 
 class MemoryRelay:
@@ -88,7 +97,7 @@ class MemoryRelay:
         bus.rows.append(Row(bus.head, self.origin, Message(spec.id, value, now), to))
         bus.purge()
         if bus.auto:
-            bus.poll()
+            await bus.poll()
 
     def poll(self) -> None:
         if self.cursor is None or self.deliver is None:

@@ -21,12 +21,16 @@ from batten.capabilities import (
     GraphBindingConfig,
     Hook,
     JobsBindingConfig,
+    MessagingBindingConfig,
     ModelBindingConfig,
+    NotifyBindingConfig,
     OntologyBindingConfig,
     PermissionBindingConfig,
     RealtimeBindingConfig,
     SecretsBinding,
+    ServicesBindingConfig,
     StorageBindingConfig,
+    VectorBindingConfig,
     permission_drafts,
 )
 from batten.capabilities.compose import (
@@ -38,13 +42,26 @@ from batten.capabilities.compose import (
 from batten.contracts import Actor, Execution, Observations
 from batten.governed import Credentials, Executor
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
+from batten.messaging import Limits as MessagingLimits
+from batten.messaging import PayloadCodec
+from batten.messaging import parse_requirements as parse_messaging
 from batten.network.egress.address import PUBLIC_ONLY
 from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
 from batten.postgres import StoreFamily
+from batten.postgres.messaging import PostgresMessageStore
+from batten.postgres.notify import PostgresSendLedger
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
+from batten.postgres.realtime import PostgresRealtimeRelay
+from batten.postgres.services import PostgresBindingStore
+from batten.postgres.vector import PostgresVectorStore
+from batten.realtime import AudienceAccess, Broker
 from batten.storage import StorageProvider
+from batten.vector import Limits as VectorLimits
 
 from ._deployment import Deployment
+from ._notify import notify_binding
+from ._services import ServicesBinding
+from ._stores_binding import check_stores
 
 REQUESTED_BY = "databricks-host"
 
@@ -54,6 +71,17 @@ class NoCredentials:
 
     async def credential(self, actor: Actor) -> str | None:
         return None
+
+
+@dataclass(frozen=True)
+class MessagingOperator:
+    """What the operator decides for messaging: a codec for each payload profile the release
+    declares, the reason codes a consumer may give, and the bounds. The store is the host's:
+    it is built in the stores schema when the stores binding lists `messaging`."""
+
+    codecs: Mapping[str, PayloadCodec]
+    reason_codes: frozenset[str]
+    limits: MessagingLimits = MessagingLimits()
 
 
 @dataclass(frozen=True)
@@ -71,9 +99,22 @@ class DatabricksBindings:
     request id leaves authors out, so they must be set before the first real submit: a request
     already in the ledger keeps the authors it was stored with.
 
-    `realtime` is a broker with no relay: it reaches only the viewers on its own process, so a
-    deployment that declares realtime must run one instance (`compute_max_instances = 1`);
-    the app cannot read the instance count, so that stays the operator's assertion.
+    Realtime has two sources, never both. When the stores binding lists `realtime` and gives
+    `audiences`, the host builds the broker with the PostgreSQL relay, so viewers on every
+    instance receive a message (up to five instances); leave `realtime` None. Otherwise
+    `realtime` is an operator broker with no relay: it reaches only the viewers on its own
+    process, so the deployment must run one instance (`compute_max_instances = 1`); the app
+    cannot read the instance count, so that stays the operator's assertion.
+
+    Notification channels come from the stores binding's `notify` setting: the host builds the
+    channels with the PostgreSQL send ledger, the `secrets` source (credential names) and the
+    `egress` transport, so both must be bound.
+
+    `messaging` supplies codecs, reason codes and limits; the host builds the queue and topic
+    store in the stores schema (the binding must list `messaging`), adds the declared
+    resources and subscriptions, refuses to start when they differ from what is already
+    provisioned, and runs the store's housekeeping once at start. A long-running host should
+    call `PostgresMessageStore.maintain` on its own schedule too.
 
     `graph` binds declared graph data to a store; `_graph.py` builds the Truss one on the
     database the host already uses.
@@ -95,6 +136,9 @@ class DatabricksBindings:
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
     storage: StorageBindingConfig | None = None
     graph: GraphBindingConfig | None = None
+    vector_limits: VectorLimits = field(default_factory=VectorLimits)
+    services: ServicesBinding | None = None
+    messaging: MessagingOperator | None = None
 
 
 def effective_bindings(
@@ -129,6 +173,63 @@ def with_ledger(
     return replace(bindings, ledger=PostgresEventStore(family.source, keys=keys))
 
 
+def with_realtime(
+    bindings: DatabricksBindings | None,
+    deployment: Deployment,
+    family: StoreFamily | None,
+) -> DatabricksBindings | None:
+    """Give the bindings a broker that relays through the family when the stores binding
+    declares audiences."""
+    plan = deployment.stores
+    if (
+        bindings is None
+        or family is None
+        or plan is None
+        or plan.audiences is None
+        or "realtime" not in deployment.settings
+    ):
+        return bindings
+    relay = PostgresRealtimeRelay(family.source, family.scope)
+    access = AudienceAccess(plan.audiences, deployment.identities.__contains__)
+    return replace(
+        bindings, realtime=RealtimeBindingConfig(Broker(access, relay=relay))
+    )
+
+
+async def notifications(
+    deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
+) -> NotifyBindingConfig | None:
+    """The notification binding for declared channels, over the family's send ledger."""
+    plan = deployment.stores
+    if "channels" not in deployment.settings:
+        return None
+    if family is None or plan is None or plan.notify is None:
+        raise ValueError(
+            "notification channels need the stores binding's notify setting"
+        )
+    if bindings.secrets is None or bindings.egress is None:
+        raise ValueError("notification channels need the secrets and egress bindings")
+    return await notify_binding(
+        plan.notify,
+        ledger=PostgresSendLedger(family.source, family.scope),
+        secrets=bindings.secrets.source,
+        transport=bindings.egress.transport,
+        roster=deployment.identities,
+    )
+
+
+def one_broker(deployment: Deployment, bindings: DatabricksBindings) -> None:
+    """Realtime comes from the operator or from the stores binding, never both."""
+    plan = deployment.stores
+    if (
+        plan is not None
+        and plan.audiences is not None
+        and "realtime" in deployment.settings
+        and bindings.realtime is not None
+    ):
+        raise ValueError("two realtime brokers declared")
+
+
 def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     """Refuse early, before the app serves, anything that would leave a gate open."""
     if not deployment.composed:
@@ -138,6 +239,7 @@ def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) 
             "deployment declares hooks or capabilities; operator bindings required"
         )
     plan = deployment.stores
+    check_stores(deployment.settings, plan)
     declared = plan is not None and "permissions" in plan.components
     if bindings.ledger is None:
         if not declared:
@@ -146,6 +248,7 @@ def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) 
         raise ValueError("two permission ledgers declared")
     elif getattr(bindings.ledger, "durable", False) is not True:
         raise ValueError("a durable permission ledger is required")
+    one_broker(deployment, bindings)
     if bindings.policy == LOCAL_POLICY:
         raise ValueError("local default-allow policy refused on a deployed host")
     if (
@@ -196,17 +299,78 @@ async def compose_capabilities(
             ontology=bindings.ontology,
             model=bindings.model,
             realtime=bindings.realtime,
+            notify=await notifications(deployment, bindings, family),
             governed=None
             if bindings.governed is None
             else GovernedBindingConfig(bindings.governed, credentials),
             jobs=_jobs(deployment, bindings),
             storage=bindings.storage,
             graph=bindings.graph,
+            vector=_vector(deployment, bindings, family),
+            services=_services(deployment, bindings, family),
+            messaging=await _messaging(deployment, bindings, family),
             permissions=PermissionBindingConfig(ledger, application, revision, grants),
         ),
         execution,
         bindings.hooks,
         deployment.operation_names,
+    )
+
+
+def _component(deployment: Deployment, name: str, family: StoreFamily | None) -> bool:
+    plan = deployment.stores
+    return family is not None and plan is not None and name in plan.components
+
+
+def _vector(
+    deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
+) -> VectorBindingConfig | None:
+    """pgvector in the family's schema, when the release declares `vector_search` and the
+    stores binding lists `vector`. Without the component the declaration is refused."""
+    if family is None or not _component(deployment, "vector", family):
+        return None
+    store = PostgresVectorStore(family.source, family.scope)
+    return VectorBindingConfig(store, bindings.vector_limits)
+
+
+def _services(
+    deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
+) -> ServicesBindingConfig | None:
+    """The operator's catalog with the PostgreSQL binding store. Both are needed: a missing
+    one leaves the declaration refused at admission."""
+    given = bindings.services
+    if (
+        family is None
+        or given is None
+        or not _component(deployment, "services", family)
+    ):
+        return None
+    return ServicesBindingConfig(
+        given.catalog,
+        PostgresBindingStore(family.source, family.scope),
+        given.deployment,
+        given.admitted,
+        given.grants,
+    )
+
+
+async def _messaging(
+    deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
+) -> MessagingBindingConfig | None:
+    """The messaging binding, or None when the release declares none or the operator or the
+    stores binding gives nothing to build it from (admission then refuses the release)."""
+    if "messaging" not in deployment.settings:
+        return None
+    operator = bindings.messaging
+    if operator is None or family is None:
+        return None
+    requirements = parse_messaging(deployment.settings["messaging"])
+    store = PostgresMessageStore(family.source, family.scope)
+    await store.provision(requirements)
+    await store.prepare(requirements)
+    await store.maintain(operator.limits)
+    return MessagingBindingConfig(
+        store, operator.codecs, operator.reason_codes, operator.limits
     )
 
 

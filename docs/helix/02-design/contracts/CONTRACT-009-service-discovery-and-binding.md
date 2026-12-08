@@ -47,7 +47,7 @@ references to artifacts follow CONTRACT-003; original bytes and their unknown
 content MUST survive without lossy projection. Graph persistence and physical
 hosting remain operator choices requiring qualification.
 
-Built in `batten.services`; see [the guide](../../guide/developer/service-binding.md). Differences from the first design: the catalog snapshot is operator-supplied records (camelCase, as in `services.umf.json`), not an Arras read; the host settings key is `service_binding` with the consumer application revision; a binding yields the transport, its pinned profile and the host's opaque resource, and the transport's own capability performs the call; evidence is a canonical-JSON digest over the snapshot, consumer, provider, interface, descriptor, profile, deployment and dependency edge; retirement has no dependents check or drain. Not built: Arras discovery and visibility paging, UMF validation of contracts, and the platform-asset receipt link in evidence.
+Built in `batten.services`; see [the guide](../../guide/developer/service-binding.md). Differences from the first design: the catalog snapshot is operator-supplied records (camelCase, as in `services.umf.json`), not an Arras read; the host settings key is `service_binding` with the consumer application revision; a binding yields the transport, its pinned profile and the host's opaque resource, and the transport's own capability performs the call; evidence is a canonical-JSON digest over the snapshot, consumer, provider, interface, descriptor, profile, deployment and dependency edge; retirement has no dependents check or drain; the binding ID includes the resource, so one resolution bound to another resource is a new revision; a second store, `batten.postgres.services`, keeps revisions immutable in the database and logs activations, and a store failure is `store_unavailable`. The capability interface is `batten.services.binding/1`: the `service_binding` settings key (`{"consumer": <application revision>}`), the `Store` semantics and the error table. On the Databricks host the catalog is an operator-supplied file pinned by SHA-256. Not built: Arras discovery and visibility paging, UMF validation of contracts, and the platform-asset receipt link in evidence.
 
 ## Normative Surface
 
@@ -227,6 +227,7 @@ limits and uncertainty semantics; this contract cannot relax them.
 | Changed binding/catalog continuation | `binding_stale` | After fresh resolution | Reassess; never automatically replay possible effects. |
 | Required startup cycle | `component_cycle` | After dependency repair | No guessed startup order. |
 | Exceeded finite budget | `limit_exceeded` | After bounded request/config change | No truncated eligible resolution. |
+| Binding store unreachable, timed out, locked or corrupt | `store_unavailable` | After the store recovers | No binding is assumed or cached; no native text, address or SQL. An optional requirement whose binding cannot be read raises it instead of returning none. |
 
 Providers translate internal errors before disclosure. Required uncertainty,
 attribution and audit follow the host/transport contracts, including unsampled

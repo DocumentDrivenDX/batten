@@ -326,6 +326,13 @@
   "batten.ontology.arras": [
     "ArrasBackend"
   ],
+  "batten.ontology.arras_http": [
+    "ArrasEndpoint",
+    "ArrasHttpBackend",
+    "Credentials",
+    "GatewayToken",
+    "parse_arras_binding"
+  ],
   "batten.jobs": [
     "Authority",
     "Backend",
@@ -544,6 +551,7 @@
     "Subscription",
     "create_messaging",
     "for_resource",
+    "message_digest",
     "parse_requirements",
     "payloads"
   ],
@@ -616,6 +624,7 @@
     "ServicesError",
     "Store",
     "TRANSPORTS",
+    "check_binding",
     "create_services",
     "digest_of",
     "evidence_for",
@@ -696,6 +705,11 @@
     "database_now",
     "migrate"
   ],
+  "batten.postgres.messaging": [
+    "COMPONENT",
+    "MaintenanceReport",
+    "PostgresMessageStore"
+  ],
   "batten.postgres.permissions": [
     "COMPONENT",
     "LedgerKeys",
@@ -708,5 +722,21 @@
     "TrussGraphBackend",
     "catalog_document",
     "provision_graph"
+  ],
+  "batten.postgres.notify": [
+    "COMPONENT",
+    "PostgresSendLedger"
+  ],
+  "batten.postgres.realtime": [
+    "COMPONENT",
+    "PostgresRealtimeRelay"
+  ],
+  "batten.postgres.services": [
+    "COMPONENT",
+    "PostgresBindingStore"
+  ],
+  "batten.postgres.vector": [
+    "COMPONENT",
+    "PostgresVectorStore"
   ]
 }

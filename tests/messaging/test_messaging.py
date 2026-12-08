@@ -1,6 +1,5 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -65,9 +64,9 @@ def wrong(value) -> Any:
     return value
 
 
-def build(tmp_path: Path, limits=Limits(), who="sam"):
+async def build(make_store, limits=Limits(), who="sam"):
     clock, gate, capture = Clock(), Gate(), Capture()
-    store = SqliteMessageStore(tmp_path / "messages.sqlite3", clock)
+    store = await make_store(clock)
     binding = MessagingBindingConfig(
         store, {"review-json-v1": JsonUtf8Codec()}, REASONS, limits
     )
@@ -81,8 +80,8 @@ async def message(ctx, mid="m1", value=None, **kw):
     return OutgoingMessage(mid, payload, **kw)
 
 
-async def test_publish_receive_ack_and_the_queue_is_then_empty(tmp_path):
-    ctx, _, capture, _ = build(tmp_path)
+async def test_publish_receive_ack_and_the_queue_is_then_empty(make_store):
+    ctx, _, capture, _ = await build(make_store)
     channel = for_resource(ctx, "reviews")
     receipt = await channel.publish(
         await message(ctx, headers={"k": "v"}, correlation_id="c1")
@@ -105,8 +104,8 @@ async def test_publish_receive_ack_and_the_queue_is_then_empty(tmp_path):
     )
 
 
-async def test_competing_consumers_never_share_a_delivery(tmp_path):
-    ctx, *_ = build(tmp_path)
+async def test_competing_consumers_never_share_a_delivery(make_store):
+    ctx, *_ = await build(make_store)
     channel = for_resource(ctx, "reviews")
     for n in range(6):
         await channel.publish(await message(ctx, f"m{n}"))
@@ -118,8 +117,8 @@ async def test_competing_consumers_never_share_a_delivery(tmp_path):
     assert len(ids) == 6 and len(set(ids)) == 6
 
 
-async def test_topic_fans_out_to_every_declared_subscription(tmp_path):
-    ctx, *_ = build(tmp_path)
+async def test_topic_fans_out_to_every_declared_subscription(make_store):
+    ctx, *_ = await build(make_store)
     channel = for_resource(ctx, "events")
     await channel.publish(await message(ctx, "e1"))
     for name in ("audit", "email"):
@@ -132,8 +131,8 @@ async def test_topic_fans_out_to_every_declared_subscription(tmp_path):
         channel.subscription("sms")
 
 
-async def test_idempotent_publish_and_lookup(tmp_path):
-    ctx, *_ = build(tmp_path)
+async def test_idempotent_publish_and_lookup(make_store):
+    ctx, *_ = await build(make_store)
     channel = for_resource(ctx, "reviews")
     first = await channel.publish(await message(ctx))
     again = await channel.publish(await message(ctx))
@@ -153,8 +152,8 @@ async def test_idempotent_publish_and_lookup(tmp_path):
         await for_resource(ctx, "events").lookup("e1")
 
 
-async def test_retry_reject_leases_and_attempt_limits(tmp_path):
-    ctx, _, _, clock = build(tmp_path, Limits(max_attempts=2))
+async def test_retry_reject_leases_and_attempt_limits(make_store):
+    ctx, _, _, clock = await build(make_store, Limits(max_attempts=2))
     channel = for_resource(ctx, "reviews")
     work = channel.subscription("work")
     await channel.publish(await message(ctx))
@@ -183,9 +182,9 @@ async def test_retry_reject_leases_and_attempt_limits(tmp_path):
         await work.reject(bad.receipt, reason="free text")
 
 
-async def test_extend_never_shortens_and_is_capped_by_the_claim_lifetime(tmp_path):
-    ctx, _, _, clock = build(
-        tmp_path, Limits(max_visibility_ms=2000, max_claim_lifetime_ms=3000)
+async def test_extend_never_shortens_and_is_capped_by_the_claim_lifetime(make_store):
+    ctx, _, _, clock = await build(
+        make_store, Limits(max_visibility_ms=2000, max_claim_lifetime_ms=3000)
     )
     channel = for_resource(ctx, "reviews")
     work = channel.subscription("work")
@@ -206,14 +205,14 @@ async def test_extend_never_shortens_and_is_capped_by_the_claim_lifetime(tmp_pat
         await work.extend(got.receipt, visibility_ms=1000)
 
 
-async def test_retention_expires_outstanding_work(tmp_path):
+async def test_retention_expires_outstanding_work(make_store):
     limits = Limits(
         message_retention_ms=60_000,
         dedup_ms=1000,
         max_claim_lifetime_ms=60_000,
         max_visibility_ms=1000,
     )
-    ctx, _, _, clock = build(tmp_path, limits)
+    ctx, _, _, clock = await build(make_store, limits)
     channel = for_resource(ctx, "reviews")
     await channel.publish(await message(ctx))
     clock.now += timedelta(seconds=61)
@@ -224,9 +223,9 @@ async def test_retention_expires_outstanding_work(tmp_path):
     )
 
 
-async def test_bounds_and_validation_refuse_before_effects(tmp_path):
-    ctx, gate, capture, _ = build(
-        tmp_path,
+async def test_bounds_and_validation_refuse_before_effects(make_store):
+    ctx, gate, capture, _ = await build(
+        make_store,
         Limits(max_payload_bytes=40, max_headers=1, max_pending_bytes=20, max_batch=2),
     )
     channel = for_resource(ctx, "reviews")
@@ -289,8 +288,8 @@ async def test_bounds_and_validation_refuse_before_effects(tmp_path):
     assert capture.frames[-1][2] == "denied"
 
 
-async def test_wait_returns_work_that_arrives_during_the_wait(tmp_path):
-    ctx, *_ = build(tmp_path)
+async def test_wait_returns_work_that_arrives_during_the_wait(make_store):
+    ctx, *_ = await build(make_store)
     channel = for_resource(ctx, "reviews")
     work = channel.subscription("work")
 
@@ -304,10 +303,12 @@ async def test_wait_returns_work_that_arrives_during_the_wait(tmp_path):
     assert got.message.message_id == "m1"
 
 
-async def test_store_is_durable_and_provider_failures_are_unavailable(tmp_path):
-    ctx, *_ = build(tmp_path)
+async def test_store_is_durable_and_provider_failures_are_unavailable(
+    make_store, tmp_path
+):
+    ctx, *_ = await build(make_store)
     await for_resource(ctx, "reviews").publish(await message(ctx))
-    again, *_ = build(tmp_path)
+    again, *_ = await build(make_store)
     (got,) = (
         await for_resource(again, "reviews")
         .subscription("work")
@@ -367,3 +368,49 @@ def test_declaration_and_admission(tmp_path):
             parse_requirements(bad)
     with pytest.raises(MessagingError, match="invalid_request"):
         Limits(max_visibility_ms=10, max_claim_lifetime_ms=5)
+
+
+async def test_the_inflight_budget_refuses_claims_until_a_lease_is_settled(make_store):
+    ctx, *_ = await build(make_store, Limits(max_inflight_per_owner=2))
+    channel = for_resource(ctx, "reviews")
+    work = channel.subscription("work")
+    for n in range(4):
+        await channel.publish(await message(ctx, f"m{n}"))
+    first = await work.receive(limit=5, wait_ms=0, visibility_ms=5000)
+    assert len(first) == 2  # asked for five, room for two
+    with pytest.raises(MessagingError, match="limit_exceeded") as caught:
+        await work.receive(limit=1, wait_ms=0, visibility_ms=5000)
+    assert caught.value.effect == "none"
+    await work.ack(first[0].receipt)
+    (third,) = await work.receive(limit=5, wait_ms=0, visibility_ms=5000)
+    assert third.message.message_id == "m2"
+
+
+async def test_claims_follow_publish_order_and_attempts_count_exactly(make_store):
+    ctx, _, _, clock = await build(make_store, Limits(max_attempts=3))
+    channel = for_resource(ctx, "reviews")
+    work = channel.subscription("work")
+    for n in range(5):
+        await channel.publish(await message(ctx, f"m{n}"))
+    got = await work.receive(limit=5, wait_ms=0, visibility_ms=1000)
+    assert [d.message.message_id for d in got] == [f"m{n}" for n in range(5)]
+    for round in (2, 3):  # the leases lapse unsettled; every claim spends one attempt
+        clock.now += timedelta(seconds=2)
+        got = await work.receive(limit=5, wait_ms=0, visibility_ms=1000)
+        assert [d.attempt for d in got] == [round] * 5
+    clock.now += timedelta(seconds=2)
+    assert not await work.receive(limit=5, wait_ms=0, visibility_ms=1000)
+
+
+async def test_binary_and_non_ascii_content_round_trips(make_store):
+    ctx, *_ = await build(make_store)
+    channel = for_resource(ctx, "reviews")
+    value = {"text": "caf\u00e9 \u0000 \u2603"}
+    await channel.publish(
+        await message(ctx, value=value, headers={"k": "v\u0000\u00e9"})
+    )
+    (got,) = await channel.subscription("work").receive(
+        limit=1, wait_ms=0, visibility_ms=1000
+    )
+    assert await payloads(ctx).decode(got.message.payload) == value
+    assert dict(got.message.headers) == {"k": "v\u0000\u00e9"}
