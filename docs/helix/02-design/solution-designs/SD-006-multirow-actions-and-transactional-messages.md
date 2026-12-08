@@ -38,6 +38,21 @@ list of row changes plus a bounded list of messages, all applied in the same tra
 receipt, and the messaging-store entry point that lets the host write publish intents (an outbox) in
 that transaction.
 
+## Scope: what Batten builds first, and what is UMF direction
+
+This note grew while it was reviewed with the UMF and Fireweed owners (umf#198). Not everything in
+it is needed to answer the Studio author. Read it in three tiers:
+
+| Tier | Content | Where in this note |
+| --- | --- | --- |
+| **v1, Batten** (the answer to the question) | Ordered `effects` (key-addressed `insert`, `update`, `delete`) plus `messages` in the one action transaction; single receipt with message IDs; profile `/2`; same-database proof and `StageIssuer`; permission kind `messaging/stage/<resource>`; per-action count and byte limits; clean refusals commit a receipt; commit-unknown is `uncertain`; TP-1 to TP-11 | sections 3.1 to 3.5, 3.6, 3.7, 4, 5, 6, 8 |
+| **v1.1, Batten** (valuable, separable) | `where`, `expect`, `limit` and `assert` effects; recording deterministic rejections through a savepoint; `issued_at`, horizon and receipt retention | 3.2 (`where`, `assert`), 3.6a |
+| **UMF direction** (proposed in umf#198, nothing Batten ships) | `tx/2`, `umf.actions.sets/1`, the isolation, evaluation and predicate-protection profile, `emit` in `umf.actions`, shared fixtures | section 11, 10 |
+
+A worker that lists every key it read from its snapshot needs none of v1.1: "submit a week and lock
+its entries" is one `update` per entry. `where` effects and the horizon exist so a later UMF profile
+can share the vocabulary with Fireweed without a second redesign.
+
 ## 1. What the code does today (verified)
 
 | Fact | Where |
@@ -164,11 +179,12 @@ flowchart TB
 | Snapshot table exceeds 1000-row cap before worker runs | host, `_rows` | `precondition_failed` / `limit_exceeded` (data-size cap, not a worker bug) | rolled back |
 | Messaging resource not granted, revoked, expired | permission gate | `denied` / `permission_denied` (or `permission_revoked`, `permission_expired`) | rolled back; no effects applied |
 | Permission ledger unreachable at use | permission gate | `unavailable` / `ledger_unavailable` (fail closed) | rolled back; no effects applied |
-| Operator limit (count, bytes, pending bytes) exceeded on stage | store | `precondition_failed` / `MESSAGE_LIMIT` | whole action rolled back |
+| Per-action message count or bytes exceeded | host, before SQL | `precondition_failed` / `MESSAGE_LIMIT` | rolled back to the savepoint; rejection receipt committed (recorded) |
+| Resource `max_pending_bytes` exceeded on stage | store | `unavailable` / `backpressure` (transient queue pressure; retry later with the same key) | rolled back; no receipt |
 | An effect hits a missing row (0 rows) | host | `unavailable` / `effects_rejected` (a worker bug under the lock) | whole action rolled back |
-| An effect's row count is outside its `expect`, or a `where` exceeds `limit` | host | `precondition_failed` / `expect_unmet` or `limit_exceeded`, with the failing index | whole action rolled back |
+| An effect's row count is outside its `expect`, or a `where` exceeds `limit` | host | `precondition_failed` / `expect_unmet` or `limit_exceeded`, with the failing index | rolled back to the savepoint; rejection receipt committed (recorded) |
 | `CHECK`, `NOT NULL`, or data-type violation on an effect | PostgreSQL | `unavailable` / `effects_rejected` (worker emitted invalid column values), with the failing index | whole action rolled back |
-| Foreign key or unique violation on any effect | PostgreSQL | `precondition_failed` / `FOREIGN_KEY` or `DUPLICATE_KEY` (unchanged codes), with the failing index | whole action rolled back |
+| Foreign key or unique violation on any effect | PostgreSQL | `precondition_failed` / `FOREIGN_KEY` or `DUPLICATE_KEY` (unchanged codes), with the failing index | rolled back to the savepoint; rejection receipt committed (recorded) |
 | Serialization failure or lock timeout | PostgreSQL | `unavailable` / `provider_unconfirmed`; safe to retry with the same key | rolled back |
 | Failure before COMMIT was sent (any of the above) | host | status chosen as above, never `uncertain` | rolled back |
 | Failure or lost connection during COMMIT | host | `uncertain` / `provider_unconfirmed`; retry with the same key | unknown: either all committed or none |
@@ -343,8 +359,8 @@ horizon (section 10). Proposed for `/2`, with all four invariants together:
 
    | Recorded rejection | Unrecorded error (roll back everything, no receipt) |
    | --- | --- |
-   | worker refusal, `DUPLICATE_KEY`, `FOREIGN_KEY`, `expect_unmet`, `limit_exceeded`, `MESSAGE_LIMIT` | `invalid`, `permission_denied`/`revoked`/`expired`, `ledger_unavailable`, `receipt_expired`, `invocation_conflict` |
-   | | serialization failure, lock timeout, `unavailable`, `effects_rejected` (worker bug), unknown COMMIT (`uncertain`) |
+   | worker refusal, `DUPLICATE_KEY`, `FOREIGN_KEY`, `expect_unmet`, `limit_exceeded` (a `where` over its `limit`), per-action `MESSAGE_LIMIT` | `invalid`, `permission_denied`/`revoked`/`expired`, `ledger_unavailable`, `receipt_expired`, `invocation_conflict` |
+   | | serialization failure, lock timeout, `unavailable`, `backpressure` (`max_pending_bytes`, transient), `effects_rejected` (worker bug), the 1000-row snapshot cap, unknown COMMIT (`uncertain`) |
 
    Confirmed rollback is reported as rollback and an unknown COMMIT as `uncertain`, never mixed.
 
@@ -626,8 +642,10 @@ implementation.
 
 ### 4.7 Uncertainty and failure
 
-- A failure before COMMIT is a certain rollback: no rows, no receipt, no messages. Status
-  `unavailable` or the business code in the table; retry with the same key.
+- A failure before COMMIT is a certain rollback of the effects and messages. An *error* (table in
+  3.6a) leaves no receipt: status `unavailable`, retry with the same key. A deterministic *rejection*
+  commits a rejection receipt with no effects and no message IDs: replay returns it, and trying
+  again needs a new key.
 - A failure during COMMIT (lost connection, timeout) is `uncertain`. The caller retries with the
   same key (`invoke`, or `observe` first). If the transaction did commit, the receipt is found and
   the recovered result carries the deterministic message IDs; if it did not, the action runs again
