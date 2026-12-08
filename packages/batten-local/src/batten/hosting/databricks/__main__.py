@@ -466,6 +466,10 @@ def main() -> None:
                         [args.provision],
                     )
                 )
+                with stage(admitted, "") as (provider, _):
+                    provider.link_outbox(
+                        require_tls_dsn(os.environ["BATTEN_PROVISION_DATABASE_URL"])
+                    )
         elif args.seed_fixtures:
             raise ValueError("fixture seeding requires explicit provisioning")
         else:

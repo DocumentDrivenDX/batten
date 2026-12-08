@@ -328,7 +328,9 @@ async def test_a_command_without_channels_cannot_emit(
 def test_verify_refuses_an_outbox_that_is_not_paired(database: str) -> None:
     with psycopg.connect(database, autocommit=True) as db:
         _emit.install(db, CHANNELS)
-        db.execute("UPDATE batten_guard.installation SET messaging_nonce = 'other'")
+        db.execute(
+            "UPDATE batten_guard.messaging_installation SET messaging_nonce = 'other'"
+        )
         with pytest.raises(ValueError, match="proved"):
             _emit.verify(db)
 
@@ -439,3 +441,23 @@ async def test_a_per_action_message_cap_is_a_recorded_rejection(
         "recovered",
         1,
     )
+
+
+def test_a_channel_the_messaging_contract_refuses_is_refused_at_construction(
+    tmp_path: Path,
+) -> None:
+    queue = {
+        "resource": "jobs",
+        "mode": "queue",
+        "subscriptions": ["delivery"],
+        "profile": "json",
+    }
+    value = {
+        "format": MULTI_FORMAT,
+        "records": RECORDS,
+        "operations": ["submit"],
+        "actors": [],
+        "channels": {"jobs": queue},  # a queue has the one `work` subscription
+    }
+    with pytest.raises(ValueError, match="not a valid messaging requirement"):
+        Scripted(tmp_path, PreparedCommand("0" * 64, value), tmp_path, tmp_path)

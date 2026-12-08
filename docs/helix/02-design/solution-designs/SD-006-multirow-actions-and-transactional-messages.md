@@ -24,7 +24,7 @@ ddx:
 
 **Status**: PARTLY BUILT. The local prepared-app host (profile `umf.app.local-postgres/2`) implements
 multi-effect apply, staged messages, `issued_at` receipts, retention and recorded rejections
-against UMF `tx/2` and `emit/1`. Not built: Databricks, the permission-ledger check, a consumer for
+against UMF `tx/2` and `emit/1`. The Databricks hosted worker is written (stores-schema outbox, `umf.app.hosted-postgres/2`) but never run on a workspace. Not built: the permission-ledger check, a consumer for
 the local outbox, `sets/1` effects and `tx/2` `lookup`. Sections 3 to 8 describe the design as
 proposed; where the shipped code differs, the code and the UMF contracts govern.
 

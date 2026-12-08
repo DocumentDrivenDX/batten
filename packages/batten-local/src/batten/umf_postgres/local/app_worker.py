@@ -38,6 +38,9 @@ class _Rejected(Exception):
 
 
 class AppWorkerPostgres(GuardedPostgres):
+    installs_outbox = True  # a hosted worker links the outbox the store migrations made
+    target = _emit.TARGET
+
     def __init__(
         self, data: Path, command: PreparedCommand, worker: Path, source: Path
     ) -> None:
@@ -59,6 +62,9 @@ class AppWorkerPostgres(GuardedPostgres):
         self.channels: dict[str, dict[str, Any]] = (
             dict(command.value.get("channels", {})) if self.multi else {}
         )
+        _emit.requirements(
+            self.channels
+        )  # refuse a channel the messaging contract refuses
         self.retention = timedelta(
             milliseconds=command.value.get("retention_ms", RETENTION_MS)
         )
@@ -89,14 +95,14 @@ class AppWorkerPostgres(GuardedPostgres):
             connection.execute(
                 "GRANT SELECT ON batten_guard.receipt_horizon TO batten_guard_runner"
             )
-        if self.channels:
+        if self.channels and self.installs_outbox:
             _emit.install(connection, self.channels)
 
     def _prepare(self) -> None:
         super()._prepare()
         if self.channels:
             with psycopg.connect(self._uri) as connection:
-                _emit.verify(connection)
+                _emit.verify(connection, self.target)
 
     def _grant_mutations(self, connection: psycopg.Connection[Any]) -> None:
         # The local worker operates only on its dedicated application schema.
@@ -319,6 +325,7 @@ class AppWorkerPostgres(GuardedPostgres):
                 actor=call.actor.subject,
                 key=call.key or "",
                 limits=self.stage_limits,
+                target=self.target,
             )
         except _emit.StageRejected as over:
             # Position in the reply: effects first, then messages in order.

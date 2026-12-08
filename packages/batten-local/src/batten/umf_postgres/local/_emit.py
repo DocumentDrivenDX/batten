@@ -22,6 +22,7 @@ from batten.messaging import (
     MessagingError,
     OutgoingMessage,
     Requirement,
+    parse_requirements,
 )
 from batten.postgres.messaging import (
     COMPONENT,
@@ -33,6 +34,7 @@ from batten.postgres.messaging import (
     stage_sync,
     topology_digest,
 )
+from psycopg import sql
 
 SCHEMA = "batten_messaging"
 SCOPE = "local"
@@ -55,18 +57,37 @@ class StageRejected(Exception):
         self.ordinal = ordinal
 
 
+INTERFACE = "batten.messaging.channels/1"
+
+
 def requirements(channels: Mapping[str, Mapping[str, Any]]) -> dict[str, Requirement]:
-    return {
-        name: Requirement(
-            declared["resource"],
-            declared["mode"],
-            tuple(declared["subscriptions"]),
-            (declared["profile"],),
-            frozenset({"publish"}),
-            frozenset(),
-        )
-        for name, declared in channels.items()
-    }
+    """One checked requirement per channel, by the rules `batten.messaging` applies to a
+    declared requirement (a queue has the one `work` subscription, a topic of several needs
+    `fanout`). A declaration the messaging contract refuses is refused here."""
+    found: dict[str, Requirement] = {}
+    for name, declared in channels.items():
+        subscriptions = list(declared["subscriptions"])
+        try:
+            (found[name],) = parse_requirements([
+                {
+                    "interface": INTERFACE,
+                    "resource": declared["resource"],
+                    "mode": declared["mode"],
+                    "subscriptions": subscriptions,
+                    "profiles": [declared["profile"]],
+                    "operations": ["publish"],
+                    "features": (
+                        ["fanout"]
+                        if declared["mode"] == "topic" and len(subscriptions) > 1
+                        else []
+                    ),
+                }
+            ])
+        except MessagingError:
+            raise ValueError(
+                f"channel {name} is not a valid messaging requirement"
+            ) from None
+    return found
 
 
 def message_ids(operation: str, actor: str, key: str, ordinal: int) -> tuple[str, str]:
@@ -82,33 +103,13 @@ def message_ids(operation: str, actor: str, key: str, ordinal: int) -> tuple[str
 def install(
     connection: psycopg.Connection[Any], channels: Mapping[str, Mapping[str, Any]]
 ) -> None:
-    """Create the outbox beside `app_data` and pair it with the guard schema by one nonce."""
+    """Create the local outbox beside `app_data` and pair it with the guard schema."""
     connection.execute(f"CREATE SCHEMA {SCHEMA}")
     for migration in COMPONENT.migrations:
         for statement in migration.statements:
             connection.execute(
                 cast(LiteralString, statement.replace("{schema}", SCHEMA))
             )
-    nonce = secrets.token_hex(16)
-    connection.execute(
-        f"INSERT INTO {SCHEMA}.messaging_installation (messaging_nonce) VALUES (%s)",
-        (nonce,),
-    )
-    connection.execute(
-        "CREATE TABLE batten_guard.installation (id boolean PRIMARY KEY DEFAULT TRUE"
-        " CHECK (id), messaging_nonce text NOT NULL)"
-    )
-    connection.execute(
-        "INSERT INTO batten_guard.installation (messaging_nonce) VALUES (%s)", (nonce,)
-    )
-    connection.execute(
-        "GRANT SELECT ON batten_guard.installation TO batten_guard_runner"
-    )
-    connection.execute(f"GRANT USAGE ON SCHEMA {SCHEMA} TO batten_guard_runner")
-    for table, privileges in _GRANTS:
-        connection.execute(
-            f"GRANT {privileges} ON {SCHEMA}.{table} TO batten_guard_runner"
-        )
     resources = {r.resource: r for r in requirements(channels).values()}
     for resource, requirement in resources.items():
         connection.execute(
@@ -122,16 +123,59 @@ def install(
                 " (scope, resource, subscription) VALUES (%s, %s, %s)",
                 (SCOPE, resource, subscription),
             )
+    link(connection, TARGET)
 
 
-def verify(connection: psycopg.Connection[Any]) -> None:
+def link(connection: psycopg.Connection[Any], target: StageTarget) -> None:
+    """Pair the guard schema with the outbox in `target.schema`, in the caller's transaction.
+
+    One random nonce is written to both sides (an existing outbox nonce is kept), and the
+    guard runner receives the minimum access staging needs. Run it as the administrator after
+    the messaging tables exist."""
+    row = connection.execute(
+        target.q("SELECT messaging_nonce FROM {s}.messaging_installation")
+    ).fetchone()
+    nonce = row[0] if row else secrets.token_hex(16)
+    if row is None:
+        connection.execute(
+            target.q(
+                "INSERT INTO {s}.messaging_installation (messaging_nonce) VALUES (%s)"
+            ),
+            (nonce,),
+        )
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS batten_guard.messaging_installation"
+        " (id boolean PRIMARY KEY DEFAULT TRUE CHECK (id), messaging_nonce text NOT NULL)"
+    )
+    connection.execute(
+        "INSERT INTO batten_guard.messaging_installation (messaging_nonce) VALUES (%s)"
+        " ON CONFLICT (id) DO UPDATE SET messaging_nonce = EXCLUDED.messaging_nonce",
+        (nonce,),
+    )
+    connection.execute(
+        "GRANT SELECT ON batten_guard.messaging_installation TO batten_guard_runner"
+    )
+    connection.execute(target.q("GRANT USAGE ON SCHEMA {s} TO batten_guard_runner"))
+    for table, privileges in _GRANTS:
+        connection.execute(
+            sql.SQL(
+                "GRANT {privileges} ON {schema}.{table} TO batten_guard_runner"
+            ).format(
+                privileges=sql.SQL(privileges),
+                schema=sql.Identifier(target.schema),
+                table=sql.Identifier(table),
+            )
+        )
+
+
+def verify(connection: psycopg.Connection[Any], target: StageTarget = TARGET) -> None:
     """Raise `ValueError` unless the guard schema and the outbox show the same nonce."""
     try:
         guard = connection.execute(
-            "SELECT messaging_nonce FROM batten_guard.installation"
+            "SELECT messaging_nonce FROM batten_guard.messaging_installation"
         ).fetchone()
         store = connection.execute(
-            f"SELECT messaging_nonce FROM {SCHEMA}.messaging_installation"
+            target.q("SELECT messaging_nonce FROM {s}.messaging_installation")
         ).fetchone()
     except psycopg.Error:
         raise ValueError("the outbox is not installed beside app_data") from None
@@ -148,18 +192,19 @@ def stage_all(
     actor: str,
     key: str,
     limits: StageLimits = StageLimits(),
+    target: StageTarget = TARGET,
 ) -> list[dict[str, str]]:
     """Stage every message on `connection`; the receipt records `{channel, message_id}`."""
     if not messages:
         return []
     needs = requirements(channels)
-    issuer = StageIssuer(TARGET)
+    issuer = StageIssuer(target)
     started = time.monotonic()
     transaction = issuer.open(
         connection, actor=actor, deadline=started + ACTION_SECONDS
     )
     lock_resources_sync(
-        TARGET, transaction, [needs[m["channel"]] for m in messages], started
+        target, transaction, [needs[m["channel"]] for m in messages], started
     )
     staged: list[dict[str, str]] = []
     for ordinal, message in enumerate(messages):
@@ -177,7 +222,7 @@ def stage_all(
         )
         try:
             stage_sync(
-                TARGET,
+                target,
                 transaction,
                 requirement,
                 outgoing,
@@ -196,6 +241,7 @@ __all__ = [
     "MessagingError",
     "StageRejected",
     "install",
+    "link",
     "message_ids",
     "stage_all",
     "verify",
