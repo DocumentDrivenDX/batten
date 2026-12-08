@@ -5,12 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from subprocess import SubprocessError, run
 from typing import Any, cast
 
 import psycopg
 from batten.contracts import OperationCall, OperationOutcome
+from batten.umf_postgres.hosted import NotConnected
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
@@ -64,10 +67,15 @@ class AppWorkerPostgres(GuardedPostgres):
     def _receipt_identity(self, call: OperationCall) -> object:
         return call.actor.subject
 
+    @contextmanager
+    def _session(self) -> Generator[psycopg.Connection[Any], None, None]:
+        with psycopg.connect(self._uri) as connection:
+            yield connection
+
     def _execute_app(self, call: OperationCall, read: bool) -> OperationOutcome:
         key = call.key or ""
         try:
-            with psycopg.connect(self._uri) as connection:
+            with self._session() as connection:
                 connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
                 connection.execute("SET LOCAL statement_timeout = '20s'")
                 connection.execute("SET LOCAL ROLE batten_guard_runner")
@@ -81,6 +89,9 @@ class AppWorkerPostgres(GuardedPostgres):
                         raise ValueError("snapshot returned a write")
                     return _result(key, outcome, "snapshot")
                 return self._write(connection, call)
+        except NotConnected:
+            # Nothing was sent, so a write is not ambiguous.
+            return OperationOutcome("unavailable", key, {}, "provider_unconfirmed")
         except psycopg.errors.ForeignKeyViolation:
             return OperationOutcome("precondition_failed", key, {}, "FOREIGN_KEY")
         except psycopg.errors.UniqueViolation:

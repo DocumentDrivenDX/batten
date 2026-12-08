@@ -1,0 +1,112 @@
+"""Parsing helpers for the deployment documents and the identity bindings they carry."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+from typing import Any, cast
+
+SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")
+
+
+def digest(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def bounded(path: Path, limit: int = 1_048_576) -> bytes:
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"artifact exceeds byte limit: {path.name}")
+    return raw
+
+
+def object_fields(value: object, fields: str, label: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != set(fields.split()):
+        raise ValueError(f"unsupported {label}")
+    return cast(dict[str, Any], value)
+
+
+def pin(identifier: str, raw: bytes) -> dict[str, str]:
+    return {"id": identifier, "sha256": digest(raw)}
+
+
+def principals(env: dict[str, Any], app: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    access = object_fields(env["access"], "use manage", "access policy")
+    entries = access["use"]
+    if (
+        access["manage"] != []
+        or not isinstance(entries, list)
+        or not entries
+        or any(not isinstance(entry, str) for entry in entries)
+    ):
+        raise ValueError("expected explicit application users")
+    keys = env["identityBindings"]
+    if not isinstance(keys, list) or not isinstance(env["roles"], list):
+        raise ValueError("invalid identity bindings or roles")
+    people: dict[str, dict[str, Any]] = {}
+    seen_subjects: set[str] = set()
+    roles = {role["id"] for role in app["roles"]}
+    for item in keys:
+        binding = object_fields(item, "principal subject key", "identity binding")
+        principal, subject, key = (binding[k] for k in ("principal", "subject", "key"))
+        if (
+            not isinstance(principal, str)
+            or not isinstance(subject, str)
+            or not _identity_form(principal, subject)
+            or not isinstance(key, str)
+            or not key
+            or len(key) > 256
+            or principal in people
+            or subject in seen_subjects
+        ):
+            raise ValueError("invalid or duplicate user identity binding")
+        seen_subjects.add(subject)
+        email = "" if SERVICE.fullmatch(principal) else principal.removeprefix("user:")
+        people[principal] = {
+            "id": subject,
+            "key": key,
+            "email": email,
+            "name": email or principal,
+            "roles": [],
+        }
+    if sorted(p for p in people if p.startswith("user:")) != sorted(entries):
+        raise ValueError("identity bindings must match allowed users")
+    assign_roles(people, roles, env["roles"])
+    if any(not p["roles"] for p in people.values()):
+        raise ValueError("allowed user has no declared role")
+    return people
+
+
+def _identity_form(principal: str, subject: str) -> bool:
+    """A forwarded Databricks user, or a service principal whose subject is its own id."""
+    if re.fullmatch(r"user:[^\s@,:]+@[^\s@,:]+", principal):
+        return re.fullmatch(r"[0-9]+@[0-9]+", subject) is not None
+    service = SERVICE.fullmatch(principal)
+    return service is not None and service[1] == subject
+
+
+def assign_roles(
+    people: dict[str, dict[str, Any]], declared: set[str], assignments: list[Any]
+) -> None:
+    assigned: set[str] = set()
+    for item in assignments:
+        assignment = object_fields(item, "role principals", "role assignment")
+        role, members = assignment["role"], assignment["principals"]
+        if (
+            not isinstance(role, str)
+            or role not in declared
+            or role in assigned
+            or not isinstance(members, list)
+        ):
+            raise ValueError("unknown or duplicate role assignment")
+        assigned.add(role)
+        for member in members:
+            if (
+                not isinstance(member, str)
+                or member not in people
+                or role in people[member]["roles"]
+            ):
+                raise ValueError("invalid or duplicate role member")
+            people[member]["roles"].append(role)

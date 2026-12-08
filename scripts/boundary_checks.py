@@ -88,7 +88,11 @@ def effects(tree: ast.AST, name: str) -> None:
     deployment_inputs = {
         node.value
         for node in ast.walk(tree)
-        if name == "batten.hosting.databricks.__main__"
+        if name
+        in {
+            "batten.hosting.databricks.__main__",
+            "batten.hosting.databricks._relational",
+        }
         and isinstance(node, ast.Subscript)
         and isinstance(node.ctx, ast.Load)
         and ast.unparse(node.value) == "os.environ"
@@ -106,6 +110,14 @@ def effects(tree: ast.AST, name: str) -> None:
             "BATTEN_IDENTITY_VERIFICATION",
             "DATABRICKS_HOST",
             "DATABRICKS_APP_PORT",
+            "DATABRICKS_CLIENT_ID",
+            "ENDPOINT_NAME",
+            "PGHOST",
+            "PGPORT",
+            "PGDATABASE",
+            "PGUSER",
+            "PGPASSWORD",
+            "BATTEN_LAKEBASE_CA_FILE",
         }
     }
     for node in ast.walk(tree):

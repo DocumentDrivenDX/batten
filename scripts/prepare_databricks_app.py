@@ -25,6 +25,11 @@ from batten.hosting.databricks._deployment import (
     object_fields,
     pin,
 )
+from batten.hosting.databricks._relational import (
+    DataBinding,
+    binding_settings,
+    data_binding,
+)
 from batten.hosting.databricks._stores_binding import (
     STORES_PROVIDER,
     STORES_REQUIREMENT,
@@ -134,7 +139,10 @@ def prepare(
     resource: str,
     jobs_file: Path | None = None,
     capabilities_file: Path | None = None,
+    data: DataBinding | None = None,
 ) -> str:
+    """`data` selects the app-data provider (the prepared worker by DSN when omitted)."""
+    data = data or DataBinding()
     archive = bounded(bundle, MAX_ARCHIVE)
     artifact, _, _, source = prepare_release(archive)
     release = pin(artifact.id, source)
@@ -199,16 +207,16 @@ def prepare(
                 ],
                 "identity": IDENTITY,
                 "limits": {"bytes": 1_048_576, "items": 1000, "depth": 32},
-                "cohort": installed_cohort(),
+                "cohort": installed_cohort(data.pin is not None),
                 "bindings": [
                     {
                         "consumer": consumer,
                         "requirement": "app-data",
-                        "provider": "batten.postgres.prepared-worker",
+                        "provider": data.provider,
                         "placement": "child-process",
                         "ownership": "borrowed",
                         "resource": resource,
-                        "settings": {},
+                        "settings": binding_settings(data),
                     },
                     *(
                         jobs_binding(
@@ -263,7 +271,18 @@ def main() -> None:
         type=Path,
         help="declared jobs and schedules, with prefix and resource",
     )
+    parser.add_argument(
+        "--data-binding",
+        type=Path,
+        help='JSON {"provider": ..., "settings": ...} for the app-data binding '
+        "(Lakebase or the TablePort provider); default is the prepared worker by DSN",
+    )
     args = parser.parse_args()
+    chosen = None
+    if args.data_binding is not None:
+        value = parse_json(bounded(args.data_binding).decode())
+        fields = object_fields(value, "provider settings", "data binding")
+        chosen = data_binding(fields["provider"], fields["settings"])
     print(
         prepare(
             args.bundle,
@@ -272,6 +291,7 @@ def main() -> None:
             args.resource,
             args.jobs,
             args.capabilities,
+            chosen,
         )
     )
 

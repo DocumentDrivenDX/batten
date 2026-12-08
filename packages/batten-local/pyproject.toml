@@ -23,6 +23,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+lakebase = ["databricks-sdk>=0.81.0"]
 lintel = ["lintel-api==0.1.0a6", "umf-access[generated]==0.10.15", "umf-codegen==0.10.15"]
 
 [project.scripts]
