@@ -18,7 +18,7 @@ from batten.messaging import MessagingError
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from . import _emit, settled
+from . import _effects, _emit, _sets, settled
 from ._effects import Reply, parse_reply
 from .prepared import GuardedPostgres, PreparedCommand
 
@@ -32,9 +32,11 @@ _UTC = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z")
 class _Rejected(Exception):
     """A business rejection the keyed receipt records (CONTRACT-911)."""
 
-    def __init__(self, code: str, index: int | None, phase: str) -> None:
+    def __init__(
+        self, code: str, index: int | None, phase: str, effect: str | None = None
+    ) -> None:
         super().__init__(code)
-        self.code, self.index, self.phase = code, index, phase
+        self.code, self.index, self.phase, self.effect = code, index, phase, effect
 
 
 class AppWorkerPostgres(GuardedPostgres):
@@ -168,6 +170,27 @@ class AppWorkerPostgres(GuardedPostgres):
             status = "unavailable" if read else "uncertain"
             return OperationOutcome(status, key, {}, "provider_unconfirmed")
 
+    def executor_capabilities(self) -> dict[str, Any]:
+        """What this executor guarantees (`umf.actions.tx/2`, CONTRACT-911), for admission.
+
+        Actions run in one `SERIALIZABLE` transaction under a global advisory lock. The worker
+        starts from a snapshot, selector effects are evaluated in the database at their
+        position, and predicate reads are protected by serializable isolation."""
+        return {
+            "protocol": "umf.actions.tx/2",
+            "isolation": "serializable",
+            "evaluation": "external-snapshot",
+            "predicate_protection": "predicate",
+            "profiles": [
+                "umf.actions.tx/2",
+                *(["umf.actions.sets/1"] if self.multi else []),
+                *(["umf.actions.emit/1"] if self.channels else []),
+            ],
+            "retention_ms": int(self.retention.total_seconds() * 1000),
+            "future_skew_ms": int(self.future_skew.total_seconds() * 1000),
+            "supports_step": False,
+        }
+
     async def prune(self) -> int:
         """Delete receipts older than the retention window and advance the horizon with them.
 
@@ -284,6 +307,7 @@ class AppWorkerPostgres(GuardedPostgres):
                 "code": rejected.code,
                 "phase": rejected.phase,
                 **({"index": rejected.index} if rejected.index is not None else {}),
+                **({"effect": rejected.effect} if rejected.effect else {}),
             }
             applied = {"effects": 0, "messages": []}
         response = _result(key, outcome, "applied", applied)
@@ -311,7 +335,14 @@ class AppWorkerPostgres(GuardedPostgres):
     ) -> list[dict[str, str]]:
         for index, effect in enumerate(reply.effects):
             try:
-                self._apply(connection, effect)
+                if effect["kind"] in _effects.SELECTING or "where" in effect:
+                    _sets.run(connection, self.records[effect["record"]], effect)
+                else:
+                    self._apply(connection, effect)
+            except _sets.Rejected as refused:
+                raise _Rejected(
+                    refused.code, index, "effect", effect.get("id")
+                ) from None
             except psycopg.errors.ForeignKeyViolation:
                 raise _Rejected("FOREIGN_KEY", index, "effect") from None
             except psycopg.errors.UniqueViolation:

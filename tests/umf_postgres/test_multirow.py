@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, LiteralString, cast
@@ -25,7 +26,12 @@ pytestmark = [
 
 RECORDS = [
     {"id": "week", "key": "id", "fields": ["id", "state"]},
-    {"id": "entry", "key": "id", "fields": ["id", "week", "locked"]},
+    {
+        "id": "entry",
+        "key": "id",
+        "fields": ["id", "week", "locked"],
+        "indexed": ["week"],
+    },
 ]
 SCHEMA: LiteralString = """
 CREATE SCHEMA app_data;
@@ -55,12 +61,16 @@ class Scripted(AppWorkerPostgres):
 
     raw: dict[str, Any]
     runs = 0
+    after_evaluate: Callable[[], None] | None = None  # runs while the action is open
 
     def _evaluate(self, connection: Any, call: OperationCall) -> Reply:
         self.runs += 1
-        return parse_reply(
+        found = parse_reply(
             self.raw, self.records, multi=self.multi, channels=self.channels
         )
+        if self.after_evaluate is not None:
+            self.after_evaluate()
+        return found
 
 
 @pytest.fixture

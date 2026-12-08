@@ -11,14 +11,19 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
+from . import _sets
+
 MAX_EFFECTS = 256
 MAX_HEADERS = 32
 KINDS = frozenset({"insert", "update", "delete"})
+SELECTING = frozenset({"set", "assert"})  # profile /2 with `umf.actions.sets/1`
 _SHAPES = {
     "insert": {"record", "kind", "values"},
     "update": {"record", "kind", "key", "values"},
     "delete": {"record", "kind", "key"},
 }
+_SELECTOR = {"record", "kind", "where", "limit"}
+_SELECTOR_OPTIONAL = {"id", "expect", "on_limit"}
 
 
 @dataclass(frozen=True)
@@ -46,7 +51,9 @@ def parse_reply(
         raise ValueError("unexpected action effect count")
     seen: set[tuple[str, str]] = set()
     for effect in effects:
-        identity = _check_effect(effect, records)
+        identity = _check_effect(effect, records, multi)
+        if identity is None:
+            continue
         if identity in seen:
             raise ValueError("two effects change the same row")
         seen.add(identity)
@@ -122,17 +129,27 @@ def _members(
 
 
 def _check_effect(
-    effect: object, records: Mapping[str, Mapping[str, Any]]
-) -> tuple[str, str]:
+    effect: object, records: Mapping[str, Mapping[str, Any]], multi: bool
+) -> tuple[str, str] | None:
+    """The row an exact-key effect changes, or None for a selector effect."""
     if not isinstance(effect, dict):
         raise ValueError("worker effect is not an object")
     item = cast(dict[str, Any], effect)
     kind = item.get("kind")
-    if kind not in KINDS or item.keys() != _SHAPES[kind]:
-        raise ValueError("unsupported worker effect")
-    record = records.get(item["record"]) if isinstance(item["record"], str) else None
+    record = (
+        records.get(item.get("record")) if isinstance(item.get("record"), str) else None
+    )
     if record is None:
         raise ValueError("worker effect names an undeclared record")
+    if multi and "id" in item:
+        if not isinstance(item["id"], str) or not _ID.fullmatch(item["id"]):
+            raise ValueError("worker effect has a malformed id")
+        item = {k: v for k, v in item.items() if k != "id"}
+    if multi and (kind in SELECTING or (kind == "delete" and "where" in item)):
+        _selector(item, record)
+        return None
+    if kind not in KINDS or item.keys() != _SHAPES[kind]:
+        raise ValueError("unsupported worker effect")
     if "values" in item:
         values = item["values"]
         if (
@@ -145,3 +162,10 @@ def _check_effect(
     if isinstance(key, bool) or not isinstance(key, str | int):
         raise ValueError("worker effect has no usable key")
     return item["record"], str(key)
+
+
+def _selector(item: dict[str, Any], record: Mapping[str, Any]) -> None:
+    required = _SELECTOR | ({"values"} if item["kind"] == "set" else set())
+    if not required <= item.keys() or not item.keys() <= required | _SELECTOR_OPTIONAL:
+        raise ValueError("unsupported worker effect")
+    _sets.check(item, record)
