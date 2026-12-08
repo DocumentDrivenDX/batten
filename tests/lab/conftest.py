@@ -68,6 +68,7 @@ from batten.storage.local import create_store, initialize
 from batten.vector.sqlite import SqliteVectorStore
 from pgrelay import PgRelayBus
 from pgsupport import SCHEMA
+from platform_databricks import platform as databricks_platform
 
 LAB = Path(__file__).resolve().parents[2] / "examples/capability-lab"
 SETTINGS = json.loads((LAB / "capability-lab.settings.json").read_text())["settings"]
@@ -171,8 +172,17 @@ class Session:
         return Result()
 
 
-async def platform(tmp_path: Path) -> PlatformBindingConfig:
-    """Deploy the lab's managed package with the local files provider, then bind the receipt."""
+async def platform(tmp_path: Path, host: str = "local") -> PlatformBindingConfig:
+    """Deploy the lab's managed package with the local files provider (or, for `databricks`,
+    the bundle provider over a fake workspace), then bind the receipt."""
+    if host == "databricks":
+        return await databricks_platform(
+            {
+                **OPERATOR["platform_databricks"],
+                "release": OPERATOR["platform"]["release"],
+            },
+            tmp_path,
+        )
     data = OPERATOR["platform"]
     files = {name: text.encode() for name, text in data["files"].items()}
     inventory = {name: hashlib.sha256(body).hexdigest() for name, body in files.items()}
@@ -199,6 +209,19 @@ async def platform(tmp_path: Path) -> PlatformBindingConfig:
         releases,
     )
     return PlatformBindingConfig(service, receipt, inventory, releases)
+
+
+@pytest.fixture
+def platform_host(request: pytest.FixtureRequest) -> str:
+    """`local` or `databricks`: the provider the lab's platform assets run on."""
+    return str(getattr(request, "param", "local"))
+
+
+def settings_for(host: str) -> dict:
+    """The lab's settings; on `databricks` only the platform manifest differs."""
+    if host == "local":
+        return SETTINGS
+    return {**SETTINGS, "platform_assets": OPERATOR["platform_databricks"]["manifest"]}
 
 
 @pytest.fixture
@@ -285,12 +308,15 @@ async def bindings(
     bus: MemoryRelayBus | PgRelayBus | None,
     stores: StoreFamily | None,
     send_ledger: SendLedger,
+    platform_host: str,
 ):
     """Every provider the lab needs, keyed by `HostCapabilities` argument."""
     provider = await storage_provider(request.param, tmp_path)
     await provider.prepare()
     try:
-        yield await bindings_for(tmp_path, provider, bus, stores, send_ledger)
+        yield await bindings_for(
+            tmp_path, provider, bus, stores, send_ledger, platform_host
+        )
     finally:
         await provider.aclose()
 
@@ -301,6 +327,7 @@ async def bindings_for(
     bus: MemoryRelayBus | PgRelayBus | None = None,
     family: StoreFamily | None = None,
     send_ledger: SendLedger | None = None,
+    platform_host: str = "local",
 ) -> dict[str, object]:
     notify, gov = OPERATOR["notify"], OPERATOR["governed"]
     svc, brw, mdl = OPERATOR["services"], OPERATOR["browser"], OPERATOR["model"]
@@ -357,7 +384,7 @@ async def bindings_for(
             frozenset(OPERATOR["messaging"]["reasons"]),
         ),
         "storage": StorageBindingConfig({OPERATOR["storage"]["resource"]: provider}),
-        "platform": await platform(tmp_path),
+        "platform": await platform(tmp_path, platform_host),
         "services": ServicesBindingConfig(
             parse_catalog(svc["catalog"]),
             SqliteBindingStore(tmp_path / "bindings.db")
@@ -395,9 +422,11 @@ class Lab:
 
 
 @pytest.fixture
-async def lab(bindings, bus: MemoryRelayBus | PgRelayBus | None) -> Lab:
+async def lab(
+    bindings, bus: MemoryRelayBus | PgRelayBus | None, platform_host: str
+) -> Lab:
     capture = Capture()
-    caps = HostCapabilities(Gate(), capture, SETTINGS, **bindings)
+    caps = HostCapabilities(Gate(), capture, settings_for(platform_host), **bindings)
     scope = ExecutionScope(ArtifactRef("lab", "d"), Actor("sam"), "req-1", 10**9, "l")
     egress = cast(EgressBinding, bindings["egress"])
     notify = cast(NotifyBindingConfig, bindings["notify"])
