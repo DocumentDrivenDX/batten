@@ -95,7 +95,7 @@ sequenceDiagram
         P-->>H: committed
         H-->>B: succeeded (applied)
       else COMMIT outcome unknown
-        H-->>B: uncertain; retry with the same key
+        H-->>B: uncertain, retry with the same key
       end
     end
   end
