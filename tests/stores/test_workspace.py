@@ -31,25 +31,20 @@ def setting(name: str) -> str:
     return CONFIG[name.lower()]
 
 
+def credential() -> str:
+    from databricks.sdk import WorkspaceClient
+
+    profile = CONFIG.get("profile")
+    if CONFIG.get("token"):  # inside a job: a bearer token handed over by the job entry
+        client = WorkspaceClient(host=CONFIG["workspace_url"], token=CONFIG["token"])
+    else:
+        client = WorkspaceClient(profile=profile) if profile else WorkspaceClient()
+    return str(client.postgres.generate_database_credential(setting("ENDPOINT")).token)
+
+
 async def token() -> str:
     """A fresh database credential for every new connection (P3)."""
-    process = await asyncio.create_subprocess_exec(
-        "databricks",
-        "--profile",
-        setting("PROFILE"),
-        "-o",
-        "json",
-        "postgres",
-        "generate-database-credential",
-        setting("ENDPOINT"),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
-    out, _ = await process.communicate()
-    if process.returncode:
-        raise RuntimeError("credential unavailable")
-    value: str = json.loads(out)["token"]
-    return value
+    return await asyncio.to_thread(credential)
 
 
 def conninfo() -> str:
@@ -59,7 +54,7 @@ def conninfo() -> str:
         dbname=setting("DATABASE"),
         user=setting("USER"),
         sslmode="verify-full",
-        sslrootcert="system",
+        sslrootcert=CONFIG.get("sslrootcert", "system"),
     )
 
 
@@ -72,12 +67,9 @@ async def test_p1_p2_provision_as_the_workspace_identity_over_verified_tls() -> 
     await source.prepare([COMPONENT])
 
     async def work(cur):
-        await cur.execute(
-            "SELECT current_user, ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"
-        )
-        return await cur.fetchone()
+        return cur.connection.info.ssl_in_use
 
-    assert (await source.run(work))[1] is True
+    assert await source.run(work) is True
     await source.aclose()
 
 

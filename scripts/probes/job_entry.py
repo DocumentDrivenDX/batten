@@ -1,0 +1,65 @@
+"""Runs inside a Databricks serverless job: unpack the sources and run the workspace probes.
+
+Arguments: the Unity Catalog volume directory holding `sources.tar.gz` and `config.json`."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+INI = """[pytest]
+markers =
+    workspace: runs against the Databricks dev workspace
+asyncio_mode = auto
+asyncio_default_fixture_loop_scope = function
+pythonpath = packages/batten-storage/src packages/batten/src packages/batten-local/src tests/stores
+"""
+
+
+def main() -> int:
+    volume = Path(sys.argv[1])
+    work = Path(tempfile.mkdtemp(prefix="batten-job-"))
+    with tarfile.open(volume / "sources.tar.gz") as archive:
+        archive.extractall(work, filter="data")
+    (work / "pytest.ini").write_text(INI)
+    config = json.loads((volume / "config.json").read_text())
+    # The runtime's own authentication does not reach a child process, so hand it a bearer token
+    # for the run-as user. It lives only in this temporary directory.
+    from databricks.sdk import WorkspaceClient
+
+    client = WorkspaceClient()
+    bearer = client.config.authenticate()["Authorization"].removeprefix("Bearer ")
+    # psycopg's bundled libpq cannot find the system trust store by itself (`sslrootcert=system`
+    # fails), so name the operating system's bundle.
+    bundle = Path("/etc/ssl/certs/ca-certificates.crt")
+    config |= {"sslrootcert": str(bundle)} if bundle.exists() else {}
+    config |= {"workspace_url": client.config.host, "token": bearer}
+    (work / "config.json").write_text(json.dumps(config))
+    command = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-c",
+        str(work / "pytest.ini"),
+        "--rootdir",
+        str(work),
+        "-m",
+        "workspace",
+        "tests/stores/test_workspace.py",
+        "-q",
+        "-s",
+        "-p",
+        "no:cacheprovider",
+        "--workspace-config",
+        str(work / "config.json"),
+        *sys.argv[2:],
+    ]
+    return subprocess.run(command, cwd=work).returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

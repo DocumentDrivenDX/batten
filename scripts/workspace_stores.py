@@ -6,7 +6,10 @@ share the database), runs `pytest -m workspace tests/stores`, then lists and del
 it made, including after a failure. Nothing it produces is committed.
 
     uv run python scripts/workspace_stores.py --plan     # print what it would create; no calls
-    uv run python scripts/workspace_stores.py --run      # create, probe, clean up
+    uv run python scripts/workspace_stores.py --run      # create, probe from this machine, clean up
+    uv run python scripts/workspace_stores.py --job      # same, but pytest runs in a serverless
+                                                         # job inside the workspace (needed when
+                                                         # Lakebase is private-linked)
 
 Covered: P1 (roles and grants as the provisioning identity), P2 (verify-full with the system
 roots), P3 (a per-connection credential that outlives one token), P4 (first call after the
@@ -21,12 +24,14 @@ import json
 import secrets
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from pathlib import Path
 
 PROFILE = "ashlar-dev"
 PREFIX = "batten-test-"
+CATALOG = "dev"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -38,6 +43,9 @@ class Names:
         self.apps = (f"{PREFIX}stores-{token}-a", f"{PREFIX}stores-{token}-b")
         self.branch = f"projects/{self.project}/branches/production"
         self.endpoint = f"{self.branch}/endpoints/primary"
+        self.schema = f"batten_test_stores_{token}"
+        self.volume_dir = f"/Volumes/{CATALOG}/{self.schema}/scratch"
+        self.entry_dir = f"/Workspace/Users/{{user}}/{PREFIX}stores-{token}"
 
     def all(self) -> list[str]:
         return [self.project, self.scope, *self.apps]
@@ -61,6 +69,7 @@ def plan(names: Names) -> list[str]:
         f"secret scope       {names.scope}  with key ledger-hmac (32 fabricated random bytes)",
         f"app                {names.apps[0]}  (created without compute; shares the database; READ on the secret)",
         f"app                {names.apps[1]}  (created without compute; shares the database; READ on the secret)",
+        f"(--job) schema    {CATALOG}.{names.schema} with volume scratch, and a one-time serverless run",
         "then: pytest -m workspace tests/stores, wait for the endpoint to suspend, list, delete all four",
     ]
 
@@ -90,6 +99,7 @@ def create(profile: str, names: Names, key: str) -> None:
     body = {
         "spec": {
             "display_name": check_name(names.project),
+            "pg_version": 18,
             "default_endpoint_settings": {"suspend_timeout_duration": "60s"},
         }
     }
@@ -175,6 +185,98 @@ def settings(profile: str, names: Names, key: str) -> dict[str, str]:
     }
 
 
+def user_name(profile: str) -> str:
+    return str(json.loads(databricks(profile, "current-user", "me"))["userName"])
+
+
+def job_files(folder: Path, config: dict[str, str]) -> Path:
+    """The source archive and config that the job reads from the volume."""
+    archive = folder / "sources.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        for path in (
+            "packages/batten/src",
+            "packages/batten-storage/src",
+            "packages/batten-local/src/batten/postgres",
+            "tests/stores",
+        ):
+            tar.add(ROOT / path, arcname=path, filter=_skip_caches)
+        tar.add(ROOT / "tests/conftest.py", arcname="tests/conftest.py")
+    (folder / "config.json").write_text(json.dumps(config))
+    return archive
+
+
+def _skip_caches(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
+    return None if "__pycache__" in info.name else info
+
+
+def job_setup(profile: str, names: Names, folder: Path) -> None:
+    full = f"{CATALOG}.{names.schema}"
+    databricks(profile, "schemas", "create", names.schema, CATALOG)
+    databricks(
+        profile, "volumes", "create", CATALOG, names.schema, "scratch", "MANAGED"
+    )
+    for source in (folder / "sources.tar.gz", folder / "config.json"):
+        target = f"dbfs:{names.volume_dir}/{source.name}"
+        databricks(profile, "fs", "cp", str(source), target, "--overwrite")
+    entry = names.entry_dir.format(user=user_name(profile))
+    databricks(profile, "workspace", "mkdirs", entry)
+    databricks(
+        profile,
+        "workspace",
+        "import",
+        f"{entry}/job_entry.py",
+        "--file",
+        str(ROOT / "scripts/probes/job_entry.py"),
+        "--format",
+        "RAW",
+        "--language",
+        "PYTHON",
+    )
+    print(f"scratch volume     {full}.scratch; entry script {entry}")
+
+
+def job_run(profile: str, names: Names, *pytest_args: str) -> int:
+    body = {
+        "run_name": f"{PREFIX}stores-{names.token}",
+        "tasks": [
+            {
+                "task_key": "probe",
+                "environment_key": "probe",
+                "spark_python_task": {
+                    "python_file": f"{names.entry_dir.format(user=user_name(profile))}/job_entry.py",
+                    "parameters": [names.volume_dir, *pytest_args],
+                },
+            }
+        ],
+        "environments": [
+            {
+                "environment_key": "probe",
+                "spec": {
+                    "environment_version": "3",
+                    "dependencies": [
+                        "pytest",
+                        "pytest-asyncio",
+                        "psycopg[binary]",
+                        "psycopg-pool",
+                        "databricks-sdk>=0.81.0",
+                    ],
+                },
+            }
+        ],
+    }
+    databricks(profile, "jobs", "submit", "--json", json.dumps(body), check=False)
+    runs = json.loads(databricks(profile, "jobs", "list-runs", "--limit", "5"))
+    listed = next(r for r in runs if r.get("run_name") == body["run_name"])
+    run = json.loads(databricks(profile, "jobs", "get-run", str(listed["run_id"])))
+    task = run["tasks"][0]["run_id"]
+    out = json.loads(
+        databricks(profile, "jobs", "get-run-output", str(task), check=False) or "{}"
+    )
+    print(out.get("logs") or out.get("error") or json.dumps(out)[:2000])
+    print(out.get("error_trace", "")[:2000])
+    return 0 if run["state"].get("result_state") == "SUCCESS" else 1
+
+
 def cleanup(profile: str, names: Names) -> list[str]:
     steps = [
         ("apps", "delete", names.apps[0]),
@@ -185,18 +287,42 @@ def cleanup(profile: str, names: Names) -> list[str]:
     for step in steps:
         check_name(step[2].removeprefix("projects/"))
         databricks(profile, *step, check=False)
+    full = f"{CATALOG}.{names.schema}"
+    if names.schema.startswith("batten_test_stores_"):
+        databricks(profile, "volumes", "delete", f"{full}.scratch", check=False)
+        databricks(profile, "schemas", "delete", full, "--force", check=False)
+        entry = names.entry_dir.format(user=user_name(profile))
+        databricks(profile, "workspace", "delete", entry, "--recursive", check=False)
     left: list[str] = names.all()
     for _ in range(12):  # deletion is asynchronous
         listing = " ".join([
             databricks(profile, "apps", "list", check=False),
             databricks(profile, "secrets", "list-scopes", check=False),
             databricks(profile, "postgres", "list-projects", check=False),
+            databricks(profile, "schemas", "list", CATALOG, check=False),
         ])
-        left = [name for name in names.all() if name in listing]
+        left = [name for name in [*names.all(), names.schema] if name in listing]
         if not left:
             break
         time.sleep(10)
     return left
+
+
+def run_in_workspace(profile: str, names: Names, folder: Path, key: str) -> int:
+    job_files(folder, {**settings(profile, names, key), "profile": ""})
+    job_setup(profile, names, folder)
+    first = job_run(profile, names)
+    cycle(profile, names)
+    second = job_run(profile, names, "-k", "first_call_after_restart")
+    return first or second
+
+
+def run_here(profile: str, names: Names, config: Path) -> int:
+    base = [sys.executable, "-m", "pytest", "-m", "workspace", "tests/stores", "-q"]
+    first = subprocess.run([*base, "--workspace-config", str(config)], cwd=ROOT)
+    cycle(profile, names)
+    again = [*base, "--workspace-config", str(config), "-k", "first_call_after_restart"]
+    return first.returncode or subprocess.run(again, cwd=ROOT).returncode
 
 
 def main() -> int:
@@ -205,6 +331,7 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--run", action="store_true")
+    mode.add_argument("--job", action="store_true")
     args = parser.parse_args()
     profile = check_profile(args.profile)
     names = Names(secrets.token_hex(3))
@@ -219,26 +346,10 @@ def main() -> int:
             config = Path(folder) / "config.json"
             config.write_text(json.dumps(settings(profile, names, key)))
             config.chmod(0o600)
-            base = [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-m",
-                "workspace",
-                "tests/stores",
-                "-q",
-            ]
-            first = subprocess.run([*base, "--workspace-config", str(config)], cwd=ROOT)
-            cycle(profile, names)
-            again = [
-                *base,
-                "--workspace-config",
-                str(config),
-                "-k",
-                "first_call_after_restart",
-            ]
-            second = subprocess.run(again, cwd=ROOT)
-        code = first.returncode or second.returncode
+            if args.job:
+                code = run_in_workspace(profile, names, Path(folder), key)
+            else:
+                code = run_here(profile, names, config)
     finally:
         left = cleanup(profile, names)
         print("left behind:", ", ".join(left) if left else "nothing")
