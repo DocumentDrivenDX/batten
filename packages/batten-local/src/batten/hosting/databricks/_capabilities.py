@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 
 from batten.capabilities import (
+    BrowserBindingConfig,
     EgressBinding,
     GovernedBindingConfig,
     Hook,
@@ -58,6 +59,7 @@ from batten.realtime import AudienceAccess, Broker
 from batten.storage import StorageProvider
 from batten.vector import Limits as VectorLimits
 
+from ._browser import BrowserOperator, browser_binding, check_browser
 from ._deployment import Deployment
 from ._notify import notify_binding
 from ._platform import PlatformOperator, platform_binding
@@ -121,6 +123,10 @@ class DatabricksBindings:
     `platform_assets`; the stores binding must list `platform`, and the host reads the newest
     receipt from the ledger. The application never applies.
 
+    `browser` is the operator's Chromium binding (`_browser.py`): the pinned binary, the approved
+    sources and, only when the Apps container cannot run the browser sandbox, the explicit
+    `allow_nosandbox` approval. The child environment is scrubbed in every case.
+
     `egress` should come from `egress_binding()` in `_egress.py`; `check_bindings` refuses a
     transport that does not report the public-address policy (`address_policy`)."""
 
@@ -141,6 +147,7 @@ class DatabricksBindings:
     services: ServicesBinding | None = None
     messaging: MessagingOperator | None = None
     platform: PlatformOperator | None = None
+    browser: BrowserOperator | None = None
 
 
 def effective_bindings(
@@ -251,6 +258,7 @@ def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) 
     elif getattr(bindings.ledger, "durable", False) is not True:
         raise ValueError("a durable permission ledger is required")
     one_broker(deployment, bindings)
+    check_browser("browser" in deployment.settings, bindings.browser)
     if bindings.policy == LOCAL_POLICY:
         raise ValueError("local default-allow policy refused on a deployed host")
     if (
@@ -311,6 +319,7 @@ async def compose_capabilities(
             services=_services(deployment, bindings, family),
             messaging=await _messaging(deployment, bindings, family),
             platform=await _platform(deployment, bindings, family),
+            browser=await _browser(deployment, bindings, capture),
             permissions=PermissionBindingConfig(ledger, application, revision, grants),
         ),
         execution,
@@ -385,6 +394,14 @@ async def _platform(
     if declared is None or bindings.platform is None or family is None:
         return None
     return await platform_binding(declared, bindings.platform, family)
+
+
+async def _browser(
+    deployment: Deployment, bindings: DatabricksBindings, capture: Observations
+) -> BrowserBindingConfig | None:
+    if "browser" not in deployment.settings or bindings.browser is None:
+        return None
+    return await browser_binding(bindings.browser, capture)
 
 
 def _jobs(

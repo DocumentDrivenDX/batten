@@ -238,9 +238,10 @@
       "kind": "module",
       "package": "novirhyza-batten-local",
       "imports": [
-        "batten.hosting.databricks.identity"
+        "batten.hosting.databricks.identity",
+        "batten.hosting.databricks.approval"
       ],
-      "summary": "The identity half of the deployed Databricks host: forwarded-user people against the deployment roster and the declared action roles, the service principal as the batch actor, and the request-scoped token vault that hands a person's own token to governed data.",
+      "summary": "The identity half of the deployed Databricks host: forwarded-user people against the deployment roster and the declared action roles, the service principal as the batch actor, and the request-scoped token vault that hands a person's own token to governed data; and the permission approval app as its own Databricks app, plus the `permissions` operator commands.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -492,16 +493,17 @@
       "package": "novirhyza-batten",
       "imports": [
         "batten.permissions",
-        "batten.permissions.sqlite"
+        "batten.permissions.sqlite",
+        "batten.asgi.approval"
       ],
-      "summary": "Permission requests derived from a manifest, an append-only hash-chained ledger of decisions and grants, routing by risk class, no self-approval, narrowing-only conditions, two approvers for credentials, envelopes, carry-forward, revocation and expiry, and a use-time check that fails closed.",
+      "summary": "Permission requests derived from a manifest, an append-only hash-chained ledger of decisions and grants, routing by risk class, no self-approval, narrowing-only conditions, two approvers for credentials, envelopes, carry-forward, revocation and expiry, and a use-time check that fails closed; a minimal approval app (JSON API and one page) over operator-approved roles.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-027-permission-requests.md",
       "guide": "docs/helix/guide/developer/permission-requests.md",
       "tests": [
         "tests/permissions"
       ],
       "gaps": [
-        "SQLite log only; a deployed Databricks host refuses a ledger that is not durable, so with no PostgreSQL store it cannot start with capabilities"
+        "The approval app is minimal: pending requests, decide, revoke, verify; no history view, no dashboard, no per-approver rate limit, and origin plus JSON-only bodies stand in for a CSRF token"
       ]
     },
     {
@@ -1067,13 +1069,13 @@
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "An app renders or screenshots pages: brand capture, PDFs, previews. The client and its enforcement are built (module browser), and the local host has a browser provider (batten.chromium, chrome-headless-shell over the DevTools protocol) that passed every conformance case against a real browser on macOS. The capability stays designed until the Databricks host has a provider too.",
+      "summary": "An app renders or screenshots pages: brand capture, PDFs, previews. The client and its enforcement are built (module browser), and the local host has a browser provider (batten.chromium, chrome-headless-shell over the DevTools protocol) that passed every conformance case against a real browser on macOS. The Databricks host builds the same provider from an operator binding. The capability stays designed until it has run on a Databricks workspace.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-025-headless-browser.md",
       "guide": "docs/helix/guide/developer/headless-browser.md",
       "design": "docs/helix/02-design/adr/ADR-019-headless-browser-sandbox-provider.md",
       "tests": [],
       "gaps": [
-        "No Databricks provider; it must run where the host runs (a Databricks app has no container runtime), so request limiting is the boundary (ADR-019)",
+        "The Databricks host builds the provider from an operator binding (scrubbed child environment, `allow_nosandbox` approval) but nothing has run on a workspace; whether Chromium starts there, and with or without its sandbox, is what scripts/probes/browser_probe.py will answer",
         "The local provider is qualified on macOS only; no browser build is pinned in pins.json, so an operator supplies the binary and its sha256",
         "Version 1 has no scripted interaction, login flow or application-supplied HTML"
       ],
@@ -1104,7 +1106,7 @@
         "tests/browser"
       ],
       "gaps": [
-        "Tested against a fake sandbox here; the local provider in the chromium module has passed the conformance cases, the Databricks host has none"
+        "Tested against a fake sandbox here; the local provider in the chromium module has passed the conformance cases, the Databricks host has not run one on a workspace"
       ]
     },
     {
@@ -1141,12 +1143,13 @@
         "tests/permissions"
       ],
       "gaps": [
-        "Use-time checks cover every capability that carries a permission key, including egress per request, secrets and jobs with each local schedule firing; graph writes, ontology and service use are separate requests checked on each call; Databricks schedules have no firing hook",
+        "Use-time checks cover every capability that carries a permission key, including egress per request, secrets and jobs with each local schedule firing; graph writes, ontology and service use are separate requests checked on each call; a Databricks job run reads the ledger when it starts, so a revoked required grant stops the next run, while a run already in flight is not stopped",
         "Service use is one request for the declared consumer, not one per requirement, because the catalog is operator-supplied",
         "Platform plan approval and service binding (`may_bind`) are operator actions with their own records, not decisions in this ledger",
-        "Only the SQLite event log exists; there is no PostgreSQL store, no approver interface and no approver notification",
+        "Approvers decide through the operator CLI (`batten-databricks permissions`) or the approval app, whose roles are a static table pinned by SHA-256; workspace groups do not confer roles; there is no approver notification, and the app uses the default policy, so a host with a custom policy must be approved by an app configured alike",
+        "Neither the approval app nor the CLI has run on a Databricks workspace; Databricks is not recorded as a provider host",
         "Local default-allow (`default_allow`, `LOCAL_POLICY`) is a library call, and the local host profile's `permissions` section turns it on; the command line has no flag for it",
-        "The audit frame does not yet carry the grant ID, and nothing prunes grants of removed applications",
+        "The audit frame does not yet carry the grant ID; `permissions orphans` lists applications absent from the operator's live list and `permissions prune` ends what they hold, by explicit command only",
         "Approver identity and roles are supplied by the host; there is no federated approver for resource owners outside the operator",
         "No settings schema for the capability: the host key is the ledger binding, not a manifest setting"
       ],

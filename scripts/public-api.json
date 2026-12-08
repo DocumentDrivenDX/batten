@@ -118,6 +118,21 @@
     "create_app",
     "create_registry"
   ],
+  "batten.asgi.approval": [
+    "ApprovalApp",
+    "Identify",
+    "RoleSource",
+    "StaticRoles",
+    "approval_app",
+    "decision_id"
+  ],
+  "batten.hosting.databricks.approval": [
+    "Approvers",
+    "create_approval_app",
+    "forwarded_identify",
+    "load_approvers",
+    "main"
+  ],
   "batten.hosting.databricks.identity": [
     "DatabricksIdentities",
     "ForwardedPeople",
@@ -670,6 +685,7 @@
     "LOCAL_APPROVER",
     "LOCAL_POLICY",
     "Ledger",
+    "Listed",
     "LiveGrants",
     "MemoryStore",
     "Pending",
@@ -705,6 +721,7 @@
     "run_cases"
   ],
   "batten.chromium.config": [
+    "NOSANDBOX",
     "ChromiumConfig",
     "SourceConfig",
     "build_browser_binding",

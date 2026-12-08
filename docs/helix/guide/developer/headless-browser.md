@@ -6,10 +6,11 @@ operator-approved page to PNG or PDF with bounded time and size. It is designed 
 application whose author you do not trust, so a manifest only *asks* and the operator
 *approves* each source by binding it.
 
-**The local host has one provider: `batten.chromium`**, `chrome-headless-shell` driven over the
+**Both hosts use one provider: `batten.chromium`**, `chrome-headless-shell` driven over the
 DevTools protocol on a pipe, with request limiting as the boundary. It is qualified on macOS only (see
-"Qualify a sandbox"). The Databricks host has no provider yet, so nothing renders there. Request
-limiting does not contain a renderer exploit (CONTRACT-025 "Residual risk").
+"Qualify a sandbox"). The Databricks host builds it from an operator binding (see "On Databricks");
+it has not run on a workspace. Request limiting does not contain a renderer exploit (CONTRACT-025
+"Residual risk").
 
 ## Declare
 
@@ -137,6 +138,42 @@ LocalApplication(..., browser=ChromiumConfig(
   exploit is not contained. The child's `oom_score_adj` is 1000, and `memory_budget_bytes` bounds concurrency
   times the memory ceiling.
 
+## On Databricks
+
+The deployed host admits a `browser` declaration when the operator passes
+`DatabricksBindings(browser=BrowserOperator(ChromiumConfig(...), allow_nosandbox=False))`
+(`batten.hosting.databricks._browser`). The `ChromiumConfig` is the same one the local host takes,
+and the host builds it with `build_browser_binding` before it serves, so a wrong binding stops the
+start. What is different on a deployed host:
+
+- **`own_hosts` is required.** Name the app's own hosts so the browser cannot be pointed at its
+  platform's login surface. `own_hosts(os.environ)` reads `DATABRICKS_HOST` and
+  `DATABRICKS_APP_URL`; call it in your operator code, the host does not read the environment.
+- **The child environment is scrubbed.** The app's `DATABRICKS_CLIENT_SECRET` and every other
+  variable stay in the host; Chromium gets `HOME`, `TMPDIR` and `LANG`. The host process also sets
+  `PR_SET_DUMPABLE` to 0, so a same-user child cannot read `/proc/<host pid>/environ`. A renderer
+  exploit still runs as the app's user (CONTRACT-025 "Residual risk").
+- **Running without the browser sandbox is an approved state, not a default.** The sandbox needs user
+  namespaces or a setuid helper, which an Apps container may not allow. Run
+  `scripts/probes/browser_probe.py` first (below). If `with_sandbox.started` is false and
+  `without_sandbox.started` is true, append `+nosandbox` to the source's sandbox string *and* set
+  `allow_nosandbox=True`. The host refuses to start with one and not the other, and writes the audit
+  frame `browser:sandbox-off:<source>` (approver included) each time it builds the binding. Refusal
+  alerts are written as `browser:alert:<source>`.
+- **The binary is supplied and pinned by the operator.** Put `chrome-headless-shell` and its
+  libraries in the app bundle (or fetch them in your own start-up step) and give `binary`, the
+  archive-independent `sha256` of the executable and, when the image lacks shared libraries,
+  `libraries` (an `LD_LIBRARY_PATH`). Batten downloads nothing.
+- **Rates are per instance.** The throttle is in memory, so a horizontally scaled app allows
+  `instances * per_minute` renders; the concurrency cap is per instance too.
+
+`scripts/probes/browser_probe.py` is the operator-run probe (profile `ashlar-dev`, app
+`batten-test-browser-probe`; written, not yet run). It deploys a stdlib app that starts the browser
+with and without its sandbox under a scrubbed environment and reports exit codes, missing libraries,
+temp space, `/proc`, pid and memory limits, user-namespace settings and outbound access to one host.
+`tests/lab/test_lab_browser_databricks.py` runs the lab browser test through the Databricks
+binding builder against a real browser (nightly, `-m integration`).
+
 ## Qualify a sandbox
 
 `batten.browser.conformance.CASES` lists the adversarial pages: loopback and private addresses,
@@ -157,7 +194,7 @@ integration tests (`pytest -m integration tests/chromium tests/lab`).
 
 ## Not built
 
-No Databricks provider. Operator-wide limits beyond the concurrency cap, scripted interaction, login
+Any run on a Databricks workspace (the probe is written, not run). Operator-wide limits beyond the concurrency cap, scripted interaction, login
 flows, and application-supplied HTML are out of version 1. Attestation of a third-party rendering
 service is open. The reaper removes only the job directories of dead hosts; the browser exits when the
 host's pipe closes.
