@@ -15,9 +15,11 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from . import settled
+from ._effects import Reply, parse_reply
 from .prepared import GuardedPostgres, PreparedCommand
 
 _MAX_MESSAGE = 4 * 1024 * 1024
+MULTI_FORMAT = "umf.app.local-postgres/2"
 
 
 class AppWorkerPostgres(GuardedPostgres):
@@ -36,6 +38,8 @@ class AppWorkerPostgres(GuardedPostgres):
         self.records: dict[str, dict[str, Any]] = {
             record["id"]: record for record in command.value["records"]
         }
+        # Profile /2 applies an ordered list of effects (and messages) in one transaction.
+        self.multi = command.value.get("format") == MULTI_FORMAT
 
     def _grant_mutations(self, connection: psycopg.Connection[Any]) -> None:
         # The local worker operates only on its dedicated application schema.
@@ -76,10 +80,10 @@ class AppWorkerPostgres(GuardedPostgres):
                 else:
                     connection.execute("SELECT pg_advisory_xact_lock(170086)")
                 if read:
-                    outcome, effects = self._evaluate(connection, call)
-                    if effects:
+                    reply = self._evaluate(connection, call)
+                    if reply.effects or reply.messages:
                         raise ValueError("snapshot returned a write")
-                    return _result(key, outcome, "snapshot")
+                    return _result(key, reply.outcome, "snapshot")
                 return self._write(connection, call)
         except psycopg.errors.ForeignKeyViolation:
             return OperationOutcome("precondition_failed", key, {}, "FOREIGN_KEY")
@@ -112,24 +116,38 @@ class AppWorkerPostgres(GuardedPostgres):
         if prior is not None:
             if prior[0] != binding:
                 return OperationOutcome("invalid", key, {}, "invocation_conflict")
+            if self.multi:
+                return _result(
+                    key,
+                    prior[1]["outcome"],
+                    "recovered",
+                    {"effects": prior[1]["effects"]},
+                )
             return _result(key, prior[1], "recovered")
         if call.phase == "observe":
             return OperationOutcome("uncertain", key, {}, "outcome_not_observed")
-        outcome, effects = self._evaluate(connection, call)
-        if len(effects) != int(outcome["ok"] is True):
-            raise ValueError("unexpected action effect count")
-        response = _result(key, outcome, "applied")
-        for effect in effects:
+        reply = self._evaluate(connection, call)
+        if reply.messages:
+            raise ValueError("this host does not stage worker messages yet")
+        applied = {"effects": len(reply.effects)} if self.multi else None
+        response = _result(key, reply.outcome, "applied", applied)
+        for effect in reply.effects:
             self._apply(connection, effect)
+        stored: object = reply.outcome
+        if self.multi:
+            # Deferrable constraints are checked here, inside the transaction, so a
+            # violation is a rollback and never an unknown commit.
+            connection.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            stored = {"v": 2, **(applied or {}), "outcome": reply.outcome}
         connection.execute(
             "INSERT INTO batten_guard.receipts (key, binding, result) VALUES (%s, %s, %s)",
-            (key, binding, Jsonb(outcome)),
+            (key, binding, Jsonb(stored)),
         )
         return response
 
     def _evaluate(
         self, connection: psycopg.Connection[Any], call: OperationCall
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    ) -> Reply:
         inputs = json.dumps({
             **self._identity_input(call),
             "operation": call.operation,
@@ -148,8 +166,7 @@ class AppWorkerPostgres(GuardedPostgres):
         )
         if len(child.stdout) > _MAX_MESSAGE:
             raise ValueError("prepared worker result exceeds limit")
-        reply = json.loads(child.stdout)
-        return reply["outcome"], reply["effects"]
+        return parse_reply(json.loads(child.stdout), self.records, multi=self.multi)
 
     def _rows(self, connection: psycopg.Connection[Any]) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
@@ -212,9 +229,16 @@ def _write_row(
     return connection.execute(statement, (*fields.values(), effect["key"]))
 
 
-def _result(key: str, outcome: dict[str, Any], phase: str) -> OperationOutcome:
+def _result(
+    key: str,
+    outcome: dict[str, Any],
+    phase: str,
+    applied: dict[str, Any] | None = None,
+) -> OperationOutcome:
     if outcome["ok"] is True:
-        return OperationOutcome("succeeded", key, {**outcome, "status": phase})
+        return OperationOutcome(
+            "succeeded", key, {**outcome, **(applied or {}), "status": phase}
+        )
     code = outcome.get("code")
     if outcome["ok"] is not False or not isinstance(code, str):
         raise ValueError("worker did not return a bounded outcome")

@@ -1,0 +1,193 @@
+"""Several row changes in one action transaction, on native PostgreSQL (integration tier)."""
+
+from __future__ import annotations
+
+import secrets
+import shutil
+from pathlib import Path
+from typing import Any, LiteralString
+
+import psycopg
+import pytest
+from batten.contracts import Actor, OperationCall
+from batten.umf_postgres.local._effects import Reply, parse_reply
+from batten.umf_postgres.local.app_worker import MULTI_FORMAT, AppWorkerPostgres
+from batten.umf_postgres.local.prepared import PreparedCommand
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(shutil.which("node") is None, reason="needs a Node executable"),
+]
+
+RECORDS = [
+    {"id": "week", "key": "id", "fields": ["id", "state"]},
+    {"id": "entry", "key": "id", "fields": ["id", "week", "locked"]},
+]
+SCHEMA: LiteralString = """
+CREATE SCHEMA app_data;
+CREATE TABLE app_data.week (id text PRIMARY KEY, state text NOT NULL);
+CREATE TABLE app_data.entry (
+  id text PRIMARY KEY,
+  week text NOT NULL REFERENCES app_data.week DEFERRABLE INITIALLY DEFERRED,
+  locked boolean NOT NULL DEFAULT false);
+INSERT INTO app_data.week VALUES ('w1', 'open');
+INSERT INTO app_data.entry VALUES ('e1', 'w1', false), ('e2', 'w1', false);
+CREATE SCHEMA batten_guard;
+CREATE TABLE batten_guard.receipts
+  (key text PRIMARY KEY, binding text NOT NULL, code text, result jsonb);
+GRANT USAGE ON SCHEMA app_data, batten_guard TO batten_guard_runner;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app_data TO batten_guard_runner;
+GRANT SELECT, INSERT ON batten_guard.receipts TO batten_guard_runner;
+"""
+
+
+class Scripted(AppWorkerPostgres):
+    """The real transaction and statements, with the worker's reply supplied by the test."""
+
+    raw: dict[str, Any]
+    runs = 0
+
+    def _evaluate(self, connection: Any, call: OperationCall) -> Reply:
+        self.runs += 1
+        return parse_reply(self.raw, self.records, multi=self.multi)
+
+
+@pytest.fixture
+def database(pg_server: Any) -> str:
+    name = f"multirow_{secrets.token_hex(4)}"
+    with psycopg.connect(pg_server.admin, autocommit=True) as admin:
+        admin.execute(
+            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles"
+            " WHERE rolname = 'batten_guard_runner') THEN"
+            " CREATE ROLE batten_guard_runner NOLOGIN; END IF; END $$"
+        )
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    uri = make_conninfo(pg_server.admin, dbname=name)
+    with psycopg.connect(uri, autocommit=True) as db:
+        db.execute(SCHEMA)
+    return uri
+
+
+def worker(tmp_path: Path, uri: str, *, multi: bool) -> Scripted:
+    value = {
+        "format": MULTI_FORMAT if multi else "umf.app.local-postgres/1",
+        "records": RECORDS,
+        "operations": ["submit"],
+        "actors": [{"id": "ana", "key": "ana", "roles": []}],
+    }
+    found = Scripted(tmp_path, PreparedCommand("0" * 64, value), tmp_path, tmp_path)
+    found._uri = uri
+    return found
+
+
+def call(key: str = "k1") -> OperationCall:
+    return OperationCall("submit", {}, Actor("ana"), key)
+
+
+def reply(
+    effects: list[dict[str, Any]],
+    messages: list[Any] | None = None,
+    *,
+    multi: bool = True,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {"outcome": {"ok": True, "week": "w1"}, "effects": effects}
+    return {**body, "messages": messages or []} if multi else body
+
+
+def rows(uri: str, table: str) -> list[tuple[Any, ...]]:
+    query = sql.SQL("SELECT * FROM {} ORDER BY id").format(
+        sql.Identifier("app_data", table)
+    )
+    with psycopg.connect(uri) as db:
+        return db.execute(query).fetchall()
+
+
+SUBMIT = [
+    {"record": "week", "kind": "update", "key": "w1", "values": {"state": "submitted"}},
+    {"record": "entry", "kind": "update", "key": "e1", "values": {"locked": True}},
+    {"record": "entry", "kind": "update", "key": "e2", "values": {"locked": True}},
+    {"record": "entry", "kind": "insert", "values": {"id": "e3", "week": "w1"}},
+]
+
+
+async def test_several_effects_commit_together_and_replay(
+    database: str, tmp_path: Path
+) -> None:
+    app = worker(tmp_path, database, multi=True)
+    app.raw = reply(SUBMIT)
+    done = await app.invoke(call())
+    assert (done.status, done.result["effects"], done.result["status"]) == (
+        "succeeded",
+        4,
+        "applied",
+    )
+    assert rows(database, "week") == [("w1", "submitted")]
+    assert rows(database, "entry") == [
+        ("e1", "w1", True),
+        ("e2", "w1", True),
+        ("e3", "w1", False),
+    ]
+    again = await app.invoke(call())
+    assert (again.status, again.result["effects"], again.result["status"]) == (
+        "succeeded",
+        4,
+        "recovered",
+    )
+    assert app.runs == 1  # the replay did not run the worker
+    changed = await app.invoke(OperationCall("submit", {"x": "1"}, Actor("ana"), "k1"))
+    assert changed.code == "invocation_conflict"
+
+
+async def test_a_failing_effect_rolls_back_every_effect(
+    database: str, tmp_path: Path
+) -> None:
+    app = worker(tmp_path, database, multi=True)
+    missing = {"record": "entry", "kind": "delete", "key": "nope"}
+    app.raw = reply([*SUBMIT[:2], missing])
+    outcome = await app.invoke(call())
+    assert outcome.status == "uncertain"
+    assert rows(database, "week") == [("w1", "open")]
+    assert rows(database, "entry")[0] == ("e1", "w1", False)
+    with psycopg.connect(database) as db:
+        assert db.execute("SELECT count(*) FROM batten_guard.receipts").fetchone() == (
+            0,
+        )
+
+
+async def test_deferred_foreign_keys_allow_any_order_and_still_reject(
+    database: str, tmp_path: Path
+) -> None:
+    app = worker(tmp_path, database, multi=True)
+    child_first = [
+        {"record": "entry", "kind": "insert", "values": {"id": "e9", "week": "w2"}},
+        {"record": "week", "kind": "insert", "values": {"id": "w2", "state": "open"}},
+    ]
+    app.raw = reply(child_first)
+    assert (await app.invoke(call("k2"))).status == "succeeded"
+    orphan = [
+        {"record": "entry", "kind": "insert", "values": {"id": "e8", "week": "zz"}}
+    ]
+    app.raw = reply(orphan)
+    outcome = await app.invoke(call("k3"))
+    assert (outcome.status, outcome.code) == ("precondition_failed", "FOREIGN_KEY")
+    assert [r[0] for r in rows(database, "entry")] == ["e1", "e2", "e9"]
+
+
+async def test_messages_are_refused_until_the_host_stages_them(
+    database: str, tmp_path: Path
+) -> None:
+    app = worker(tmp_path, database, multi=True)
+    app.raw = reply(SUBMIT[:1], [{"resource": "events"}])
+    assert (await app.invoke(call("k4"))).status == "uncertain"
+    assert rows(database, "week") == [("w1", "open")]
+
+
+async def test_profile_one_still_applies_one_effect_only(
+    database: str, tmp_path: Path
+) -> None:
+    app = worker(tmp_path, database, multi=False)
+    app.raw = reply(SUBMIT[:2], multi=False)
+    assert (await app.invoke(call("k5"))).status == "uncertain"
+    assert rows(database, "week") == [("w1", "open")]
