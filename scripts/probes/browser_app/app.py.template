@@ -1,0 +1,162 @@
+"""Probe app: can Chromium start under Databricks Apps constraints, with and without its sandbox?
+
+Deployed only to a `batten-test-*` app by `scripts/probes/browser_probe.py`. Stdlib only. It
+answers GET with a JSON report of yes/no results, exit codes and short stderr tails; it never
+returns an environment variable, a token or page content. The browser starts with the same
+scrubbed environment the provider uses (HOME, TMPDIR, LANG and nothing else)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import resource
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.request
+import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+WORK = Path(tempfile.gettempdir()) / "batten-browser-probe"
+REPORT: dict[str, object] = {"state": "running"}
+
+
+def digest(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            hasher.update(block)
+    return hasher.hexdigest()
+
+
+def provision() -> tuple[Path | None, dict[str, object]]:
+    """The binary: bundled beside this file, or fetched once from the operator's URL (a zip
+    archive, checked against `PROBE_SHA256` of the archive before extraction)."""
+    note: dict[str, object] = {}
+    url, expected = os.environ.get("PROBE_FETCH_URL", ""), os.environ.get("PROBE_SHA256", "")
+    if url:
+        WORK.mkdir(parents=True, exist_ok=True)
+        archive = WORK / "browser.zip"
+        began = time.monotonic()
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response, archive.open("wb") as out:
+                shutil.copyfileobj(response, out)
+        except Exception as error:
+            return None, {"fetch": type(error).__name__}
+        note = {"fetch_ms": int((time.monotonic() - began) * 1000), "archive_bytes": archive.stat().st_size}
+        note["archive_sha256_matches"] = digest(archive) == expected
+        if note["archive_sha256_matches"] is not True:
+            return None, note
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(WORK / "browser")
+        found = sorted((WORK / "browser").rglob("chrome-headless-shell"))
+        if found:
+            found[0].chmod(0o755)
+        return (found[0] if found else None), note
+    found = sorted((Path(__file__).parent / "browser").rglob("chrome-headless-shell"))
+    note["bundled"] = bool(found)
+    if found:
+        found[0].chmod(0o755)
+        note["binary_sha256_matches"] = digest(found[0]) == expected
+    return (found[0] if found else None), note
+
+
+def start(binary: Path, nosandbox: bool) -> dict[str, object]:
+    with tempfile.TemporaryDirectory(prefix="batten-probe-") as scratch:
+        command = [str(binary), "--headless", "--disable-gpu", f"--user-data-dir={scratch}/p"]
+        command += (["--no-sandbox"] if nosandbox else []) + ["--dump-dom", "about:blank"]
+        began = time.monotonic()
+        try:
+            done = subprocess.run(
+                command, env={"HOME": scratch, "TMPDIR": scratch, "LANG": "C"},
+                capture_output=True, timeout=40, check=False, cwd=scratch,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return {"started": False, "error": type(error).__name__}
+        return {
+            "started": done.returncode == 0,
+            "exit": done.returncode,
+            "ms": int((time.monotonic() - began) * 1000),
+            "stderr_tail": done.stderr.decode("utf-8", "replace")[-400:],
+        }
+
+
+def libraries(binary: Path) -> list[str]:
+    done = subprocess.run(["ldd", str(binary)], capture_output=True, text=True, check=False)
+    return [line.split()[0] for line in done.stdout.splitlines() if "not found" in line]
+
+
+def read(path: str) -> str | None:
+    try:
+        return Path(path).read_text().strip()
+    except OSError:
+        return None
+
+
+def egress(host: str) -> dict[str, object]:
+    if not host:
+        return {"asked": False}
+    report: dict[str, object] = {"asked": True}
+    try:
+        report["addresses"] = len({a[4][0] for a in socket.getaddrinfo(host, 443)})
+    except OSError as error:
+        return {**report, "dns": type(error).__name__}
+    try:
+        with urllib.request.urlopen(f"https://{host}/", timeout=10) as response:
+            report["https_status"] = response.status
+    except Exception as error:
+        report["https"] = type(error).__name__
+    return report
+
+
+def environment() -> dict[str, object]:
+    free = shutil.disk_usage(tempfile.gettempdir()).free
+    return {
+        "uid": os.getuid(),
+        "tmp_free_bytes": free,
+        "proc_visible": Path("/proc/self/status").exists(),
+        "max_user_namespaces": read("/proc/sys/user/max_user_namespaces"),
+        "unprivileged_userns_clone": read("/proc/sys/kernel/unprivileged_userns_clone"),
+        "no_new_privs": "NoNewPrivs" in (read("/proc/self/status") or ""),
+        "cgroup_pids_max": read("/sys/fs/cgroup/pids.max"),
+        "cgroup_memory_max": read("/sys/fs/cgroup/memory.max"),
+        "rlimit_nproc": resource.getrlimit(resource.RLIMIT_NPROC),
+        "os_release": (read("/etc/os-release") or "").splitlines()[:2],
+    }
+
+
+def run() -> None:
+    try:
+        binary, note = provision()
+        report: dict[str, object] = {"provision": note, "environment": environment()}
+        if binary is not None:
+            version = subprocess.run([str(binary), "--version"], capture_output=True, text=True, check=False)
+            report["version"] = version.stdout.strip()
+            report["missing_libraries"] = libraries(binary)
+            report["with_sandbox"] = start(binary, False)
+            report["without_sandbox"] = start(binary, True)
+        report["egress"] = egress(os.environ.get("PROBE_EGRESS_HOST", ""))
+        REPORT.update(report, state="done")
+    except Exception as error:
+        REPORT.update(state="failed", error=type(error).__name__)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        body = json.dumps(REPORT).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format: str, *args: object) -> None:
+        return None
+
+
+threading.Thread(target=run, daemon=True).start()
+HTTPServer(("0.0.0.0", int(os.environ.get("DATABRICKS_APP_PORT", "8000"))), Handler).serve_forever()
