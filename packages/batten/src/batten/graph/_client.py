@@ -14,14 +14,17 @@ from ._values import (
     DeleteEdge,
     DeleteNode,
     Edge,
+    EdgePage,
+    Expect,
+    FeedPage,
     GraphError,
     GraphSpec,
+    HistoryPage,
     Node,
     PutEdge,
     PutNode,
     Receipt,
-    Revision,
-    check_declared,
+    Ref,
     check_properties,
 )
 
@@ -32,28 +35,29 @@ Clock = Callable[[], datetime]
 
 
 class Backend(Protocol):
-    """Storage. `apply` is atomic and idempotent by `receipt_key`; every other method reads."""
+    """Storage. `apply` is atomic and idempotent by `request_id`; every other method reads.
+    Pages carry opaque continuation tokens and positions the backend issued."""
 
     async def apply(
-        self,
-        changes: Sequence[Change],
-        receipt_key: str,
-        actor: str,
-        now: datetime,
-        history: bool,
+        self, changes: Sequence[Change], request_id: str, actor: str, now: datetime
     ) -> Receipt: ...
 
-    async def get_node(self, id: str) -> Node | None: ...
+    async def get_node(self, ref: Ref) -> Node | None: ...
 
-    async def get_edge(self, id: str) -> Edge | None: ...
+    async def get_edge(self, ref: Ref) -> Edge | None: ...
 
     async def edges(
-        self, node: str, direction: str, edge_type: str | None, limit: int
-    ) -> Sequence[Edge]: ...
+        self,
+        node: Ref,
+        direction: str,
+        edge_type: str | None,
+        limit: int,
+        after: str | None,
+    ) -> EdgePage: ...
 
-    async def history(self, entity: str, limit: int) -> Sequence[Revision]: ...
+    async def history(self, ref: Ref, limit: int, after: str | None) -> HistoryPage: ...
 
-    async def feed(self, after: int, limit: int) -> Sequence[Revision]: ...
+    async def feed(self, after: str | None, limit: int) -> FeedPage: ...
 
 
 class Authority(Protocol):
@@ -73,6 +77,12 @@ def _limit(limit: object) -> int:
     return limit
 
 
+def _token(value: object, what: str) -> str | None:
+    if value is not None and (not isinstance(value, str) or not 0 < len(value) <= 512):
+        raise GraphError("invalid_request", what)
+    return value
+
+
 class Graph:
     def __init__(
         self,
@@ -85,46 +95,41 @@ class Graph:
         self._spec, self._backend, self._actor = spec, backend, actor
         self._authority, self._clock = authority, clock
 
-    async def get_node(self, id: str) -> Node | None:
-        _ident(id, "id")
-        return await self._run("graph:get", False, lambda: self._typed_node(id))
+    async def get_node(self, type: str, id: str) -> Node | None:
+        ref = self._ref(type, id, self._spec.node_types)
+        return await self._run("graph:get", False, lambda: self._backend.get_node(ref))
 
-    async def _typed_node(self, id: str) -> Node | None:
-        node = await self._backend.get_node(id)
-        return node if node and node.type in self._spec.node_types else None
-
-    async def get_edge(self, id: str) -> Edge | None:
-        _ident(id, "id")
-        return await self._run("graph:get", False, lambda: self._typed_edge(id))
-
-    async def _typed_edge(self, id: str) -> Edge | None:
-        edge = await self._backend.get_edge(id)
-        return edge if edge and edge.type in self._spec.edge_types else None
+    async def get_edge(self, type: str, id: str) -> Edge | None:
+        ref = self._ref(type, id, self._spec.edge_types)
+        return await self._run("graph:get", False, lambda: self._backend.get_edge(ref))
 
     async def neighbors(
         self,
-        node: str,
+        node: Ref,
         *,
         direction: str = "both",
         edge_type: str | None = None,
         limit: int = 50,
-    ) -> Sequence[Edge]:
-        """The edges touching `node`, exactly, in id order; no query language."""
-        _ident(node, "node")
+        after: str | None = None,
+    ) -> EdgePage:
+        """The edges touching `node`, ordered by edge type then id, a page at a time:
+        `after` is the previous page's `continuation`."""
+        self._ref(node.type, node.id, self._spec.node_types)
         if direction not in ("out", "in", "both"):
             raise GraphError("invalid_request", "direction")
         if edge_type is not None and edge_type not in self._spec.edge_types:
             raise GraphError("unknown_type", edge_type)
-        count = _limit(limit)
+        count, cursor = _limit(limit), _token(after, "after")
         return await self._run(
             "graph:neighbors",
             False,
-            lambda: self._backend.edges(node, direction, edge_type, count),
+            lambda: self._backend.edges(node, direction, edge_type, count, cursor),
         )
 
-    async def apply(self, changes: Sequence[Change], *, receipt_key: str) -> Receipt:
-        """Commit all changes or none. A repeated `receipt_key` returns the first receipt."""
-        _ident(receipt_key, "receipt_key")
+    async def apply(self, changes: Sequence[Change], *, request_id: str) -> Receipt:
+        """Commit all changes or none. A repeated `request_id` with the same changes returns
+        the original receipt; with different changes it is `precondition_failed`."""
+        _ident(request_id, "request_id")
         if not changes or len(changes) > MAX_CHANGES:
             raise GraphError("invalid_request", "changes")
         for change in changes:
@@ -133,61 +138,71 @@ class Graph:
             "graph:apply",
             True,
             lambda: self._backend.apply(
-                changes,
-                receipt_key,
-                self._actor.subject,
-                self._clock(),
-                self._spec.history,
+                changes, request_id, self._actor.subject, self._clock()
             ),
         )
 
     def _validate(self, change: Change) -> None:
         if isinstance(change, PutNode):
-            self._known(change.type, self._spec.node_types)
-            _ident(change.id, "id")
-            self._properties(change.type, change.properties)
+            self._ref(change.type, change.id, self._spec.node_types)
+            check_properties(
+                change.properties, self._spec.nodes[change.type].properties, change.type
+            )
         elif isinstance(change, PutEdge):
-            self._known(change.type, self._spec.edge_types)
-            _ident(change.id, "id")
-            _ident(change.source, "source")
-            _ident(change.target, "target")
-            self._properties(change.type, change.properties)
-        elif isinstance(change, (DeleteNode, DeleteEdge)):
-            _ident(change.id, "id")
+            self._ref(change.type, change.id, self._spec.edge_types)
+            spec = self._spec.edges[change.type]
+            for end, allowed in (
+                (change.source, spec.source),
+                (change.target, spec.target),
+            ):
+                self._ref(end.type, end.id, self._spec.node_types)
+                if end.type not in allowed:
+                    raise GraphError("precondition_failed", "endpoint")
+            check_properties(change.properties, spec.properties, change.type)
+        elif isinstance(change, DeleteNode):
+            self._ref(change.type, change.id, self._spec.node_types)
+        elif isinstance(change, DeleteEdge):
+            self._ref(change.type, change.id, self._spec.edge_types)
         else:
             raise GraphError("invalid_request", "change")
-        expect = change.expect
-        if expect is not None and (type(expect) is not int or expect < 0):
-            raise GraphError("invalid_request", "expect")
-
-    def _properties(self, kind: str, properties: object) -> None:
-        checked = check_properties(properties)
-        declared = self._spec.properties
-        if declared is not None:
-            check_declared(checked, declared.get(kind, {}), kind)
+        self._expect(change.expect)
 
     @staticmethod
-    def _known(kind: str, declared: frozenset[str]) -> None:
-        if kind not in declared:
-            raise GraphError("unknown_type", str(kind))
+    def _expect(expect: object) -> None:
+        if not isinstance(expect, Expect) or (
+            expect.kind == "version"
+            and (type(expect.version) is not int or expect.version < 1)
+        ):
+            raise GraphError("invalid_request", "expect")
 
-    async def history(self, entity: str, limit: int = 50) -> Sequence[Revision]:
-        """Committed revisions of `node:<id>` or `edge:<id>`, newest first. Needs `history`."""
+    @staticmethod
+    def _ref(kind: object, id: object, declared: frozenset[str]) -> Ref:
+        if not isinstance(kind, str) or kind not in declared:
+            raise GraphError("unknown_type", str(kind))
+        return Ref(kind, _ident(id, "id"))
+
+    async def history(
+        self, type: str, id: str, limit: int = 50, after: str | None = None
+    ) -> HistoryPage:
+        """Committed revisions of one node or edge, newest first, a page at a time. Needs
+        `history`. A provider may return none for an entity that was deleted: the feed is
+        the complete record."""
         self._needs_history()
-        _ident(entity, "entity")
-        count = _limit(limit)
+        known = self._spec.node_types | self._spec.edge_types
+        ref = self._ref(type, id, known)
+        count, cursor = _limit(limit), _token(after, "after")
         return await self._run(
-            "graph:history", False, lambda: self._backend.history(entity, count)
+            "graph:history", False, lambda: self._backend.history(ref, count, cursor)
         )
 
-    async def feed(self, after: int = 0, limit: int = 100) -> Sequence[Revision]:
-        """Committed changes with revision above `after`, oldest first. Needs `history`."""
+    async def feed(self, after: str | None = None, limit: int = 100) -> FeedPage:
+        """Whole committed transactions after a position, oldest first; start with `None`
+        and resume from `next`. A position is opaque and comes only from a feed page. Needs
+        `history`."""
         self._needs_history()
-        if type(after) is not int or after < 0:
-            raise GraphError("invalid_request", "after")
-        count = _limit(limit)
+        count, cursor = _limit(limit), _token(after, "after")
         return await self._run(
-            "graph:feed", False, lambda: self._backend.feed(after, count)
+            "graph:feed", False, lambda: self._backend.feed(cursor, count)
         )
 
     def _needs_history(self) -> None:

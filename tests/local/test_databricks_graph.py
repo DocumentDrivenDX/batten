@@ -28,8 +28,7 @@ SETTINGS = {
     "hooks": [],
     "graph_data": {
         "graph": "work",
-        "node_types": ["task"],
-        "properties": {"task": {"title": "string"}},
+        "node_types": {"task": {"title": "string"}},
     },
 }
 
@@ -77,9 +76,8 @@ async def test_graph_is_admitted_only_with_a_binding_and_an_approved_request(
         "l",
     )
     g = graph(built.capabilities.context(scope))
-    assert (
-        await g.apply([PutNode("a", "task", {"title": "x"})], receipt_key="r")
-    ).changes == 1
+    receipt = await g.apply([PutNode("task", "a", {"title": "x"})], request_id="r")
+    assert [r.outcome for r in receipt.results] == ["created"]
 
 
 def test_the_graph_binding_needs_a_declaration_and_a_tls_connection(

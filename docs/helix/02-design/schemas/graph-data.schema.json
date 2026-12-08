@@ -10,26 +10,8 @@
       "pattern": "^[a-z][a-z0-9-]{0,62}$"
     },
     "node_types": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "pattern": "^[a-z][a-z0-9-]{0,62}$"
-      }
-    },
-    "edge_types": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "pattern": "^[a-z][a-z0-9-]{0,62}$"
-      }
-    },
-    "history": {
-      "type": "boolean",
-      "default": false
-    },
-    "properties": {
       "type": "object",
-      "description": "Per declared node or edge type, its property names and scalar types. A store that keeps typed fields (the Truss provider) needs it; without it any scalars are accepted.",
+      "description": "Each node type with its declared properties (name to scalar type).",
       "propertyNames": {
         "pattern": "^[a-z][a-z0-9-]{0,62}$"
       },
@@ -46,6 +28,58 @@
           ]
         }
       }
+    },
+    "edge_types": {
+      "type": "object",
+      "description": "Each edge type with the node types it may join and its declared properties. A name is either a node type or an edge type.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,62}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "target"
+        ],
+        "properties": {
+          "source": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,62}$"
+            }
+          },
+          "target": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,62}$"
+            }
+          },
+          "properties": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^(?!id$)[a-z][a-z0-9_]{0,62}$"
+            },
+            "additionalProperties": {
+              "enum": [
+                "string",
+                "integer",
+                "boolean"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "history": {
+      "type": "boolean",
+      "default": false
     }
   },
   "required": [

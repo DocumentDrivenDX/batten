@@ -2,53 +2,62 @@
 
 `batten.graph` implements `batten.data.graph/1`
 ([CONTRACT-018](../../02-design/contracts/CONTRACT-018-graph-data.md)): an application's
-entities and relationships as a property graph. Version 1 is nodes and edges, atomic changes,
-exact edge reads, history and a committed change feed. There is no query language.
+entities and relationships as a property graph, shaped like [Truss](https://github.com/DocumentDrivenDX/truss)'s
+graph model. Nodes and edges are declared types with declared properties, addressed by
+(type, id); writes are atomic groups with preconditions and a request id; history and the
+change feed are decoded revisions and whole committed transactions. There is no query language.
 
 ## Declare
 
 ```python
-settings = {"graph_data": {"graph": "work", "node_types": ["person", "task"],
-                           "edge_types": ["assigned"], "history": True,
-                           "properties": {"person": {"name": "string"},
-                                          "task": {"title": "string", "points": "integer"},
-                                          "assigned": {"since": "string"}}}}
+settings = {"graph_data": {
+    "graph": "work",
+    "node_types": {"person": {"name": "string"},
+                   "task": {"title": "string", "points": "integer"}},
+    "edge_types": {"assigned": {"source": ["task"], "target": ["person"],
+                                "properties": {"since": "string"}}},
+    "history": True,
+}}
 ```
 
-`properties` is optional: per node or edge type, its property names and scalar types
-(`string`, `integer`, `boolean`). When it is present every store refuses a property a type
-does not declare, or one of another type (`invalid_value`); `None` removes a property. The
-Truss provider needs it, because Truss keeps typed fields.
+Property types are `string`, `integer` and `boolean`. An edge type names the node types it may
+join. Every property is optional.
 
 ## Use
 
 ```python
-from batten.graph import PutEdge, PutNode, graph
+from batten.graph import ABSENT, PutEdge, PutNode, Ref, at_version, graph
 
 g = graph(context)
-await g.apply(
-    [PutNode("sam", "person", {"name": "Sam"}, expect=0),
-     PutNode("t1", "task", {"title": "Ship"}, expect=0),
-     PutEdge("e1", "assigned", "t1", "sam")],
-    receipt_key="seed-1",
+sam, t1 = Ref("person", "sam"), Ref("task", "t1")
+receipt = await g.apply(
+    [PutNode("person", "sam", {"name": "Sam"}, ABSENT),
+     PutNode("task", "t1", {"title": "Ship"}, ABSENT),
+     PutEdge("assigned", "e1", t1, sam)],
+    request_id="seed-1",
 )
-node = await g.get_node("t1")
-edges = await g.neighbors("sam", direction="in", edge_type="assigned")
+node = await g.get_node("task", "t1")
+page = await g.neighbors(sam, direction="in", edge_type="assigned")
+more = await g.neighbors(sam, after=page.continuation) if page.continuation else None
 ```
 
-- `apply` commits every change or none. `expect` is a version precondition: `None` no check,
-  `0` must not exist, `n` must be at version `n`. A failed precondition, a missing edge
-  endpoint, or deleting a node that still has edges is `precondition_failed`; re-read and retry.
-- `receipt_key` makes `apply` idempotent: a repeat returns the first receipt and changes
-  nothing. Reusing a key with different changes is `precondition_failed`.
-- A node or edge keeps the type it was created with; naming another is `precondition_failed`.
-- Types must be declared (`unknown_type`). Properties are a JSON object whose keys are
-  lower-case with `_` or `-` and whose values are scalars or lists of scalars, at most 64 KiB
-  (`invalid_value`).
-- `neighbors` returns the edges touching a node, in id order, by direction and edge type.
-- With `history`, `history("node:<id>")` returns committed revisions newest first and
-  `feed(after)` returns committed changes in whole commits, oldest first, so a consumer
-  resumes from the last revision it saw.
+- `apply` commits every change or none and returns a `Receipt` with one `Result` per change
+  (`created`, `changed`, `unchanged` or `deleted`, and the version). `expect` is `ANY`,
+  `ABSENT` or `at_version(n)`. A failed precondition, a missing edge endpoint, or deleting a
+  node that still has edges is `precondition_failed` with a `detail`; re-read and retry.
+- A put replaces the entity: properties not given are absent afterwards. A put equal to what
+  is stored is `unchanged` and keeps the version.
+- `request_id` makes `apply` idempotent: the same changes return the first receipt
+  (`replayed`) and write nothing; different changes under the same id are
+  `precondition_failed` (`request_conflict`).
+- Types and properties must be declared (`unknown_type`, `invalid_value`).
+- `neighbors` returns an `EdgePage`: edges touching a node ordered by edge type then id, with a
+  `continuation` to pass as `after`.
+- With `history`, `history(type, id)` returns decoded revisions newest first (`create`,
+  `update`, `delete`, with properties, actor and time, and `source` and `target` for an edge)
+  and `feed(after, limit)` returns whole committed transactions oldest first with a `next`
+  position. Start a feed with `None` and resume from `next`; positions and continuations are
+  opaque, so use only what a page returned.
 - Every call runs for the calling actor and is audited as `graph:<verb>` with its outcome,
   never the property values.
 
@@ -66,12 +75,11 @@ HostCapabilities(gate, capture, settings, graph=GraphBindingConfig(SqliteGraphSt
 
 ## Truss on PostgreSQL
 
-`batten.truss.graph` stores the graph in [Truss](https://github.com/DocumentDrivenDX/truss)
-(`umf-truss`), in the `truss` schema of the application's PostgreSQL database. Truss is an
-optional dependency, imported when first used, and runs its catalog preparation with Bun,
-which must be on the host's path. Each node type becomes a UMF record keyed `id` and each edge
-type an association relationship over all node types, so the declared `properties` are the
-catalog's fields.
+`batten.truss.graph` stores the graph in Truss (`umf-truss`), in the `truss` schema of the
+application's PostgreSQL database. Truss is an optional dependency, imported when first used,
+and runs its catalog preparation with Bun, which must be on the host's path. Each node type
+becomes a UMF record keyed `id` and each edge type an association relationship between its
+declared types, so the declaration is the catalog.
 
 ```python
 from batten.graph import parse_graph
@@ -87,17 +95,14 @@ On a deployed Databricks host the release declares `graph_data`, the operator su
 `DatabricksBindings(graph=graph_binding(deployment, dsn))` (`batten.hosting.databricks._graph`),
 and the permission ledger gates it like the other capabilities.
 
-Differences a caller can see from the SQLite store:
+Where Truss differs from SQLite, as a caller sees it:
 
-- A `revision` is the position just after a commit in Truss's feed, not a counter: it grows
-  but is not dense. A change that alters nothing (an identical put) commits nothing, keeps
-  its version, and its receipt carries the newest revision of what it named.
-- `history` returns `put` for a create or an update, `delete` for a delete, and carries
-  `type`, and for an edge `source` and `target`. The history of a deleted node or edge is
-  empty: Truss reads history by key.
-- `neighbors` merges one Truss listing per edge type, so it is exact but does one read each.
+- Positions and continuations are Truss's; SQLite's are its own. Neither may be built by hand.
+- A feed `next` may move past commits that changed nothing in this graph.
+- History of a deleted entity is empty: Truss reads history by key. The feed has it.
 - Writes in one process are serialized; a writer in another process is refused by Truss at
   once and surfaces as `unavailable` (retry).
+- The number a delete reports as its version is not part of the contract.
 
 ## Limits
 

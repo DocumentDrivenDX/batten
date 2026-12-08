@@ -58,30 +58,30 @@ def edge_record(kind: str) -> str:
 
 
 def catalog_document(spec: GraphSpec) -> dict[str, Any]:
-    """The UMF document for a declared graph. Properties must be declared: Truss refuses a
-    field its catalog does not have."""
-    if spec.properties is None:
-        raise ValueError("the Truss graph provider needs `properties` declared")
-    if not spec.node_types:
+    """The UMF document for a declared graph: a record per node type, and per edge type an
+    association relationship from its declared source types to its declared target types."""
+    if not spec.nodes:
         raise ValueError("the Truss graph provider needs at least one node type")
-    nodes, edges = sorted(spec.node_types), sorted(spec.edge_types)
     elements: list[dict[str, Any]] = []
-    for kind in nodes:
-        elements += _record(node_record(kind), spec.properties.get(kind, {}))
+    for kind, node in sorted(spec.nodes.items()):
+        elements += _record(node_record(kind), node.properties)
     relationships: list[dict[str, Any]] = []
-    for kind in edges:
-        elements += _record(edge_record(kind), spec.properties.get(kind, {}))
+    for kind, edge in sorted(spec.edges.items()):
+        elements += _record(edge_record(kind), edge.properties)
         relationships.append({
             "id": kind,
             "name": kind,
-            "source": [{"module": MODULE, "element": node_record(n)} for n in nodes],
+            "source": [
+                {"module": MODULE, "element": node_record(n)}
+                for n in sorted(edge.source)
+            ],
             "target": [
                 {
                     "module": MODULE,
                     "element": node_record(n),
                     "key": f"{node_record(n)}-primary",
                 }
-                for n in nodes
+                for n in sorted(edge.target)
             ],
             "sourceMultiplicity": {"min": 0, "max": "*"},
             "targetMultiplicity": {"min": 0, "max": "*"},

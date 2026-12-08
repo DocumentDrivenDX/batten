@@ -333,7 +333,7 @@
         "batten.graph",
         "batten.graph.sqlite"
       ],
-      "summary": "A declared property graph: typed nodes and edges, atomic changes with version preconditions and idempotent receipts, exact edge reads, history and a committed change feed, over a SQLite store.",
+      "summary": "A declared property graph in Truss's model: typed nodes and edges addressed by (type, id) with declared properties, atomic groups with any/absent/version preconditions and request ids, edge pages, decoded history and a feed of whole committed transactions, over a SQLite store.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
       "guide": "docs/helix/guide/developer/graph-data.md",
       "tests": [
@@ -678,7 +678,7 @@
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "Property-graph storage of an application's entities and relationships, with typed values, history and committed change feeds.",
+      "summary": "Property-graph storage of an application's entities and relationships in Truss's model, with declared properties, history and committed change feeds.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
       "guide": "docs/helix/guide/developer/graph-data.md",
       "tests": [
@@ -687,6 +687,7 @@
       "gaps": [
         "Two providers: a SQLite file store, and Truss on PostgreSQL (`batten.truss.graph`, run only against a local PostgreSQL 18; Lakebase is unprobed). Truss is an undeclared optional dependency until a release that carries its graph interface is published (ADR-017)",
         "Property types are string, integer and boolean; lists, decimals and timestamps are not mapped to Truss",
+        "History of a deleted entity is empty on Truss; the feed has it",
         "A graph and a relational table do not share a transaction",
         "No graph query language or algorithms, by design in version 1"
       ],
