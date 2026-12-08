@@ -456,17 +456,21 @@
       "package": "novirhyza-batten",
       "imports": [
         "batten.platform",
+        "batten.platform.databricks",
         "batten.platform.local",
         "batten.platform.sqlite"
       ],
-      "summary": "Platform asset manifests and validation, read-only plans bound by hash, operator approval, idempotent apply with signed receipts, recovery by observation, inspection of readiness and grants, a local files provider and a SQLite ledger.",
+      "summary": "Platform asset manifests and validation, read-only plans bound by hash, operator approval, idempotent apply under a ledger claim and an ownership lease with signed receipts, planned initialization phases, recovery by observation, inspection of readiness and grants, a local files provider, a SQLite ledger and a Databricks bundle provider (operator apply from a workstation CLI; the application only inspects).",
       "contract": "docs/helix/02-design/contracts/CONTRACT-010-platform-assets.md",
       "guide": "docs/helix/guide/developer/platform-assets.md",
       "tests": [
-        "tests/platform_assets"
+        "tests/platform_assets",
+        "tests/local/test_databricks_platform.py",
+        "tests/local/test_databricks_bundle_api.py",
+        "tests/lab"
       ],
       "gaps": [
-        "No Databricks provider"
+        "The Databricks bundle provider, its workspace adapter, the operator CLI and the PostgreSQL ledger have not run on a Databricks workspace"
       ]
     },
     {
@@ -578,12 +582,13 @@
         "tests/platform_assets"
       ],
       "gaps": [
-        "The only provider writes package files under a local directory; the Databricks bundle provider is not built",
-        "No destroy, ownership transfer or schema migration; removing an app retains its assets",
-        "No planned initialization or migration phases, so readiness is a provider check of existence",
-        "Plans are checked for staleness by provider revision, not by native object versions",
-        "Audit of a deployment is the receipt's initiator and deployer; no separate audit stream",
-        "Receipts are signed with an operator key held by the service, not by an external attestation service"
+        "The Databricks bundle provider has not run on a Databricks workspace, so Databricks is not recorded as a provider host",
+        "No destroy, ownership transfer or schema migration; removing an app retains its assets, and the Databricks provider has no delete path",
+        "Initialization is minimal: one provider-run step per phase (a job in the bundle) and no migration phases",
+        "Plans are checked for staleness by a hash of the markers and live job, pipeline, schema and volume state the provider reads, not by native object versions",
+        "Audit of a deployment is the receipt and the plan, apply, recover and phase frames given to the service's audit callback; there is no separate audit stream",
+        "Receipts are signed with an operator key shared by the deployer and the application, not by an external attestation service",
+        "Approval is the plan hash and kinds the operator passes to the CLI; it is not read from the permission ledger"
       ],
       "interface": {
         "id": "batten.platform.assets",
@@ -1287,11 +1292,12 @@
         "batten.postgres.messaging",
         "batten.postgres.notify",
         "batten.postgres.permissions",
+        "batten.postgres.platform",
         "batten.postgres.realtime",
         "batten.postgres.services",
         "batten.postgres.vector"
       ],
-      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the vector and service-binding stores, the notification send ledger, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
+      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, the notification send ledger, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
       "guide": null,
@@ -1303,7 +1309,7 @@
       ],
       "gaps": [
         "No guide",
-        "Platform and graph stores not built",
+        "Graph store not built",
         "Not yet run on a Databricks workspace"
       ]
     },
