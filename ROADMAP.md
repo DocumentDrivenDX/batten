@@ -12,8 +12,12 @@ designed but not built. Nothing here is a claim about the current release.
   composition constructing the adapter. Generic core and ASGI code stay free of
   Lintel and GraphQL imports, and resolvers never call providers around
   admission, permissions or audit. Its promises are in CONTRACT-016.
-- **Arras against a running service.** The ontology adapter ships (`batten.ontology.arras`)
-  but is tested against stand-ins, not a running Arras. Arras has no adapter over Batten's
+- **Arras against a running service.** Two ontology adapters ship: `batten.ontology.arras`
+  (in-process) and `batten.ontology.arras_http` (an Arras host's operator surface, for the
+  Databricks host). Both are tested against stand-ins or a fake Arras host, not a running Arras.
+  Not built: the Arras host on Databricks itself (Arras ships no server and its owner is not
+  decided; the interface it must meet is in the ontology guide), a run against real Arras, and
+  a workspace run of the forwarded person token reaching it. Arras has no adapter over Batten's
   tables, so relational and ontology data stay separate stores.
 - **Truss graph storage.** The graph capability ships over SQLite only. A UMF/Truss binding
   waits on a Truss release carrying the relaxed `psycopg` pin: the fix is merged in

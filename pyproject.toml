@@ -35,14 +35,14 @@ max-public-methods = 15
 [tool.ty.environment]
 python = ".venv"
 python-version = "3.11"
-extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/hosted", "tests/relational"]
+extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/hosted", "tests/relational", "tests/ontology"]
 
 [tool.ty.src]
 include = ["packages", "scripts", "tests", "docs/helix/site", "examples/approval-desk/src"]
 
 [tool.pytest.ini_options]
 markers = ["integration: requires actual native services and installed browser artifacts", "workspace: runs against the Databricks dev workspace; operator-run only"]
-pythonpath = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/hosted", "tests/relational"]
+pythonpath = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/hosted", "tests/relational", "tests/ontology"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
