@@ -1192,7 +1192,7 @@
       ],
       "gaps": [
         "Ranking is exact on both providers (a scan of the collection per query), so it suits corpora of tens of thousands of items; no approximate index exists",
-        "The pgvector provider (batten.postgres.vector) has not run on a Databricks workspace: it is built and admitted by the Databricks host but has no databricks provider entry yet",
+        "The pgvector provider (batten.postgres.vector) has not run on a Databricks workspace: it is built and admitted by the Databricks host but has no databricks provider entry yet. A Lakebase PostgreSQL 18 project offers both `vector` and `lakebase_vector` as available extensions (probe, 2026-12-08); the provider has not created either",
         "The SQLite provider is single-machine; the PostgreSQL provider has no per-collection item cap",
         "Item access is an explicit list of reader identities supplied by the caller; deriving it from a source record's grants is not built",
         "Vectors only: Batten does not produce embeddings, and keyword search is not part of this interface"
@@ -1310,7 +1310,7 @@
       "gaps": [
         "No guide",
         "Graph store not built",
-        "Not yet run on a Databricks workspace"
+        "Probed on the dev workspace (2026-12-08) from a serverless job: migrate as the workspace identity, a ConnectionSource over verify-full (it needs `sslrootcert` naming the operating system bundle; `sslrootcert=system` fails with psycopg's bundled libpq), a fresh credential per connection across three connection lifetimes with no prepared statements, the first call after the endpoint suspended, and the permissions ledger round trip. The project must be created with `pg_version` 18, which Lakebase accepts. The messaging, notify, realtime, vector, services and platform stores have not run there"
       ]
     },
     {
@@ -1331,7 +1331,7 @@
         "tests/hosted"
       ],
       "gaps": [
-        "Never run on a workspace: token expiry field, mint rate limits, the certificate chain and role creation are unproven",
+        "The `batten.lakebase` module itself has not run on a workspace. A probe on the dev workspace (2026-12-08) used the SDK's `postgres.generate_database_credential` directly: a credential per connection works, the certificate chain verifies against the operating system bundle, and the workspace identity can create the store schema and roles. Token expiry field and mint rate limits are still unmeasured",
         "Needs databricks-sdk (extra batten-local[lakebase]) at run time"
       ]
     },

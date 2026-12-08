@@ -151,7 +151,7 @@ operators).
 | Messaging | SQLite | PostgreSQL `Store` (ADR-011): leases, delayed retry, `transactional_publish` with application tables | The partial-index and locking behavior on Lakebase |
 | Service binding | SQLite binding store, operator-supplied catalog | PostgreSQL `Store`; catalog from the platform or Arras | Discovery through Arras, not built |
 | Graph data | SQLite | PostgreSQL store, or the Truss provider once a release carries the psycopg fix | Truss has no release with the fix (latest 0.0.55) |
-| Vector search | SQLite, exact ranking | PostgreSQL store with `pgvector`, or Databricks Vector Search | Whether Lakebase offers `pgvector`, unverified |
+| Vector search | SQLite, exact ranking | PostgreSQL store with `pgvector`, or Databricks Vector Search | Lakebase PostgreSQL 18 offers `vector` and `lakebase_vector` (probe 2026-12-08); the provider has not run |
 | Realtime | In-memory broker, one process | Built: a PostgreSQL polled relay (`batten.postgres.realtime`) for several instances, admitted from the stores binding's `realtime` audiences; `LISTEN`/`NOTIFY` deferred. Needed: a workspace run | Proxy buffering and stream lifetime on Apps, unverified |
 | Permission requests | SQLite hash-chained ledger | PostgreSQL event store with the same hash-chain checks; this is the most urgent store, since approvals and audit must survive a restart | Whether an approver interface lives in the app or elsewhere |
 | Platform assets | Local files provider | `batten.databricks.platform` bundle provider (ADR-012): read-only plan, approval, apply, receipts | Bundle APIs the app's principal may call |
