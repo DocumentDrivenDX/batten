@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -28,7 +29,12 @@ class SqliteLedger:
             )
             db.execute(
                 "CREATE TABLE IF NOT EXISTS receipts (seq INTEGER PRIMARY KEY AUTOINCREMENT,"
-                " receipt_id TEXT UNIQUE NOT NULL, request_id TEXT NOT NULL, body TEXT NOT NULL)"
+                " receipt_id TEXT UNIQUE NOT NULL, request_id TEXT NOT NULL, body TEXT NOT NULL,"
+                " manifest TEXT NOT NULL DEFAULT '', environment TEXT NOT NULL DEFAULT '')"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS leases (scope TEXT PRIMARY KEY,"
+                " holder TEXT NOT NULL, expires REAL NOT NULL)"
             )
             self._ready = True
         return db
@@ -49,12 +55,54 @@ class SqliteLedger:
 
         return await asyncio.to_thread(work)
 
-    async def record(self, request_id: str, plan: str) -> None:
+    async def claim(self, request_id: str, plan: str) -> bool:
+        def work() -> bool:
+            with closing(self._connect()) as db:
+                made = db.execute(
+                    "INSERT OR IGNORE INTO requests (request_id, plan) VALUES (?, ?)",
+                    (request_id, plan),
+                )
+                return made.rowcount == 1
+
+        return await asyncio.to_thread(work)
+
+    async def latest(self, manifest: str, environment: str) -> Receipt | None:
+        def work() -> Receipt | None:
+            with closing(self._connect()) as db:
+                row = db.execute(
+                    "SELECT body FROM receipts WHERE manifest = ? AND environment = ?"
+                    " ORDER BY seq DESC LIMIT 1",
+                    (manifest, environment),
+                ).fetchone()
+                return Receipt(**json.loads(row[0])) if row else None
+
+        return await asyncio.to_thread(work)
+
+    async def lease(self, scope: str, holder: str, seconds: float) -> bool:
+        def work() -> bool:
+            with closing(self._connect()) as db:
+                now = time.time()
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute(
+                    "SELECT holder, expires FROM leases WHERE scope = ?", (scope,)
+                ).fetchone()
+                free = row is None or row[0] == holder or row[1] <= now
+                if free:
+                    db.execute(
+                        "INSERT OR REPLACE INTO leases (scope, holder, expires)"
+                        " VALUES (?, ?, ?)",
+                        (scope, holder, now + seconds),
+                    )
+                db.execute("COMMIT")
+                return free
+
+        return await asyncio.to_thread(work)
+
+    async def release(self, scope: str, holder: str) -> None:
         def work() -> None:
             with closing(self._connect()) as db:
                 db.execute(
-                    "INSERT OR IGNORE INTO requests (request_id, plan) VALUES (?, ?)",
-                    (request_id, plan),
+                    "DELETE FROM leases WHERE scope = ? AND holder = ?", (scope, holder)
                 )
 
         await asyncio.to_thread(work)
@@ -64,9 +112,15 @@ class SqliteLedger:
             body = json.dumps({**receipt.__dict__, "mac": receipt.mac})
             with closing(self._connect()) as db:
                 db.execute(
-                    "INSERT OR IGNORE INTO receipts (receipt_id, request_id, body)"
-                    " VALUES (?, ?, ?)",
-                    (receipt.receipt_id, receipt.operation_id, body),
+                    "INSERT OR IGNORE INTO receipts (receipt_id, request_id, body,"
+                    " manifest, environment) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        receipt.receipt_id,
+                        receipt.operation_id,
+                        body,
+                        receipt.manifest,
+                        receipt.environment,
+                    ),
                 )
 
         await asyncio.to_thread(work)
