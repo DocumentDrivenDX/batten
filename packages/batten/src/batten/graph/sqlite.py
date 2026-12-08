@@ -159,12 +159,13 @@ class SqliteGraphStore:
 
         def work(db: sqlite3.Connection) -> Receipt:
             row = db.execute(
-                "SELECT digest, result FROM commits WHERE request_id = ?", (request_id,)
+                "SELECT digest, result, seq FROM commits WHERE request_id = ?",
+                (request_id,),
             ).fetchone()
             if row is not None:
                 if row[0] != digest:
                     raise GraphError("precondition_failed", "request_conflict")
-                return _receipt(request_id, json.loads(row[1]), True)
+                return _receipt(request_id, json.loads(row[1]), True, row[2])
             seq = db.execute(
                 "INSERT INTO commits (request_id, digest) VALUES (?, ?)",
                 (request_id, digest),
@@ -193,7 +194,7 @@ class SqliteGraphStore:
                 "UPDATE commits SET result = ? WHERE seq = ?",
                 (json.dumps(results), seq),
             )
-            return _receipt(request_id, results, False)
+            return _receipt(request_id, results, False, seq)
 
         return await asyncio.to_thread(self._write, work)
 
@@ -295,11 +296,14 @@ class SqliteGraphStore:
         return await asyncio.to_thread(self._read, work)
 
 
-def _receipt(request_id: str, results: list[list[Any]], replayed: bool) -> Receipt:
+def _receipt(
+    request_id: str, results: list[list[Any]], replayed: bool, seq: int
+) -> Receipt:
     return Receipt(
         request_id,
         tuple(Result(Ref(r[0], r[1]), r[2], r[3]) for r in results),
         replayed,
+        str(seq) if any(r[2] != "unchanged" for r in results) else "",
     )
 
 

@@ -85,7 +85,7 @@ async def test_apply_get_and_edge_reads(backend):
         (T1, "created", 1),
         (Ref("assigned", "e1"), "created", 1),
     ]
-    assert not receipt.replayed
+    assert not receipt.replayed and receipt.revision
     node = must(await g.get_node("task", "t1"))
     assert node.properties == {"title": "Ship", "points": 3} and node.version == 1
     edge = must(await g.get_edge("assigned", "e1"))
@@ -104,6 +104,7 @@ async def test_a_repeated_request_id_replays_and_changed_content_is_refused(back
     first = await g.apply(SEED, request_id="seed")
     again = await g.apply(SEED, request_id="seed")
     assert again.replayed and again.results == first.results
+    assert again.revision == first.revision
     assert must(await g.get_node("person", "sam")).version == 1  # not re-applied
     with pytest.raises(GraphError, match="precondition_failed") as refused:
         await g.apply([PutNode("person", "sam", {"name": "Other"})], request_id="seed")
@@ -153,6 +154,7 @@ async def test_an_unchanged_put_writes_nothing(backend):
     await g.apply(SEED, request_id="seed")
     again = await g.apply([PutNode("person", "sam", {"name": "Sam"})], request_id="b")
     assert [(r.outcome, r.version) for r in again.results] == [("unchanged", 1)]
+    assert again.revision == ""  # nothing was committed
     same = [PutEdge("assigned", "e1", T1, SAM, {"since": "mon"})]
     assert (await g.apply(same, request_id="c")).results[0].outcome == "unchanged"
     assert len((await g.history("person", "sam")).revisions) == 1

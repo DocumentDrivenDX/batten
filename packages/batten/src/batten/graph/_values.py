@@ -161,6 +161,9 @@ class Receipt:
     request_id: str
     results: tuple[Result, ...]
     replayed: bool = False
+    # Identifies the committed group; empty when every change was unchanged and nothing was
+    # committed. It is not a feed position: resume a feed only from a `next` it returned.
+    revision: str = ""
 
 
 @dataclass(frozen=True)

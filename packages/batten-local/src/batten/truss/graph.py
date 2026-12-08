@@ -147,7 +147,7 @@ class TrussGraphBackend:
                 Result(convert.ref_of(r.type, r.key), r.outcome, r.version)
                 for r in applied.results
             )
-            return Receipt(request_id, results, applied.replayed)
+            return Receipt(request_id, results, applied.replayed, str(applied.revision))
 
         return self._run(work, commit=True)
 

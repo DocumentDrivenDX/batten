@@ -37,7 +37,7 @@ The contract exposes the Truss model: a node is a record of a declared type and 
 
 Two providers meet it: Truss on PostgreSQL 18 (`batten.truss.graph`, over Truss's graph interface; run against a local PostgreSQL only, and needing a Truss release that carries the interface, 0.0.57, not yet published) and a SQLite file for one machine (`batten.graph.sqlite`). Where a provider cannot match Truss exactly the difference is stated below, never hidden. See [the guide](../../guide/developer/graph-data.md).
 
-**Changes from 0.1.0** (all breaking): ids are per type, so entities are addressed by (type, id) and no call takes a bare id; `apply(changes, *, request_id)` returns a `Receipt` of per-change results (`created`, `changed`, `unchanged`, `deleted`, with versions) instead of a revision counter; `expect` is `ANY`, `ABSENT` or `at_version(n)`; node and edge types declare their properties and an edge type its source and target node types; `neighbors` takes a `Ref` and pages with a continuation; `history` takes (type, id), returns decoded revisions (`create`, `update`, `delete`) and pages; `feed(after)` takes an opaque position (or `None`) and returns whole transactions and a `next` position; an identical put changes nothing and keeps its version.
+**Changes from 0.1.0** (all breaking): ids are per type, so entities are addressed by (type, id) and no call takes a bare id; `apply(changes, *, request_id)` returns a `Receipt` of per-change results (`created`, `changed`, `unchanged`, `deleted`, with versions) and a `revision` that identifies the committed group, instead of a revision counter; `expect` is `ANY`, `ABSENT` or `at_version(n)`; node and edge types declare their properties and an edge type its source and target node types; `neighbors` takes a `Ref` and pages with a continuation; `history` takes (type, id), returns decoded revisions (`create`, `update`, `delete`) and pages; `feed(after)` takes an opaque position (or `None`) and returns whole transactions and a `next` position; an identical put changes nothing and keeps its version.
 
 ## Normative Surface
 
@@ -76,7 +76,7 @@ Changes are `PutNode(type, id, properties, expect)`, `PutEdge(type, id, source, 
 2. `apply` is idempotent by `request_id`: the same changes return the original receipt (`replayed`) and write nothing; different changes under the same id are `precondition_failed` (`request_conflict`). A group that fails leaves its id unused.
 3. Properties are checked against the declaration before the store sees them: an undeclared property or one of the wrong type is `invalid_value`; an edge between types its declaration does not allow is `precondition_failed` (`endpoint`).
 4. Versions only increase while an entity lives; a delete is a change. Do not rely on the number a delete reports.
-5. Positions and continuations are opaque: use only what a page returned. A feed `next` may advance past commits that changed nothing in this graph.
+5. A receipt's `revision` identifies the committed group (Truss's writer transaction id) and is empty when every change was `unchanged`. It is not a feed position: `feed(after=receipt.revision)` is not supported. Positions and continuations are opaque: use only what a page returned. A feed `next` may advance past commits that changed nothing in this graph.
 6. History of an entity that was deleted may be empty (Truss reads history by key); the feed is the complete record.
 7. It does not reuse `batten.data.relational/1` operations; an application may require both.
 
