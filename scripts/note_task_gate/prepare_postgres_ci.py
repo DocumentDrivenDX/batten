@@ -7,7 +7,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from gate import require
-from postgres_catalog import LOCK, MANIFEST, WHEEL_NAME, reader_pins
+from postgres_catalog import ADMIN_WHEEL, LOCK, LOCKS, MANIFEST, WHEEL_NAME, reader_pins
 from prepare_catalog_ci import DOWNLOAD, download
 
 MAX_BYTES = 128 * 1024 * 1024
@@ -20,7 +20,7 @@ def extract(archive: Path, directory: Path) -> None:
         require(
             len(entries) == len(names)
             and {LOCK, MANIFEST} < names
-            and all(WHEEL_NAME.fullmatch(name) for name in names - {LOCK, MANIFEST})
+            and all(WHEEL_NAME.fullmatch(name) for name in names - LOCKS - {MANIFEST})
             and sum(item.file_size for item in entries) <= MAX_BYTES,
             "invalid PostgreSQL reader archive inventory",
         )
@@ -57,7 +57,14 @@ def main() -> None:
         )
         extract(archive, wheelhouse)
         pins = reader_pins(wheelhouse, args.manifest_sha256)
-        print(f"Verified {len(pins) - 1} PostgreSQL reader wheels for {args.target}.")
+        reader_count = sum(
+            name.endswith(".whl") and not name.startswith(ADMIN_WHEEL) for name in pins
+        )
+        print(f"Verified {reader_count} PostgreSQL reader wheels for {args.target}.")
+        if len(pins.keys() & LOCKS) == 2:
+            print(
+                f"Verified the PostgreSQL admin lock and migration runtime for {args.target}."
+            )
     finally:
         archive.unlink(missing_ok=True)
 

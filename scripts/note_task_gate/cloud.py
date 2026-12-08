@@ -137,6 +137,10 @@ def stage_apps_reader(args, stage):
     (stage / "catalog-reader-wheels").rename(stage / "reader_wheels")
     (stage / "catalog-reader.lock").replace(stage / "reader.lock")
     shutil.copyfile(HERE / "catalog_apps.py", stage / "reader_server.py")
+    if (stage / "catalog-admin.lock").is_file():
+        (stage / "catalog-admin.lock").replace(stage / "admin.lock")
+        shutil.rmtree(stage / "admin_wheels")
+        shutil.copyfile(HERE / "catalog_apps_launcher.py", stage / "app_launcher.py")
     return reader
 
 
@@ -225,8 +229,18 @@ def replay_apps(stage, origin, token, exercise, catalog_reader=None):
                 "novirhyza-batten-lintel",
                 "novirhyza-batten-storage",
             }
-            and len(installed["distributions"]) == len(catalog_reader["files"]) - 1,
+            and len(installed["distributions"])
+            == len(catalog_reader["files"])
+            - (3 if "admin.lock" in catalog_reader["files"] else 1),
             "Apps catalog reader installation differs",
+        )
+    if catalog_reader and "admin.lock" in catalog_reader["files"]:
+        admin = verified["catalogAdmin"]
+        require(
+            admin["allRuntimeImportsFromWheelInstall"]
+            and admin["compilerModulesAbsent"]
+            and "umf-migration-runtime" in admin["distributions"],
+            "Apps catalog administrator installation differs",
         )
     for cohort in ("reader", "admin"):
         require(
@@ -256,6 +270,11 @@ def replay_apps(stage, origin, token, exercise, catalog_reader=None):
         and inspection["headDigest"] == forward["head"],
         "Apps migration proof differs",
     )
+    if catalog_reader and "admin.lock" in catalog_reader["files"]:
+        require(
+            forward["rollbackVerified"] and forward["recoveryVerified"],
+            "Apps prepared migration recovery proof differs",
+        )
     return dict(
         events=events,
         leases=len(opened),

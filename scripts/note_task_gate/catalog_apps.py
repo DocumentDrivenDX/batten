@@ -126,6 +126,15 @@ async def serve(data: Path, verifier: TokenVerifier | None = None) -> None:
         "catalogReader": installed,
     }
 
+    admin_program = ROOT / "catalog_admin.py"
+    admin_python = os.environ["FIXTURE_ADMIN_PYTHON"]
+    if admin_program.is_file():
+        wheel_receipt["catalogAdmin"] = json.loads(
+            subprocess.check_output(
+                [admin_python, "-I", str(admin_program), "verify"], cwd=ROOT
+            )
+        )
+
     async def actor(request: Request) -> Actor:
         return request.state.actor
 
@@ -140,9 +149,21 @@ async def serve(data: Path, verifier: TokenVerifier | None = None) -> None:
     async def forward(request: Request) -> Response:
         if request.headers.getlist("x-lintel-api") != [api_digest]:
             return JSONResponse({"status": "precondition_failed"}, status_code=412)
+        script_args = (
+            [
+                str(admin_program),
+                "forward",
+                "--dsn",
+                os.environ["FIXTURE_DATABASE_URI"],
+                "--data",
+                str(data),
+            ]
+            if admin_program.is_file()
+            else [str(ROOT / "apply_forward.py")]
+        )
         output = await asyncio.to_thread(
             subprocess.check_output,
-            [os.environ["FIXTURE_ADMIN_PYTHON"], "-I", str(ROOT / "apply_forward.py")],
+            [admin_python, "-I", *script_args],
             cwd=ROOT,
         )
         return JSONResponse(json.loads(output))

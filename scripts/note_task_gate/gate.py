@@ -245,6 +245,13 @@ def local(args, packet, work, target, run_id):
             )
     result = pg_results(work)
     if catalog_reader is not None:
+        if "admin.lock" in catalog_reader["files"]:
+            require(
+                "umf-migration-runtime" in result["administrator"]["distributions"]
+                and result["forward"]["rollbackVerified"]
+                and result["forward"]["recoveryVerified"],
+                "prepared PostgreSQL administrator proof differs",
+            )
         result["catalogReader"] = catalog_reader
     return result
 

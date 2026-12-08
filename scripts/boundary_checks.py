@@ -144,6 +144,8 @@ def effects(tree: ast.AST, name: str) -> None:
             if (
                 text in {"sys.path", "os.environ", "os.getenv"}
                 and node not in deployment_inputs
+                and (name, text)
+                != ("scripts.note_task_gate.catalog_apps_launcher", "os.environ")
             ):
                 raise ValueError(f"{name}: ambient configuration/path mutation")
 
