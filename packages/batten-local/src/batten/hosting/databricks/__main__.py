@@ -51,7 +51,7 @@ from ._capabilities import (
     with_ledger,
     with_realtime,
 )
-from ._data_commands import probe_command, provision_command, tables_command
+from ._data_commands import data_commands, provision_arguments, provision_command
 from ._deployment import Deployment, load
 from ._gate import RequestGate
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
@@ -453,8 +453,7 @@ def main() -> None:
         "job-definitions": definitions_command,
         "permissions": permissions_command,
         "stores-migrate": stores_migrate_command,
-        "lakebase-probe": lambda argv: probe_command(argv, admit),
-        "tables-migrate": lambda argv: tables_command(argv, admit),
+        **data_commands(admit),
         "platform": lambda argv: platform_command(argv, admit),
     }
     if len(sys.argv) > 1 and sys.argv[1] in commands:
@@ -462,11 +461,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m batten.hosting.databricks")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
-    parser.add_argument("--provision", metavar="RUNTIME_ROLE")
-    parser.add_argument("--seed-fixtures", action="store_true")
-    parser.add_argument("--check", action="store_true")
-    parser.add_argument("--adopt-roles", action="store_true")
-    parser.add_argument("--create-login-role", metavar="CLIENT_ID")
+    provision_arguments(parser)
     args = parser.parse_args()
     try:
         admitted = admit(args.bundle, args.deployment)

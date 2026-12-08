@@ -150,3 +150,18 @@ def tables_command(argv: list[str], admit: Admit) -> int:
     except (KeyError, OSError, ValueError, TypeError) as error:
         print(f"tables-migrate refused: {error}")
         return 2
+
+
+def provision_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--provision", metavar="RUNTIME_ROLE")
+    parser.add_argument("--seed-fixtures", action="store_true")
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--adopt-roles", action="store_true")
+    parser.add_argument("--create-login-role", metavar="CLIENT_ID")
+
+
+def data_commands(admit: Any) -> dict[str, Any]:
+    return {
+        "lakebase-probe": lambda argv: probe_command(argv, admit),
+        "tables-migrate": lambda argv: tables_command(argv, admit),
+    }
