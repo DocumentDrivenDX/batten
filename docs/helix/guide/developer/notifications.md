@@ -68,12 +68,14 @@ back with `batten.secrets`. Set `format` to `html` or `chat` when the service re
 a refusal will be recorded as accepted. `SmtpBackend` takes `tls="starttls"` or `"implicit"` and
 a `context` for what to trust.
 
+On Databricks the same channel settings go in the `notify` setting of the stores binding in the host document (list `notify` in its `components`); the host builds the ledger, reads credentials from the `secrets` binding and sends through the `egress` transport, and addresses people from the roster. It refuses to start if a credential secret cannot be read.
+
 A local profile can carry the same settings in a `notify` section (`channels` and a `directory`
 of identity to `{email, chat}`); a credential names a purpose from `secrets.purposes`.
 
 ## Limits
 
 - SMTP and the generic HTTPS backend ship. SMTP is tested against a local sink and the HTTPS backend against a fake transport; neither has run against a real relay or provider.
-- The only send ledger is in memory: keys and windows are forgotten on restart, and two instances do not share them. The Databricks host does not admit notification channels until a durable ledger exists.
+- The local send ledger is in memory: keys and windows are forgotten on restart, and two instances do not share them. The Databricks host admits notification channels only over the PostgreSQL ledger (`batten.postgres.notify`, built from the stores binding's `notify` setting), which keeps accepted keys for 30 days and shares keys and ceilings across instances. Its windows are fixed buckets, so a ceiling may admit up to twice its count across a bucket boundary. Neither has run on a workspace, and whether an app can reach a mail or chat host through the workspace egress policy is unmeasured.
 - Recipients are single identities; there are no groups.
 - Delivery is accepted or refused only; there is no delivery tracking.

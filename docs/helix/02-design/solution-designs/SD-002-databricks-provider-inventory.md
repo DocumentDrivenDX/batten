@@ -68,7 +68,7 @@ Admitted:
 
 Refused:
 
-- Any other declared capability (notifications, graph, realtime, vector search, messaging,
+- Any other declared capability (graph, vector search, messaging,
   platform assets, browser, service binding): they need a durable store or a provider this
   host does not build. A release declaring one is refused at admission.
 - Hook code taken from the release, or an operator hook set that differs from the declared one.
@@ -92,9 +92,9 @@ disk is expected to be lost when the app restarts or moves (**unverified**), and
 more than one instance (**unverified**). SQLite and memory are therefore not acceptable for
 the permission ledger, messages, graph data and the like.
 
-**Built so far** (ADR-021): `batten.postgres` (connection source, migration runner) and the
-permission ledger store. The other components are not built, and nothing has run on a
-workspace. The paragraph below is the original statement of the gap.
+**Built so far** (ADR-021): `batten.postgres` (connection source, migration runner), the
+permission ledger store, the notification send ledger and the realtime relay. The other
+components are not built, and nothing has run on a workspace. The paragraph below is the original statement of the gap.
 
 The deployed host already requires a TLS PostgreSQL DSN for application data (`require_tls_dsn`
 in `hosted_worker.py`). A single family of PostgreSQL stores, one per existing `Store` or
@@ -147,12 +147,12 @@ operators).
 | Governed data | Databricks SQL executor, fake-tested | Wire it; obtain each person's token; run against a warehouse | Token acquisition on Apps, unverified |
 | Scheduled jobs, background runs | Databricks Jobs backend and `batten-databricks job`, fake-tested | Hooks on the deployed app (prerequisite); schedule-firing recheck, which Jobs cannot call today | No firing hook in Databricks Jobs |
 | AI model | HTTPS provider, fake-tested | Wire it; run against a serving endpoint | Endpoint auth from an app |
-| Notifications | SMTP; idempotency and rate windows in memory | Durable idempotency store (PostgreSQL); a delivery backend that works from an app (SMTP outbound may not) | Outbound SMTP from Apps, unverified; chat backend not built |
+| Notifications | SMTP; idempotency and rate windows in memory | Built: PostgreSQL send ledger (`batten.postgres.notify`), admitted by the host from the stores binding's `notify` setting; HTTPS backend. Needed: a workspace run of both | Outbound SMTP from Apps, unverified; whether the egress policy admits the mail or chat host, unverified |
 | Messaging | SQLite | PostgreSQL `Store` (ADR-011): leases, delayed retry, `transactional_publish` with application tables | The partial-index and locking behavior on Lakebase |
 | Service binding | SQLite binding store, operator-supplied catalog | PostgreSQL `Store`; catalog from the platform or Arras | Discovery through Arras, not built |
 | Graph data | SQLite | PostgreSQL store, or the Truss provider once a release carries the psycopg fix | Truss has no release with the fix (latest 0.0.55) |
 | Vector search | SQLite, exact ranking | PostgreSQL store with `pgvector`, or Databricks Vector Search | Whether Lakebase offers `pgvector`, unverified |
-| Realtime | In-memory broker, one process | A shared broker (PostgreSQL `LISTEN`/`NOTIFY` or the platform's own), or a documented single-instance limit | Instance count on Apps, unverified |
+| Realtime | In-memory broker, one process | Built: a PostgreSQL polled relay (`batten.postgres.realtime`) for several instances, admitted from the stores binding's `realtime` audiences; `LISTEN`/`NOTIFY` deferred. Needed: a workspace run | Proxy buffering and stream lifetime on Apps, unverified |
 | Permission requests | SQLite hash-chained ledger | PostgreSQL event store with the same hash-chain checks; this is the most urgent store, since approvals and audit must survive a restart | Whether an approver interface lives in the app or elsewhere |
 | Platform assets | Local files provider | `batten.databricks.platform` bundle provider (ADR-012): read-only plan, approval, apply, receipts | Bundle APIs the app's principal may call |
 | Headless browser | Client built; no provider | Child-process provider with request limiting (ADR-019) | How the browser binary reaches an app, unverified |

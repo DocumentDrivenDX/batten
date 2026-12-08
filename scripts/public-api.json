@@ -708,6 +708,14 @@
     "LedgerKeys",
     "PostgresEventStore"
   ],
+  "batten.postgres.notify": [
+    "COMPONENT",
+    "PostgresSendLedger"
+  ],
+  "batten.postgres.realtime": [
+    "COMPONENT",
+    "PostgresRealtimeRelay"
+  ],
   "batten.postgres.services": [
     "COMPONENT",
     "PostgresBindingStore"

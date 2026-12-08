@@ -2,7 +2,6 @@
 No hooks and no application code: the declaration admitted, the operator's local
 providers bound, and each capability called the way an application would call it."""
 
-import asyncio
 import hashlib
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -89,6 +88,11 @@ async def test_both_kinds_of_schedule_report_their_next_firing(lab: Lab):
     assert audited(lab, "schedules:pause:nightly")
 
 
+@pytest.mark.parametrize(
+    "send_ledger_kind",
+    ["memory", pytest.param("postgres", marks=pytest.mark.integration)],
+    indirect=True,
+)
 async def test_a_notification_renders_the_template_and_sends_once(lab: Lab):
     values = {"name": "Sam", "number": 7, "state": "paid"}
     mail = channel(lab.context, "mail")
@@ -104,6 +108,11 @@ async def test_a_notification_renders_the_template_and_sends_once(lab: Lab):
     assert "Invoice" not in repr(lab.capture.frames)
 
 
+@pytest.mark.parametrize(
+    "send_ledger_kind",
+    ["memory", pytest.param("postgres", marks=pytest.mark.integration)],
+    indirect=True,
+)
 async def test_a_notification_is_sent_once_across_two_hosts(bindings):
     """Two hosts that share a ledger and a provider send one message for one key."""
     first = bindings["notify"]
@@ -121,6 +130,11 @@ async def test_a_notification_is_sent_once_across_two_hosts(bindings):
     assert one == two and len(first.channels["mail"].backend.messages) == 1
 
 
+@pytest.mark.parametrize(
+    "send_ledger_kind",
+    ["memory", pytest.param("postgres", marks=pytest.mark.integration)],
+    indirect=True,
+)
 async def test_a_notification_stops_at_the_operator_ceiling(lab: Lab):
     values = {"name": "Sam", "number": 7, "state": "paid"}
     mail = channel(lab.context, "mail")
@@ -134,6 +148,11 @@ async def test_a_notification_stops_at_the_operator_ceiling(lab: Lab):
     assert lab.capture.frames[-1][2] == "backpressure"
 
 
+@pytest.mark.parametrize(
+    "send_ledger_kind",
+    ["memory", pytest.param("postgres", marks=pytest.mark.integration)],
+    indirect=True,
+)
 async def test_notification_audit_omits_address_subject_body_and_values(lab: Lab):
     values = {"name": "NAMEMARK", "number": 7, "state": "STATEMARK"}
     await channel(lab.context, "mail").send("sam", "welcome", values, key="k")
@@ -167,7 +186,11 @@ async def test_the_graph_applies_atomically_and_keeps_history(lab: Lab):
     assert audited(lab, "graph:apply")
 
 
-@pytest.mark.parametrize("realtime_relay", ["none", "memory-bus"], indirect=True)
+@pytest.mark.parametrize(
+    "realtime_relay",
+    ["none", "memory-bus", pytest.param("postgres-bus", marks=pytest.mark.integration)],
+    indirect=True,
+)
 async def test_a_realtime_publish_reaches_the_connected_viewer(lab: Lab):
     broker = lab.broker
     viewer = await broker.subscribe("invoices", "kim")
@@ -177,7 +200,11 @@ async def test_a_realtime_publish_reaches_the_connected_viewer(lab: Lab):
     assert audited(lab, "realtime:publish:invoices")
 
 
-@pytest.mark.parametrize("realtime_relay", ["memory-bus"], indirect=True)
+@pytest.mark.parametrize(
+    "realtime_relay",
+    ["memory-bus", pytest.param("postgres-bus", marks=pytest.mark.integration)],
+    indirect=True,
+)
 async def test_a_realtime_publish_reaches_a_viewer_on_another_instance(lab: Lab):
     assert lab.bus is not None
     other = Broker(
@@ -186,7 +213,7 @@ async def test_a_realtime_publish_reaches_a_viewer_on_another_instance(lab: Lab)
     )
     other.admit([lab.broker.spec("invoices")])
     viewer = await other.subscribe("invoices", "kim")
-    await asyncio.sleep(0)
+    await lab.bus.settle()
     delivered = await lab.context.realtime().channel("invoices").publish({"id": "i2"})
     message = await viewer.receive(0.1)
     assert delivered == 0 and message is not None and message.value == {"id": "i2"}

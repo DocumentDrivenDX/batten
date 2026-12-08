@@ -16,7 +16,7 @@ from batten.hosting.local.artifacts import parse_json, prepare_release
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.umf_postgres.local.prepared import PreparedCommand
 
-from ._stores_binding import StoresPlan, stores_plan
+from ._stores_binding import StoresPlan, check_declared, stores_plan
 
 PROFILE = "umf.app.hosted-postgres/1"
 MODULE = {"id": "batten.databricks.apps", "version": "0.1.0"}
@@ -33,12 +33,10 @@ JOBS_REQUIREMENTS = {
     "schedules": "batten.jobs.schedules",
 }
 CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0"}
-# Declared settings a deployed host can admit: the capabilities with a Databricks provider
-# (object storage also needs the operator to bind one), the host-independent ones, realtime
-# on a single instance (see `DatabricksBindings.realtime`), and messaging, vector search and
-# service binding in the store schema (the stores binding lists the component; service
-# binding also needs the operator's pinned catalog). Anything else (notify, graph, platform
-# assets, browser) is refused here rather than failing later.
+# Declared settings a deployed host can admit: capabilities with a Databricks provider,
+# host-independent ones, realtime (stores-binding relay, or one instance with an operator
+# broker), and notify, messaging, vector search and service binding (state in the store
+# schema; the stores binding lists the component). Anything else is refused here.
 CAPABILITY_REQUIREMENTS = {
     "secrets": "batten.secrets",
     "connections": "batten.network.egress",
@@ -47,6 +45,7 @@ CAPABILITY_REQUIREMENTS = {
     "model": "batten.model",
     "storage": "batten.storage.objects",
     "realtime": "batten.realtime.channels",
+    "channels": "batten.notify",
     "vector_search": "batten.search.vector",
     "service_binding": "batten.services.binding",
     "messaging": "batten.messaging.channels",
@@ -407,7 +406,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     plan = _jobs_plan(
         host["bindings"][1:count], jobs_extras, consumer, operations, people
     )
-    stores = stores_plan(host["bindings"][count:], consumer, resource)
+    stores = check_declared(
+        set(extras), stores_plan(host["bindings"][count:], consumer, resource)
+    )
     settings = {name: _setting(name, entry) for name, entry in extras.items()}
     return Deployment(
         artifact,
