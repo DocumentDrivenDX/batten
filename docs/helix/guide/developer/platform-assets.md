@@ -68,7 +68,39 @@ is not ready raises `asset_not_ready`; a refused grant `asset_denied`; an option
 inactive returns `None`. The result is an opaque reference to use with the owning capability.
 Audit records `platform:resolve:<id>` and its outcome.
 
+## On Databricks
+
+The bundle provider (`batten.platform.databricks`, format `batten.databricks.bundle/1`) deploys a
+package as a Databricks asset bundle. The entry file is a JSON `databricks.yml` (JSON is valid
+YAML) that may declare jobs, pipelines, schemas and volumes; anything else, including tables,
+`artifacts`, `scripts` and variable lookups, is `asset_unsupported` before any effect. A package
+may list `initialize` phases; each names a job in that bundle, runs once after a deploy and only
+when the approval permits `initialize` (`Approval(plan, approver, {"create", "update",
+"initialize"})`). A phase that fails leaves the receipt `unsettled` with the phase `pending`; the
+next plan shows it and a new apply runs it.
+
+The operator applies, from a workstation, under their own Databricks profile and a PostgreSQL
+login of their own:
+
+```
+batten-databricks platform plan BUNDLE DEPLOYMENT --operator operator.json --sources DIR \
+  --initiator ana --deployer ops
+batten-databricks platform apply BUNDLE DEPLOYMENT --operator operator.json --sources DIR \
+  --initiator ana --deployer ops --approve-plan HASH --approve create,update,initialize \
+  --approver ops --request-id req-1
+```
+
+`operator.json` holds the binding (`root_path`, `target`, `environment`, a catalog allow list,
+the securable each output maps to, the privilege each access maps to, and a typed readiness check
+for each predicate) with no credentials. The environment supplies `BATTEN_PLATFORM_DATABASE_URL`,
+`BATTEN_PLATFORM_KEY`, `DATABRICKS_HOST` and `DATABRICKS_CONFIG_PROFILE`. Audit frames print as JSON
+lines. The deployed host lists `platform` in the stores binding, gives `DatabricksBindings.platform`
+(a `PlatformOperator` with read access to the workspace), and reads the newest receipt from the
+ledger; it cannot deploy, and refuses to start until an apply has run. The reference it gives an
+application is an opaque handle, not a workspace name.
+
 ## Not built
 
-The Databricks bundle provider, destroy and ownership transfer, planned initialization and
-migration phases, and externally attested receipts. Removing an app retains its assets.
+Destroy (the Databricks provider has no delete path and a plan never emits one), ownership
+transfer, migration phases, reading approvals from the permission ledger, and externally attested
+receipts. Removing an app retains its assets. The Databricks provider has not run on a workspace.

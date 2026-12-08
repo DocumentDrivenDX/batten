@@ -169,13 +169,29 @@ class ReadOnly:
 
     def __init__(self, api: BundleApi) -> None:
         self._api = api
-        self.packages = api.packages
-        self.read_marker = api.read_marker
-        self.resources = api.resources
-        self.exists = api.exists
-        self.columns = api.columns
-        self.effective = api.effective
-        self.last_run = api.last_run
+
+    async def packages(self, root: str) -> Mapping[str, Marker]:
+        return await self._api.packages(root)
+
+    async def read_marker(self, root: str) -> Marker | None:
+        return await self._api.read_marker(root)
+
+    async def resources(
+        self, found: Mapping[str, str]
+    ) -> Mapping[str, ResourceState | None]:
+        return await self._api.resources(found)
+
+    async def exists(self, securable: str) -> bool:
+        return await self._api.exists(securable)
+
+    async def columns(self, securable: str) -> tuple[str, ...]:
+        return await self._api.columns(securable)
+
+    async def effective(self, securable: str) -> frozenset[str]:
+        return await self._api.effective(securable)
+
+    async def last_run(self, job: str) -> RunState | None:
+        return await self._api.last_run(job)
 
     async def write_tree(self, root: str, files: Mapping[str, bytes]) -> None:
         raise AssetError("asset_denied", "read-only")

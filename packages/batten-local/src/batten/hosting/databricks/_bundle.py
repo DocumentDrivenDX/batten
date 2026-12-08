@@ -10,11 +10,11 @@ import asyncio
 import base64
 import hashlib
 import json
-import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from subprocess import run
 from typing import Any
 
 from batten.platform.databricks import Marker, Operation, ResourceState, RunState
@@ -28,9 +28,7 @@ KINDS = {"jobs", "pipelines", "schemas", "volumes"}
 
 
 def run_cli(argv: list[str], cwd: Path) -> str:
-    done = subprocess.run(
-        argv, cwd=cwd, capture_output=True, text=True, check=False, timeout=900
-    )
+    done = run(argv, cwd=cwd, capture_output=True, text=True, check=False, timeout=900)
     if done.returncode != 0:
         raise OSError("databricks CLI failed")  # stdout and stderr stay out of logs
     return done.stdout

@@ -50,6 +50,9 @@ def edge(source: str, target: str, symbol: str) -> None:
                     "importlib.metadata",
                     "version",
                 ),
+                # The operator's `databricks` CLI for bundle deploys: an argument list, no
+                # shell, no application input in it (reviewed with the platform CLI).
+                ("batten.hosting.databricks._bundle", "subprocess", "run"),
             }
             and not (source in CHROMIUM_PROCESS and target == "subprocess")
             and not (
@@ -88,7 +91,11 @@ def effects(tree: ast.AST, name: str) -> None:
     deployment_inputs = {
         node.value
         for node in ast.walk(tree)
-        if name == "batten.hosting.databricks.__main__"
+        if name
+        in {
+            "batten.hosting.databricks.__main__",
+            "batten.hosting.databricks._platform_cli",
+        }
         and isinstance(node, ast.Subscript)
         and isinstance(node.ctx, ast.Load)
         and ast.unparse(node.value) == "os.environ"
@@ -106,6 +113,9 @@ def effects(tree: ast.AST, name: str) -> None:
             "BATTEN_IDENTITY_VERIFICATION",
             "DATABRICKS_HOST",
             "DATABRICKS_APP_PORT",
+            "BATTEN_PLATFORM_DATABASE_URL",
+            "BATTEN_PLATFORM_KEY",
+            "DATABRICKS_CONFIG_PROFILE",
         }
     }
     for node in ast.walk(tree):

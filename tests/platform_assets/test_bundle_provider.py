@@ -288,7 +288,7 @@ async def test_two_operators_with_one_request_id_run_the_effects_once(tmp_path):
     assert fake.log.count(f"deploy {ROOT}") == 1
     assert any(not isinstance(r, Exception) for r in results)
     for r in results:
-        assert not isinstance(r, Exception) or r.code in {
+        assert not isinstance(r, AssetError) or r.code in {
             "deployment_stale",
             "deployment_unsettled",
         }

@@ -17,7 +17,6 @@ import base64
 import hashlib
 import json
 import os
-import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -39,7 +38,7 @@ from batten.postgres import ConnectionSource, SourceSettings, StoreFamily
 from batten.postgres.platform import COMPONENT
 from batten.umf_postgres.local.hosted_worker import require_tls_dsn
 
-from ._bundle import Rest, WorkspaceApi
+from ._bundle import Rest, WorkspaceApi, run_cli
 from ._deployment import Deployment
 from ._platform import PlatformOperator, service_for
 
@@ -105,13 +104,10 @@ def rest_over_cli(host: str, profile: str) -> Rest:
         raise ValueError("DATABRICKS_HOST must be an https URL")
 
     def token() -> str:
-        out = subprocess.run(
+        out = run_cli(
             ["databricks", "auth", "token", "--profile", profile, "--output", "json"],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=60,
-        ).stdout
+            Path.cwd(),
+        )
         return str(json.loads(out)["access_token"])
 
     def call(
