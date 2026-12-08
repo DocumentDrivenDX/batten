@@ -67,11 +67,12 @@
       "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
+        "tests/relational",
         "tests/runtime/test_host.py",
         "tests/umf_postgres"
       ],
       "gaps": [
-        "PostgreSQL 18 via pgserver only"
+        "Databricks: HostedTables and the prepared worker are built for Lakebase and external PostgreSQL but have not run on a workspace, so no Databricks provider is recorded"
       ],
       "interface": {
         "id": "batten.data.relational",
@@ -199,17 +200,23 @@
         "batten.umf_postgres.generated_table",
         "batten.umf_postgres.local.app_worker",
         "batten.umf_postgres.local.hosted_worker",
-        "batten.umf_postgres.local.prepared"
+        "batten.umf_postgres.local.prepared",
+        "batten.umf_postgres.hosted",
+        "batten.umf_postgres.hosted_tables",
+        "batten.umf_postgres.local.provision",
+        "batten.umf_postgres.local.tables"
       ],
       "summary": "UmfTableProvider: TablePort over UMF/Weft tables on PostgreSQL 18, including generated read, batch, command, relationship and connection routes.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
+        "tests/hosted",
+        "tests/relational",
         "tests/umf_postgres"
       ],
       "gaps": [
         "No standalone provider README",
-        "PostgreSQL 18 via pgserver only"
+        "Hosted PostgreSQL by DSN and Lakebase (HostedTables, tables-migrate); tested against a TLS fake on native PostgreSQL, never on a workspace"
       ]
     },
     {
@@ -1295,17 +1302,24 @@
     },
     {
       "id": "lakebase",
-      "status": "designed",
+      "status": "shipped",
       "kind": "module",
-      "package": null,
-      "imports": [],
-      "summary": "Lakebase endpoint, role and credential integration (proposed batten.lakebase).",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.lakebase"
+      ],
+      "summary": "Lakebase endpoint approved by the pinned host document, and a cached database credential minted through the workspace SDK (batten.lakebase).",
       "contract": null,
       "design": "docs/helix/02-design/architecture.md",
       "guide": null,
-      "tests": [],
+      "tests": [
+        "tests/lakebase",
+        "tests/umf_postgres/test_hosted_connection.py",
+        "tests/hosted"
+      ],
       "gaps": [
-        "Proposed in architecture.md; not built"
+        "Never run on a workspace: token expiry field, mint rate limits, the certificate chain and role creation are unproven",
+        "Needs databricks-sdk (extra batten-local[lakebase]) at run time"
       ]
     },
     {

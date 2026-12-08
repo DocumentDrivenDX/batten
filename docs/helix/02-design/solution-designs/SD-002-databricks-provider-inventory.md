@@ -138,7 +138,7 @@ operators).
 
 | Capability | Today | What a Databricks deployment needs | Open |
 |---|---|---|---|
-| Relational data | Hosted PostgreSQL by DSN works; Lakebase designed (architecture.md, ADR-011) | Qualify against a real workspace database; Lakebase credential and endpoint handling | Whether Lakebase or an external PostgreSQL is the target |
+| Relational data | Built, not run on a workspace: `HostedTables` and the prepared worker over `HostedConnection`, Lakebase credential and pinned endpoint (relational-data-databricks design) | Run on a real Lakebase: role creation, `verify-full` against its certificate, scale to zero | Whether Lakebase or an external PostgreSQL is the target |
 | Identity | Forwarded-user headers resolved by `DatabricksIdentities`, with per-operation role grants; the capability lists only the local ASGI provider until the identity probe has run | Run `scripts/probes/identity_probe.py` on the dev workspace, then record the provider | Service-principal identity has an empty email; the hosted worker's acceptance is unverified |
 | Object storage | Local filesystem only | A Volumes adapter over the Files API (CONTRACT-006): conditional publish, range reads, listing, upload recovery | Files API behavior with the app's credential, unverified |
 | Network egress | Standard-library HTTPS, host-independent | Wire it in the Databricks host; operator approvals through the ledger | Workspace network policy for app egress, unverified |

@@ -23,7 +23,7 @@ import socket
 import ssl
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -180,7 +180,7 @@ class LakebaseFake:
         )
 
     @contextmanager
-    def database(self) -> Iterator[str]:
+    def database(self) -> Generator[str, None, None]:
         """A fresh database owned by the provisioner; roles it created are dropped after."""
         name = "app_" + secrets.token_hex(4)
         with psycopg.connect(self.admin, autocommit=True) as db:
@@ -284,3 +284,16 @@ def start(root: Path) -> LakebaseFake:
         )
         fake.baseline = {r for (r,) in db.execute("SELECT rolname FROM pg_roles")}
     return fake
+
+
+@contextmanager
+def cluster() -> Generator[LakebaseFake, None, None]:
+    """One fake for a test session."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="batten-tls-") as directory:
+        fake = start(Path(directory))
+        try:
+            yield fake
+        finally:
+            fake.close()

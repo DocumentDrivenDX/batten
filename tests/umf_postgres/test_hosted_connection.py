@@ -37,7 +37,7 @@ class Opener:
         self.passwords.append(kwargs.get("password"))
         outcome = self.outcomes.pop(0) if self.outcomes else "ok"
         if outcome != "ok":
-            raise ERRORS[outcome]("connection failed")
+            raise ERRORS[outcome or "down"]("connection failed")
         return object()
 
 
@@ -179,19 +179,20 @@ def test_a_credential_failure_is_not_connected_either() -> None:
 
 
 def test_errors_inside_the_block_are_the_callers() -> None:
-    class Open:
-        closed = False
+    closed: list[bool] = []
 
+    class Open:
         def __enter__(self) -> Open:
             return self
 
         def __exit__(self, *_: object) -> None:
-            Open.closed = True
+            closed.append(True)
 
-    connection = HostedConnection(
-        TLS, opener=lambda *_a, **_k: Open(), sleep=lambda _s: None
-    )
+    def opener(*_a: Any, **_k: Any) -> Any:
+        return Open()
+
+    connection = HostedConnection(TLS, opener=opener, sleep=lambda _s: None)
     with pytest.raises(KeyError):
         with connection.session():
             raise KeyError("mine")
-    assert Open.closed
+    assert closed == [True]

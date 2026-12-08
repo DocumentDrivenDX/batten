@@ -85,7 +85,9 @@ def plan_upgrade(
             )
         )
         admin.execute("SET LOCAL search_path=pg_catalog")
-        history = inspect_table_history(admin, old, person_roles=tuple(people.values()))
+        history: dict[str, Any] = dict(
+            inspect_table_history(admin, old, person_roles=tuple(people.values()))
+        )
     last = history["entries"][-1]
     new, _ = compile_model(upgrade, installed["bundle"]["configuration"])
     compiled = compile_table_migration(

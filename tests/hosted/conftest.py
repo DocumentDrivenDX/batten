@@ -5,19 +5,13 @@ Unix-socket rule in AGENTS.md: TLS and password login cannot use a socket."""
 
 from __future__ import annotations
 
-import tempfile
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
-from lakebase_fake import LakebaseFake, start
+from lakebase_fake import LakebaseFake, cluster
 
 
 @pytest.fixture(scope="session")
 def lakebase_fake() -> Iterator[LakebaseFake]:
-    with tempfile.TemporaryDirectory(prefix="batten-tls-") as directory:
-        fake = start(Path(directory))
-        try:
-            yield fake
-        finally:
-            fake.close()
+    with cluster() as fake:
+        yield fake

@@ -67,6 +67,13 @@ def roles(
                 sql.Identifier(configuration["personRole"]), sql.Identifier(role)
             )
         )
+    # A provisioner without SUPERUSER is only ADMIN of roles it creates; it must be able to
+    # SET ROLE to the owner to create the schema and run the migration as it.
+    admin.execute(
+        sql.SQL("GRANT {} TO CURRENT_USER WITH SET TRUE, INHERIT FALSE").format(
+            sql.Identifier(configuration["ownerRole"])
+        )
+    )
     for group, subjects in memberships.items():
         for subject in subjects:
             admin.execute(
@@ -148,11 +155,6 @@ def install(
     configuration = bundle["configuration"]
     roles(admin, configuration, people, memberships, adopt=adopt_roles)
     with admin.transaction():
-        admin.execute(
-            sql.SQL("GRANT {} TO CURRENT_USER WITH SET TRUE, INHERIT FALSE").format(
-                sql.Identifier(configuration["ownerRole"])
-            )
-        )
         admin.execute(
             sql.SQL("SET LOCAL ROLE {}").format(
                 sql.Identifier(configuration["ownerRole"])
