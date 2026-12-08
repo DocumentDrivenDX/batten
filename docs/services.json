@@ -165,7 +165,7 @@
         "tests/storage"
       ],
       "gaps": [
-        "Only the local POSIX provider is recorded; the Unity Catalog Volumes adapter has not run on a workspace"
+        "Only the local POSIX provider is recorded. The Unity Catalog Volumes adapter was probed on the dev workspace (2026-12-08) and cannot work there yet: it uses Files API 3.0 (Beta), and the workspace answers PERMISSION_DENIED (\"Files API 3.0 API is not ...\") until an administrator enables that preview, so probes P1 to P11 saw only 404 and 403 and proved nothing. The Files API 2.0 path (the CLI's) did write to the same volume. Choose: have the preview enabled, or build the adapter on 2.0"
       ],
       "interface": {
         "id": "batten.storage.objects",
