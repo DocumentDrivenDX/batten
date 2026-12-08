@@ -7,6 +7,7 @@ from typing import cast
 import pytest
 from batten.contracts import OperationCall, OperationOutcome
 from relational_backends import Backend
+from relational_fixtures import backend, lakebase_fake
 
 pytestmark = pytest.mark.integration
 
@@ -119,3 +120,6 @@ async def test_a_stopped_database_is_unavailable_with_no_native_text(
     assert write.status in {"unavailable", "uncertain"}
     for outcome in (read, write):
         assert "postgres" not in str(outcome).lower() and "psycopg" not in str(outcome)
+
+
+__all__ = ["backend", "lakebase_fake"]  # fixtures, imported from relational_fixtures

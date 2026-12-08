@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -17,17 +17,12 @@ from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local import LocalTables, initialize
 from batten.umf_postgres.local.tables import install_tables
-from lakebase_fake import APP, LakebaseFake, cluster
+from hosted_fixtures import lakebase_fake
+from lakebase_fake import APP, LakebaseFake
 from relational_backends import Backend
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
-
-
-@pytest.fixture(scope="session")
-def lakebase_fake() -> Iterator[LakebaseFake]:
-    with cluster() as fake:
-        yield fake
 
 
 def _parts(tmp_path: Path) -> tuple[Any, LocalIdentities, dict[str, str]]:
@@ -121,3 +116,6 @@ async def backend(
         source = _hosted(tmp_path, request.getfixturevalue("lakebase_fake"))
     async with source as running:
         yield running
+
+
+__all__ = ["backend", "lakebase_fake"]

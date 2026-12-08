@@ -9,6 +9,7 @@ import psycopg
 import pytest
 from batten.lakebase import LakebaseEndpoint, LakebasePin
 from batten.umf_postgres.hosted import HostedConnection, lakebase_connection
+from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, ENDPOINT, LakebaseFake
 
 pytestmark = pytest.mark.integration
@@ -126,3 +127,6 @@ def test_a_cold_start_beyond_the_budget_is_not_connected(
             with hosted.session():
                 pytest.fail("no session")
         lakebase_fake.proxy.refuse = 0
+
+
+__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures

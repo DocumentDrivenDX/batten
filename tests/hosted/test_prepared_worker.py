@@ -14,6 +14,7 @@ from batten.contracts import Actor, OperationCall
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
 from batten.umf_postgres.local.prepared import PreparedCommand
+from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
 
 pytestmark = pytest.mark.integration
@@ -182,3 +183,6 @@ def test_a_statement_failure_after_connecting_stays_uncertain(
         )
         outcome: Any = provider._execute_app(call, False)
         assert (outcome.status, outcome.code) == ("uncertain", "provider_unconfirmed")
+
+
+__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures

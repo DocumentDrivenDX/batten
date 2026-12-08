@@ -14,6 +14,7 @@ from batten.asgi import LocalIdentities
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables, host_material
 from batten.umf_postgres.local.tables import apply_upgrade, install_tables, plan_upgrade
+from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
 
 pytestmark = pytest.mark.integration
@@ -123,3 +124,6 @@ def test_an_upgrade_needs_the_exact_approved_digest(
                 apply_upgrade(admin, plan, new, "0" * 64, head, APP)
             done = apply_upgrade(admin, plan, new, plan["digest"], head, APP)
             assert done["reference"]["generation"] == 2
+
+
+__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
