@@ -1058,13 +1058,13 @@
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "An app renders or screenshots pages: brand capture, PDFs, previews. The client and its enforcement are built (module browser), and the local host has a browser provider (batten.chromium, chrome-headless-shell over the DevTools protocol) that passed every conformance case against a real browser on macOS. The capability stays designed until the Databricks host has a provider too.",
+      "summary": "An app renders or screenshots pages: brand capture, PDFs, previews. The client and its enforcement are built (module browser), and the local host has a browser provider (batten.chromium, chrome-headless-shell over the DevTools protocol) that passed every conformance case against a real browser on macOS. The Databricks host builds the same provider from an operator binding. The capability stays designed until it has run on a Databricks workspace.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-025-headless-browser.md",
       "guide": "docs/helix/guide/developer/headless-browser.md",
       "design": "docs/helix/02-design/adr/ADR-019-headless-browser-sandbox-provider.md",
       "tests": [],
       "gaps": [
-        "No Databricks provider; it must run where the host runs (a Databricks app has no container runtime), so request limiting is the boundary (ADR-019)",
+        "The Databricks host builds the provider from an operator binding (scrubbed child environment, `allow_nosandbox` approval) but nothing has run on a workspace; whether Chromium starts there, and with or without its sandbox, is what scripts/probes/browser_probe.py will answer",
         "The local provider is qualified on macOS only; no browser build is pinned in pins.json, so an operator supplies the binary and its sha256",
         "Version 1 has no scripted interaction, login flow or application-supplied HTML"
       ],
@@ -1095,7 +1095,7 @@
         "tests/browser"
       ],
       "gaps": [
-        "Tested against a fake sandbox here; the local provider in the chromium module has passed the conformance cases, the Databricks host has none"
+        "Tested against a fake sandbox here; the local provider in the chromium module has passed the conformance cases, the Databricks host has not run one on a workspace"
       ]
     },
     {

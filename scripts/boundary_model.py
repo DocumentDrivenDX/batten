@@ -65,6 +65,8 @@ ROOTS = {
         "network.egress.address",
         "network.egress.https",
         "permissions",
+        "browser",
+        "chromium",
         "postgres",
         "postgres.permissions",
         "postgres.notify",

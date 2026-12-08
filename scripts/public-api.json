@@ -682,6 +682,7 @@
     "run_cases"
   ],
   "batten.chromium.config": [
+    "NOSANDBOX",
     "ChromiumConfig",
     "SourceConfig",
     "build_browser_binding",
