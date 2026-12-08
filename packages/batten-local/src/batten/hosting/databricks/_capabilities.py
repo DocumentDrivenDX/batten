@@ -18,6 +18,7 @@ from dataclasses import dataclass, field, replace
 from batten.capabilities import (
     EgressBinding,
     GovernedBindingConfig,
+    GraphBindingConfig,
     Hook,
     JobsBindingConfig,
     ModelBindingConfig,
@@ -74,6 +75,9 @@ class DatabricksBindings:
     deployment that declares realtime must run one instance (`compute_max_instances = 1`);
     the app cannot read the instance count, so that stays the operator's assertion.
 
+    `graph` binds declared graph data to a store; `_graph.py` builds the Truss one on the
+    database the host already uses.
+
     `egress` should come from `egress_binding()` in `_egress.py`; `check_bindings` refuses a
     transport that does not report the public-address policy (`address_policy`)."""
 
@@ -90,6 +94,7 @@ class DatabricksBindings:
     jobs_api: object | None = None
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
     storage: StorageBindingConfig | None = None
+    graph: GraphBindingConfig | None = None
 
 
 def effective_bindings(
@@ -196,6 +201,7 @@ async def compose_capabilities(
             else GovernedBindingConfig(bindings.governed, credentials),
             jobs=_jobs(deployment, bindings),
             storage=bindings.storage,
+            graph=bindings.graph,
             permissions=PermissionBindingConfig(ledger, application, revision, grants),
         ),
         execution,

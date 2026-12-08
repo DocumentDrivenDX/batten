@@ -26,6 +26,26 @@
     "history": {
       "type": "boolean",
       "default": false
+    },
+    "properties": {
+      "type": "object",
+      "description": "Per declared node or edge type, its property names and scalar types. A store that keeps typed fields (the Truss provider) needs it; without it any scalars are accepted.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,62}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "pattern": "^(?!id$)[a-z][a-z0-9_]{0,62}$"
+        },
+        "additionalProperties": {
+          "enum": [
+            "string",
+            "integer",
+            "boolean"
+          ]
+        }
+      }
     }
   },
   "required": [

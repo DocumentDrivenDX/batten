@@ -36,7 +36,8 @@ CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0
 # Declared settings a deployed host can admit: the capabilities with a Databricks
 # provider (object storage also needs the operator to bind one) plus the
 # host-independent ones, and realtime on a single instance (its broker is in memory; see
-# `DatabricksBindings.realtime`). Everything else HostCapabilities knows (notify, graph,
+# `DatabricksBindings.realtime`), and graph data, which the operator binds to a store such as
+# Truss (`_graph.py`). Everything else HostCapabilities knows (notify,
 # vectors, messaging, platform assets, browser, service binding) needs a
 # durable store or a provider this host does not build, so a release that declares one is
 # refused here rather than failing later.
@@ -48,6 +49,7 @@ CAPABILITY_REQUIREMENTS = {
     "model": "batten.model",
     "storage": "batten.storage.objects",
     "realtime": "batten.realtime.channels",
+    "graph_data": "batten.data.graph",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")

@@ -90,6 +90,12 @@ def _check(current: int | None, expect: int | None) -> None:
         raise GraphError("precondition_failed", "version")
 
 
+def _same_type(row: Sequence[object] | None, kind: str) -> None:
+    """A node or edge keeps the type it was created with."""
+    if row is not None and row[1] != kind:
+        raise GraphError("precondition_failed", "type")
+
+
 class SqliteGraphStore:
     def __init__(self, path: Path) -> None:
         self._path, self._ready = path, False
@@ -239,8 +245,11 @@ def _apply_one(
 def _put_node(
     db: sqlite3.Connection, change: PutNode
 ) -> tuple[str, str, str, int, str]:
-    row = db.execute("SELECT version FROM nodes WHERE id = ?", (change.id,)).fetchone()
+    row = db.execute(
+        "SELECT version, type FROM nodes WHERE id = ?", (change.id,)
+    ).fetchone()
     _check(None if row is None else row[0], change.expect)
+    _same_type(row, change.type)
     version = 1 if row is None else row[0] + 1
     props = json.dumps(dict(change.properties), sort_keys=True)
     db.execute(
@@ -254,8 +263,11 @@ def _put_node(
 def _put_edge(
     db: sqlite3.Connection, change: PutEdge
 ) -> tuple[str, str, str, int, str]:
-    row = db.execute("SELECT version FROM edges WHERE id = ?", (change.id,)).fetchone()
+    row = db.execute(
+        "SELECT version, type FROM edges WHERE id = ?", (change.id,)
+    ).fetchone()
     _check(None if row is None else row[0], change.expect)
+    _same_type(row, change.type)
     for end in (change.source, change.target):
         if db.execute("SELECT 1 FROM nodes WHERE id = ?", (end,)).fetchone() is None:
             raise GraphError("precondition_failed", "endpoint")

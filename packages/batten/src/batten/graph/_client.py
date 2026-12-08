@@ -21,6 +21,7 @@ from ._values import (
     PutNode,
     Receipt,
     Revision,
+    check_declared,
     check_properties,
 )
 
@@ -144,13 +145,13 @@ class Graph:
         if isinstance(change, PutNode):
             self._known(change.type, self._spec.node_types)
             _ident(change.id, "id")
-            check_properties(change.properties)
+            self._properties(change.type, change.properties)
         elif isinstance(change, PutEdge):
             self._known(change.type, self._spec.edge_types)
             _ident(change.id, "id")
             _ident(change.source, "source")
             _ident(change.target, "target")
-            check_properties(change.properties)
+            self._properties(change.type, change.properties)
         elif isinstance(change, (DeleteNode, DeleteEdge)):
             _ident(change.id, "id")
         else:
@@ -158,6 +159,12 @@ class Graph:
         expect = change.expect
         if expect is not None and (type(expect) is not int or expect < 0):
             raise GraphError("invalid_request", "expect")
+
+    def _properties(self, kind: str, properties: object) -> None:
+        checked = check_properties(properties)
+        declared = self._spec.properties
+        if declared is not None:
+            check_declared(checked, declared.get(kind, {}), kind)
 
     @staticmethod
     def _known(kind: str, declared: frozenset[str]) -> None:

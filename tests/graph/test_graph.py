@@ -1,5 +1,6 @@
+from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
+from typing import Any
 
 import pytest
 from batten.capabilities import GraphBindingConfig, HostCapabilities
@@ -15,14 +16,18 @@ from batten.graph import (
 )
 from batten.graph.sqlite import SqliteGraphStore
 
-SETTINGS = {
-    "graph_data": {
-        "graph": "work",
-        "node_types": ["person", "task"],
-        "edge_types": ["assigned"],
-        "history": True,
-    }
+GRAPH: dict[str, Any] = {
+    "graph": "work",
+    "node_types": ["person", "task"],
+    "edge_types": ["assigned"],
+    "history": True,
+    "properties": {
+        "person": {"name": "string"},
+        "task": {"title": "string", "points": "integer"},
+        "assigned": {"since": "string"},
+    },
 }
+SETTINGS = {"graph_data": GRAPH}
 
 
 class Gate:
@@ -40,9 +45,9 @@ class Capture:
         self.frames.append((actor.subject, operation, status, mutation))
 
 
-def build(tmp_path: Path, settings=SETTINGS):
+def build(make: Callable, settings=SETTINGS):
     gate, capture = Gate(), Capture()
-    store = SqliteGraphStore(tmp_path / "graph.sqlite3")
+    store = make(parse_graph(settings["graph_data"]))
     caps = HostCapabilities(gate, capture, settings, graph=GraphBindingConfig(store))
     scope = ExecutionScope(ArtifactRef("a", "d"), Actor("alex"), "req-1", 10**9, "l")
     return caps.context(scope), gate, capture, store
@@ -60,11 +65,11 @@ SEED = [
 ]
 
 
-async def test_apply_get_and_exact_edge_reads(tmp_path):
-    ctx, _, capture, _ = build(tmp_path)
+async def test_apply_get_and_exact_edge_reads(backend):
+    ctx, _, capture, _ = build(backend)
     g = graph(ctx)
     receipt = await g.apply(SEED, receipt_key="seed")
-    assert (receipt.revision, receipt.changes) == (1, 3)
+    assert receipt.revision > 0 and receipt.changes == 3
     node = await g.get_node("t1")
     assert node is not None and node.properties == {"title": "Ship", "points": 3}
     assert node.version == 1
@@ -77,9 +82,9 @@ async def test_apply_get_and_exact_edge_reads(tmp_path):
 
 
 async def test_repeated_receipt_key_returns_the_original_and_changed_content_is_refused(
-    tmp_path,
+    backend,
 ):
-    g = graph(build(tmp_path)[0])
+    g = graph(build(backend)[0])
     first = await g.apply(SEED, receipt_key="seed")
     assert await g.apply(SEED, receipt_key="seed") == first
     assert must(await g.get_node("sam")).version == 1  # not re-applied
@@ -87,8 +92,8 @@ async def test_repeated_receipt_key_returns_the_original_and_changed_content_is_
         await g.apply([PutNode("sam", "person", {"name": "Other"})], receipt_key="seed")
 
 
-async def test_preconditions_and_atomicity(tmp_path):
-    g = graph(build(tmp_path)[0])
+async def test_preconditions_and_atomicity(backend):
+    g = graph(build(backend)[0])
     await g.apply(SEED, receipt_key="seed")
     with pytest.raises(GraphError, match="precondition_failed"):  # exists
         await g.apply([PutNode("sam", "person", {}, expect=0)], receipt_key="a")
@@ -116,8 +121,8 @@ async def test_preconditions_and_atomicity(tmp_path):
     assert must(await g.get_node("t1")).version == 2 and updated.revision > 1
 
 
-async def test_types_and_values_are_checked_before_storage(tmp_path):
-    g = graph(build(tmp_path)[0])
+async def test_types_and_values_are_checked_before_storage(backend):
+    g = graph(build(backend)[0])
     with pytest.raises(GraphError, match="unknown_type"):
         await g.apply([PutNode("x", "robot")], receipt_key="a")
     with pytest.raises(GraphError, match="unknown_type"):
@@ -137,8 +142,8 @@ async def test_types_and_values_are_checked_before_storage(tmp_path):
     assert await g.get_node("x") is None
 
 
-async def test_history_and_change_feed_are_committed_and_whole_commits(tmp_path):
-    g = graph(build(tmp_path)[0])
+async def test_history_and_change_feed_are_committed_and_whole_commits(backend):
+    g = graph(build(backend)[0])
     await g.apply(SEED, receipt_key="seed")
     await g.apply(
         [PutNode("t1", "task", {"title": "Done"}, expect=1)], receipt_key="two"
@@ -150,15 +155,21 @@ async def test_history_and_change_feed_are_committed_and_whole_commits(tmp_path)
     ]
     assert revisions[0].properties == {"title": "Done"}
     first = await g.feed(0, 1)
-    assert {r.revision for r in first} == {1} and len(first) == 3
-    rest = await g.feed(1, 10)
-    assert [r.revision for r in rest] == [2]
-    assert await g.feed(2) == []
+    assert len({r.revision for r in first}) == 1 and len(first) == 3
+    rest = await g.feed(first[0].revision, 10)
+    assert len(rest) == 1 and rest[0].revision > first[0].revision
+    assert await g.feed(rest[0].revision) == []
 
 
-async def test_history_needs_declaration_and_scope_must_be_live(tmp_path):
-    settings = {"graph_data": {"graph": "work", "node_types": ["task"]}}
-    ctx, gate, capture, _ = build(tmp_path, settings)
+async def test_history_needs_declaration_and_scope_must_be_live(backend):
+    settings = {
+        "graph_data": {
+            "graph": "work",
+            "node_types": ["task"],
+            "properties": {"task": {}},
+        }
+    }
+    ctx, gate, capture, _ = build(backend, settings)
     g = graph(ctx)
     with pytest.raises(GraphError, match="capability_unavailable"):
         await g.history("node:x")
@@ -170,8 +181,8 @@ async def test_history_needs_declaration_and_scope_must_be_live(tmp_path):
     assert capture.frames[-1][2] == "permission_denied"
 
 
-async def test_store_is_durable_across_instances(tmp_path):
-    g = graph(build(tmp_path)[0])
+async def test_sqlite_store_is_durable_across_instances(tmp_path):
+    g = graph(build(lambda spec: SqliteGraphStore(tmp_path / "graph.sqlite3"))[0])
     await g.apply(SEED, receipt_key="seed")
     again = SqliteGraphStore(tmp_path / "graph.sqlite3")
     assert must(await again.get_node("sam")).properties == {"name": "Sam"}
@@ -179,7 +190,7 @@ async def test_store_is_durable_across_instances(tmp_path):
     assert receipt.revision == 1
 
 
-def test_declaration_and_admission(tmp_path):
+def test_declaration_and_admission():
     with pytest.raises(GraphError, match="capability_unavailable"):
         HostCapabilities(Gate(), Capture(), SETTINGS)
     for bad in (
@@ -191,3 +202,41 @@ def test_declaration_and_admission(tmp_path):
     ):
         with pytest.raises(GraphError, match="invalid_request"):
             parse_graph(bad)
+
+
+async def test_declared_properties_are_enforced_for_every_store(backend):
+    g = graph(build(backend)[0])
+    for bad in ({"colour": "red"}, {"title": 3}, {"points": "3"}, {"points": True}):
+        with pytest.raises(GraphError, match="invalid_value"):
+            await g.apply([PutNode("x", "task", bad)], receipt_key="a")
+    await g.apply(
+        [PutNode("x", "task", {"title": "ok", "points": None})], receipt_key="a"
+    )
+    stored = must(await g.get_node("x")).properties
+    assert stored["title"] == "ok" and stored.get("points") is None
+
+
+async def test_a_node_keeps_its_type(backend):
+    g = graph(build(backend)[0])
+    await g.apply(SEED, receipt_key="seed")
+    with pytest.raises(GraphError, match="precondition_failed"):
+        await g.apply([PutNode("sam", "task", {})], receipt_key="a")
+
+
+async def test_neighbors_are_in_id_order_across_edge_types(backend):
+    settings = {"graph_data": {**GRAPH, "edge_types": ["assigned", "blocks"]}}
+    settings["graph_data"]["properties"] = {**GRAPH["properties"], "blocks": {}}
+    g = graph(build(backend, settings)[0])
+    await g.apply(
+        [
+            *SEED,
+            PutNode("t2", "task", {}),
+            PutEdge("a", "blocks", "t1", "t2"),
+            PutEdge("z", "assigned", "t2", "sam"),
+        ],
+        receipt_key="seed",
+    )
+    assert [e.id for e in await g.neighbors("t2")] == ["a", "z"]
+    assert [e.id for e in await g.neighbors("t2", limit=1)] == ["a"]
+    assert [e.id for e in await g.neighbors("t2", direction="out")] == ["z"]
+    assert [e.id for e in await g.neighbors("sam", edge_type="assigned")] == ["e1", "z"]

@@ -700,5 +700,13 @@
     "COMPONENT",
     "LedgerKeys",
     "PostgresEventStore"
+  ],
+  "batten.truss": [],
+  "batten.truss.graph": [
+    "FEED_PREFIX",
+    "GraphRoles",
+    "TrussGraphBackend",
+    "catalog_document",
+    "provision_graph"
   ]
 }
