@@ -14,12 +14,12 @@ from ._client import (
     assets,
     create_assets,
 )
-from ._service import (
+from ._model import (
     Approval,
     Assessment,
+    Audit,
     Change,
     Context,
-    DeploymentService,
     Ledger,
     Observed,
     Plan,
@@ -27,10 +27,12 @@ from ._service import (
     Receipt,
     Resolved,
 )
+from ._service import DeploymentService
 from ._validate import order, validate
 from ._values import (
     AssetError,
     Manifest,
+    NativeUnsettled,
     Output,
     Package,
     Pin,
@@ -49,6 +51,7 @@ __all__ = [
     "AssetError",
     "AssetRef",
     "Assessment",
+    "Audit",
     "Assets",
     "AssetsContext",
     "Authority",
@@ -59,6 +62,7 @@ __all__ = [
     "Inspector",
     "Ledger",
     "Manifest",
+    "NativeUnsettled",
     "Observed",
     "Output",
     "Package",

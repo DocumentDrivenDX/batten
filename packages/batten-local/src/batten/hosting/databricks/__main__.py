@@ -52,6 +52,7 @@ from ._deployment import Deployment, load
 from ._gate import RequestGate
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
 from ._permissions_cli import permissions_command
+from ._platform_cli import platform_command
 from ._realtime import host_built_route, realtime_route
 from ._stage import stage
 from ._stores import ledger_key as decode_ledger_key
@@ -438,6 +439,7 @@ def main() -> None:
         "job-definitions": definitions_command,
         "permissions": permissions_command,
         "stores-migrate": stores_migrate_command,
+        "platform": lambda argv: platform_command(argv, admit),
     }
     if len(sys.argv) > 1 and sys.argv[1] in commands:
         raise SystemExit(commands[sys.argv[1]](sys.argv[2:]))

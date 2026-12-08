@@ -230,6 +230,15 @@
             "minLength": 1
           },
           "uniqueItems": true
+        },
+        "initialize": {
+          "description": "Planned initialization phases, in order. Each names a provider-owned step (on Databricks, a job key in the package's bundle). A phase runs only when an approval permits `initialize`.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$"
+          },
+          "uniqueItems": true
         }
       },
       "required": [
