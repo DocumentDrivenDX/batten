@@ -754,7 +754,11 @@ The UMF compiler is a separate repository and is not edited here. For profile `/
     differences (Fireweed's unprepared, pipelined statements; Batten's threaded synchronous
     connection) stay implementation details.
 
-    **How to share it (see section 11).** As a UMF extension package, defined in the UMF repository.
+    **How to share it (see section 11).** UMF already has a declarative-action vocabulary
+    (`umf.actions`, CONTRACT-900/901/904). The shared vocabulary is an extension of that, not a new
+    package: a set-selecting effect with `expect`, an events/outbox effect, and an isolation profile.
+
+13. **Effect names and compiler mapping.** Recommend the worker reply adopt UMF's recipe kinds (`create`, `set`, `delete`) and move `assert` into declared preconditions, so there is one vocabulary from the action declaration to the worker. Decide with the compiler owners; the current names (`insert`, `update`) stay until then.
 
 ## 10. Prior art: the Fireweed DSL
 
@@ -781,24 +785,51 @@ rules do not carry over; and its queues are its own tables, not Batten's messagi
 
 ## 11. Defining the shared vocabulary in UMF
 
-Both projects already register UMF extension packages: Batten's three (CONTRACT-014, schema format
-`umf-extension-package`, a JSON Schema validating a payload under `extensions`, semantic validators a
-separate obligation) and Fireweed's `fireweed.space` (API-009, with a `Semantics` that derives host
-capabilities and refuses a document whose extension it cannot check). CONTRACT-014 also says a
-portable application "can use versioned vocabularies for actions, rules or UI", and the worker is
-generated from such a vocabulary. So the shared vocabulary is one more package, owned by UMF, not by
-either host. This section only describes the shape; I have not read the UMF repository, and the
-names are placeholders.
+I read the UMF repository (`DocumentDrivenDX/umf`, docs under `docs/helix/02-design/contracts/`)
+after the first draft of this section. UMF **already owns a transactional action vocabulary**, so the
+right move is to extend it, not to add a parallel `umf.program`. What exists there (all marked draft
+in UMF):
 
-| Piece | Content | Owner |
+| UMF artifact | What it gives | Relevance |
 | --- | --- | --- |
-| Package `umf.program` (placeholder) | JSON Schema for a program: ordered statements (`insert`, `update`, `delete`, `assert`), addressing by key or flat `where`, `expect`, `limit`, typed rejection reasons with the statement index, bounded counts | UMF |
-| Program semantics | Atomic all-or-nothing, later statements see earlier ones, request id with fingerprint and replay, horizon and expiry, known versus unknown outcome | UMF, as normative text |
-| Isolation and capability profile | Each executor declares `isolation: serializable | read_committed` and which statements it supports; a program declares the weakest isolation it tolerates and needs; admission refuses a mismatch | UMF vocabulary, declared by each host through its `Semantics`-style capabilities |
-| Message statement | An `insert` into a queue that the program's executor co-locates with the tables; Batten's ledger gating and `transactional_publish` conformance stay Batten's | Batten extension over `umf.program` |
-| Compiler | Emits the worker (or the program) from the action vocabulary | UMF compiler |
-| Executors | Batten's guard-transaction executor (host-built SQL, receipts, identity) and Fireweed's `PgExecutor` | Each host project |
+| CONTRACT-900 `umf.actions` 0.1.0 | Action declaration: parameters, preconditions, postconditions, frames (read/write permissions), authorization bindings, `atomicity: single-store`, idempotency, ordered recipe effects `create`, `set`, `delete`, `link`, `unlink` with named bindings to earlier creates | The statement list this note invents already exists as recipe effects; our `effects` array is the compiled form. |
+| CONTRACT-901 `umf.actions.tx/1` (+ `rules/1`, `keys/1`, `roles/1`) | One action, one store transaction; caller key and replay; `Committed` with `changes`, `receipt`, `verification`; `indeterminate` for a lost acknowledgement; `lookup`; `preview`; "terminal outcome, business changes and any outbox fact commit together"; typed events are explicitly a separate integration contract | It already specifies atomic commit with an outbox fact, receipts and replay: sections 3.6, 3.7 and 4.7 of this note should be written as an instance of it. |
+| CONTRACT-904 `umf.actions.bulk/1` | Jobs of serial atomic batches over a frozen manifest, with per-batch receipts and recovery | The answer for "an action over thousands of rows", where one transaction is too big. Our `where` effect covers the bounded, data-dependent case. |
+| CONTRACT-902/903 | Portable action plan and frozen manifest | |
+| CONTRACT-907 | Extension-defined object kinds | The mechanism for adding an effect kind without changing core. |
 
-A conformance suite shipped with the package (programs plus expected results and rejections) is what
-makes "same family" checkable; each executor runs it, and the isolation profile says which cases
-apply.
+**Gaps this design fills** (what to propose to UMF):
+
+1. **Set-selecting effects.** `tx/1` selects exactly one identity per frame (`maxEntities` is 1; "no
+   scans"). "Lock all entries of this week" is a bounded, data-dependent set. Propose a profile
+   (working name `umf.actions.sets/1`) where a frame selects up to `limit` entities by a flat equality
+   map over declared fields, with `expect {min, max}`, `limit_exceeded` and `expect_unmet` as reserved
+   business codes, and `set`/`delete` effects that apply to every selected entity.
+2. **A message (events) effect.** `tx/1` mentions an outbox fact but defines no event, topic, payload
+   or delivery. Propose an `emit` recipe effect (through CONTRACT-907) naming a declared channel, a
+   payload typed by the model, and headers; the executor commits it with the changes. Delivery,
+   consumers, acknowledgement and notifications stay outside the transaction, as here. Batten adds
+   ledger gating, limits and the same-database proof as host obligations, which UMF should list as
+   executor obligations (`atomicity: single-store` already says "cross-store effects refuse").
+3. **An isolation and capability profile.** `tx/1` says "invariant transaction boundary" and
+   serialization guarantees without naming a level. Executors should declare `serializable` or
+   `read_committed` and which effect kinds they support; admission refuses a mismatch.
+4. **Naming.** Use UMF's effect kinds (`create`, `set`, `delete`) in the worker reply, or document
+   the mapping from `insert`/`update`/`delete`. Batten's current reply uses the table vocabulary's
+   names, so this is a decision for the compiler owners (open question 13).
+5. **Shared conformance fixtures.** UMF's contracts name qualification witnesses but I did not find a
+   language-neutral fixture corpus for executors; propose one (schema, action, request, expected
+   result or rejection, resulting state) that Batten's guard executor and Fireweed both run.
+
+**What does not need proposing:** `assert` (UMF has preconditions with named rejections), the
+request fingerprint and replay (`key`, `lookup`, `indeterminate`), receipts, frames and
+authorization. Our `assert` effect kind should become a precondition in the action declaration; this
+note keeps it only until the compiler mapping is settled.
+
+**Fireweed** (section 10) lines up with the same vocabulary through `fireweed.space` and API-009.
+Its port waits until Batten is functional, as agreed; the shared fixtures in item 5 are what it will
+run then.
+
+**Next step (not taken):** write the proposal as an issue or contract draft in the UMF repository
+(UMF's ADR-020 reference from this repository already uses `umf#190` that way). That publishes to a
+public repository, so it waits for your go-ahead.
