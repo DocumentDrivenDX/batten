@@ -741,7 +741,13 @@
   "batten.postgres.messaging": [
     "COMPONENT",
     "MaintenanceReport",
-    "PostgresMessageStore"
+    "PostgresMessageStore",
+    "PostgresTransaction",
+    "StageIssuer",
+    "StageLimits",
+    "StagedPublication",
+    "lock_resources_sync",
+    "stage_sync"
   ],
   "batten.postgres.permissions": [
     "COMPONENT",
