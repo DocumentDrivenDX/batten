@@ -31,6 +31,18 @@ class Pending:
 
 
 @dataclass(frozen=True)
+class Listed:
+    """A request as an operator sees it: status now, the version a decision must name, and
+    the grant it produced."""
+
+    request: Request
+    status: str
+    version: int
+    grant: str | None = None
+    valid_until: str | None = None
+
+
+@dataclass(frozen=True)
 class GrantSet:
     """The permissions of one application revision at one ledger version."""
 

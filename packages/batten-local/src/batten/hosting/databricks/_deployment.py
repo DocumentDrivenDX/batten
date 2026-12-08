@@ -42,9 +42,8 @@ JOBS_REQUIREMENTS = {
 }
 CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0"}
 # Declared settings a deployed host can admit: capabilities with a Databricks provider,
-# host-independent ones, realtime (stores-binding relay, or one instance with an operator
-# broker), and notify, messaging, vector search and service binding (state in the store
-# schema; the stores binding lists the component). Anything else is refused here.
+# host-independent ones, realtime, notify, messaging, vector search and service binding
+# (state in the store schema), and the browser (operator binding). Others are refused here.
 CAPABILITY_REQUIREMENTS = {
     "secrets": "batten.secrets",
     "connections": "batten.network.egress",
@@ -57,6 +56,7 @@ CAPABILITY_REQUIREMENTS = {
     "vector_search": "batten.search.vector",
     "service_binding": "batten.services.binding",
     "messaging": "batten.messaging.channels",
+    "browser": "batten.browser",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 MAX_ARCHIVE = 4 * 1024 * 1024

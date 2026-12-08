@@ -23,7 +23,7 @@ from ._values import (
     make_request,
     narrows,
 )
-from ._view import GrantSet, Item, LiveGrants, Pending, StatusSource
+from ._view import GrantSet, Item, Listed, LiveGrants, Pending, StatusSource
 
 __all__ = [
     "CODES",
@@ -41,6 +41,7 @@ __all__ = [
     "GrantSet",
     "Item",
     "Ledger",
+    "Listed",
     "LiveGrants",
     "MemoryStore",
     "Pending",

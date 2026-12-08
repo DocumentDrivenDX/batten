@@ -55,6 +55,7 @@ from ._data_commands import probe_command, provision_command, tables_command
 from ._deployment import Deployment, load
 from ._gate import RequestGate
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
+from ._permissions_cli import permissions_command
 from ._realtime import host_built_route, realtime_route
 from ._relational import connection_for
 from ._stage import stage
@@ -449,6 +450,7 @@ def main() -> None:
     commands = {
         "job": job_command,
         "job-definitions": definitions_command,
+        "permissions": permissions_command,
         "stores-migrate": stores_migrate_command,
         "lakebase-probe": lambda argv: probe_command(argv, admit),
         "tables-migrate": lambda argv: tables_command(argv, admit),

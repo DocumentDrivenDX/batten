@@ -72,6 +72,14 @@ def edge(source: str, target: str, symbol: str) -> None:
             raise ValueError(f"{source}: private platform API")
 
 
+DEPLOYMENT_ENTRY_POINTS = {
+    "batten.hosting.databricks.__main__",
+    "batten.hosting.databricks._permissions_cli",
+    "batten.hosting.databricks.approval",
+    "batten.hosting.databricks._relational",
+}
+
+
 def effects(tree: ast.AST, name: str) -> None:
     aliases: dict[str, str] = {}
     for statement in ast.walk(tree):
@@ -88,11 +96,7 @@ def effects(tree: ast.AST, name: str) -> None:
     deployment_inputs = {
         node.value
         for node in ast.walk(tree)
-        if name
-        in {
-            "batten.hosting.databricks.__main__",
-            "batten.hosting.databricks._relational",
-        }
+        if name in DEPLOYMENT_ENTRY_POINTS
         and isinstance(node, ast.Subscript)
         and isinstance(node.ctx, ast.Load)
         and ast.unparse(node.value) == "os.environ"
@@ -118,6 +122,9 @@ def effects(tree: ast.AST, name: str) -> None:
             "PGUSER",
             "PGPASSWORD",
             "BATTEN_LAKEBASE_CA_FILE",
+            "BATTEN_APPROVERS_FILE",
+            "BATTEN_APPROVERS_SHA256",
+            "BATTEN_STORE_SCHEMA",
         }
     }
     for node in ast.walk(tree):

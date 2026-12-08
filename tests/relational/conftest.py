@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from approval_desk.cli import application
 from approval_desk.operations import ApprovalOperations
-from backends import Backend
+from relational_backends import Backend
 from batten.asgi import LocalIdentities
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables

@@ -155,7 +155,7 @@ operators).
 | Realtime | In-memory broker, one process | Built: a PostgreSQL polled relay (`batten.postgres.realtime`) for several instances, admitted from the stores binding's `realtime` audiences; `LISTEN`/`NOTIFY` deferred. Needed: a workspace run | Proxy buffering and stream lifetime on Apps, unverified |
 | Permission requests | SQLite hash-chained ledger | PostgreSQL event store with the same hash-chain checks; this is the most urgent store, since approvals and audit must survive a restart | Whether an approver interface lives in the app or elsewhere |
 | Platform assets | Local files provider | `batten.databricks.platform` bundle provider (ADR-012): read-only plan, approval, apply, receipts | Bundle APIs the app's principal may call |
-| Headless browser | Client built; no provider | Child-process provider with request limiting (ADR-019) | How the browser binary reaches an app, unverified |
+| Headless browser | Client and provider built; host builds it from an operator binding, not run on a workspace | Child-process provider with request limiting (ADR-019) | How the browser binary reaches an app, unverified |
 
 ## Suggested order
 

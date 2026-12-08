@@ -31,6 +31,7 @@ from ._reap import reap_stale
 from ._sandbox import Attested, ChromiumSandbox, Resources
 
 PROBE_SECONDS = 25
+NOSANDBOX = _flags.NOSANDBOX
 
 
 @dataclass(frozen=True)
@@ -231,4 +232,10 @@ def source_from(data: Mapping[str, object]) -> SourceConfig:
     )
 
 
-__all__ = ["ChromiumConfig", "SourceConfig", "build_browser_binding", "source_from"]
+__all__ = [
+    "NOSANDBOX",
+    "ChromiumConfig",
+    "SourceConfig",
+    "build_browser_binding",
+    "source_from",
+]
