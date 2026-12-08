@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -40,13 +39,9 @@ async def token() -> str:
         setting("PROFILE"),
         "-o",
         "json",
-        "database",
+        "postgres",
         "generate-database-credential",
-        "--json",
-        json.dumps({
-            "request_id": os.urandom(8).hex(),
-            "instance_names": [setting("INSTANCE")],
-        }),
+        setting("ENDPOINT"),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
@@ -105,7 +100,7 @@ async def test_p3_p7_connections_outlive_a_token_and_prepare_nothing() -> None:
 
 
 async def test_first_call_after_restart() -> None:
-    """P4: after the script stopped and started the instance, the first run succeeds."""
+    """P4: after the endpoint suspended and the script waited for it, the first run succeeds."""
     source = ConnectionSource(SourceSettings(conninfo(), SCHEMA), password=token)
     await source.prepare([COMPONENT])
 

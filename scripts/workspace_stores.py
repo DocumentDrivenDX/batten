@@ -1,7 +1,7 @@
 """Operator-run probes of the PostgreSQL store family on the Databricks dev workspace.
 
 Accepts only the CLI profile `ashlar-dev`. Creates only resources named `batten-test-stores-<id>`
-(a Lakebase database instance, a secret scope holding a fabricated ledger key, and two Apps that
+(a Lakebase Autoscaling project, a secret scope holding a fabricated ledger key, and two Apps that
 share the database), runs `pytest -m workspace tests/stores`, then lists and deletes everything
 it made, including after a failure. Nothing it produces is committed.
 
@@ -22,6 +22,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 PROFILE = "ashlar-dev"
@@ -32,12 +33,14 @@ ROOT = Path(__file__).resolve().parents[1]
 class Names:
     def __init__(self, token: str) -> None:
         self.token = token
-        self.instance = f"{PREFIX}stores-{token}"
+        self.project = f"{PREFIX}stores-{token}"
         self.scope = f"{PREFIX}ledger-{token}"
         self.apps = (f"{PREFIX}stores-{token}-a", f"{PREFIX}stores-{token}-b")
+        self.branch = f"projects/{self.project}/branches/production"
+        self.endpoint = f"{self.branch}/endpoints/primary"
 
     def all(self) -> list[str]:
-        return [self.instance, self.scope, *self.apps]
+        return [self.project, self.scope, *self.apps]
 
 
 def check_profile(profile: str) -> str:
@@ -54,11 +57,11 @@ def check_name(name: str) -> str:
 
 def plan(names: Names) -> list[str]:
     return [
-        f"database instance  {names.instance}  (Lakebase, 1 node, smallest capacity)",
+        f"Lakebase project   {names.project}  (Autoscaling, default branch and endpoint, 60 s suspend)",
         f"secret scope       {names.scope}  with key ledger-hmac (32 fabricated random bytes)",
         f"app                {names.apps[0]}  (created without compute; shares the database; READ on the secret)",
         f"app                {names.apps[1]}  (created without compute; shares the database; READ on the secret)",
-        "then: pytest -m workspace tests/stores, a stop and start of the instance, list, delete all four",
+        "then: pytest -m workspace tests/stores, wait for the endpoint to suspend, list, delete all four",
     ]
 
 
@@ -72,16 +75,31 @@ def databricks(profile: str, *args: str, check: bool = True) -> str:
     return done.stdout
 
 
+def database_name(profile: str, names: Names) -> str:
+    """The resource name of the branch's default database (`databricks_postgres`)."""
+    listing = json.loads(
+        databricks(profile, "postgres", "list-databases", names.branch)
+    )
+    for item in listing:
+        if item["name"].endswith("/databases/databricks-postgres"):
+            return str(item["name"])
+    return str(listing[0]["name"])
+
+
 def create(profile: str, names: Names, key: str) -> None:
+    body = {
+        "spec": {
+            "display_name": check_name(names.project),
+            "default_endpoint_settings": {"suspend_timeout_duration": "60s"},
+        }
+    }
     databricks(
         profile,
-        "database",
-        "create-database-instance",
-        check_name(names.instance),
-        "--capacity",
-        "CU_1",
-        "--node-count",
-        "1",
+        "postgres",
+        "create-project",
+        names.project,
+        "--json",
+        json.dumps(body),
     )
     databricks(profile, "secrets", "create-scope", check_name(names.scope))
     databricks(
@@ -93,6 +111,7 @@ def create(profile: str, names: Names, key: str) -> None:
         "--string-value",
         key,
     )
+    database = database_name(profile, names)
     for app in names.apps:
         body = {
             "name": check_name(app),
@@ -106,45 +125,50 @@ def create(profile: str, names: Names, key: str) -> None:
                     },
                 },
                 {
-                    "name": "database",
-                    "database": {
-                        "instance_name": names.instance,
-                        "database_name": "databricks_postgres",
+                    "name": "postgres",
+                    "postgres": {
+                        "branch": names.branch,
+                        "database": database,
                         "permission": "CAN_CONNECT_AND_CREATE",
                     },
                 },
             ],
         }
         databricks(
-            profile, "apps", "create", "--no-compute", "--json", json.dumps(body)
+            profile,
+            "apps",
+            "create",
+            "--no-compute",
+            "--no-wait",
+            "--json",
+            json.dumps(body),
         )
+
+
+def endpoint_state(profile: str, names: Names) -> str:
+    info = json.loads(databricks(profile, "postgres", "get-endpoint", names.endpoint))
+    return str(info["status"]["current_state"])
 
 
 def cycle(profile: str, names: Names) -> None:
-    """P4: stop the instance, start it, and let the pytest probe make the first call."""
-    for stopped in ("true", "false"):
-        databricks(
-            profile,
-            "database",
-            "update-database-instance",
-            names.instance,
-            "stopped",
-            "--json",
-            json.dumps({"name": names.instance, "stopped": stopped == "true"}),
-        )
+    """P4: wait until the endpoint has suspended (IDLE) so the next call starts it cold."""
+    for _ in range(40):
+        if endpoint_state(profile, names) == "IDLE":
+            return
+        time.sleep(15)
+    raise RuntimeError("the endpoint did not suspend in ten minutes")
 
 
 def settings(profile: str, names: Names, key: str) -> dict[str, str]:
     """What the pytest probes need, passed as a file (`--workspace-config`), not through the
     environment."""
-    info = json.loads(
-        databricks(profile, "database", "get-database-instance", names.instance)
-    )
+    info = json.loads(databricks(profile, "postgres", "get-endpoint", names.endpoint))
     me = json.loads(databricks(profile, "current-user", "me"))
     return {
         "profile": profile,
-        "instance": names.instance,
-        "host": info["read_write_dns"],
+        "project": names.project,
+        "endpoint": names.endpoint,
+        "host": info["status"]["hosts"]["host"],
         "user": me["userName"],
         "database": "databricks_postgres",
         "ledger_key": key,
@@ -152,22 +176,26 @@ def settings(profile: str, names: Names, key: str) -> dict[str, str]:
 
 
 def cleanup(profile: str, names: Names) -> list[str]:
-    left: list[str] = []
     steps = [
         ("apps", "delete", names.apps[0]),
         ("apps", "delete", names.apps[1]),
         ("secrets", "delete-scope", names.scope),
-        ("database", "delete-database-instance", names.instance, "--force"),
+        ("postgres", "delete-project", f"projects/{names.project}"),
     ]
     for step in steps:
-        check_name(step[2])
+        check_name(step[2].removeprefix("projects/"))
         databricks(profile, *step, check=False)
-    listing = " ".join([
-        databricks(profile, "apps", "list", check=False),
-        databricks(profile, "secrets", "list-scopes", check=False),
-        databricks(profile, "database", "list-database-instances", check=False),
-    ])
-    left = [name for name in names.all() if name in listing]
+    left: list[str] = names.all()
+    for _ in range(12):  # deletion is asynchronous
+        listing = " ".join([
+            databricks(profile, "apps", "list", check=False),
+            databricks(profile, "secrets", "list-scopes", check=False),
+            databricks(profile, "postgres", "list-projects", check=False),
+        ])
+        left = [name for name in names.all() if name in listing]
+        if not left:
+            break
+        time.sleep(10)
     return left
 
 
