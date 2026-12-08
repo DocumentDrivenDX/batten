@@ -341,6 +341,13 @@
   "batten.ontology.arras": [
     "ArrasBackend"
   ],
+  "batten.ontology.arras_http": [
+    "ArrasEndpoint",
+    "ArrasHttpBackend",
+    "Credentials",
+    "GatewayToken",
+    "parse_arras_binding"
+  ],
   "batten.jobs": [
     "Authority",
     "Backend",

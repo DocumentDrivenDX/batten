@@ -696,19 +696,23 @@
       "package": "novirhyza-batten",
       "imports": [
         "batten.ontology",
-        "batten.ontology.arras"
+        "batten.ontology.arras",
+        "batten.ontology.arras_http"
       ],
       "summary": "Read and act on a shared ontology of types, relationships and actions, where every read states its backend and freshness.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-019-ontology.md",
       "guide": "docs/helix/guide/developer/ontology.md",
       "tests": [
-        "tests/runtime/test_ontology.py"
+        "tests/runtime/test_ontology.py",
+        "tests/ontology/test_arras_http.py",
+        "tests/local/test_databricks_ontology.py"
       ],
       "gaps": [
-        "Adapter tested against Arras-shaped stand-ins, not a running Arras",
+        "batten.ontology.arras is an in-process adapter tested against Arras-shaped stand-ins; batten.ontology.arras_http (the Databricks path) is tested against a fake Arras host only",
+        "No Arras host exists for Databricks: Arras ships no server, and the host that mounts its operator surface has no owner yet (the interface it must meet is in the guide)",
+        "Whether a person's forwarded Databricks token reaches a second app, and whether the Apps proxy forwards the person header, is not established",
         "Arras has no adapter over Batten tables",
-        "Host must supply the actor-to-principal mapping",
-        "A real Truss backend needs a Truss release on psycopg 3.3.7 (ADR-017); the adapter has not run against a real Arras"
+        "Arras on Truss needs a Truss release on psycopg 3.3.7 (ADR-017), so a durable backend is not available"
       ],
       "interface": {
         "id": "batten.ontology",

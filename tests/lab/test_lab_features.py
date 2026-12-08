@@ -59,6 +59,7 @@ async def test_a_connection_carries_the_secret_and_a_public_one_does_not(lab: La
     assert "Authorization" not in calls[1]["headers"]
 
 
+@pytest.mark.parametrize("ontology_kind", ["session", "http"], indirect=True)
 async def test_the_ontology_reads_and_invokes_as_the_person(lab: Lab):
     onto = lab.context.ontology()
     rows = await onto.read("shop", "select id, total from Order", limit=5)
