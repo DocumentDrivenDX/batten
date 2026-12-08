@@ -98,11 +98,13 @@ class Routes:
             "key",
             "phase",
             "issued_at",
+            "cursor",
         } or not isinstance(value["inputs"], dict):
             return JSONResponse({"status": "invalid"}, status_code=400)
         key, phase = (value.get("key"), value.get("phase", "invoke"))
         issued_at = value.get("issued_at")
-        if issued_at is not None and not isinstance(issued_at, str):
+        cursor = value.get("cursor")
+        if any(v is not None and not isinstance(v, str) for v in (issued_at, cursor)):
             return JSONResponse({"status": "invalid"}, status_code=400)
         if (
             key is not None
@@ -118,6 +120,7 @@ class Routes:
             key,
             phase,
             issued_at=issued_at,
+            cursor=cursor,
         )
         outcome = await self.host.invoke(call)
         codes = {

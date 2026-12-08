@@ -75,6 +75,7 @@ async def _call(
                 args.key,
                 args.phase,
                 issued_at=args.issued_at,
+                cursor=args.cursor,
             )
         )
     print(json.dumps(asdict(outcome), ensure_ascii=False))
@@ -162,6 +163,7 @@ def main() -> None:
     run.add_argument("--inputs", default="{}")
     run.add_argument("--key")
     run.add_argument("--issued-at")
+    run.add_argument("--cursor")
     run.add_argument("--phase", choices=("invoke", "observe"), default="invoke")
     args = parser.parse_args()
     try:

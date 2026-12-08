@@ -202,6 +202,7 @@ async def _run(
                     args.key,
                     args.phase,
                     issued_at=args.issued_at,
+                    cursor=args.cursor,
                 )
             )
         print(json.dumps(asdict(outcome), ensure_ascii=False))

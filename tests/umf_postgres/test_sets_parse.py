@@ -72,7 +72,9 @@ def test_profile_one_has_no_selectors() -> None:
         {"limit": 0},
         {"limit": 10_000},
         {"limit": True},
-        {"on_limit": "step"},
+        {"on_limit": "step", "kind": "assert"},
+        {"on_limit": "step", "limit": 2, "expect": {"min": 3}},
+        {"on_limit": "go"},
         {"expect": {"min": 3, "max": 1}},
         {"expect": {"min": -1}},
         {"expect": {}},
@@ -124,7 +126,7 @@ def test_the_executor_declares_what_it_guarantees(tmp_path: Any) -> None:
     assert capabilities["protocol"] == "umf.actions.tx/2"
     assert (capabilities["isolation"], capabilities["supports_step"]) == (
         "serializable",
-        False,
+        True,
     )
     assert capabilities["profiles"] == ["umf.actions.tx/2", "umf.actions.sets/1"]
     assert {

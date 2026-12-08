@@ -7,7 +7,7 @@ to `MAX_EFFECTS` effects (the CONTRACT-900 recipe bound) and a `messages` list."
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -49,14 +49,7 @@ def parse_reply(
         raise ValueError("worker reply exceeds the effect limit")
     if not multi and len(effects) != int(succeeded):
         raise ValueError("unexpected action effect count")
-    seen: set[tuple[str, str]] = set()
-    for effect in effects:
-        identity = _check_effect(effect, records, multi)
-        if identity is None:
-            continue
-        if identity in seen:
-            raise ValueError("two effects change the same row")
-        seen.add(identity)
+    _check_effects(effects, records, multi)
     if len(messages) > MAX_EFFECTS:
         raise ValueError("worker reply exceeds the effect limit")
     ids: set[str] = set()
@@ -65,6 +58,23 @@ def parse_reply(
     if len(ids) != len(messages):
         raise ValueError("two messages share an effect id")
     return Reply(outcome, tuple(effects), tuple(messages))
+
+
+def _check_effects(
+    effects: Sequence[Mapping[str, Any]],
+    records: Mapping[str, Mapping[str, Any]],
+    multi: bool,
+) -> None:
+    seen: set[tuple[str, str]] = set()
+    for effect in effects:
+        identity = _check_effect(effect, records, multi)
+        if identity is None:
+            continue
+        if identity in seen:
+            raise ValueError("two effects change the same row")
+        seen.add(identity)
+    if sum(1 for e in effects if e.get("on_limit") == "step") > 1:
+        raise ValueError("one effect at most steps per invocation")
 
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")

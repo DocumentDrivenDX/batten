@@ -48,9 +48,14 @@ def check(effect: Mapping[str, Any], record: Mapping[str, Any]) -> None:
         raise ValueError(
             "a set effect needs a positive limit within the executor ceiling"
         )
-    if effect.get("on_limit", "reject") != "reject":
-        raise ValueError("this executor does not step")
+    on_limit = effect.get("on_limit", "reject")
+    if on_limit not in {"reject", "step"} or (
+        on_limit == "step" and effect["kind"] == "assert"
+    ):
+        raise ValueError("only a set or delete effect may step")
     expect = _expect(effect.get("expect"))
+    if on_limit == "step" and expect and max(expect.values()) > limit:
+        raise ValueError("a stepped effect's expect bounds are at most its limit")
     if effect["kind"] == "assert":
         if expect is None:
             raise ValueError("an assert needs expect")
@@ -150,13 +155,19 @@ def _select(
     effect: Mapping[str, Any],
     *,
     lock: bool,
+    after: str | None,
 ) -> list[Any]:
-    """Up to `limit + 1` identities in key order, locked when the effect writes."""
+    """Up to `limit + 1` identities in key order (strictly after `after`), locked when the
+    effect writes."""
     where, params = _predicate(effect["where"])
+    key = sql.Identifier(record["key"])
+    if after is not None:
+        where = sql.SQL("{} AND {} > %s").format(where, key)
+        params = [*params, after]
     statement = sql.SQL(
         "SELECT {key} FROM {table} WHERE {where} ORDER BY {key} LIMIT %s{lock}"
     ).format(
-        key=sql.Identifier(record["key"]),
+        key=key,
         table=sql.Identifier("app_data", record["id"]),
         where=where,
         lock=sql.SQL(" FOR UPDATE" if lock else ""),
@@ -167,7 +178,7 @@ def _select(
 
 
 def _decide(count: int, effect: Mapping[str, Any]) -> None:
-    if count > effect["limit"]:
+    if count > effect["limit"] and effect.get("on_limit") != "step":
         raise Rejected("limit_exceeded")
     expect = effect.get("expect") or {}
     if count < expect.get("min", 0) or count > expect.get("max", count):
@@ -178,12 +189,20 @@ def run(
     connection: psycopg.Connection[Any],
     record: Mapping[str, Any],
     effect: Mapping[str, Any],
-) -> int:
-    """Run one selector effect at its position; returns the identities it selected."""
+    cursor: str | None = None,
+) -> dict[str, Any] | None:
+    """Run one selector effect at its position.
+
+    A stepped effect applies to the first `limit` identities after `cursor` and returns
+    `{matched, more, last}`; the overflow identity counts toward `expect`. Others return None."""
+    step = effect.get("on_limit") == "step"
     mutates = effect["kind"] != "assert"
-    chosen = _select(connection, record, effect, lock=mutates)
+    chosen = _select(
+        connection, record, effect, lock=mutates, after=cursor if step else None
+    )
     _decide(len(chosen), effect)
-    if mutates and chosen:
+    applied = chosen[: effect["limit"]] if step else chosen
+    if mutates and applied:
         table, key = (
             sql.Identifier("app_data", record["id"]),
             sql.Identifier(record["key"]),
@@ -191,7 +210,7 @@ def run(
         if effect["kind"] == "delete":
             connection.execute(
                 sql.SQL("DELETE FROM {} WHERE {} = ANY(%s)").format(table, key),
-                (chosen,),
+                (applied,),
             )
         else:
             values = effect["values"]
@@ -202,6 +221,13 @@ def run(
                 sql.SQL("UPDATE {} SET {} WHERE {} = ANY(%s)").format(
                     table, assign, key
                 ),
-                (*values.values(), chosen),
+                (*values.values(), applied),
             )
-    return len(chosen)
+    if not step:
+        return None
+    last = applied[-1] if applied else None
+    return {
+        "matched": len(applied),
+        "more": len(chosen) > effect["limit"],
+        "last": last if last is None or isinstance(last, str | int) else str(last),
+    }

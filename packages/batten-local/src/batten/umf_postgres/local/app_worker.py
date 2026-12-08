@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 
 from . import _effects, _emit, _sets, settled
 from ._effects import Reply, parse_reply
+from ._rowwrite import write_row
 from .prepared import GuardedPostgres, PreparedCommand
 
 _MAX_MESSAGE = 4 * 1024 * 1024
@@ -188,7 +189,7 @@ class AppWorkerPostgres(GuardedPostgres):
             ],
             "retention_ms": int(self.retention.total_seconds() * 1000),
             "future_skew_ms": int(self.future_skew.total_seconds() * 1000),
-            "supports_step": False,
+            "supports_step": True,
         }
 
     async def prune(self) -> int:
@@ -252,6 +253,7 @@ class AppWorkerPostgres(GuardedPostgres):
                     call.operation,
                     dict(call.inputs),
                     *([call.issued_at] if self.multi else []),
+                    *([call.cursor] if call.cursor is not None else []),
                 ],
                 sort_keys=True,
             ).encode()
@@ -271,6 +273,7 @@ class AppWorkerPostgres(GuardedPostgres):
                     {
                         "effects": prior[1]["effects"],
                         "messages": prior[1].get("messages", []),
+                        **({"step": prior[1]["step"]} if "step" in prior[1] else {}),
                     },
                 )
             return _result(key, prior[1], "recovered")
@@ -294,13 +297,20 @@ class AppWorkerPostgres(GuardedPostgres):
                 (key, binding, Jsonb(reply.outcome)),
             )
             return response
+        steps = any(e.get("on_limit") == "step" for e in reply.effects)
+        if call.cursor is not None and not steps:
+            return OperationOutcome(
+                "invalid", key, {}, "invalid"
+            )  # nothing to continue
         applied: dict[str, Any] = {"effects": len(reply.effects), "messages": []}
         outcome = reply.outcome
         try:
             # A savepoint isolates the business work, so a recognised rejection rolls back
             # here and its receipt still commits.
             with connection.transaction():
-                applied["messages"] = self._apply_all(connection, call, reply)
+                applied["messages"], step = self._apply_all(connection, call, reply)
+                if step is not None:
+                    applied["step"] = step
         except _Rejected as rejected:
             outcome = {
                 "ok": False,
@@ -332,11 +342,20 @@ class AppWorkerPostgres(GuardedPostgres):
 
     def _apply_all(
         self, connection: psycopg.Connection[Any], call: OperationCall, reply: Reply
-    ) -> list[dict[str, str]]:
+    ) -> tuple[list[dict[str, str]], dict[str, Any] | None]:
+        step: dict[str, Any] | None = None
         for index, effect in enumerate(reply.effects):
             try:
                 if effect["kind"] in _effects.SELECTING or "where" in effect:
-                    _sets.run(connection, self.records[effect["record"]], effect)
+                    step = (
+                        _sets.run(
+                            connection,
+                            self.records[effect["record"]],
+                            effect,
+                            call.cursor,
+                        )
+                        or step
+                    )
                 else:
                     self._apply(connection, effect)
             except _sets.Rejected as refused:
@@ -371,7 +390,7 @@ class AppWorkerPostgres(GuardedPostgres):
             raise _Rejected("FOREIGN_KEY", None, "constraint-check") from None
         except psycopg.errors.UniqueViolation:
             raise _Rejected("DUPLICATE_KEY", None, "constraint-check") from None
-        return published
+        return published, step
 
     def _evaluate(
         self, connection: psycopg.Connection[Any], call: OperationCall
@@ -429,37 +448,9 @@ class AppWorkerPostgres(GuardedPostgres):
                 (effect["key"],),
             )
         else:
-            result = _write_row(connection, record, table, key, effect)
+            result = write_row(connection, record, table, key, effect)
         if result.rowcount != 1:
             raise ValueError("prepared effect did not change exactly one row")
-
-
-def _write_row(
-    connection: psycopg.Connection[Any],
-    record: dict[str, Any],
-    table: sql.Identifier,
-    key: sql.Identifier,
-    effect: dict[str, Any],
-) -> psycopg.Cursor[Any]:
-    fields = cast(dict[str, Any], effect["values"])
-    if not fields or not fields.keys() <= set(record["fields"]):
-        raise ValueError("unexpected prepared effect fields")
-    if effect["kind"] == "insert":
-        statement = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
-            table,
-            sql.SQL(", ").join(map(sql.Identifier, fields)),
-            sql.SQL(", ").join(sql.Placeholder() for _ in fields),
-        )
-        return connection.execute(statement, tuple(fields.values()))
-    if effect["kind"] != "update" or record["key"] in fields:
-        raise ValueError("unsupported prepared effect")
-    assignments = sql.SQL(", ").join(
-        sql.SQL("{} = %s").format(sql.Identifier(field)) for field in fields
-    )
-    statement = sql.SQL("UPDATE {} SET {} WHERE {} = %s").format(
-        table, assignments, key
-    )
-    return connection.execute(statement, (*fields.values(), effect["key"]))
 
 
 def _result(

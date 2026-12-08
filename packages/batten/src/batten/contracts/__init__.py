@@ -163,6 +163,7 @@ class OperationCall:
     scope: ExecutionScope | None = None
     confirmation: str | None = None
     issued_at: str | None = None  # UTC RFC 3339 `Z`, with a key; umf.actions.tx/2
+    cursor: str | None = None  # continues a stepped set effect (umf.actions.sets/1)
 
     def snapshot(self) -> OperationCall:
         """Own bounded JSON transport data before any asynchronous host gate."""
