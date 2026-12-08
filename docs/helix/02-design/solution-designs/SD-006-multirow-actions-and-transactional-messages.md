@@ -830,6 +830,6 @@ note keeps it only until the compiler mapping is settled.
 Its port waits until Batten is functional, as agreed; the shared fixtures in item 5 are what it will
 run then.
 
-**Next step (not taken):** write the proposal as an issue or contract draft in the UMF repository
-(UMF's ADR-020 reference from this repository already uses `umf#190` that way). That publishes to a
-public repository, so it waits for your go-ahead.
+**Filed:** [DocumentDrivenDX/umf#198](https://github.com/DocumentDrivenDX/umf/issues/198) proposes
+items 1 to 3 and 5, and receipt retention (section 3.6a). Contract text follows once UMF agrees the
+direction.
