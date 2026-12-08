@@ -42,7 +42,7 @@ def main() -> None:
     parser.add_argument("--manifest-sha256", required=True)
     args = parser.parse_args()
     require(
-        re.fullmatch(r"note-task-postgres-[a-z0-9.-]{1,47}", args.release),
+        re.fullmatch(r"note-task-(?:postgres|catalog)-[a-z0-9.-]{1,47}", args.release),
         "PostgreSQL reader release tag differs",
     )
     name = f"note-task-postgres-{args.target}.zip"

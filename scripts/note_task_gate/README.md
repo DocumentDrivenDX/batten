@@ -73,3 +73,7 @@ for the `note-task-postgres-apps.zip` archive. The Apps gate stages the prepared
 application and verifies the reader wheel installation and compiler absence
 before it exercises the deployed routes. It takes the separate administrator
 and prepared migrations from the shared durable packet.
+
+When all readers and the Workers wheelhouse come from the same Batten commit,
+the archive assets can share one `note-task-catalog-` release tag. Keep a separate
+archive and manifest digest for each host so a runner can verify just its inputs.
