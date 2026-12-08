@@ -420,3 +420,22 @@ async def test_pruning_advances_the_horizon_and_expiry_survives_a_clock_rewind(
     rewound = await app.invoke(call())
     assert rewound.code == "receipt_expired"
     assert app.runs == 1  # the worker never ran for the expired retry
+
+
+async def test_a_per_action_message_cap_is_a_recorded_rejection(
+    database: str, staged: Scripted
+) -> None:
+    staged.stage_limits = _emit.StageLimits(1, 1_048_576)
+    second = {**EMIT, "id": "again", "payload": {"type": "week.reopened"}}
+    staged.raw = reply(SUBMIT[:1], [EMIT, second])
+    refused = await staged.invoke(call())
+    assert (refused.status, refused.code) == ("precondition_failed", "MESSAGE_LIMIT")
+    assert (refused.result["index"], refused.result["phase"]) == (2, "effect")
+    assert outbox(database) == ([], 0)
+    assert rows(database, "week") == [("w1", "open")]
+    again = await staged.invoke(call())  # recorded: replays without running the worker
+    assert (again.code, again.result["status"], staged.runs) == (
+        "MESSAGE_LIMIT",
+        "recovered",
+        1,
+    )

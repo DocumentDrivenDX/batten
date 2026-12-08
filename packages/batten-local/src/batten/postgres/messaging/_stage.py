@@ -53,6 +53,10 @@ class StageLimits:
             raise MessagingError("invalid_request")
 
 
+class StageLimitExceeded(MessagingError):
+    """A per-action count or byte cap: deterministic, unlike store backpressure."""
+
+
 @dataclass(frozen=True)
 class StagedPublication:
     message_id: str  # not an acceptance receipt
@@ -247,7 +251,7 @@ def _stage(
         transaction.messages + 1 > stage_limits.max_messages_per_action
         or transaction.bytes + size > stage_limits.max_bytes_per_action
     ):
-        raise MessagingError("limit_exceeded")
+        raise StageLimitExceeded("limit_exceeded")
     pending = connection.execute(
         target.q(
             "SELECT COALESCE(SUM(payload_bytes), 0)::bigint"

@@ -65,6 +65,10 @@ class AppWorkerPostgres(GuardedPostgres):
         self.future_skew = timedelta(
             milliseconds=command.value.get("future_skew_ms", FUTURE_SKEW_MS)
         )
+        self.stage_limits = _emit.StageLimits(
+            command.value.get("max_messages_per_action", 100),
+            command.value.get("max_bytes_per_action", 1_048_576),
+        )
         self.clock: Callable[[], datetime] | None = None  # tests; else the database's
 
     def _install(
@@ -128,6 +132,9 @@ class AppWorkerPostgres(GuardedPostgres):
                 connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
                 connection.execute("SET LOCAL statement_timeout = '20s'")
                 connection.execute("SET LOCAL ROLE batten_guard_runner")
+                if self.multi:
+                    # Every name the worker's SQL uses is schema-qualified.
+                    connection.execute("SET LOCAL search_path = pg_catalog")
                 if read or call.phase == "observe":
                     connection.execute("SET LOCAL transaction_read_only = on")
                 else:
@@ -303,14 +310,21 @@ class AppWorkerPostgres(GuardedPostgres):
                 raise _Rejected("FOREIGN_KEY", index, "effect") from None
             except psycopg.errors.UniqueViolation:
                 raise _Rejected("DUPLICATE_KEY", index, "effect") from None
-        published = _emit.stage_all(
-            connection,
-            self.channels,
-            reply.messages,
-            operation=call.operation,
-            actor=call.actor.subject,
-            key=call.key or "",
-        )
+        try:
+            published = _emit.stage_all(
+                connection,
+                self.channels,
+                reply.messages,
+                operation=call.operation,
+                actor=call.actor.subject,
+                key=call.key or "",
+                limits=self.stage_limits,
+            )
+        except _emit.StageRejected as over:
+            # Position in the reply: effects first, then messages in order.
+            raise _Rejected(
+                "MESSAGE_LIMIT", len(reply.effects) + over.ordinal, "effect"
+            ) from None
         try:
             # Deferrable constraints are checked here, inside the transaction, so a
             # violation is a rejection and never an unknown commit.

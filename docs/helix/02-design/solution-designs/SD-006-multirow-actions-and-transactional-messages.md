@@ -22,9 +22,11 @@ ddx:
 
 # SD-006: Multi-row actions and transactional messages
 
-**Status**: PROPOSED, for review. Nothing here is built. No schema, code or contract text
-changes in this pull request except the two pointers to this note. Do not describe any of it as
-supported.
+**Status**: PARTLY BUILT. The local prepared-app host (profile `umf.app.local-postgres/2`) implements
+multi-effect apply, staged messages, `issued_at` receipts, retention and recorded rejections
+against UMF `tx/2` and `emit/1`. Not built: Databricks, the permission-ledger check, a consumer for
+the local outbox, `sets/1` effects and `tx/2` `lookup`. Sections 3 to 8 describe the design as
+proposed; where the shipped code differs, the code and the UMF contracts govern.
 
 **The question** (from a Studio app author): "Studio apps lean on actions that change several
 rows at once (submit a week and lock its entries, merge entries, message everyone whose week is

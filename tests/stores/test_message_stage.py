@@ -200,3 +200,27 @@ def test_per_action_limits_refuse(store, store_database, pg_server):
         assert refused.value.code == "limit_exceeded"
 
     run(store, store_database, work)  # COMMIT of an aborted transaction rolls back
+
+
+async def test_a_publish_that_commits_during_the_action_conflicts_with_it(
+    store, store_database, pg_server
+):
+    """SERIALIZABLE snapshot safety: the resource row bump turns a hidden publish into 40001."""
+    now = time.monotonic()
+    with psycopg.connect(store_database) as connection:
+        connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+        connection.execute(
+            sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(f"{SCHEMA}_runtime"))
+        )
+        connection.execute(
+            sql.SQL("SELECT count(*) FROM {}.messaging_messages").format(
+                sql.Identifier(SCHEMA)
+            )
+        )  # the snapshot is taken here, before the other publisher commits
+        await store.publish(QUEUE, msg("hidden"), "p", LIMITS)
+        tx = StageIssuer(store.stage_target).open(
+            connection, actor="a", deadline=now + 20
+        )
+        with pytest.raises(psycopg.errors.SerializationFailure):
+            lock_resources_sync(store.stage_target, tx, [QUEUE], now)
+        assert tx.poisoned

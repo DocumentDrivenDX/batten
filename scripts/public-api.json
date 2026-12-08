@@ -744,6 +744,7 @@
     "PostgresMessageStore",
     "PostgresTransaction",
     "StageIssuer",
+    "StageLimitExceeded",
     "StageLimits",
     "StagedPublication",
     "StageTarget",

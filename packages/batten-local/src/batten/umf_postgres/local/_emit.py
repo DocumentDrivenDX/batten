@@ -26,6 +26,7 @@ from batten.messaging import (
 from batten.postgres.messaging import (
     COMPONENT,
     StageIssuer,
+    StageLimitExceeded,
     StageLimits,
     StageTarget,
     lock_resources_sync,
@@ -44,6 +45,14 @@ _GRANTS = (
     ("messaging_deliveries", "SELECT, INSERT"),
     ("messaging_installation", "SELECT"),
 )
+
+
+class StageRejected(Exception):
+    """A per-action message cap was exceeded at `ordinal`; a recordable business rejection."""
+
+    def __init__(self, ordinal: int) -> None:
+        super().__init__("per-action message limit")
+        self.ordinal = ordinal
 
 
 def requirements(channels: Mapping[str, Mapping[str, Any]]) -> dict[str, Requirement]:
@@ -138,6 +147,7 @@ def stage_all(
     operation: str,
     actor: str,
     key: str,
+    limits: StageLimits = StageLimits(),
 ) -> list[dict[str, str]]:
     """Stage every message on `connection`; the receipt records `{channel, message_id}`."""
     if not messages:
@@ -165,18 +175,28 @@ def stage_all(
             message.get("correlation_id"),
             causation_id,
         )
-        stage_sync(
-            TARGET,
-            transaction,
-            requirement,
-            outgoing,
-            Limits(),
-            StageLimits(),
-            time.monotonic(),
-            actor,
-        )
+        try:
+            stage_sync(
+                TARGET,
+                transaction,
+                requirement,
+                outgoing,
+                Limits(),
+                limits,
+                time.monotonic(),
+                actor,
+            )
+        except StageLimitExceeded:
+            raise StageRejected(ordinal) from None
         staged.append({"channel": message["channel"], "message_id": message_id})
     return staged
 
 
-__all__ = ["MessagingError", "install", "message_ids", "stage_all", "verify"]
+__all__ = [
+    "MessagingError",
+    "StageRejected",
+    "install",
+    "message_ids",
+    "stage_all",
+    "verify",
+]
