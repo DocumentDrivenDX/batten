@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import cast
 
 import pytest
-from relational_backends import Backend
 from batten.contracts import OperationCall, OperationOutcome
+from relational_backends import Backend
 
 pytestmark = pytest.mark.integration
 

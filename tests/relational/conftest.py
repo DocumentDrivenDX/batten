@@ -12,13 +12,13 @@ from typing import Any
 import pytest
 from approval_desk.cli import application
 from approval_desk.operations import ApprovalOperations
-from relational_backends import Backend
 from batten.asgi import LocalIdentities
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local import LocalTables, initialize
 from batten.umf_postgres.local.tables import install_tables
 from lakebase_fake import APP, LakebaseFake, cluster
+from relational_backends import Backend
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
