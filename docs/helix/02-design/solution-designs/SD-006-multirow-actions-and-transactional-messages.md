@@ -151,6 +151,7 @@ flowchart TB
 | Messaging resource not granted, revoked, expired | permission gate | `denied` / `permission_denied` (or `permission_revoked`, `permission_expired`) | rolled back; no effects applied |
 | Operator limit (count, bytes, window, pending bytes) exceeded on stage | store | `precondition_failed` / `MESSAGE_LIMIT` | whole action rolled back |
 | An effect hits a missing row (0 rows) | host | `unavailable` / `effects_rejected` (a worker bug under the lock) | whole action rolled back |
+| An effect's row count is outside its `expect`, or a `where` exceeds `limit` | host | `precondition_failed` / `expect_unmet` or `limit_exceeded`, with the failing index | whole action rolled back |
 | Foreign key or unique violation on any effect | PostgreSQL | `precondition_failed` / `FOREIGN_KEY` or `DUPLICATE_KEY` (unchanged codes) | whole action rolled back |
 | Serialization failure or lock timeout | PostgreSQL | `unavailable` / `provider_unconfirmed`; safe to retry with the same key | rolled back |
 | Failure before COMMIT was sent (any of the above) | host | status chosen as above, never `uncertain` | rolled back |
@@ -202,24 +203,34 @@ admission rather than failing an action at run time.
 | Kind | Required fields | Rows changed | Notes |
 | --- | --- | --- | --- |
 | `insert` | `record`, `values` (all non-null columns without defaults) | exactly 1 | Primary key is in `values`. |
-| `update` | `record`, `key`, `values` | exactly 1 | `values` may not contain the key. Column set must be a subset of the record's fields. |
-| `delete` | `record`, `key` | exactly 1 | |
+| `update` | `record`, `values`, and `key` or `where` | `key`: exactly 1; `where`: bounded by `expect` | `values` may not contain the key. Column set must be a subset of the record's fields. |
+| `delete` | `record`, and `key` or `where` | `key`: exactly 1; `where`: bounded by `expect` | |
+| `assert` | `record`, `expect`, and `key` or `where` | none (reads) | Checks a precondition with no write. Failing it rejects the action. |
 
-Zero rows (the key does not exist) or more than one row is a failed action, not a no-op. Under the
-advisory lock and `SERIALIZABLE` the snapshot the worker read cannot change before apply, so a zero
-count means the worker named a key it did not read: the host treats it as a worker contract
-violation (`effects_rejected`) and rolls back. Bulk predicates (`UPDATE ... WHERE ...`) are not
-effects in version 1; the worker computes the keys from its snapshot and lists each one. That keeps
-every statement host-built from `record`, `key`, `values` against the compiler-declared field list,
-exactly as `_apply` does today.
+**Addressing.** `key` names one row. `where` is a map of declared-field equality tests
+(`{"week": "w-2026-14-ana", "locked": false}`, all ANDed), never an expression, so every
+statement stays host-built from validated identifiers and bound values. A `where` effect MUST carry
+`expect: {"min": m, "max": n}` and may carry `limit` (default 1000, ceiling 1000); the host locks at
+most `limit + 1` matching rows, rejects with `limit_exceeded` if more match, and rejects with
+`expect_unmet` if the count is outside `expect`. A `key` effect defaults to `expect: {1, 1}` and may
+state `{0, 1}` to allow a missing row. (This borrows the `expect` and `limit` rules of the Fireweed
+DSL, section 10.)
+
+Zero rows where `expect` requires one, or more rows than `expect` allows, is a failed action, not a
+no-op. A `where` effect lets "lock all of this week's entries" be one effect instead of one per key;
+the worker may still list keys when it wants an exact set. The worker's snapshot cannot change
+before apply (advisory lock and `SERIALIZABLE`), so a count that differs from what the worker read
+indicates a worker bug and is reported as `expect_unmet`, which is a `precondition_failed`, not an
+infrastructure error.
 
 ### 3.3 Order and conflicts
 
 - Effects apply in array order, one statement each, on the one connection. A later effect sees an
   earlier one's result.
-- **Version 1 rejects two effects on the same `(record, key)`** with `effects_rejected` before any
+- **Version 1 rejects two `key` effects on the same `(record, key)`** with `effects_rejected` before any
   SQL runs. That covers update-twice, update-then-delete and delete-then-insert of one key. A worker
-  that wants the end state of a row emits one effect for it. The restriction is easy to relax later
+  that wants the end state of a row emits one effect for it. A record that has a `where` effect has
+  no other effect in the reply (the overlap cannot be checked before SQL). The restriction is easy to relax later
   and impossible to tighten, so it starts strict (open question 1).
 - Delete-then-insert with *different* keys is allowed, and so is any order across different rows.
 - Foreign keys: the worker may list parents before children, or children's deletes before
@@ -238,6 +249,7 @@ exactly as `_apply` does today.
 | Effects per action | 100 | 500 | `prepared.json` per action (`maxEffects`), clamped by the operator |
 | Reply bytes (outcome, effects, messages) | 4 MiB | 4 MiB | unchanged `_MAX_MESSAGE` |
 | Input bytes (snapshot and inputs) | 4 MiB | 4 MiB | unchanged |
+| Rows matched by one `where` effect (`limit`) | 1000 | 1000 | per effect, `limit_exceeded` beyond |
 | Rows per table in the snapshot | 1000 | 1000 | unchanged; see open question 4 |
 | Worker time, statement time | 20 s | 20 s | unchanged; the whole action must fit |
 
@@ -251,6 +263,7 @@ New business codes are minimal because most failures are already typed:
 | --- | --- | --- |
 | `effects_rejected` | `unavailable` | The worker's reply broke a rule (shape, limit, duplicate row, wrong count, unknown record or field). A bug in the trusted worker or its preparation, never the caller's fault. Rolled back; safe to retry with the same key. |
 | `MESSAGE_LIMIT` | `precondition_failed` | An operator messaging limit (count, bytes, window, pending bytes) stopped a stage. The caller may retry later. |
+| `expect_unmet`, `limit_exceeded` | `precondition_failed` | An effect's row count was outside its `expect`, or a `where` matched more than `limit`. |
 | `FOREIGN_KEY`, `DUPLICATE_KEY` | `precondition_failed` | Unchanged; now can come from any effect. |
 | `permission_denied`, `permission_revoked`, `permission_expired` | `denied` | A message resource's grant failed at use (existing ledger codes). |
 | `provider_unconfirmed` | `uncertain` or `unavailable` | `uncertain` only when COMMIT's result is unknown; any earlier driver failure is `unavailable`. |
@@ -258,6 +271,8 @@ New business codes are minimal because most failures are already typed:
 This changes today's behaviour in one way: errors before COMMIT is sent stop reporting `uncertain`.
 That is a correction, since they are certain rollbacks, and callers already retry both statuses with
 the same key.
+
+Every rejection names the failing item. The result carries `failed: {"kind": "effect" | "message", "index": n}` (the position in the reply array) beside the code, so an author can find the statement without reading logs. The index is not stored in the receipt of a rolled-back action (there is none).
 
 A partial failure has no business code of its own: the transaction rolls back every effect and
 message, and the code names the first thing that failed.
@@ -278,6 +293,17 @@ holds no data the app tables do not already hold) and the staged message IDs. Re
 `outcome` plus the message list with `status: recovered` and applies nothing. The binding hash is
 unchanged (identity, operation, inputs), so one receipt covers the whole action. A profile `/2`
 store is a fresh installation (the guard never migrates), so no old-shape receipt is read.
+
+### 3.6a Receipt retention
+
+Replay only works while the receipt exists. A pruned receipt would let an old retry run the action
+a second time. The Fireweed DSL closes that with an `issued_at` on each request and a per-space
+horizon: a request older than the horizon fails with `request_expired` and a pruned id can never run
+(section 10). Proposed for `/2`: receipts are retained for an operator-set period (default 30 days);
+the guard keeps a monotonically advancing horizon row; a prune advances it first; an invocation whose
+key was first used before the horizon is refused with `invalid` / `receipt_expired` and never
+re-run. This needs the host to know when a key was first minted (an `issued_at` carried with the
+call or in the key); see open question 11. Version 1 of the guard never prunes.
 
 ### 3.7 `observe`
 
@@ -571,14 +597,26 @@ recovery depends on `lookup`.
         { "properties": { "kind": { "const": "insert" } },
           "required": ["record", "kind", "values"] },
         { "properties": { "kind": { "const": "update" } },
-          "required": ["record", "kind", "key", "values"] },
+          "required": ["record", "kind", "values"],
+          "anyOf": [ { "required": ["key"] }, { "required": ["where", "expect"] } ] },
         { "properties": { "kind": { "const": "delete" } },
-          "required": ["record", "kind", "key"] }
+          "required": ["record", "kind"],
+          "anyOf": [ { "required": ["key"] }, { "required": ["where", "expect"] } ] },
+        { "properties": { "kind": { "const": "assert" } },
+          "required": ["record", "kind", "expect"],
+          "anyOf": [ { "required": ["key"] }, { "required": ["where"] } ] }
       ],
       "properties": {
         "record": { "$ref": "#/$defs/id" },
-        "kind":   { "enum": ["insert", "update", "delete"] },
+        "kind":   { "enum": ["insert", "update", "delete", "assert"] },
         "key":    { "type": ["string", "number"] },
+        "where":  { "type": "object", "minProperties": 1,
+                    "additionalProperties": { "type": ["string", "number", "boolean", "null"] } },
+        "expect": { "type": "object", "properties": {
+                      "min": { "type": "integer", "minimum": 0 },
+                      "max": { "type": "integer", "minimum": 0, "maximum": 1000 } },
+                    "additionalProperties": false },
+        "limit":  { "type": "integer", "minimum": 1, "maximum": 1000 },
         "values": { "type": "object", "minProperties": 1 }
       },
       "additionalProperties": false
@@ -649,7 +687,9 @@ The UMF compiler is a separate repository and is not edited here. For profile `/
 5. The worker stays deterministic in its inputs (the host re-runs it on retry and only the receipt
    decides what happened). It must not call the network or read the clock beyond the `now` the host
    passes.
-6. `reads` lets the host snapshot only those tables, which also shrinks the 4 MiB input.
+6. `where`/`expect`/`limit` and `assert` effects are optional; a worker that lists every key keeps
+   working. `where` is a flat equality map over declared fields.
+7. `reads` lets the host snapshot only those tables, which also shrinks the 4 MiB input.
 
 ## 8. Implementation outline (after approval; not part of this PR)
 
@@ -667,14 +707,14 @@ The UMF compiler is a separate repository and is not edited here. For profile `/
 
 ## 9. Open questions
 
-1. **Same row twice in one reply.** Recommend: reject in v1 (section 3.3). Relaxing later is
+1. **Same row twice in one reply.** (Fireweed lets later statements see earlier ones and allows it.) Recommend: reject in v1 (section 3.3). Relaxing later is
    compatible; tightening later is not.
 2. **One transaction for the whole action, or per-effect-group partial success?** Recommend all or
    nothing; the author's examples (lock entries, merge) are inherently all-or-nothing.
 3. **Rate limit for staged messages.** Recommend the per-publisher, per-resource window computed
    from `messaging_messages` (section 4.2). Alternative: no rate limit in v1, only count, bytes and
    pending bytes. The ledger has no use counter today.
-4. **Snapshot cap of 1000 rows per table.** "Message everyone whose week is short" fails once a
+4. **Snapshot cap of 1000 rows per table.** (`where` effects remove the need to list keys but not the need to read them.) "Message everyone whose week is short" fails once a
    table passes 1000. Recommend: keep 1000 in v1, snapshot only `reads` tables, and make a larger or
    filtered snapshot a separate design (a worker protocol change, owned with the compiler).
 5. **Guard-role access to messaging tables.** Recommend direct minimal grants (4.5), because one SQL
@@ -693,3 +733,34 @@ The UMF compiler is a separate repository and is not edited here. For profile `/
 10. **Databricks qualification.** Same-database atomicity on Lakebase needs a run on a real
     workspace before it may be called supported. Recommend a probe that stages, kills the session
     mid-COMMIT and checks the receipt.
+11. **Receipt retention and horizon** (3.6a). Recommend adopting an `issued_at` on the call, a 30-day
+    default retention and a horizon row, so a pruned key can never run twice. Alternative: keep
+    receipts forever in v1 and defer pruning, accepting unbounded growth.
+12. **Relationship to Fireweed.** Recommend keeping the reply as designed here (flat arrays,
+    host-built SQL) but aligning names (`expect`, `limit`, `assert`, `request_expired`-style
+    horizon) so a later move to a Fireweed program is mechanical. Decide with the compiler owners
+    whether the worker reply should instead be a Fireweed program, and whether Batten should call a
+    Fireweed executor on Lakebase; either still needs the same-database proof of 4.3.
+
+## 10. Prior art: the Fireweed DSL
+
+Fireweed (`7thsense/fireweed`, API-008) is a data plane for queues and tables changed by a typed
+program: an ordered list of at most 64 statements (`insert`, `update`, `delete`, `assert`, `claim`,
+`settle`, ...) run in one transaction, with later statements seeing earlier ones. Its queues and
+tables share one PostgreSQL schema, so "change rows and enqueue work" is one transaction, which is
+this note's outbox. What this note takes from it:
+
+| Fireweed | Taken here |
+| --- | --- |
+| `expect {min, max}` and `limit` on `update`/`delete`, with `expect_unmet` and `limit_exceeded` rejections | Section 3.2 and the codes in 3.5 |
+| `assert` as a read-only precondition statement | `assert` effect kind |
+| Rejection reports the statement index and reason | `failed: {kind, index}` in 3.5 |
+| `request_id` with a fingerprint, replay of the first response, `request_id_conflict` | The receipt binding and `invocation_conflict` (unchanged) |
+| `issued_at`, horizon and `request_expired` so pruned ids never run twice | Section 3.6a |
+| After `unavailable` or a dropped connection, resend the identical request and let replay decide | Section 4.7 |
+| Decl. DDL matching what UMF's `umf.tables` compiler renders (API-009) | A route for the compiler side (question 12) |
+| Programs bounded in statements, rows and bytes; `on_limit: step` | Limits in 3.4; `step` is not adopted (question 4) |
+
+What is deliberately not taken: Fireweed runs at read-committed isolation with row locks and retries
+deadlocks, while Batten's action runs `SERIALIZABLE` under an advisory lock, so its concurrency
+rules do not carry over; and its queues are its own tables, not Batten's messaging store.
