@@ -256,8 +256,8 @@
         "tests/identity"
       ],
       "gaps": [
-        "Has not run on a Databricks app; `scripts/probes/identity_probe.py` is the probe, not yet run",
-        "Header-only verification trusts the Apps proxy to set `x-forwarded-*`; token verification (`BATTEN_IDENTITY_VERIFICATION=token`) depends on the workspace SCIM `Me` endpoint, unproven"
+        "`DatabricksIdentities` itself has not served a request on a Databricks app. `scripts/probes/identity_probe.py` ran on the dev workspace (2026-12-07): the Apps proxy sets `x-forwarded-email`, `x-forwarded-user` (`<digits>@<digits>`), `x-forwarded-preferred-username` and `x-forwarded-access-token` (a JWT), and overwrites a client-sent `X-Forwarded-Email`; the workspace SCIM `Me` endpoint accepted the forwarded token",
+        "Only a request through the Apps proxy is trusted: the container port is not shown to be unreachable from other workloads in the workspace, so `headers` verification still trusts the network path"
       ]
     },
     {
@@ -1008,7 +1008,7 @@
         "tests/network"
       ],
       "gaps": [
-        "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness",
+        "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness. On a Databricks app (probe run on the dev workspace, 2026-12-07) public names resolved only to public addresses, TLS 1.3 connected to port 443 and no proxy variable was set, so the address policy is compatible there; the workspace's own egress policy was not exercised",
         "Hooks receive the context, but the approval desk defines none"
       ],
       "interface": {
