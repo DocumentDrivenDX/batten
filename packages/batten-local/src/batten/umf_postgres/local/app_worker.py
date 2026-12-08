@@ -11,10 +11,11 @@ from typing import Any, cast
 
 import psycopg
 from batten.contracts import OperationCall, OperationOutcome
+from batten.messaging import MessagingError
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from . import settled
+from . import _emit, settled
 from ._effects import Reply, parse_reply
 from .prepared import GuardedPostgres, PreparedCommand
 
@@ -40,6 +41,23 @@ class AppWorkerPostgres(GuardedPostgres):
         }
         # Profile /2 applies an ordered list of effects (and messages) in one transaction.
         self.multi = command.value.get("format") == MULTI_FORMAT
+        # Channels the worker may emit to; staging needs the outbox installed beside app_data.
+        self.channels: dict[str, dict[str, Any]] = (
+            dict(command.value.get("channels", {})) if self.multi else {}
+        )
+
+    def _install(
+        self, connection: psycopg.Connection[Any], steps: list[str], *, seed: bool
+    ) -> None:
+        super()._install(connection, steps, seed=seed)
+        if self.channels:
+            _emit.install(connection, self.channels)
+
+    def _prepare(self) -> None:
+        super()._prepare()
+        if self.channels:
+            with psycopg.connect(self._uri) as connection:
+                _emit.verify(connection)
 
     def _grant_mutations(self, connection: psycopg.Connection[Any]) -> None:
         # The local worker operates only on its dedicated application schema.
@@ -85,6 +103,9 @@ class AppWorkerPostgres(GuardedPostgres):
                         raise ValueError("snapshot returned a write")
                     return _result(key, reply.outcome, "snapshot")
                 return self._write(connection, call)
+        except MessagingError as error:
+            # Nothing committed: the transaction rolled back with the staged rows.
+            return OperationOutcome("invalid", key, {}, error.code)
         except psycopg.errors.ForeignKeyViolation:
             return OperationOutcome("precondition_failed", key, {}, "FOREIGN_KEY")
         except psycopg.errors.UniqueViolation:
@@ -121,24 +142,37 @@ class AppWorkerPostgres(GuardedPostgres):
                     key,
                     prior[1]["outcome"],
                     "recovered",
-                    {"effects": prior[1]["effects"]},
+                    {
+                        "effects": prior[1]["effects"],
+                        "messages": prior[1].get("messages", []),
+                    },
                 )
             return _result(key, prior[1], "recovered")
         if call.phase == "observe":
             return OperationOutcome("uncertain", key, {}, "outcome_not_observed")
         reply = self._evaluate(connection, call)
-        if reply.messages:
-            raise ValueError("this host does not stage worker messages yet")
-        applied = {"effects": len(reply.effects)} if self.multi else None
-        response = _result(key, reply.outcome, "applied", applied)
+        if reply.messages and not self.channels:
+            raise ValueError("this prepared command declares no channels")
+        applied = (
+            {"effects": len(reply.effects), "messages": []} if self.multi else None
+        )
         for effect in reply.effects:
             self._apply(connection, effect)
         stored: object = reply.outcome
-        if self.multi:
+        if self.multi and applied is not None:
+            applied["messages"] = _emit.stage_all(
+                connection,
+                self.channels,
+                reply.messages,
+                operation=call.operation,
+                actor=call.actor.subject,
+                key=key,
+            )
             # Deferrable constraints are checked here, inside the transaction, so a
             # violation is a rollback and never an unknown commit.
             connection.execute("SET CONSTRAINTS ALL IMMEDIATE")
-            stored = {"v": 2, **(applied or {}), "outcome": reply.outcome}
+            stored = {"v": 2, **applied, "outcome": reply.outcome}
+        response = _result(key, reply.outcome, "applied", applied)
         connection.execute(
             "INSERT INTO batten_guard.receipts (key, binding, result) VALUES (%s, %s, %s)",
             (key, binding, Jsonb(stored)),
@@ -166,7 +200,12 @@ class AppWorkerPostgres(GuardedPostgres):
         )
         if len(child.stdout) > _MAX_MESSAGE:
             raise ValueError("prepared worker result exceeds limit")
-        return parse_reply(json.loads(child.stdout), self.records, multi=self.multi)
+        return parse_reply(
+            json.loads(child.stdout),
+            self.records,
+            multi=self.multi,
+            channels=self.channels,
+        )
 
     def _rows(self, connection: psycopg.Connection[Any]) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []

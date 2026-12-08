@@ -6,11 +6,13 @@ to `MAX_EFFECTS` effects (the CONTRACT-900 recipe bound) and a `messages` list."
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
 MAX_EFFECTS = 256
+MAX_HEADERS = 32
 KINDS = frozenset({"insert", "update", "delete"})
 _SHAPES = {
     "insert": {"record", "kind", "values"},
@@ -27,7 +29,11 @@ class Reply:
 
 
 def parse_reply(
-    raw: object, records: Mapping[str, Mapping[str, Any]], *, multi: bool
+    raw: object,
+    records: Mapping[str, Mapping[str, Any]],
+    *,
+    multi: bool,
+    channels: Collection[str] = (),
 ) -> Reply:
     """The checked reply, or `ValueError` naming the first rule it breaks."""
     outcome, effects, messages = _members(raw, multi)
@@ -44,7 +50,52 @@ def parse_reply(
         if identity in seen:
             raise ValueError("two effects change the same row")
         seen.add(identity)
+    if len(messages) > MAX_EFFECTS:
+        raise ValueError("worker reply exceeds the effect limit")
+    ids: set[str] = set()
+    for message in messages:
+        ids.add(_check_message(message, channels))
+    if len(ids) != len(messages):
+        raise ValueError("two messages share an effect id")
     return Reply(outcome, tuple(effects), tuple(messages))
+
+
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_OPTIONAL = {"headers", "correlation_id"}
+
+
+def _check_message(message: object, channels: Collection[str]) -> str:
+    """One `emit` effect (CONTRACT-913): the worker never chooses message or causation ids."""
+    if not isinstance(message, dict):
+        raise ValueError("worker message is not an object")
+    item = cast(dict[str, Any], message)
+    if not {"id", "channel", "payload"} <= item.keys() or not item.keys() <= (
+        {"id", "channel", "payload"} | _OPTIONAL
+    ):
+        raise ValueError("unsupported worker message")
+    for name in ("id", "channel"):
+        if not isinstance(item[name], str) or not _ID.fullmatch(item[name]):
+            raise ValueError("worker message has a malformed identifier")
+    if item["channel"] not in channels:
+        raise ValueError("worker message names an undeclared channel")
+    if not isinstance(item["payload"], dict) or not item["payload"]:
+        raise ValueError("worker message has no payload")
+    headers = item.get("headers", {})
+    if (
+        not isinstance(headers, dict)
+        or len(headers) > MAX_HEADERS
+        or not all(
+            isinstance(k, str) and _ID.fullmatch(k) and isinstance(v, str)
+            for k, v in headers.items()
+        )
+    ):
+        raise ValueError("worker message has malformed headers")
+    correlation = item.get("correlation_id")
+    if correlation is not None and not (
+        isinstance(correlation, str) and _ID.fullmatch(correlation)
+    ):
+        raise ValueError("worker message has a malformed correlation id")
+    return item["id"]
 
 
 def _members(

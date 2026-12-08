@@ -10,7 +10,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import Any, LiteralString
 
 import psycopg
 from batten.messaging import (
@@ -20,11 +20,21 @@ from batten.messaging import (
     Requirement,
     message_digest,
 )
+from psycopg import sql
 
 from ._schema import OPEN, topology_digest
 
-if TYPE_CHECKING:
-    from ._store import PostgresMessageStore
+
+@dataclass(frozen=True)
+class StageTarget:
+    """Where staged rows go: the messaging schema and deployment scope of one store."""
+
+    schema: str
+    scope: str
+
+    def q(self, text: LiteralString) -> Any:
+        return sql.SQL(text).format(s=sql.Identifier(self.schema))
+
 
 MAX_MESSAGES_CEILING = 500
 MAX_BYTES_CEILING = 4_194_304
@@ -79,8 +89,8 @@ class PostgresTransaction:
 class StageIssuer:
     """Built once at admission; it issues contexts only for its own store."""
 
-    def __init__(self, store: PostgresMessageStore) -> None:
-        self._store = store
+    def __init__(self, target: StageTarget) -> None:
+        self._target = target
 
     def open(
         self, connection: psycopg.Connection[Any], *, actor: str, deadline: float
@@ -88,27 +98,27 @@ class StageIssuer:
         """`deadline` is a monotonic-clock instant the context stops being usable."""
         return PostgresTransaction(self, connection, actor=actor, expires_at=deadline)
 
-    def owns(self, store: object) -> bool:
-        return store is self._store
+    def owns(self, target: object) -> bool:
+        return target == self._target
 
 
 def lock_resources_sync(
-    store: PostgresMessageStore,
+    target: StageTarget,
     transaction: PostgresTransaction,
     requirements: Sequence[Requirement],
     clock: float,
 ) -> None:
     """Lock and bump the distinct target resource rows in sorted order, before any staging."""
-    connection = _checked(store, transaction, clock)
+    connection = _checked(target, transaction, clock)
     ordered = sorted({r.resource: r for r in requirements}.items())
     try:
         for resource, requirement in ordered:
             row = connection.execute(
-                store._q(
+                target.q(
                     "UPDATE {s}.messaging_resources SET publish_seq = publish_seq + 1"
                     " WHERE scope = %s AND resource = %s RETURNING topology"
                 ),
-                (store._scope, resource),
+                (target.scope, resource),
             ).fetchone()
             if row is None or row[0] != topology_digest(requirement):
                 raise MessagingError("binding_changed")
@@ -122,7 +132,7 @@ def lock_resources_sync(
 
 
 def stage_sync(
-    store: PostgresMessageStore,
+    target: StageTarget,
     transaction: PostgresTransaction,
     requirement: Requirement,
     message: OutgoingMessage,
@@ -132,10 +142,10 @@ def stage_sync(
     publisher: str,
 ) -> StagedPublication:
     """Write `message` and one delivery per subscription on the action's connection."""
-    connection = _checked(store, transaction, clock)
+    connection = _checked(target, transaction, clock)
     try:
         return _stage(
-            store,
+            target,
             connection,
             transaction,
             requirement,
@@ -153,9 +163,9 @@ def stage_sync(
 
 
 def _checked(
-    store: PostgresMessageStore, transaction: PostgresTransaction, clock: float
+    target: StageTarget, transaction: PostgresTransaction, clock: float
 ) -> psycopg.Connection[Any]:
-    if not transaction._issuer.owns(store):
+    if not transaction._issuer.owns(target):
         raise MessagingError("transaction_invalid")
     try:
         return transaction._usable(clock)
@@ -176,7 +186,7 @@ def _poison(
 
 
 def _stage(
-    store: PostgresMessageStore,
+    target: StageTarget,
     connection: psycopg.Connection[Any],
     transaction: PostgresTransaction,
     requirement: Requirement,
@@ -201,14 +211,14 @@ def _stage(
     accepted = now[0]
     expires = accepted + timedelta(milliseconds=limits.message_retention_ms)
     inserted = connection.execute(
-        store._q(
+        target.q(
             "INSERT INTO {s}.messaging_messages (scope, resource, message_id, profile,"
             " body, headers, correlation, causation, digest, accepted_at, expires_at,"
             " publisher) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT DO NOTHING RETURNING accepted_at"
         ),
         (
-            store._scope,
+            target.scope,
             requirement.resource,
             message.message_id,
             message.payload.profile,
@@ -224,11 +234,11 @@ def _stage(
     ).fetchone()
     if inserted is None:
         found = connection.execute(
-            store._q(
+            target.q(
                 "SELECT digest FROM {s}.messaging_messages"
                 " WHERE scope = %s AND resource = %s AND message_id = %s"
             ),
-            (store._scope, requirement.resource, message.message_id),
+            (target.scope, requirement.resource, message.message_id),
         ).fetchone()
         if found is None or found[0] != digest:
             raise MessagingError("id_conflict")
@@ -239,19 +249,19 @@ def _stage(
     ):
         raise MessagingError("limit_exceeded")
     pending = connection.execute(
-        store._q(
+        target.q(
             "SELECT COALESCE(SUM(payload_bytes), 0)::bigint"
             " FROM {s}.messaging_deliveries WHERE scope = %s AND resource = %s"
             " AND " + OPEN + " AND expires_at > %s"
             " AND NOT (attempt >= %s AND visible_at <= %s)"
         ),
-        (store._scope, requirement.resource, accepted, limits.max_attempts, accepted),
+        (target.scope, requirement.resource, accepted, limits.max_attempts, accepted),
     ).fetchone()
     assert pending is not None
     if pending[0] + size * len(requirement.subscriptions) > limits.max_pending_bytes:
         raise MessagingError("limit_exceeded")
     cursor = connection.execute(
-        store._q(
+        target.q(
             "INSERT INTO {s}.messaging_deliveries (delivery_id, scope, resource,"
             " message_id, subscription, state, visible_at, payload_bytes, expires_at)"
             " SELECT replace(gen_random_uuid()::text, '-', ''), scope, resource, %s,"
@@ -263,7 +273,7 @@ def _stage(
             accepted,
             size,
             expires,
-            store._scope,
+            target.scope,
             requirement.resource,
         ),
     )

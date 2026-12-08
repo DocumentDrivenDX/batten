@@ -10,6 +10,7 @@ from typing import Any, LiteralString
 import psycopg
 import pytest
 from batten.contracts import Actor, OperationCall
+from batten.umf_postgres.local import _emit
 from batten.umf_postgres.local._effects import Reply, parse_reply
 from batten.umf_postgres.local.app_worker import MULTI_FORMAT, AppWorkerPostgres
 from batten.umf_postgres.local.prepared import PreparedCommand
@@ -51,7 +52,9 @@ class Scripted(AppWorkerPostgres):
 
     def _evaluate(self, connection: Any, call: OperationCall) -> Reply:
         self.runs += 1
-        return parse_reply(self.raw, self.records, multi=self.multi)
+        return parse_reply(
+            self.raw, self.records, multi=self.multi, channels=self.channels
+        )
 
 
 @pytest.fixture
@@ -70,12 +73,25 @@ def database(pg_server: Any) -> str:
     return uri
 
 
-def worker(tmp_path: Path, uri: str, *, multi: bool) -> Scripted:
+CHANNELS = {
+    "timesheet-events": {
+        "resource": "timesheets",
+        "mode": "topic",
+        "subscriptions": ["audit", "billing"],
+        "profile": "json",
+    }
+}
+
+
+def worker(
+    tmp_path: Path, uri: str, *, multi: bool, channels: bool = False
+) -> Scripted:
     value = {
         "format": MULTI_FORMAT if multi else "umf.app.local-postgres/1",
         "records": RECORDS,
         "operations": ["submit"],
         "actors": [{"id": "ana", "key": "ana", "roles": []}],
+        **({"channels": CHANNELS} if channels else {}),
     }
     found = Scripted(tmp_path, PreparedCommand("0" * 64, value), tmp_path, tmp_path)
     found._uri = uri
@@ -191,3 +207,111 @@ async def test_profile_one_still_applies_one_effect_only(
     app.raw = reply(SUBMIT[:2], multi=False)
     assert (await app.invoke(call("k5"))).status == "uncertain"
     assert rows(database, "week") == [("w1", "open")]
+
+
+EMIT = {
+    "id": "week-submitted",
+    "channel": "timesheet-events",
+    "payload": {"type": "week.submitted", "week": "w1"},
+}
+
+
+def outbox(uri: str) -> tuple[list[str], int]:
+    with psycopg.connect(uri) as db:
+        ids = db.execute(
+            "SELECT message_id FROM batten_messaging.messaging_messages"
+        ).fetchall()
+        deliveries = db.execute(
+            "SELECT count(*) FROM batten_messaging.messaging_deliveries"
+        ).fetchone()
+    assert deliveries is not None
+    return [row[0] for row in ids], deliveries[0]
+
+
+@pytest.fixture
+def staged(database: str, tmp_path: Path) -> Scripted:
+    with psycopg.connect(database, autocommit=True) as db:
+        _emit.install(db, CHANNELS)
+        _emit.verify(db)
+    return worker(tmp_path, database, multi=True, channels=True)
+
+
+async def test_an_emitted_message_commits_with_the_rows_and_replays(
+    database: str, staged: Scripted
+) -> None:
+    staged.raw = reply(SUBMIT[:1], [EMIT])
+    done = await staged.invoke(call())
+    assert done.status == "succeeded"
+    (published,) = done.result["messages"]
+    assert published["channel"] == "timesheet-events"
+    assert outbox(database) == ([published["message_id"]], 2)  # one per subscription
+    again = await staged.invoke(call())
+    assert again.result["messages"] == [published] and staged.runs == 1
+    assert outbox(database) == ([published["message_id"]], 2)
+
+
+async def test_a_failing_effect_after_an_emit_rolls_back_the_outbox(
+    database: str, staged: Scripted
+) -> None:
+    orphan = {
+        "record": "entry",
+        "kind": "insert",
+        "values": {"id": "e9", "week": "nope"},
+    }
+    staged.raw = reply([SUBMIT[0], orphan], [EMIT])
+    refused = await staged.invoke(call())
+    assert (refused.status, refused.code) == ("precondition_failed", "FOREIGN_KEY")
+    assert outbox(database) == ([], 0)
+    assert rows(database, "week") == [("w1", "open")]
+
+
+async def test_message_ids_come_from_the_key_not_the_worker(
+    database: str, staged: Scripted
+) -> None:
+    staged.raw = reply(SUBMIT[:1], [EMIT])
+    first = await staged.invoke(call("k1"))
+    staged.raw = reply([], [{**EMIT, "id": "other"}])
+    second = await staged.invoke(call("k2"))
+    ids = {
+        first.result["messages"][0]["message_id"],
+        second.result["messages"][0]["message_id"],
+    }
+    assert len(ids) == 2
+    assert (
+        first.result["messages"][0]["message_id"]
+        == _emit.message_ids("submit", "ana", "k1", 0)[0]
+    )
+
+
+async def test_an_undeclared_channel_or_a_chosen_id_is_refused(
+    database: str, staged: Scripted
+) -> None:
+    for bad in (
+        {**EMIT, "channel": "elsewhere"},
+        {**EMIT, "message_id": "mine"},
+        {**EMIT, "payload": {}},
+    ):
+        staged.raw = reply(SUBMIT[:1], [bad])
+        refused = await staged.invoke(call("kx"))
+        assert refused.status == "uncertain"
+    assert outbox(database) == ([], 0)
+    assert rows(database, "week") == [("w1", "open")]
+
+
+async def test_a_command_without_channels_cannot_emit(
+    database: str, tmp_path: Path
+) -> None:
+    app = worker(tmp_path, database, multi=True)
+    app.raw = reply(SUBMIT[:1])
+    app.raw["messages"] = [EMIT]
+    refused = await app.invoke(call())
+    assert refused.status == "uncertain"
+    assert rows(database, "week") == [("w1", "open")]
+
+
+def test_verify_refuses_an_outbox_that_is_not_paired(database: str) -> None:
+    with psycopg.connect(database, autocommit=True) as db:
+        _emit.install(db, CHANNELS)
+        db.execute("UPDATE batten_guard.installation SET messaging_nonce = 'other'")
+        with pytest.raises(ValueError, match="proved"):
+            _emit.verify(db)

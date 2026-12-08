@@ -37,6 +37,7 @@ from psycopg import AsyncCursor
 
 from ._base import Clock, StoreBase, one
 from ._schema import COMPONENT, OPEN, MaintenanceReport, topology_digest
+from ._stage import StageTarget
 
 MAX_POLL_S = 1.0
 
@@ -59,6 +60,10 @@ class PostgresMessageStore(StoreBase):
         clock: Clock | None = None,
     ) -> None:
         super().__init__(source, scope, clock, poll_interval_ms)
+
+    @property
+    def stage_target(self) -> StageTarget:
+        return StageTarget(self._source.settings.schema, self._scope)
 
     # -- topology -----------------------------------------------------------------
 

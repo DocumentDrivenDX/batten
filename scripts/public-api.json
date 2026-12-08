@@ -746,8 +746,10 @@
     "StageIssuer",
     "StageLimits",
     "StagedPublication",
+    "StageTarget",
     "lock_resources_sync",
-    "stage_sync"
+    "stage_sync",
+    "topology_digest"
   ],
   "batten.postgres.permissions": [
     "COMPONENT",

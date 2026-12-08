@@ -52,7 +52,13 @@ ROOTS = {
     "asgi": ("contracts", "runtime", "permissions"),
     "lintel": ("contracts", "runtime"),
     "umf_postgres": ("contracts", "tables"),
-    "umf_postgres.local": ("contracts", "tables", "umf_postgres"),
+    "umf_postgres.local": (
+        "contracts",
+        "tables",
+        "umf_postgres",
+        "messaging",
+        "postgres.messaging",
+    ),
     "hosting.databricks": (
         "contracts",
         "asgi",

@@ -61,8 +61,10 @@ def run(store, conninfo, work, *, commit=True):
         connection.execute(
             sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(f"{SCHEMA}_runtime"))
         )
-        tx = StageIssuer(store).open(connection, actor="a", deadline=now + 20)
-        lock_resources_sync(store, tx, [QUEUE], now)
+        tx = StageIssuer(store.stage_target).open(
+            connection, actor="a", deadline=now + 20
+        )
+        lock_resources_sync(store.stage_target, tx, [QUEUE], now)
         work(connection, tx, now)
         if commit:
             connection.commit()
@@ -72,7 +74,16 @@ def run(store, conninfo, work, *, commit=True):
 def test_staged_messages_commit_with_the_transaction(store, store_database, pg_server):
     def work(connection, tx, now):
         for n in range(2):
-            stage_sync(store, tx, QUEUE, msg(f"m{n}"), LIMITS, StageLimits(), now, "p")
+            stage_sync(
+                store.stage_target,
+                tx,
+                QUEUE,
+                msg(f"m{n}"),
+                LIMITS,
+                StageLimits(),
+                now,
+                "p",
+            )
 
     run(store, store_database, work)
     assert count(pg_server, store_database, "messaging_messages") == 2
@@ -81,7 +92,9 @@ def test_staged_messages_commit_with_the_transaction(store, store_database, pg_s
 
 def test_a_rollback_removes_staged_messages(store, store_database, pg_server):
     def work(connection, tx, now):
-        stage_sync(store, tx, QUEUE, msg("m"), LIMITS, StageLimits(), now, "p")
+        stage_sync(
+            store.stage_target, tx, QUEUE, msg("m"), LIMITS, StageLimits(), now, "p"
+        )
         connection.rollback()
 
     run(store, store_database, work, commit=False)
@@ -92,10 +105,12 @@ def test_a_failed_stage_poisons_and_aborts_the_transaction(
     store, store_database, pg_server
 ):
     def work(connection, tx, now):
-        stage_sync(store, tx, QUEUE, msg("a"), LIMITS, StageLimits(), now, "p")
+        stage_sync(
+            store.stage_target, tx, QUEUE, msg("a"), LIMITS, StageLimits(), now, "p"
+        )
         with pytest.raises(MessagingError) as refused:
             stage_sync(
-                store,
+                store.stage_target,
                 tx,
                 QUEUE,
                 msg("b", b"x" * 10),
@@ -106,7 +121,9 @@ def test_a_failed_stage_poisons_and_aborts_the_transaction(
             )
         assert refused.value.code == "limit_exceeded"
         with pytest.raises(MessagingError) as again:
-            stage_sync(store, tx, QUEUE, msg("c"), LIMITS, StageLimits(), now, "p")
+            stage_sync(
+                store.stage_target, tx, QUEUE, msg("c"), LIMITS, StageLimits(), now, "p"
+            )
         assert again.value.code == "transaction_invalid"
         with pytest.raises(psycopg.errors.InFailedSqlTransaction):
             connection.execute("SELECT 1")
@@ -119,14 +136,37 @@ def test_a_conflicting_id_in_one_transaction_is_refused(
     store, store_database, pg_server
 ):
     def work(connection, tx, now):
-        stage_sync(store, tx, QUEUE, msg("m", b"1"), LIMITS, StageLimits(), now, "p")
+        stage_sync(
+            store.stage_target,
+            tx,
+            QUEUE,
+            msg("m", b"1"),
+            LIMITS,
+            StageLimits(),
+            now,
+            "p",
+        )
         same = stage_sync(
-            store, tx, QUEUE, msg("m", b"1"), LIMITS, StageLimits(), now, "p"
+            store.stage_target,
+            tx,
+            QUEUE,
+            msg("m", b"1"),
+            LIMITS,
+            StageLimits(),
+            now,
+            "p",
         )
         assert same.message_id == "m"
         with pytest.raises(MessagingError) as refused:
             stage_sync(
-                store, tx, QUEUE, msg("m", b"2"), LIMITS, StageLimits(), now, "p"
+                store.stage_target,
+                tx,
+                QUEUE,
+                msg("m", b"2"),
+                LIMITS,
+                StageLimits(),
+                now,
+                "p",
             )
         assert refused.value.code == "id_conflict"
 
@@ -136,10 +176,26 @@ def test_a_conflicting_id_in_one_transaction_is_refused(
 
 def test_per_action_limits_refuse(store, store_database, pg_server):
     def work(connection, tx, now):
-        stage_sync(store, tx, QUEUE, msg("a"), LIMITS, StageLimits(1, 100), now, "p")
+        stage_sync(
+            store.stage_target,
+            tx,
+            QUEUE,
+            msg("a"),
+            LIMITS,
+            StageLimits(1, 100),
+            now,
+            "p",
+        )
         with pytest.raises(MessagingError) as refused:
             stage_sync(
-                store, tx, QUEUE, msg("b"), LIMITS, StageLimits(1, 100), now, "p"
+                store.stage_target,
+                tx,
+                QUEUE,
+                msg("b"),
+                LIMITS,
+                StageLimits(1, 100),
+                now,
+                "p",
             )
         assert refused.value.code == "limit_exceeded"
 
