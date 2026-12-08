@@ -62,11 +62,21 @@ volume. It is stdlib only: the host supplies a `FilesApi` (one blocking request 
 `batten.hosting.databricks` supplies the `http.client` transport and the operator's
 `volumesBinding`. Tests run it against `batten.databricks.volumes.fake.FakeFilesApi`, which models
 only documented behaviour; every assumption about what the service does is a named switch there.
-**It has not worked against a workspace.** On the dev workspace (2026-12-08) every Files API 3.0 call was refused or answered 404: the service says the 3.0 API is not enabled, and an administrator must switch that preview on. Probes P1 to P14 (`batten.hosting.databricks._probes`)
-ask what the service really does; until a run changes `PROVEN_ON_WORKSPACE`, the adapter claims
-only reads, ranges, digest-verified transfers and multipart upload. A requirement for
-`create_only`, `conditional_replace` or `conditional_delete` is refused at admission, and
-atomic publication and `resumable_upload` are not offered.
+**Two Files API versions are supported; the host picks one** (`FilesHost.bounds.api` and the
+binding's `files_api`, which must agree). 3.0 (Beta) adds conditional requests, multipart upload
+and ETags, but it is a preview an administrator must enable: on the dev workspace
+(2026-12-08) every 3.0 call answered `PERMISSION_DENIED` ("not enabled"), so none of its
+behaviour is proven and the adapter claims only reads, ranges, digest-verified transfers and
+multipart upload there, refusing `create_only`, `conditional_replace` and `conditional_delete`
+(`PROVEN_ON_WORKSPACE`). **2.0 works against a real workspace** (smoke run
+`scripts/probes/volumes_smoke.py --api 2.0`: write, stat, ranged read, overwrite, streamed
+write, list, delete). It offers `read_range` only: no ETag (objects carry no version), no
+conditional writes (concurrent unconditional writes both succeed), no multipart, and no atomic
+publication: a read during an overwrite can break off mid-body (`io_failure`; retry it). Keys
+containing a tab, or ending in a dot, are refused by the service. Directory deletion needs an
+empty directory. Probes P1 to P14 (`batten.hosting.databricks._probes`, `--api 2.0|3.0`) ask what
+the service really does; until a run on a 3.0-enabled workspace changes `PROVEN_ON_WORKSPACE`,
+that is all 3.0 claims.
 
 - **Credential.** The default is the signed-in person's own forwarded token (`authority_ref`
   absent or `person`). Background jobs, batches and service callers have no person and are

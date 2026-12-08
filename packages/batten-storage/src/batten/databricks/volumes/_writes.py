@@ -101,11 +101,21 @@ async def put_object(
     try:
         if not 200 <= response.status < 300:
             raise refusal(response.status, matches=isinstance(condition, Matches))
-        tag = etag(response)
+        # 3.0 names the version it wrote; a missing ETag there is a failure. 2.0 never sends
+        # one (probed on a workspace), so a write returns no version and no validator.
+        tag = (
+            etag(response) if api.bounds.api == "3.0" else response.headers.get("etag")
+        )
     finally:
         drain(response)
     attempt.count("bytes_written", len(data))
-    info = ObjectInfo(key, len(data), None, mint(key, tag), "content")
+    info = ObjectInfo(
+        key,
+        len(data),
+        None,
+        mint(key, tag) if tag else None,
+        "content" if tag else None,
+    )
     return WriteReceipt(info, verification)
 
 
