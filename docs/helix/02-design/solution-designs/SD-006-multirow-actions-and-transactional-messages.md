@@ -38,20 +38,43 @@ list of row changes plus a bounded list of messages, all applied in the same tra
 receipt, and the messaging-store entry point that lets the host write publish intents (an outbox) in
 that transaction.
 
-## Scope: what Batten builds first, and what is UMF direction
+## Governing spec: Batten implements UMF as written
 
-This note grew while it was reviewed with the UMF and Fireweed owners (umf#198). Not everything in
-it is needed to answer the Studio author. Read it in three tiers:
+The UMF author's direction is that Batten implements directly against UMF's action specification and
+does not define a parallel vocabulary. The governing documents are `umf.actions` (CONTRACT-900) and
+its first executable profile `umf.actions.tx/1` (CONTRACT-901, with `rules/1`, `keys/1`, `roles/1`) in
+`DocumentDrivenDX/umf`; `bulk/1` (CONTRACT-904) is the separate answer for very large sets. Where
+this note and UMF differ, UMF is right and this note is corrected. Nothing here waits on umf#198;
+that issue records proposals for things the spec does not yet define, and none of them is a
+precondition for Batten's work.
 
-| Tier | Content | Where in this note |
-| --- | --- | --- |
-| **v1, Batten** (the answer to the question) | Ordered `effects` (key-addressed `insert`, `update`, `delete`) plus `messages` in the one action transaction; single receipt with message IDs; profile `/2`; same-database proof and `StageIssuer`; permission kind `messaging/stage/<resource>`; per-action count and byte limits; clean refusals commit a receipt; commit-unknown is `uncertain`; TP-1 to TP-11 | sections 3.1 to 3.5, 3.6, 3.7, 4, 5, 6, 8 |
-| **v1.1, Batten** (valuable, separable) | `where`, `expect`, `limit` and `assert` effects; recording deterministic rejections through a savepoint; `issued_at`, horizon and receipt retention | 3.2 (`where`, `assert`), 3.6a |
-| **UMF direction** (proposed in umf#198, nothing Batten ships) | `tx/2`, `umf.actions.sets/1`, the isolation, evaluation and predicate-protection profile, `emit` in `umf.actions`, shared fixtures | section 11, 10 |
+What the spec already gives, which Batten implements and does not invent:
 
-A worker that lists every key it read from its snapshot needs none of v1.1: "submit a week and lock
-its entries" is one `update` per entry. `where` effects and the horizon exist so a later UMF profile
-can share the vocabulary with Fireweed without a second redesign.
+| UMF (CONTRACT-900/901) | Batten implementation |
+| --- | --- |
+| An action is one store transaction: guard decision, an ordered recipe of effects (`create`, `set`, `delete`, `link`, `unlink`) across up to 128 frames and 256 effects, verification, receipt and "any outbox fact" commit together | `AppWorkerPostgres._write`: lift the "at most one effect, one row each" rule to the spec's bounds (section 3) |
+| Caller key, replay, `lookup`, `indeterminate`, `Committed {changes, receipt, verification}` | The existing `batten_guard.receipts` row, extended to hold the whole committed result (3.6) |
+| Frames freeze selected identities; effects must stay inside them | The host builds every statement from the prepared declaration, never from worker text |
+| Preconditions with named rejections; postconditions fail with full rollback | Worker refusal commits a refusal receipt; postcondition failure rolls back |
+| `atomicity: single-store`; cross-store effects refuse | The same-database proof for messages (4.3) |
+| An outbox fact commits with the changes; typed events are a separate integration contract | Messages (section 4), a Batten host obligation until UMF defines an event effect |
+
+What is Batten's own, because it is a host concern and not UMF's: identity and the permission
+ledger, guard-role grants, the messaging store and its limits, and the mapping of UMF statuses to
+`OperationOutcome`.
+
+**Implement now:** sections 1 to 8 as they apply to the spec: several effects in one transaction,
+one receipt with message IDs, the same-database proof and `StageIssuer`, permission kind
+`messaging/stage/<resource>`, per-action count and byte limits, committed refusal receipts, unknown
+COMMIT as `uncertain`, TP-1 to TP-11. The recommendations in section 9 are the working decisions; none
+is a gate.
+
+**Not implemented unless UMF defines them:** the extras this note explored with the Fireweed
+review: set-selecting `where` effects with `expect` and `limit`, an `assert` effect, `issued_at` and a
+horizon, `tx/2`, `sets/1`, predicate-protection and evaluation profiles, and `step`. They stay in the
+text as design notes marked informational. The compiler's worker reply (today `insert`, `update`,
+`delete`) follows whatever the UMF compiler emits; Batten lifts its own count limit and checks each
+effect against the declaration.
 
 ## 1. What the code does today (verified)
 
@@ -237,6 +260,8 @@ bundle at admission rather than failing an action at run time.
 
 ### 3.2 Per-effect rules
 
+*Implemented: key-addressed `insert`, `update` and `delete`, each exactly one row. The `where`, `expect`, `limit` and `assert` parts of this section are informational (see "Governing spec"); UMF's spec governs and defines no set-selecting effect.*
+
 | Kind | Required fields | Rows changed | Notes |
 | --- | --- | --- | --- |
 | `insert` | `record`, `values` (all non-null columns without defaults) | exactly 1 | Primary key is in `values`. |
@@ -337,6 +362,8 @@ unchanged (identity, operation, inputs), so one receipt covers the whole action.
 store is a fresh installation (the guard never migrates), so no old-shape receipt is read.
 
 ### 3.6a Receipt retention
+
+*Informational: not implemented unless UMF defines `issued_at` and a horizon. Today's guard keeps receipts and never prunes.*
 
 Replay only works while the receipt exists. A pruned receipt would let an old retry run the action
 a second time. The Fireweed DSL closes that with an `issued_at` on each request and a per-space
@@ -907,6 +934,8 @@ profile `/2`:
 
 ## 9. Open questions
 
+None of these blocks implementation. Each recommendation is the working decision unless the UMF author says otherwise.
+
 1. **Same row twice in one reply.** (Fireweed lets later statements see earlier ones and allows it.) Recommend: reject in v1 (section 3.3). Relaxing later is
    compatible; tightening later is not.
 2. **One transaction for the whole action, or per-effect-group partial success?** Recommend all or
@@ -1013,7 +1042,11 @@ What is deliberately not taken: Fireweed runs at read-committed isolation with r
 deadlocks, while Batten's action runs `SERIALIZABLE` under an advisory lock, so its concurrency
 rules do not carry over; and its queues are its own tables, not Batten's messaging store.
 
-## 11. Defining the shared vocabulary in UMF
+## 11. Informational: possible UMF extensions (umf#198)
+
+This section is not a dependency. It records what the Batten work would suggest to UMF if the UMF author wants it.
+
+### Notes
 
 I read the UMF repository (`DocumentDrivenDX/umf`, docs under `docs/helix/02-design/contracts/`)
 after the first draft of this section. UMF **already owns a transactional action vocabulary**, so the
