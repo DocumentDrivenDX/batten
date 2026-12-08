@@ -272,6 +272,8 @@ Recovery uses the same ID through `lookup`, requiring `idempotent_publish` too.
 Acknowledgement is not transaction-enlisted in version 1.
 
 No current Batten contract establishes a UMF table-action transaction issuer.
+Proposed, not built: [SD-006](../solution-designs/SD-006-multirow-actions-and-transactional-messages.md) designs a host-owned bridge for `transactional_publish`.
+
 Consequently that composition MUST refuse `transactional_publish` until its exact
 public executor bridge and native evidence exist. Two connections to the same
 database, a Lakebase binding or an UMF `single-store` declaration are insufficient.
