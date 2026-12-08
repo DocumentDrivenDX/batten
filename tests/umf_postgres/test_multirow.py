@@ -6,11 +6,11 @@ import secrets
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, LiteralString
+from typing import Any, LiteralString, cast
 
 import psycopg
 import pytest
-from batten.contracts import Actor, OperationCall
+from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.umf_postgres.local import _emit
 from batten.umf_postgres.local._effects import Reply, parse_reply
 from batten.umf_postgres.local.app_worker import MULTI_FORMAT, AppWorkerPostgres
@@ -229,6 +229,10 @@ EMIT = {
 }
 
 
+def sent(outcome: OperationOutcome) -> list[dict[str, str]]:
+    return cast(list[dict[str, str]], outcome.result["messages"])
+
+
 def outbox(uri: str) -> tuple[list[str], int]:
     with psycopg.connect(uri) as db:
         ids = db.execute(
@@ -255,11 +259,11 @@ async def test_an_emitted_message_commits_with_the_rows_and_replays(
     staged.raw = reply(SUBMIT[:1], [EMIT])
     done = await staged.invoke(call())
     assert done.status == "succeeded"
-    (published,) = done.result["messages"]
+    (published,) = sent(done)
     assert published["channel"] == "timesheet-events"
     assert outbox(database) == ([published["message_id"]], 2)  # one per subscription
     again = await staged.invoke(call())
-    assert again.result["messages"] == [published] and staged.runs == 1
+    assert sent(again) == [published] and staged.runs == 1
     assert outbox(database) == ([published["message_id"]], 2)
 
 
@@ -286,13 +290,12 @@ async def test_message_ids_come_from_the_key_not_the_worker(
     staged.raw = reply([], [{**EMIT, "id": "other"}])
     second = await staged.invoke(call("k2"))
     ids = {
-        first.result["messages"][0]["message_id"],
-        second.result["messages"][0]["message_id"],
+        sent(first)[0]["message_id"],
+        sent(second)[0]["message_id"],
     }
     assert len(ids) == 2
     assert (
-        first.result["messages"][0]["message_id"]
-        == _emit.message_ids("submit", "ana", "k1", 0)[0]
+        sent(first)[0]["message_id"] == _emit.message_ids("submit", "ana", "k1", 0)[0]
     )
 
 

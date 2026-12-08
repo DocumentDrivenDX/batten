@@ -98,10 +98,7 @@ def install(
     connection.execute(f"GRANT USAGE ON SCHEMA {SCHEMA} TO batten_guard_runner")
     for table, privileges in _GRANTS:
         connection.execute(
-            cast(
-                LiteralString,
-                f"GRANT {privileges} ON {SCHEMA}.{table} TO batten_guard_runner",
-            )
+            f"GRANT {privileges} ON {SCHEMA}.{table} TO batten_guard_runner"
         )
     resources = {r.resource: r for r in requirements(channels).values()}
     for resource, requirement in resources.items():
