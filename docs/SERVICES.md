@@ -89,6 +89,7 @@ are tested, but no sandbox or egress proxy ships, so nothing can render.
 | browser | `batten.browser`, `batten.browser.conformance` | shipped | novirhyza-batten | Declared render sources and the operator's per-source approval: a required sandbox, profile pin, proxy and approver; exact public hostnames and path prefixes; limits a declaration can only lower; per-source concurrency, rate, suspension and refusal alerts; uniform refusals after a fixed floor; output type and size checks; audit without paths or content; and the adversarial conformance catalogue. | Tested against a fake sandbox here; the local provider in the chromium module has passed the conformance cases, the Databricks host has not run one on a workspace |
 | chromium | `batten.chromium`, `batten.chromium.config`, `batten.chromium.qualify` | shipped | novirhyza-batten-local | The local host's headless browser provider: chrome-headless-shell on a DevTools pipe behind a per-job CONNECT-only proxy and request interception, a sha256-pinned binary, a scrubbed child environment, a memory and process watchdog, provider-computed binding strings, and a runner for the conformance catalogue against a loopback HTTPS fixture. | Qualified on macOS only; no browser build is pinned in pins.json, so an operator supplies the binary and its sha256; Real-browser tests are integration tests and need a Playwright-installed chrome-headless-shell |
 | umf-validation | none | designed | none | Native validation of application, module and UI UMF documents and projection of their metadata (proposed batten.umf). | Proposed in architecture.md; not built |
+| typescript-hooks | none | designed | none | Application hooks written in TypeScript: an operator-admitted ES module run in a Node process per call, reaching capabilities only through the host over a versioned protocol (proposed node_hook). | Proposed in SD-007; not built |
 | packaging | none | designed | none | Wheel metadata, artifact verification, digest and dependency checks (proposed batten.packaging). | Proposed in architecture.md; not built |
 | testing | none | designed | none | Portable doubles, outcome recorders and public-port conformance runners (proposed batten.testing). | Proposed in architecture.md; not built |
 | workers | none | designed | none | Worker transport, signed authority envelope, process supervision and limits (proposed batten.workers). | Proposed in architecture.md; not built |
@@ -154,6 +155,7 @@ table port plus the UMF/Weft provider.
 | permission-requests | shipped | `docs/helix/guide/developer/permission-requests.md` | CONTRACT-027 |
 | vector-search | shipped | `docs/helix/guide/developer/vector-search.md` | CONTRACT-026 |
 | umf-validation | designed | none | CONTRACT-003 |
+| typescript-hooks | designed | none | CONTRACT-003 |
 | packaging | designed | none | none |
 | testing | designed | none | none |
 | workers | designed | none | none |
