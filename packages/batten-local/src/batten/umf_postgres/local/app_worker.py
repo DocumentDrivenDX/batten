@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from subprocess import SubprocessError, run
 from typing import Any, cast
@@ -21,6 +24,17 @@ from .prepared import GuardedPostgres, PreparedCommand
 
 _MAX_MESSAGE = 4 * 1024 * 1024
 MULTI_FORMAT = "umf.app.local-postgres/2"
+RETENTION_MS = 86_400_000
+FUTURE_SKEW_MS = 300_000
+_UTC = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z")
+
+
+class _Rejected(Exception):
+    """A business rejection the keyed receipt records (CONTRACT-911)."""
+
+    def __init__(self, code: str, index: int | None, phase: str) -> None:
+        super().__init__(code)
+        self.code, self.index, self.phase = code, index, phase
 
 
 class AppWorkerPostgres(GuardedPostgres):
@@ -45,11 +59,32 @@ class AppWorkerPostgres(GuardedPostgres):
         self.channels: dict[str, dict[str, Any]] = (
             dict(command.value.get("channels", {})) if self.multi else {}
         )
+        self.retention = timedelta(
+            milliseconds=command.value.get("retention_ms", RETENTION_MS)
+        )
+        self.future_skew = timedelta(
+            milliseconds=command.value.get("future_skew_ms", FUTURE_SKEW_MS)
+        )
+        self.clock: Callable[[], datetime] | None = None  # tests; else the database's
 
     def _install(
         self, connection: psycopg.Connection[Any], steps: list[str], *, seed: bool
     ) -> None:
         super()._install(connection, steps, seed=seed)
+        if self.multi:
+            connection.execute(
+                "ALTER TABLE batten_guard.receipts ADD COLUMN issued_at timestamptz"
+            )
+            connection.execute(
+                "CREATE TABLE batten_guard.receipt_horizon (id boolean PRIMARY KEY"
+                " DEFAULT TRUE CHECK (id), horizon timestamptz NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO batten_guard.receipt_horizon (horizon) VALUES ('epoch')"
+            )
+            connection.execute(
+                "GRANT SELECT ON batten_guard.receipt_horizon TO batten_guard_runner"
+            )
         if self.channels:
             _emit.install(connection, self.channels)
 
@@ -120,13 +155,68 @@ class AppWorkerPostgres(GuardedPostgres):
             status = "unavailable" if read else "uncertain"
             return OperationOutcome(status, key, {}, "provider_unconfirmed")
 
+    async def prune(self) -> int:
+        """Delete receipts older than the retention window and advance the horizon with them.
+
+        Both happen in one transaction that holds the action lock, so admission cannot run an
+        expired invocation whose receipt is gone. Returns the receipts removed."""
+        return await settled(self._prune)
+
+    def _prune(self) -> int:
+        with psycopg.connect(self._uri) as connection:
+            connection.execute("SELECT pg_advisory_xact_lock(170086)")
+            cutoff = self._now(connection) - self.retention
+            connection.execute(
+                "UPDATE batten_guard.receipt_horizon SET horizon = GREATEST(horizon, %s)",
+                (cutoff,),
+            )
+            removed = connection.execute(
+                "DELETE FROM batten_guard.receipts WHERE issued_at < %s", (cutoff,)
+            )
+            return removed.rowcount
+
+    def _now(self, connection: psycopg.Connection[Any]) -> datetime:
+        if self.clock is not None:
+            return self.clock()
+        row = connection.execute("SELECT clock_timestamp()").fetchone()
+        assert row is not None
+        return cast(datetime, row[0])
+
+    def _admit_issued(
+        self, connection: psycopg.Connection[Any], call: OperationCall
+    ) -> OperationOutcome | None:
+        """Refuse a missing, malformed, future or expired `issued_at` before any receipt is read."""
+        key = call.key or ""
+        if _UTC.fullmatch(call.issued_at or "") is None:
+            return OperationOutcome("invalid", key, {}, "invalid")
+        issued = self._issued(call)
+        now = self._now(connection)
+        if issued > now + self.future_skew:
+            return OperationOutcome("invalid", key, {}, "invalid")
+        row = connection.execute(
+            "SELECT horizon FROM batten_guard.receipt_horizon"
+        ).fetchone()
+        floor = now - self.retention
+        if row is not None and row[0] > floor:
+            floor = row[0]
+        if issued < floor:
+            return OperationOutcome("invalid", key, {}, "receipt_expired")
+        return None
+
     def _write(
         self, connection: psycopg.Connection[Any], call: OperationCall
     ) -> OperationOutcome:
         key = call.key or ""
+        if self.multi and (refused := self._admit_issued(connection, call)):
+            return refused
         binding = hashlib.sha256(
             json.dumps(
-                [self._receipt_identity(call), call.operation, dict(call.inputs)],
+                [
+                    self._receipt_identity(call),
+                    call.operation,
+                    dict(call.inputs),
+                    *([call.issued_at] if self.multi else []),
+                ],
                 sort_keys=True,
             ).encode()
         ).hexdigest()
@@ -150,34 +240,86 @@ class AppWorkerPostgres(GuardedPostgres):
             return _result(key, prior[1], "recovered")
         if call.phase == "observe":
             return OperationOutcome("uncertain", key, {}, "outcome_not_observed")
+        return self._commit(connection, call, binding)
+
+    def _commit(
+        self, connection: psycopg.Connection[Any], call: OperationCall, binding: str
+    ) -> OperationOutcome:
+        key = call.key or ""
         reply = self._evaluate(connection, call)
         if reply.messages and not self.channels:
             raise ValueError("this prepared command declares no channels")
-        applied = (
-            {"effects": len(reply.effects), "messages": []} if self.multi else None
-        )
-        for effect in reply.effects:
-            self._apply(connection, effect)
-        stored: object = reply.outcome
-        if self.multi and applied is not None:
-            applied["messages"] = _emit.stage_all(
-                connection,
-                self.channels,
-                reply.messages,
-                operation=call.operation,
-                actor=call.actor.subject,
-                key=key,
+        if not self.multi:
+            for effect in reply.effects:
+                self._apply(connection, effect)
+            response = _result(key, reply.outcome, "applied")
+            connection.execute(
+                "INSERT INTO batten_guard.receipts (key, binding, result) VALUES (%s, %s, %s)",
+                (key, binding, Jsonb(reply.outcome)),
             )
-            # Deferrable constraints are checked here, inside the transaction, so a
-            # violation is a rollback and never an unknown commit.
-            connection.execute("SET CONSTRAINTS ALL IMMEDIATE")
-            stored = {"v": 2, **applied, "outcome": reply.outcome}
-        response = _result(key, reply.outcome, "applied", applied)
+            return response
+        applied: dict[str, Any] = {"effects": len(reply.effects), "messages": []}
+        outcome = reply.outcome
+        try:
+            # A savepoint isolates the business work, so a recognised rejection rolls back
+            # here and its receipt still commits.
+            with connection.transaction():
+                applied["messages"] = self._apply_all(connection, call, reply)
+        except _Rejected as rejected:
+            outcome = {
+                "ok": False,
+                "code": rejected.code,
+                "phase": rejected.phase,
+                **({"index": rejected.index} if rejected.index is not None else {}),
+            }
+            applied = {"effects": 0, "messages": []}
+        response = _result(key, outcome, "applied", applied)
         connection.execute(
-            "INSERT INTO batten_guard.receipts (key, binding, result) VALUES (%s, %s, %s)",
-            (key, binding, Jsonb(stored)),
+            "INSERT INTO batten_guard.receipts (key, binding, result, issued_at)"
+            " VALUES (%s, %s, %s, %s)",
+            (
+                key,
+                binding,
+                Jsonb({"v": 2, **applied, "outcome": outcome}),
+                self._issued(call),
+            ),
         )
         return response
+
+    def _issued(self, call: OperationCall) -> datetime:
+        found = _UTC.fullmatch(call.issued_at or "")
+        assert found is not None  # admitted by `_admit_issued`
+        return datetime.fromisoformat(found[1]).replace(tzinfo=UTC) + timedelta(
+            microseconds=int((found[2] or "0").ljust(9, "0")[:6])
+        )
+
+    def _apply_all(
+        self, connection: psycopg.Connection[Any], call: OperationCall, reply: Reply
+    ) -> list[dict[str, str]]:
+        for index, effect in enumerate(reply.effects):
+            try:
+                self._apply(connection, effect)
+            except psycopg.errors.ForeignKeyViolation:
+                raise _Rejected("FOREIGN_KEY", index, "effect") from None
+            except psycopg.errors.UniqueViolation:
+                raise _Rejected("DUPLICATE_KEY", index, "effect") from None
+        published = _emit.stage_all(
+            connection,
+            self.channels,
+            reply.messages,
+            operation=call.operation,
+            actor=call.actor.subject,
+            key=call.key or "",
+        )
+        try:
+            # Deferrable constraints are checked here, inside the transaction, so a
+            # violation is a rejection and never an unknown commit.
+            connection.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        except psycopg.errors.ForeignKeyViolation:
+            raise _Rejected("FOREIGN_KEY", None, "constraint-check") from None
+        except psycopg.errors.UniqueViolation:
+            raise _Rejected("DUPLICATE_KEY", None, "constraint-check") from None
+        return published
 
     def _evaluate(
         self, connection: psycopg.Connection[Any], call: OperationCall

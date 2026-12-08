@@ -93,11 +93,17 @@ class Routes:
         if actor is None:
             return JSONResponse({"status": "denied", "code": "denied"}, status_code=403)
         value = await body(request, self.max_body_bytes)
-        if not {"inputs"} <= set(value) <= {"inputs", "key", "phase"} or not isinstance(
-            value["inputs"], dict
-        ):
+        if not {"inputs"} <= set(value) <= {
+            "inputs",
+            "key",
+            "phase",
+            "issued_at",
+        } or not isinstance(value["inputs"], dict):
             return JSONResponse({"status": "invalid"}, status_code=400)
         key, phase = (value.get("key"), value.get("phase", "invoke"))
+        issued_at = value.get("issued_at")
+        if issued_at is not None and not isinstance(issued_at, str):
+            return JSONResponse({"status": "invalid"}, status_code=400)
         if (
             key is not None
             and (not isinstance(key, str))
@@ -111,6 +117,7 @@ class Routes:
             actor,
             key,
             phase,
+            issued_at=issued_at,
         )
         outcome = await self.host.invoke(call)
         codes = {

@@ -201,6 +201,7 @@ async def _run(
                     actor,
                     args.key,
                     args.phase,
+                    issued_at=args.issued_at,
                 )
             )
         print(json.dumps(asdict(outcome), ensure_ascii=False))

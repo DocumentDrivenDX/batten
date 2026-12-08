@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, LiteralString
 
@@ -37,7 +38,12 @@ INSERT INTO app_data.week VALUES ('w1', 'open');
 INSERT INTO app_data.entry VALUES ('e1', 'w1', false), ('e2', 'w1', false);
 CREATE SCHEMA batten_guard;
 CREATE TABLE batten_guard.receipts
-  (key text PRIMARY KEY, binding text NOT NULL, code text, result jsonb);
+  (key text PRIMARY KEY, binding text NOT NULL, code text, result jsonb,
+   issued_at timestamptz);
+CREATE TABLE batten_guard.receipt_horizon
+  (id boolean PRIMARY KEY DEFAULT TRUE CHECK (id), horizon timestamptz NOT NULL);
+INSERT INTO batten_guard.receipt_horizon VALUES (TRUE, 'epoch');
+GRANT SELECT ON batten_guard.receipt_horizon TO batten_guard_runner;
 GRANT USAGE ON SCHEMA app_data, batten_guard TO batten_guard_runner;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app_data TO batten_guard_runner;
 GRANT SELECT, INSERT ON batten_guard.receipts TO batten_guard_runner;
@@ -95,11 +101,16 @@ def worker(
     }
     found = Scripted(tmp_path, PreparedCommand("0" * 64, value), tmp_path, tmp_path)
     found._uri = uri
+    found.clock = lambda: NOW
     return found
 
 
-def call(key: str = "k1") -> OperationCall:
-    return OperationCall("submit", {}, Actor("ana"), key)
+NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+ISSUED = "2026-01-15T12:00:00Z"
+
+
+def call(key: str = "k1", issued_at: str = ISSUED) -> OperationCall:
+    return OperationCall("submit", {}, Actor("ana"), key, issued_at=issued_at)
 
 
 def reply(
@@ -152,7 +163,9 @@ async def test_several_effects_commit_together_and_replay(
         "recovered",
     )
     assert app.runs == 1  # the replay did not run the worker
-    changed = await app.invoke(OperationCall("submit", {"x": "1"}, Actor("ana"), "k1"))
+    changed = await app.invoke(
+        OperationCall("submit", {"x": "1"}, Actor("ana"), "k1", issued_at=ISSUED)
+    )
     assert changed.code == "invocation_conflict"
 
 
@@ -315,3 +328,92 @@ def test_verify_refuses_an_outbox_that_is_not_paired(database: str) -> None:
         db.execute("UPDATE batten_guard.installation SET messaging_nonce = 'other'")
         with pytest.raises(ValueError, match="proved"):
             _emit.verify(db)
+
+
+ORPHAN = {"record": "entry", "kind": "insert", "values": {"id": "e9", "week": "nope"}}
+
+
+async def test_a_constraint_rejection_is_recorded_and_replays(
+    database: str, tmp_path: Path
+) -> None:
+    app = worker(tmp_path, database, multi=True)
+    app.raw = reply([SUBMIT[0], ORPHAN])
+    first = await app.invoke(call())
+    assert (first.status, first.code, first.result["status"]) == (
+        "precondition_failed",
+        "FOREIGN_KEY",
+        "rejected",
+    )
+    assert first.result["phase"] == "constraint-check"
+    assert rows(database, "week") == [("w1", "open")]
+    with psycopg.connect(database) as db:  # the condition changes; the answer must not
+        db.execute("INSERT INTO app_data.week VALUES ('nope', 'open')")
+    app.raw = reply(SUBMIT[:1])
+    again = await app.invoke(call())
+    assert (again.status, again.code, again.result["status"]) == (
+        "precondition_failed",
+        "FOREIGN_KEY",
+        "recovered",
+    )
+    assert app.runs == 1
+
+
+async def test_an_immediate_violation_names_the_effect_index(
+    database: str, tmp_path: Path
+) -> None:
+    app = worker(tmp_path, database, multi=True)
+    duplicate = {
+        "record": "entry",
+        "kind": "insert",
+        "values": {"id": "e1", "week": "w1"},
+    }
+    app.raw = reply([SUBMIT[0], duplicate])
+    refused = await app.invoke(call())
+    assert (refused.code, refused.result["index"], refused.result["phase"]) == (
+        "DUPLICATE_KEY",
+        1,
+        "effect",
+    )
+    assert rows(database, "week") == [("w1", "open")]
+
+
+async def test_issued_at_is_required_and_bounded(database: str, tmp_path: Path) -> None:
+    app = worker(tmp_path, database, multi=True)
+    app.raw = reply(SUBMIT[:1])
+    for bad in (
+        "",
+        "2026-01-15 12:00:00",
+        "2026-01-15T12:10:00Z",
+    ):  # none, form, future
+        refused = await app.invoke(call("kb", bad))
+        assert (refused.status, refused.code) == ("invalid", "invalid")
+    skewed = await app.invoke(call("ks", "2026-01-15T12:04:59Z"))
+    assert skewed.status == "succeeded"
+    assert rows(database, "week") == [("w1", "submitted")]
+
+
+async def test_a_different_issued_at_conflicts_with_the_retained_key(
+    database: str, tmp_path: Path
+) -> None:
+    app = worker(tmp_path, database, multi=True)
+    app.raw = reply(SUBMIT[:1])
+    assert (await app.invoke(call())).status == "succeeded"
+    other = await app.invoke(call("k1", "2026-01-15T12:00:01Z"))
+    assert other.code == "invocation_conflict"
+    assert (await app.invoke(call())).result["status"] == "recovered"
+
+
+async def test_pruning_advances_the_horizon_and_expiry_survives_a_clock_rewind(
+    database: str, tmp_path: Path
+) -> None:
+    app = worker(tmp_path, database, multi=True)
+    app.raw = reply(SUBMIT[:1])
+    assert (await app.invoke(call())).status == "succeeded"
+    app.clock = lambda: datetime(2026, 1, 17, 12, 0, tzinfo=UTC)
+    assert await app.prune() == 1
+    expired = await app.invoke(call())
+    assert (expired.status, expired.code) == ("invalid", "receipt_expired")
+    app.clock = lambda: datetime(2026, 1, 15, 12, 5, tzinfo=UTC)  # the clock runs back
+    rewound = await app.invoke(call())
+    assert rewound.code == "receipt_expired"
+    assert app.runs == 1  # the worker never ran for the expired retry

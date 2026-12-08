@@ -162,6 +162,7 @@ class OperationCall:
     phase: str = "invoke"
     scope: ExecutionScope | None = None
     confirmation: str | None = None
+    issued_at: str | None = None  # UTC RFC 3339 `Z`, with a key; umf.actions.tx/2
 
     def snapshot(self) -> OperationCall:
         """Own bounded JSON transport data before any asynchronous host gate."""
