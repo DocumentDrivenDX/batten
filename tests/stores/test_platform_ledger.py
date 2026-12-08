@@ -4,8 +4,8 @@ append-only, `latest` survives a new process, and the lease is held in database 
 from __future__ import annotations
 
 import asyncio
-from typing import cast
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import pytest
 from batten.platform import AssetError, Receipt

@@ -561,6 +561,7 @@
     "AssetRef",
     "Assets",
     "AssetsContext",
+    "Audit",
     "Authority",
     "Change",
     "Context",
@@ -569,6 +570,7 @@
     "Inspector",
     "Ledger",
     "Manifest",
+    "NativeUnsettled",
     "Observed",
     "Output",
     "Package",
@@ -593,6 +595,20 @@
   "batten.platform.local": [
     "FORMAT",
     "LocalFilesProvider"
+  ],
+  "batten.platform.databricks": [
+    "FORMAT",
+    "PROVIDER",
+    "Binding",
+    "BundleApi",
+    "BundleProvider",
+    "Check",
+    "Limits",
+    "Marker",
+    "Operation",
+    "ReadOnly",
+    "ResourceState",
+    "RunState"
   ],
   "batten.platform.sqlite": [
     "SqliteLedger"
@@ -723,5 +739,9 @@
   "batten.postgres.vector": [
     "COMPONENT",
     "PostgresVectorStore"
+  ],
+  "batten.postgres.platform": [
+    "COMPONENT",
+    "PostgresLedger"
   ]
 }

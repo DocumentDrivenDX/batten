@@ -33,10 +33,9 @@ JOBS_REQUIREMENTS = {
     "schedules": "batten.jobs.schedules",
 }
 CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0"}
-# Declared settings a deployed host can admit: capabilities with a Databricks provider,
-# host-independent ones, realtime (stores-binding relay, or one instance with an operator
-# broker), and notify, messaging, vector search and service binding (state in the store
-# schema; the stores binding lists the component). Anything else is refused here.
+# Declared settings a deployed host can admit: capabilities with a Databricks provider, host-
+# independent ones, realtime, and those whose state is in the store schema (the stores binding
+# lists the component). Platform assets are applied by the operator and only inspected here.
 CAPABILITY_REQUIREMENTS = {
     "secrets": "batten.secrets",
     "connections": "batten.network.egress",
@@ -49,6 +48,7 @@ CAPABILITY_REQUIREMENTS = {
     "vector_search": "batten.search.vector",
     "service_binding": "batten.services.binding",
     "messaging": "batten.messaging.channels",
+    "platform_assets": "batten.platform.assets",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")
