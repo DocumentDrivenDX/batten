@@ -210,7 +210,7 @@ admission rather than failing an action at run time.
 **Addressing.** `key` names one row. `where` is a map of declared-field equality tests
 (`{"week": "w-2026-14-ana", "locked": false}`, all ANDed), never an expression, so every
 statement stays host-built from validated identifiers and bound values. A `where` effect MUST carry
-`expect: {"min": m, "max": n}`, MUST include at least one term on the record's key or an indexed field (an equality on an unindexed column would scan the table under the lock; the prepared declaration lists the indexed fields), and may carry `limit` (default 1000, ceiling 1000); the host locks at
+`expect: {"min": m, "max": n}`, MUST include a top-level conjunctive access term (`eq`, `in` or `contains` inside the top-level AND) on the record's key or an indexed field (an `or`, a `!=` or an unindexed equality would scan the table under the lock; the prepared declaration lists the indexed fields); ranges may narrow an access term but cannot stand alone, and may carry `limit` (default 1000, ceiling 1000); the host locks at
 most `limit + 1` matching rows, rejects with `limit_exceeded` if more match, and rejects with
 `expect_unmet` if the count is outside `expect`. A `key` effect defaults to `expect: {1, 1}` and may
 state `{0, 1}` to allow a missing row. (This borrows the `expect` and `limit` rules of the Fireweed
@@ -311,10 +311,18 @@ horizon (section 10). Proposed for `/2`, with all four invariants together:
    before `max(horizon, now - retention)` is refused with `receipt_expired` and never re-run, even
    after a clock rewind. The store clock (database time) is the one authority for `now`, `issued_at`
    checks and expiry.
-4. **Rejections are recorded.** A worker refusal commits a receipt with its code (as today) and no
-   effects or messages; confirmed rollback is reported as rollback and an unknown COMMIT as
-   `uncertain`, never mixed. Whether a database failure such as `FOREIGN_KEY` is also recorded is
-   open question 14.
+4. **Deterministic rejections are recorded; errors are not.** The host runs the effects and staged
+   messages inside a savepoint. A deterministic rejection against committed data rolls back to the
+   savepoint, writes a receipt holding the rejection code and the failing index (no effects, no
+   message IDs) and commits; a retry of the key replays it identically, even if the conflicting
+   row has since changed, and a caller that wants to try again uses a new key.
+
+   | Recorded rejection | Unrecorded error (roll back everything, no receipt) |
+   | --- | --- |
+   | worker refusal, `DUPLICATE_KEY`, `FOREIGN_KEY`, `expect_unmet`, `limit_exceeded`, `MESSAGE_LIMIT` | `invalid`, `permission_denied`/`revoked`/`expired`, `receipt_expired`, `invocation_conflict` |
+   | | serialization failure, lock timeout, `unavailable`, `effects_rejected` (worker bug), unknown COMMIT (`uncertain`) |
+
+   Confirmed rollback is reported as rollback and an unknown COMMIT as `uncertain`, never mixed.
 
 This needs the host to carry `issued_at` with the call (open question 11). Version 1 of the guard
 never prunes. Read-only operations (`snapshot`, `observe`) carry no key and write no receipt, as
@@ -782,10 +790,15 @@ The UMF compiler is a separate repository and is not edited here. For profile `/
 
 13. **Effect names and compiler mapping.** Recommend the worker reply adopt UMF's recipe kinds (`create`, `set`, `delete`) and move `assert` into declared preconditions, so there is one vocabulary from the action declaration to the worker. Decide with the compiler owners; the current names (`insert`, `update`) stay until then.
 
-14. **Record database failures as rejections?** Fireweed records a rejection (for example
-    `key_conflict`) and replays it; Batten records worker refusals but not `FOREIGN_KEY` or
-    `DUPLICATE_KEY`, so a retry re-runs and fails again. Recommend recording them in `/2` so a
-    retry returns the original rejection without re-running the worker.
+14. **Record deterministic rejections.** Settled by the umf#198 review: record the table in 3.6a,
+    do not record errors. Recommended for `/2`; it needs the savepoint structure in 3.6a.
+15. **Permission revocation versus COMMIT.** Batten's use-time check reads the ledger, then acts, so
+    a revocation can land between the check and COMMIT. The ledger is an event log with a head row
+    per ledger (`permission_heads`, locked `FOR UPDATE` by appends); grants are folded in the process.
+    If the ledger shares the application's database, the host could read the head row `FOR SHARE`
+    inside the action transaction so a revocation orders against commit; otherwise the window stays
+    and is documented. Recommend the in-transaction read when the ledger is co-located, after
+    checking that the in-process fold can be made to honor it. Not verified.
 
 ## 10. Prior art: the Fireweed DSL
 
@@ -853,6 +866,43 @@ in UMF):
 5. **Shared conformance fixtures.** UMF's contracts name qualification witnesses but I did not find a
    language-neutral fixture corpus for executors; propose one (schema, action, request, expected
    result or rejection, resulting state) that Batten's guard executor and Fireweed both run.
+
+**Evaluation timing.** Frozen frames (CONTRACT-900) keep deciding authorization and pre-state
+conditions. A `sets/1` selector is evaluated at the point of its own effect, within the declared
+access scope, so an earlier effect's writes are visible to it. An ordered `assert` effect stays in
+the profile (this supersedes the earlier note that `assert` becomes a precondition: both exist) so an
+action can check state after a write, for example that the expected number of entries are locked
+before it stages a message. In Batten a `where` effect with `expect {min, max}` already asserts its
+own count.
+
+**Concurrency guarantee declared at admission.** Isolation level and evaluation mode do not say
+whether a zero-match guard is protected from a concurrent insert. A profile declares
+`predicate_protection: none | matched_rows | predicate` (the guard covers only rows it matched, or
+also new rows matching its predicate). An action that needs `predicate` is refused by an executor
+that gives less. Batten declares `predicate`: `SERIALIZABLE` plus the global advisory lock serializes
+every action writer, and only the guard role writes `app_data`.
+
+**`emit` is defined in `umf.actions`, not only attached by CONTRACT-907.** The extension mechanism
+registers the kind, but `umf.actions` itself must recognize and validate the nested effect: the
+declared channel, the payload type, headers and the deterministic message ID. A qualified executor
+stages the outbox entry on the action's transaction and records the message IDs in the receipt;
+delivery starts after commit.
+
+**Caller keys.** `tx/2` lets read-only and self-fenced operations (a lease-only renew, a standalone
+token-fenced settle) mark `callerKey: optional` and skip the receipt; creating, setting, deleting and
+emitting effects require a key. Batten keeps keys required for every action.
+
+**First shared fixture** (a multi-step scenario, run by both executors):
+
+| Step | Request | Expected |
+| --- | --- | --- |
+| 1 | State: an open week and one entry. Invoke key `K1`: submit the week, lock its entries (`where`, `expect {2, 2}`), stage `week.submitted` | Recorded rejection `expect_unmet` at the lock effect's index; the week is still open, the entry unlocked, the outbox empty |
+| 2 | Add the missing entry. Resend `K1` unchanged with its original `issued_at` | The same rejection and failing index; no state change (replay, not re-run) |
+| 3 | Invoke key `K2` | Week submitted, both entries locked, exactly one outbox entry |
+| 4 | Resend `K2` | Same result and message ID, still one outbox entry |
+
+Concurrent inserts, permission revocation and failure during COMMIT stay in each executor's native
+tests.
 
 **Layering** (adopted from the Fireweed review on umf#198): a **`tx/2`** base carrying the idempotency
 envelope (`issued_at`, horizon, binding conflict), confirmed rollback versus `indeterminate`, and the
