@@ -34,8 +34,9 @@ client, admission, limits, throttle, uniform refusals, output checks, audit and 
 ledger key `browser/source/<id>` are implemented and tested against a fake sandbox. The local
 host's provider (`batten.chromium`) implements rules 1 and 2 and passed the conformance cases
 (`batten.browser.conformance`, now thirty) against a real browser on macOS; memory is enforced by a
-process-tree watchdog, not address space, and WebSockets and workers are refused. The Databricks host has
-no provider. Version 0.4.0 changes the
+process-tree watchdog, not address space, and WebSockets and workers are refused. The Databricks host builds the same
+provider from an operator binding (scrubbed child environment; running without the browser sandbox only
+when the operator approves it) and has not run it on a workspace. Version 0.4.0 changes the
 boundary: the browser must run where the host runs (a Databricks app has no container runtime), so
 request limiting, not isolation, is the boundary; see ADR-019 and "Residual risk" below. Differences from the
 design: the render target is the connection's host, or the first approved host when the source
@@ -193,6 +194,6 @@ approved host.
 ## Open Questions
 
 1. How the browser binary reaches a Databricks app, and whether the browser's own sandbox
-   works there (ADR-019).
+   works there (ADR-019); the operator probe `scripts/probes/browser_probe.py` answers both.
 2. Whether a later version allows application-supplied HTML, and on what operator approval.
 3. How a rendering service operated by a third party would be attested.

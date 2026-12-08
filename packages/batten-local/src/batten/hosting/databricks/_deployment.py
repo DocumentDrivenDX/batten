@@ -46,6 +46,7 @@ CAPABILITY_REQUIREMENTS = {
     "vector_search": "batten.search.vector",
     "service_binding": "batten.services.binding",
     "messaging": "batten.messaging.channels",
+    "browser": "batten.browser",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")

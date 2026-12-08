@@ -98,6 +98,22 @@ DATABRICKS_INPUTS = {
         "DATABRICKS_HOST",
         "DATABRICKS_APP_PORT",
     },
+    "batten.hosting.databricks._permissions_cli": {
+        "BATTEN_DATABASE_URL",
+        "BATTEN_LEDGER_KEY",
+    },
+    "batten.hosting.databricks.approval": {
+        "DATABRICKS_HOST",
+        "BATTEN_IDENTITY_VERIFICATION",
+        "BATTEN_APPROVERS_FILE",
+        "BATTEN_APPROVERS_SHA256",
+        "BATTEN_DATABASE_URL",
+        "BATTEN_APP_ORIGIN",
+        "BATTEN_AUDIT_DIRECTORY",
+        "BATTEN_LEDGER_KEY",
+        "BATTEN_STORE_SCHEMA",
+        "DATABRICKS_APP_PORT",
+    },
 }
 
 
