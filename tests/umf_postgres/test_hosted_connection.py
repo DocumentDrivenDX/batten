@@ -1,0 +1,197 @@
+"""`HostedConnection`: TLS is checked, the password is fetched per attempt, and only a
+connect that failed before any session exists is retried."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import psycopg
+import pytest
+from batten.lakebase import LakebaseCredentials, LakebaseEndpoint, LakebaseError
+from batten.umf_postgres.hosted import (
+    HostedConnection,
+    NotConnected,
+    dsn_connection,
+    lakebase_connection,
+)
+from psycopg.conninfo import conninfo_to_dict
+
+TLS = "host=db.example.net dbname=app user=u sslmode=verify-full"
+
+
+ERRORS: dict[str, type[psycopg.OperationalError]] = {
+    "down": psycopg.OperationalError,
+    "28P01": psycopg.errors.InvalidPassword,
+    "57P03": psycopg.errors.CannotConnectNow,
+    "57P01": psycopg.errors.AdminShutdown,
+}
+
+
+class Opener:
+    def __init__(self, *outcomes: str | None) -> None:
+        self.outcomes, self.passwords = list(outcomes), []
+        self.calls = 0
+
+    def __call__(self, conninfo: str, **kwargs: Any) -> Any:
+        self.calls += 1
+        self.passwords.append(kwargs.get("password"))
+        outcome = self.outcomes.pop(0) if self.outcomes else "ok"
+        if outcome != "ok":
+            raise ERRORS[outcome]("connection failed")
+        return object()
+
+
+def hosted(opener: Opener, **changes: Any) -> tuple[HostedConnection, list[float]]:
+    waits: list[float] = []
+    counter = iter(range(1, 100))
+    connection = HostedConnection(
+        TLS,
+        changes.pop("password", lambda: f"pw{next(counter)}"),
+        changes.pop("invalidate", None),
+        opener=opener,
+        sleep=waits.append,
+        **changes,
+    )
+    return connection, waits
+
+
+def test_the_password_is_asked_for_on_every_attempt() -> None:
+    opener = Opener("down", "down", "ok")
+    connection, waits = hosted(opener)
+    connection.connect()
+    assert opener.passwords == ["pw1", "pw2", "pw3"]
+    assert len(waits) == 2 and 0.2 <= waits[0] <= 0.3 and 0.8 <= waits[1] <= 1.2
+
+
+def test_attempts_are_bounded_and_the_last_error_is_raised() -> None:
+    opener = Opener("down", "down", "down", "down")
+    connection, _ = hosted(opener)
+    with pytest.raises(psycopg.OperationalError):
+        connection.connect()
+    assert opener.calls == 3
+
+
+def test_a_server_error_is_not_retried() -> None:
+    opener = Opener("57P01")  # admin shutdown
+    connection, waits = hosted(opener)
+    with pytest.raises(psycopg.OperationalError):
+        connection.connect()
+    assert opener.calls == 1 and waits == []
+
+
+def test_a_server_that_is_starting_is_retried() -> None:
+    opener = Opener("57P03", "ok")
+    connection, _ = hosted(opener)
+    connection.connect()
+    assert opener.calls == 2
+
+
+def test_a_rejected_password_invalidates_once_and_retries() -> None:
+    invalidated: list[int] = []
+    opener = Opener("28P01", "ok")
+    connection, waits = hosted(opener, invalidate=lambda: invalidated.append(1))
+    connection.connect()
+    assert invalidated == [1] and opener.calls == 2 and waits == [0.0]
+
+
+def test_a_rejection_reported_only_in_the_message_is_recognised() -> None:
+    invalidated: list[int] = []
+
+    class Opens(Opener):
+        def __call__(self, conninfo: str, **kwargs: Any) -> Any:
+            self.calls += 1
+            if self.calls == 1:
+                raise psycopg.OperationalError(
+                    'FATAL:  password authentication failed for user "u"'
+                )
+            return object()
+
+    opener = Opens()
+    connection, _ = hosted(opener, invalidate=lambda: invalidated.append(1))
+    connection.connect()
+    assert invalidated == [1] and opener.calls == 2
+
+
+def test_a_second_rejection_is_final() -> None:
+    invalidated: list[int] = []
+    opener = Opener("28P01", "28P01", "ok")
+    connection, _ = hosted(opener, invalidate=lambda: invalidated.append(1))
+    with pytest.raises(psycopg.OperationalError):
+        connection.connect()
+    assert invalidated == [1] and opener.calls == 2
+
+
+def test_a_static_password_dsn_passes_no_password() -> None:
+    opener = Opener()
+    connection = HostedConnection(TLS, opener=opener, sleep=lambda _s: None)
+    connection.connect()
+    assert opener.passwords == [None]
+
+
+def test_a_dsn_without_verify_full_is_refused_before_connecting() -> None:
+    opener = Opener()
+    connection = HostedConnection(
+        "host=h dbname=d sslmode=require", opener=opener, sleep=lambda _s: None
+    )
+    with pytest.raises(ValueError, match="verify-full"):
+        connection.connect()
+    assert opener.calls == 0
+    with pytest.raises(ValueError, match="verify-full"):
+        dsn_connection("host=h dbname=d")
+
+
+def test_the_lakebase_conninfo_has_verify_full_and_no_password() -> None:
+    endpoint = LakebaseEndpoint(
+        "db.example.net", 5432, "appdb", "client-1", "projects/p"
+    )
+    credentials = LakebaseCredentials("projects/p", generate=lambda _e: "tok")
+    connection = lakebase_connection(endpoint, credentials)
+    options = conninfo_to_dict(connection.conninfo)
+    assert options["sslmode"] == "verify-full"
+    assert "password" not in options and "tok" not in connection.conninfo
+    assert (options["host"], options["dbname"], options["user"]) == (
+        "db.example.net",
+        "appdb",
+        "client-1",
+    )
+    pinned = conninfo_to_dict(
+        lakebase_connection(endpoint, credentials, root_cert="/etc/ca.pem").conninfo
+    )
+    assert pinned["sslrootcert"] == "/etc/ca.pem"
+
+
+def test_a_failed_connect_in_a_session_is_not_connected() -> None:
+    opener = Opener("57P01")
+    connection, _ = hosted(opener)
+    with pytest.raises(NotConnected):
+        with connection.session():
+            pytest.fail("no session")
+
+
+def test_a_credential_failure_is_not_connected_either() -> None:
+    def broken() -> str:
+        raise LakebaseError
+
+    connection, _ = hosted(Opener(), password=broken)
+    with pytest.raises(NotConnected):
+        with connection.session():
+            pytest.fail("no session")
+
+
+def test_errors_inside_the_block_are_the_callers() -> None:
+    class Open:
+        closed = False
+
+        def __enter__(self) -> Open:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            Open.closed = True
+
+    connection = HostedConnection(
+        TLS, opener=lambda *_a, **_k: Open(), sleep=lambda _s: None
+    )
+    with pytest.raises(KeyError):
+        with connection.session():
+            raise KeyError("mine")
+    assert Open.closed

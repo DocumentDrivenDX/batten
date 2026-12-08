@@ -34,7 +34,6 @@ from batten.postgres.permissions import LedgerKeys
 from batten.runtime import Host, create_host
 from batten.umf_postgres.hosted import (
     HostedConnection,
-    dsn_connection,
     require_tls_dsn,
 )
 from starlette.applications import Starlette
@@ -216,7 +215,7 @@ class DrainingServer(uvicorn.Server):
 
 
 def connected(database: HostedConnection | str) -> HostedConnection:
-    return dsn_connection(database) if isinstance(database, str) else database
+    return HostedConnection(database) if isinstance(database, str) else database
 
 
 def create_app(

@@ -43,6 +43,11 @@ class NotConnected(Exception):
     """No session was made, so nothing was sent: a write is safe to report as unavailable."""
 
 
+def _rejected(error: psycopg.OperationalError) -> bool:
+    """libpq reports a failed login without a SQLSTATE, so the message is read too."""
+    return error.sqlstate in AUTH_FAILURES or "authentication failed" in str(error)
+
+
 def _retryable(error: psycopg.OperationalError) -> bool:
     return error.sqlstate is None or error.sqlstate in STARTING
 
@@ -73,7 +78,6 @@ class HostedConnection:
     _slots: threading.BoundedSemaphore = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        require_tls_dsn(self.conninfo)
         if self.connect_attempts < 1 or self.max_concurrent < 1:
             raise ValueError("invalid connection limits")
         object.__setattr__(
@@ -94,22 +98,23 @@ class HostedConnection:
 
     def _retry_after(self, error: psycopg.OperationalError, state: _Attempts) -> float:
         """Seconds to wait before another attempt, or re-raise `error`."""
-        if (
-            error.sqlstate in AUTH_FAILURES
-            and self.invalidate is not None
-            and not state.invalidated
-        ):
+        if _rejected(error) and self.invalidate is not None and not state.invalidated:
             state.invalidated = True
             self.invalidate()
             return 0.0
         state.attempt += 1
-        if not _retryable(error) or state.attempt >= self.connect_attempts:
+        if (
+            _rejected(error)
+            or not _retryable(error)
+            or state.attempt >= self.connect_attempts
+        ):
             raise error
         return DELAYS[min(state.attempt, len(DELAYS)) - 1] * random.uniform(0.8, 1.2)
 
     def connect(self, **options: Any) -> psycopg.Connection[Any]:
         """Open a connection; raises `psycopg.OperationalError` (or `LakebaseError` when no
         credential can be minted) when no session could be made."""
+        require_tls_dsn(self.conninfo)
         state = _Attempts()
         while True:
             try:
@@ -125,6 +130,7 @@ class HostedConnection:
 
     async def aconnect(self, **options: Any) -> psycopg.AsyncConnection[Any]:
         """`connect` for async code (the same retries)."""
+        require_tls_dsn(self.conninfo)
         state = _Attempts()
         while True:
             try:

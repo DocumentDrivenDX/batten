@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from batten.umf_postgres.hosted import HostedConnection, dsn_connection
+from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
 
 from ._deployment import Deployment
@@ -18,7 +18,7 @@ def stage(
     deployment: Deployment, database: HostedConnection | str
 ) -> Generator[tuple[HostedWorkerPostgres, Path], None, None]:
     hosted = (
-        dsn_connection(database) if isinstance(database, str) and database else None
+        HostedConnection(database) if isinstance(database, str) and database else None
     )
     if isinstance(database, HostedConnection):
         hosted = database
