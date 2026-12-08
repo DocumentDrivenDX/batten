@@ -29,7 +29,17 @@
     "tokens": 10000
   },
   "ontology": {
-    "user": "sam"
+    "user": "sam",
+    "http": {
+      "token": "tok-sam",
+      "settings": {
+        "host": "arras.example.test",
+        "base_path": "/api/operate",
+        "actions": {
+          "place-order": "shop/place_order"
+        }
+      }
+    }
   },
   "platform": {
     "files": {

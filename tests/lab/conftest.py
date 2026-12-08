@@ -46,6 +46,7 @@ from batten.notify import ChannelBinding, SendLedger, Template
 from batten.notify import Limits as NotifyLimits
 from batten.notify.memory import MemoryDirectory, MemorySendLedger, Outbox
 from batten.ontology.arras import ArrasBackend
+from batten.ontology.arras_http import ArrasHttpBackend, parse_arras_binding
 from batten.platform import (
     Approval,
     Context,
@@ -69,6 +70,7 @@ from batten.vector.sqlite import SqliteVectorStore
 from pgrelay import PgRelayBus
 from pgsupport import SCHEMA
 from platform_databricks import platform as databricks_platform
+from stub_arras import StubArras
 
 LAB = Path(__file__).resolve().parents[2] / "examples/capability-lab"
 SETTINGS = json.loads((LAB / "capability-lab.settings.json").read_text())["settings"]
@@ -250,6 +252,26 @@ def send_ledger_kind(request: pytest.FixtureRequest) -> str:
 
 
 @pytest.fixture
+def ontology_kind(request: pytest.FixtureRequest) -> str:
+    """`session` (in-process Arras) or `http` (an Arras host over the egress transport)."""
+    return str(getattr(request, "param", "session"))
+
+
+def ontology_binding(kind: str, session: "Session") -> OntologyBindingConfig:
+    if kind == "session":
+        return OntologyBindingConfig(ArrasBackend(lambda actor: session))
+    http = OPERATOR["ontology"]["http"]
+    arras = StubArras(
+        {http["token"]: "sam"},
+        {"sam": {"shop"}},
+        {"sam": {"shop/place_order"}},
+    )
+    return OntologyBindingConfig(
+        ArrasHttpBackend(parse_arras_binding(http["settings"]), Tokens(), arras)
+    )
+
+
+@pytest.fixture
 async def send_ledger(
     request: pytest.FixtureRequest, send_ledger_kind: str
 ) -> AsyncIterator[SendLedger]:
@@ -309,13 +331,20 @@ async def bindings(
     stores: StoreFamily | None,
     send_ledger: SendLedger,
     platform_host: str,
+    ontology_kind: str,
 ):
     """Every provider the lab needs, keyed by `HostCapabilities` argument."""
     provider = await storage_provider(request.param, tmp_path)
     await provider.prepare()
     try:
         yield await bindings_for(
-            tmp_path, provider, bus, stores, send_ledger, platform_host
+            tmp_path,
+            provider,
+            bus,
+            stores,
+            send_ledger,
+            platform_host,
+            ontology_kind,
         )
     finally:
         await provider.aclose()
@@ -328,6 +357,7 @@ async def bindings_for(
     family: StoreFamily | None = None,
     send_ledger: SendLedger | None = None,
     platform_host: str = "local",
+    ontology_kind: str = "session",
 ) -> dict[str, object]:
     notify, gov = OPERATOR["notify"], OPERATOR["governed"]
     svc, brw, mdl = OPERATOR["services"], OPERATOR["browser"], OPERATOR["model"]
@@ -349,7 +379,7 @@ async def bindings_for(
                 secret_hosts={"crm-api": frozenset({"api.crm.example.com"})},
             ),
         ),
-        "ontology": OntologyBindingConfig(ArrasBackend(lambda actor: session)),
+        "ontology": ontology_binding(ontology_kind, session),
         "jobs": JobsBindingConfig(StoreBackend(SqliteStore(tmp_path / "jobs.db"))),
         "notify": NotifyBindingConfig(
             {
