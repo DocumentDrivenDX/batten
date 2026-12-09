@@ -1262,17 +1262,24 @@
     },
     {
       "id": "typescript-hooks",
-      "status": "designed",
+      "status": "shipped",
       "kind": "module",
-      "package": null,
-      "imports": [],
-      "summary": "Application hooks written in TypeScript: an operator-admitted ES module run in a Node process per call, reaching capabilities only through the host over a versioned protocol (proposed node_hook).",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.nodehook"
+      ],
+      "summary": "Application hooks written in TypeScript: `node_hook` admits an ES module by SHA-256 and returns a `Hook` that runs it in a Node process per call (empty environment, Node's permission model on), speaking `batten.hook.node/1` on stdin and stdout. The module reaches egress, storage and jobs only through the host, which dispatches each request to the context a Python hook would be given.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-003-composition.md",
       "design": "docs/helix/02-design/solution-designs/SD-007-typescript-hooks.md",
       "guide": null,
-      "tests": [],
+      "tests": [
+        "tests/local/test_node_hook.py",
+        "tests/local/test_node_hook_process.py"
+      ],
       "gaps": [
-        "Proposed in SD-007; not built"
+        "Slice 1 of SD-007 only: local host, capability table version 1 with egress, storage and jobs. No models, browser, notify, realtime or assets, no `.d.ts` types package, and not admitted on the Databricks host",
+        "On Node 22 the permission model cannot deny network access; only Node 22.22.0 has been run",
+        "No guide; SD-007 and the `batten.nodehook` docstrings describe the protocol"
       ]
     },
     {

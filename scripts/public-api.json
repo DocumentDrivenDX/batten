@@ -803,6 +803,12 @@
     "LakebaseError",
     "LakebasePin"
   ],
+  "batten.nodehook": [
+    "NodeHook",
+    "NodeRun",
+    "PROTOCOL",
+    "node_hook"
+  ],
   "batten.umf_postgres.hosted": [
     "HostedConnection",
     "NotConnected",
