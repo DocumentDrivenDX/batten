@@ -22,6 +22,7 @@ from psycopg.types.json import Jsonb
 from . import _effects, _emit, _sets, settled
 from ._effects import Reply, parse_reply
 from ._gate import refused_staging
+from ._outcome import replayed, result
 from ._rowwrite import write_row
 from .prepared import GuardedPostgres, PreparedCommand
 
@@ -159,7 +160,7 @@ class AppWorkerPostgres(GuardedPostgres):
                     reply = self._evaluate(connection, call)
                     if reply.effects or reply.messages:
                         raise ValueError("snapshot returned a write")
-                    return _result(key, reply.outcome, "snapshot")
+                    return result(key, reply.outcome, "snapshot")
                 return self._write(connection, call)
         except MessagingError as error:
             # Nothing committed: the transaction rolled back with the staged rows.
@@ -251,8 +252,8 @@ class AppWorkerPostgres(GuardedPostgres):
         self, connection: psycopg.Connection[Any], call: OperationCall
     ) -> OperationOutcome:
         key = call.key or ""
-        if self.multi and (refused := self._admit_issued(connection, call)):
-            return refused
+        if self.multi and (early := self._early(connection, call)):
+            return early
         binding = hashlib.sha256(
             json.dumps(
                 [
@@ -273,17 +274,8 @@ class AppWorkerPostgres(GuardedPostgres):
             if prior[0] != binding:
                 return OperationOutcome("invalid", key, {}, "invocation_conflict")
             if self.multi:
-                return _result(
-                    key,
-                    prior[1]["outcome"],
-                    "recovered",
-                    {
-                        "effects": prior[1]["effects"],
-                        "messages": prior[1].get("messages", []),
-                        **({"step": prior[1]["step"]} if "step" in prior[1] else {}),
-                    },
-                )
-            return _result(key, prior[1], "recovered")
+                return replayed(key, prior[1])
+            return result(key, prior[1], "recovered")
         if call.phase == "observe":
             return OperationOutcome("uncertain", key, {}, "outcome_not_observed")
         return self._commit(connection, call, binding)
@@ -298,7 +290,7 @@ class AppWorkerPostgres(GuardedPostgres):
         if not self.multi:
             for effect in reply.effects:
                 self._apply(connection, effect)
-            response = _result(key, reply.outcome, "applied")
+            response = result(key, reply.outcome, "applied")
             connection.execute(
                 "INSERT INTO batten_guard.receipts (key, binding, result) VALUES (%s, %s, %s)",
                 (key, binding, Jsonb(reply.outcome)),
@@ -329,18 +321,53 @@ class AppWorkerPostgres(GuardedPostgres):
                 **({"effect": rejected.effect} if rejected.effect else {}),
             }
             applied = {"effects": 0, "messages": []}
-        response = _result(key, outcome, "applied", applied)
+        response = result(key, outcome, "applied", applied)
         connection.execute(
             "INSERT INTO batten_guard.receipts (key, binding, result, issued_at)"
             " VALUES (%s, %s, %s, %s)",
             (
                 key,
                 binding,
-                Jsonb({"v": 2, **applied, "outcome": outcome}),
+                Jsonb({
+                    "v": 2,
+                    **applied,
+                    "outcome": outcome,
+                    "scope": self._scope(call),
+                }),
                 self._issued(call),
             ),
         )
         return response
+
+    def _early(
+        self, connection: psycopg.Connection[Any], call: OperationCall
+    ) -> OperationOutcome | None:
+        """A refusal of `issued_at`, else (for a lookup) the retained outcome."""
+        refused = self._admit_issued(connection, call)
+        if refused is None and call.phase == "observe":
+            return self._lookup(connection, call)
+        return refused
+
+    def _scope(self, call: OperationCall) -> str:
+        """Who and what a receipt belongs to, so a lookup needs no inputs (CONTRACT-911)."""
+        text = json.dumps([self._receipt_identity(call), call.operation])
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    def _lookup(
+        self, connection: psycopg.Connection[Any], call: OperationCall
+    ) -> OperationOutcome:
+        """`tx/2` lookup: the retained outcome of this principal's keyed invocation, never a run."""
+        key = call.key or ""
+        if call.inputs or call.cursor is not None:
+            return OperationOutcome("invalid", key, {}, "invalid")
+        row = connection.execute(
+            "SELECT result, issued_at FROM batten_guard.receipts WHERE key = %s", (key,)
+        ).fetchone()
+        if row is None:
+            return OperationOutcome("not_found", key, {}, "not_found")
+        if row[0].get("scope") != self._scope(call) or row[1] != self._issued(call):
+            return OperationOutcome("invalid", key, {}, "invocation_conflict")
+        return replayed(key, row[0])
 
     def _unstaged(self, key: str, reply: Reply) -> OperationOutcome | None:
         return refused_staging(
@@ -465,24 +492,6 @@ class AppWorkerPostgres(GuardedPostgres):
             result = write_row(connection, record, table, key, effect)
         if result.rowcount != 1:
             raise ValueError("prepared effect did not change exactly one row")
-
-
-def _result(
-    key: str,
-    outcome: dict[str, Any],
-    phase: str,
-    applied: dict[str, Any] | None = None,
-) -> OperationOutcome:
-    if outcome["ok"] is True:
-        return OperationOutcome(
-            "succeeded", key, {**outcome, **(applied or {}), "status": phase}
-        )
-    code = outcome.get("code")
-    if outcome["ok"] is not False or not isinstance(code, str):
-        raise ValueError("worker did not return a bounded outcome")
-    status = "denied" if code in {"FORBIDDEN", "NOT_FOUND"} else "precondition_failed"
-    marker = "rejected" if phase == "applied" else phase
-    return OperationOutcome(status, key, {**outcome, "status": marker}, code)
 
 
 __all__ = ["AppWorkerPostgres"]

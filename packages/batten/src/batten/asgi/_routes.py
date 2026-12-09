@@ -128,6 +128,7 @@ class Routes:
         codes = {
             "denied": 403,
             "invalid": 400,
+            "not_found": 404,
             "precondition_failed": 409,
             "unavailable": 503,
             "uncertain": 202,
