@@ -21,7 +21,7 @@ from batten.postgres.permissions import LedgerKeys
 from pgsupport import SCHEMA, TEMPLATE, TEMPLATE_COMPONENTS
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
-from workspace_support import conninfo, credential, load, setting, token
+from workspace_support import CONFIG, conninfo, credential, load, setting, token
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -51,9 +51,9 @@ class LakebaseServer:
             conn.execute(statement)
 
 
-@pytest.fixture(scope="session")
-def pg_server() -> Iterator[LakebaseServer]:
-    server = LakebaseServer()
+def build_template(server: LakebaseServer, logins: list[str]) -> None:
+    """A migrated template database that new test databases are cloned from. `logins` are the
+    identities that will run store code."""
     server.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(TEMPLATE)))
     with psycopg.connect(server.conninfo("", TEMPLATE), autocommit=True) as template:
         template.execute("CREATE EXTENSION IF NOT EXISTS vector")
@@ -63,11 +63,20 @@ def pg_server() -> Iterator[LakebaseServer]:
             migrate(
                 conninfo_for(TEMPLATE),
                 SCHEMA,
-                [setting("USER")],
+                logins,
                 TEMPLATE_COMPONENTS,
                 password=token,
             ),
         ).result()
+
+
+@pytest.fixture(scope="session")
+def pg_server() -> Iterator[LakebaseServer]:
+    """In an app run the operator's job already provisioned the template (`provisioned`), and
+    the app's identity only clones it."""
+    server = LakebaseServer()
+    if not CONFIG.get("provisioned"):
+        build_template(server, [setting("USER")])
     yield server
 
 

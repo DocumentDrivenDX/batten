@@ -33,6 +33,8 @@ from workspace_stores import (
     create,
     databricks,
     job_files,
+    job_run,
+    job_setup,
     settings,
     user_name,
 )
@@ -143,17 +145,37 @@ def call(profile: str, url: str, path: str, method: str = "GET") -> dict[str, ob
     raise RuntimeError("the app did not answer")
 
 
+def provision(profile: str, names: Names, key: str, client_id: str) -> int:
+    """The operator's side, from a serverless job (the endpoint resolves only inside the
+    workspace): a migrated template the app's login may clone, and CREATEDB for that login."""
+    with tempfile.TemporaryDirectory(prefix="batten-app-job-") as scratch:
+        folder = Path(scratch)
+        config = {
+            **settings(profile, names, key),
+            "profile": "",
+            "app_login": client_id,
+        }
+        job_files(folder, config)
+        job_setup(profile, names, folder)
+        return job_run(profile, names, "-k", "provision_the_app_login")
+
+
 def run(profile: str, names: Names, key: str, with_tests: bool) -> int:
     with tempfile.TemporaryDirectory(prefix="batten-app-") as scratch:
         folder = Path(scratch)
-        config = {**settings(profile, names, key), "profile": ""}
+        config = {**settings(profile, names, key), "profile": "", "provisioned": "1"}
         stage(folder, config)
         url = deploy(profile, names, folder)
         print("app url", url)
         report = call(profile, url, "/diag")
         print(json.dumps(report, indent=2))
-        if not with_tests or report.get("error") or not report.get("connected"):
+        if not with_tests:
             return 0 if report.get("connected") else 1
+        if not report.get("connected"):
+            return 1
+        info = json.loads(databricks(profile, "apps", "get", names.apps[0]))
+        if provision(profile, names, key, str(info["service_principal_client_id"])):
+            return 1
         call(profile, url, "/pytest", "POST")
         while True:
             state = call(profile, url, "/result")
