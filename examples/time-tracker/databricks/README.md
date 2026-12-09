@@ -90,8 +90,10 @@ trusts the Databricks Apps proxy to set `x-forwarded-email` and `x-forwarded-use
 also asks the workspace (`/api/2.0/preview/scim/v2/Me`) whether the forwarded access token
 belongs to that person and needs user authorization enabled on the app. On the dev workspace
 (`scripts/probes/identity_probe.py`, 2026-12-07) the proxy set those headers and overwrote a
-forged `x-forwarded-email`, and the workspace accepted the forwarded token; the host itself has
-not yet served a request there.
+forged `x-forwarded-email`, and the workspace accepted the forwarded token. On 2026-12-09
+(`scripts/workspace_host.py`) the host itself served requests there in both modes; the forwarded
+token is about 1.3 KB. Whether that run's `token` App needed user authorization enabled was not recorded by the
+script; enable it as the app's settings require.
 
 ## Provision and start
 
@@ -167,3 +169,69 @@ leaves its lifecycle to the operator.
 
 [Databricks Apps deployment](https://learn.microsoft.com/en-us/azure/databricks/dev-tools/databricks-apps/deploy) ·
 [Databricks Apps forwarded identity headers](https://learn.microsoft.com/en-us/azure/databricks/dev-tools/databricks-apps/http-headers)
+
+## Deploy as a bundle
+
+[databricks.yml](databricks.yml) is a Databricks Asset Bundle for the App: a Lakebase
+Autoscaling project (PostgreSQL 18), a secret scope, and the App with the two secrets as
+resources. Name everything with the `var.name` prefix.
+
+```sh
+databricks bundle validate --var environment_sha256=DIGEST --var app_origin=ORIGIN
+databricks bundle deploy   --var environment_sha256=DIGEST --var app_origin=ORIGIN
+```
+
+A bundle cannot create the runtime database login, run `--provision`, set the secret values
+(`postgres-dsn`, `ledger-key`, a base64url key of at least 32 bytes) or approve permissions.
+Do those in order after the project and scope exist and before the App starts serving.
+
+## Permissions a release asks for
+
+A release that declares capabilities submits permission requests at its first start and refuses to
+serve while a required one is pending. [permissions.json](permissions.json) lists what a messaging
+release asks for. These are ledger decisions, so they are approved with the operator command, not
+declared in the bundle:
+
+```sh
+export BATTEN_DATABASE_URL=...   # the runtime login, TLS
+export BATTEN_LEDGER_KEY=...
+batten-databricks permissions --schema batten_stores list --status pending
+batten-databricks permissions --schema batten_stores approve REQUEST --as user:operator@example.org
+```
+
+Verify the ledger against the file, before serving or in CI, without deciding anything:
+
+```sh
+batten-databricks permissions --schema batten_stores check --manifest permissions.json \
+  --application RELEASE_ID --resource reminders
+```
+
+It prints each key that is missing, not approved or not in the manifest, and exits 1; with none it
+prints `{"status": "matches"}` and exits 0.
+
+A release that stages messages in an action's transaction needs `messaging/resource/<resource>` and
+`messaging/stage/<resource>`. Revoking the stage grant refuses the next staging call
+(`permission_revoked`) without writing a receipt or a row. A new revision of the release submits new
+requests. The ledger rules hold: the approver is never the host or an author of the release
+(`BATTEN_MANIFEST_AUTHORS`).
+
+## Messaging releases
+
+A release whose host document declares `messaging` needs the operator's codecs and reason codes,
+which are code. Start the App with a small launcher instead of `python -m batten.hosting.databricks`
+(`command: [python, run.py]`): it builds `DatabricksBindings(messaging=MessagingOperator({"json":
+JsonUtf8Codec()}, frozenset({"denied"})))` and calls `create_app` as `__main__` does. Declare each
+emitted channel with the operations `publish` and `stage` (and the features `idempotent_publish`,
+`delayed_retry`); `transactional_publish` is not supported by the host.
+
+## Pruning receipts
+
+Action receipts expire after the release's retention (a day by default). The App's runtime login
+may only insert and read them, so pruning is an operator command with the schema owner's login:
+
+```sh
+BATTEN_PROVISION_DATABASE_URL=... batten-databricks receipts-prune time-tracker.bab deployment
+```
+
+It deletes expired receipts, advances the horizon in the same transaction and prints the count.
+Schedule it (a workspace job) when the release uses `issued_at`; nothing prunes automatically.

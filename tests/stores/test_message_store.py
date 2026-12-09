@@ -19,6 +19,7 @@ from batten.messaging import (
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.messaging import PostgresMessageStore
 from pgsupport import COMPONENTS, SCHEMA, PgServer, q
+from psycopg import sql
 
 pytestmark = pytest.mark.integration
 SCOPE = "test-app"
@@ -74,6 +75,8 @@ async def make(
 def rows(pg_server: PgServer, store_database: str, statement: str) -> list:
     name = store_database.split("dbname=")[-1].split()[0]
     with psycopg.connect(pg_server.conninfo("postgres", name), autocommit=True) as conn:
+        # As the runtime role: an App's login is a member of it and owns no schema.
+        conn.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(f"{SCHEMA}_runtime")))
         return conn.execute(q(statement)).fetchall()
 
 

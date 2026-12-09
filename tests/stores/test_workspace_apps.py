@@ -1,5 +1,6 @@
-"""Operator provisioning for the app run: what the app's service principal needs before it can run
-the store tests as the runtime login. Skipped unless the config names the app's login."""
+"""Operator provisioning for the app run: the migrated template the app's service principal clones
+(CREATEDB is granted through the Lakebase role API by `workspace_apps.py`, because the workspace
+identity does not own the principal's role). Skipped unless the config names the app's login."""
 
 from __future__ import annotations
 
@@ -28,4 +29,3 @@ def test_provision_the_app_login() -> None:
                 sql.Identifier(TEMPLATE)
             )
         )
-        admin.execute(sql.SQL("ALTER ROLE {} CREATEDB").format(sql.Identifier(login)))

@@ -16,4 +16,4 @@ operator names decide requests and revoke grants. See the
 4. Set `BATTEN_APP_ORIGIN` to the app's own `https://` origin, and `BATTEN_IDENTITY_VERIFICATION`
    to `headers` or `token` as for the release.
 
-Nothing here has run on a workspace.
+The app and the CLI ran on the dev workspace against Lakebase on 2026-12-09 (`scripts/workspace_host.py`). The Apps runtime sets `PGHOST`, `PGDATABASE` and `PGUSER` for a database resource but not `ENDPOINT_NAME`; this app takes a DSN, and the probe wrapper (`scripts/probes/host_app/approval.py.template`) passed a DSN built from one Lakebase credential minted at start, not `BATTEN_DATABASE_URL`. That credential lasts an hour and the stock app cannot refresh it, so a Lakebase deployment needs a per-connection credential the app does not yet offer: a gap. A host on Lakebase must keep `BATTEN_DATABASE_URL` unset.

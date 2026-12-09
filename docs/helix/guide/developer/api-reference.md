@@ -146,6 +146,8 @@ class OperationCall:
     phase: str = 'invoke'
     scope: ExecutionScope | None = None
     confirmation: str | None = None
+    issued_at: str | None = None
+    cursor: str | None = None
     def snapshot(self) -> OperationCall
 ```
 

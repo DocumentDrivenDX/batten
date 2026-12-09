@@ -1,0 +1,56 @@
+# Databricks Asset Bundle for a Batten release on Databricks Apps.
+#
+# What it creates: a Lakebase Autoscaling project (PostgreSQL 18), a secret scope, and the App
+# with the two secrets as resources. What it cannot create: the runtime database login, the
+# schema (run `--provision`, see README), the two secret values, and the permission approvals
+# (ledger decisions an operator makes; see permissions.json and the README).
+#
+#   databricks bundle validate --var environment_sha256=<digest> --var app_origin=<origin>
+#   databricks bundle deploy   --var environment_sha256=<digest> --var app_origin=<origin>
+bundle:
+  name: batten-app
+
+variables:
+  name:
+    description: Prefix for every resource (use batten-test-* for scratch deployments)
+    default: batten-app
+  environment_sha256:
+    description: The digest scripts/prepare_databricks_app.py prints
+  app_origin:
+    description: The App's exact HTTPS origin, https://<name>-<workspace id>.<n>.azure.databricksapps.com
+
+resources:
+  postgres_projects:
+    store:
+      project_id: ${var.name}
+      display_name: ${var.name}
+      pg_version: 18
+      enable_pg_native_login: true
+  secret_scopes:
+    app_secrets:
+      name: ${var.name}
+  apps:
+    batten:
+      name: ${var.name}
+      description: A Batten release (UMF app, hosted PostgreSQL profile)
+      source_code_path: ./app
+      config:
+        command: [python, run.py]
+        env:
+          - {name: BATTEN_DATABASE_URL, value_from: batten-postgres-dsn}
+          - {name: BATTEN_LEDGER_KEY, value_from: batten-ledger-key}
+          - {name: BATTEN_APP_ORIGIN, value: "${var.app_origin}"}
+          - {name: BATTEN_ENVIRONMENT_SHA256, value: "${var.environment_sha256}"}
+          - {name: BATTEN_AUDIT_DIRECTORY, value: /tmp/batten-audit}
+          - {name: BATTEN_IDENTITY_VERIFICATION, value: headers}
+      resources:
+        - name: batten-postgres-dsn
+          secret: {scope: "${var.name}", key: postgres-dsn, permission: READ}
+        - name: batten-ledger-key
+          secret: {scope: "${var.name}", key: ledger-key, permission: READ}
+
+targets:
+  dev:
+    default: true
+    workspace:
+      profile: ashlar-dev

@@ -49,7 +49,7 @@ warehouse or a PostgreSQL database.
 Admitted:
 
 - **Hooks, by operation name.** The application descriptor's `hooks` is a list of
-  `{"operation": name}`. The release never carries hook code. The operator passes the code as
+  `{"operation": name}`. The release never carries Python hook code (SD-007 amends this for TypeScript modules; see below). The operator passes the code as
   `DatabricksBindings.hooks`, and the set must equal the declared names exactly, so a hook
   cannot be added or dropped without a new approved descriptor.
 - **Declared settings** for secrets, connections (egress), ontology, governed data, the AI
@@ -70,12 +70,12 @@ Refused:
 - Any other declared capability (graph, vector search, messaging,
   platform assets, browser, service binding): they need a durable store or a provider this
   host does not build. A release declaring one is refused at admission.
-- Hook code taken from the release, or an operator hook set that differs from the declared one.
+- Python hook code taken from the release, or an operator hook set that differs from the declared one. A TypeScript module carried in the release (SD-007) runs only if the operator admits its exact SHA-256; the operator's digest is the sole authority.
 - A host with hooks or capabilities and no operator bindings.
 - **A permission ledger that is not durable.** Memory and SQLite stores are refused; a store
   must say `durable = True`. The host builds `PostgresEventStore` itself when the host document
-  declares the `batten.postgres.stores` binding with `permissions` (ADR-021); it has not run on a
-  workspace yet.
+  declares the `batten.postgres.stores` binding with `permissions` (ADR-021); its store tests (up to 25
+  concurrent submissions from each of four instances, contiguous sequence, chain and MAC verified) ran on the dev workspace's Lakebase (2026-12-09), and the stock host served it there as an App (`scripts/workspace_host.py`, same day: its requests were submitted at start and decided through the approval app and the CLI).
 - `LOCAL_POLICY` (default allow). A deployed host takes the normal policy, so a credential
   needs two approvers and approval decides every request.
 - Governed data for anyone but a signed-in person with a forwarded token.
@@ -138,31 +138,72 @@ operators).
 | Capability | Today | What a Databricks deployment needs | Open |
 |---|---|---|---|
 | Relational data | Built, not run on a workspace: `HostedTables` and the prepared worker over `HostedConnection`, Lakebase credential and pinned endpoint (relational-data-databricks design) | Run on a real Lakebase: role creation, `verify-full` against its certificate, scale to zero | Whether Lakebase or an external PostgreSQL is the target |
-| Identity | Forwarded-user headers resolved by `DatabricksIdentities`, with per-operation role grants; the capability lists only the local ASGI provider until the provider itself has served a request on a workspace (the identity probe ran 2026-12-07: the proxy sets and overwrites the forwarded headers, and the forwarded token verifies) | Run the deployed host on the dev workspace, then record the provider | Service-principal identity has an empty email; the hosted worker's acceptance is unverified |
+| Identity | Forwarded-user headers resolved by `DatabricksIdentities`, with per-operation role grants; `databricks` provider recorded: the host served requests in `headers` and `token` verification on the dev workspace 2026-12-09 (the proxy sets and overwrites the forwarded headers, and the forwarded token verifies) | Run on the dev workspace 2026-12-09 (see below); recorded as a provider | Service-principal identity has an empty email; the hosted worker's acceptance is unverified; whether another workload can reach an App's container port |
 | Object storage | Local filesystem only | A Volumes adapter over the Files API (CONTRACT-006): conditional publish, range reads, listing, upload recovery | Files API behavior with the app's credential, unverified |
-| Network egress | Standard-library HTTPS, host-independent | Wire it in the Databricks host; operator approvals through the ledger | Workspace network policy for app egress, unverified |
-| Secrets | Databricks scope provider exists | Wire it in the Databricks host; qualify against real scopes | Resource-based secret binding on Apps, unverified |
+| Network egress | Standard-library HTTPS, host-independent | Wire it in the Databricks host; operator approvals through the ledger | A restrictive workspace egress policy, unmeasured (the default policy was in force 2026-12-09) |
+| Secrets | Databricks scope provider exists | Wire it in the Databricks host; qualify against real scopes | Read as the App's service principal through its secret resource, 2026-12-09; the host's own use of it is not wired |
 | Ontology | Arras HTTP adapter, host-independent | Wire it in the Databricks host | Arras reachability from the app |
 | Governed data | Databricks SQL executor, fake-tested | Wire it; obtain each person's token; run against a warehouse | Token acquisition on Apps, unverified |
 | Scheduled jobs, background runs | Databricks Jobs backend and `batten-databricks job`, fake-tested | Hooks on the deployed app (prerequisite); schedule-firing recheck, which Jobs cannot call today | No firing hook in Databricks Jobs |
 | AI model | HTTPS provider, fake-tested | Wire it; run against a serving endpoint | Endpoint auth from an app |
-| Notifications | SMTP; idempotency and rate windows in memory | Built: PostgreSQL send ledger (`batten.postgres.notify`), admitted by the host from the stores binding's `notify` setting; HTTPS backend. Needed: a workspace run of both | Outbound SMTP from Apps, unverified; whether the egress policy admits the mail or chat host, unverified |
-| Messaging | SQLite | PostgreSQL `Store` (ADR-011): leases, delayed retry, `transactional_publish` with application tables | The partial-index and locking behavior on Lakebase |
-| Service binding | SQLite binding store, operator-supplied catalog | PostgreSQL `Store`; catalog from the platform or Arras | Discovery through Arras, not built |
+| Notifications | SMTP; idempotency and rate windows in memory | Built: PostgreSQL send ledger (`batten.postgres.notify`), admitted by the host from the stores binding's `notify` setting; HTTPS backend. The store tests of the send ledger ran on Lakebase (2026-12-09, job and App); the host admitted channels over it in an App (`scripts/workspace_host.py`, 2026-12-09); no delivery through a composed host binding | Public SMTP ports 25, 465 and 587 accepted connections from an App and a probe route's direct HTTPS call completed under the default egress policy (2026-12-09); a restrictive policy unmeasured |
+| Messaging | SQLite | PostgreSQL `Store` (ADR-011): leases, lapsed-lease redelivery, ack (delayed retry is not in the workspace run). Its store tests passed on Lakebase (2026-12-09, job and App), so `batten.postgres.messaging` is a Databricks provider; `transactional_publish` is refused everywhere | A deployed host serving it, unrun |
+| Service binding | SQLite binding store, operator-supplied catalog | PostgreSQL `Store` (store tests passed on Lakebase 2026-12-09, job and App: a Databricks provider); catalog from the platform or Arras | Discovery through Arras, not built |
 | Graph data | SQLite | PostgreSQL store, or the Truss provider once a release carries the psycopg fix | Truss has no release with the fix (latest 0.0.55) |
 | Relational data | UMF tables on pgserver PostgreSQL 18 | `HostedTables` on Lakebase | Install refused on the dev workspace (2026-12-08): UMF `external-authority-present`, because PUBLIC can execute `public.grant_*` functions; needs a UMF decision |
-| Vector search | SQLite, exact ranking | PostgreSQL store with `pgvector`, or Databricks Vector Search | Lakebase PostgreSQL 18 offers `vector` and `lakebase_vector` (probe 2026-12-08); the provider has not run |
-| Realtime | In-memory broker, one process | Built: a PostgreSQL polled relay (`batten.postgres.realtime`) for several instances, admitted from the stores binding's `realtime` audiences; `LISTEN`/`NOTIFY` deferred. Needed: a workspace run | Proxy buffering and stream lifetime on Apps, unverified |
-| Permission requests | SQLite hash-chained ledger | PostgreSQL event store with the same hash-chain checks; this is the most urgent store, since approvals and audit must survive a restart | Whether an approver interface lives in the app or elsewhere |
-| Platform assets | Local files provider | `batten.databricks.platform` bundle provider (ADR-012): read-only plan, approval, apply, receipts | Bundle APIs the app's principal may call |
+| Vector search | SQLite, exact ranking | PostgreSQL store with `pgvector`, or Databricks Vector Search | Lakebase PostgreSQL 18 offers `vector` and `lakebase_vector`; the `vector` provider's store tests passed there (2026-12-09, job and App: a Databricks provider); the deployed host is unrun |
+| Realtime | In-memory broker, one process | Built: a PostgreSQL polled relay (`batten.postgres.realtime`) for several instances, admitted from the stores binding's `realtime` audiences; `LISTEN`/`NOTIFY` deferred. The relay's store tests passed on Lakebase (2026-12-09); two different Apps shared one relay in a hand-compared watch (`scripts/workspace_host.py`, 2026-12-09), not replicas of one App | The Apps proxy flushes each event and closes a connection after about 300 s; the viewer reconnects and a message sent meanwhile is lost |
+| Permission requests | SQLite hash-chained ledger | PostgreSQL event store with the same hash-chain checks; this is the most urgent store, since approvals and audit must survive a restart. The store passed the concurrency test on Lakebase (2026-12-09; an empty-ledger read under the workspace key ran in the job only); the ledger integrity tests need a superuser and do not run there | The approval app and `batten-databricks permissions` ran on Lakebase as the host's ledger 2026-12-09 (`scripts/workspace_host.py`); the app cannot refresh a Lakebase credential; approver notification not built |
+| Platform assets | Local files provider | `batten.databricks.platform` bundle provider (ADR-012): read-only plan, approval, apply, receipts. The PostgreSQL deployment ledger's store tests passed on Lakebase (2026-12-09); the bundle provider is unrun | Bundle APIs the app's principal may call |
 | Headless browser | Client and provider built; host builds it from an operator binding, not run on a workspace | Child-process provider with request limiting (ADR-019) | How the browser binary reaches an app, unverified |
+
+## Run on the dev workspace (2026-12-09)
+
+`scripts/workspace_host.py` creates a Lakebase PostgreSQL 18 project, a secret scope and three
+Apps named `batten-test-host-<id>`, runs the stock host entry point (`python -m
+batten.hosting.databricks`) in two of them with the Studio worker replaced by a stand-in, and the
+approval app in the third. The `down` command deletes everything (`up` also deletes on failure
+or interrupt). Results:
+
+- **Start.** The pinned cohort and release were admitted from wheels installed by the Apps
+  build; the store family opened on Lakebase with the service principal's own credential. The
+  runtime did not set `ENDPOINT_NAME`, so `app.yaml` does. The host refused to serve while its
+  permission requests were pending (the deployment fails as "App crashed at startup").
+- **Identity.** Served in `headers` and `token` verification; roles resolved; the proxy overwrote
+  a forged email; the script always sends a bearer, so the proxy's handling of a request without one was not
+  exercised. The forwarded
+  token is 1,264 bytes, which the gate's 256-byte limit had refused.
+- **Container reachability.** Not settled. Both Apps report the same container address and a
+  request to it reaches the App's own listener. No address range was scanned.
+- **Permissions.** Submitted by the host at start, listed and decided through the approval app
+  and the CLI, revoked through both, and `verify` true. The CLI ran from a serverless job because
+  the Lakebase endpoint does not resolve outside the workspace.
+- **Realtime.** A message published through one App was seen on a different App (not a replica)
+  in a hand-compared watch; `relayed: true` only means the relay row was written. The proxy flushes events, tolerates 120 s
+  of silence and ends every connection at about 300 s.
+- **Egress, notifications, secrets.** A probe route's direct `HttpsTransport()` call (the
+  deployment declares no egress, so no provider is recorded) and public SMTP ports work from an
+  App under the default policy; the port 5432 dial failed (most likely no IPv6 route) and shows nothing about policy; the send ledger ran on Lakebase; a scope secret was read as the
+  App's principal.
+
+Not run: an operation through the Studio worker, a Lakebase credential that refreshes in the approval app (the stock app takes a static DSN), a notification delivered by a composed host
+binding, a restrictive egress policy, and a credential request that needs two approvers.
+
+How these were established: `call` and `watch` print responses and the probe routes print
+results; nothing in the script asserts. Every result above (identity admission and refusal, the
+forged email overwritten, member read allowed and write refused, the health check refused as
+`absent`, approval, revoke then `permission_denied`, `verify` true, the stream timings, a POST
+without `Origin` refused) was read by hand on 2026-12-09, and the exact call sequence is not
+committed. Container reachability used `/probe/dial`, which the committed flow leaves off; to
+repeat it set `BATTEN_PROBE_DIAL=1` in that App's environment.
 
 ## Suggested order
 
-1. **Host.** Built, not run on a workspace (see above). Remaining: a durable ledger store to
-   start it with, and a way to pass operator bindings without writing a program.
+1. **Host.** Ran as an App on the dev workspace 2026-12-09 (see above). Remaining: a way to pass operator
+   bindings without writing a program (the stock entry point started on the stores binding's
+   PostgreSQL ledger).
 2. **Durable stores and approval.** The PostgreSQL store family, starting with the permission
-   ledger, then the requests table and approval app, then messaging, service binding, notification idempotency and graph.
+   ledger, then the requests table (the approval app ran 2026-12-09), then messaging, service binding, notification idempotency and graph.
 3. **Wire what already exists.** Secrets, egress, governed data, model, identity and jobs, then
    qualify each against a real workspace.
 4. **Providers that need new platform code.** Volumes object storage, the bundle provider,
@@ -171,6 +212,13 @@ operators).
 
 ## Verification
 
-A capability is not shipped on Databricks until a run against a real workspace passes and that
-run is repeatable in CI or a documented nightly job. The inventory (`docs/services.json`)
-records Databricks as a provider host only after that.
+A capability is not shipped on Databricks until a run against a real workspace passes. The
+inventory (`docs/services.json`) records Databricks as a provider host after an operator-run,
+documented, scripted workspace run, dated in the entry, with the script named (for the
+PostgreSQL stores: `scripts/workspace_stores.py --job` and `scripts/workspace_apps.py --pytest`).
+Each entry states the date of its last run. A CI or nightly job that reruns them is a
+later hardening, not built. The `governed-data`, `scheduled-jobs`, `background-runs`, `secrets` and `ai-model` Databricks providers predate this rule and are fake-tested only.
+
+## PostgreSQL stores on Lakebase (2026-12-09)
+
+The seven store test files (messaging, notify, realtime, vector, service binding, platform ledger, concurrency) ran twice against a Lakebase Autoscaling project: in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and inside a Databricks App as its service principal (`scripts/workspace_apps.py --pytest`, 52 passed). An App's principal connects with a minted credential and cannot `CREATE DATABASE` (whether it may create the `vector` extension in a database that lacks it was not probed; the template's extension is created by the job), so the test database template is migrated by a job and CREATEDB is granted through the Lakebase role API (`ALTER ROLE` is refused: the workspace identity does not own the principal's role). Not run there: the ledger integrity tests (superuser) and the provisioning, privilege and migration tests (a separate provisioner login). Relational UMF tables are refused on Lakebase (UMF issue 201).

@@ -11,7 +11,7 @@ admission while a required one is not approved, and checks the ledger on every c
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 
@@ -58,6 +58,7 @@ from batten.postgres.services import PostgresBindingStore
 from batten.postgres.vector import PostgresVectorStore
 from batten.realtime import AudienceAccess, Broker
 from batten.storage import StorageProvider
+from batten.umf_postgres.local.app_worker import AppWorkerPostgres
 from batten.vector import Limits as VectorLimits
 
 from ._browser import BrowserOperator, browser_binding, check_browser
@@ -135,6 +136,9 @@ class DatabricksBindings:
     transport that does not report the public-address policy (`address_policy`)."""
 
     ledger: Store | None = None
+    host_ledger: bool = field(
+        default=False, init=False
+    )  # the host built `ledger` from the stores binding
     authors: tuple[str, ...] = ()
     policy: Policy = field(default_factory=Policy)
     hooks: Mapping[str, Hook] = field(default_factory=dict)
@@ -144,6 +148,9 @@ class DatabricksBindings:
     model: ModelBindingConfig | None = None
     governed: Executor | None = None
     realtime: RealtimeBindingConfig | None = None
+    host_realtime: bool = field(
+        default=False, init=False
+    )  # the host built `realtime` from the stores binding
     jobs_api: object | None = None
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
     storage: StorageBindingConfig | None = None
@@ -184,7 +191,9 @@ def with_ledger(
         return bindings
     if keys is None:
         raise ValueError("BATTEN_LEDGER_KEY required")
-    return replace(bindings, ledger=PostgresEventStore(family.source, keys=keys))
+    built = replace(bindings, ledger=PostgresEventStore(family.source, keys=keys))
+    object.__setattr__(built, "host_ledger", True)
+    return built
 
 
 def with_realtime(
@@ -199,15 +208,19 @@ def with_realtime(
         bindings is None
         or family is None
         or plan is None
+        or bindings.realtime is not None
         or plan.audiences is None
         or "realtime" not in deployment.settings
     ):
         return bindings
     relay = PostgresRealtimeRelay(family.source, family.scope)
     access = AudienceAccess(plan.audiences, deployment.identities.__contains__)
-    return replace(
+    built = replace(
         bindings, realtime=RealtimeBindingConfig(Broker(access, relay=relay))
     )
+    object.__setattr__(built, "host_ledger", bindings.host_ledger)
+    object.__setattr__(built, "host_realtime", True)
+    return built
 
 
 async def notifications(
@@ -240,6 +253,7 @@ def one_broker(deployment: Deployment, bindings: DatabricksBindings) -> None:
         and plan.audiences is not None
         and "realtime" in deployment.settings
         and bindings.realtime is not None
+        and not bindings.host_realtime
     ):
         raise ValueError("two realtime brokers declared")
 
@@ -258,7 +272,7 @@ def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) 
     if bindings.ledger is None:
         if not declared:
             raise ValueError("a durable permission ledger is required")
-    elif declared:
+    elif declared and not bindings.host_ledger:
         raise ValueError("two permission ledgers declared")
     elif getattr(bindings.ledger, "durable", False) is not True:
         raise ValueError("a durable permission ledger is required")
@@ -444,6 +458,18 @@ async def storage_lifecycle(
             await provider.aclose()
 
 
+def bind_staging(
+    provider: object,
+    stage_status: Callable[[str], Awaitable[str]] | None,
+    operator: MessagingOperator | None,
+) -> None:
+    """Emitted messages need their stage grant and the operator's message bounds."""
+    if isinstance(provider, AppWorkerPostgres):
+        provider.stage_gate = stage_status
+        if operator is not None:
+            provider.message_limits = operator.limits
+
+
 async def hosted_execution(
     deployment: Deployment,
     bindings: DatabricksBindings | None,
@@ -462,5 +488,8 @@ async def hosted_execution(
         raise ValueError("deployment declares hooks or capabilities; bindings required")
     built = await compose_capabilities(
         deployment, bindings, credentials, capture, provider, gate, family
+    )
+    bind_staging(
+        provider, built.capabilities.permissions.stage_status, bindings.messaging
     )
     return built.execution, gate
