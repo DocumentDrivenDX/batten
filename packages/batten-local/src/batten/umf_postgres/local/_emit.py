@@ -172,7 +172,18 @@ def link(connection: psycopg.Connection[Any], target: StageTarget) -> None:
 
     One random nonce is written to both sides (an existing outbox nonce is kept), and the
     guard runner receives the minimum access staging needs. Run it as the administrator after
-    the messaging tables exist."""
+    the messaging tables exist. Only the schema's owner may read and grant there; on a managed
+    database that is a role the administrator can `SET ROLE` to (the stores migration gave it
+    that), not the administrator itself."""
+    owner = connection.execute(
+        "SELECT pg_get_userbyid(nspowner), current_user FROM pg_namespace WHERE nspname = %s",
+        (target.schema,),
+    ).fetchone()
+    switch = owner is not None and owner[0] != owner[1]
+    if switch:
+        connection.execute(
+            sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(owner[0]))
+        )
     row = connection.execute(
         target.q("SELECT messaging_nonce FROM {s}.messaging_installation")
     ).fetchone()
@@ -184,6 +195,19 @@ def link(connection: psycopg.Connection[Any], target: StageTarget) -> None:
             ),
             (nonce,),
         )
+    connection.execute(target.q("GRANT USAGE ON SCHEMA {s} TO batten_guard_runner"))
+    for table, privileges in _GRANTS:
+        connection.execute(
+            sql.SQL(
+                "GRANT {privileges} ON {schema}.{table} TO batten_guard_runner"
+            ).format(
+                privileges=sql.SQL(privileges),
+                schema=sql.Identifier(target.schema),
+                table=sql.Identifier(table),
+            )
+        )
+    if switch:
+        connection.execute("RESET ROLE")
     connection.execute(
         "CREATE TABLE IF NOT EXISTS batten_guard.messaging_installation"
         " (id boolean PRIMARY KEY DEFAULT TRUE CHECK (id), messaging_nonce text NOT NULL)"
@@ -196,17 +220,6 @@ def link(connection: psycopg.Connection[Any], target: StageTarget) -> None:
     connection.execute(
         "GRANT SELECT ON batten_guard.messaging_installation TO batten_guard_runner"
     )
-    connection.execute(target.q("GRANT USAGE ON SCHEMA {s} TO batten_guard_runner"))
-    for table, privileges in _GRANTS:
-        connection.execute(
-            sql.SQL(
-                "GRANT {privileges} ON {schema}.{table} TO batten_guard_runner"
-            ).format(
-                privileges=sql.SQL(privileges),
-                schema=sql.Identifier(target.schema),
-                table=sql.Identifier(table),
-            )
-        )
 
 
 def verify(connection: psycopg.Connection[Any], target: StageTarget = TARGET) -> None:

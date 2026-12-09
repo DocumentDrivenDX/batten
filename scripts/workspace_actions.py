@@ -1,9 +1,9 @@
 """Operator-run check of multi-row actions on the Databricks dev workspace.
 
-Accepts only the CLI profile `ashlar-dev`. Creates only one resource, a Lakebase database
-instance named `batten-test-actions-<id>`, runs `pytest -m workspace tests/umf_postgres`
+Accepts only the CLI profile `ashlar-dev`. Creates only one resource, a Lakebase Autoscaling
+project named `batten-test-actions-<id>`, runs `pytest -m workspace tests/umf_postgres`
 against it (the hosted worker, the outbox, lookup, selectors and the stage gate, with
-fabricated rows), then deletes the instance, including after a failure. Nothing it produces
+fabricated rows), then deletes the project, including after a failure. Nothing it produces
 is committed.
 
     uv run python scripts/workspace_actions.py --plan     # print what it would create; no calls
@@ -29,17 +29,18 @@ from workspace_stores import PREFIX, ROOT, check_name, check_profile, databricks
 PROFILE = "ashlar-dev"
 
 
-def create(profile: str, instance: str) -> None:
-    """Lakebase here is PostgreSQL 16 whatever is asked for; the test says so in its output."""
+ENDPOINT = "projects/{}/branches/production/endpoints/primary"
+
+
+def create(profile: str, project: str) -> None:
+    """A Lakebase Autoscaling project (PostgreSQL 18, which the store family requires)."""
     databricks(
         profile,
-        "database",
-        "create-database-instance",
-        check_name(instance),
-        "--capacity",
-        "CU_1",
-        "--node-count",
-        "1",
+        "postgres",
+        "create-project",
+        check_name(project),
+        "--json",
+        json.dumps({"spec": {"pg_version": 18, "display_name": project}}),
     )
 
 
@@ -63,16 +64,15 @@ def public_address(host: str) -> str | None:
     return addresses[-1] if addresses else None
 
 
-def settings(profile: str, instance: str) -> dict[str, str]:
-    info = json.loads(
-        databricks(profile, "database", "get-database-instance", instance)
-    )
+def settings(profile: str, project: str) -> dict[str, str]:
+    endpoint = ENDPOINT.format(project)
+    info = json.loads(databricks(profile, "postgres", "get-endpoint", endpoint))
     me = json.loads(databricks(profile, "current-user", "me"))
-    host = info["read_write_dns"]
+    host = info["status"]["hosts"]["host"]
     address = public_address(host)
     return {
         "profile": profile,
-        "instance": instance,
+        "endpoint": endpoint,
         "host": host,
         "user": me["userName"],
         "database": "databricks_postgres",
@@ -80,20 +80,17 @@ def settings(profile: str, instance: str) -> dict[str, str]:
     }
 
 
-def cleanup(profile: str, instance: str) -> bool:
+def cleanup(profile: str, project: str) -> bool:
     databricks(
         profile,
-        "database",
-        "delete-database-instance",
-        check_name(instance),
-        "--purge",
+        "postgres",
+        "delete-project",
+        f"projects/{check_name(project)}",
         check=False,
     )
     for _ in range(12):  # deletion is not instant
-        listing = databricks(
-            profile, "database", "list-database-instances", check=False
-        )
-        if instance not in listing:
+        listing = databricks(profile, "postgres", "list-projects", check=False)
+        if project not in listing:
             return False
         time.sleep(10)
     return True
@@ -107,9 +104,9 @@ def main() -> int:
     mode.add_argument("--run", action="store_true")
     args = parser.parse_args()
     profile = check_profile(args.profile)
-    instance = f"{PREFIX}actions-{secrets.token_hex(3)}"
-    print(f"database instance  {instance}  (Lakebase, 1 node, smallest capacity)")
-    print("then: pytest -m workspace tests/umf_postgres, delete the instance")
+    instance = f"{PREFIX}actions-{secrets.token_hex(3)}"  # a project id
+    print(f"postgres project   {instance}  (Lakebase Autoscaling, PostgreSQL 18)")
+    print("then: pytest -m workspace tests/umf_postgres, delete the project")
     if args.plan:
         return 0
     code = 1
