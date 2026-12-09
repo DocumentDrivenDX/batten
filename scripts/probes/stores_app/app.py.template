@@ -1,0 +1,112 @@
+"""Probe app for the PostgreSQL stores, deployed only to a `batten-test-stores-*` app.
+
+It runs as the app's service principal. GET /diag reports (names and yes/no only, never a token)
+what the app's environment holds and whether the principal can connect to Lakebase, mint a
+credential, create a database and install `vector`. POST /pytest runs the same store tests the
+workspace job runs, as that principal; GET /result returns the summary and the end of the output.
+Stdlib only in the server itself; the tests come with the staged sources."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServER
+from pathlib import Path
+
+HERE = Path(__file__).parent
+STATE: dict[str, object] = {"running": False, "code": None, "tail": ""}
+WATCHED = ("PGHOST", "PGDATABASE", "PGUSER", "PGPORT", "PGSSLMODE", "ENDPOINT_NAME",
+           "DATABRICKS_HOST", "DATABRICKS_CLIENT_ID", "DATABRICKS_CLIENT_SECRET", "DATABRICKS_APP_NAME")
+
+
+def settings() -> dict[str, str]:
+    """The harness's config, with what the app's own environment says taking precedence."""
+    config = json.loads((HERE / "config.json").read_text())
+    for key, name in (("host", "PGHOST"), ("database", "PGDATABASE"), ("endpoint", "ENDPOINT_NAME")):
+        if os.environ.get(name):
+            config[key] = os.environ[name]
+    config["user"] = os.environ.get("PGUSER") or os.environ.get("DATABRICKS_CLIENT_ID", "")
+    bundle = Path("/etc/ssl/certs/ca-certificates.crt")
+    if bundle.exists():
+        config["sslrootcert"] = str(bundle)
+    return config
+
+
+def diag() -> dict[str, object]:
+    import psycopg
+    from databricks.sdk import WorkspaceClient
+    from psycopg.conninfo import make_conninfo
+
+    report: dict[str, object] = {"env": {n: bool(os.environ.get(n)) for n in WATCHED}}
+    config = settings()
+    report["user_is_client_id"] = config["user"] == os.environ.get("DATABRICKS_CLIENT_ID")
+    try:
+        client = WorkspaceClient()
+        password = client.postgres.generate_database_credential(config["endpoint"]).token
+        report["credential"] = "minted"
+        info = make_conninfo(host=config["host"], port=5432, dbname=config["database"],
+                             user=config["user"], password=password, sslmode="verify-full",
+                             sslrootcert=config.get("sslrootcert", "system"))
+        with psycopg.connect(info, autocommit=True) as conn:
+            report["connected"] = True
+            report["server_major"] = conn.info.server_version // 10000
+            row = conn.execute("SELECT rolcreatedb, rolcreaterole, rolsuper FROM pg_roles "
+                               "WHERE rolname = current_user").fetchone()
+            report["role"] = {"createdb": row[0], "createrole": row[1], "super": row[2]} if row else None
+            report["database_create"] = conn.execute(
+                "SELECT has_database_privilege(current_database(), 'CREATE')").fetchone()[0]
+            for label, statement in (("create_database", "CREATE DATABASE batten_probe_db"),
+                                     ("create_vector", "CREATE EXTENSION IF NOT EXISTS vector")):
+                try:
+                    conn.execute(statement)
+                    report[label] = "ok"
+                except psycopg.Error as error:
+                    report[label] = type(error).__name__
+    except Exception as error:
+        report["error"] = type(error).__name__
+        report["error_text"] = str(error).splitlines()[0][:200] if str(error) else ""
+    return report
+
+
+def run_pytest() -> None:
+    config = settings()
+    (HERE / "config.run.json").write_text(json.dumps(config))
+    command = [sys.executable, "-m", "pytest", "-c", str(HERE / "pytest.ini"), "--rootdir", str(HERE),
+               "-p", "workspace_fixtures", "-m", "workspace or integration", "-q", "-p", "no:cacheprovider",
+               "--workspace-config", str(HERE / "config.run.json"), *json.loads((HERE / "targets.json").read_text())]
+    done = subprocess.run(command, cwd=HERE, capture_output=True, text=True)
+    STATE.update(running=False, code=done.returncode, tail=(done.stdout + done.stderr)[-6000:])
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, body: object, status: int = 200) -> None:
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        if self.path.startswith("/diag"):
+            self.reply(diag())
+        elif self.path.startswith("/result"):
+            self.reply(STATE)
+        else:
+            self.reply({"ok": True})
+
+    def do_POST(self) -> None:
+        if self.path.startswith("/pytest") and not STATE["running"]:
+            STATE.update(running=True, code=None, tail="")
+            threading.Thread(target=run_pytest, daemon=True).start()
+        self.reply(STATE)
+
+    def log_message(self, *args: object) -> None:
+        return
+
+
+if __name__ == "__main__":
+    HTTPServer(("0.0.0.0", int(os.environ.get("DATABRICKS_APP_PORT", "8000"))), Handler).serve_forever()
