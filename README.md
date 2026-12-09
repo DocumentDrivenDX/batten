@@ -12,7 +12,11 @@ object store, the UMF table provider (compiling the approval model with released
 PostgreSQL 18 cluster with Playwright browser scenarios (Python 3.13).
 
 Batten ships **standalone** for now. It depends on UMF, Weft and pgserver only;
-there is no Arras, Lintel or Truss integration yet (see the [roadmap](ROADMAP.md)).
+there is no Arras or Truss integration yet (see the [roadmap](ROADMAP.md)). The
+optional `lintel` extra on `novirhyza-batten-local` adds `batten.lintel`, an
+experimental adapter that routes Lintel GraphQL/Relay requests through the host's
+admission, authority and attribution gates. CI unit-tests it with fabricated apps
+against a pinned Lintel source build; no shipped app mounts it yet.
 Local identities are loopback development stubs, not production authentication.
 
 ## Install and run the example
@@ -44,7 +48,7 @@ All distributions share one version and one `v*` release tag.
 |---|---|---|
 | `novirhyza-batten` | `batten.contracts`, `batten.runtime`, `batten.tables`, `batten.asgi` | Operation contracts, host runtime, table port, ASGI transport and app registry |
 | `novirhyza-batten-storage` | `batten.storage` | Portable object storage and a managed local filesystem store; no dependencies |
-| `novirhyza-batten-local` | `batten.hosting.local`, `batten.umf_postgres` | Local host and UMF/Weft table provider on pgserver PostgreSQL 18 |
+| `novirhyza-batten-local` | `batten.hosting.local`, `batten.umf_postgres`, `batten.lintel` (`lintel` extra) | Local host, UMF/Weft table provider on pgserver PostgreSQL 18, optional Lintel adapter |
 | `novirhyza-batten-approval-desk` | `approval_desk` | The example app (`batten-approval` command) |
 
 ## Development
