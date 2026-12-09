@@ -15,9 +15,7 @@
       "tests": [
         "tests/contracts"
       ],
-      "gaps": [
-        "No per-name API reference"
-      ]
+      "gaps": []
     },
     {
       "id": "runtime",
@@ -33,9 +31,7 @@
       "tests": [
         "tests/runtime/test_host.py"
       ],
-      "gaps": [
-        "No per-name API reference"
-      ]
+      "gaps": []
     },
     {
       "id": "tables",
@@ -216,7 +212,6 @@
         "tests/umf_postgres"
       ],
       "gaps": [
-        "No standalone provider README",
         "Hosted PostgreSQL by DSN and Lakebase (HostedTables, tables-migrate); tested against a TLS fake on native PostgreSQL, never on a workspace"
       ]
     },
@@ -1322,7 +1317,7 @@
       "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, the notification send ledger, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
-      "guide": null,
+      "guide": "docs/helix/guide/developer/postgres-services.md",
       "tests": [
         "tests/stores",
         "tests/permissions/test_permission_store.py",
@@ -1330,7 +1325,6 @@
         "tests/services"
       ],
       "gaps": [
-        "No guide",
         "Graph store not built",
         "Probed on the dev workspace (2026-12-08) from a serverless job: migrate as the workspace identity, a ConnectionSource over verify-full (it needs `sslrootcert` naming the operating system bundle; `sslrootcert=system` fails with psycopg's bundled libpq), a fresh credential per connection across three connection lifetimes with no prepared statements, the first call after the endpoint suspended, and the permissions ledger round trip. The project must be created with `pg_version` 18, which Lakebase accepts. The store tests ran on the dev workspace's Lakebase (2026-12-09, serverless job, PostgreSQL 18, one identity, a database per test): messaging, notify, realtime, vector, service binding, platform ledger and the concurrency suite. Across five runs the suite passed whenever every test database was ready: 59 passed on the last run. Earlier runs lost one to six connection-heavy tests each, always while setting up a database created for that test (`StoreUnavailable`, `SSL connection has been closed unexpectedly`). The cause is the first connection to a just-created database: 2 of 50 took about 15 s, the stores' default acquire timeout is 5 s, and the server itself is not the limit (`max_connections` 225, 128 simultaneous connections accepted). The fixture now connects once, with retries, before a test starts. A store that opens a pool on a new database right after creating it should allow for that wait. Not run there: the ledger integrity tests (they forge rows as a superuser) and the provisioning, privilege and migration tests (they need a separate provisioner login)"
       ]
