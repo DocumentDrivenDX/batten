@@ -78,6 +78,7 @@ def main() -> int:
         "workspace or integration",
         "tests/stores/test_workspace.py",
         "tests/relational/test_workspace_tables.py",
+        "tests/stores/test_workspace_apps.py",
         *STORE_TESTS,
         "-q",
         "-s",

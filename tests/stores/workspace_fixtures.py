@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -20,7 +21,7 @@ from batten.postgres.permissions import LedgerKeys
 from pgsupport import SCHEMA, TEMPLATE, TEMPLATE_COMPONENTS
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
-from workspace_support import conninfo, credential, load, setting, token
+from workspace_support import CONFIG, conninfo, credential, load, setting, token
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -50,9 +51,9 @@ class LakebaseServer:
             conn.execute(statement)
 
 
-@pytest.fixture(scope="session")
-def pg_server() -> Iterator[LakebaseServer]:
-    server = LakebaseServer()
+def build_template(server: LakebaseServer, logins: list[str]) -> None:
+    """A migrated template database that new test databases are cloned from. `logins` are the
+    identities that will run store code."""
     server.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(TEMPLATE)))
     with psycopg.connect(server.conninfo("", TEMPLATE), autocommit=True) as template:
         template.execute("CREATE EXTENSION IF NOT EXISTS vector")
@@ -62,16 +63,46 @@ def pg_server() -> Iterator[LakebaseServer]:
             migrate(
                 conninfo_for(TEMPLATE),
                 SCHEMA,
-                [setting("USER")],
+                logins,
                 TEMPLATE_COMPONENTS,
                 password=token,
             ),
         ).result()
+
+
+@pytest.fixture(scope="session")
+def pg_server() -> Iterator[LakebaseServer]:
+    """In an app run the operator's job already provisioned the template (`provisioned`), and
+    the app's identity only clones it."""
+    server = LakebaseServer()
+    if not CONFIG.get("provisioned"):
+        build_template(server, [setting("USER")])
     yield server
 
 
 def conninfo_for(database: str) -> str:
     return make_conninfo(conninfo(), dbname=database)
+
+
+def warm(server: LakebaseServer, database: str) -> None:
+    """Connect once before the test does. The first connections to a just-created database
+    sometimes failed (`SSL connection has been closed unexpectedly`) and took longer than the
+    store's 5 s acquire timeout; this records how many attempts it took."""
+    started = time.monotonic()
+    for attempt in range(1, 11):
+        try:
+            with psycopg.connect(
+                server.conninfo("", database), autocommit=True
+            ) as conn:
+                conn.execute("SELECT 1")
+            break
+        except psycopg.OperationalError:
+            time.sleep(1)
+    else:
+        raise RuntimeError("a new database never accepted a connection")
+    print(
+        f"new database ready after {attempt} attempt(s), {time.monotonic() - started:.1f}s"
+    )
 
 
 @pytest.fixture
@@ -89,6 +120,7 @@ def new_database(pg_server: LakebaseServer) -> Iterator[Callable[[bool], str]]:
             sql.SQL("CREATE DATABASE {}{}").format(sql.Identifier(name), extra)
         )
         made.append(name)
+        warm(pg_server, name)
         return name
 
     yield make

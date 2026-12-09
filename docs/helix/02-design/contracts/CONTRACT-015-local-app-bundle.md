@@ -128,6 +128,8 @@ PostgreSQL connection, SQL statement construction, transaction, and receipts
 stay with the native adapter. Neither the portable source nor browser input can
 select an executable or database principal.
 
+SD-006 designs several row changes and staged messages in one action transaction ([SD-006](../solution-designs/SD-006-multirow-actions-and-transactional-messages.md); first slice built in PR 36, not yet merged).
+
 The prepared map names each executable member and its SHA-256. With a renderer,
 the map also pins both app.js and app.css. They are served as same-origin
 static assets. The renderer receives a projection of the portable app with
