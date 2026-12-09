@@ -105,7 +105,7 @@ class BundleCapabilities:
         case-insensitive file system they would share one directory."""
         try:
             found = parse_requirements(self.settings.get("storage", ()))
-        except StorageError:
+        except (StorageError, TypeError):
             raise ValueError("capabilities.json declares invalid storage") from None
         names = [requirement.resource for requirement in found]
         if len({name.casefold() for name in names}) != len(names):
@@ -129,7 +129,7 @@ class BundleStorage:
     async def create(self) -> None:
         for root in self.roots.values():
             if not root.exists():
-                root.parent.mkdir(parents=True, exist_ok=True)
+                root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 await initialize(root)
 
     async def prepare(self) -> None:

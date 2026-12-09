@@ -78,6 +78,8 @@ def namespace(**given: Any) -> argparse.Namespace:
         allow_ungated_network=UNGATED,
         prepared=None,
         prepared_sha256=None,
+        issued_at=None,
+        cursor=None,
         data=None,
     )
     return argparse.Namespace(**{**values, **given})

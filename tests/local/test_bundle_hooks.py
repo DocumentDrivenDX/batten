@@ -216,7 +216,17 @@ def test_a_storage_name_that_is_not_a_resource_name_is_refused(
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("declared", [5, "notes", [5], [{"resource": "x"}], {"a": 1}])
+UNHASHABLE = [
+    {**NOTES["storage"][0], "operations": [["read"]]},
+    {**NOTES["storage"][0], "concurrency_domain": ["native"]},
+    {**NOTES["storage"][0], "features": [["create_only"]]},
+]
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [5, "notes", [5], [{"resource": "x"}], {"a": 1}, *([item] for item in UNHASHABLE)],
+)
 def test_a_malformed_storage_declaration_is_a_value_error(declared: object) -> None:
     files = {"capabilities.json": json.dumps({"storage": declared}).encode()}
     with pytest.raises(ValueError, match="invalid storage"):
@@ -275,14 +285,16 @@ def test_a_profile_with_permissions_or_notify_is_refused(
         bindings([profile], None)
 
 
-def release(extra: dict[str, bytes]) -> bytes:
+def release(
+    extra: dict[str, bytes], profile: str = "umf.app.local-postgres/1"
+) -> bytes:
     source = json.dumps({
         "id": "example.app",
         "umf": "0.10.0",
         "modules": [{"extensions": {"umf.actions": {"actions": [{"id": "save"}]}}}],
     }).encode()
     prepared = json.dumps({
-        "format": "umf.app.local-postgres/1",
+        "format": profile,
         "sourceSha256": hashlib.sha256(source).hexdigest(),
         "operations": ["save"],
     }).encode()
@@ -313,3 +325,10 @@ def test_the_databricks_host_refuses_hooks_and_capabilities_in_a_release() -> No
     ):
         with pytest.raises(ValueError, match="does not admit"):
             prepare_release(release(extra))
+
+
+def test_a_multi_row_release_is_admitted_for_the_databricks_host() -> None:
+    from batten.hosting.local.artifacts import prepare_release
+
+    found = prepare_release(release({}, "umf.app.local-postgres/2"))
+    assert found[1].value["format"] == "umf.app.local-postgres/2"

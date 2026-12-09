@@ -86,7 +86,7 @@ def _prepared(
     )
     value = cast(dict[str, Any], parse_json(files["prepared.json"].decode("utf-8")))
     if (
-        value["format"] != "umf.app.local-postgres/1"
+        value["format"] not in {"umf.app.local-postgres/1", "umf.app.local-postgres/2"}
         or value["sourceSha256"] != artifact.digest
     ):
         raise ValueError("prepared app profile or source differs")
@@ -139,8 +139,10 @@ async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> 
         for path in ("application.umf.json", "worker.mjs"):
             (root / path).write_bytes(files[path])
         _renderer(root, files, title, command)
-        hooks = extras.write_hooks(
-            root, allow_ungated_network=args.allow_ungated_network
+        hooks = await asyncio.to_thread(
+            extras.write_hooks,
+            root,
+            allow_ungated_network=args.allow_ungated_network,
         )
         return await _run(args, artifact, command, data, root, extras, hooks)
 
@@ -231,6 +233,8 @@ async def _invoke_once(
                 actor,
                 args.key,
                 args.phase,
+                issued_at=args.issued_at,
+                cursor=args.cursor,
             )
         )
     print(json.dumps(asdict(outcome), ensure_ascii=False))
@@ -247,8 +251,8 @@ async def _admit(
 
     A store this call made and could not finish is removed, so `--init` can run again."""
     if args.readmit:
+        await stores.create()  # first: a failure here leaves the admitted release alone
         await provider.readmit()
-        await stores.create()
     elif args.init:
         fresh = not data.exists()
         try:
