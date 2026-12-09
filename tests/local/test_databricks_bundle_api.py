@@ -170,7 +170,7 @@ def served(body: Mapping[str, object]):
 async def test_a_schema_or_volume_fingerprint_ignores_the_timestamps_the_platform_moves() -> (
     None
 ):
-    bodies = {
+    bodies: dict[str, dict[str, object]] = {
         "/api/2.1/unity-catalog/schemas/lab.s": {
             "name": "s",
             "catalog_name": "lab",
