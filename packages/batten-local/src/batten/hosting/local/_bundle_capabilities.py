@@ -12,12 +12,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 from batten.capabilities import Hook, StorageBindingConfig
 from batten.capabilities.compose import CapabilityBindings
 from batten.nodehook import node_hook
-from batten.storage import Limits, StorageProvider
+from batten.storage import Limits, StorageError, StorageProvider, parse_requirements
 from batten.storage.local import create_store, initialize
 
 from ._bundle import HOOK, SETTINGS, parse_json
@@ -81,7 +81,9 @@ class BundleCapabilities:
                 )
         return cls(hooks, settings)
 
-    def write_hooks(self, root: Path) -> dict[str, Hook]:
+    def write_hooks(
+        self, root: Path, *, allow_ungated_network: bool = False
+    ) -> dict[str, Hook]:
         """Write each admitted module under `root` and build its hook (digest re-checked)."""
         if not self.hooks:
             return {}
@@ -90,28 +92,76 @@ class BundleCapabilities:
         for operation, (content, sha256) in self.hooks.items():
             path = root / "hooks" / f"{operation}.mjs"
             path.write_bytes(content)
-            built[operation] = node_hook(path, sha256)
+            built[operation] = node_hook(
+                path, sha256, allow_ungated_network=allow_ungated_network
+            )
         return built
 
     def resources(self) -> list[str]:
-        declared = cast(Sequence[Mapping[str, Any]], self.settings.get("storage", ()))
-        return [str(item["resource"]) for item in declared]
+        """The declared storage resource names, validated before any directory is named.
+
+        `parse_requirements` is the storage contract's own check (a name is letters, digits,
+        `.`, `_` and `-`, so never a path). Names that differ only by case are refused: on a
+        case-insensitive file system they would share one directory."""
+        try:
+            found = parse_requirements(self.settings.get("storage", ()))
+        except StorageError:
+            raise ValueError("capabilities.json declares invalid storage") from None
+        names = [requirement.resource for requirement in found]
+        if len({name.casefold() for name in names}) != len(names):
+            raise ValueError(
+                "capabilities.json storage resources must differ by more than case"
+            )
+        return names
 
 
-async def storage_binding(
-    data: Path, resources: Sequence[str], *, init: bool
-) -> StorageBindingConfig | None:
-    """A local store per declared resource, under the app's store (made at --init)."""
-    if not resources:
-        return None
-    providers: dict[str, StorageProvider] = {}
+@dataclass(frozen=True)
+class BundleStorage:
+    """The local stores for a release's declared storage: built first, made on demand.
+
+    Building this touches no file system. `create` makes each store under `data/storage`;
+    `prepare` opens them, and refuses one whose directory is missing (a store made at
+    `--init` or `--readmit` is never silently replaced by an empty one)."""
+
+    binding: StorageBindingConfig | None
+    roots: Mapping[str, Path]
+
+    async def create(self) -> None:
+        for root in self.roots.values():
+            if not root.exists():
+                root.parent.mkdir(parents=True, exist_ok=True)
+                await initialize(root)
+
+    async def prepare(self) -> None:
+        for resource, root in self.roots.items():
+            if not root.is_dir():
+                raise ValueError(f"storage for {resource} is missing; run --readmit")
+        for store in self.stores():
+            await store.prepare()
+
+    def stores(self) -> tuple[StorageProvider, ...]:
+        return () if self.binding is None else tuple(self.binding.resources.values())
+
+    async def aclose(self) -> None:
+        for store in self.stores():
+            await store.aclose()
+
+
+def bundle_storage(data: Path, resources: Sequence[str]) -> BundleStorage:
+    """A local store per declared resource under `data/storage`, validated and not yet made."""
+    base = data / "storage"
+    roots: dict[str, Path] = {}
     for resource in resources:
-        root = data / "storage" / resource
-        if init or not root.exists():
-            root.parent.mkdir(parents=True, exist_ok=True)
-            await initialize(root)
-        providers[resource] = create_store(root, STORAGE_LIMITS)
-    return StorageBindingConfig(providers)
+        root = base / resource
+        if not root.resolve().is_relative_to(base.resolve()):
+            raise ValueError(f"storage resource {resource} leaves the store")
+        roots[resource] = root
+    if not roots:
+        return BundleStorage(None, {})
+    providers = {
+        name: create_store(root, STORAGE_LIMITS) for name, root in roots.items()
+    }
+    return BundleStorage(StorageBindingConfig(providers), roots)
 
 
 def bindings(

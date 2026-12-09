@@ -3,27 +3,37 @@
 Failure rules (SD-007 §4). Before `proceed` starts, a failure is `unavailable`
 (`hook_failed`): nothing was written. Once `proceed` has started, it is `uncertain`
 (`hook_failed`) with `proceed`'s invocation when it finished, since the write may have
-happened and the hook's own result is unknown."""
+happened and the hook's own result is unknown. The host stamps its own invocation id on
+every outcome it returns (`Host._run`), so the id chosen here is what a caller sees only
+when it calls the hook directly; the status and code are what the rules decide."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import cast
+from typing import Protocol, cast
 
 from batten.capabilities import Context, Proceed
 from batten.contracts import OperationCall, OperationOutcome
 
-from ._process import NodeProcess
 from ._table import Table, refusal
 from ._wire import (
     HookFailure,
     Limits,
+    Message,
     Oversize,
     outcome_in,
     outcome_out,
     shape,
     start,
 )
+
+
+class Wire(Protocol):
+    """What `converse` needs of the process: send a message, receive the next."""
+
+    async def send(self, message: Mapping[str, object]) -> None: ...
+
+    async def receive(self) -> Message: ...
 
 
 class Progress:
@@ -51,7 +61,7 @@ class Progress:
 
 
 async def converse(
-    process: NodeProcess,
+    process: Wire,
     call: OperationCall,
     context: Context,
     proceed: Proceed,
@@ -69,7 +79,8 @@ async def converse(
             try:
                 await process.send(reply)
             except Oversize:
-                await process.send(refusal(ident, "message_limit"))
+                # The capability already ran. Not a refusal: the hook must not retry.
+                await process.send(refusal(ident, "response_too_large"))
         elif kind == "proceed":
             outcome = await progress.proceed(proceed, _inputs(message))
             await process.send({"type": "proceeded", "outcome": outcome_out(outcome)})

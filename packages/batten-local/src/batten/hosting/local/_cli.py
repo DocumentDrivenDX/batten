@@ -68,7 +68,15 @@ async def _call(
         if actor is None:
             raise ValueError("local fixture identity unavailable")
         outcome = await runtime.host.invoke(
-            OperationCall(args.operation, inputs, actor, args.key, args.phase)
+            OperationCall(
+                args.operation,
+                inputs,
+                actor,
+                args.key,
+                args.phase,
+                issued_at=args.issued_at,
+                cursor=args.cursor,
+            )
         )
     print(json.dumps(asdict(outcome), ensure_ascii=False))
     return 0 if outcome.status == "succeeded" else 1
@@ -91,10 +99,21 @@ async def _serve(runtime: LocalRuntime) -> int:
     return 0
 
 
+def _refuse_worker_options(args: argparse.Namespace) -> None:
+    """Options that only a bundle with a prepared worker honours fail closed elsewhere."""
+    for given, flag in (
+        (args.profile, "--profile"),
+        (args.allow_ungated_network, "--allow-ungated-network"),
+    ):
+        if given:
+            raise ValueError(f"{flag} applies only to a bundle with a prepared worker")
+
+
 async def _run(args: argparse.Namespace) -> int:
     files = archive_files(args.bundle)
-    if "worker.mjs" in files:
+    if "worker.mjs" in files or args.readmit:
         return await run_bundled_app(args, files)
+    _refuse_worker_options(args)
     if args.prepared is not None:
         return await run_prepared(args)
     if args.prepared_sha256 is not None or args.actor is not None:
@@ -147,6 +166,11 @@ def main() -> None:
         "--init", action="store_true", help="explicitly initialize a fresh local store"
     )
     run.add_argument(
+        "--readmit",
+        action="store_true",
+        help="admit a new release digest on an existing store whose tables it does not change",
+    )
+    run.add_argument(
         "--prepared", type=Path, help="separately trusted native command artifact"
     )
     run.add_argument("--prepared-sha256")
@@ -156,10 +180,18 @@ def main() -> None:
         action="append",
         help="operator profile layer for secrets and connections (repeatable; later wins)",
     )
+    run.add_argument(
+        "--allow-ungated-network",
+        action="store_true",
+        help="local development only: run hooks on Node 22.13+ that does not deny the network "
+        "(egress allowlists are then not enforced at the process boundary)",
+    )
     run.add_argument("--actor")
     run.add_argument("--operation")
     run.add_argument("--inputs", default="{}")
     run.add_argument("--key")
+    run.add_argument("--issued-at")
+    run.add_argument("--cursor")
     run.add_argument("--phase", choices=("invoke", "observe"), default="invoke")
     args = parser.parse_args()
     try:

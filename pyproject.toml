@@ -37,6 +37,10 @@ python = ".venv"
 python-version = "3.11"
 extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets"]
 
+[tool.ty.analysis]
+# `umf-truss` is an optional dependency (ADR-017) that is not yet published for Batten's pins.
+allowed-unresolved-imports = ["truss", "truss.**"]
+
 [tool.ty.src]
 include = ["packages", "scripts", "tests", "docs/helix/site", "examples/approval-desk/src"]
 

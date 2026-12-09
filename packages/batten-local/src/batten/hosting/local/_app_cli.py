@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
+import shutil
 from dataclasses import asdict
 from html import escape
 from pathlib import Path
@@ -30,7 +32,12 @@ from batten.umf_postgres.local.app_worker import AppWorkerPostgres
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._bundle import check_application, parse_json
-from ._bundle_capabilities import BundleCapabilities, bindings, storage_binding
+from ._bundle_capabilities import (
+    BundleCapabilities,
+    BundleStorage,
+    bindings,
+    bundle_storage,
+)
 from ._observations import LocalObservations
 from ._server import ReadyServer
 
@@ -106,13 +113,19 @@ def _prepared(
 
 
 async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> int:
+    if "worker.mjs" not in files:
+        raise ValueError("--readmit applies only to a bundle with a prepared worker")
     artifact, command, title, extras = _prepared(files)
     data = (args.data or Path(".local/bundles") / artifact.digest).resolve()
-    if args.init and args.prepared_sha256 != command.digest:
+    if args.init and args.readmit:
         raise ValueError(
-            "review the prepared archive and supply its manifest digest via --prepared-sha256 with --init"
+            "--init makes a fresh store and --readmit keeps one; choose one"
         )
-    if not args.init and (
+    if (args.init or args.readmit) and args.prepared_sha256 != command.digest:
+        raise ValueError(
+            "review the prepared archive and supply its manifest digest via --prepared-sha256 with --init or --readmit"
+        )
+    if not (args.init or args.readmit) and (
         not (data / "prepared.sha256").is_file()
         or (data / "prepared.sha256").read_text() != command.digest
     ):
@@ -126,7 +139,9 @@ async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> 
         for path in ("application.umf.json", "worker.mjs"):
             (root / path).write_bytes(files[path])
         _renderer(root, files, title, command)
-        hooks = extras.write_hooks(root)
+        hooks = extras.write_hooks(
+            root, allow_ungated_network=args.allow_ungated_network
+        )
         return await _run(args, artifact, command, data, root, extras, hooks)
 
 
@@ -222,6 +237,29 @@ async def _invoke_once(
     return 0 if outcome.status == "succeeded" else 1
 
 
+async def _admit(
+    args: argparse.Namespace,
+    provider: AppWorkerPostgres,
+    data: Path,
+    stores: BundleStorage,
+) -> None:
+    """Admit the release to the store: `--init` makes it, `--readmit` keeps it.
+
+    A store this call made and could not finish is removed, so `--init` can run again."""
+    if args.readmit:
+        await provider.readmit()
+        await stores.create()
+    elif args.init:
+        fresh = not data.exists()
+        try:
+            await provider.initialize()
+            await stores.create()
+        except BaseException:
+            if fresh:
+                await asyncio.to_thread(shutil.rmtree, data, True)
+            raise
+
+
 async def _run(
     args: argparse.Namespace,
     artifact: ArtifactRef,
@@ -248,25 +286,19 @@ async def _run(
     provider = AppWorkerPostgres(
         data, command, root / "worker.mjs", root / "application.umf.json"
     )
-    if args.init:
-        await provider.initialize()
-    storage = await storage_binding(data, extras.resources(), init=args.init)
+    # Everything that can refuse the release is built before the store is admitted to it
+    # (`provider.initialize` / `readmit` write prepared.sha256): the declared storage names,
+    # the profile, the hooks and the composition. A refused release leaves the store alone.
+    stores = bundle_storage(data, extras.resources())
+    bound = await asyncio.to_thread(bindings, args.profile or [], stores.binding)
     identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
     observations = LocalObservations(data, artifact.id, timeout_ms=30_000)
     host = _hooked_host(
-        artifact,
-        operations,
-        identities,
-        observations,
-        provider,
-        extras,
-        hooks,
-        bindings(args.profile or [], storage),
+        artifact, operations, identities, observations, provider, extras, hooks, bound
     )
-    stores = () if storage is None else tuple(storage.resources.values())
     try:
-        for store in stores:
-            await store.prepare()
+        await _admit(args, provider, data, stores)
+        await stores.prepare()
         if args.operation is None:
             origin = f"http://127.0.0.1:{args.port}"
             server = ReadyServer(
@@ -289,6 +321,5 @@ async def _run(
             return 0
         return await _invoke_once(args, host, identities, artifact)
     finally:
-        for store in stores:
-            await store.aclose()
+        await stores.aclose()
         await observations.aclose()

@@ -26,7 +26,7 @@ from batten.contracts import (
     OperationCall,
     OperationOutcome,
 )
-from batten.hosting.local.artifacts import LocalObservations, parse_json
+from batten.hosting.local.artifacts import LocalObservations
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.permissions import PermissionsError
 from batten.postgres.permissions import LedgerKeys
@@ -52,12 +52,14 @@ from ._capabilities import (
 )
 from ._data_commands import data_commands, provision_arguments, provision_command
 from ._deployment import Deployment, load
+from ._envelope import read_call
 from ._gate import RequestGate
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
 from ._permissions_cli import permissions_command
 from ._platform_cli import platform_command
 from ._realtime import host_built_route, realtime_route
-from ._relational import connection_for
+from ._receipts_cli import receipts_prune_command
+from ._relational import connection_for, provisioning_dsn
 from ._stage import stage
 from ._stores import ledger_key as decode_ledger_key
 from ._stores import migrate_arguments, needs_key, provision_stores, store_family
@@ -118,46 +120,13 @@ async def call_in_scope(
 
 
 async def invoke(request: Request) -> Response:
-    actor = cast(Actor, request.state.actor)
-    if (
-        request.headers.get("content-type", "").split(";")[0].strip().lower()
-        != "application/json"
-    ):
-        raise ValueError("JSON required")
-    raw = bytearray()
-    async for chunk in request.stream():
-        if len(raw) + len(chunk) > 16_384:
-            raise ValueError("operation body exceeds limit")
-        raw.extend(chunk)
-    decoded = parse_json(raw.decode())
-    if not isinstance(decoded, dict):
-        raise ValueError("operation body must be an object")
-    value = cast(dict[str, object], decoded)
-    inputs, key, phase = (
-        value.get("inputs"),
-        value.get("key"),
-        value.get("phase", "invoke"),
-    )
-    if (
-        not set(value) <= {"inputs", "key", "phase"}
-        or not isinstance(inputs, dict)
-        or (key is not None and not isinstance(key, str))
-        or not isinstance(phase, str)
-        or phase not in ("invoke", "observe")
-    ):
-        raise ValueError("invalid operation envelope")
-    call = OperationCall(
-        request.path_params["operation"],
-        cast(dict[str, object], inputs),
-        actor,
-        key,
-        phase,
-    )
+    call = await read_call(request)
     result = await call_in_scope(request.app.state.host, call, request.app.state.scoped)
     statuses = {
         "denied": 403,
         "invalid": 400,
         "precondition_failed": 409,
+        "not_found": 404,
         "unavailable": 503,
         "uncertain": 202,
     }
@@ -373,11 +342,17 @@ def job_command(argv: list[str]) -> int:
     parser.add_argument("--run-key", default="")
     parser.add_argument("--run-id", default="")
     parser.add_argument("--started-by", default="")
+    parser.add_argument("--issued-at", default="")
     args = parser.parse_args(argv)
     try:
         admitted = admit(args.bundle, args.deployment)
         request = request_from(
-            args.function, args.inputs, args.run_key, args.run_id, args.started_by
+            args.function,
+            args.inputs,
+            args.run_key,
+            args.run_id,
+            args.started_by,
+            args.issued_at,
         )
         audit = Path(os.environ["BATTEN_AUDIT_DIRECTORY"])
         return asyncio.run(
@@ -448,6 +423,7 @@ def main() -> None:
         "stores-migrate": stores_migrate_command,
         **data_commands(admit),
         "platform": lambda argv: platform_command(argv, admit),
+        "receipts-prune": lambda argv: receipts_prune_command(argv, admit),
     }
     if len(sys.argv) > 1 and sys.argv[1] in commands:
         raise SystemExit(commands[sys.argv[1]](sys.argv[2:]))
@@ -460,6 +436,9 @@ def main() -> None:
         admitted = admit(args.bundle, args.deployment)
         if args.provision:
             provision_command(admitted, args)
+            if admitted.stores is not None and not args.check:
+                with stage(admitted, "") as (provider, _):
+                    provider.link_outbox(provisioning_dsn())
         elif args.seed_fixtures:
             raise ValueError("fixture seeding requires explicit provisioning")
         else:

@@ -88,6 +88,7 @@ DEPLOYMENT_ENTRY_POINTS = {
     "batten.hosting.databricks.approval",
     "batten.hosting.databricks._relational",
     "batten.hosting.databricks._platform_cli",
+    "batten.hosting.databricks._receipts_cli",
 }
 
 

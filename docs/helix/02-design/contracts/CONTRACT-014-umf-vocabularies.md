@@ -71,9 +71,20 @@ unchanged; that schema stays authoritative and the packages are projections of
 it. `batten.environment` is new. `batten.module` and `batten.ui`, also proposed
 in CONTRACT-004, are not part of this contract.
 
-No runtime, provider, admission or deployment implementation is authorized by
-this contract. The packages declare `validation: structural`; semantic
-validators are a separate qualification obligation.
+This contract authorizes no runtime, provider or deployment implementation by
+itself. One consumer exists: the Databricks Apps host of
+[CONTRACT-015](CONTRACT-015-local-app-bundle.md) (module `batten.databricks.apps`
+0.1.0) reads one document of each vocabulary at startup and admits only a
+narrow profile of them: exactly that vocabulary at 0.1.0, no document modules,
+the payload's kind and id matching the document, the relational `app-data`
+requirement first, then only the requirements that host can bind: `jobs` and `schedules`
+(`JOBS_REQUIREMENTS`), whose `settings` the host takes directly, and the
+capability requirements (`CAPABILITY_REQUIREMENTS`), each named by its setting key
+with its value under `settings.<key>`, explicit
+users and no managers in `access` (see
+`packages/batten-local/src/batten/hosting/databricks/_deployment.py`). The
+packages declare `validation: structural`; semantic validators, and any other
+provider, are separate qualification obligations.
 
 ## Normative Surface
 
@@ -86,7 +97,9 @@ validators are a separate qualification obligation.
 ### Application requirements
 
 A requirement is `{id, interface: {id, version}, required, provider?, settings?}`.
-`settings`, when present, follow the named interface's own contract. A missing
+`interface.id` names a capability in Batten's service inventory
+([services.json](../../../services.json), with its major version), and
+`settings`, when present, follow that capability's settings schema. A missing
 required capability refuses admission with `capability_unavailable`; an optional
 one stays inactive. An application document is the same in every environment.
 The composition descriptor's artifact inventory pins the portable app by

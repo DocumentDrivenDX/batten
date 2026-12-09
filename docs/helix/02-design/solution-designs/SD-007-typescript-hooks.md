@@ -26,7 +26,8 @@ ddx:
 `NodeHook`, `NodeRun`, `PROTOCOL`), the runner, and protocol `batten.hook.node/1` with
 capability table version 1 (egress, storage, jobs) on the local host. Not built: the
 Databricks host (slice 3), the other capabilities in §5 and the `.d.ts` package (slice 2),
-a process pool (slice 4). Only Node 22.22.0 on macOS has been run.
+a process pool (slice 4). Run on Node 24.22.1 on macOS (with the Node 22+ opt-in, since 24 does
+not gate the network) and, in CI, on Node 26.
 
 A bundled app (`batten run app.bab`) also admits hooks from its release (§2, "In the
 release"): `hooks/<operation>.mjs` members pinned by the manifest, admitted with the
@@ -35,23 +36,25 @@ manifest digest at `--init`, beside a `capabilities.json` with the settings it d
 
 Where slice 1 settles or departs from the text below:
 
-- **Network (§3).** On Node 22 the permission model denies file-system writes, reads
-  outside the hook's directory, child processes, worker threads and `process.binding`, but
-  not network access (`fetch` and `node:net` connect). Node 25 added `--allow-net`; not
-  run. So on Node 22 the network trust is that of a Python hook.
+- **Network (§3).** As the design says: Node 25 or later is required, where `--permission`
+  also denies the network. `node_hook(..., allow_ungated_network=True)` is the logged
+  local-development opt-in for Node 22.13 or later, with no egress containment at the
+  process boundary. Node 20 is refused.
 - **Deadline (§3).** The process is killed when the host's timeout cancels the hook. The
   hook does not set its own timer from `deadline_monotonic`, because that value is in the
   host's clock, which a host may inject.
 - **stderr (§4).** A hook has no handle on the audit capture, so the bounded stderr excerpt
-  goes to an `observe` callback the operator passes (a `NodeRun` per call), or to the
-  `batten.nodehook` logger. It is never in the outcome.
+  goes to an `observe` callback the operator passes (a `NodeRun` per call). It is never in
+  the outcome, and never in a log: the `batten.nodehook` logger records only the failure
+  reason, since stderr can carry call inputs and forged lines.
 - **Storage (§5).** The methods keep the `ObjectStore` names: `write`, `read` (a bounded
   `open_read`), `stat`, `list`, `delete`. No multipart upload in version 1.
 - **Jobs (§5).** A run crosses as `{job, run_id}`. A hook can address only runs `start`
   returned in the same call, as a Python hook holds only the `Run` objects it was given.
 - **Failure rules (§4).** Once `proceed` has started (not only once it wrote), a failure
   is `uncertain`, with `proceed`'s invocation when it finished.
-- Capability messages are answered one at a time, in the order they arrive.
+- Capability messages are answered one at a time, in the order they arrive; the hook's
+  stdout is read continuously meanwhile, so concurrent large calls cannot deadlock the pipes.
 
 ## Why
 
@@ -124,31 +127,46 @@ The bytes can arrive two ways, and both end at the same check:
   asks for: application-local code inside the digest-covered artifact inventory.
 - **From the operator.** The operator's code or profile names a file on the host.
 
-Either way, the operator admits each hook as an operation name and a SHA-256. The host
-hashes the module before every start and refuses on a mismatch. The admitted set must
-equal the release's declared hook names exactly, as on Databricks today (SD-002). Bytes
-in a release are inert data until an operator admits that digest.
+Either way, the operator admits each hook as an operation name and a SHA-256, and that
+operator-admitted digest is the sole authority. A digest in `prepared.json` only says
+which bytes the release carries; it never admits anything. The host hashes the module
+before every start and refuses on a mismatch with the operator's digest. The admitted set
+must equal the release's declared hook names exactly, as on Databricks today (SD-002);
+that check is part of the bundled-app admission work, not of `node_hook` itself. Bytes in
+a release are inert data until an operator admits that digest.
 
-> **For maintainers:** SD-002 says "the release never carries hook code". That holds for
-> Python, where carrying code means importing it. Carrying a TypeScript module in the
-> release and admitting it by digest is CONTRACT-003's model and CONTRACT-015's worker
-> model. Is that acceptable, or should TypeScript hooks also come only from the
-> operator's side?
+**This design amends SD-002.** SD-002 says "the release never carries hook code" and
+refuses "hook code taken from the release". For Python that stays: carrying Python code
+means importing it. For TypeScript the amendment is: a `.mjs` hook module may travel in
+the release under `hooks/`, pinned in `prepared.json`, and runs only if the operator
+admits its exact SHA-256. A release that carries a module the operator has not admitted,
+or whose digest differs from the admitted one, is refused. SD-002 is edited in the same
+change.
 
 ### 3. The process and its limits
 
-Each hooked call starts one Node process (`node <runner.mjs> <module>`). This matches
+Each hooked call starts one Node process (`node <flags> runner.mjs`, with no module
+argument). The host writes the runner and the digest-verified module bytes into a fresh
+temporary directory under fixed names, and the runner loads the module from there. This matches
 the worker's model, which also starts a process per call. A later slice can add a pool.
 
 - Arguments are fixed by the host, never by the release or the browser.
 - The process gets an empty, scrubbed environment and an empty working directory. It
   holds no credentials, because the host attaches them to outbound calls itself (§5).
-- Node's permission model (`--permission`) is on, granting read access to the runner and
-  the module only. That denies file-system writes, child processes, worker threads and
-  native addons. Network access: where the Node version can deny it, the host does; the
-  qualification records which versions can. Where Node can't, the trust model is the
-  same as for a Python hook (operator-reviewed code), and the capability path is still
-  the only way to get a credential.
+- Node's permission model (`--permission`) is on, granting read access to the temporary
+  directory only. That denies file-system writes, child processes, worker threads and
+  native addons. It also denies network access (`fetch`, `node:net`, `node:dns`, Unix
+  sockets) unless `--allow-net` is passed, and the host never passes it. This needs a
+  Node that gates the network: **Node 25 or later (26 recommended)**. The host refuses to
+  start a hook on an older Node. Node 20 is not supported (known permission-model
+  bypasses). Node 22 does not gate the network, so on it a hook could reach unauthenticated
+  endpoints such as services on 127.0.0.1 or a cloud metadata service, and could send
+  data it read through `storage` or `call.inputs` to any host, around the egress
+  `approved_hosts`. An explicit local-development opt-in may allow Node 22; when set, the
+  host logs that egress allowlists are **not enforced at the process boundary**. Production
+  hosts do not set it.
+- The temporary directory path granted to `--allow-fs-read` must not contain a comma
+  (Node treats a comma as a separator); the host refuses such a path.
 - Its deadline is the scope's deadline. At the deadline the host kills the process.
 - Messages are bounded in size and count per call, from the host's configuration.
 
@@ -174,12 +192,21 @@ key.
 
 Failure rules:
 
-- **Before `proceed`.** If the process exits, crashes, sends a malformed message or
-  passes its deadline, the outcome is `unavailable` (`hook_failed`). Nothing was written.
-- **After `proceed` wrote.** If the process then fails, the outcome is `uncertain` with
-  `proceed`'s invocation ID. The write happened; the hook's own result is unknown.
+- **Deadline.** The host's timeout semantics apply unchanged: a mutating operation that
+  passes its deadline is `uncertain` (`timeout`), even before `proceed`, because a
+  capability call may have had an effect; a read operation is `unavailable`.
+- **Before `proceed`, other failures.** If the process exits, crashes, sends a malformed
+  message, or the host raises any unexpected error, the outcome is `unavailable`
+  (`hook_failed`) with a recorded reason, unless a capability call with an effect was in
+  flight, in which case it is `uncertain`.
+- **After `proceed`.** If the process fails once `proceed` was in flight, the outcome is
+  `uncertain` when `proceed` succeeded or was itself `uncertain`, with `proceed`'s
+  invocation ID. When `proceed` returned a non-mutating refusal (`denied`, `invalid`,
+  `precondition_failed` or `unavailable`), nothing was written, so the host returns
+  `proceed`'s outcome.
 - A second `proceed`, an unknown capability or method, or a message over the bound ends
-  the process and follows the two rules above.
+  the process and follows the rules above. A reply too large to send back after the
+  request went out is reported to the hook as `response_too_large`, not as a refusal.
 
 ### 5. The capability table, version 1
 
@@ -214,7 +241,7 @@ A types package (`.d.ts`) in this repository describes `Call`, `Context`, `Outco
 | Local host | Already required for `umf.app.local-postgres/1` | Slice 1 |
 | Databricks host | To verify on the Apps runtime image (no worker runs there today) | A probe, then slice 3 |
 
-The host refuses to start when hooks are admitted and the pinned Node can't be found. It
+The host refuses to start when hooks are admitted and a suitable Node (§3) can't be found at the configured path. It
 never falls back to running without a hook.
 
 ## Alternatives considered
@@ -244,10 +271,3 @@ never falls back to running without a hook.
 
 - #37 (the local host's HTTP route opens a scope per call). Without it, no hook runs on a
   browser's call to the local host.
-
-## Questions for maintainers
-
-1. Can the module travel in the release, pinned and admitted by digest (§2)?
-2. Is excluding secrets from the version 1 table (§5) the right call?
-3. On a crash after `proceed`, is `uncertain` right, or should the host return
-   `proceed`'s outcome when the hook had not yet replied?

@@ -111,6 +111,11 @@
     "UmfTableProvider",
     "initialize"
   ],
+  "batten.umf_postgres.local.consumer": [
+    "Handler",
+    "OutboxConsumer",
+    "Reject"
+  ],
   "batten.asgi": [
     "AppListing",
     "LocalIdentities",
@@ -423,21 +428,33 @@
     "HttpsBackendConfig"
   ],
   "batten.graph": [
+    "ABSENT",
+    "ANY",
     "Authority",
     "Backend",
     "Change",
     "DeleteEdge",
     "DeleteNode",
     "Edge",
+    "EdgePage",
+    "EdgeSpec",
+    "Expect",
+    "FeedPage",
     "Graph",
     "GraphContext",
     "GraphError",
     "GraphSpec",
+    "HistoryPage",
     "Node",
+    "NodeSpec",
     "PutEdge",
     "PutNode",
     "Receipt",
+    "Ref",
+    "Result",
     "Revision",
+    "Transaction",
+    "at_version",
     "create_graph",
     "graph",
     "parse_graph"
@@ -741,12 +758,28 @@
   "batten.postgres.messaging": [
     "COMPONENT",
     "MaintenanceReport",
-    "PostgresMessageStore"
+    "PostgresMessageStore",
+    "PostgresTransaction",
+    "StageIssuer",
+    "StageLimitExceeded",
+    "StageLimits",
+    "StagedPublication",
+    "StageTarget",
+    "lock_resources_sync",
+    "stage_sync",
+    "topology_digest"
   ],
   "batten.postgres.permissions": [
     "COMPONENT",
     "LedgerKeys",
     "PostgresEventStore"
+  ],
+  "batten.truss": [],
+  "batten.truss.graph": [
+    "GraphRoles",
+    "TrussGraphBackend",
+    "catalog_document",
+    "provision_graph"
   ],
   "batten.postgres.notify": [
     "COMPONENT",

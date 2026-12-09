@@ -49,7 +49,7 @@ warehouse or a PostgreSQL database.
 Admitted:
 
 - **Hooks, by operation name.** The application descriptor's `hooks` is a list of
-  `{"operation": name}`. The release never carries hook code. The operator passes the code as
+  `{"operation": name}`. The release never carries Python hook code (SD-007 amends this for TypeScript modules; see below). The operator passes the code as
   `DatabricksBindings.hooks`, and the set must equal the declared names exactly, so a hook
   cannot be added or dropped without a new approved descriptor.
 - **Declared settings** for secrets, connections (egress), ontology, governed data, the AI
@@ -70,7 +70,7 @@ Refused:
 - Any other declared capability (graph, vector search, messaging,
   platform assets, browser, service binding): they need a durable store or a provider this
   host does not build. A release declaring one is refused at admission.
-- Hook code taken from the release, or an operator hook set that differs from the declared one.
+- Python hook code taken from the release, or an operator hook set that differs from the declared one. A TypeScript module carried in the release (SD-007) runs only if the operator admits its exact SHA-256; the operator's digest is the sole authority.
 - A host with hooks or capabilities and no operator bindings.
 - **A permission ledger that is not durable.** Memory and SQLite stores are refused; a store
   must say `durable = True`. The host builds `PostgresEventStore` itself when the host document
@@ -150,6 +150,7 @@ operators).
 | Messaging | SQLite | PostgreSQL `Store` (ADR-011): leases, delayed retry, `transactional_publish` with application tables | The partial-index and locking behavior on Lakebase |
 | Service binding | SQLite binding store, operator-supplied catalog | PostgreSQL `Store`; catalog from the platform or Arras | Discovery through Arras, not built |
 | Graph data | SQLite | PostgreSQL store, or the Truss provider once a release carries the psycopg fix | Truss has no release with the fix (latest 0.0.55) |
+| Relational data | UMF tables on pgserver PostgreSQL 18 | `HostedTables` on Lakebase | Install refused on the dev workspace (2026-12-08): UMF `external-authority-present`, because PUBLIC can execute `public.grant_*` functions; needs a UMF decision |
 | Vector search | SQLite, exact ranking | PostgreSQL store with `pgvector`, or Databricks Vector Search | Lakebase PostgreSQL 18 offers `vector` and `lakebase_vector` (probe 2026-12-08); the provider has not run |
 | Realtime | In-memory broker, one process | Built: a PostgreSQL polled relay (`batten.postgres.realtime`) for several instances, admitted from the stores binding's `realtime` audiences; `LISTEN`/`NOTIFY` deferred. Needed: a workspace run | Proxy buffering and stream lifetime on Apps, unverified |
 | Permission requests | SQLite hash-chained ledger | PostgreSQL event store with the same hash-chain checks; this is the most urgent store, since approvals and audit must survive a restart | Whether an approver interface lives in the app or elsewhere |

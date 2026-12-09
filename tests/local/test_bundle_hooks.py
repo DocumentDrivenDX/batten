@@ -7,6 +7,7 @@ import io
 import json
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 import pytest
@@ -22,9 +23,10 @@ from batten.hosting.local._bundle import _archive_contents
 from batten.hosting.local._bundle_capabilities import (
     BundleCapabilities,
     bindings,
-    storage_binding,
+    bundle_storage,
 )
 from batten.hosting.local._observations import LocalObservations
+from batten.nodehook._node import locate
 
 FIXTURES = Path(__file__).with_name("bundle_hooks")
 ARTIFACT = ArtifactRef("app", "digest")
@@ -41,6 +43,18 @@ NOTES = {
     ]
 }
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+
+
+def _gates_network() -> bool:
+    try:
+        return locate(None).gates_network
+    except ValueError:
+        return False
+
+
+UNGATED = (
+    not _gates_network()
+)  # Node before 25: tests opt in, as local development does
 WORKER = {
     "manifest.json": b"{}",
     "application.umf.json": b"{}",
@@ -118,9 +132,11 @@ async def test_a_bundled_hook_stores_through_its_context_and_proceeds(
     extras = BundleCapabilities.read(files, pins)
     root = tmp_path / "root"
     root.mkdir()
-    hooks = extras.write_hooks(root)
+    hooks = extras.write_hooks(root, allow_ungated_network=UNGATED)
     data = tmp_path / "data"
-    storage = await storage_binding(data, extras.resources(), init=True)
+    stores = bundle_storage(data, extras.resources())
+    await stores.create()
+    storage = stores.binding
     assert storage is not None
     people = {"ana": {"profile": {"id": "ana"}, "operations": ["snapshot", "save"]}}
     identities = LocalIdentities(people, max_sessions=4, ttl_seconds=60.0)
@@ -137,8 +153,7 @@ async def test_a_bundled_hook_stores_through_its_context_and_proceeds(
         hooks,
         bindings([], storage),
     )
-    for store in storage.resources.values():
-        await store.prepare()
+    await stores.prepare()
     try:
         async with host:
             assert await host.admit(ARTIFACT)
@@ -153,8 +168,7 @@ async def test_a_bundled_hook_stores_through_its_context_and_proceeds(
                 p.is_file() and p.read_bytes() == b"hello" for p in stored.rglob("*")
             )
     finally:
-        for store in storage.resources.values():
-            await store.aclose()
+        await stores.aclose()
         await observations.aclose()
 
 
@@ -169,7 +183,7 @@ def test_a_hook_for_an_operation_the_host_does_not_admit_refuses_start(
     )
     root = tmp_path / "root"
     root.mkdir()
-    hooks = extras.write_hooks(root)
+    hooks = extras.write_hooks(root, allow_ungated_network=UNGATED)
     people = {"ana": {"profile": {"id": "ana"}, "operations": ["snapshot"]}}
     with pytest.raises(ValueError, match="does not admit"):
         _hooked_host(
@@ -182,3 +196,120 @@ def test_a_hook_for_an_operation_the_host_does_not_admit_refuses_start(
             hooks,
             bindings([], None),
         )
+
+
+def storage(*names: str) -> dict[str, bytes]:
+    declared = [{**NOTES["storage"][0], "resource": name} for name in names]
+    return {"capabilities.json": json.dumps({"storage": declared}).encode()}
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["../../outside", "/tmp/outside", "a/b", "..", ".hidden", "", "x" * 200],
+)
+def test_a_storage_name_that_is_not_a_resource_name_is_refused(
+    tmp_path: Path, name: str
+) -> None:
+    extras = BundleCapabilities.read(storage(name), {})
+    with pytest.raises(ValueError, match="invalid storage"):
+        extras.resources()
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("declared", [5, "notes", [5], [{"resource": "x"}], {"a": 1}])
+def test_a_malformed_storage_declaration_is_a_value_error(declared: object) -> None:
+    files = {"capabilities.json": json.dumps({"storage": declared}).encode()}
+    with pytest.raises(ValueError, match="invalid storage"):
+        BundleCapabilities.read(files, {}).resources()
+
+
+def test_names_that_differ_only_by_case_are_refused() -> None:
+    extras = BundleCapabilities.read(storage("Notes", "notes"), {})
+    with pytest.raises(ValueError, match="more than case"):
+        extras.resources()
+
+
+async def test_building_the_stores_touches_nothing_and_a_missing_one_is_not_recreated(
+    tmp_path: Path,
+) -> None:
+    stores = bundle_storage(tmp_path / "data", ["notes"])
+    assert not (tmp_path / "data").exists()
+    with pytest.raises(ValueError, match="missing"):
+        await stores.prepare()
+    assert not (tmp_path / "data").exists()
+    await stores.create()
+    await stores.prepare()
+    await stores.aclose()
+
+
+def test_a_release_whose_resource_would_leave_the_store_is_refused(
+    tmp_path: Path,
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (tmp_path / "data" / "storage").mkdir(parents=True)
+    (tmp_path / "data" / "storage" / "notes").symlink_to(outside)
+    with pytest.raises(ValueError, match="leaves the store") as error:
+        bundle_storage(tmp_path / "data", ["notes"])
+    assert "notes" in str(error.value)
+    assert list(outside.iterdir()) == []
+
+
+def test_a_profile_with_permissions_or_notify_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = tmp_path / "ledger.db"
+    profile = tmp_path / "p.json"
+    profile.write_text(
+        json.dumps({"permissions": {"mode": "default-allow", "ledger": str(ledger)}})
+    )
+    with pytest.raises(ValueError, match="not permissions or notify"):
+        bindings([profile], None)
+    loaded = SimpleNamespace(
+        permissions=None, notify=object(), secrets=None, egress=None
+    )
+    monkeypatch.setattr(
+        "batten.hosting.local._bundle_capabilities.load_profile", lambda _: loaded
+    )
+    with pytest.raises(ValueError, match="not permissions or notify"):
+        bindings([profile], None)
+
+
+def release(extra: dict[str, bytes]) -> bytes:
+    source = json.dumps({
+        "id": "example.app",
+        "umf": "0.10.0",
+        "modules": [{"extensions": {"umf.actions": {"actions": [{"id": "save"}]}}}],
+    }).encode()
+    prepared = json.dumps({
+        "format": "umf.app.local-postgres/1",
+        "sourceSha256": hashlib.sha256(source).hexdigest(),
+        "operations": ["save"],
+    }).encode()
+    members = {"prepared.json": prepared, "worker.mjs": b"w", **extra}
+    manifest = json.dumps({
+        "format": "batten.bundle/2",
+        "application": {
+            "id": "example.app",
+            "sha256": hashlib.sha256(source).hexdigest(),
+            "path": "application.umf.json",
+        },
+        "prepared": {n: hashlib.sha256(d).hexdigest() for n, d in members.items()},
+    }).encode()
+    return archive({
+        "manifest.json": manifest,
+        "application.umf.json": source,
+        **members,
+    }).getvalue()
+
+
+def test_the_databricks_host_refuses_hooks_and_capabilities_in_a_release() -> None:
+    from batten.hosting.local.artifacts import prepare_release
+
+    assert prepare_release(release({}))[1].value["operations"] == ["save"]
+    for extra in (
+        {"hooks/save.mjs": b"x"},
+        {"capabilities.json": json.dumps(NOTES).encode()},
+    ):
+        with pytest.raises(ValueError, match="does not admit"):
+            prepare_release(release(extra))

@@ -44,7 +44,7 @@ def reply(response: Response) -> Message:
         try:
             value["json"] = json.loads(response.body, parse_constant=_no_constant)
             return value
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             pass
     try:
         value["text"] = response.body.decode("utf-8")
