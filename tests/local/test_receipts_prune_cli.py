@@ -7,7 +7,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-import psycopg
 import pytest
 from batten.hosting.databricks import _receipts_cli as cli
 
@@ -49,7 +48,7 @@ def test_it_prunes_with_the_owner_login_and_prints_the_count(
 
 @pytest.mark.parametrize(
     "failure",
-    [psycopg.OperationalError("down"), psycopg.errors.UndefinedTable("no horizon")],
+    [ValueError("prune refused: OperationalError"), OSError("no route")],
 )
 def test_a_database_failure_is_a_refusal_not_a_traceback(
     monkeypatch: pytest.MonkeyPatch,

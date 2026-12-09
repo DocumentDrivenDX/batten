@@ -14,7 +14,6 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-import psycopg
 from batten.umf_postgres.local.hosted_worker import require_tls_dsn
 
 from ._deployment import Deployment
@@ -33,6 +32,6 @@ def receipts_prune_command(
         with stage(admit(args.bundle, args.deployment), "") as (provider, _):
             print(asyncio.run(provider.prune(dsn)))
         return 0
-    except (KeyError, OSError, ValueError, psycopg.Error) as error:
+    except (KeyError, OSError, ValueError) as error:
         print(f"receipts-prune refused: {error}", file=sys.stderr)
         return 2

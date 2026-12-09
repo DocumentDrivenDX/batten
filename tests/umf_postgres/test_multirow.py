@@ -306,7 +306,7 @@ async def test_message_ids_come_from_the_key_not_the_worker(
     assert len(ids) == 2
     assert (
         sent(first)[0]["message_id"]
-        == _emit.message_ids("submit", "ana", "k1", ISSUED, 0)[0]
+        == _emit.message_ids("submit", "ana", "k1", NOW.isoformat(), 0)[0]
     )
 
 

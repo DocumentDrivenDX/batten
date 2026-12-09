@@ -9,7 +9,7 @@ import shutil
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from subprocess import run
+from subprocess import SubprocessError, run
 from typing import Any, cast
 
 import psycopg
@@ -23,6 +23,7 @@ from ._effects import Reply, parse_reply
 from ._gate import refused_staging
 from ._instant import parse_instant
 from ._outcome import FAILURES, refused, replayed, result
+from ._receipts import prune_sync
 from ._rowwrite import write_row
 from .prepared import GuardedPostgres, PreparedCommand
 
@@ -177,7 +178,7 @@ class AppWorkerPostgres(GuardedPostgres):
                         found = self._write(connection, call)
                     committing = True  # a failure now is the COMMIT: unknown
                 return found
-        except FAILURES as error:
+        except (*FAILURES, SubprocessError) as error:
             return refused(
                 error, key, multi=self.multi, read=read, committing=committing
             )
@@ -207,23 +208,16 @@ class AppWorkerPostgres(GuardedPostgres):
         """Delete receipts older than the retention and advance the horizon, in one transaction
         holding the action lock (so admission never runs an invocation whose receipt is gone).
         `dsn` is a login that may delete (a hosted store's owner). Returns the number removed."""
-        return await settled(lambda: self._prune(dsn or self._uri))
-
-    def _prune(self, uri: str) -> int:
-        with psycopg.connect(uri, connect_timeout=5) as connection:
-            connection.execute(
-                f"SET LOCAL statement_timeout = {int(self.lock_wait_ms)}"
+        try:
+            return await settled(
+                lambda: prune_sync(
+                    dsn or self._uri,
+                    self.lock_wait_ms,
+                    lambda c: self._now(c) - self.retention,
+                )
             )
-            connection.execute("SELECT pg_advisory_xact_lock(170086)")
-            cutoff = self._now(connection) - self.retention
-            connection.execute(
-                "UPDATE batten_guard.receipt_horizon SET horizon = GREATEST(horizon, %s)",
-                (cutoff,),
-            )
-            removed = connection.execute(
-                "DELETE FROM batten_guard.receipts WHERE issued_at < %s", (cutoff,)
-            )
-            return removed.rowcount
+        except psycopg.Error as error:
+            raise ValueError(f"prune refused: {type(error).__name__}") from None
 
     def _now(self, connection: psycopg.Connection[Any]) -> datetime:
         if self.clock is not None:

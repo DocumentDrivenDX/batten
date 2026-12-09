@@ -120,3 +120,10 @@ async def test_a_reply_nested_beyond_the_parser_is_the_workers_fault(
         {"kind": "set", "record": "week", "key": "w1", "values": {"state": deep}}
     ])
     assert (await staged.invoke(call())).code == "effects_rejected"
+
+
+async def test_prune_refuses_with_a_value_error_when_the_database_does_(
+    database: str, staged: Scripted
+) -> None:
+    with pytest.raises(ValueError, match="prune refused"):
+        await staged.prune("host=invalid.invalid connect_timeout=1")

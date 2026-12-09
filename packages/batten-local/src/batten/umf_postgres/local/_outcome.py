@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from subprocess import SubprocessError
 from typing import Any
 
 import psycopg
@@ -46,7 +45,6 @@ FAILURES = (  # what an action may raise; anything else is a host bug
     ValueError,
     KeyError,
     OSError,
-    SubprocessError,
     RecursionError,
     MessagingError,
     psycopg.Error,
