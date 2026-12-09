@@ -71,11 +71,11 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Build and install the approval desk
         run: uv run python scripts/prepare_approval.py
-      - name: Integration tests
-        run: uv run pytest tests/local tests/stores tests/permissions tests/notify tests/realtime tests/lab -m integration
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '26.13.0'
+      - name: Integration tests
+        run: uv run pytest tests/local tests/stores tests/permissions tests/notify tests/realtime tests/lab tests/umf_postgres -m integration
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Browser scenarios
         run: bun run test:native

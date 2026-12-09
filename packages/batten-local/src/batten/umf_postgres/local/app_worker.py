@@ -9,7 +9,7 @@ import shutil
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from subprocess import SubprocessError, run
+from subprocess import run
 from typing import Any, cast
 
 import psycopg
@@ -22,7 +22,7 @@ from . import _effects, _emit, _sets, settled
 from ._effects import Reply, parse_reply
 from ._gate import refused_staging
 from ._instant import parse_instant
-from ._outcome import refused, replayed, result
+from ._outcome import FAILURES, refused, replayed, result
 from ._rowwrite import write_row
 from .prepared import GuardedPostgres, PreparedCommand
 
@@ -175,11 +175,9 @@ class AppWorkerPostgres(GuardedPostgres):
                         found = result(key, reply.outcome, "snapshot")
                     else:
                         found = self._write(connection, call)
-                    committing = (
-                        True  # what fails from here is the COMMIT: outcome unknown
-                    )
+                    committing = True  # a failure now is the COMMIT: unknown
                 return found
-        except (ValueError, KeyError, OSError, SubprocessError, psycopg.Error) as error:
+        except FAILURES as error:
             return refused(
                 error, key, multi=self.multi, read=read, committing=committing
             )
@@ -206,15 +204,16 @@ class AppWorkerPostgres(GuardedPostgres):
         }
 
     async def prune(self, dsn: str | None = None) -> int:
-        """Delete receipts older than the retention window and advance the horizon with them.
-
-        Both happen in one transaction that holds the action lock, so admission cannot run an
-        expired invocation whose receipt is gone. `dsn` is a login that may delete (the schema
-        owner on a hosted store); the default is the worker's own. Returns the receipts removed."""
+        """Delete receipts older than the retention and advance the horizon, in one transaction
+        holding the action lock (so admission never runs an invocation whose receipt is gone).
+        `dsn` is a login that may delete (a hosted store's owner). Returns the number removed."""
         return await settled(lambda: self._prune(dsn or self._uri))
 
     def _prune(self, uri: str) -> int:
-        with psycopg.connect(uri) as connection:
+        with psycopg.connect(uri, connect_timeout=5) as connection:
+            connection.execute(
+                f"SET LOCAL statement_timeout = {int(self.lock_wait_ms)}"
+            )
             connection.execute("SELECT pg_advisory_xact_lock(170086)")
             cutoff = self._now(connection) - self.retention
             connection.execute(
@@ -416,7 +415,7 @@ class AppWorkerPostgres(GuardedPostgres):
                 operation=call.operation,
                 actor=call.actor.subject,
                 key=call.key or "",
-                issued_at=call.issued_at or "",
+                issued_at=self._issued(call).isoformat(),
                 limits=self.stage_limits,
                 message_limits=self.message_limits or Limits(),
                 target=self.target,

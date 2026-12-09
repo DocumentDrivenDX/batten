@@ -11,7 +11,7 @@ admission while a required one is not approved, and checks the ledger on every c
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 
@@ -442,6 +442,18 @@ async def storage_lifecycle(
             await provider.aclose()
 
 
+def bind_staging(
+    provider: object,
+    stage_status: Callable[[str], Awaitable[str]],
+    operator: MessagingOperator | None,
+) -> None:
+    """Emitted messages need their stage grant and the operator's message bounds."""
+    if isinstance(provider, AppWorkerPostgres):
+        provider.stage_gate = stage_status
+        if operator is not None:
+            provider.message_limits = operator.limits
+
+
 async def hosted_execution(
     deployment: Deployment,
     bindings: DatabricksBindings | None,
@@ -461,10 +473,7 @@ async def hosted_execution(
     built = await compose_capabilities(
         deployment, bindings, credentials, capture, provider, gate, family
     )
-    if isinstance(
-        provider, AppWorkerPostgres
-    ):  # emitted messages need their stage grant
-        provider.stage_gate = built.capabilities.permissions.stage_status
-        if bindings.messaging is not None:
-            provider.message_limits = bindings.messaging.limits
+    bind_staging(
+        provider, built.capabilities.permissions.stage_status, bindings.messaging
+    )
     return built.execution, gate

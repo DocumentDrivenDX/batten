@@ -205,7 +205,7 @@ def _stage(
     if (
         size > limits.max_payload_bytes
         or len(message.headers) > limits.max_headers
-        or sum(len(k) + len(v) for k, v in message.headers.items())
+        or sum(len(k.encode()) + len(v.encode()) for k, v in message.headers.items())
         > limits.max_header_bytes
     ):
         # This message can never fit: deterministic, unlike a full queue.
@@ -263,7 +263,12 @@ def _stage(
         (target.scope, requirement.resource, accepted, limits.max_attempts, accepted),
     ).fetchone()
     assert pending is not None
-    if pending[0] + size * len(requirement.subscriptions) > limits.max_pending_bytes:
+    wanted = size * len(requirement.subscriptions)
+    if wanted > limits.max_pending_bytes:
+        raise StageLimitExceeded(
+            "limit_exceeded"
+        )  # it can never fit, however empty the queue
+    if pending[0] + wanted > limits.max_pending_bytes:
         raise MessagingError("limit_exceeded")
     cursor = connection.execute(
         target.q(

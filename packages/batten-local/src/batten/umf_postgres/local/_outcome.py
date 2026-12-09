@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from subprocess import SubprocessError
 from typing import Any
 
 import psycopg
@@ -41,12 +42,38 @@ def replayed(key: str, receipt: dict[str, Any]) -> OperationOutcome:
     )
 
 
+FAILURES = (  # what an action may raise; anything else is a host bug
+    ValueError,
+    KeyError,
+    OSError,
+    SubprocessError,
+    RecursionError,
+    MessagingError,
+    psycopg.Error,
+)
 _TRANSIENT = (
     psycopg.errors.SerializationFailure,
     psycopg.errors.DeadlockDetected,
     psycopg.errors.LockNotAvailable,
     psycopg.errors.QueryCanceled,
 )
+
+
+def _bad_reply(error: Exception) -> bool:
+    """The worker's output was at fault: a malformed or too deep value, a value the driver
+    cannot send (no SQLSTATE: it never reached the server), or one the data rules refuse."""
+    if isinstance(error, psycopg.ProgrammingError) and error.sqlstate is None:
+        return True
+    return isinstance(
+        error,
+        (
+            ValueError,
+            KeyError,
+            RecursionError,
+            psycopg.errors.IntegrityError,
+            psycopg.errors.DataError,
+        ),
+    )
 
 
 def refused(
@@ -73,15 +100,7 @@ def refused(
         code = "provider_unconfirmed"
         if multi and isinstance(error, _TRANSIENT):
             code = "backpressure"
-        elif multi and isinstance(
-            error,
-            (
-                ValueError,
-                KeyError,
-                psycopg.errors.IntegrityError,
-                psycopg.errors.DataError,
-            ),
-        ):
+        elif multi and _bad_reply(error):
             code = "effects_rejected"
         return OperationOutcome("unavailable", key, {}, code)
     return OperationOutcome("uncertain", key, {}, "provider_unconfirmed")
