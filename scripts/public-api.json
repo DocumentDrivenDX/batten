@@ -111,6 +111,11 @@
     "UmfTableProvider",
     "initialize"
   ],
+  "batten.umf_postgres.local.consumer": [
+    "Handler",
+    "OutboxConsumer",
+    "Reject"
+  ],
   "batten.asgi": [
     "AppListing",
     "LocalIdentities",

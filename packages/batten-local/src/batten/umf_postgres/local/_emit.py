@@ -39,6 +39,7 @@ from psycopg import sql
 SCHEMA = "batten_messaging"
 SCOPE = "local"
 TARGET = StageTarget(SCHEMA, SCOPE)
+RUNTIME = f"{SCHEMA}_runtime"
 ACTION_SECONDS = 20.0
 _GRANTS = (
     ("messaging_resources", "SELECT, UPDATE"),
@@ -124,6 +125,40 @@ def install(
                 (SCOPE, resource, subscription),
             )
     link(connection, TARGET)
+    _runtime(connection)
+
+
+def _runtime(connection: psycopg.Connection[Any]) -> None:
+    """The role the outbox's own store (`PostgresMessageStore`) reads and settles through,
+    so a consumer needs no access to `app_data` or the guard schema. The installer may
+    `SET ROLE` to it; give another login membership to run a consumer under it."""
+    role, schema = sql.Identifier(RUNTIME), sql.Identifier(SCHEMA)
+    if (
+        connection.execute(
+            "SELECT 1 FROM pg_roles WHERE rolname = %s", (RUNTIME,)
+        ).fetchone()
+        is None
+    ):
+        connection.execute(
+            sql.SQL(
+                "CREATE ROLE {} NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE"
+                " NOREPLICATION"
+            ).format(role)
+        )
+    connection.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(schema, role))
+    for migration in COMPONENT.migrations:
+        for grant in migration.grants:
+            connection.execute(
+                sql.SQL("GRANT {} ON TABLE {}.{} TO {}").format(
+                    sql.SQL(", ").join(sql.SQL(p) for p in grant.privileges),
+                    schema,
+                    sql.Identifier(grant.table),
+                    role,
+                )
+            )
+    connection.execute(
+        sql.SQL("GRANT {} TO current_user WITH INHERIT FALSE, SET TRUE").format(role)
+    )
 
 
 def link(connection: psycopg.Connection[Any], target: StageTarget) -> None:
