@@ -4,6 +4,7 @@ are assumptions a dev-workspace run confirms; these tests pin what this code sen
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 from batten.hosting.databricks._bundle import WorkspaceApi
@@ -160,3 +161,41 @@ def test_the_cli_builds_its_operator_from_a_file_and_reads_the_declared_sources(
         "b",
     ])
     assert args.action == "plan" and args.approve == "create,update"
+
+
+def served(body: Mapping[str, object]):
+    return lambda _data: dict(body)
+
+
+async def test_a_schema_or_volume_fingerprint_ignores_the_timestamps_the_platform_moves() -> (
+    None
+):
+    bodies: dict[str, dict[str, object]] = {
+        "/api/2.1/unity-catalog/schemas/lab.s": {
+            "name": "s",
+            "catalog_name": "lab",
+            "owner": "ana",
+            "updated_at": 1,
+            "updated_by": "x",
+        },
+        "/api/2.1/unity-catalog/volumes/lab.s.v": {"name": "v", "updated_at": 1},
+    }
+    rest = Rest()
+    for path, body in bodies.items():
+        rest.routes[path] = served(body)
+    api = WorkspaceApi(rest, profile="p")
+    found = {"schemas.s": "lab.s", "volumes.v": "lab.s.v"}
+    before = await api.resources(found)
+    for body in bodies.values():
+        body["updated_at"], body["updated_by"] = 2, "y"
+    after = await api.resources(found)
+    assert before == after and all(state is not None for state in after.values())
+    for field, value in (
+        ("owner", "bob"),
+        ("properties", {"k": "v"}),
+        ("storage_root", "abfss://x"),
+    ):
+        bodies["/api/2.1/unity-catalog/schemas/lab.s"][field] = value
+        assert (await api.resources(found))["schemas.s"] != before["schemas.s"]
+        del bodies["/api/2.1/unity-catalog/schemas/lab.s"][field]
+        bodies["/api/2.1/unity-catalog/schemas/lab.s"]["owner"] = "ana"
