@@ -150,7 +150,9 @@ def _runtime(connection: psycopg.Connection[Any]) -> None:
         for grant in migration.grants:
             connection.execute(
                 sql.SQL("GRANT {} ON TABLE {}.{} TO {}").format(
-                    sql.SQL(", ").join(sql.SQL(p) for p in grant.privileges),
+                    sql.SQL(", ").join(
+                        sql.SQL(cast(LiteralString, p)) for p in grant.privileges
+                    ),
                     schema,
                     sql.Identifier(grant.table),
                     role,
