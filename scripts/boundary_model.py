@@ -214,6 +214,7 @@ VENDORS = {
     "umf_postgres.local": {
         "umf_access",
         "umf_codegen",
+        "umf_migration_runtime",
         "psycopg",
         "pgserver",
         "opentelemetry",

@@ -118,9 +118,15 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   to `batten_guard_runner` but inherits nothing from it.
 - **Tables (`HostedTables`).** `tables-migrate BUNDLE DEPLOYMENT --config FILE --login ROLE
   --install` creates the roles, schema and migration 001 and stores the installation reference
-  beside the tables (`batten_tables.installation`). An upgrade is `--previous-model P
-  --migration-id ID --plan` to see the digest, then the same with `--approve-digest D
-  --expected-head H`. The host material (cursor and outcome secrets, 64 bytes) comes from
+  beside the tables (`batten_tables.installation`). Source planning runs in an authoring
+  environment. Prepare the forward migration and its matching table binding there. To apply
+  them, install the pinned `umf-migration-runtime` wheel in the operator environment and run
+  `tables-migrate BUNDLE DEPLOYMENT --login ROLE --prepared-migration FILE
+  --artifact-sha256 A --binding FILE --binding-sha256 B --approve-digest D --expected-head H`.
+  Use independently reviewed hashes for both files and the plan. The prepared upgrade
+  applies the plan and updates the installation reference in one transaction. Supply
+  `--expected-replay-head` with the known committed head to recover after a lost response.
+  The host material (cursor and outcome secrets, 64 bytes) comes from
   `BATTEN_HOST_MATERIAL`, base64url.
 - **One Lakebase branch per Batten application.** The guard role names are fixed and roles are
   shared by every database of a branch.

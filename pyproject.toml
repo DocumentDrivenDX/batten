@@ -39,7 +39,7 @@ extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/b
 
 [tool.ty.analysis]
 # `umf-truss` is an optional dependency (ADR-017) that is not yet published for Batten's pins.
-allowed-unresolved-imports = ["truss", "truss.**"]
+allowed-unresolved-imports = ["truss", "truss.**", "umf_migration_runtime"]
 
 [tool.ty.src]
 include = ["packages", "scripts", "tests", "docs/helix/site", "examples/approval-desk/src"]

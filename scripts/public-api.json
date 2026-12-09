@@ -851,6 +851,7 @@
     "preflight"
   ],
   "batten.umf_postgres.local.tables": [
+    "apply_prepared_upgrade",
     "apply_upgrade",
     "install_tables",
     "plan_upgrade"

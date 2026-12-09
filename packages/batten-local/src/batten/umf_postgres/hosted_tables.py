@@ -11,21 +11,17 @@ import hashlib
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import psycopg
 from batten.contracts import Identity
 from psycopg import sql
-from umf_access.unified import (
-    AsyncSession,
-    NativeTableBinding,
-    SessionIdentity,
-    SessionPolicy,
-    observe_table_head_async,
-)
 
 from . import NativeBinding, UmfTableProvider, create_umf_provider
 from .hosted import HostedConnection
+
+if TYPE_CHECKING:
+    from umf_access.unified import AsyncSession, SessionIdentity
 
 META_SCHEMA = "batten_tables"
 T = TypeVar("T")
@@ -81,6 +77,8 @@ class HostedTables:
         self.provider: UmfTableProvider = create_umf_provider(self._native, authority)
 
     async def open(self) -> None:
+        from umf_access.unified import SessionIdentity, observe_table_head_async
+
         await _settled(self._open)
         await self.provider.prepare()
         if self._session is None:
@@ -115,6 +113,8 @@ class HostedTables:
             await connection.close()
 
     def _native(self) -> NativeBinding:
+        from umf_access.unified import AsyncSession, NativeTableBinding, SessionPolicy
+
         metadata = self.metadata
         session = AsyncSession(
             self._connect,
