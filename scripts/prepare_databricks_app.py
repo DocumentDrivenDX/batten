@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from batten.hosting.databricks._channels import profile_of
 from batten.hosting.databricks._deployment import (
     CAPABILITIES_MODULE,
     CAPABILITY_REQUIREMENTS,
@@ -15,7 +16,6 @@ from batten.hosting.databricks._deployment import (
     JOBS_REQUIREMENTS,
     MAX_ARCHIVE,
     MODULE,
-    PROFILE,
     REQUIREMENT,
     bounded,
     digest,
@@ -144,7 +144,7 @@ def prepare(
     """`data` selects the app-data provider (the prepared worker by DSN when omitted)."""
     data = data or DataBinding()
     archive = bounded(bundle, MAX_ARCHIVE)
-    artifact, _, _, source = prepare_release(archive)
+    artifact, command, _, source = prepare_release(archive)
     release = pin(artifact.id, source)
     declared = read_jobs(jobs_file)
     extras = job_requirements(declared)
@@ -159,7 +159,7 @@ def prepare(
     artifacts = [
         release,
         pin("bundle", archive),
-        pin(PROFILE, bounded(folder / "worker.mjs", MAX_ARCHIVE)),
+        pin(profile_of(command), bounded(folder / "worker.mjs", MAX_ARCHIVE)),
         *(
             pin(name, bounded(folder / name, MAX_ARCHIVE))
             for name in ("app.js", "app.css")
