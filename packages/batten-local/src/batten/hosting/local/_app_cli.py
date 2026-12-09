@@ -15,18 +15,40 @@ import uvicorn
 from batten.asgi import LocalIdentities, create_app
 from batten.contracts import (
     ArtifactRef,
+    Execution,
     HostConfig,
     HostServices,
+    Identity,
+    Observations,
     Operation,
     OperationCall,
 )
-from batten.runtime import create_host
+from batten.runtime import Host, create_host
 from batten.umf_postgres.local.app_worker import AppWorkerPostgres
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._bundle import check_application, parse_json
 from ._observations import LocalObservations
 from ._server import ReadyServer
+
+# Calls a bundled app serves at once, as the plain local host does. The worker
+# runs each call in its own transaction: writes serialize on the store's
+# advisory lock and reads are read-only, so a second call never has to be
+# refused just because the first is still running.
+BUNDLED_CONCURRENCY = 4
+
+
+def bundled_host(
+    artifact: ArtifactRef,
+    operations: tuple[Operation, ...],
+    identities: Identity,
+    observations: Observations,
+    provider: Execution,
+) -> Host:
+    return create_host(
+        HostConfig(artifact, operations, BUNDLED_CONCURRENCY, 30.0),
+        HostServices(identities, observations, provider, "owned"),
+    )
 
 
 def _digest(content: bytes) -> str:
@@ -169,10 +191,7 @@ async def _run(
         await provider.readmit()
     identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
     observations = LocalObservations(data, artifact.id, timeout_ms=30_000)
-    host = create_host(
-        HostConfig(artifact, operations, 1, 30.0),
-        HostServices(identities, observations, provider, "owned"),
-    )
+    host = bundled_host(artifact, operations, identities, observations, provider)
     try:
         if args.operation is None:
             origin = f"http://127.0.0.1:{args.port}"
