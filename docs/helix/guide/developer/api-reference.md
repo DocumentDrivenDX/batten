@@ -112,7 +112,7 @@ class Identity(Protocol):
 
 ### `Observations`
 
-*protocol.* Port for audit. `scope` wraps one invocation; `capture` records its actor, operation, invocation id, status and whether it mutates. The host records refusals too; if capture fails the outcome is `unavailable` with `capture_unavailable`.
+*protocol.* Port for audit. `scope` wraps one invocation; `capture` records its actor, operation, invocation id, status and whether it mutates. The host records refusals too; if the final capture fails the outcome is `capture_unavailable`: `unavailable`, or `uncertain` for a mutation.
 
 ```python
 class Observations(Protocol):
@@ -230,7 +230,7 @@ class SelectedRequestError(RuntimeError):
 
 ### `Selection`
 
-*frozen dataclass.* The shape of a selected read: `kind` (`get_many`, `connection` or `related_many`), field references, `keys` and `parents`, an optional `target` record, and `first` and `after` for paging. The host answers `invalid` with `invalid_selection` for a selection it cannot use.
+*frozen dataclass.* The shape of a selected read: `kind` (`get_many`, `connection` or `related_many`), field references, `keys` and `parents`, an optional `target` record, and `first` and `after` for paging. The host answers `invalid` with `invalid_selection` for a malformed selection and `unsupported_selection` for one the execution cannot serve.
 
 ```python
 class Selection:
@@ -328,6 +328,7 @@ def scope_active(self, scope: ExecutionScope) -> bool
 Async context manager that opens a selected-read session for a scope with a `consistency` and optional prepared `calls`.
 
 ```python
+@asynccontextmanager
 async def open_selected_session(self, scope: ExecutionScope, *, consistency: str, calls: tuple[SelectedCallSpec, ...] | None=None) -> AsyncGenerator[None]
 ```
 
@@ -343,7 +344,7 @@ async def close_scope(self, scope: ExecutionScope) -> ShutdownReport
 
 #### `Host.invoke`
 
-Runs one call and returns an `OperationOutcome`; it does not raise for refusals. Statuses seen in the code: `invalid` (`invalid_selection`, `invalid_key` when a key is not 32 to 36 lower-case hex or dash characters, `invalid_inputs`), `denied` (`not_admitted`, `denied`, `scope_invalid`) and `unavailable` (`limit_exceeded`, `deadline_exceeded`, `clock_invalid`, `capture_unavailable`); a scope in the `request-snapshot-1` consistency with no active selected session is `invalid` with `selected_session_inactive`. A call with a scope must carry the scope's own principal and is bound by its deadline.
+Runs one call and returns an `OperationOutcome`; refusals are outcomes, not exceptions (cancellation is raised). Statuses and codes in the code: `invalid` (`invalid_selection`, `unsupported_selection`, `invalid_key` when a key is not 32 to 36 lower-case hex or dash characters, `invalid_inputs`, `selected_session_inactive`); `denied` (`not_admitted`, `denied`, `scope_invalid`, and `authority_revoked` when a mutation's authority was withdrawn before or during the call); `unavailable` (`limit_exceeded`, `deadline_exceeded`, `clock_invalid`, `capture_unavailable`, `timeout`, `provider_unavailable`); and `uncertain`, which replaces `unavailable` for a mutation that timed out, failed in the provider, lost authority after dispatch or could not be captured at the end, because its effect is unknown: a caller must treat `uncertain` as maybe applied and retry only with the same key. A call with a scope must carry the scope's own principal and is bound by its deadline.
 
 ```python
 async def invoke(self, call: OperationCall, *, selection: Selection | None=None) -> OperationOutcome

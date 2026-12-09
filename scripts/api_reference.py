@@ -61,7 +61,8 @@ def signature(node: ast.FunctionDef | ast.AsyncFunctionDef, owner: str = "") -> 
     head = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
     args = ast.unparse(node.args)
     ret = f" -> {ast.unparse(node.returns)}" if node.returns else ""
-    return f"{head} {owner}{node.name}({args}){ret}"
+    marks = "".join(f"@{ast.unparse(d)}\n" for d in node.decorator_list)
+    return f"{marks}{head} {owner}{node.name}({args}){ret}"
 
 
 def public_methods(node: ast.ClassDef) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
@@ -71,6 +72,16 @@ def public_methods(node: ast.ClassDef) -> list[ast.FunctionDef | ast.AsyncFuncti
         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
         and not item.name.startswith("_")
     ]
+
+
+def class_kind(deco: str, protocol: bool) -> str:
+    if "dataclass" in deco:
+        return "frozen dataclass" if "frozen=True" in deco else "dataclass"
+    if protocol:
+        return "protocol" + (
+            ", runtime checkable" if "runtime_checkable" in deco else ""
+        )
+    return "class"
 
 
 def declaration(node: ast.AST) -> tuple[str, str]:
@@ -93,15 +104,9 @@ def declaration(node: ast.AST) -> tuple[str, str]:
         )
         lines.append(f"    {signature(init)}")
     else:
-        lines += [f"    {signature(m)}" for m in public_methods(node)]
-    if "dataclass" in deco:
-        kind = "frozen dataclass" if "frozen=True" in deco else "dataclass"
-    elif protocol:
-        kind = "protocol" + (
-            ", runtime checkable" if "runtime_checkable" in deco else ""
-        )
-    else:
-        kind = "class"
+        for m in public_methods(node):
+            lines += [f"    {line}" for line in signature(m).splitlines()]
+    kind = class_kind(deco, protocol)
     if len(lines) == 1:
         lines.append("    ...")
     return kind, "\n".join(lines)

@@ -35,18 +35,18 @@ raises `RuntimeError`.
 Both expose `provider`, `open()`, `subjects` and `aclose()`, and run the same `TablePort`
 conformance cases. `LocalTables` refuses to open a data directory that was not
 initialized, or whose model digest differs from the installed one. `HostedTables` reads
-the installation that `tables-migrate` stored in the `batten_tables` schema (readable by
-the runtime login only) and takes its 64 cursor and outcome secret bytes from
+the installation that `tables-migrate` stored in the `batten_tables` schema (only the
+runtime login is granted `SELECT` on it) and takes its 64 cursor and outcome secret bytes from
 `host_material(raw)`, which decodes `BATTEN_HOST_MATERIAL` (base64url) and never echoes
 the value.
 
 ### Hosted connections
 
 `hosted.HostedConnection` is the one place a deployed host reaches PostgreSQL: it checks
-TLS, asks for a fresh password for every connection and retries only a connect that
+TLS, asks `password` for a fresh credential on every connection (Lakebase; a DSN deployment keeps its password in the DSN) and retries only a connect that
 failed before a session existed (so a retry never repeats a write; a rejected password
 calls `invalidate` and retries once). Build one with `lakebase_connection(endpoint,
-credentials, root_cert=None)` or `dsn_connection(dsn)`. Both require
+credentials, *, root_cert=None)` or `dsn_connection(dsn)`. Both require
 `sslmode=verify-full`; `require_tls_dsn` is that check. `NotConnected` is raised when no
 session was established.
 

@@ -29,16 +29,17 @@ serialize), creates `<schema>_owner` and `<schema>_runtime` as `NOLOGIN` roles w
 `SUPERUSER`, `BYPASSRLS`, `CREATEDB`, `CREATEROLE` or `REPLICATION` (with `adopt_roles` it
 verifies roles made another way and refuses if any attribute differs), creates the schema,
 grants each login `SET ROLE` to the runtime role without inheriting it, and applies every
-migration not yet installed. A migration's digest is recorded; a changed digest, or a
-newer installed migration that is not marked additive, is a refusal. It returns the newest
+migration not yet installed. A migration's digest is recorded, and a changed digest is a refusal. (Whether a newer
+installed migration is additive is checked by `ConnectionSource.prepare`, below.) It returns the newest
 version of each component and is idempotent. Failures are `ValueError` that name a cause
 (or a SQLSTATE) and never the connection string.
 
 The default schema is `batten_store`. `app_data`, `batten_guard`, `public`, `pg_*` and
 `batten_guard*` names are refused. A migration may declare append-only tables: the runner
 then installs triggers that refuse updates and deletes and grants the runtime role only
-`SELECT` and `INSERT` on them (the permission ledger's events and the platform ledger's
-requests and receipts are such tables).
+`SELECT` and `INSERT` on them (the permission ledger's events, the platform ledger's
+requests and receipts, and the service binding store's `service_bindings` and
+`service_activations` are such tables).
 
 PostgreSQL 18 is required. The store trigger functions are executable by `PUBLIC`, so UMF
 tables cannot share a database with the store family until that grant is revoked (recorded
@@ -48,6 +49,8 @@ in `docs/services.json`).
 
 ```python
 from batten.postgres import ConnectionSource, SourceSettings, StoreFamily
+from batten.postgres.notify import COMPONENT as NOTIFY
+from batten.postgres.permissions import COMPONENT as PERMISSIONS
 
 source = ConnectionSource(SourceSettings(conninfo=dsn, schema="batten_store"))
 await source.prepare([PERMISSIONS, NOTIFY])   # refuses unless the database matches this code
@@ -56,8 +59,9 @@ family = StoreFamily(source, scope="my-app")  # scope is the deployment's artifa
 
 One `ConnectionSource` is one pool for every store of a process. `SourceSettings` sets the
 pool size (default 1 to 8), the acquire timeout (5 s), statement and lock timeouts (5 s and
-2 s) and connection lifetime (2,700 s, under Lakebase's one-hour token). Pass `password`, an
-async callable, to fetch a fresh credential for every new connection.
+2 s) and connection lifetime (2,700 s, under Lakebase's one-hour token). `ConnectionSource`
+takes a separate `password` argument, an async callable that fetches a fresh credential for
+every new connection.
 
 `prepare` never migrates. It checks the server is PostgreSQL 18, that the login can set the
 runtime role, that the schema and the components' extensions exist and that every migration
@@ -128,5 +132,6 @@ superuser. The first connection to a just-created Lakebase database can take abo
 longer than the 5 s acquire timeout, so a store that opens a pool right after creating a
 database should allow for that.
 
-The graph store is not built (see [graph data](graph-data.md)). Nothing here is a managed
+There is no graph store in `batten.postgres`: graph data is served by Truss (see
+[graph data](graph-data.md)). Nothing here is a managed
 service: the operator supplies the database, the logins and the key.
