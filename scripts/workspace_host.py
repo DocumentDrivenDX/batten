@@ -180,8 +180,18 @@ STORES = {
 }
 
 
-def pinned_version(name: str) -> str:
-    return LOCAL_VERSION if name.startswith("novirhyza-batten-local") else version(name)
+def restamp(wheel: Path, stamp: str) -> Path:
+    """The same wheel under a new version. An App keeps its virtual environment between
+    deployments and pip does not reinstall a local wheel of the version already installed."""
+    target = wheel.with_name(wheel.name.replace(LOCAL_VERSION, stamp))
+    with zipfile.ZipFile(wheel) as old, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as new:
+        for item in old.infolist():
+            data = old.read(item)
+            if ".dist-info/" in item.filename:
+                data = data.replace(LOCAL_VERSION.encode(), stamp.encode())
+            new.writestr(item.filename.replace(LOCAL_VERSION, stamp), data)
+    wheel.unlink()
+    return target
 
 
 def release(folder: Path) -> Path:
@@ -251,6 +261,9 @@ def build(profile: str, names: HostNames, root: Path) -> None:
             check=True, capture_output=True,
         )
     (wheels / ".gitignore").unlink()
+    stamp = f"{LOCAL_VERSION}.post{int(time.time())}"
+    for built in sorted(wheels.glob("*.whl")):
+        restamp(built, stamp)
     lines = [f"--find-links {FIND_LINKS}"]
     lines += [f"./wheels/{w.name}" for w in sorted(wheels.glob("*.whl"))]
     lines += ["psycopg[binary]==" + version("psycopg")]
@@ -268,7 +281,7 @@ def build(profile: str, names: HostNames, root: Path) -> None:
     data = {"provider": "batten.lakebase.prepared-worker", "settings": {
         "endpoint": names.endpoint, "host": host, "database": "databricks_postgres"}}
     (folder / "data.json").write_text(json.dumps(data))
-    versions = {n: pinned_version(n) for n in ("novirhyza-batten-local",)}
+    versions = {n: stamp for n in ("novirhyza-batten", "novirhyza-batten-storage", "novirhyza-batten-local")}
     original = _deployment.version
     _deployment.version = lambda name: versions.get(name) or original(name)
     resource = f"postgres:{names.project}/ledger"
@@ -336,6 +349,8 @@ def remote(profile: str, names: HostNames) -> str:
 def sync(profile: str, names: HostNames, root: Path) -> None:
     path = remote(profile, names)
     databricks(profile, "workspace", "mkdirs", path)
+    for old in ("wheels", *(f for f in SUFFIXES), "job"):  # a stale wheel would be installed too
+        databricks(profile, "workspace", "delete", f"{path}/{old}", "--recursive", check=False)
     databricks(profile, "workspace", "import-dir", str(root), path, "--overwrite")
 
 

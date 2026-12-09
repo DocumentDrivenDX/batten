@@ -275,6 +275,19 @@ async def test_a_post_needs_the_exact_origin(deployment: Deployment) -> None:
     assert (await call(app, headers(), "POST"))[0] == 403
 
 
+async def test_a_real_sized_token_is_held_and_an_enormous_one_is_not(
+    deployment: Deployment,
+) -> None:
+    """The proxy forwards a 1,264-byte JWT (dev workspace, 2026-12-09); the 256-byte limit that
+    suits the email and user headers once refused every token."""
+    app, seen = app_for(DatabricksIdentities(deployment), Log())
+    real = "a" * 1264
+    assert (await call(app, headers(token=real)))[0] == 200
+    assert seen[-1]["credential"] == real
+    assert (await call(app, headers(token="a" * 9000)))[0] == 200
+    assert seen[-1]["credential"] is None
+
+
 async def test_a_duplicated_token_header_holds_nothing(deployment: Deployment) -> None:
     identity = DatabricksIdentities(deployment)
     app, seen = app_for(identity, Log())

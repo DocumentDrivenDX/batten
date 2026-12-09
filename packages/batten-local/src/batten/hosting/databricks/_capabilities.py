@@ -145,6 +145,7 @@ class DatabricksBindings:
     model: ModelBindingConfig | None = None
     governed: Executor | None = None
     realtime: RealtimeBindingConfig | None = None
+    host_realtime: bool = False  # the host built `realtime` from the stores binding
     jobs_api: object | None = None
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
     storage: StorageBindingConfig | None = None
@@ -209,7 +210,9 @@ def with_realtime(
     relay = PostgresRealtimeRelay(family.source, family.scope)
     access = AudienceAccess(plan.audiences, deployment.identities.__contains__)
     return replace(
-        bindings, realtime=RealtimeBindingConfig(Broker(access, relay=relay))
+        bindings,
+        realtime=RealtimeBindingConfig(Broker(access, relay=relay)),
+        host_realtime=True,
     )
 
 
@@ -243,6 +246,7 @@ def one_broker(deployment: Deployment, bindings: DatabricksBindings) -> None:
         and plan.audiences is not None
         and "realtime" in deployment.settings
         and bindings.realtime is not None
+        and not bindings.host_realtime
     ):
         raise ValueError("two realtime brokers declared")
 

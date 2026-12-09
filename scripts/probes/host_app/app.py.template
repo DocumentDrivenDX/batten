@@ -53,6 +53,41 @@ def stage(deployment, database):
         yield StandIn(), Path(directory)
 
 
+def log_refusals(original):
+    """Print the gate's reason class (never a header value) so a probe can tell refusals apart."""
+
+    async def refuse(self, reason):
+        print(f"gate refused: {reason}", flush=True)
+        return await original(self, reason)
+
+    return refuse
+
+
+def log_tokens(original):
+    """For a token-verified App: whether the token reached the gate, and what the workspace said
+    about it (booleans against the roster, never a value)."""
+
+    async def refusal(self, request):
+        result = await original(self, request)
+        if result[0] is None:
+            identities = self._identities
+            token = identities.token_of(request)
+            found = await identities._verifier(token) if token and identities._verifier else None
+            roster = next(iter(identities.people.values()))
+            raw = request.headers.getlist("x-forwarded-access-token")
+            print("token header count", len(raw), "length", [len(v) for v in raw], flush=True)
+            print(
+                "token present", token is not None, "workspace answered", found is not None,
+                "id matches", found is not None and found[0] == str(roster["id"]).split("@")[0],
+                "email matches", found is not None and found[1] == roster["email"],
+                "x-forwarded-user", request.headers.get("x-forwarded-user") == roster["id"],
+                flush=True,
+            )
+        return result
+
+    return refusal
+
+
 def capture_realtime(original):
     def wrapped(bindings, deployment, family):
         live = original(bindings, deployment, family)
@@ -290,6 +325,8 @@ if __name__ == "__main__":
     for name in ("PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGSSLMODE", "ENDPOINT_NAME", "DATABRICKS_CLIENT_ID"):
         print(f"env {name}={os.environ.get(name)}", flush=True)
     main.stage = stage
+    main.RequestGate.refusal = log_tokens(main.RequestGate.refusal)
+    main.RequestGate.refuse = log_refusals(main.RequestGate.refuse)
     main.with_realtime = capture_realtime(main.with_realtime)
     main.uvicorn.run = run
     main.main()
