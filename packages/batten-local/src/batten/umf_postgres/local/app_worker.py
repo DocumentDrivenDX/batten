@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from subprocess import SubprocessError, run
@@ -20,6 +21,7 @@ from psycopg.types.json import Jsonb
 
 from . import _effects, _emit, _sets, settled
 from ._effects import Reply, parse_reply
+from ._gate import refused_staging
 from ._rowwrite import write_row
 from .prepared import GuardedPostgres, PreparedCommand
 
@@ -56,6 +58,10 @@ class AppWorkerPostgres(GuardedPostgres):
                 "a local Node executable is required for this prepared profile"
             )
         self.node = node
+        # The use-time `messaging/stage/<resource>` check; None passes (no ledger bound).
+        self.stage_gate: Callable[[str], Awaitable[str]] | None = None
+        self.gate_timeout = 5.0
+        self._loop: asyncio.AbstractEventLoop | None = None
         self.records: dict[str, dict[str, Any]] = {
             record["id"]: record for record in command.value["records"]
         }
@@ -123,6 +129,7 @@ class AppWorkerPostgres(GuardedPostgres):
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
         if not read and (not call.key or call.phase not in {"invoke", "observe"}):
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
+        self._loop = asyncio.get_running_loop()
         return await settled(lambda: self._execute_app(call, read))
 
     def _accepts(self, call: OperationCall) -> bool:
@@ -302,6 +309,8 @@ class AppWorkerPostgres(GuardedPostgres):
             return OperationOutcome(
                 "invalid", key, {}, "invalid"
             )  # nothing to continue
+        if refused := self._unstaged(key, reply):
+            return refused
         applied: dict[str, Any] = {"effects": len(reply.effects), "messages": []}
         outcome = reply.outcome
         try:
@@ -332,6 +341,11 @@ class AppWorkerPostgres(GuardedPostgres):
             ),
         )
         return response
+
+    def _unstaged(self, key: str, reply: Reply) -> OperationOutcome | None:
+        return refused_staging(
+            self.stage_gate, self._loop, self.gate_timeout, self.channels, key, reply
+        )
 
     def _issued(self, call: OperationCall) -> datetime:
         found = _UTC.fullmatch(call.issued_at or "")

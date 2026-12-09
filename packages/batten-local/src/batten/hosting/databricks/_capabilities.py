@@ -57,6 +57,7 @@ from batten.postgres.services import PostgresBindingStore
 from batten.postgres.vector import PostgresVectorStore
 from batten.realtime import AudienceAccess, Broker
 from batten.storage import StorageProvider
+from batten.umf_postgres.local.app_worker import AppWorkerPostgres
 from batten.vector import Limits as VectorLimits
 
 from ._browser import BrowserOperator, browser_binding, check_browser
@@ -457,4 +458,8 @@ async def hosted_execution(
     built = await compose_capabilities(
         deployment, bindings, credentials, capture, provider, gate, family
     )
+    if isinstance(
+        provider, AppWorkerPostgres
+    ):  # emitted messages need their stage grant
+        provider.stage_gate = built.capabilities.permissions.stage_status
     return built.execution, gate
