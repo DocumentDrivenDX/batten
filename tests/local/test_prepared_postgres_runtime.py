@@ -46,15 +46,6 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 hosted.require_tls_dsn = hosted_worker.require_tls_dsn = lambda dsn: dsn
 
 
-import traceback
-import batten.umf_postgres.local.app_worker as aw
-_orig = aw.refused
-def _refused(error, *a, **k):
-    traceback.print_exception(error, file=sys.stderr)
-    return _orig(error, *a, **k)
-aw.refused = _refused
-
-
 async def replay():
     absent = ("umf_core", "umf_access", "umf_codegen", "umf_weft", "weft")
     assert all(find_spec(name) is None for name in absent)
@@ -74,12 +65,6 @@ async def replay():
             actor = Actor(next(iter(deployment.identities)))
             read = OperationCall("snapshot", {}, actor)
             before = await provider.invoke(read)
-            if before.status != "succeeded":
-                import shutil, subprocess as sp
-                node = shutil.which("node")
-                print("DIAG", before, node, file=sys.stderr)
-                child = sp.run([node, str(directory / "worker.mjs"), "x"], input=b'{"operation":"snapshot","records":[{"rows":[]}]}', capture_output=True, env={})
-                print("DIAG child", child.returncode, child.stdout[:300], child.stderr[:800], file=sys.stderr)
             assert before.status == "succeeded"
             assert [row["id"] for row in before.result["rows"]] == ["seed"]
             call = OperationCall("submit", {}, actor, "a" * 32)

@@ -126,3 +126,8 @@ def test_effects_and_messages_share_one_limit_and_effect_ids_are_unique() -> Non
     ]
     with pytest.raises(ValueError, match="share an id"):
         parse_reply(reply(twice), RECORDS, multi=True)
+
+
+def test_profile_one_snapshot_succeeds_without_an_effect() -> None:
+    body = {"outcome": OK, "effects": []}
+    assert parse_reply(body, RECORDS, multi=False, snapshot=True).effects == ()
