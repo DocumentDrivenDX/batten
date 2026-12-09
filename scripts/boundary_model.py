@@ -32,6 +32,7 @@ ROOTS = {
     "truss": ("graph",),
     "lakebase": ("contracts",),
     "browser": ("contracts",),
+    "nodehook": ("contracts", "capabilities", "network.egress", "jobs", "storage"),
     "chromium": (
         "contracts",
         "browser",
@@ -61,6 +62,9 @@ ROOTS = {
         "tables",
         "umf_postgres",
         "umf_postgres.hosted",
+        "messaging",
+        "postgres",
+        "postgres.messaging",
     ),
     "hosting.databricks": (
         "contracts",

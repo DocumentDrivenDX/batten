@@ -83,6 +83,18 @@ COMPONENT = Component(
             ),
             additive=False,
         ),
+        Migration(
+            2,
+            (
+                "ALTER TABLE {schema}.messaging_resources"
+                " ADD COLUMN publish_seq bigint NOT NULL DEFAULT 0",
+                "CREATE TABLE {schema}.messaging_installation ("
+                " id boolean PRIMARY KEY DEFAULT TRUE CHECK (id),"
+                " messaging_nonce text NOT NULL)",
+            ),
+            (Grant("messaging_installation", ("SELECT",)),),
+            additive=True,
+        ),
     ),
 )
 

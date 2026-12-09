@@ -38,7 +38,10 @@ def things(*migrations: Migration) -> Component:
     return Component("things", migrations)
 
 
-INSTALLED = {**{c.name: 1 for c in COMPONENTS}, "things": 1}
+INSTALLED = {
+    **{c.name: max(m.version for m in c.migrations) for c in COMPONENTS},
+    "things": 1,
+}
 
 
 def rows(pg_server: PgServer, database: str, query: str, user: str = "postgres"):
@@ -92,7 +95,7 @@ async def test_migrate_is_idempotent_and_concurrent_runs_serialize(
     )
     assert all(r == INSTALLED for r in runs)
     count = rows(pg_server, name, f'SELECT count(*) FROM "{SCHEMA}".store_migrations')
-    assert count == [(len(INSTALLED),)]
+    assert count == [(sum(INSTALLED.values()),)]
 
 
 async def test_adopted_roles_must_exist_and_have_no_privileges(

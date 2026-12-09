@@ -53,7 +53,7 @@ def _prepared(files: dict[str, bytes]) -> tuple[ArtifactRef, PreparedCommand, st
     )
     value = cast(dict[str, Any], parse_json(files["prepared.json"].decode("utf-8")))
     if (
-        value["format"] != "umf.app.local-postgres/1"
+        value["format"] not in {"umf.app.local-postgres/1", "umf.app.local-postgres/2"}
         or value["sourceSha256"] != artifact.digest
     ):
         raise ValueError("prepared app profile or source differs")
@@ -210,6 +210,8 @@ async def _run(
                     actor,
                     args.key,
                     args.phase,
+                    issued_at=args.issued_at,
+                    cursor=args.cursor,
                 )
             )
         print(json.dumps(asdict(outcome), ensure_ascii=False))

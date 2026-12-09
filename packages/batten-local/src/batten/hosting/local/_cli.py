@@ -70,7 +70,15 @@ async def _call(
         if actor is None:
             raise ValueError("local fixture identity unavailable")
         outcome = await runtime.host.invoke(
-            OperationCall(args.operation, inputs, actor, args.key, args.phase)
+            OperationCall(
+                args.operation,
+                inputs,
+                actor,
+                args.key,
+                args.phase,
+                issued_at=args.issued_at,
+                cursor=args.cursor,
+            )
         )
     print(json.dumps(asdict(outcome), ensure_ascii=False))
     return 0 if outcome.status == "succeeded" else 1
@@ -228,6 +236,8 @@ def main() -> None:
     run.add_argument("--operation")
     run.add_argument("--inputs", default="{}")
     run.add_argument("--key")
+    run.add_argument("--issued-at")
+    run.add_argument("--cursor")
     run.add_argument("--phase", choices=("invoke", "observe"), default="invoke")
     install = commands.add_parser(
         "tables-install", help="install approved PostgreSQL table artifacts"

@@ -70,6 +70,7 @@ class OperationIngress:
         codes = {
             "denied": 403,
             "invalid": 400,
+            "not_found": 404,
             "precondition_failed": 409,
             "unavailable": 503,
             "uncertain": 202,
@@ -102,9 +103,14 @@ def _operation_call(
     key = value.get("key")
     phase = value.get("phase", "invoke")
     confirmation = value.get("confirmation")
+    issued_at = value.get("issued_at")
+    cursor = value.get("cursor")
     if (
         not isinstance(inputs, dict)
-        or value.keys() - {"inputs", "key", "phase", "confirmation"}
+        or value.keys()
+        - {"inputs", "key", "phase", "confirmation", "issued_at", "cursor"}
+        or not (issued_at is None or isinstance(issued_at, str))
+        or not (cursor is None or isinstance(cursor, str))
         or (key is not None and not isinstance(key, str))
         or not isinstance(phase, str)
         or phase not in {"invoke", "observe"}
@@ -122,4 +128,6 @@ def _operation_call(
         key,
         phase,
         confirmation=cast(str | None, confirmation),
+        issued_at=issued_at,
+        cursor=cursor,
     )

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from batten.hosting.databricks._channels import profile_of
 from batten.hosting.databricks._deployment import (
     CAPABILITIES_MODULE,
     CAPABILITY_REQUIREMENTS,
@@ -15,7 +16,6 @@ from batten.hosting.databricks._deployment import (
     JOBS_REQUIREMENTS,
     MAX_ARCHIVE,
     MODULE,
-    PROFILE,
     REQUIREMENT,
     bounded,
     digest,
@@ -163,7 +163,7 @@ def prepare(
     artifacts = [
         release,
         pin("bundle", archive),
-        pin(PROFILE, bounded(folder / "worker.mjs", MAX_ARCHIVE)),
+        pin(profile_of(command), bounded(folder / "worker.mjs", MAX_ARCHIVE)),
         *(
             pin(name, bounded(folder / name, MAX_ARCHIVE))
             for name in ("app.js", "app.css")

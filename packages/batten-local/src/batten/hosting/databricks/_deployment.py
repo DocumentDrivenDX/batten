@@ -16,6 +16,8 @@ from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_sche
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, read_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
 
+from ._channels import PROFILE as PROFILE
+from ._channels import declared_settings, profile_of
 from ._documents import (
     SERVICE,
     bounded,
@@ -27,7 +29,6 @@ from ._documents import (
 from ._relational import DataBinding, binding_settings, data_binding
 from ._stores_binding import StoresPlan, check_declared, stores_plan
 
-PROFILE = "umf.app.hosted-postgres/1"
 MODULE = {"id": "batten.databricks.apps", "version": "0.1.0"}
 IDENTITY = "databricks.apps.forwarded-user"
 REQUIREMENT = {
@@ -322,13 +323,10 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         name: bounded(directory / name, MAX_ARCHIVE) for name in ("app.js", "app.css")
     }
     installation = bounded(directory / INSTALL_PLAN, MAX_ARCHIVE)
-    if env["release"] != release or app["artifacts"] != [
-        release,
-        pin("bundle", archived),
-        pin(PROFILE, worker),
-        *(pin(name, raw) for name, raw in renderer.items()),
-        pin(INSTALL_PLAN, installation),
-    ]:
+    pins = [release, pin("bundle", archived), pin(profile_of(command), worker)]
+    pins += [pin(name, raw) for name, raw in renderer.items()]
+    pins.append(pin(INSTALL_PLAN, installation))
+    if env["release"] != release or app["artifacts"] != pins:
         raise ValueError("release or hosted artifact pins differ")
     doc = cast(dict[str, Any], parse_json(source.decode()))
     people = principals(env, doc["extensions"]["umf.app"])
@@ -340,7 +338,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     stores = check_declared(
         set(extras), stores_plan(host["bindings"][count:], consumer, resource)
     )
-    settings = {name: _setting(name, entry) for name, entry in extras.items()}
+    settings = declared_settings(extras, command, stores)
     return Deployment(
         artifact,
         command,
@@ -384,12 +382,6 @@ def action_grants(doc: Mapping[str, Any]) -> dict[str, frozenset[str] | None]:
                 raise ValueError("invalid action authorization roles")
             grants[action["id"]] = None if roles is None else frozenset(roles)
     return grants
-
-
-def _setting(name: str, entry: dict[str, Any]) -> object:
-    """The declared value as `HostCapabilities` takes it: a jobs entry carries its list in
-    `settings[name]` as well."""
-    return entry["settings"][name]
 
 
 def _jobs_plan(

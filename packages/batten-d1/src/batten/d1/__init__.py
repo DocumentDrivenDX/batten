@@ -148,9 +148,14 @@ class GeneratedD1Execution:
         if joins:
             defaults["read.joined"] = "statement-1"
         pins = dict(capability_pins or {})
-        if any(key not in defaults for key in pins):
-            raise ValueError("D1 selected capability pins name an unknown capability")
-        if any(defaults[key] != value for key, value in pins.items()):
+        if any(
+            type(key) is not str or not key or type(value) is not str
+            for key, value in pins.items()
+        ):
+            raise ValueError("D1 selected capability pins must be named strings")
+        if any(
+            key in defaults and defaults[key] != value for key, value in pins.items()
+        ):
             raise ValueError("D1 selected capability pins differ")
         self._capability_pins = MappingProxyType({**defaults, **pins})
         self._active: dict[str, ExecutionScope] = {}

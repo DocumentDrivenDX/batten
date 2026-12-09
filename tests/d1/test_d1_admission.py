@@ -29,11 +29,14 @@ def test_partial_pins_merge_over_the_defaults() -> None:
     assert {"source.digest", "artifact.digest"} <= set(pinned)
 
 
-def test_unknown_or_differing_pins_are_refused() -> None:
-    with pytest.raises(ValueError, match="unknown capability"):
-        execution({"read.unknown": "x"})
+def test_extra_pins_are_kept_and_differing_defaults_are_refused() -> None:
+    kept = execution({"binding.profile": "d1/1"}).capabilities()
+    assert kept["binding.profile"] == "d1/1"
+    assert "source.digest" in kept
     with pytest.raises(ValueError, match="pins differ"):
         execution({"source.digest": "0" * 64})
+    with pytest.raises(ValueError, match="named strings"):
+        execution({"": "x"})
 
 
 def test_command_inputs_over_non_string_codecs_are_refused_at_admission() -> None:
