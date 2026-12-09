@@ -113,7 +113,7 @@
         "Loopback development identities only; no organisation groups or production authentication",
         "Group claims are proposed in CONTRACT-001, not built",
         "Databricks: `DatabricksIdentities` served requests as an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) in both `headers` and `token` verification: the forwarded person resolved to the roster, a member's `read` was allowed and `write` refused, and the proxy overwrote a client-sent `X-Forwarded-Email`. The access token is 1,264 bytes; the 256-byte header limit refused every request in `token` mode until the limit for that header was raised",
-        "A request without a bearer never reaches the App (the proxy redirects to the workspace sign-in); a POST without the App's `Origin` is refused by the gate; a health check without identity headers is refused as `absent`",
+        "The script always sends a bearer, so how the proxy treats a request without one was not exercised; a POST without the App's `Origin` is refused by the gate; a health check without identity headers is refused as `absent`",
         "Per-operation grants on Databricks come from the roles an action declares; an action with a `policy` authorization is left to the hosted worker"
       ],
       "interface": {
@@ -265,7 +265,7 @@
         "tests/identity"
       ],
       "gaps": [
-        "Only a request through the Apps proxy is trusted, and whether another workload can reach an App's container port is not settled. Two Apps in `scripts/workspace_host.py` on the dev workspace (2026-12-09) reported the same container address (192.168.210.33:8000) and a request to it from one App reached that App's own listener, so containers appear to be in separate network namespaces; a connection to another workload's container was not found, and no address range was scanned. `headers` verification still trusts the network path",
+        "Only a request through the Apps proxy is trusted, and whether another workload can reach an App's container port is not settled. Two Apps in `scripts/workspace_host.py` on the dev workspace (2026-12-09) reported the same container address and a request to it from one App reached that App's own listener, so containers appear to be in separate network namespaces; a connection to another workload's container was not found, and no address range was scanned. `headers` verification still trusts the network path",
         "The deployed host ran as an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) on a Lakebase project with the permission ledger, the realtime relay and the send ledger, behind the approval app: it submitted its requests, refused to start while they were pending and served after approval. The Studio worker was a stand-in, so no operation was invoked in this run. The run found and fixed three defects the fakes had not shown (the host-built permission ledger and the host-built realtime broker were each refused as a second one, and the identity token limit above). The Apps runtime does not set `ENDPOINT_NAME` for a database resource, so `app.yaml` must; and an App keeps its virtual environment between deployments, so a local wheel of an unchanged version is not reinstalled"
       ]
     },
@@ -398,7 +398,7 @@
         "tests/realtime"
       ],
       "gaps": [
-        "Without a relay the broker is single-process; the PostgreSQL relay is a polled table (about two queries a second per instance with a viewer), tested on native PostgreSQL and between two Apps on Lakebase (2026-12-09)"
+        "Without a relay the broker is single-process; the PostgreSQL relay is a polled table (about two queries a second per instance with a viewer), tested on native PostgreSQL and observed once between two different Apps on one Lakebase database (2026-12-09, by hand, not asserted)"
       ]
     },
     {
@@ -957,7 +957,7 @@
       ],
       "gaps": [
         "The local host runs one process with no relay; `publish` returns the viewers reached on the publishing instance only, so 0 does not mean nobody is watching",
-        "On several Databricks instances a message is held in the store schema for up to 30 s so other instances can deliver it, and a message purged before an instance read it is lost without a signal. Two App instances on one Lakebase database (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) delivered a message published on one to a viewer on the other in under a second (`relayed: true`)",
+        "On several Databricks instances a message is held in the store schema for up to 30 s so other instances can deliver it, and a message purged before an instance read it is lost without a signal. On the dev workspace (2026-12-09, `scripts/workspace_host.py`) two different Apps (one in `headers`, one in `token` verification, not replicas of one App) shared one Lakebase database; a message published through one App's route returned `relayed: true`, which only means the publisher wrote the relay row, and a separate stream watch on the other App was compared by hand and showed it within a few seconds; no assertion or timing is scripted",
         "The Apps proxy flushes each event as it is written (events written every 10 s arrived every 10 s) and holds a stream idle for at least 120 s, but closes every connection after about 300 s, with or without traffic (a stream with an event every 60 s ended at 301 s). A viewer must reconnect, and a message sent while it is away is not replayed (delivery is at-most-once)",
         "Payload types are checked by a host validator or as bounded JSON, not by UMF types",
         "The browser client does not yet subscribe; browser-client is designed only"
@@ -1046,7 +1046,7 @@
         "tests/network"
       ],
       "gaps": [
-        "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness. On a Databricks app (dev workspace, 2026-12-07 and 2026-12-09) public names resolved to public addresses, no proxy variable was set, TLS connected on 443 and the repository's `HttpsTransport` completed a request to a public host; a connection to a public host on port 5432 failed (network unreachable). The workspace's egress policy was the default and was not changed, so a restrictive policy is unmeasured",
+        "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness. On a Databricks app (dev workspace, 2026-12-07 and 2026-12-09) public names resolved to public addresses, no proxy variable was set, TLS connected on 443 and a probe route called the repository's `HttpsTransport()` directly and completed a request to a public host; the deployment declares no egress, so the host's own egress binding was not exercised and no Databricks provider is recorded. A connection to a public host on port 5432 failed (network unreachable), which shows no egress policy: it is the default and was not changed, so a restrictive policy is unmeasured",
         "Hooks receive the context, but the approval desk defines none"
       ],
       "interface": {
@@ -1056,13 +1056,6 @@
       "providers": [
         {
           "host": "local",
-          "name": "batten.network.egress.https",
-          "majors": [
-            1
-          ]
-        },
-        {
-          "host": "databricks",
           "name": "batten.network.egress.https",
           "majors": [
             1
@@ -1199,7 +1192,7 @@
         "Service use is one request for the declared consumer, not one per requirement, because the catalog is operator-supplied",
         "Platform plan approval and service binding (`may_bind`) are operator actions with their own records, not decisions in this ledger",
         "Approvers decide through the operator CLI (`batten-databricks permissions`) or the approval app, whose roles are a static table pinned by SHA-256; workspace groups do not confer roles; there is no approver notification, and the app uses the default policy, so a host with a custom policy must be approved by an app configured alike",
-        "Databricks: the approval app (an App signed in through the forwarded identity, `headers` mode) and `batten-databricks permissions` ran against a Lakebase ledger (`scripts/workspace_host.py` on the dev workspace (2026-12-09)). The host submitted two requests at start and refused to serve while they were pending; one was approved through the app (a POST without the App's `Origin` is refused) and one through the CLI; the host then served; a revoke through the app and one through the CLI each ended the grant (a new subscription was refused `permission_denied`); `verify` returned true. The CLI ran from a serverless job because the Lakebase endpoint does not resolve outside the workspace. A credential request needing two approvers was not run there",
+        "Databricks: the approval app (an App signed in through the forwarded identity, `headers` mode) and `batten-databricks permissions` ran against a Lakebase ledger (`scripts/workspace_host.py` on the dev workspace (2026-12-09)). The host submitted two requests at start and refused to serve while they were pending; one was approved through the app (a POST without the App's `Origin` is refused) and one through the CLI; the host then served; a revoke through the app and one through the CLI each ended the grant (a new subscription was refused `permission_denied`); `verify` returned true. The CLI ran from a serverless job because the Lakebase endpoint does not resolve outside the workspace. A credential request needing two approvers was not run there. The approval app does not refresh a Lakebase credential: it takes a static DSN, and the probe wrapper minted one one-hour credential at start and baked it into the DSN, so connections opened after it expired would fail; running it for longer needs a per-connection credential the stock app does not offer",
         "Local default-allow (`default_allow`, `LOCAL_POLICY`) is a library call, and the local host profile's `permissions` section turns it on; the command line has no flag for it",
         "The audit frame does not yet carry the grant ID; `permissions orphans` lists applications absent from the operator's live list and `permissions prune` ends what they hold, by explicit command only",
         "Approver identity and roles are supplied by the host; there is no federated approver for resource owners outside the operator",

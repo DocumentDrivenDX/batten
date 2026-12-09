@@ -92,8 +92,8 @@ belongs to that person and needs user authorization enabled on the app. On the d
 (`scripts/probes/identity_probe.py`, 2026-12-07) the proxy set those headers and overwrote a
 forged `x-forwarded-email`, and the workspace accepted the forwarded token. On 2026-12-09
 (`scripts/workspace_host.py`) the host itself served requests there in both modes; the forwarded
-token is about 1.3 KB. That run had user authorization (`user_api_scopes`) set on the `token` App;
-whether the token header arrives without it was not tested.
+token is about 1.3 KB. Whether that run's `token` App needed user authorization enabled was not recorded by the
+script; enable it as the app's settings require.
 
 ## Provision and start
 

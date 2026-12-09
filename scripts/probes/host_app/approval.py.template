@@ -2,7 +2,8 @@
 
 `batten.hosting.databricks.approval` takes a DSN with a password, and a Lakebase password is a
 one-hour OAuth credential, so this wrapper mints one for the App's service principal, builds the
-DSN, and calls the unchanged `create_approval_app`."""
+DSN, and calls the unchanged `create_approval_app`. The credential is minted once, so new
+connections fail after an hour (the stock app takes a static DSN); this is a gap, not a fix."""
 
 from __future__ import annotations
 

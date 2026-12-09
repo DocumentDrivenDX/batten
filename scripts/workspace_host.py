@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import re
 import secrets
 import sys
 import time
@@ -119,18 +120,27 @@ def cleanup(profile: str, names: HostNames) -> list[str]:
     databricks(profile, "workspace", "delete", folder, "--recursive", check=False)
     left: list[str] = []
     for _ in range(12):  # deletion is asynchronous
-        listing = " ".join(
-            databricks(profile, *command, check=False)
-            for command in (
-                ("apps", "list"),
-                ("secrets", "list-scopes"),
-                ("postgres", "list-projects"),
-            )
-        )
-        left = [n for n in (names.project, names.scope, *names.apps) if n in listing]
+        left = remaining(profile, names)
         if not left:
             break
         time.sleep(10)
+    return left
+
+
+def remaining(profile: str, names: HostNames) -> list[str]:
+    """What still exists, by kind and whole name (the project and the scope share a name and
+    prefix the App names, so one substring test over everything would misreport)."""
+    kinds = (
+        (("apps", "list"), names.apps),
+        (("secrets", "list-scopes"), (names.scope,)),
+        (("postgres", "list-projects"), (names.project,)),
+    )
+    left: list[str] = []
+    for command, wanted in kinds:
+        listing = databricks(profile, *command, check=False)
+        for name in wanted:
+            if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", listing):
+                left.append(f"{command[0]}:{name}")
     return left
 
 
@@ -165,6 +175,25 @@ def operate(args: argparse.Namespace, profile: str, names: HostNames) -> int:
     return 0
 
 
+def up(profile: str, names: HostNames, state: Path) -> int:
+    """Create the resources. A second `up` would overwrite the state file and orphan the first
+    set, so it is refused; a failure or an interrupt deletes what was made."""
+    if state.exists():
+        print(f"{state} exists: run `down` on it first", file=sys.stderr)
+        return 2
+    state.write_text(
+        json.dumps(asdict(names))
+    )  # first, so `down` can find a partial set
+    try:
+        create(profile, names)
+    except BaseException:
+        left = cleanup(profile, names)
+        print("up failed; left behind:", ", ".join(left) if left else "nothing")
+        raise
+    print("\n".join(plan(names)))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", default=PROFILE)
@@ -180,10 +209,7 @@ def main() -> int:
     if args.command in {"plan", "up"}:
         names = HostNames(secrets.token_hex(3))
         if args.command == "up":
-            args.state.write_text(
-                json.dumps(asdict(names))
-            )  # first, so a failure can be cleaned up
-            create(profile, names)
+            return up(profile, names, args.state)
         print("\n".join(plan(names)))
         return 0
     return operate(args, profile, HostNames(**json.loads(args.state.read_text())))

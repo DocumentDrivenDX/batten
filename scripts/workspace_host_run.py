@@ -141,8 +141,11 @@ def run_job(profile: str, names: HostNames, steps: list[dict[str, object]]) -> i
         ],
     }
     databricks(profile, "jobs", "submit", "--json", json.dumps(body), check=False)
-    runs = json.loads(databricks(profile, "jobs", "list-runs", "--limit", "5"))
-    listed = next(r for r in runs if r.get("run_name") == body["run_name"])
+    runs = json.loads(databricks(profile, "jobs", "list-runs", "--limit", "25"))
+    listed = next((r for r in runs if r.get("run_name") == body["run_name"]), None)
+    if listed is None:
+        print("the submitted run is not among the last 25 listed")
+        return 1
     run = json.loads(databricks(profile, "jobs", "get-run", str(listed["run_id"])))
     out = json.loads(
         databricks(

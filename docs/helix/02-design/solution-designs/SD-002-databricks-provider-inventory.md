@@ -74,8 +74,8 @@ Refused:
 - A host with hooks or capabilities and no operator bindings.
 - **A permission ledger that is not durable.** Memory and SQLite stores are refused; a store
   must say `durable = True`. The host builds `PostgresEventStore` itself when the host document
-  declares the `batten.postgres.stores` binding with `permissions` (ADR-021); it has not run on a
-  workspace yet.
+  declares the `batten.postgres.stores` binding with `permissions` (ADR-021); it ran as an App on
+  Lakebase on 2026-12-09 (see below).
 - `LOCAL_POLICY` (default allow). A deployed host takes the normal policy, so a credential
   needs two approvers and approval decides every request.
 - Governed data for anyone but a signed-in person with a forwarded token.
@@ -138,7 +138,7 @@ operators).
 | Capability | Today | What a Databricks deployment needs | Open |
 |---|---|---|---|
 | Relational data | Built, not run on a workspace: `HostedTables` and the prepared worker over `HostedConnection`, Lakebase credential and pinned endpoint (relational-data-databricks design) | Run on a real Lakebase: role creation, `verify-full` against its certificate, scale to zero | Whether Lakebase or an external PostgreSQL is the target |
-| Identity | Forwarded-user headers resolved by `DatabricksIdentities`, with per-operation role grants; the capability lists only the local ASGI provider until the provider itself has served a request on a workspace (the identity probe ran 2026-12-07: the proxy sets and overwrites the forwarded headers, and the forwarded token verifies) | Run on the dev workspace 2026-12-09 (see below); recorded as a provider | Service-principal identity has an empty email; the hosted worker's acceptance is unverified; whether another workload can reach an App's container port |
+| Identity | Forwarded-user headers resolved by `DatabricksIdentities`, with per-operation role grants; `databricks` provider recorded: the host served requests in `headers` and `token` verification on the dev workspace 2026-12-09 (the proxy sets and overwrites the forwarded headers, and the forwarded token verifies) | Run on the dev workspace 2026-12-09 (see below); recorded as a provider | Service-principal identity has an empty email; the hosted worker's acceptance is unverified; whether another workload can reach an App's container port |
 | Object storage | Local filesystem only | A Volumes adapter over the Files API (CONTRACT-006): conditional publish, range reads, listing, upload recovery | Files API behavior with the app's credential, unverified |
 | Network egress | Standard-library HTTPS, host-independent | Wire it in the Databricks host; operator approvals through the ledger | A restrictive workspace egress policy, unmeasured (the default policy was in force 2026-12-09) |
 | Secrets | Databricks scope provider exists | Wire it in the Databricks host; qualify against real scopes | Read as the App's service principal through its secret resource, 2026-12-09; the host's own use of it is not wired |
@@ -162,32 +162,36 @@ operators).
 `scripts/workspace_host.py` creates a Lakebase PostgreSQL 18 project, a secret scope and three
 Apps named `batten-test-host-<id>`, runs the stock host entry point (`python -m
 batten.hosting.databricks`) in two of them with the Studio worker replaced by a stand-in, and the
-approval app in the third, then deletes everything. Results:
+approval app in the third. The `down` command deletes everything (`up` also deletes on failure
+or interrupt). Results:
 
 - **Start.** The pinned cohort and release were admitted from wheels installed by the Apps
   build; the store family opened on Lakebase with the service principal's own credential. The
   runtime did not set `ENDPOINT_NAME`, so `app.yaml` does. The host refused to serve while its
   permission requests were pending (the deployment fails as "App crashed at startup").
 - **Identity.** Served in `headers` and `token` verification; roles resolved; the proxy overwrote
-  a forged email; a request without a bearer is redirected to the workspace sign-in. The forwarded
+  a forged email; the script always sends a bearer, so the proxy's handling of a request without one was not
+  exercised. The forwarded
   token is 1,264 bytes, which the gate's 256-byte limit had refused.
 - **Container reachability.** Not settled. Both Apps report the same container address and a
   request to it reaches the App's own listener. No address range was scanned.
 - **Permissions.** Submitted by the host at start, listed and decided through the approval app
   and the CLI, revoked through both, and `verify` true. The CLI ran from a serverless job because
   the Lakebase endpoint does not resolve outside the workspace.
-- **Realtime.** Between two instances in under a second. The proxy flushes events, tolerates 120 s
+- **Realtime.** A message published through one App was seen on a different App (not a replica)
+  in a hand-compared watch; `relayed: true` only means the relay row was written. The proxy flushes events, tolerates 120 s
   of silence and ends every connection at about 300 s.
-- **Egress, notifications, secrets.** Public HTTPS and public SMTP ports accept connections from an
-  App under the default policy; the send ledger ran on Lakebase; a scope secret was read as the
+- **Egress, notifications, secrets.** A probe route's direct `HttpsTransport()` call (the
+  deployment declares no egress, so no provider is recorded) and public SMTP ports work from an
+  App under the default policy; the port 5432 failure shows no egress policy; the send ledger ran on Lakebase; a scope secret was read as the
   App's principal.
 
-Not run: an operation through the Studio worker, a notification delivered by a composed host
+Not run: an operation through the Studio worker, a Lakebase credential that refreshes in the approval app (the stock app takes a static DSN), a notification delivered by a composed host
 binding, a restrictive egress policy, and a credential request that needs two approvers.
 
 ## Suggested order
 
-1. **Host.** Built, not run on a workspace (see above). Remaining: a durable ledger store to
+1. **Host.** Ran as an App on the dev workspace 2026-12-09 (see above). Remaining: a durable ledger store to
    start it with, and a way to pass operator bindings without writing a program.
 2. **Durable stores and approval.** The PostgreSQL store family, starting with the permission
    ledger, then the requests table and approval app, then messaging, service binding, notification idempotency and graph.
