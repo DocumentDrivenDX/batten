@@ -72,7 +72,8 @@
         "tests/umf_postgres"
       ],
       "gaps": [
-        "Databricks: HostedTables and the prepared worker are built for Lakebase and external PostgreSQL but have not run on a workspace, so no Databricks provider is recorded"
+        "Databricks: HostedTables and the prepared worker are built for Lakebase and external PostgreSQL, and no Databricks provider is recorded. The install is refused on Lakebase (dev workspace, 2026-12-08, from a serverless job): UMF reports `external-authority-present` because PUBLIC can execute `public.grant_all_on_new_sequences`, `public.grant_select_on_new_objects` and `public.grant_usage_on_new_schema`, so a new role holds authority outside its schema. Needs a UMF decision (accept Lakebase's system functions): DocumentDrivenDX/umf#201. The runtime cases past the install have not run there",
+        "The PostgreSQL store trigger functions (e.g. `store_refuse_change`) are also executable by PUBLIC, so UMF tables cannot share a database with the store family until that grant is revoked"
       ],
       "interface": {
         "id": "batten.data.relational",
@@ -165,7 +166,7 @@
         "tests/storage"
       ],
       "gaps": [
-        "Only the local POSIX provider is recorded; the Unity Catalog Volumes adapter has not run on a workspace"
+        "Only the local POSIX provider is recorded. The Unity Catalog Volumes adapter supports Files API 3.0 (Beta) and 2.0, chosen by the host. On the dev workspace (2026-12-08) 3.0 is switched off (PERMISSION_DENIED, \"not enabled\"), so its conditional writes and multipart upload are unproven and refused. The 2.0 path ran end to end there (write, stat, range, overwrite, streamed write, list, delete) but offers read_range only: no ETag or version, no conditional writes, no multipart, no atomic publication (a read during an overwrite can break off). Not yet recorded as a provider because no Databricks app has used it and the person-token path is unprobed"
       ],
       "interface": {
         "id": "batten.storage.objects",
@@ -235,8 +236,7 @@
         "tests/local"
       ],
       "gaps": [
-        "Not an embedded or production host",
-        "Over HTTP a hooked operation is denied (`no_scope`): the ASGI invoke route opens no execution scope, so hooks run only from jobs or direct scoped calls"
+        "Not an embedded or production host"
       ]
     },
     {
@@ -341,15 +341,36 @@
         "batten.graph",
         "batten.graph.sqlite"
       ],
-      "summary": "A declared property graph: typed nodes and edges, atomic changes with version preconditions and idempotent receipts, exact edge reads, history and a committed change feed, over a SQLite store.",
+      "summary": "A declared property graph in Truss's model: typed nodes and edges addressed by (type, id) with declared properties, atomic groups with any/absent/version preconditions and request ids, edge pages, decoded history and a feed of whole committed transactions, over a SQLite store.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
       "guide": "docs/helix/guide/developer/graph-data.md",
       "tests": [
         "tests/graph"
       ],
       "gaps": [
-        "No Truss backend",
-        "SQLite is a single-machine store"
+        "SQLite is a single-machine store; the Truss store is the `graph-truss` module"
+      ]
+    },
+    {
+      "id": "graph-truss",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.truss",
+        "batten.truss.graph"
+      ],
+      "summary": "The graph capability on Truss in the application's PostgreSQL database: a Backend over Truss's graph interface, a provisioning step that installs Truss and accepts the catalog built from the declared graph, and the Databricks host binding.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
+      "guide": "docs/helix/guide/developer/graph-data.md",
+      "tests": [
+        "tests/graph",
+        "tests/local/test_databricks_graph.py"
+      ],
+      "gaps": [
+        "Needs umf-truss with the graph interface (0.0.57, unpublished), which is not a declared dependency (ADR-017); its tests skip where it is not installed",
+        "Run against a local PostgreSQL 18 only; Lakebase is unprobed, in particular creating Truss's roles",
+        "Truss runs its catalog preparation with Bun, which must be on the host's path"
       ]
     },
     {
@@ -671,15 +692,16 @@
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "Property-graph storage of an application's entities and relationships, with typed values, history and committed change feeds.",
+      "summary": "Property-graph storage of an application's entities and relationships in Truss's model, with declared properties, history and committed change feeds.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
       "guide": "docs/helix/guide/developer/graph-data.md",
       "tests": [
         "tests/graph"
       ],
       "gaps": [
-        "The only provider is a SQLite file store for one machine; the Truss provider named in the contract is not built (the psycopg pin fix is merged in Truss but unreleased, ADR-017)",
-        "Values are checked as JSON scalars and lists of scalars, not against UMF types",
+        "Two providers: a SQLite file store, and Truss on PostgreSQL (`batten.truss.graph`, run only against a local PostgreSQL 18; Lakebase is unprobed). Truss is an undeclared optional dependency until a release that carries its graph interface is published (ADR-017)",
+        "Property types are string, integer and boolean; lists, decimals and timestamps are not mapped to Truss",
+        "History of a deleted entity is empty on Truss; the feed has it",
         "A graph and a relational table do not share a transaction",
         "No graph query language or algorithms, by design in version 1"
       ],
@@ -1325,7 +1347,7 @@
       "gaps": [
         "No guide",
         "Graph store not built",
-        "Probed on the dev workspace (2026-12-08) from a serverless job: migrate as the workspace identity, a ConnectionSource over verify-full (it needs `sslrootcert` naming the operating system bundle; `sslrootcert=system` fails with psycopg's bundled libpq), a fresh credential per connection across three connection lifetimes with no prepared statements, the first call after the endpoint suspended, and the permissions ledger round trip. The project must be created with `pg_version` 18, which Lakebase accepts. The messaging, notify, realtime, vector, services and platform stores have not run there"
+        "Probed on the dev workspace (2026-12-08) from a serverless job: migrate as the workspace identity, a ConnectionSource over verify-full (it needs `sslrootcert` naming the operating system bundle; `sslrootcert=system` fails with psycopg's bundled libpq), a fresh credential per connection across three connection lifetimes with no prepared statements, the first call after the endpoint suspended, and the permissions ledger round trip. The project must be created with `pg_version` 18, which Lakebase accepts. The store tests ran on the dev workspace's Lakebase (2026-12-09, serverless job, PostgreSQL 18, one identity, a database per test): messaging, notify, realtime, vector, service binding, platform ledger and the concurrency suite. Across five runs the suite passed whenever every test database was ready: 59 passed on the last run. Earlier runs lost one to six connection-heavy tests each, always while setting up a database created for that test (`StoreUnavailable`, `SSL connection has been closed unexpectedly`). The cause is the first connection to a just-created database: 2 of 50 took about 15 s, the stores' default acquire timeout is 5 s, and the server itself is not the limit (`max_connections` 225, 128 simultaneous connections accepted). The fixture now connects once, with retries, before a test starts. A store that opens a pool on a new database right after creating it should allow for that wait. Not run there: the ledger integrity tests (they forge rows as a superuser) and the provisioning, privilege and migration tests (they need a separate provisioner login)"
       ]
     },
     {

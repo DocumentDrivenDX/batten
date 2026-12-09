@@ -1,8 +1,8 @@
 """Durable graph store in one SQLite file (standard library, WAL).
 
 Every write is one immediate transaction, so a commit is all or nothing and safe across
-processes on one machine. It is not a network database and not the Truss provider.
-"""
+processes on one machine. It is the local provider of the same contract as Truss: it is not
+a network database."""
 
 from __future__ import annotations
 
@@ -12,82 +12,114 @@ import json
 import sqlite3
 from collections.abc import Callable, Sequence
 from contextlib import closing
-from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from batten.graph import (
     Change,
     DeleteNode,
     Edge,
+    EdgePage,
+    Expect,
+    FeedPage,
     GraphError,
+    HistoryPage,
     Node,
     PutEdge,
     PutNode,
     Receipt,
+    Ref,
+    Result,
     Revision,
+    Transaction,
 )
 
 T = TypeVar("T")
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes (
-  id TEXT PRIMARY KEY, type TEXT NOT NULL, props TEXT NOT NULL, version INTEGER NOT NULL);
+  type TEXT NOT NULL, id TEXT NOT NULL, props TEXT NOT NULL, version INTEGER NOT NULL,
+  PRIMARY KEY (type, id));
 CREATE TABLE IF NOT EXISTS edges (
-  id TEXT PRIMARY KEY, type TEXT NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL,
-  props TEXT NOT NULL, version INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS edges_source ON edges (source);
-CREATE INDEX IF NOT EXISTS edges_target ON edges (target);
+  type TEXT NOT NULL, id TEXT NOT NULL, st TEXT NOT NULL, si TEXT NOT NULL,
+  tt TEXT NOT NULL, ti TEXT NOT NULL, props TEXT NOT NULL, version INTEGER NOT NULL,
+  PRIMARY KEY (type, id));
+CREATE INDEX IF NOT EXISTS edges_source ON edges (st, si);
+CREATE INDEX IF NOT EXISTS edges_target ON edges (tt, ti);
 CREATE TABLE IF NOT EXISTS commits (
-  revision INTEGER PRIMARY KEY AUTOINCREMENT, receipt_key TEXT NOT NULL UNIQUE,
-  digest TEXT NOT NULL, changes INTEGER NOT NULL);
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL UNIQUE,
+  digest TEXT NOT NULL, result TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS revisions (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT, revision INTEGER NOT NULL, entity TEXT NOT NULL,
-  kind TEXT NOT NULL, operation TEXT NOT NULL, version INTEGER NOT NULL,
-  actor TEXT NOT NULL, at TEXT NOT NULL, props TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS revisions_entity ON revisions (entity, seq);
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, commit_seq INTEGER NOT NULL,
+  type TEXT NOT NULL, id TEXT NOT NULL, operation TEXT NOT NULL, version INTEGER NOT NULL,
+  actor TEXT NOT NULL, at TEXT NOT NULL, props TEXT NOT NULL,
+  st TEXT, si TEXT, tt TEXT, ti TEXT);
+CREATE INDEX IF NOT EXISTS revisions_entity ON revisions (type, id, seq);
+CREATE INDEX IF NOT EXISTS revisions_commit ON revisions (commit_seq);
 """
-_EDGE = "id, type, source, target, props, version"
+_EDGE = "type, id, st, si, tt, ti, props, version"
+_REVISION = "commit_seq, type, id, operation, version, actor, at, props, st, si, tt, ti"
 
 
-def _node(row: Sequence[object]) -> Node:
-    return Node(str(row[0]), str(row[1]), json.loads(str(row[2])), int(str(row[3])))
+def _node(row: Sequence[Any]) -> Node:
+    return Node(row[0], row[1], json.loads(row[2]), row[3])
 
 
-def _edge(row: Sequence[object]) -> Edge:
+def _edge(row: Sequence[Any]) -> Edge:
     return Edge(
-        str(row[0]),
-        str(row[1]),
-        str(row[2]),
-        str(row[3]),
-        json.loads(str(row[4])),
-        int(str(row[5])),
+        row[0],
+        row[1],
+        Ref(row[2], row[3]),
+        Ref(row[4], row[5]),
+        json.loads(row[6]),
+        row[7],
     )
 
 
-def _revision(row: Sequence[object]) -> Revision:
+def _revision(row: Sequence[Any]) -> Revision:
     return Revision(
-        int(str(row[0])),
-        str(row[1]),
-        str(row[2]),
-        str(row[3]),
-        int(str(row[4])),
-        str(row[5]),
-        datetime.fromisoformat(str(row[6])),
-        json.loads(str(row[7])),
+        Ref(row[1], row[2]),
+        row[4],
+        row[3],
+        json.loads(row[7]),
+        row[5],
+        datetime.fromisoformat(row[6]),
+        None if row[8] is None else Ref(row[8], row[9]),
+        None if row[10] is None else Ref(row[10], row[11]),
     )
 
 
 def _digest(changes: Sequence[Change]) -> str:
     text = json.dumps(
-        [[type(c).__name__, asdict(c)] for c in changes], sort_keys=True, default=str
+        [[type(c).__name__, c] for c in changes], sort_keys=True, default=_plain
     )
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _check(current: int | None, expect: int | None) -> None:
-    if expect is not None and (current or 0) != expect:
-        raise GraphError("precondition_failed", "version")
+def _plain(value: Any) -> Any:
+    return {k: v for k, v in vars(value).items()}
+
+
+def _position(seq: int) -> str:
+    return f"s{seq}"
+
+
+def _seq(position: str | None) -> int:
+    if position is None:
+        return 0
+    if not position.startswith("s") or not position[1:].isdigit():
+        raise GraphError("invalid_request", "after")
+    return int(position[1:])
+
+
+def _check(row: Sequence[Any] | None, expect: Expect, version: int | None) -> None:
+    if expect.kind == "absent" and row is not None:
+        raise GraphError("precondition_failed", "key_exists")
+    if expect.kind == "version":
+        if row is None:
+            raise GraphError("precondition_failed", "not_found")
+        if version != expect.version:
+            raise GraphError("precondition_failed", "version")
 
 
 class SqliteGraphStore:
@@ -121,185 +153,246 @@ class SqliteGraphStore:
             return work(db)
 
     async def apply(
-        self,
-        changes: Sequence[Change],
-        receipt_key: str,
-        actor: str,
-        now: datetime,
-        history: bool,
+        self, changes: Sequence[Change], request_id: str, actor: str, now: datetime
     ) -> Receipt:
         digest = _digest(changes)
 
         def work(db: sqlite3.Connection) -> Receipt:
             row = db.execute(
-                "SELECT revision, digest, changes FROM commits WHERE receipt_key = ?",
-                (receipt_key,),
+                "SELECT digest, result, seq FROM commits WHERE request_id = ?",
+                (request_id,),
             ).fetchone()
             if row is not None:
-                if row[1] != digest:
-                    raise GraphError("precondition_failed", "receipt_key")
-                return Receipt(receipt_key, row[0], row[2])
-            revision = db.execute(
-                "INSERT INTO commits (receipt_key, digest, changes) VALUES (?, ?, ?)",
-                (receipt_key, digest, len(changes)),
+                if row[0] != digest:
+                    raise GraphError("precondition_failed", "request_conflict")
+                return _receipt(request_id, json.loads(row[1]), True, row[2])
+            seq = db.execute(
+                "INSERT INTO commits (request_id, digest) VALUES (?, ?)",
+                (request_id, digest),
             ).lastrowid
-            assert revision is not None
+            assert seq is not None
             stamp = now.astimezone(UTC).isoformat()
+            results = []
             for change in changes:
-                entity, kind, op, version, props = _apply_one(db, change)
-                if history:
+                done = _apply_one(db, change)
+                results.append([done[0], done[1], done[2], done[3]])
+                if done[2] != "unchanged":
                     db.execute(
-                        "INSERT INTO revisions (revision, entity, kind, operation, "
-                        "version, actor, at, props) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        (revision, entity, kind, op, version, actor, stamp, props),
+                        f"INSERT INTO revisions ({_REVISION}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            seq,
+                            done[0],
+                            done[1],
+                            done[4],
+                            done[3],
+                            actor,
+                            stamp,
+                            *done[5:],
+                        ),
                     )
-            return Receipt(receipt_key, revision, len(changes))
+            db.execute(
+                "UPDATE commits SET result = ? WHERE seq = ?",
+                (json.dumps(results), seq),
+            )
+            return _receipt(request_id, results, False, seq)
 
         return await asyncio.to_thread(self._write, work)
 
-    async def get_node(self, id: str) -> Node | None:
+    async def get_node(self, ref: Ref) -> Node | None:
         def work(db: sqlite3.Connection) -> Node | None:
             row = db.execute(
-                "SELECT id, type, props, version FROM nodes WHERE id = ?", (id,)
+                "SELECT type, id, props, version FROM nodes WHERE type = ? AND id = ?",
+                (ref.type, ref.id),
             ).fetchone()
             return None if row is None else _node(row)
 
         return await asyncio.to_thread(self._read, work)
 
-    async def get_edge(self, id: str) -> Edge | None:
+    async def get_edge(self, ref: Ref) -> Edge | None:
         def work(db: sqlite3.Connection) -> Edge | None:
             row = db.execute(
-                f"SELECT {_EDGE} FROM edges WHERE id = ?", (id,)
+                f"SELECT {_EDGE} FROM edges WHERE type = ? AND id = ?",
+                (ref.type, ref.id),
             ).fetchone()
             return None if row is None else _edge(row)
 
         return await asyncio.to_thread(self._read, work)
 
     async def edges(
-        self, node: str, direction: str, edge_type: str | None, limit: int
-    ) -> Sequence[Edge]:
+        self,
+        node: Ref,
+        direction: str,
+        edge_type: str | None,
+        limit: int,
+        after: str | None,
+    ) -> EdgePage:
         match = {
-            "out": "source = ?",
-            "in": "target = ?",
-            "both": "(source = ? OR target = ?)",
+            "out": "(st = ? AND si = ?)",
+            "in": "(tt = ? AND ti = ?)",
+            "both": "((st = ? AND si = ?) OR (tt = ? AND ti = ?))",
         }[direction]
-        args: list[object] = [node] * (2 if direction == "both" else 1)
-        kind = ""
+        args: list[Any] = [node.type, node.id] * (2 if direction == "both" else 1)
+        where = match
         if edge_type is not None:
-            kind, args = " AND type = ?", [*args, edge_type]
+            where, args = f"{where} AND type = ?", [*args, edge_type]
+        if after is not None:
+            kind, _, ident = after.partition(":")
+            where += " AND (type > ? OR (type = ? AND id > ?))"
+            args += [kind, kind, ident]
 
-        def work(db: sqlite3.Connection) -> list[Edge]:
+        def work(db: sqlite3.Connection) -> EdgePage:
             rows = db.execute(
-                f"SELECT {_EDGE} FROM edges WHERE {match}{kind} ORDER BY id LIMIT ?",
-                (*args, limit),
+                f"SELECT {_EDGE} FROM edges WHERE {where} ORDER BY type, id LIMIT ?",
+                (*args, limit + 1),
             ).fetchall()
-            return [_edge(r) for r in rows]
+            page = tuple(_edge(r) for r in rows[:limit])
+            more = len(rows) > limit
+            return EdgePage(page, f"{page[-1].type}:{page[-1].id}" if more else None)
 
         return await asyncio.to_thread(self._read, work)
 
-    async def history(self, entity: str, limit: int) -> Sequence[Revision]:
-        def work(db: sqlite3.Connection) -> list[Revision]:
+    async def history(self, ref: Ref, limit: int, after: str | None) -> HistoryPage:
+        if after is not None and not after.isdigit():
+            raise GraphError("invalid_request", "after")
+        below = int(after) if after is not None else 2**62
+
+        def work(db: sqlite3.Connection) -> HistoryPage:
             rows = db.execute(
-                "SELECT revision, entity, kind, operation, version, actor, at, props "
-                "FROM revisions WHERE entity = ? ORDER BY seq DESC LIMIT ?",
-                (entity, limit),
+                f"SELECT {_REVISION} FROM revisions WHERE type = ? AND id = ? "
+                "AND version < ? ORDER BY seq DESC LIMIT ?",
+                (ref.type, ref.id, below, limit + 1),
             ).fetchall()
-            return [_revision(r) for r in rows]
+            page = tuple(_revision(r) for r in rows[:limit])
+            more = len(rows) > limit
+            return HistoryPage(page, str(page[-1].version) if more else None)
 
         return await asyncio.to_thread(self._read, work)
 
-    async def feed(self, after: int, limit: int) -> Sequence[Revision]:
+    async def feed(self, after: str | None, limit: int) -> FeedPage:
         """Whole commits only: `limit` counts commits, so a resume never splits one."""
+        start = _seq(after)
 
-        def work(db: sqlite3.Connection) -> list[Revision]:
-            rows = db.execute(
-                "SELECT revision, entity, kind, operation, version, actor, at, props "
-                "FROM revisions WHERE revision IN (SELECT DISTINCT revision FROM "
-                "revisions WHERE revision > ? ORDER BY revision LIMIT ?) ORDER BY seq",
-                (after, limit),
-            ).fetchall()
-            return [_revision(r) for r in rows]
+        def work(db: sqlite3.Connection) -> FeedPage:
+            seqs = [
+                r[0]
+                for r in db.execute(
+                    "SELECT DISTINCT commit_seq FROM revisions WHERE commit_seq > ? "
+                    "ORDER BY commit_seq LIMIT ?",
+                    (start, limit),
+                )
+            ]
+            groups: dict[int, list[Revision]] = {s: [] for s in seqs}
+            if seqs:
+                marks = ",".join("?" * len(seqs))
+                for row in db.execute(
+                    f"SELECT {_REVISION} FROM revisions WHERE commit_seq IN ({marks}) "
+                    "ORDER BY seq",
+                    seqs,
+                ):
+                    groups[row[0]].append(_revision(row))
+            done = tuple(Transaction(_position(s), tuple(groups[s])) for s in seqs)
+            return FeedPage(done, _position(seqs[-1] if seqs else start))
 
         return await asyncio.to_thread(self._read, work)
 
 
-def _apply_one(
-    db: sqlite3.Connection, change: Change
-) -> tuple[str, str, str, int, str]:
-    """Apply one change; return entity, kind, operation, new version, properties JSON."""
+def _receipt(
+    request_id: str, results: list[list[Any]], replayed: bool, seq: int
+) -> Receipt:
+    return Receipt(
+        request_id,
+        tuple(Result(Ref(r[0], r[1]), r[2], r[3]) for r in results),
+        replayed,
+        str(seq) if any(r[2] != "unchanged" for r in results) else "",
+    )
+
+
+def _apply_one(db: sqlite3.Connection, change: Change) -> tuple[Any, ...]:
+    """Apply one change; return type, id, outcome, version, revision operation, properties
+    JSON and the endpoints (four values, None for a node)."""
     if isinstance(change, PutNode):
         return _put_node(db, change)
     if isinstance(change, PutEdge):
         return _put_edge(db, change)
     if isinstance(change, DeleteNode):
-        return _delete(db, "nodes", "node", change.id, change.expect)
-    return _delete(db, "edges", "edge", change.id, change.expect)
+        return _delete(db, "nodes", change.type, change.id, change.expect)
+    return _delete(db, "edges", change.type, change.id, change.expect)
 
 
-def _put_node(
-    db: sqlite3.Connection, change: PutNode
-) -> tuple[str, str, str, int, str]:
-    row = db.execute("SELECT version FROM nodes WHERE id = ?", (change.id,)).fetchone()
-    _check(None if row is None else row[0], change.expect)
-    version = 1 if row is None else row[0] + 1
-    props = json.dumps(dict(change.properties), sort_keys=True)
+def _put_node(db: sqlite3.Connection, change: PutNode) -> tuple[Any, ...]:
+    row = db.execute(
+        "SELECT props, version FROM nodes WHERE type = ? AND id = ?",
+        (change.type, change.id),
+    ).fetchone()
+    _check(row, change.expect, None if row is None else row[1])
+    props = json.dumps(_present(change.properties), sort_keys=True)
+    ends = (None, None, None, None)
+    if row is not None and row[0] == props:
+        return (change.type, change.id, "unchanged", row[1], "", props, *ends)
+    version = 1 if row is None else row[1] + 1
     db.execute(
-        "INSERT INTO nodes (id, type, props, version) VALUES (?, ?, ?, ?) "
-        "ON CONFLICT (id) DO UPDATE SET type = ?, props = ?, version = ?",
-        (change.id, change.type, props, version, change.type, props, version),
+        "INSERT INTO nodes (type, id, props, version) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT (type, id) DO UPDATE SET props = ?, version = ?",
+        (change.type, change.id, props, version, props, version),
     )
-    return f"node:{change.id}", "node", "put", version, props
+    operation = "create" if row is None else "update"
+    outcome = "created" if row is None else "changed"
+    return (change.type, change.id, outcome, version, operation, props, *ends)
 
 
-def _put_edge(
-    db: sqlite3.Connection, change: PutEdge
-) -> tuple[str, str, str, int, str]:
-    row = db.execute("SELECT version FROM edges WHERE id = ?", (change.id,)).fetchone()
-    _check(None if row is None else row[0], change.expect)
+def _put_edge(db: sqlite3.Connection, change: PutEdge) -> tuple[Any, ...]:
+    row = db.execute(
+        "SELECT props, version, st, si, tt, ti FROM edges WHERE type = ? AND id = ?",
+        (change.type, change.id),
+    ).fetchone()
+    _check(row, change.expect, None if row is None else row[1])
     for end in (change.source, change.target):
-        if db.execute("SELECT 1 FROM nodes WHERE id = ?", (end,)).fetchone() is None:
+        found = db.execute(
+            "SELECT 1 FROM nodes WHERE type = ? AND id = ?", (end.type, end.id)
+        ).fetchone()
+        if found is None:
             raise GraphError("precondition_failed", "endpoint")
-    version = 1 if row is None else row[0] + 1
-    props = json.dumps(dict(change.properties), sort_keys=True)
+    props = json.dumps(_present(change.properties), sort_keys=True)
+    ends = (change.source.type, change.source.id, change.target.type, change.target.id)
+    if row is not None and (row[0], *row[2:]) == (props, *ends):
+        return (change.type, change.id, "unchanged", row[1], "", props, *ends)
+    version = 1 if row is None else row[1] + 1
     db.execute(
-        "INSERT INTO edges (id, type, source, target, props, version) "
-        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET type = ?, "
-        "source = ?, target = ?, props = ?, version = ?",
-        (
-            change.id,
-            change.type,
-            change.source,
-            change.target,
-            props,
-            version,
-            change.type,
-            change.source,
-            change.target,
-            props,
-            version,
-        ),
+        "INSERT INTO edges (type, id, st, si, tt, ti, props, version) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (type, id) DO UPDATE SET "
+        "st = ?, si = ?, tt = ?, ti = ?, props = ?, version = ?",
+        (change.type, change.id, *ends, props, version, *ends, props, version),
     )
-    return f"edge:{change.id}", "edge", "put", version, props
+    operation = "create" if row is None else "update"
+    outcome = "created" if row is None else "changed"
+    return (change.type, change.id, outcome, version, operation, props, *ends)
 
 
 def _delete(
-    db: sqlite3.Connection, table: str, kind: str, id: str, expect: int | None
-) -> tuple[str, str, str, int, str]:
+    db: sqlite3.Connection, table: str, kind: str, id: str, expect: Expect
+) -> tuple[Any, ...]:
+    ends: tuple[Any, ...] = (None, None, None, None)
+    columns = "props, version" + (", st, si, tt, ti" if table == "edges" else "")
     row = db.execute(
-        f"SELECT version, props FROM {table} WHERE id = ?", (id,)
+        f"SELECT {columns} FROM {table} WHERE type = ? AND id = ?", (kind, id)
     ).fetchone()
-    _check(None if row is None else row[0], expect)
     if row is None:
-        raise GraphError("precondition_failed", "missing")
-    if (
-        kind == "node"
-        and db.execute(
-            "SELECT 1 FROM edges WHERE source = ? OR target = ?", (id, id)
-        ).fetchone()
-    ):
+        raise GraphError("precondition_failed", "not_found")
+    _check(row, expect, row[1])
+    if table == "edges":
+        ends = tuple(row[2:6])
+    elif db.execute(
+        "SELECT 1 FROM edges WHERE (st = ? AND si = ?) OR (tt = ? AND ti = ?)",
+        (kind, id, kind, id),
+    ).fetchone():
         raise GraphError("precondition_failed", "has_edges")
-    db.execute(f"DELETE FROM {table} WHERE id = ?", (id,))
-    return f"{kind}:{id}", kind, "delete", row[0], row[1]
+    db.execute(f"DELETE FROM {table} WHERE type = ? AND id = ?", (kind, id))
+    return (kind, id, "deleted", row[1] + 1, "delete", row[0], *ends)
+
+
+def _present(properties: Any) -> dict[str, object]:
+    """A property given as None is absent."""
+    return {k: v for k, v in properties.items() if v is not None}
 
 
 __all__ = ["SqliteGraphStore"]

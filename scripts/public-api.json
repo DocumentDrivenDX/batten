@@ -423,21 +423,33 @@
     "HttpsBackendConfig"
   ],
   "batten.graph": [
+    "ABSENT",
+    "ANY",
     "Authority",
     "Backend",
     "Change",
     "DeleteEdge",
     "DeleteNode",
     "Edge",
+    "EdgePage",
+    "EdgeSpec",
+    "Expect",
+    "FeedPage",
     "Graph",
     "GraphContext",
     "GraphError",
     "GraphSpec",
+    "HistoryPage",
     "Node",
+    "NodeSpec",
     "PutEdge",
     "PutNode",
     "Receipt",
+    "Ref",
+    "Result",
     "Revision",
+    "Transaction",
+    "at_version",
     "create_graph",
     "graph",
     "parse_graph"
@@ -747,6 +759,13 @@
     "COMPONENT",
     "LedgerKeys",
     "PostgresEventStore"
+  ],
+  "batten.truss": [],
+  "batten.truss.graph": [
+    "GraphRoles",
+    "TrussGraphBackend",
+    "catalog_document",
+    "provision_graph"
   ],
   "batten.postgres.notify": [
     "COMPONENT",

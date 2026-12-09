@@ -278,6 +278,8 @@ database, a Lakebase binding or an UMF `single-store` declaration are insufficie
 Kafka transactions and an outbox relay to a broker are different guarantees;
 neither may advertise atomic database-plus-broker delivery under this feature.
 
+Designed in [SD-006](../solution-designs/SD-006-multirow-actions-and-transactional-messages.md): a host-owned bridge for `transactional_publish`. This contract is unchanged until the text in SD-006 section 5 is applied.
+
 ### PostgreSQL 18 binding profile
 
 The binding MUST use logged durable storage and direct transaction-capable client

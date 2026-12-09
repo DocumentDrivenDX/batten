@@ -93,7 +93,7 @@ async def _serve(runtime: LocalRuntime) -> int:
 
 async def _run(args: argparse.Namespace) -> int:
     files = archive_files(args.bundle)
-    if "worker.mjs" in files:
+    if "worker.mjs" in files or args.readmit:
         return await run_bundled_app(args, files)
     if args.prepared is not None:
         return await run_prepared(args)
@@ -145,6 +145,11 @@ def main() -> None:
     run.add_argument("--port", type=int, default=8820)
     run.add_argument(
         "--init", action="store_true", help="explicitly initialize a fresh local store"
+    )
+    run.add_argument(
+        "--readmit",
+        action="store_true",
+        help="admit a new release digest on an existing store whose tables it does not change",
     )
     run.add_argument(
         "--prepared", type=Path, help="separately trusted native command artifact"

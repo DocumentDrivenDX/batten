@@ -27,6 +27,9 @@ class Switches:
 
     etag_mode: str = "content"  # "content" hash, or "revision" counter (P3)
     weak_etag: bool = False  # P3
+    send_etag: bool = (
+        True  # P3: the 2.0 API sends none (probed on a workspace, 2026-12-08)
+    )
     ignore_range: bool = False  # P6: answer 200 to a ranged request
     list_unordered: bool = False  # P7
     no_multipart: bool = False  # P10/P14
@@ -182,7 +185,7 @@ class FakeFilesApi:
     def _commit(self, target: Path, data: bytes) -> FakeResponse:
         tag = self._tag(data)
         self.files[target] = _File(data, tag, self.now())
-        return FakeResponse(200, {"etag": tag})
+        return FakeResponse(200, {"etag": tag} if self.switches.send_etag else {})
 
     def _parent_problem(self, target: Path) -> FakeResponse | None:
         parent = target[:-1]
@@ -214,10 +217,9 @@ class FakeFilesApi:
         refused = self._check(found, {k: v for k, v in h.items() if k == "if-match"})
         if refused is not None or found is None:
             return refused or FakeResponse(404)
-        base = {
-            "etag": found.etag,
-            "last-modified": formatdate(int(found.mtime), usegmt=True),
-        }
+        base = {"last-modified": formatdate(int(found.mtime), usegmt=True)}
+        if self.switches.send_etag:
+            base["etag"] = found.etag
         data, size = found.data, len(found.data)
         spec = h.get("range")
         if spec is None or self.switches.ignore_range:

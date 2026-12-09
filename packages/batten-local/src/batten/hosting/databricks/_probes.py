@@ -89,6 +89,8 @@ class Run:
             return Reply(0, {}, repr(error).encode())
         try:
             return Reply(response.status, response.headers, response.read())
+        except OSError as error:  # headers arrived but the body broke off: status -1
+            return Reply(-1, response.headers, repr(error).encode())
         finally:
             response.close()
 
@@ -200,7 +202,11 @@ def p5(run: Run) -> None:
     thread = threading.Thread(target=writer)
     thread.start()
     while not done.is_set():
-        body = run.call("GET", "/p5/k").body
+        reply = run.call("GET", "/p5/k")
+        if reply.status == -1:
+            seen.add("body broke off mid-read")
+            continue
+        body = reply.body
         seen.add(f"{len(body)}:{sorted(set(body))[:3]}" if body else "empty")
     thread.join()
     run.say("P5", f"distinct reads during an 8 MB overwrite: {sorted(seen)}")
@@ -425,6 +431,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--volume", help="/Volumes/<catalog>/<schema>/<volume>")
     parser.add_argument("--only", nargs="*", choices=sorted(PROBES))
     parser.add_argument(
+        "--api",
+        choices=("3.0", "2.0"),
+        default="3.0",
+        help="the Files API version to probe (2.0 has no multipart or conditional writes)",
+    )
+    parser.add_argument(
         "--readonly-token-file", help="a read-only principal's token, for P12"
     )
     parser.add_argument("--keep", action="store_true", help="leave the run directory")
@@ -440,7 +452,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     token = Path(args.token_file).read_text().strip()
     api = HttpFilesApi(
-        args.host, lambda: {"Authorization": f"Bearer {token}"}, FilesBounds()
+        args.host,
+        lambda: {"Authorization": f"Bearer {token}"},
+        FilesBounds(api=args.api),
     )
     root = f"{args.volume.rstrip('/')}/batten-test-{uuid.uuid4().hex[:8]}"
     run = Run(api, root)
