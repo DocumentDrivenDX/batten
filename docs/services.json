@@ -165,7 +165,7 @@
         "tests/storage"
       ],
       "gaps": [
-        "Only the local POSIX provider is recorded; the Unity Catalog Volumes adapter has not run on a workspace"
+        "Only the local POSIX provider is recorded. The Unity Catalog Volumes adapter supports Files API 3.0 (Beta) and 2.0, chosen by the host. On the dev workspace (2026-12-08) 3.0 is switched off (PERMISSION_DENIED, \"not enabled\"), so its conditional writes and multipart upload are unproven and refused. The 2.0 path ran end to end there (write, stat, range, overwrite, streamed write, list, delete) but offers read_range only: no ETag or version, no conditional writes, no multipart, no atomic publication (a read during an overwrite can break off). Not yet recorded as a provider because no Databricks app has used it and the person-token path is unprobed"
       ],
       "interface": {
         "id": "batten.storage.objects",
@@ -235,8 +235,7 @@
         "tests/local"
       ],
       "gaps": [
-        "Not an embedded or production host",
-        "Over HTTP a hooked operation is denied (`no_scope`): the ASGI invoke route opens no execution scope, so hooks run only from jobs or direct scoped calls"
+        "Not an embedded or production host"
       ]
     },
     {

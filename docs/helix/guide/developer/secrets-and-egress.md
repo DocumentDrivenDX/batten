@@ -104,7 +104,9 @@ LocalApplication(..., hooks={"approvals.list": fetch_items})
 
 `with_hooks(execution, hooks, capabilities)` does the same for any host. Operations with no
 hook run unchanged. A hook for a call with no scope is refused as `no_scope` and never
-runs. The host has already admitted the call, checked identity and opened audit, and still
+runs. Both hosts' HTTP routes open a scope for the signed-in person around each call when
+the application has hooks (`Host.invoke_scoped`); `create_app(..., scoped=True)` does the
+same for an ASGI app of your own. The host has already admitted the call, checked identity and opened audit, and still
 applies its timeout. Hooks cannot wrap an execution that implements the request-scoped
 selected protocol; `with_hooks` raises `TypeError` for it.
 

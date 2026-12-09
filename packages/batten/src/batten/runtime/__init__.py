@@ -25,6 +25,7 @@ from batten.contracts import (
     Selection,
     ShutdownReport,
 )
+from batten.runtime._scoped import invoke_scoped
 from batten.runtime._selected_session import SelectedSession, open_selected_session
 from batten.runtime._selection import selection_failure, valid_selection
 
@@ -383,6 +384,10 @@ class Host:
         else:
             result = await self._dispatch(call, invocation, selection, remaining)
         return self._selected_result(call, result)
+
+    async def invoke_scoped(self, call: OperationCall) -> OperationOutcome:
+        """Invoke one ingress call in a scope opened for its actor (hooks need one)."""
+        return await invoke_scoped(self, call, self._refuse)
 
     def _selected_result(
         self, call: OperationCall, result: OperationOutcome
