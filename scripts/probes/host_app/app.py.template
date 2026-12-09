@@ -1,0 +1,295 @@
+"""The Databricks host as a real App, plus probe routes. Deployed only to `batten-test-host-*`.
+
+`python -m batten.hosting.databricks` runs unchanged (admission of the pinned release, the
+forwarded-identity gate, the permission ledger, the store family on Lakebase and the realtime
+relay). Three things are replaced or added, none of them in the gate's path:
+ - `stage` returns a stand-in for the Studio worker (the worker is a Studio artifact; this run
+   does not invoke operations);
+ - the broker and store family the host builds are captured so a probe route can publish and
+   touch the send ledger through them;
+ - probe routes are appended to the app, so each one is behind the real gate.
+Probe routes report shapes, statuses and timings. They never return a token or a secret value."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import socket
+import ssl
+import tempfile
+import time
+import urllib.request
+from contextlib import contextmanager
+from pathlib import Path
+
+import uvicorn
+from batten.hosting.databricks import __main__ as main
+from starlette.requests import Request
+from starlette.responses import JSONResponse, StreamingResponse
+from starlette.routing import Route
+
+LIVE: dict[str, object] = {}
+STARTED = time.time()
+
+
+class StandIn:
+    """The worker's place: prepares and closes, and refuses every operation."""
+
+    async def prepare(self) -> None:
+        return None
+
+    async def invoke(self, call: object) -> object:
+        raise RuntimeError("no Studio worker in this probe")
+
+    async def aclose(self) -> None:
+        return None
+
+
+@contextmanager
+def stage(deployment, database):
+    with tempfile.TemporaryDirectory(prefix="batten-probe-") as directory:
+        yield StandIn(), Path(directory)
+
+
+def capture_realtime(original):
+    def wrapped(bindings, deployment, family):
+        live = original(bindings, deployment, family)
+        LIVE["realtime"], LIVE["family"] = live, family
+        return live
+
+    return wrapped
+
+
+async def whoami(request: Request) -> JSONResponse:
+    actor, identities = request.state.actor, request.app.state.identities
+    entry = identities.people[actor.subject]
+    return JSONResponse(
+        {
+            "app": os.environ["DATABRICKS_APP_NAME"],
+            "mode": os.environ["BATTEN_IDENTITY_VERIFICATION"],
+            "subject": actor.subject,
+            "kind": actor.kind,
+            "session_is_id": actor.session == entry["id"],
+            "roles": entry["roles"],
+            "read": await identities.check(actor, "read"),
+            "write": await identities.check(actor, "write"),
+            "token_header_seen_by_handler": "x-forwarded-access-token" in request.headers,
+            "peer": request.client.host if request.client else None,
+            "forwarded_for": request.headers.get("x-forwarded-for"),
+            "host_header": request.headers.get("host"),
+            "forwarded_host": request.headers.get("x-forwarded-host"),
+            "uptime_s": round(time.time() - STARTED, 1),
+        }
+    )
+
+
+async def container(request: Request) -> JSONResponse:
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("192.0.2.1", 9))  # no packet is sent; this picks the outbound address
+        address = probe.getsockname()[0]
+    finally:
+        probe.close()
+    return JSONResponse(
+        {
+            "hostname": socket.gethostname(),
+            "address": address,
+            "port": int(os.environ["DATABRICKS_APP_PORT"]),
+        }
+    )
+
+
+async def dial(request: Request) -> JSONResponse:
+    """Another workload's request to a container, with the headers the proxy would add."""
+    body = await request.json()
+    target = f"http://{body['address']}:{int(body['port'])}{body.get('path', '/probe/whoami')}"
+    headers = {str(k): str(v) for k, v in body.get("headers", {}).items()}
+
+    def go() -> dict[str, object]:
+        started = time.monotonic()
+        call = urllib.request.Request(target, headers=headers)
+        try:
+            with urllib.request.urlopen(call, timeout=8) as response:
+                return {"status": response.status, "body": response.read(600).decode()[:600]}
+        except urllib.error.HTTPError as error:
+            return {"status": error.code, "body": error.read(300).decode()[:300]}
+        except Exception as error:
+            return {"error": type(error).__name__, "text": str(error)[:120]}
+        finally:
+            print(f"dial {target} {time.monotonic() - started:.2f}s", flush=True)
+
+    return JSONResponse(await asyncio.to_thread(go))
+
+
+async def stream(request: Request) -> StreamingResponse:
+    """A long-lived event stream: one event per `every` seconds for `seconds`, each stamped."""
+    seconds = min(float(request.query_params.get("seconds", "60")), 1800)
+    every = max(float(request.query_params.get("every", "5")), 0.2)
+
+    async def frames():
+        started = time.time()
+        print(f"stream open for {seconds}s", flush=True)
+        yield b": open\n\n"
+        count = 0
+        try:
+            while time.time() - started < seconds and not await request.is_disconnected():
+                await asyncio.sleep(every)
+                count += 1
+                yield f"event: tick\ndata: {json.dumps({'n': count, 'sent': time.time()})}\n\n".encode()
+            yield b"event: done\ndata: {}\n\n"
+        finally:
+            print(f"stream closed after {time.time() - started:.1f}s, {count} events", flush=True)
+
+    return StreamingResponse(frames(), media_type="text/event-stream")
+
+
+async def publish(request: Request) -> JSONResponse:
+    body = await request.json()
+    broker = LIVE["realtime"].realtime.broker
+    sent = await broker.send(broker.spec(body["channel"]), body["value"], body.get("to"))
+    return JSONResponse({"viewers_here": sent.local, "relayed": sent.relayed, "lost": broker.relay_lost})
+
+
+async def ledger(request: Request) -> JSONResponse:
+    """The PostgreSQL send ledger on Lakebase: claim, commit, replay of the same key."""
+    from batten.notify import Limits
+    from batten.postgres.notify import PostgresSendLedger
+
+    family = LIVE["family"]
+    sends = PostgresSendLedger(family.source, family.scope)
+    key = request.query_params.get("key", f"probe-{os.urandom(4).hex()}")
+    limits = Limits(sends=100, window_seconds=60.0)
+    first = await sends.claim("probe", key, "user:person@example.org", "t1", limits, 30.0)
+    receipt = await sends.commit(first, "provider-1")
+    again = await sends.claim("probe", key, "user:person@example.org", "t1", limits, 30.0)
+    other = await sends.claim("probe", key, "user:other@example.org", "t2", limits, 30.0)
+    return JSONResponse(
+        {
+            "claimed": type(first).__name__,
+            "committed": type(receipt).__name__,
+            "replay_same_key": type(again).__name__,
+            "same_key_other_content": repr(other)[:80],
+        }
+    )
+
+
+async def secret(request: Request) -> JSONResponse:
+    """The scope secret, as the App's service principal: through the SDK and as an env value."""
+    from batten.secrets.databricks import DatabricksScopeSource
+    from databricks.sdk import WorkspaceClient
+
+    client = WorkspaceClient()
+    scope = os.environ["BATTEN_SECRET_SCOPE"]
+
+    def get(scope_name: str, key: str):
+        import base64
+
+        try:
+            return base64.b64decode(client.secrets.get_secret(scope_name, key).value).decode()
+        except Exception as error:
+            if "RESOURCE_DOES_NOT_EXIST" in str(error) or "does not exist" in str(error):
+                return None
+            raise
+
+    source = DatabricksScopeSource(scope, get)
+    sdk = await source.read("probe-value")
+    missing = await source.read("no-such-key")
+    env = os.environ.get("BATTEN_PROBE_VALUE")
+    report: dict[str, object] = {
+        "sdk_read": sdk is not None,
+        "env_injected": env is not None,
+        "same_value": sdk is not None and sdk == env,
+        "sha_prefix": hashlib.sha256((sdk or "").encode()).hexdigest()[:8],
+        "missing_key_is_none": missing is None,
+    }
+    try:
+        await source.read("ledger-hmac")
+        report["second_key_read"] = True
+    except Exception as error:
+        report["second_key_read"] = type(error).__name__
+    return JSONResponse(report)
+
+
+def tcp(host: str, port: int, banner: bool) -> dict[str, object]:
+    started = time.monotonic()
+    try:
+        with socket.create_connection((host, port), timeout=8) as conn:
+            result: dict[str, object] = {"connected": True, "ms": round((time.monotonic() - started) * 1000)}
+            if banner:
+                conn.settimeout(8)
+                result["banner"] = conn.recv(60).decode(errors="replace").strip()[:60]
+                conn.sendall(b"QUIT\r\n")
+            return result
+    except Exception as error:
+        return {"connected": False, "error": type(error).__name__, "text": str(error)[:80], "ms": round((time.monotonic() - started) * 1000)}
+
+
+def https(host: str, path: str) -> dict[str, object]:
+    started = time.monotonic()
+    try:
+        context = ssl.create_default_context()
+        with socket.create_connection((host, 443), timeout=8) as raw, context.wrap_socket(raw, server_hostname=host) as tls:
+            tls.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+            head = tls.recv(200).decode(errors="replace").splitlines()[0]
+        return {"ok": True, "tls": tls.version(), "status_line": head, "ms": round((time.monotonic() - started) * 1000)}
+    except Exception as error:
+        return {"ok": False, "error": type(error).__name__, "text": str(error)[:80]}
+
+
+async def egress(request: Request) -> JSONResponse:
+    """What the workspace's egress lets this App do, and the repository's own HTTPS transport."""
+    from batten.network.egress.https import HttpsTransport
+
+    def measure() -> dict[str, object]:
+        report: dict[str, object] = {
+            "proxy_env": sorted(k for k in os.environ if k.lower().endswith("_proxy")),
+        }
+        for host in ("httpbin.org", "example.com", "api.github.com"):
+            try:
+                report[f"dns:{host}"] = sorted({a[4][0] for a in socket.getaddrinfo(host, 443)})[:3]
+            except Exception as error:
+                report[f"dns:{host}"] = type(error).__name__
+        report["https:httpbin"] = https("httpbin.org", "/get?probe=batten")
+        report["https:example"] = https("example.com", "/")
+        for port in (25, 465, 587):
+            report[f"smtp:{port}"] = tcp("smtp.gmail.com", port, banner=port != 465)
+        report["tcp:5432_public"] = tcp("example.com", 5432, banner=False)
+        return report
+
+    report = await asyncio.to_thread(measure)
+    transport = HttpsTransport()
+    try:
+        raw = await transport.send(
+            host="httpbin.org", method="GET", target="/anything?probe=batten", headers={},
+            body=None, timeout_ms=8000, max_bytes=20000,
+        )
+        report["batten_https_transport"] = {"status": raw.status}
+    except Exception as error:
+        report["batten_https_transport"] = {"error": type(error).__name__, "text": str(error)[:80]}
+    return JSONResponse(report)
+
+
+ROUTES = {
+    "whoami": whoami, "container": container, "stream": stream, "egress": egress,
+    "secret": secret, "ledger": ledger,
+}
+
+
+def run(app, **options) -> None:
+    app.router.routes.extend(Route(f"/probe/{n}", h) for n, h in ROUTES.items())
+    app.router.routes.append(Route("/probe/dial", dial, methods=["POST"]))
+    app.router.routes.append(Route("/probe/publish", publish, methods=["POST"]))
+    ORIGINAL_RUN(app, **options)
+
+
+ORIGINAL_RUN = uvicorn.run
+
+if __name__ == "__main__":
+    for name in ("PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGSSLMODE", "ENDPOINT_NAME", "DATABRICKS_CLIENT_ID"):
+        print(f"env {name}={os.environ.get(name)}", flush=True)
+    main.stage = stage
+    main.with_realtime = capture_realtime(main.with_realtime)
+    main.uvicorn.run = run
+    main.main()
