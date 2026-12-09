@@ -2,44 +2,62 @@
 
 `batten.graph` implements `batten.data.graph/1`
 ([CONTRACT-018](../../02-design/contracts/CONTRACT-018-graph-data.md)): an application's
-entities and relationships as a property graph. Version 1 is nodes and edges, atomic changes,
-exact edge reads, history and a committed change feed. There is no query language.
+entities and relationships as a property graph, shaped like [Truss](https://github.com/DocumentDrivenDX/truss)'s
+graph model. Nodes and edges are declared types with declared properties, addressed by
+(type, id); writes are atomic groups with preconditions and a request id; history and the
+change feed are decoded revisions and whole committed transactions. There is no query language.
 
 ## Declare
 
 ```python
-settings = {"graph_data": {"graph": "work", "node_types": ["person", "task"],
-                           "edge_types": ["assigned"], "history": True}}
+settings = {"graph_data": {
+    "graph": "work",
+    "node_types": {"person": {"name": "string"},
+                   "task": {"title": "string", "points": "integer"}},
+    "edge_types": {"assigned": {"source": ["task"], "target": ["person"],
+                                "properties": {"since": "string"}}},
+    "history": True,
+}}
 ```
+
+Property types are `string`, `integer` and `boolean`. An edge type names the node types it may
+join. Every property is optional.
 
 ## Use
 
 ```python
-from batten.graph import PutEdge, PutNode, graph
+from batten.graph import ABSENT, PutEdge, PutNode, Ref, at_version, graph
 
 g = graph(context)
-await g.apply(
-    [PutNode("sam", "person", {"name": "Sam"}, expect=0),
-     PutNode("t1", "task", {"title": "Ship"}, expect=0),
-     PutEdge("e1", "assigned", "t1", "sam")],
-    receipt_key="seed-1",
+sam, t1 = Ref("person", "sam"), Ref("task", "t1")
+receipt = await g.apply(
+    [PutNode("person", "sam", {"name": "Sam"}, ABSENT),
+     PutNode("task", "t1", {"title": "Ship"}, ABSENT),
+     PutEdge("assigned", "e1", t1, sam)],
+    request_id="seed-1",
 )
-node = await g.get_node("t1")
-edges = await g.neighbors("sam", direction="in", edge_type="assigned")
+node = await g.get_node("task", "t1")
+page = await g.neighbors(sam, direction="in", edge_type="assigned")
+more = await g.neighbors(sam, after=page.continuation) if page.continuation else None
 ```
 
-- `apply` commits every change or none. `expect` is a version precondition: `None` no check,
-  `0` must not exist, `n` must be at version `n`. A failed precondition, a missing edge
-  endpoint, or deleting a node that still has edges is `precondition_failed`; re-read and retry.
-- `receipt_key` makes `apply` idempotent: a repeat returns the first receipt and changes
-  nothing. Reusing a key with different changes is `precondition_failed`.
-- Types must be declared (`unknown_type`). Properties are a JSON object whose keys are
-  lower-case with `_` or `-` and whose values are scalars or lists of scalars, at most 64 KiB
-  (`invalid_value`).
-- `neighbors` returns the edges touching a node, in id order, by direction and edge type.
-- With `history`, `history("node:<id>")` returns committed revisions newest first and
-  `feed(after)` returns committed changes in whole commits, oldest first, so a consumer
-  resumes from the last revision it saw.
+- `apply` commits every change or none and returns a `Receipt` with one `Result` per change
+  (`created`, `changed`, `unchanged` or `deleted`, and the version). `expect` is `ANY`,
+  `ABSENT` or `at_version(n)`. A failed precondition, a missing edge endpoint, or deleting a
+  node that still has edges is `precondition_failed` with a `detail`; re-read and retry.
+- A put replaces the entity: properties not given are absent afterwards. A put equal to what
+  is stored is `unchanged` and keeps the version.
+- `request_id` makes `apply` idempotent: the same changes return the first receipt
+  (`replayed`) and write nothing; different changes under the same id are
+  `precondition_failed` (`request_conflict`).
+- Types and properties must be declared (`unknown_type`, `invalid_value`).
+- `neighbors` returns an `EdgePage`: edges touching a node ordered by edge type then id, with a
+  `continuation` to pass as `after`.
+- With `history`, `history(type, id)` returns decoded revisions newest first (`create`,
+  `update`, `delete`, with properties, actor and time, and `source` and `target` for an edge)
+  and `feed(after, limit)` returns whole committed transactions oldest first with a `next`
+  position. Start a feed with `None` and resume from `next`; positions and continuations are
+  opaque, so use only what a page returned.
 - Every call runs for the calling actor and is audited as `graph:<verb>` with its outcome,
   never the property values.
 
@@ -53,10 +71,46 @@ HostCapabilities(gate, capture, settings, graph=GraphBindingConfig(SqliteGraphSt
 ```
 
 `LocalApplication.graph` carries the binding in the local host. Any object that satisfies
-`batten.graph.Backend` can be bound, which is where a Truss provider will go.
+`batten.graph.Backend` can be bound.
+
+## Truss on PostgreSQL
+
+`batten.truss.graph` stores the graph in Truss (`umf-truss`), in the `truss` schema of the
+application's PostgreSQL database. Truss is an optional dependency, imported when first used,
+and runs its catalog preparation with Bun, which must be on the host's path. Each node type
+becomes a UMF record keyed `id` and each edge type an association relationship between its
+declared types, so the declaration is the catalog.
+
+```python
+from batten.graph import parse_graph
+from batten.truss.graph import TrussGraphBackend, provision_graph
+
+spec = parse_graph(settings["graph_data"])
+# Once per database, by an operator: install Truss, accept the catalog, grant the login.
+provision_graph(spec, admin=connect_as_admin, login=connect_as_login, login_role="app_login")
+backend = TrussGraphBackend(spec, connect_as_login)
+```
+
+On a deployed Databricks host the release declares `graph_data`, the operator supplies
+`DatabricksBindings(graph=graph_binding(deployment, dsn))` (`batten.hosting.databricks._graph`),
+and the permission ledger gates it like the other capabilities.
+
+Where Truss differs from SQLite, as a caller sees it:
+
+- Positions and continuations are Truss's; SQLite's are its own. Neither may be built by hand.
+- A feed `next` may move past commits that changed nothing in this graph.
+- History of a deleted entity is empty: Truss reads history by key. The feed has it.
+- Writes in one process are serialized; a writer in another process is refused by Truss at
+  once and surfaces as `unavailable` (retry).
+- The number a delete reports as its version is not part of the contract.
 
 ## Limits
 
-- The only provider is a SQLite file for one machine. The Truss provider is not built.
-- Values are not checked against UMF types.
+- Two providers: a SQLite file for one machine, and Truss on PostgreSQL.
+- Property types are `string`, `integer` and `boolean`; lists, decimals and timestamps are not
+  mapped to Truss yet.
+- Truss on PostgreSQL has run only against a local PostgreSQL 18; Lakebase is unprobed, in
+  particular creating Truss's roles there. One installation per database; upgrading one is
+  Truss's own operation. Batten may not depend on `umf-truss` until a published release
+  resolves with Batten's pins (ADR-017), so the dependency is not declared yet.
 - A graph and a relational table do not share a transaction.

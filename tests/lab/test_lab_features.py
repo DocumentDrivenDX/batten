@@ -15,7 +15,7 @@ from batten.capabilities import (
 )
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.governed import source
-from batten.graph import PutEdge, PutNode, graph
+from batten.graph import ABSENT, PutEdge, PutNode, Ref, at_version, graph
 from batten.jobs import job, schedule
 from batten.messaging import OutgoingMessage, for_resource, payloads
 from batten.model import alias
@@ -171,19 +171,22 @@ async def test_notification_audit_omits_address_subject_body_and_values(lab: Lab
 
 async def test_the_graph_applies_atomically_and_keeps_history(lab: Lab):
     g = graph(lab.context)
+    sam, t1 = Ref("person", "sam"), Ref("task", "t1")
     receipt = await g.apply(
         [
-            PutNode("sam", "person", {"name": "Sam"}, expect=0),
-            PutNode("t1", "task", {"title": "Ship"}, expect=0),
-            PutEdge("e1", "assigned", "t1", "sam"),
+            PutNode("person", "sam", {"name": "Sam"}, ABSENT),
+            PutNode("task", "t1", {"title": "Ship"}, ABSENT),
+            PutEdge("assigned", "e1", t1, sam),
         ],
-        receipt_key="seed",
+        request_id="seed",
     )
-    assert receipt.changes == 3
-    (edge,) = await g.neighbors("sam", direction="in", edge_type="assigned")
-    assert edge.source == "t1"
-    await g.apply([PutNode("t1", "task", {"title": "Done"}, expect=1)], receipt_key="2")
-    assert [r.version for r in await g.history("node:t1")] == [2, 1]
+    assert len(receipt.results) == 3
+    (edge,) = (await g.neighbors(sam, direction="in", edge_type="assigned")).edges
+    assert edge.source == t1
+    await g.apply(
+        [PutNode("task", "t1", {"title": "Done"}, at_version(1))], request_id="2"
+    )
+    assert [r.version for r in (await g.history("task", "t1")).revisions] == [2, 1]
     assert audited(lab, "graph:apply")
 
 

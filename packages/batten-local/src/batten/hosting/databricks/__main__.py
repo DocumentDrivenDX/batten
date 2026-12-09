@@ -8,10 +8,9 @@ import json
 import os
 import socket
 import sys
-import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from html import escape
 from pathlib import Path
 from typing import cast
@@ -115,13 +114,7 @@ async def call_in_scope(
 ) -> OperationOutcome:
     """Hooks run only inside a live scope, so a deployment that has them opens one for the
     signed-in person around the call; others call the host as they always have."""
-    if not scoped:
-        return await host.invoke(call)
-    scope = await host.open_scope(call.actor, uuid.uuid4().hex)
-    try:
-        return await host.invoke(replace(call, scope=scope))
-    finally:
-        await host.close_scope(scope)
+    return await (host.invoke_scoped(call) if scoped else host.invoke(call))
 
 
 async def invoke(request: Request) -> Response:

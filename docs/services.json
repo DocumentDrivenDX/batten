@@ -235,8 +235,7 @@
         "tests/local"
       ],
       "gaps": [
-        "Not an embedded or production host",
-        "Over HTTP a hooked operation is denied (`no_scope`): the ASGI invoke route opens no execution scope, so hooks run only from jobs or direct scoped calls"
+        "Not an embedded or production host"
       ]
     },
     {
@@ -341,15 +340,36 @@
         "batten.graph",
         "batten.graph.sqlite"
       ],
-      "summary": "A declared property graph: typed nodes and edges, atomic changes with version preconditions and idempotent receipts, exact edge reads, history and a committed change feed, over a SQLite store.",
+      "summary": "A declared property graph in Truss's model: typed nodes and edges addressed by (type, id) with declared properties, atomic groups with any/absent/version preconditions and request ids, edge pages, decoded history and a feed of whole committed transactions, over a SQLite store.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
       "guide": "docs/helix/guide/developer/graph-data.md",
       "tests": [
         "tests/graph"
       ],
       "gaps": [
-        "No Truss backend",
-        "SQLite is a single-machine store"
+        "SQLite is a single-machine store; the Truss store is the `graph-truss` module"
+      ]
+    },
+    {
+      "id": "graph-truss",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.truss",
+        "batten.truss.graph"
+      ],
+      "summary": "The graph capability on Truss in the application's PostgreSQL database: a Backend over Truss's graph interface, a provisioning step that installs Truss and accepts the catalog built from the declared graph, and the Databricks host binding.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
+      "guide": "docs/helix/guide/developer/graph-data.md",
+      "tests": [
+        "tests/graph",
+        "tests/local/test_databricks_graph.py"
+      ],
+      "gaps": [
+        "Needs umf-truss with the graph interface (0.0.57, unpublished), which is not a declared dependency (ADR-017); its tests skip where it is not installed",
+        "Run against a local PostgreSQL 18 only; Lakebase is unprobed, in particular creating Truss's roles",
+        "Truss runs its catalog preparation with Bun, which must be on the host's path"
       ]
     },
     {
@@ -671,15 +691,16 @@
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "Property-graph storage of an application's entities and relationships, with typed values, history and committed change feeds.",
+      "summary": "Property-graph storage of an application's entities and relationships in Truss's model, with declared properties, history and committed change feeds.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
       "guide": "docs/helix/guide/developer/graph-data.md",
       "tests": [
         "tests/graph"
       ],
       "gaps": [
-        "The only provider is a SQLite file store for one machine; the Truss provider named in the contract is not built (the psycopg pin fix is merged in Truss but unreleased, ADR-017)",
-        "Values are checked as JSON scalars and lists of scalars, not against UMF types",
+        "Two providers: a SQLite file store, and Truss on PostgreSQL (`batten.truss.graph`, run only against a local PostgreSQL 18; Lakebase is unprobed). Truss is an undeclared optional dependency until a release that carries its graph interface is published (ADR-017)",
+        "Property types are string, integer and boolean; lists, decimals and timestamps are not mapped to Truss",
+        "History of a deleted entity is empty on Truss; the feed has it",
         "A graph and a relational table do not share a transaction",
         "No graph query language or algorithms, by design in version 1"
       ],
