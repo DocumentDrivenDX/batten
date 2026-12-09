@@ -48,6 +48,8 @@ SERVICE_PAGES = [
     ("permission-requests", "Permission requests"),
     ("ontology", "Ontology"),
     ("headless-browser", "Headless browser"),
+    ("postgres-services", "PostgreSQL services"),
+    ("api-reference", "API reference"),
 ]
 PAGES.extend(SERVICE_PAGES)
 GENERATED = {"services"}
