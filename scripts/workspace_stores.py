@@ -196,11 +196,15 @@ def job_files(folder: Path, config: dict[str, str]) -> Path:
         for path in (
             "packages/batten/src",
             "packages/batten-storage/src",
-            "packages/batten-local/src/batten/postgres",
+            "packages/batten-local/src",
+            "examples/approval-desk/src",
+            "examples/approval-desk/model",
             "tests/stores",
         ):
             tar.add(ROOT / path, arcname=path, filter=_skip_caches)
         tar.add(ROOT / "tests/conftest.py", arcname="tests/conftest.py")
+        relational = "tests/relational/test_workspace_tables.py"
+        tar.add(ROOT / relational, arcname=relational)
     (folder / "config.json").write_text(json.dumps(config))
     return archive
 
@@ -259,6 +263,13 @@ def job_run(profile: str, names: Names, *pytest_args: str) -> int:
                         "psycopg[binary]",
                         "psycopg-pool",
                         "databricks-sdk>=0.81.0",
+                        "umf-access>=0.10.15,<0.11",
+                        "umf-codegen>=0.10.15,<0.11",
+                        "umf-weft>=0.4.57,<0.5",
+                        "starlette>=1.10,<2",
+                        "uvicorn>=0.54,<1",
+                        "opentelemetry-sdk>=1.45,<2",
+                        "opentelemetry-instrumentation-psycopg>=0.66b2",
                     ],
                 },
             }
@@ -318,7 +329,16 @@ def run_in_workspace(profile: str, names: Names, folder: Path, key: str) -> int:
 
 
 def run_here(profile: str, names: Names, config: Path) -> int:
-    base = [sys.executable, "-m", "pytest", "-m", "workspace", "tests/stores", "-q"]
+    base = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-m",
+        "workspace",
+        "tests/stores",
+        "tests/relational/test_workspace_tables.py",
+        "-q",
+    ]
     first = subprocess.run([*base, "--workspace-config", str(config)], cwd=ROOT)
     cycle(profile, names)
     again = [*base, "--workspace-config", str(config), "-k", "first_call_after_restart"]

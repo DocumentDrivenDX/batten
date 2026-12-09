@@ -16,7 +16,7 @@ markers =
     workspace: runs against the Databricks dev workspace
 asyncio_mode = auto
 asyncio_default_fixture_loop_scope = function
-pythonpath = packages/batten-storage/src packages/batten/src packages/batten-local/src tests/stores
+pythonpath = stubs packages/batten-storage/src packages/batten/src packages/batten-local/src examples/approval-desk/src tests/stores
 """
 
 
@@ -26,6 +26,14 @@ def main() -> int:
     with tarfile.open(volume / "sources.tar.gz") as archive:
         archive.extractall(work, filter="data")
     (work / "pytest.ini").write_text(INI)
+    # pgserver-pg18 is a GitHub release wheel, not on PyPI. The hosted code only imports it
+    # (batten.umf_postgres.local does); nothing here starts a local server.
+    stub = work / "stubs" / "pgserver"
+    stub.mkdir(parents=True)
+    (stub / "__init__.py").write_text("")
+    (stub / "postgres_server.py").write_text(
+        "def get_server(*args, **kwargs):\n    raise RuntimeError('no local server in a job')\n"
+    )
     config = json.loads((volume / "config.json").read_text())
     # The runtime's own authentication does not reach a child process, so hand it a bearer token
     # for the run-as user. It lives only in this temporary directory.
@@ -50,6 +58,7 @@ def main() -> int:
         "-m",
         "workspace",
         "tests/stores/test_workspace.py",
+        "tests/relational/test_workspace_tables.py",
         "-q",
         "-s",
         "-p",

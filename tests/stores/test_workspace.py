@@ -6,17 +6,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import json
-from pathlib import Path
 
 import pytest
 from batten.postgres import ConnectionSource, SourceSettings, migrate
 from batten.postgres.permissions import COMPONENT, LedgerKeys, PostgresEventStore
-from psycopg.conninfo import make_conninfo
+from workspace_support import conninfo, load, setting, token
 
 pytestmark = pytest.mark.workspace
 SCHEMA = "batten_test_store"
-CONFIG: dict[str, str] = {}
 
 
 @pytest.fixture(autouse=True)
@@ -24,38 +21,7 @@ def configured(request: pytest.FixtureRequest) -> None:
     path = request.config.getoption("--workspace-config")
     if not path:
         pytest.skip("workspace run only")
-    CONFIG.update(json.loads(Path(path).read_text()))
-
-
-def setting(name: str) -> str:
-    return CONFIG[name.lower()]
-
-
-def credential() -> str:
-    from databricks.sdk import WorkspaceClient
-
-    profile = CONFIG.get("profile")
-    if CONFIG.get("token"):  # inside a job: a bearer token handed over by the job entry
-        client = WorkspaceClient(host=CONFIG["workspace_url"], token=CONFIG["token"])
-    else:
-        client = WorkspaceClient(profile=profile) if profile else WorkspaceClient()
-    return str(client.postgres.generate_database_credential(setting("ENDPOINT")).token)
-
-
-async def token() -> str:
-    """A fresh database credential for every new connection (P3)."""
-    return await asyncio.to_thread(credential)
-
-
-def conninfo() -> str:
-    return make_conninfo(
-        host=setting("HOST"),
-        port=5432,
-        dbname=setting("DATABASE"),
-        user=setting("USER"),
-        sslmode="verify-full",
-        sslrootcert=CONFIG.get("sslrootcert", "system"),
-    )
+    load(path)
 
 
 async def test_p1_p2_provision_as_the_workspace_identity_over_verified_tls() -> None:
