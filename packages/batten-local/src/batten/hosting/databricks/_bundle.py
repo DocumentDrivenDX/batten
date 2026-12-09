@@ -25,6 +25,18 @@ Rest = Callable[[str, str, Mapping[str, Any] | None], Mapping[str, Any]]
 Cli = Callable[[list[str], Path], str]
 TERMINAL = {"TERMINATED", "SKIPPED", "INTERNAL_ERROR"}
 KINDS = {"jobs", "pipelines", "schemas", "volumes"}
+# A schema's `updated_at` moves a second or two after a volume is created in it (measured on
+# the dev workspace), so a fingerprint of the whole body is stale as soon as a bundle that
+# declares both has deployed. Fingerprint the definition only.
+DEFINITION = (
+    "name",
+    "catalog_name",
+    "schema_name",
+    "comment",
+    "owner",
+    "volume_type",
+    "storage_location",
+)
 
 
 def run_cli(argv: list[str], cwd: Path) -> str:
@@ -119,7 +131,9 @@ class WorkspaceApi:
         body = await self._try("GET", *paths[kind])
         if body is None:
             return None
-        stable = body.get("settings", body.get("spec", body.get("updated_at", body)))
+        stable = body.get("settings", body.get("spec"))
+        if stable is None:
+            stable = {k: body[k] for k in DEFINITION if k in body}
         text = json.dumps(stable, sort_keys=True)
         return ResourceState(native, hashlib.sha256(text.encode()).hexdigest()[:16])
 

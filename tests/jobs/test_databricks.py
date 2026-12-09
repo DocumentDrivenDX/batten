@@ -26,6 +26,10 @@ class Factories:
         return NS(**fields)
 
 
+class NotFound(Exception):
+    """Named as the SDK's `NotFound`: the platform's answer for an unknown run."""
+
+
 class Api:
     """Shaped like `WorkspaceClient().jobs`; records calls, honors idempotency tokens."""
 
@@ -66,10 +70,15 @@ class Api:
             start_time=1_767_614_400_000,
             end_time=None,
             state=NS(life_cycle_state="PENDING", result_state=None),
+            job_parameters=[
+                NS(name=n, value=v) for n, v in (job_parameters or {}).items()
+            ],
         )
         return NS(run_id=self.next_run)
 
     def get_run(self, run_id):
+        if run_id not in self.runs:
+            raise NotFound(f"Run {run_id} does not exist.")
         return self.runs[run_id]
 
     def cancel_run(self, run_id):
@@ -263,3 +272,36 @@ def test_sdk_factories_use_the_module_the_host_passes():
     assert factories.settings(name="n") == {"name": "n"}
     assert factories.task("n", "f") == ("n", "f")
     assert json.dumps({}) == "{}"
+
+
+async def test_job_settings_reach_every_job_without_overriding_what_the_backend_owns():
+    api = Api()
+    environments = [
+        {"environment_key": "serverless", "spec": {"environment_version": "3"}}
+    ]
+    db = DatabricksJobs(
+        api,
+        Factories(),
+        "batten-app",
+        JOBS,
+        SCHEDULES,
+        job_settings={"environments": environments, "name": "ignored", "tasks": []},
+    )
+    ids = await db.declare()
+    for name, job_id in ids.items():
+        settings = api.jobs[job_id].settings
+        assert settings.environments == environments
+        assert settings.name == name
+        assert settings.tasks
+
+
+async def test_a_run_read_back_keeps_its_key_and_starter_and_an_unknown_run_is_none():
+    db, _ = backend()
+    await db.declare()
+    started = await db.start(JOBS[0], "batch-9", {}, "ada")
+    again = await db.get("import", started.run_id)
+    assert (again.run_key, again.started_by) == ("batch-9", "ada")
+    listed = await db.runs("import", 5)
+    assert [(r.run_key, r.started_by) for r in listed] == [("batch-9", "ada")]
+    assert await db.get("import", "999") is None
+    assert await db.cancel("import", "999") is None

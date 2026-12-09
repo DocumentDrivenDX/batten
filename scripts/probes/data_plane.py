@@ -1,0 +1,278 @@
+"""Probes of the Databricks data-plane adapters, run from the operator's machine against the dev
+workspace (profile `ashlar-dev`). `workspace_data_plane.py` creates the scratch resources and
+calls these; every function takes a `Report` and records `ok` or `FAIL` lines. Fabricated data
+only; nothing here deletes a resource it did not create."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import os
+import time
+from collections.abc import Callable
+
+from batten.governed import Delete, GovernedError, Insert, Select, Update
+from batten.governed.databricks import DatabricksSql
+from batten.jobs import JobSpec, ScheduleSpec
+from batten.jobs.databricks import DatabricksJobs, SdkFactories
+from batten.secrets.databricks import DatabricksScopeSource
+from databricks.sdk import WorkspaceClient
+from databricks.sdk.errors import NotFound
+from databricks.sdk.service import compute, jobs
+from databricks.sdk.service.sql import StatementParameterListItem
+
+Report = Callable[[str, bool, object], None]
+DONE = ("succeeded", "failed", "cancelled", "timed_out")
+
+
+async def secrets_probe(w: WorkspaceClient, scope: str, report: Report) -> None:
+    value = "fabricated-" + base64.b32encode(os.urandom(6)).decode()
+    w.secrets.put_secret(scope, "api-key", string_value=value)
+
+    def get(name: str, key: str) -> str | None:
+        try:
+            return base64.b64decode(
+                w.secrets.get_secret(name, key).value or ""
+            ).decode()
+        except NotFound:
+            return None
+
+    source = DatabricksScopeSource(scope, get)
+    report("secrets: read a value", await source.read("api-key") == value, "")
+    report("secrets: missing key is None", await source.read("nope") is None, "")
+    gone = await DatabricksScopeSource("batten-test-no-such-scope", get).read("api-key")
+    report(
+        "secrets: a missing scope also reads as None (SDK NotFound)", gone is None, ""
+    )
+    w.secrets.delete_secret(scope, "api-key")
+    report("secrets: deleted key is None", await source.read("api-key") is None, "")
+
+
+def sql_probe(w: WorkspaceClient, warehouse: str, table: str, report: Report) -> None:
+    def parameter(name: str, value: object) -> object:
+        kind = "STRING"
+        if isinstance(value, bool):
+            kind = "BOOLEAN"
+        elif isinstance(value, int):
+            kind = "BIGINT"
+        elif isinstance(value, float):
+            kind = "DOUBLE"
+        return StatementParameterListItem(
+            name=name, value=None if value is None else str(value), type=kind
+        )
+
+    def ddl(statement: str) -> None:
+        done = w.statement_execution.execute_statement(
+            statement=statement, warehouse_id=warehouse, wait_timeout="50s"
+        )
+        status = done.status
+        state = str(status.state) if status else ""
+        report(
+            f"sql: {statement.split('(')[0].strip()}",
+            state.endswith("SUCCEEDED"),
+            state,
+        )
+
+    sql = DatabricksSql(lambda _token: w.statement_execution, warehouse, parameter)
+
+    async def run(operation):
+        return await sql.execute("ignored", operation)
+
+    async def steps() -> None:
+        columns = ("id", "qty", "price", "active", "note")
+        one = await run(
+            Insert(
+                table,
+                {"id": "a1", "qty": 3, "price": 2.5, "active": True, "note": None},
+            )
+        )
+        report("sql: insert", one.affected == 1, one.affected)
+        await run(
+            Insert(
+                table,
+                {"id": "b2", "qty": 7, "price": 0.1, "active": False, "note": "hi"},
+            )
+        )
+        got = await run(Select(table, columns, {"qty": 3}))
+        report(
+            "sql: select by equality, typed cells",
+            got.rows == (("a1", 3, 2.5, True, None),),
+            got.rows,
+        )
+        nulls = await run(Select(table, ("id",), {"note": None}))
+        report("sql: IS NULL filter", nulls.rows == (("a1",),), nulls.rows)
+        changed = await run(Update(table, {"qty": 9, "note": "x"}, {"id": "a1"}))
+        after = await run(Select(table, ("qty", "note"), {"id": "a1"}))
+        report(
+            "sql: update",
+            changed.affected == 1 and after.rows == ((9, "x"),),
+            after.rows,
+        )
+        trick = await run(Select(table, ("id",), {"id": "x' OR '1'='1"}))
+        report("sql: a quote in a value is a value", trick.rows == (), trick.rows)
+        removed = await run(Delete(table, {"id": "b2"}))
+        report("sql: delete", removed.affected == 1, removed.affected)
+        try:
+            await run(Select(table + "_missing", ("id",), {}))
+            report("sql: a missing table is refused", False, "no error")
+        except GovernedError as error:
+            report("sql: a missing table is refused", True, error.code)
+
+    ddl(
+        f"CREATE TABLE {table} (id STRING, qty BIGINT, price DOUBLE, active BOOLEAN, note STRING)"
+    )
+    asyncio.run(steps())
+
+
+def declared_jobs(
+    w: WorkspaceClient, prefix: str, entry: str
+) -> tuple[DatabricksJobs, JobSpec, JobSpec]:
+    env = [
+        jobs.JobEnvironment(
+            environment_key="serverless",
+            spec=compute.Environment(environment_version="3"),
+        )
+    ]
+
+    def task_for(name: str, function: str) -> object:
+        file = "sleep.py" if name.endswith(".slow") else "entry.py"
+        return jobs.Task(
+            task_key="run",
+            environment_key="serverless",
+            spark_python_task=jobs.SparkPythonTask(
+                python_file=f"{entry}/{file}",
+                parameters=[
+                    f"{{{{job.parameters.{n}}}}}"
+                    for n in ("function", "inputs", "run_key", "started_by")
+                ],
+            ),
+        )
+
+    quick, slow = (
+        JobSpec("quick", "run-quick", timeout_ms=600_000),
+        JobSpec("slow", "run-slow", timeout_ms=600_000),
+    )
+    schedule = ScheduleSpec("every5", "run-quick", "*/5 * * * *", "UTC")
+    backend = DatabricksJobs(
+        w.jobs,
+        SdkFactories(jobs, task_for),
+        prefix,
+        [quick, slow],
+        [schedule],
+        job_settings={"environments": env},
+    )
+    return backend, quick, slow
+
+
+async def wait_for(backend: DatabricksJobs, job: str, run_id: str, seconds: int = 300):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        record = await backend.get(job, run_id)
+        if record is not None and record.state in DONE:
+            return record
+        await asyncio.sleep(5)
+    return await backend.get(job, run_id)
+
+
+async def jobs_probe(
+    w: WorkspaceClient, prefix: str, entry: str, report: Report
+) -> None:
+    backend, quick, slow = declared_jobs(w, prefix, entry)
+    ids = await backend.declare()
+    report(
+        "jobs: declare creates a job per spec and schedule", len(ids) == 3, sorted(ids)
+    )
+    report(
+        "jobs: declare again resets the same jobs", await backend.declare() == ids, ""
+    )
+    first = await backend.start(quick, "key-1", {"a": 1}, "user:fabricated")
+    again = await backend.start(quick, "key-1", {"a": 1}, "user:fabricated")
+    report(
+        "jobs: the idempotency token returns the same run",
+        first.run_id == again.run_id,
+        first.run_id,
+    )
+    done = await wait_for(backend, "quick", first.run_id)
+    report(
+        "jobs: a serverless python run succeeds",
+        done is not None and done.state == "succeeded",
+        done and done.state,
+    )
+    report(
+        "jobs: a run read back keeps its key and starter",
+        done is not None
+        and (done.run_key, done.started_by) == ("key-1", "user:fabricated"),
+        done and (done.run_key, done.started_by),
+    )
+    job = w.jobs.get(ids[f"{prefix}.job.quick"])
+    report(
+        "jobs: the job runs as its creator",
+        job.run_as_user_name == job.creator_user_name,
+        job.run_as_user_name,
+    )
+    await backend.set_paused("every5", True)
+    paused = (await backend.schedule_state("every5")).paused
+    await backend.set_paused("every5", False)
+    report(
+        "jobs: pause and resume a cron schedule",
+        paused and not (await backend.schedule_state("every5")).paused,
+        "",
+    )
+    running = await backend.start(slow, "slow-1", {}, "user:fabricated")
+    await asyncio.sleep(25)
+    await backend.cancel("slow", running.run_id)
+    cancelled = await wait_for(backend, "slow", running.run_id, 120)
+    report(
+        "jobs: cancel ends a running run as cancelled",
+        cancelled is not None and cancelled.state == "cancelled",
+        cancelled and cancelled.code,
+    )
+    report(
+        "jobs: an unknown run is None, not an error",
+        await backend.get("slow", "12345") is None
+        and await backend.cancel("slow", "12345") is None,
+        "",
+    )
+    fired = await backend.schedule_runs("every5", 5)
+    for _ in range(70):  # a */5 schedule fires within five minutes
+        if fired:
+            break
+        await asyncio.sleep(5)
+        fired = await backend.schedule_runs("every5", 5)
+    report(
+        "jobs: the */5 schedule fired a run",
+        bool(fired) and fired[0].origin == "schedule",
+        [(r.state, r.origin) for r in fired],
+    )
+
+
+def run_as_probe(w: WorkspaceClient, app: str, prefix: str, report: Report) -> None:
+    """The platform's answer to `run_as` an app's service principal without its user role."""
+    principal = w.apps.get(app).service_principal_client_id
+    try:
+        w.jobs.create(
+            name=f"{prefix}.job.runas",
+            run_as=jobs.JobRunAs(service_principal_name=principal),
+            tasks=[
+                jobs.Task(
+                    task_key="t",
+                    spark_python_task=jobs.SparkPythonTask(
+                        python_file="/Workspace/none.py"
+                    ),
+                    environment_key="e",
+                )
+            ],
+            environments=[
+                jobs.JobEnvironment(
+                    environment_key="e",
+                    spec=compute.Environment(environment_version="3"),
+                )
+            ],
+        )
+        report("jobs: run_as a service principal", True, "created")
+    except Exception as error:
+        report(
+            "jobs: run_as a service principal is refused without servicePrincipal.user",
+            "servicePrincipal.user" in str(error),
+            type(error).__name__,
+        )

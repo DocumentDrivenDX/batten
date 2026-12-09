@@ -43,9 +43,16 @@ class NotConnected(Exception):
     """No session was made, so nothing was sent: a write is safe to report as unavailable."""
 
 
+# Lakebase refuses a bad or aged token without a SQLSTATE and without the words "password
+# authentication failed" (measured on the dev workspace): "Provided authentication token is
+# not a valid JWT encoding" and "OAuth: User is not authorized".
+REJECTIONS = ("authentication failed", "authentication token", "oauth: ")
+
+
 def _rejected(error: psycopg.OperationalError) -> bool:
     """libpq reports a failed login without a SQLSTATE, so the message is read too."""
-    return error.sqlstate in AUTH_FAILURES or "authentication failed" in str(error)
+    text = str(error).lower()
+    return error.sqlstate in AUTH_FAILURES or any(m in text for m in REJECTIONS)
 
 
 def _retryable(error: psycopg.OperationalError) -> bool:
