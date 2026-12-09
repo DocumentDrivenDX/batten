@@ -44,8 +44,10 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         pass  # The connection source is borrowed and each invocation closes its connection.
 
     @contextmanager
-    def _session(self) -> Generator[psycopg.Connection[Any], None, None]:
-        with self._runtime().session() as connection:
+    def _session(
+        self, *, autocommit: bool = False
+    ) -> Generator[psycopg.Connection[Any], None, None]:
+        with self._runtime().session(autocommit=autocommit) as connection:
             yield connection
 
     def _check_installation(self) -> None:
