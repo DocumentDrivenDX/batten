@@ -136,7 +136,7 @@ class DatabricksBindings:
     transport that does not report the public-address policy (`address_policy`)."""
 
     ledger: Store | None = None
-    host_ledger: bool = False  # the host built `ledger` from the stores binding
+    host_ledger: bool = field(default=False, init=False)  # the host built `ledger` from the stores binding
     authors: tuple[str, ...] = ()
     policy: Policy = field(default_factory=Policy)
     hooks: Mapping[str, Hook] = field(default_factory=dict)
@@ -146,7 +146,7 @@ class DatabricksBindings:
     model: ModelBindingConfig | None = None
     governed: Executor | None = None
     realtime: RealtimeBindingConfig | None = None
-    host_realtime: bool = False  # the host built `realtime` from the stores binding
+    host_realtime: bool = field(default=False, init=False)  # the host built `realtime` from the stores binding
     jobs_api: object | None = None
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
     storage: StorageBindingConfig | None = None
@@ -187,9 +187,9 @@ def with_ledger(
         return bindings
     if keys is None:
         raise ValueError("BATTEN_LEDGER_KEY required")
-    return replace(
-        bindings, ledger=PostgresEventStore(family.source, keys=keys), host_ledger=True
-    )
+    built = replace(bindings, ledger=PostgresEventStore(family.source, keys=keys))
+    object.__setattr__(built, "host_ledger", True)
+    return built
 
 
 def with_realtime(
@@ -204,17 +204,17 @@ def with_realtime(
         bindings is None
         or family is None
         or plan is None
+        or bindings.realtime is not None
         or plan.audiences is None
         or "realtime" not in deployment.settings
     ):
         return bindings
     relay = PostgresRealtimeRelay(family.source, family.scope)
     access = AudienceAccess(plan.audiences, deployment.identities.__contains__)
-    return replace(
-        bindings,
-        realtime=RealtimeBindingConfig(Broker(access, relay=relay)),
-        host_realtime=True,
-    )
+    built = replace(bindings, realtime=RealtimeBindingConfig(Broker(access, relay=relay)))
+    object.__setattr__(built, "host_ledger", bindings.host_ledger)
+    object.__setattr__(built, "host_realtime", True)
+    return built
 
 
 async def notifications(

@@ -355,6 +355,18 @@ async def test_token_verification_refuses_a_token_that_is_not_the_persons(
     assert "tok-" not in json.dumps(log.frames)
 
 
+async def test_token_mode_admits_a_real_sized_token_and_refuses_an_enormous_one(
+    deployment: Deployment,
+) -> None:
+    """Token mode refused every request while the token header shared the 256-byte limit."""
+    real = "a" * 1264
+    known = {real: ("123", "person@example.org")}
+    app, seen = app_for(DatabricksIdentities(deployment, verifier(known)), Log())
+    assert (await call(app, headers(token=real)))[0] == 200
+    assert seen[-1]["credential"] == real
+    assert (await call(app, headers(token="a" * 9000)))[0] == 403
+
+
 async def test_a_failed_verification_is_not_cached(deployment: Deployment) -> None:
     known: dict[str, tuple[str, str]] = {}
     calls: list[str] = []

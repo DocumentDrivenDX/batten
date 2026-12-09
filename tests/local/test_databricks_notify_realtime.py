@@ -221,6 +221,24 @@ def test_the_broker_the_host_built_is_not_a_second_broker(tmp_path: Path) -> Non
     check_bindings(deployment, built)
 
 
+def test_an_operator_broker_is_never_replaced_by_the_host_one(tmp_path: Path) -> None:
+    deployment = deploy(
+        tmp_path,
+        {
+            "realtime": REALTIME,
+            "stores": stores(realtime={"audiences": {"invoices": "everyone"}}),
+        },
+    )
+    given = DatabricksBindings(
+        DurableStore(),
+        realtime=RealtimeBindingConfig(
+            Broker(AudienceAccess({"invoices": "everyone"}, lambda _s: True))
+        ),
+    )
+    kept = with_realtime(given, deployment, family())
+    assert kept is given and not kept.host_realtime
+
+
 def test_without_audiences_the_operator_broker_stands(tmp_path: Path) -> None:
     plain = deploy(
         tmp_path,
