@@ -19,6 +19,7 @@ from batten.capabilities import (
     BrowserBindingConfig,
     EgressBinding,
     GovernedBindingConfig,
+    GraphBindingConfig,
     Hook,
     JobsBindingConfig,
     MessagingBindingConfig,
@@ -120,6 +121,9 @@ class DatabricksBindings:
     provisioned, and runs the store's housekeeping once at start. A long-running host should
     call `PostgresMessageStore.maintain` on its own schedule too.
 
+    `graph` binds declared graph data to a store; `_graph.py` builds the Truss one on the
+    database the host already uses.
+
     `platform` (`_platform.py`) is the operator's workspace reads and binding for
     `platform_assets`; the stores binding must list `platform`, and the host reads the newest
     receipt from the ledger. The application never applies.
@@ -145,6 +149,7 @@ class DatabricksBindings:
     jobs_api: object | None = None
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
     storage: StorageBindingConfig | None = None
+    graph: GraphBindingConfig | None = None
     vector_limits: VectorLimits = field(default_factory=VectorLimits)
     services: ServicesBinding | None = None
     messaging: MessagingOperator | None = None
@@ -319,6 +324,7 @@ async def compose_capabilities(
             else GovernedBindingConfig(bindings.governed, credentials),
             jobs=_jobs(deployment, bindings),
             storage=bindings.storage,
+            graph=bindings.graph,
             vector=_vector(deployment, bindings, family),
             services=_services(deployment, bindings, family),
             messaging=await _messaging(deployment, bindings, family),

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
+from batten.contracts import OperationCall, OperationOutcome
 from psycopg import sql
+
+from ._instant import parse_instant
 
 
 def prune_sync(
@@ -31,3 +34,50 @@ def prune_sync(
             "DELETE FROM batten_guard.receipts WHERE issued_at < %s", (limit,)
         )
         return removed.rowcount
+
+
+def capabilities(
+    multi: bool, emits: bool, retention: timedelta, future_skew: timedelta
+) -> dict[str, Any]:
+    """What an executor guarantees (`umf.actions.tx/2`, CONTRACT-911), for admission.
+
+    Actions run in one `SERIALIZABLE` transaction under a global advisory lock. The worker
+    starts from a snapshot, selector effects are evaluated in the database at their
+    position, and predicate reads are protected by serializable isolation."""
+    return {
+        "protocol": "umf.actions.tx/2",
+        "isolation": "serializable",
+        "evaluation": "external-snapshot",
+        "predicate_protection": "predicate",
+        "profiles": [
+            "umf.actions.tx/2",
+            *(["umf.actions.sets/1"] if multi else []),
+            *(["umf.actions.emit/1"] if emits else []),
+        ],
+        "retention_ms": int(retention.total_seconds() * 1000),
+        "future_skew_ms": int(future_skew.total_seconds() * 1000),
+        "supports_step": True,
+    }
+
+
+def admit_issued(
+    connection: psycopg.Connection[Any],
+    call: OperationCall,
+    now: datetime,
+    retention: timedelta,
+    future_skew: timedelta,
+) -> OperationOutcome | None:
+    """Refuse a missing, malformed, future or expired `issued_at` before any receipt is read."""
+    key = call.key or ""
+    issued = parse_instant(call.issued_at or "")
+    if issued is None or issued > now + future_skew:
+        return OperationOutcome("invalid", key, {}, "invalid")
+    row = connection.execute(
+        "SELECT horizon FROM batten_guard.receipt_horizon"
+    ).fetchone()
+    floor = now - retention
+    if row is not None and row[0] > floor:
+        floor = row[0]
+    if issued < floor:
+        return OperationOutcome("invalid", key, {}, "receipt_expired")
+    return None

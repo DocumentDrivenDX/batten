@@ -6,18 +6,16 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import json
-import os
-from pathlib import Path
 
+import psycopg
 import pytest
 from batten.postgres import ConnectionSource, SourceSettings, migrate
 from batten.postgres.permissions import COMPONENT, LedgerKeys, PostgresEventStore
 from psycopg.conninfo import make_conninfo
+from workspace_support import CONFIG, conninfo, load, setting, token
 
 pytestmark = pytest.mark.workspace
 SCHEMA = "batten_test_store"
-CONFIG: dict[str, str] = {}
 
 
 @pytest.fixture(autouse=True)
@@ -25,47 +23,7 @@ def configured(request: pytest.FixtureRequest) -> None:
     path = request.config.getoption("--workspace-config")
     if not path:
         pytest.skip("workspace run only")
-    CONFIG.update(json.loads(Path(path).read_text()))
-
-
-def setting(name: str) -> str:
-    return CONFIG[name.lower()]
-
-
-async def token() -> str:
-    """A fresh database credential for every new connection (P3)."""
-    process = await asyncio.create_subprocess_exec(
-        "databricks",
-        "--profile",
-        setting("PROFILE"),
-        "-o",
-        "json",
-        "database",
-        "generate-database-credential",
-        "--json",
-        json.dumps({
-            "request_id": os.urandom(8).hex(),
-            "instance_names": [setting("INSTANCE")],
-        }),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
-    out, _ = await process.communicate()
-    if process.returncode:
-        raise RuntimeError("credential unavailable")
-    value: str = json.loads(out)["token"]
-    return value
-
-
-def conninfo() -> str:
-    return make_conninfo(
-        host=setting("HOST"),
-        port=5432,
-        dbname=setting("DATABASE"),
-        user=setting("USER"),
-        sslmode="verify-full",
-        sslrootcert="system",
-    )
+    load(path)
 
 
 async def test_p1_p2_provision_as_the_workspace_identity_over_verified_tls() -> None:
@@ -77,12 +35,9 @@ async def test_p1_p2_provision_as_the_workspace_identity_over_verified_tls() -> 
     await source.prepare([COMPONENT])
 
     async def work(cur):
-        await cur.execute(
-            "SELECT current_user, ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"
-        )
-        return await cur.fetchone()
+        return cur.connection.pgconn.ssl_in_use
 
-    assert (await source.run(work))[1] is True
+    assert await source.run(work) is True
     await source.aclose()
 
 
@@ -105,7 +60,7 @@ async def test_p3_p7_connections_outlive_a_token_and_prepare_nothing() -> None:
 
 
 async def test_first_call_after_restart() -> None:
-    """P4: after the script stopped and started the instance, the first run succeeds."""
+    """P4: after the endpoint suspended and the script waited for it, the first run succeeds."""
     source = ConnectionSource(SourceSettings(conninfo(), SCHEMA), password=token)
     await source.prepare([COMPONENT])
 
@@ -140,3 +95,42 @@ async def test_the_ledger_round_trips_under_the_workspace_key() -> None:
     store = PostgresEventStore(source, "probe", keys=LedgerKeys(key))
     assert list(await store.read(0, 10)) == []
     await source.aclose()
+
+
+async def test_p8_how_many_connections_the_endpoint_takes() -> None:
+    """Probe: the concurrency tests lost connections once. Print the server's limits, the
+    endpoint's compute settings, and how many simultaneous connections succeed."""
+    from databricks.sdk import WorkspaceClient
+
+    client = WorkspaceClient(host=CONFIG["workspace_url"], token=CONFIG["token"])
+    print(
+        "endpoint:", str(client.postgres.get_endpoint(name=setting("ENDPOINT")))[:1500]
+    )
+    async with await psycopg.AsyncConnection.connect(
+        make_conninfo(conninfo(), password=await token())
+    ) as admin:
+        for name in (
+            "max_connections",
+            "superuser_reserved_connections",
+            "shared_buffers",
+        ):
+            row = await (await admin.execute(f"SHOW {name}")).fetchone()
+            print(f"server {name}: {row[0] if row else None}")
+    for count in (8, 16, 32, 64, 128):
+        password = await token()
+
+        async def one() -> str:
+            try:
+                async with await psycopg.AsyncConnection.connect(
+                    make_conninfo(conninfo(), password=password)
+                ) as conn:
+                    await conn.execute("SELECT pg_sleep(1)")
+                return "ok"
+            except psycopg.Error as error:
+                return str(error).splitlines()[0][:120]
+
+        results = await asyncio.gather(*(one() for _ in range(count)))
+        failed = [r for r in results if r != "ok"]
+        print(
+            f"burst of {count}: {count - len(failed)} ok; failures: {sorted(set(failed))}"
+        )

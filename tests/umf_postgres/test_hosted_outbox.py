@@ -9,6 +9,7 @@ from typing import Any
 import psycopg
 import pytest
 from batten.contracts import OperationCall
+from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local import _emit
 from batten.umf_postgres.local._effects import Reply, parse_reply
 from batten.umf_postgres.local.app_worker import MULTI_FORMAT
@@ -30,6 +31,14 @@ pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(shutil.which("node") is None, reason="needs a Node executable"),
 ]
+
+
+def local(dsn: str) -> HostedConnection:
+    """A runtime connection to the local test cluster: the TLS check sees a placeholder."""
+    return HostedConnection(
+        "host=db.test dbname=app sslmode=verify-full",
+        opener=lambda _info, **options: psycopg.connect(dsn, **options),
+    )
 
 
 class ScriptedHosted(HostedWorkerPostgres):
@@ -85,13 +94,13 @@ async def test_the_hosted_worker_stages_into_the_stores_outbox_where_consumers_r
         people = {"ana": {"id": "ana", "key": "ana", "roles": []}}
         with pytest.raises(ValueError, match="stores schema"):
             ScriptedHosted(
-                tmp_path / "w.mjs", tmp_path / "s.json", command, admin, people
+                tmp_path / "w.mjs", tmp_path / "s.json", command, local(admin), people
             )
         app = ScriptedHosted(
             tmp_path / "w.mjs",
             tmp_path / "s.json",
             command,
-            admin,
+            local(admin),
             people,
             StageTarget(STORE_SCHEMA, "release-1"),
         )

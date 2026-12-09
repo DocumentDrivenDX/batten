@@ -6,7 +6,8 @@ import asyncio
 import hashlib
 import json
 import shutil
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from subprocess import SubprocessError, run
@@ -15,6 +16,7 @@ from typing import Any, cast
 import psycopg
 from batten.contracts import OperationCall, OperationOutcome
 from batten.messaging import Limits
+from batten.umf_postgres.hosted import NotConnected
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
@@ -23,7 +25,7 @@ from ._effects import Reply, parse_reply
 from ._gate import refused_staging
 from ._instant import parse_instant
 from ._outcome import FAILURES, refused, replayed, result
-from ._receipts import prune_sync
+from ._receipts import admit_issued, capabilities, prune_sync
 from ._rowwrite import write_row
 from .prepared import GuardedPostgres, PreparedCommand
 
@@ -92,9 +94,14 @@ class AppWorkerPostgres(GuardedPostgres):
         )
 
     def _install(
-        self, connection: psycopg.Connection[Any], steps: list[str], *, seed: bool
+        self,
+        connection: psycopg.Connection[Any],
+        steps: list[str],
+        *,
+        seed: bool,
+        adopt_roles: bool = False,
     ) -> None:
-        super()._install(connection, steps, seed=seed)
+        super()._install(connection, steps, seed=seed, adopt_roles=adopt_roles)
         if self.multi:
             connection.execute(
                 "ALTER TABLE batten_guard.receipts ADD COLUMN issued_at timestamptz"
@@ -146,11 +153,18 @@ class AppWorkerPostgres(GuardedPostgres):
     def _receipt_identity(self, call: OperationCall) -> object:
         return call.actor.subject
 
+    @contextmanager
+    def _session(
+        self, **options: Any
+    ) -> Generator[psycopg.Connection[Any], None, None]:
+        with psycopg.connect(self._uri, **options) as connection:
+            yield connection
+
     def _execute_app(self, call: OperationCall, read: bool) -> OperationOutcome:
         key = call.key or ""
         committing = False
         try:
-            with psycopg.connect(self._uri, autocommit=True) as connection:
+            with self._session(autocommit=True) as connection:
                 if not read and call.phase != "observe":
                     # Before any snapshot exists: a SERIALIZABLE transaction that waits for
                     # this lock after its first query would work from a stale snapshot.
@@ -178,31 +192,19 @@ class AppWorkerPostgres(GuardedPostgres):
                         found = self._write(connection, call)
                     committing = True  # a failure now is the COMMIT: unknown
                 return found
+        except NotConnected:
+            # Nothing was sent, so a write is not ambiguous.
+            return OperationOutcome("unavailable", key, {}, "provider_unconfirmed")
         except (*FAILURES, SubprocessError) as error:
             return refused(
                 error, key, multi=self.multi, read=read, committing=committing
             )
 
     def executor_capabilities(self) -> dict[str, Any]:
-        """What this executor guarantees (`umf.actions.tx/2`, CONTRACT-911), for admission.
-
-        Actions run in one `SERIALIZABLE` transaction under a global advisory lock. The worker
-        starts from a snapshot, selector effects are evaluated in the database at their
-        position, and predicate reads are protected by serializable isolation."""
-        return {
-            "protocol": "umf.actions.tx/2",
-            "isolation": "serializable",
-            "evaluation": "external-snapshot",
-            "predicate_protection": "predicate",
-            "profiles": [
-                "umf.actions.tx/2",
-                *(["umf.actions.sets/1"] if self.multi else []),
-                *(["umf.actions.emit/1"] if self.channels else []),
-            ],
-            "retention_ms": int(self.retention.total_seconds() * 1000),
-            "future_skew_ms": int(self.future_skew.total_seconds() * 1000),
-            "supports_step": True,
-        }
+        """What this executor guarantees (`umf.actions.tx/2`, CONTRACT-911), for admission."""
+        return capabilities(
+            self.multi, bool(self.channels), self.retention, self.future_skew
+        )
 
     async def prune(self, dsn: str | None = None) -> int:
         """Delete receipts older than the retention and advance the horizon, in one transaction
@@ -229,23 +231,9 @@ class AppWorkerPostgres(GuardedPostgres):
     def _admit_issued(
         self, connection: psycopg.Connection[Any], call: OperationCall
     ) -> OperationOutcome | None:
-        """Refuse a missing, malformed, future or expired `issued_at` before any receipt is read."""
-        key = call.key or ""
-        issued = parse_instant(call.issued_at or "")
-        if issued is None:
-            return OperationOutcome("invalid", key, {}, "invalid")
-        now = self._now(connection)
-        if issued > now + self.future_skew:
-            return OperationOutcome("invalid", key, {}, "invalid")
-        row = connection.execute(
-            "SELECT horizon FROM batten_guard.receipt_horizon"
-        ).fetchone()
-        floor = now - self.retention
-        if row is not None and row[0] > floor:
-            floor = row[0]
-        if issued < floor:
-            return OperationOutcome("invalid", key, {}, "receipt_expired")
-        return None
+        return admit_issued(
+            connection, call, self._now(connection), self.retention, self.future_skew
+        )
 
     def _write(
         self, connection: psycopg.Connection[Any], call: OperationCall

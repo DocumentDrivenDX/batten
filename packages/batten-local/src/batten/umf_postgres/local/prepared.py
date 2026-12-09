@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 from umf_codegen import compile_table_deployment
 
 from . import settled
+from .provision import create_guard_roles
 
 _FIELDS = {
     "format",
@@ -90,6 +91,29 @@ def _ddl(command: PreparedCommand) -> list[str]:
     return [step["sql"] for step in bundle["steps"]]
 
 
+def tables_digest(steps: list[str]) -> str:
+    """The digest of a store's table deployment, kept beside it to judge re-admission."""
+    return hashlib.sha256(json.dumps(steps).encode()).hexdigest()
+
+
+def readmit(data: Path, digest: str, steps: list[str]) -> None:
+    """Admit a new prepared release on an initialized store whose tables it leaves as they
+    are: the store keeps its rows, and later starts compare against `digest`. A release
+    that changes the tables is refused, since a local store has no migrations."""
+    installed, tables = data / "prepared.sha256", data / "tables.sha256"
+    if not installed.is_file():
+        raise ValueError("explicit prepared initialization required; use --init")
+    if not tables.is_file():
+        raise ValueError("this store records no table digest; initialize a fresh store")
+    if tables.read_text() != tables_digest(steps):
+        raise ValueError(
+            "the new release changes the tables; a local store cannot migrate yet"
+        )
+    pending = data / "prepared.sha256.new"
+    pending.write_text(digest)
+    pending.replace(installed)
+
+
 def _seed(connection: psycopg.Connection[Any], command: PreparedCommand) -> None:
     for record in command.value["seed"]:
         table = sql.Identifier("app_data", record["record"]["element"])
@@ -111,6 +135,12 @@ class GuardedPostgres:
     async def initialize(self) -> None:
         await settled(self._initialize)
 
+    async def readmit(self) -> None:
+        """Admit this release on the existing store when its tables are unchanged."""
+        await settled(
+            lambda: readmit(self.data, self.command.digest, _ddl(self.command))
+        )
+
     def _initialize(self) -> None:
         steps = _ddl(self.command)
         self.data.mkdir(parents=True, mode=0o700)
@@ -118,18 +148,22 @@ class GuardedPostgres:
         try:
             with psycopg.connect(server.get_uri()) as connection:
                 self._install(connection, steps, seed=True)
+            (self.data / "tables.sha256").write_text(tables_digest(steps))
             (self.data / "prepared.sha256").write_text(self.command.digest)
         finally:
             server.cleanup()
 
     def _install(
-        self, connection: psycopg.Connection[Any], steps: list[str], *, seed: bool
+        self,
+        connection: psycopg.Connection[Any],
+        steps: list[str],
+        *,
+        seed: bool,
+        adopt_roles: bool = False,
     ) -> None:
         if connection.info.server_version // 10000 != 18:
             raise ValueError("PostgreSQL 18 required")
-        connection.execute("CREATE ROLE batten_guard_owner NOLOGIN")
-        connection.execute("CREATE ROLE batten_guard_runner NOLOGIN")
-        connection.execute("CREATE ROLE batten_guard_batch NOLOGIN")
+        create_guard_roles(connection, adopt=adopt_roles)
         connection.execute("CREATE SCHEMA app_data")
         for statement in steps:
             connection.execute(cast(LiteralString, statement))

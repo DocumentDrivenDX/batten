@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from batten.postgres.messaging import StageTarget
+from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
 
 from ._deployment import Deployment
@@ -15,8 +16,13 @@ from ._deployment import Deployment
 
 @contextmanager
 def stage(
-    deployment: Deployment, dsn: str
+    deployment: Deployment, database: HostedConnection | str
 ) -> Generator[tuple[HostedWorkerPostgres, Path], None, None]:
+    hosted = (
+        HostedConnection(database) if isinstance(database, str) and database else None
+    )
+    if isinstance(database, HostedConnection):
+        hosted = database
     with TemporaryDirectory(prefix="batten-databricks-") as directory:
         root = Path(directory)
         worker = root / "worker.mjs"
@@ -34,7 +40,7 @@ def stage(
                 worker,
                 source,
                 deployment.command,
-                dsn,
+                hosted,
                 deployment.identities,
                 messaging,
             ),

@@ -37,7 +37,12 @@ async def body(request: Request, maximum: int) -> dict[str, object]:
 
 class Routes:
     def __init__(
-        self, host: Host, sessions: LocalSessions, assets: Path, max_body_bytes: int
+        self,
+        host: Host,
+        sessions: LocalSessions,
+        assets: Path,
+        max_body_bytes: int,
+        scoped: bool = False,
     ):
         self.host, self.sessions, self.assets, self.max_body_bytes = (
             host,
@@ -45,6 +50,8 @@ class Routes:
             assets,
             max_body_bytes,
         )
+        # With hooks, each call runs in a scope opened for the signed-in person.
+        self.scoped = scoped
 
     @asynccontextmanager
     async def lifetime(self, app: Starlette) -> AsyncGenerator[None, None]:
@@ -124,7 +131,9 @@ class Routes:
             issued_at=issued_at,
             cursor=cursor,
         )
-        outcome = await self.host.invoke(call)
+        outcome = await (
+            self.host.invoke_scoped(call) if self.scoped else self.host.invoke(call)
+        )
         codes = {
             "denied": 403,
             "invalid": 400,

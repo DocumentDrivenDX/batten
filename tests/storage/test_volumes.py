@@ -129,6 +129,26 @@ async def test_the_older_api_has_no_conditions_and_no_multipart(limits: Limits) 
     await provider.aclose()
 
 
+async def test_the_older_api_sends_no_etag_so_objects_carry_no_version(
+    limits: Limits,
+) -> None:
+    fake = FakeFilesApi(
+        FilesBounds("2.0", 16, 1 << 20, 10_000, 1000, 1 << 24),
+        Switches(send_etag=False),
+    )
+    provider = make(fake, limits)
+    await provider.prepare()
+    store = provider.bind(Grant())
+    written = await store.write("k", b"hello", condition=Any())
+    assert (written.info.size_bytes, written.info.version) == (5, None)
+    assert written.info.validator_kind is None
+    seen = await store.stat("k")
+    assert (seen.size_bytes, seen.version) == (5, None)
+    async with store.open_read("k", offset=1, length=3) as read:
+        assert b"".join([piece async for piece in read]) == b"ell"
+    await provider.aclose()
+
+
 async def test_limits_the_service_cannot_honor_are_refused_at_prepare(
     limits: Limits,
 ) -> None:

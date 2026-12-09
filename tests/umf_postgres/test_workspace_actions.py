@@ -18,6 +18,7 @@ from batten.messaging import Limits
 from batten.postgres import ConnectionSource, SourceSettings, migrate
 from batten.postgres.messaging import COMPONENT as MESSAGING
 from batten.postgres.messaging import PostgresMessageStore, StageTarget
+from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local._emit import requirements
 from batten.umf_postgres.local.app_worker import MULTI_FORMAT
 from batten.umf_postgres.local.prepared import PreparedCommand
@@ -134,7 +135,7 @@ async def app(tmp_path: Path) -> ScriptedHosted:
         tmp_path / "w.mjs",
         tmp_path / "s.json",
         PreparedCommand("0" * 64, value),
-        STATE["dsn"],
+        HostedConnection(STATE["dsn"]),
         people,
         StageTarget(STORE, "release-1"),
     )
