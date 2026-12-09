@@ -24,8 +24,8 @@ ddx:
 
 **Status**: PARTLY BUILT. The local prepared-app host (profile `umf.app.local-postgres/2`) implements
 multi-effect apply, staged messages, `issued_at` receipts, retention and recorded rejections
-against UMF `tx/2` and `emit/1`. The Databricks hosted worker is written (stores-schema outbox, `umf.app.hosted-postgres/2`) but never run on a workspace. Selector effects (`set`, `delete` by `where`, `assert`) are built, with stepping (`on_limit: step` and a call `cursor`). The `messaging/stage/<resource>` ledger check is built for hosts with a ledger (Databricks). A consumer for the local outbox is built (`OutboxConsumer`). Not built: . Sections 3 to 8 describe the design as
-proposed; where the shipped code differs, the code and the UMF contracts govern.
+against UMF `tx/2` and `emit/1`. The Databricks hosted worker is written (stores-schema outbox, `umf.app.hosted-postgres/2`) but never run on a workspace. Selector effects (`set`, `delete` by `where`, `assert`) are built, with stepping (`on_limit: step` and a call `cursor`). The `messaging/stage/<resource>` ledger check is built for hosts with a ledger (Databricks). A consumer for the local outbox is built (`OutboxConsumer`), and so is `tx/2` lookup (an `observe` call with `key` and `issued_at`). Not built: a test that kills the connection at COMMIT, and any Databricks workspace run. Sections 3 to 8 describe the design as
+proposed; where the shipped code differs, the code and the UMF contracts govern. Known differences: wire names follow CONTRACT-911 to 913 (`channel`, `id`, `payload`, receipts `{channel, message_id}`, rejection detail `index`, `phase`, `effect`), not the names used below; receipts are kept for one day by default (`retention_ms` in the prepared command) rather than thirty; the binding gains `issued_at` and `cursor`; message ids hash the key and `issued_at`; stepping is built; and a failure before COMMIT is `unavailable` (`backpressure` for pressure a retry clears, `effects_rejected` for a bad reply), `uncertain` only from COMMIT on.
 
 **The question** (from a Studio app author): "Studio apps lean on actions that change several
 rows at once (submit a week and lock its entries, merge entries, message everyone whose week is
@@ -364,7 +364,7 @@ store is a fresh installation (the guard never migrates), so no old-shape receip
 
 ### 3.6a Receipt retention
 
-*Informational: not implemented unless UMF defines `issued_at` and a horizon. Today's guard keeps receipts and never prunes.*
+*Built as UMF `tx/2` defines `issued_at`, the horizon and `prune`; the text below is the original proposal.*
 
 Replay only works while the receipt exists. A pruned receipt would let an old retry run the action
 a second time. The Fireweed DSL closes that with an `issued_at` on each request and a per-space
@@ -1037,7 +1037,7 @@ this note's outbox. What this note takes from it:
 | `issued_at`, horizon and `request_expired` so pruned ids never run twice | Section 3.6a |
 | After `unavailable` or a dropped connection, resend the identical request and let replay decide | Section 4.7 |
 | Decl. DDL matching what UMF's `umf.tables` compiler renders (API-009) | A route for the compiler side (question 12) |
-| Programs bounded in statements, rows and bytes; `on_limit: step` | Limits in 3.4; `step` is not adopted (question 4) |
+| Programs bounded in statements, rows and bytes; `on_limit: step` | Limits in 3.4; `step` is built as UMF `sets/1` defines it (question 4) |
 
 What is deliberately not taken: Fireweed runs at read-committed isolation with row locks and retries
 deadlocks, while Batten's action runs `SERIALIZABLE` under an advisory lock, so its concurrency

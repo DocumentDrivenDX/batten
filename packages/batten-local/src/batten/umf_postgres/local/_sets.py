@@ -5,7 +5,8 @@ transaction, at the effect's position, so each effect sees the earlier ones. Sel
 by the record key, takes up to `limit + 1` identities (locking them for a mutation) and decides
 the guards before any write: an overflow identity is `limit_exceeded`, an unmet `expect` is
 `expect_unmet`. `SERIALIZABLE` protects the predicate read against concurrent inserts. Stepping
-(`on_limit: step`) is not offered."""
+(`on_limit: step`, a set or delete) applies to one page after the call's cursor and reports
+`{matched, more, last}`."""
 
 from __future__ import annotations
 

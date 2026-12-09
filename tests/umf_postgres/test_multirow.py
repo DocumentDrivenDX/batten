@@ -186,7 +186,7 @@ async def test_a_failing_effect_rolls_back_every_effect(
     missing = {"record": "entry", "kind": "delete", "key": "nope"}
     app.raw = reply([*SUBMIT[:2], missing])
     outcome = await app.invoke(call())
-    assert outcome.status == "uncertain"
+    assert (outcome.status, outcome.code) == ("unavailable", "effects_rejected")
     assert rows(database, "week") == [("w1", "open")]
     assert rows(database, "entry")[0] == ("e1", "w1", False)
     with psycopg.connect(database) as db:
@@ -219,7 +219,7 @@ async def test_messages_are_refused_until_the_host_stages_them(
 ) -> None:
     app = worker(tmp_path, database, multi=True)
     app.raw = reply(SUBMIT[:1], [{"resource": "events"}])
-    assert (await app.invoke(call("k4"))).status == "uncertain"
+    assert (await app.invoke(call("k4"))).code == "effects_rejected"
     assert rows(database, "week") == [("w1", "open")]
 
 
@@ -305,7 +305,8 @@ async def test_message_ids_come_from_the_key_not_the_worker(
     }
     assert len(ids) == 2
     assert (
-        sent(first)[0]["message_id"] == _emit.message_ids("submit", "ana", "k1", 0)[0]
+        sent(first)[0]["message_id"]
+        == _emit.message_ids("submit", "ana", "k1", ISSUED, 0)[0]
     )
 
 
@@ -319,7 +320,7 @@ async def test_an_undeclared_channel_or_a_chosen_id_is_refused(
     ):
         staged.raw = reply(SUBMIT[:1], [bad])
         refused = await staged.invoke(call("kx"))
-        assert refused.status == "uncertain"
+        assert (refused.status, refused.code) == ("unavailable", "effects_rejected")
     assert outbox(database) == ([], 0)
     assert rows(database, "week") == [("w1", "open")]
 
@@ -331,7 +332,7 @@ async def test_a_command_without_channels_cannot_emit(
     app.raw = reply(SUBMIT[:1])
     app.raw["messages"] = [EMIT]
     refused = await app.invoke(call())
-    assert refused.status == "uncertain"
+    assert (refused.status, refused.code) == ("unavailable", "effects_rejected")
     assert rows(database, "week") == [("w1", "open")]
 
 

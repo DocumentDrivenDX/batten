@@ -45,19 +45,22 @@ def parse_reply(
     succeeded = outcome["ok"]
     if not succeeded and (effects or messages):
         raise ValueError("a refusal carries effects or messages")
-    if multi and len(effects) > MAX_EFFECTS:
+    if multi and len(effects) + len(messages) > MAX_EFFECTS:
         raise ValueError("worker reply exceeds the effect limit")
+    if multi and outcome.keys() & _RESERVED:
+        raise ValueError("outcome carries a member the host owns")
     if not multi and len(effects) != int(succeeded):
         raise ValueError("unexpected action effect count")
     _check_effects(effects, records, multi)
-    if len(messages) > MAX_EFFECTS:
-        raise ValueError("worker reply exceeds the effect limit")
     ids: set[str] = set()
     for message in messages:
         ids.add(_check_message(message, channels))
     if len(ids) != len(messages):
         raise ValueError("two messages share an effect id")
     return Reply(outcome, tuple(effects), tuple(messages))
+
+
+_RESERVED = {"status", "effects", "messages", "step", "failed"}
 
 
 def _check_effects(
@@ -75,6 +78,9 @@ def _check_effects(
         seen.add(identity)
     if sum(1 for e in effects if e.get("on_limit") == "step") > 1:
         raise ValueError("one effect at most steps per invocation")
+    named = [e["id"] for e in effects if "id" in e]
+    if len(set(named)) != len(named):
+        raise ValueError("two effects share an id")
 
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -121,8 +127,9 @@ def _members(
     if not isinstance(raw, dict):
         raise ValueError("worker reply is not an object")
     reply = cast(dict[str, Any], raw)
-    if reply.keys() != (
-        {"outcome", "effects", "messages"} if multi else {"outcome", "effects"}
+    required = {"outcome", "effects"}
+    if not required <= reply.keys() or not reply.keys() <= (
+        required | ({"messages"} if multi else set())
     ):
         raise ValueError("worker reply has unexpected members")
     outcome, effects = reply["outcome"], reply["effects"]

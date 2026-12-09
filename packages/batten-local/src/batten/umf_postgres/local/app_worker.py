@@ -15,14 +15,13 @@ from typing import Any, cast
 
 import psycopg
 from batten.contracts import OperationCall, OperationOutcome
-from batten.messaging import MessagingError
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from . import _effects, _emit, _sets, settled
 from ._effects import Reply, parse_reply
 from ._gate import refused_staging
-from ._outcome import replayed, result
+from ._outcome import refused, replayed, result
 from ._rowwrite import write_row
 from .prepared import GuardedPostgres, PreparedCommand
 
@@ -144,40 +143,37 @@ class AppWorkerPostgres(GuardedPostgres):
 
     def _execute_app(self, call: OperationCall, read: bool) -> OperationOutcome:
         key = call.key or ""
+        committing = False
         try:
-            with psycopg.connect(self._uri) as connection:
-                connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
-                connection.execute("SET LOCAL statement_timeout = '20s'")
-                connection.execute("SET LOCAL ROLE batten_guard_runner")
-                if self.multi:
-                    # Every name the worker's SQL uses is schema-qualified.
-                    connection.execute("SET LOCAL search_path = pg_catalog")
-                if read or call.phase == "observe":
-                    connection.execute("SET LOCAL transaction_read_only = on")
-                else:
-                    connection.execute("SELECT pg_advisory_xact_lock(170086)")
-                if read:
-                    reply = self._evaluate(connection, call)
-                    if reply.effects or reply.messages:
-                        raise ValueError("snapshot returned a write")
-                    return result(key, reply.outcome, "snapshot")
-                return self._write(connection, call)
-        except MessagingError as error:
-            # Nothing committed: the transaction rolled back with the staged rows.
-            return OperationOutcome("invalid", key, {}, error.code)
-        except psycopg.errors.ForeignKeyViolation:
-            return OperationOutcome("precondition_failed", key, {}, "FOREIGN_KEY")
-        except psycopg.errors.UniqueViolation:
-            return OperationOutcome("precondition_failed", key, {}, "DUPLICATE_KEY")
-        except (
-            ValueError,
-            KeyError,
-            OSError,
-            psycopg.Error,
-            SubprocessError,
-        ):
-            status = "unavailable" if read else "uncertain"
-            return OperationOutcome(status, key, {}, "provider_unconfirmed")
+            with psycopg.connect(self._uri, autocommit=True) as connection:
+                if not read and call.phase != "observe":
+                    # Before any snapshot exists: a SERIALIZABLE transaction that waits for
+                    # this lock after its first query would work from a stale snapshot.
+                    connection.execute("SELECT pg_advisory_lock(170086)")
+                with connection.transaction():
+                    connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+                    connection.execute("SET LOCAL statement_timeout = '20s'")
+                    connection.execute("SET LOCAL ROLE batten_guard_runner")
+                    if self.multi:
+                        # Every name the worker's SQL uses is schema-qualified.
+                        connection.execute("SET LOCAL search_path = pg_catalog")
+                    if read or call.phase == "observe":
+                        connection.execute("SET LOCAL transaction_read_only = on")
+                    if read:
+                        reply = self._evaluate(connection, call)
+                        if reply.effects or reply.messages:
+                            raise ValueError("snapshot returned a write")
+                        found = result(key, reply.outcome, "snapshot")
+                    else:
+                        found = self._write(connection, call)
+                    committing = (
+                        True  # what fails from here is the COMMIT: outcome unknown
+                    )
+                return found
+        except (ValueError, KeyError, OSError, SubprocessError, psycopg.Error) as error:
+            return refused(
+                error, key, multi=self.multi, read=read, committing=committing
+            )
 
     def executor_capabilities(self) -> dict[str, Any]:
         """What this executor guarantees (`umf.actions.tx/2`, CONTRACT-911), for admission.
@@ -415,6 +411,7 @@ class AppWorkerPostgres(GuardedPostgres):
                 operation=call.operation,
                 actor=call.actor.subject,
                 key=call.key or "",
+                issued_at=call.issued_at or "",
                 limits=self.stage_limits,
                 target=self.target,
             )

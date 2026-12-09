@@ -91,11 +91,15 @@ def requirements(channels: Mapping[str, Mapping[str, Any]]) -> dict[str, Require
     return found
 
 
-def message_ids(operation: str, actor: str, key: str, ordinal: int) -> tuple[str, str]:
-    """`(message_id, causation_id)`: stable across retries, distinct across actions and effects."""
+def message_ids(
+    operation: str, actor: str, key: str, issued_at: str, ordinal: int
+) -> tuple[str, str]:
+    """`(message_id, causation_id)`: stable across retries with the same key and `issued_at`,
+    distinct across actions and effects, and across a key reused after its receipt expired
+    (a repeat of an id would be taken for a staged message that was never published)."""
 
     def digest(domain: str, *parts: object) -> str:
-        text = json.dumps([domain, operation, actor, key, *parts])
+        text = json.dumps([domain, operation, actor, key, issued_at, *parts])
         return hashlib.sha256(text.encode()).hexdigest()
 
     return digest("batten.emit.message/1", ordinal), digest("batten.emit.causation/1")
@@ -228,6 +232,7 @@ def stage_all(
     operation: str,
     actor: str,
     key: str,
+    issued_at: str,
     limits: StageLimits = StageLimits(),
     target: StageTarget = TARGET,
 ) -> list[dict[str, str]]:
@@ -246,7 +251,9 @@ def stage_all(
     staged: list[dict[str, str]] = []
     for ordinal, message in enumerate(messages):
         requirement = needs[message["channel"]]
-        message_id, causation_id = message_ids(operation, actor, key, ordinal)
+        message_id, causation_id = message_ids(
+            operation, actor, key, issued_at, ordinal
+        )
         body = json.dumps(
             message["payload"], sort_keys=True, separators=(",", ":")
         ).encode()

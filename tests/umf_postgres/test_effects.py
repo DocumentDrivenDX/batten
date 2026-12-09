@@ -100,3 +100,29 @@ def test_a_bad_reply_is_refused_whole(bad: object, message: str) -> None:
 def test_the_limit_is_inclusive() -> None:
     full = reply([update("week", str(n), state="a") for n in range(MAX_EFFECTS)])
     assert len(parse_reply(full, RECORDS, multi=True).effects) == MAX_EFFECTS
+
+
+def test_a_profile_two_reply_may_omit_messages() -> None:
+    bare = {"outcome": OK, "effects": [update("week", "w1", state="a")]}
+    assert parse_reply(bare, RECORDS, multi=True).messages == ()
+
+
+@pytest.mark.parametrize("member", ["status", "effects", "messages", "step", "failed"])
+def test_the_outcome_cannot_carry_what_the_host_owns(member: str) -> None:
+    raw = {"outcome": {"ok": True, member: 1}, "effects": []}
+    with pytest.raises(ValueError, match="host owns"):
+        parse_reply(raw, RECORDS, multi=True)
+
+
+def test_effects_and_messages_share_one_limit_and_effect_ids_are_unique() -> None:
+    many = [update("week", f"w{i}", state="a") for i in range(MAX_EFFECTS)]
+    message = {"id": "m", "channel": "c", "payload": {"a": 1}}
+    with pytest.raises(ValueError, match="effect limit"):
+        parse_reply(
+            reply(many, messages=[message]), RECORDS, multi=True, channels={"c"}
+        )
+    twice = [{**update("week", "w1", state="a"), "id": "x"}] * 1 + [
+        {**update("entry", "e1", locked=True), "id": "x"}
+    ]
+    with pytest.raises(ValueError, match="share an id"):
+        parse_reply(reply(twice), RECORDS, multi=True)

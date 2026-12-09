@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import psycopg
 from batten.contracts import OperationOutcome
+from batten.messaging import MessagingError
 
 
 def result(
@@ -37,3 +39,49 @@ def replayed(key: str, receipt: dict[str, Any]) -> OperationOutcome:
             **({"step": receipt["step"]} if "step" in receipt else {}),
         },
     )
+
+
+_TRANSIENT = (
+    psycopg.errors.SerializationFailure,
+    psycopg.errors.DeadlockDetected,
+    psycopg.errors.LockNotAvailable,
+    psycopg.errors.QueryCanceled,
+)
+
+
+def refused(
+    error: Exception, key: str, *, multi: bool, read: bool, committing: bool
+) -> OperationOutcome:
+    """The outcome of a failure. A foreign-key or duplicate-key violation is a business
+    rejection. Before COMMIT everything else rolled back for certain (`/2`: `unavailable`, with
+    `backpressure` for pressure that a retry with the same key can clear and `effects_rejected`
+    for what the worker or its preparation got wrong); from COMMIT on, the outcome is unknown."""
+    if isinstance(error, psycopg.errors.ForeignKeyViolation):
+        return OperationOutcome("precondition_failed", key, {}, "FOREIGN_KEY")
+    if isinstance(error, psycopg.errors.UniqueViolation):
+        return OperationOutcome("precondition_failed", key, {}, "DUPLICATE_KEY")
+    if isinstance(error, MessagingError):
+        if multi and error.code == "limit_exceeded":
+            return OperationOutcome("unavailable", key, {}, "backpressure")
+        return OperationOutcome(
+            "unavailable" if multi else "invalid",
+            key,
+            {},
+            ("effects_rejected" if multi else error.code),
+        )
+    if read or (multi and not committing):
+        code = "provider_unconfirmed"
+        if multi and isinstance(error, _TRANSIENT):
+            code = "backpressure"
+        elif multi and isinstance(
+            error,
+            (
+                ValueError,
+                KeyError,
+                psycopg.errors.IntegrityError,
+                psycopg.errors.DataError,
+            ),
+        ):
+            code = "effects_rejected"
+        return OperationOutcome("unavailable", key, {}, code)
+    return OperationOutcome("uncertain", key, {}, "provider_unconfirmed")

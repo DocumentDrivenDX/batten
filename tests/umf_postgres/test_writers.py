@@ -1,0 +1,43 @@
+"""Concurrent writers on the one database."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from test_multirow import EMIT, NOW, SUBMIT, Scripted, call, outbox, reply, rows, worker
+
+pytestmark = pytest.mark.integration
+
+
+async def test_a_writer_that_waited_for_the_lock_is_not_aborted_by_ssi(
+    database: str, tmp_path: Path
+) -> None:
+    """The lock is taken before the snapshot, so the second writer starts from the state the
+    first committed: it neither fails with 40001 nor reports an unknown outcome."""
+    one, two = (worker(tmp_path, database, multi=True) for _ in range(2))
+    one.raw = reply(SUBMIT[:1])
+    two.raw = reply([
+        {"record": "week", "kind": "update", "key": "w1", "values": {"state": "x"}}
+    ])
+    first, second = await asyncio.gather(one.invoke(call("a")), two.invoke(call("b")))
+    assert (first.status, second.status) == ("succeeded", "succeeded")
+    assert rows(database, "week") in ([("w1", "x")], [("w1", "submitted")])
+
+
+async def test_a_key_reused_after_its_receipt_expired_stages_fresh_messages(
+    database: str, staged: Scripted
+) -> None:
+    """Receipts are kept for a day and messages for a week. A message id that repeated after
+    the receipt was pruned would count as already staged and never be delivered."""
+    staged.raw = reply(SUBMIT[:1], [EMIT])
+    await staged.invoke(call("k1"))
+    later = NOW + timedelta(days=2)
+    staged.clock = lambda: later
+    assert await staged.prune() == 1
+    staged.raw = reply([], [EMIT])
+    again = await staged.invoke(call("k1", issued_at="2026-01-17T12:00:00Z"))
+    assert again.status == "succeeded"
+    assert len(outbox(database)[0]) == 2
