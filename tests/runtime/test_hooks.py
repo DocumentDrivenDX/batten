@@ -111,3 +111,50 @@ async def test_hook_without_a_scope_is_denied_and_never_runs():
     assert (result.status, result.code) == ("denied", "no_scope")
     assert ran == [] and echo.calls == 0
     await host.aclose()
+
+
+class Inputs(Echo):
+    async def invoke(self, call):
+        self.calls += 1
+        return OperationOutcome(
+            "succeeded", call.key or "x", {"inputs": dict(call.inputs)}
+        )
+
+
+async def build_inputs(hooks):
+    capture, inner, gate = Capture(), Inputs(), Gate()
+    caps = HostCapabilities(gate, capture, {})
+    host = create_host(
+        HostConfig(ARTIFACT, (Operation("a", True),), 2, 5.0),
+        HostServices(Allow(), capture, with_hooks(inner, hooks, caps), "owned"),
+    )
+    gate.host = host
+    await host.start()
+    await host.admit(ARTIFACT)
+    return host, inner
+
+
+async def test_hook_may_proceed_with_inputs_it_worked_out():
+    async def hook(call, context, proceed):
+        return await proceed({**call.inputs, "stored_at": "objects/v2"})
+
+    host, inner = await build_inputs({"a": hook})
+    key = "0123456789abcdef0123456789abcdef"
+    scope = await host.open_scope(ALEX, "req-1")
+    result = await host.invoke(
+        OperationCall("a", {"name": "n"}, ALEX, key, scope=scope)
+    )
+    assert result.status == "succeeded" and result.invocation == key
+    assert result.result == {"inputs": {"name": "n", "stored_at": "objects/v2"}}
+    await host.aclose()
+
+
+async def test_inputs_a_hook_proceeds_with_must_be_transport_data():
+    async def hook(call, context, proceed):
+        return await proceed({"when": object()})
+
+    host, inner = await build_inputs({"a": hook})
+    scope = await host.open_scope(ALEX, "req-1")
+    result = await host.invoke(OperationCall("a", {}, ALEX, scope=scope))
+    assert (result.status, result.code) == ("invalid", "invalid") and inner.calls == 0
+    await host.aclose()
