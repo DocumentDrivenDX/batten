@@ -49,7 +49,7 @@ warehouse or a PostgreSQL database.
 Admitted:
 
 - **Hooks, by operation name.** The application descriptor's `hooks` is a list of
-  `{"operation": name}`. The release never carries hook code. The operator passes the code as
+  `{"operation": name}`. The release never carries Python hook code (SD-007 amends this for TypeScript modules; see below). The operator passes the code as
   `DatabricksBindings.hooks`, and the set must equal the declared names exactly, so a hook
   cannot be added or dropped without a new approved descriptor.
 - **Declared settings** for secrets, connections (egress), ontology, governed data, the AI
@@ -70,7 +70,7 @@ Refused:
 - Any other declared capability (graph, vector search, messaging,
   platform assets, browser, service binding): they need a durable store or a provider this
   host does not build. A release declaring one is refused at admission.
-- Hook code taken from the release, or an operator hook set that differs from the declared one.
+- Python hook code taken from the release, or an operator hook set that differs from the declared one. A TypeScript module carried in the release (SD-007) runs only if the operator admits its exact SHA-256; the operator's digest is the sole authority.
 - A host with hooks or capabilities and no operator bindings.
 - **A permission ledger that is not durable.** Memory and SQLite stores are refused; a store
   must say `durable = True`. The host builds `PostgresEventStore` itself when the host document
