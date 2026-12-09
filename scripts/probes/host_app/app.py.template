@@ -4,7 +4,8 @@
 forwarded-identity gate, the permission ledger, the store family on Lakebase and the realtime
 relay). Four things are wrapped, replaced or added:
  - `RequestGate.refusal` and `refuse` are wrapped only to log the reason a request was
-   refused; they return what they returned;
+   refused; `log_tokens` also calls the workspace verifier a second time to report what it said,
+   so a token-mode request can cost two verifier calls; they return what the gate returned;
  - `stage` returns a stand-in for the Studio worker (the worker is a Studio artifact; this run
    does not invoke operations);
  - the broker and store family the host builds are captured so a probe route can publish and
