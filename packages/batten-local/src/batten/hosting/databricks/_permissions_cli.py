@@ -43,6 +43,10 @@ def parser() -> argparse.ArgumentParser:
     revoke.add_argument("grant", help="a grant id, or the id of its request")
     revoke.add_argument("--as", dest="person", required=True)
     revoke.add_argument("--reason", required=True)
+    check = sub.add_parser("check")
+    check.add_argument("--manifest", type=Path, required=True)
+    check.add_argument("--application", required=True)
+    check.add_argument("--resource", action="append", default=[])
     orphans = sub.add_parser("orphans")
     orphans.add_argument("--live-applications", type=Path, required=True)
     prune = sub.add_parser("prune")
@@ -67,6 +71,37 @@ def row(item: Listed) -> dict[str, object]:
         "valid_until": item.valid_until,
         "requested_by": r.requested_by,
     }
+
+
+def expected_keys(manifest: Path, resources: Sequence[str]) -> set[str]:
+    """The keys a manifest (`permissions.json`) expects, `<resource>` expanded per resource."""
+    value = json.loads(manifest.read_text())
+    templates = [r["key"] for r in value["requests"]]
+    return {
+        t.replace("<resource>", name) if "<resource>" in t else t
+        for t in templates
+        for name in (resources if "<resource>" in t else [""])
+    }
+
+
+def check(items: Sequence[Listed], expected: set[str]) -> list[dict[str, object]]:
+    """What differs between the ledger and the manifest, for one application: a key that is
+    missing or not approved, and a request the manifest does not list. Never decides."""
+    by_key: dict[str, list[str]] = {}
+    for item in items:
+        by_key.setdefault(item.request.key, []).append(item.status)
+    problems: list[dict[str, object]] = []
+    for key in sorted(expected | set(by_key)):
+        statuses = by_key.get(key, [])
+        if key not in expected:
+            problems.append({"key": key, "problem": "unexpected", "status": statuses})
+        elif "approved" not in statuses:
+            problems.append({
+                "key": key,
+                "problem": "not_approved",
+                "status": statuses or ["missing"],
+            })
+    return problems
 
 
 def operator(person: str) -> Approver:
@@ -107,6 +142,12 @@ async def apply(ledger: Ledger, args: argparse.Namespace) -> list[dict[str, obje
             raise PermissionsError("unknown_request")
         await ledger.revoke(item.grant, args.reason, operator(args.person))
         return [{"request": item.request.id, "grant": item.grant, "status": "revoked"}]
+    if args.command == "check":
+        found = check(
+            await ledger.listing(args.application),
+            expected_keys(args.manifest, args.resource),
+        )
+        return found or [{"status": "matches"}]
     if args.command == "orphans":
         live = set(json.loads(args.live_applications.read_text()))
         return orphans(await ledger.listing(), live)
@@ -150,9 +191,10 @@ async def run(args: argparse.Namespace, dsn: str, keys: LedgerKeys) -> int:
     try:
         await source.prepare([COMPONENT])
         ledger = Ledger(PostgresEventStore(source, args.ledger, keys=keys), Policy())
-        for line in await apply(ledger, args):
+        lines = await apply(ledger, args)
+        for line in lines:
             print(json.dumps(line, sort_keys=True))
-        return 0
+        return 1 if args.command == "check" and lines != [{"status": "matches"}] else 0
     finally:
         await source.aclose()
 

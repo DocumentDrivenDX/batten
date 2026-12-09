@@ -1,0 +1,15 @@
+{
+  "$comment": "The permission requests a messaging release submits at its first start, and the approvals an operator makes before it serves. `<resource>` is each declared messaging requirement (the lowercase-hyphen form of a channel id). Ledger decisions, not bundle resources: apply them with `batten-databricks permissions approve <request> --as user:<operator>`. A release that stages messages needs both keys; revoking the stage grant refuses the next staging call with permission_revoked and leaves no receipt.",
+  "application": "<release artifact id>",
+  "requests": [
+    {"key": "messaging/resource/<resource>", "risk": "routine", "required": true, "approvers": ["operator"],
+     "grants": "the release may use the declared messaging resource"},
+    {"key": "messaging/stage/<resource>", "risk": "routine", "required": true, "approvers": ["operator"],
+     "grants": "an action may stage messages to <resource> in its transaction (only when the declared requirement lists the stage operation)"}
+  ],
+  "rules": [
+    "the host submits the requests (requested_by databricks-host); an approver is never the host or an author of the release",
+    "set BATTEN_MANIFEST_AUTHORS to the identities that wrote or published the release",
+    "a new release revision submits new requests; approve them before deploying that revision"
+  ]
+}

@@ -206,6 +206,16 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
     ]
     found += [
         Draft(
+            f"messaging/stage/{m.resource}",
+            {"mode": m.mode, "subscriptions": list(m.subscriptions)},
+            True,
+            "routine",
+        )
+        for m in declared.messages
+        if "stage" in m.operations
+    ]
+    found += [
+        Draft(
             f"vector/resource/{c.id}",
             {"dimensions": c.dimensions, "metric": c.metric},
             True,

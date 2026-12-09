@@ -37,6 +37,7 @@ from psycopg import AsyncCursor
 
 from ._base import Clock, StoreBase, one
 from ._schema import COMPONENT, OPEN, MaintenanceReport, topology_digest
+from ._stage import StageTarget
 
 MAX_POLL_S = 1.0
 
@@ -59,6 +60,10 @@ class PostgresMessageStore(StoreBase):
         clock: Clock | None = None,
     ) -> None:
         super().__init__(source, scope, clock, poll_interval_ms)
+
+    @property
+    def stage_target(self) -> StageTarget:
+        return StageTarget(self._source.settings.schema, self._scope)
 
     # -- topology -----------------------------------------------------------------
 
@@ -138,6 +143,19 @@ class PostgresMessageStore(StoreBase):
         async def work(cur: AsyncCursor[Any]) -> PublicationReceipt:
             now = await database_now(cur, self._clock)
             expires = now + timedelta(milliseconds=limits.message_retention_ms)
+            # The resource row is locked and bumped before anything else, so a publish
+            # that commits while a SERIALIZABLE action ran conflicts (40001) with that
+            # action instead of hiding from its pending-byte sum.
+            await cur.execute(
+                self._q(
+                    "UPDATE {s}.messaging_resources SET publish_seq = publish_seq + 1"
+                    " WHERE scope = %s AND resource = %s RETURNING topology"
+                ),
+                (self._scope, requirement.resource),
+            )
+            locked = await cur.fetchone()
+            if locked is None or locked[0] != topology_digest(requirement):
+                raise MessagingError("binding_changed")
             await cur.execute(
                 self._q(
                     "INSERT INTO {s}.messaging_messages (scope, resource, message_id,"
@@ -175,17 +193,6 @@ class PostgresMessageStore(StoreBase):
                 if found[0] != digest:
                     raise MessagingError("id_conflict")
                 return receipt(found[1], True)
-            # The resource row serializes publishers, so the pending sum is exact.
-            await cur.execute(
-                self._q(
-                    "SELECT topology FROM {s}.messaging_resources"
-                    " WHERE scope = %s AND resource = %s FOR UPDATE"
-                ),
-                (self._scope, requirement.resource),
-            )
-            locked = await cur.fetchone()
-            if locked is None or locked[0] != topology_digest(requirement):
-                raise MessagingError("binding_changed")
             await cur.execute(
                 self._q(
                     "SELECT COALESCE(SUM(payload_bytes), 0)::bigint"

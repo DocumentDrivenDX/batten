@@ -12,13 +12,15 @@ import psycopg
 from batten.contracts import OperationCall
 from batten.umf_postgres.hosted import HostedConnection, require_tls_dsn
 
-from . import settled
+from . import _emit, settled
 from .app_worker import AppWorkerPostgres
 from .prepared import PreparedCommand, _ddl
 from .provision import grant_runtime, preflight
 
 
 class HostedWorkerPostgres(AppWorkerPostgres):
+    installs_outbox = False
+
     def __init__(
         self,
         worker: Path,
@@ -26,9 +28,14 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         command: PreparedCommand,
         connection: HostedConnection | None,
         principals: dict[str, dict[str, Any]],
+        messaging: _emit.StageTarget | None = None,
     ):
         """`connection` is None only for provisioning, which uses its own DSN."""
         super().__init__(source.parent, command, worker, source)
+        if self.channels and messaging is None:
+            raise ValueError("emitted channels need the stores schema for messaging")
+        if messaging is not None:
+            self.target = messaging
         self._hosted = connection
         self.principals = principals
 
@@ -45,9 +52,9 @@ class HostedWorkerPostgres(AppWorkerPostgres):
 
     @contextmanager
     def _session(
-        self, *, autocommit: bool = False
+        self, **options: Any
     ) -> Generator[psycopg.Connection[Any], None, None]:
-        with self._runtime().session(autocommit=autocommit) as connection:
+        with self._runtime().session(**options) as connection:
             yield connection
 
     def _check_installation(self) -> None:
@@ -58,6 +65,18 @@ class HostedWorkerPostgres(AppWorkerPostgres):
             row = db.execute("SELECT digest FROM batten_guard.installation").fetchone()
             if row != (self.command.digest,):
                 raise ValueError("hosted database installation pin differs")
+            if self.channels:
+                _emit.verify(db, self.target)
+
+    def link_outbox(self, administrator: str) -> None:
+        """Pair the guard schema with the outbox in the stores schema, as the administrator.
+
+        Run it after the stores migration installed the messaging component. It is separate
+        from `provision` because the outbox belongs to the stores binding, not to this worker."""
+        if not self.channels:
+            return
+        with psycopg.connect(administrator, connect_timeout=10) as db:
+            _emit.link(db, self.target)
 
     def provision(
         self,

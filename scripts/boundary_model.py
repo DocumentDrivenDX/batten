@@ -60,6 +60,9 @@ ROOTS = {
         "tables",
         "umf_postgres",
         "umf_postgres.hosted",
+        "messaging",
+        "postgres",
+        "postgres.messaging",
     ),
     "hosting.databricks": (
         "contracts",
