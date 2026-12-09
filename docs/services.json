@@ -72,7 +72,8 @@
         "tests/umf_postgres"
       ],
       "gaps": [
-        "Databricks: HostedTables and the prepared worker are built for Lakebase and external PostgreSQL but have not run on a workspace, so no Databricks provider is recorded"
+        "Databricks: HostedTables and the prepared worker are built for Lakebase and external PostgreSQL, and no Databricks provider is recorded. The install is refused on Lakebase (dev workspace, 2026-12-08, from a serverless job): UMF reports `external-authority-present` because PUBLIC can execute `public.grant_all_on_new_sequences`, `public.grant_select_on_new_objects` and `public.grant_usage_on_new_schema`, so a new role holds authority outside its schema. Needs a UMF decision (accept Lakebase's system functions) or a way to revoke them. The runtime cases past the install have not run there",
+        "The PostgreSQL store trigger functions (e.g. `store_refuse_change`) are also executable by PUBLIC, so UMF tables cannot share a database with the store family until that grant is revoked"
       ],
       "interface": {
         "id": "batten.data.relational",
