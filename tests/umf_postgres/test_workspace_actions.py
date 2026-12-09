@@ -148,7 +148,7 @@ async def app(tmp_path: Path) -> ScriptedHosted:
 
 async def run(worker: ScriptedHosted, one: OperationCall) -> OperationOutcome:
     """Invoke, retrying the same call while the scale-to-zero endpoint wakes: the worker's
-    5 s connect timeout is `unavailable` with nothing started, so a retry is safe."""
+    10 s connect timeout (three attempts) is `unavailable` with nothing started, so a retry is safe."""
     for _ in range(6):
         outcome = await worker.invoke(one)
         if (outcome.status, outcome.code) != ("unavailable", "provider_unconfirmed"):

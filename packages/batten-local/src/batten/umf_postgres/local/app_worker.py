@@ -210,6 +210,8 @@ class AppWorkerPostgres(GuardedPostgres):
         """Delete receipts older than the retention and advance the horizon, in one transaction
         holding the action lock (so admission never runs an invocation whose receipt is gone).
         `dsn` is a login that may delete (a hosted store's owner). Returns the number removed."""
+        if dsn is None and not self._uri:
+            raise ValueError("prune refused: a hosted store needs its owner's login")
         try:
             return await settled(
                 lambda: prune_sync(

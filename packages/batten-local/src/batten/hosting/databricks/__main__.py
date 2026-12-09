@@ -436,7 +436,7 @@ def main() -> None:
         admitted = admit(args.bundle, args.deployment)
         if args.provision:
             provision_command(admitted, args)
-            if admitted.stores is not None:
+            if admitted.stores is not None and not args.check:
                 with stage(admitted, "") as (provider, _):
                     provider.link_outbox(provisioning_dsn())
         elif args.seed_fixtures:
