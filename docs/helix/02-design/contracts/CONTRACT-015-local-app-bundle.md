@@ -107,8 +107,13 @@ PostgreSQL connection, SQL statement construction, transaction, and receipts
 stay with the native adapter. Neither the portable source nor browser input can
 select an executable or database principal.
 The host serves up to four calls at once, as the plain local host does. Each
-call is its own transaction: writes serialize on the store's advisory lock and
-reads are read-only, so overlapping calls do not need to be refused.
+call is its own transaction. A write takes the store's advisory lock on its own
+connection before its SERIALIZABLE transaction begins, so a write that waits runs on
+a snapshot taken after the write it waited for committed; reads are read-only. A
+rollback PostgreSQL reports as a serialization failure or deadlock is `unavailable`
+(`serialization_failure`), not `uncertain`: nothing was written and the caller may
+retry. Native PostgreSQL tests run two overlapping writes (distinct keys, and a retry
+of one key).
 
 SD-006 designs several row changes and staged messages in one action transaction ([SD-006](../solution-designs/SD-006-multirow-actions-and-transactional-messages.md); first slice built in PR 36, not yet merged).
 

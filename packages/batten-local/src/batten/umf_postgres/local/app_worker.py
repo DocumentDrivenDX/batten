@@ -21,6 +21,7 @@ from . import settled
 from .prepared import GuardedPostgres, PreparedCommand
 
 _MAX_MESSAGE = 4 * 1024 * 1024
+LOCK_WAIT_MS = 20_000  # how long a write waits for its turn on the store's lock
 
 
 class AppWorkerPostgres(GuardedPostgres):
@@ -68,34 +69,55 @@ class AppWorkerPostgres(GuardedPostgres):
         return call.actor.subject
 
     @contextmanager
-    def _session(self) -> Generator[psycopg.Connection[Any], None, None]:
-        with psycopg.connect(self._uri) as connection:
+    def _session(
+        self, *, autocommit: bool = False
+    ) -> Generator[psycopg.Connection[Any], None, None]:
+        with psycopg.connect(self._uri, autocommit=autocommit) as connection:
             yield connection
 
     def _execute_app(self, call: OperationCall, read: bool) -> OperationOutcome:
         key = call.key or ""
         try:
-            with self._session() as connection:
-                connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
-                connection.execute("SET LOCAL statement_timeout = '20s'")
-                connection.execute("SET LOCAL ROLE batten_guard_runner")
-                if read or call.phase == "observe":
-                    connection.execute("SET LOCAL transaction_read_only = on")
-                else:
-                    connection.execute("SELECT pg_advisory_xact_lock(170086)")
-                if read:
-                    outcome, effects = self._evaluate(connection, call)
-                    if effects:
-                        raise ValueError("snapshot returned a write")
-                    return _result(key, outcome, "snapshot")
-                return self._write(connection, call)
+            with self._session(autocommit=True) as connection:
+                if not read and call.phase != "observe":
+                    # Before any snapshot exists: a SERIALIZABLE transaction that waits
+                    # for this lock after its first query would work from a snapshot
+                    # older than the writer it waited for, and be aborted (40001).
+                    connection.execute(
+                        sql.SQL("SET statement_timeout = {}").format(
+                            sql.Literal(LOCK_WAIT_MS)
+                        )
+                    )
+                    connection.execute("SELECT pg_advisory_lock(170086)")
+                with connection.transaction():
+                    connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+                    connection.execute("SET LOCAL statement_timeout = '20s'")
+                    connection.execute("SET LOCAL ROLE batten_guard_runner")
+                    if read or call.phase == "observe":
+                        connection.execute("SET LOCAL transaction_read_only = on")
+                    if read:
+                        outcome, effects = self._evaluate(connection, call)
+                        if effects:
+                            raise ValueError("snapshot returned a write")
+                        return _result(key, outcome, "snapshot")
+                    return self._write(connection, call)
         except NotConnected:
             # Nothing was sent, so a write is not ambiguous.
             return OperationOutcome("unavailable", key, {}, "provider_unconfirmed")
-        except psycopg.errors.ForeignKeyViolation:
-            return OperationOutcome("precondition_failed", key, {}, "FOREIGN_KEY")
-        except psycopg.errors.UniqueViolation:
-            return OperationOutcome("precondition_failed", key, {}, "DUPLICATE_KEY")
+        except (
+            psycopg.errors.ForeignKeyViolation,
+            psycopg.errors.UniqueViolation,
+        ) as e:
+            code = (
+                "FOREIGN_KEY"
+                if isinstance(e, psycopg.errors.ForeignKeyViolation)
+                else "DUPLICATE_KEY"
+            )
+            return OperationOutcome("precondition_failed", key, {}, code)
+        except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
+            # PostgreSQL rolled the transaction back (also when the failure is the
+            # COMMIT): nothing was written, so the caller may retry.
+            return OperationOutcome("unavailable", key, {}, "serialization_failure")
         except (
             ValueError,
             KeyError,
