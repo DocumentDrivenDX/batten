@@ -150,6 +150,12 @@ def main() -> None:
         "--prepared", type=Path, help="separately trusted native command artifact"
     )
     run.add_argument("--prepared-sha256")
+    run.add_argument(
+        "--profile",
+        type=Path,
+        action="append",
+        help="operator profile layer for secrets and connections (repeatable; later wins)",
+    )
     run.add_argument("--actor")
     run.add_argument("--operation")
     run.add_argument("--inputs", default="{}")

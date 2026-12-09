@@ -28,6 +28,11 @@ capability table version 1 (egress, storage, jobs) on the local host. Not built:
 Databricks host (slice 3), the other capabilities in §5 and the `.d.ts` package (slice 2),
 a process pool (slice 4). Only Node 22.22.0 on macOS has been run.
 
+A bundled app (`batten run app.bab`) also admits hooks from its release (§2, "In the
+release"): `hooks/<operation>.mjs` members pinned by the manifest, admitted with the
+manifest digest at `--init`, beside a `capabilities.json` with the settings it declares
+(CONTRACT-015). A hook may proceed with inputs it worked out (`proceed(inputs)`).
+
 Where slice 1 settles or departs from the text below:
 
 - **Network (§3).** On Node 22 the permission model denies file-system writes, reads

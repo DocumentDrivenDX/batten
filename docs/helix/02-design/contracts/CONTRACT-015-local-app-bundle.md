@@ -121,3 +121,23 @@ manifest.json via --prepared-sha256. The local store records that admission.
 Afterward, batten run FILE starts the app on loopback using the installed
 admission. A changed manifest requires a separate local initialization.
 Bundled worker execution is limited to this explicitly trusted local profile.
+
+### Hooks and capabilities in a bundled app
+
+A prepared inventory may also carry TypeScript hook modules (SD-007), one per
+operation as `hooks/<operation>.mjs`, and `capabilities.json`, the capability
+settings the app declares (the same shape as an application's requirement
+settings). They are members like any other: the manifest pins each by SHA-256, so
+the operator admits them with the manifest digest at initialization, as it admits
+the worker. No other member names are accepted, and neither may appear without a
+prepared worker.
+
+The local host builds each hook with `node_hook` from the admitted bytes and wraps
+the worker with them. A hook naming an operation the app does not declare refuses
+start. It binds each declared storage resource to a local object store under the
+app's store (`storage/<resource>`, made at initialization or on first start), and
+secrets and connections from the operator's profile layers (`--profile`, repeatable;
+later wins). Any other declared capability refuses start. The HTTP route opens a scope
+per call when the app has hooks, and `--operation` runs its call in a scope of its own.
+A deployment host that does not admit bundled hooks or capability settings refuses a
+release that carries them.

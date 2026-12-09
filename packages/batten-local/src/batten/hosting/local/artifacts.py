@@ -11,7 +11,11 @@ def prepare_release(raw: bytes):
     if len(raw) > 4 * 1024 * 1024:
         raise ValueError("bundle archive exceeds size limit")
     files = _archive_contents(BytesIO(raw))
-    artifact, command, title = _prepared(files)
+    artifact, command, title, extras = _prepared(files)
+    if extras.hooks or extras.settings:
+        raise ValueError(
+            "this host does not admit hook modules or capability settings from a bundle yet"
+        )
     return artifact, command, title, files["application.umf.json"]
 
 

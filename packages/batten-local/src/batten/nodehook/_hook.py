@@ -99,7 +99,13 @@ class NodeHook:
             self._observe(run)
         else:
             level = logging.WARNING if failure else logging.DEBUG
-            _log.log(level, "node hook %s ended: %s", operation, failure or "done")
+            _log.log(
+                level,
+                "node hook %s ended: %s%s",
+                operation,
+                failure or "done",
+                f"\n{run.stderr}" if failure and run.stderr else "",
+            )
 
 
 def node_hook(
