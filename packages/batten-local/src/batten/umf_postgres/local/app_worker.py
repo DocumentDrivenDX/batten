@@ -5,22 +5,23 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import re
 import shutil
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from subprocess import SubprocessError, run
 from typing import Any, cast
 
 import psycopg
 from batten.contracts import OperationCall, OperationOutcome
+from batten.messaging import Limits
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from . import _effects, _emit, _sets, settled
 from ._effects import Reply, parse_reply
 from ._gate import refused_staging
+from ._instant import parse_instant
 from ._outcome import refused, replayed, result
 from ._rowwrite import write_row
 from .prepared import GuardedPostgres, PreparedCommand
@@ -29,7 +30,6 @@ _MAX_MESSAGE = 4 * 1024 * 1024
 MULTI_FORMAT = "umf.app.local-postgres/2"
 RETENTION_MS = 86_400_000
 FUTURE_SKEW_MS = 300_000
-_UTC = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z")
 
 
 class _Rejected(Exception):
@@ -86,6 +86,9 @@ class AppWorkerPostgres(GuardedPostgres):
             command.value.get("max_bytes_per_action", 1_048_576),
         )
         self.clock: Callable[[], datetime] | None = None  # tests; else the database's
+        self.message_limits: Limits | None = (
+            None  # the host's bounds; else the defaults
+        )
 
     def _install(
         self, connection: psycopg.Connection[Any], steps: list[str], *, seed: bool
@@ -202,15 +205,16 @@ class AppWorkerPostgres(GuardedPostgres):
             "supports_step": True,
         }
 
-    async def prune(self) -> int:
+    async def prune(self, dsn: str | None = None) -> int:
         """Delete receipts older than the retention window and advance the horizon with them.
 
         Both happen in one transaction that holds the action lock, so admission cannot run an
-        expired invocation whose receipt is gone. Returns the receipts removed."""
-        return await settled(self._prune)
+        expired invocation whose receipt is gone. `dsn` is a login that may delete (the schema
+        owner on a hosted store); the default is the worker's own. Returns the receipts removed."""
+        return await settled(lambda: self._prune(dsn or self._uri))
 
-    def _prune(self) -> int:
-        with psycopg.connect(self._uri) as connection:
+    def _prune(self, uri: str) -> int:
+        with psycopg.connect(uri) as connection:
             connection.execute("SELECT pg_advisory_xact_lock(170086)")
             cutoff = self._now(connection) - self.retention
             connection.execute(
@@ -234,9 +238,9 @@ class AppWorkerPostgres(GuardedPostgres):
     ) -> OperationOutcome | None:
         """Refuse a missing, malformed, future or expired `issued_at` before any receipt is read."""
         key = call.key or ""
-        if _UTC.fullmatch(call.issued_at or "") is None:
+        issued = parse_instant(call.issued_at or "")
+        if issued is None:
             return OperationOutcome("invalid", key, {}, "invalid")
-        issued = self._issued(call)
         now = self._now(connection)
         if issued > now + self.future_skew:
             return OperationOutcome("invalid", key, {}, "invalid")
@@ -262,7 +266,7 @@ class AppWorkerPostgres(GuardedPostgres):
                     self._receipt_identity(call),
                     call.operation,
                     dict(call.inputs),
-                    *([call.issued_at] if self.multi else []),
+                    *([self._issued(call).isoformat()] if self.multi else []),
                     *([call.cursor] if call.cursor is not None else []),
                 ],
                 sort_keys=True,
@@ -374,11 +378,9 @@ class AppWorkerPostgres(GuardedPostgres):
         return replayed(key, row[0])
 
     def _issued(self, call: OperationCall) -> datetime:
-        found = _UTC.fullmatch(call.issued_at or "")
+        found = parse_instant(call.issued_at or "")
         assert found is not None  # admitted by `_admit_issued`
-        return datetime.fromisoformat(found[1]).replace(tzinfo=UTC) + timedelta(
-            microseconds=int((found[2] or "0").ljust(9, "0")[:6])
-        )
+        return found
 
     def _apply_all(
         self, connection: psycopg.Connection[Any], call: OperationCall, reply: Reply
@@ -416,6 +418,7 @@ class AppWorkerPostgres(GuardedPostgres):
                 key=call.key or "",
                 issued_at=call.issued_at or "",
                 limits=self.stage_limits,
+                message_limits=self.message_limits or Limits(),
                 target=self.target,
             )
         except _emit.StageRejected as over:

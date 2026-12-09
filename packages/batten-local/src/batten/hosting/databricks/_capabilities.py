@@ -465,4 +465,6 @@ async def hosted_execution(
         provider, AppWorkerPostgres
     ):  # emitted messages need their stage grant
         provider.stage_gate = built.capabilities.permissions.stage_status
+        if bindings.messaging is not None:
+            provider.message_limits = bindings.messaging.limits
     return built.execution, gate

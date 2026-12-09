@@ -19,7 +19,7 @@ DECLARED = {
     "mode": "topic",
     "subscriptions": ["audit", "billing"],
     "profiles": ["json"],
-    "operations": ["publish", "receive", "ack"],
+    "operations": ["publish", "stage", "receive", "ack"],
     "features": ["fanout"],
 }
 STORES = StoresPlan("batten_store", ("messaging",))
@@ -76,3 +76,11 @@ def test_a_declaration_without_publish_is_refused() -> None:
         declared_settings(
             extras([receive_only]), command(channels={"t": CHANNEL}), STORES
         )
+
+
+def test_a_declaration_without_stage_is_refused() -> None:
+    """No `stage` operation means no `messaging/stage/<resource>` request, so every emitting
+    action would be denied at run time; admission refuses it up front."""
+    no_stage = {**DECLARED, "operations": ["publish", "receive", "ack"]}
+    with pytest.raises(ValueError, match="differs"):
+        declared_settings(extras([no_stage]), command(channels={"t": CHANNEL}), STORES)

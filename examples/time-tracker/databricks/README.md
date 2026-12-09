@@ -219,3 +219,15 @@ which are code. Start the App with a small launcher instead of `python -m batten
 JsonUtf8Codec()}, frozenset({"denied"})))` and calls `create_app` as `__main__` does. Declare each
 emitted channel with the operations `publish` and `stage` (and the features `idempotent_publish`,
 `delayed_retry`); `transactional_publish` is not supported by the host.
+
+## Pruning receipts
+
+Action receipts expire after the release's retention (a day by default). The App's runtime login
+may only insert and read them, so pruning is an operator command with the schema owner's login:
+
+```sh
+BATTEN_PROVISION_DATABASE_URL=... batten-databricks receipts-prune time-tracker.bab deployment
+```
+
+It deletes expired receipts, advances the horizon in the same transaction and prints the count.
+Schedule it (a workspace job) when the release uses `issued_at`; nothing prunes automatically.

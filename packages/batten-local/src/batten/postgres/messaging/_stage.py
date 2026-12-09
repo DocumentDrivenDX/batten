@@ -208,7 +208,8 @@ def _stage(
         or sum(len(k) + len(v) for k, v in message.headers.items())
         > limits.max_header_bytes
     ):
-        raise MessagingError("limit_exceeded")
+        # This message can never fit: deterministic, unlike a full queue.
+        raise StageLimitExceeded("limit_exceeded")
     digest = message_digest(message)
     now = connection.execute("SELECT clock_timestamp()").fetchone()
     assert now is not None

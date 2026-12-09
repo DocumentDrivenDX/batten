@@ -51,7 +51,7 @@ def _check_channels(
             or requirement.mode != channel["mode"]
             or set(requirement.subscriptions) != set(channel["subscriptions"])
             or channel["profile"] not in requirement.profiles
-            or "publish" not in requirement.operations
+            or not {"publish", "stage"} <= set(requirement.operations)
         ):
             raise ValueError(
                 f"emitted channel {name} differs from the declared messaging"

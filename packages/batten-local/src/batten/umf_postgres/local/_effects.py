@@ -40,7 +40,20 @@ def parse_reply(
     multi: bool,
     channels: Collection[str] = (),
 ) -> Reply:
-    """The checked reply, or `ValueError` naming the first rule it breaks."""
+    """The checked reply, or `ValueError` naming the first rule it breaks. A member of the
+    wrong JSON type (a list where a name belongs) is a malformed reply, not a host fault."""
+    try:
+        return _parse(raw, records, multi, channels)
+    except (TypeError, KeyError, AttributeError):
+        raise ValueError("malformed worker reply") from None
+
+
+def _parse(
+    raw: object,
+    records: Mapping[str, Mapping[str, Any]],
+    multi: bool,
+    channels: Collection[str],
+) -> Reply:
     outcome, effects, messages = _members(raw, multi)
     succeeded = outcome["ok"]
     if not succeeded and (effects or messages):

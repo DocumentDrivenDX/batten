@@ -42,7 +42,7 @@ TARGET = StageTarget(SCHEMA, SCOPE)
 RUNTIME = f"{SCHEMA}_runtime"
 ACTION_SECONDS = 20.0
 _GRANTS = (
-    ("messaging_resources", "SELECT, UPDATE"),
+    ("messaging_resources", "SELECT, UPDATE (publish_seq)"),
     ("messaging_subscriptions", "SELECT"),
     ("messaging_messages", "SELECT, INSERT"),
     ("messaging_deliveries", "SELECT, INSERT"),
@@ -247,6 +247,7 @@ def stage_all(
     key: str,
     issued_at: str,
     limits: StageLimits = StageLimits(),
+    message_limits: Limits = Limits(),
     target: StageTarget = TARGET,
 ) -> list[dict[str, str]]:
     """Stage every message on `connection`; the receipt records `{channel, message_id}`."""
@@ -283,7 +284,7 @@ def stage_all(
                 transaction,
                 requirement,
                 outgoing,
-                Limits(),
+                message_limits,
                 limits,
                 time.monotonic(),
                 actor,
