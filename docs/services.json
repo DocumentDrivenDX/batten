@@ -112,7 +112,8 @@
       "gaps": [
         "Loopback development identities only; no organisation groups or production authentication",
         "Group claims are proposed in CONTRACT-001, not built",
-        "The Databricks provider (`batten.hosting.databricks.identity`) has not run on a Databricks app, so Databricks is not recorded as a provider host; the identity probe has not been run",
+        "Databricks: `DatabricksIdentities` served requests as an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) in both `headers` and `token` verification: the forwarded person resolved to the roster, a member's `read` was allowed and `write` refused, and the proxy overwrote a client-sent `X-Forwarded-Email`. The access token is 1,264 bytes; the 256-byte header limit refused every request in `token` mode until the limit for that header was raised",
+        "The script always sends a bearer, so how the proxy treats a request without one was not exercised; a POST without the App's `Origin` is refused by the gate; a health check without identity headers is refused as `absent`",
         "Per-operation grants on Databricks come from the roles an action declares; an action with a `policy` authorization is left to the hosted worker"
       ],
       "interface": {
@@ -123,6 +124,13 @@
         {
           "host": "local",
           "name": "batten.asgi",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
+          "name": "batten.hosting.databricks.identity",
           "majors": [
             1
           ]
@@ -264,8 +272,8 @@
         "tests/identity"
       ],
       "gaps": [
-        "`DatabricksIdentities` itself has not served a request on a Databricks app. `scripts/probes/identity_probe.py` ran on the dev workspace (2026-12-07): the Apps proxy sets `x-forwarded-email`, `x-forwarded-user` (`<digits>@<digits>`), `x-forwarded-preferred-username` and `x-forwarded-access-token` (a JWT), and overwrites a client-sent `X-Forwarded-Email`; the workspace SCIM `Me` endpoint accepted the forwarded token",
-        "Only a request through the Apps proxy is trusted: the container port is not shown to be unreachable from other workloads in the workspace, so `headers` verification still trusts the network path"
+        "Only a request through the Apps proxy is trusted (the identity results of the 2026-12-09 run were observed by hand: the script asserts nothing and the call sequence is not committed), and whether another workload can reach an App's container port is not settled. Two Apps in `scripts/workspace_host.py` on the dev workspace (2026-12-09) reported the same container address and a request to it from one App reached that App's own listener, so containers appear to be in separate network namespaces; a connection to another workload's container was not found, and no address range was scanned. The check used `/probe/dial`, which the committed flow leaves off (set `BATTEN_PROBE_DIAL=1` in that App's environment to repeat it). `headers` verification still trusts the network path",
+        "The deployed host ran as an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) on a Lakebase project with the permission ledger, the realtime relay and the send ledger, behind the approval app: it submitted its requests, refused to start while they were pending and served after approval. The Studio worker was a stand-in, so no operation was invoked in this run. The run found and fixed three defects the fakes had not shown (the host-built permission ledger and the host-built realtime broker were each refused as a second one, and the identity token limit above). The Apps runtime does not set `ENDPOINT_NAME` for a database resource, so `app.yaml` must; and an App keeps its virtual environment between deployments, so a local wheel of an unchanged version is not reinstalled"
       ]
     },
     {
@@ -337,7 +345,7 @@
       "gaps": [
         "The HTTPS backend is tested against a fake transport only; no vendor's request schema was checked",
         "SMTP is tested against a local sink, not a real relay",
-        "The PostgreSQL send ledger and the Databricks host admission of notification channels have not run on a workspace"
+        "No notification was delivered through a composed host binding on a workspace (the host admitted channels over the send ledger in an App, 2026-12-09, `scripts/workspace_host.py`)"
       ]
     },
     {
@@ -397,7 +405,7 @@
         "tests/realtime"
       ],
       "gaps": [
-        "Without a relay the broker is single-process; the PostgreSQL relay is a polled table (about two queries a second per instance with a viewer), tested on native PostgreSQL only"
+        "Without a relay the broker is single-process; the PostgreSQL relay is a polled table (about two queries a second per instance with a viewer), tested on native PostgreSQL and observed once between two different Apps on one Lakebase database (2026-12-09, by hand, not asserted)"
       ]
     },
     {
@@ -940,7 +948,7 @@
         "Only SMTP and a generic HTTPS JSON backend ship; no vendor adapter and no OAuth-flow backend",
         "Idempotency keys survive a restart only with the PostgreSQL send ledger, which the local host does not build; the local ledger is in memory",
         "Delivery is at-least-once: a crash after the provider accepted can send again once the claim lease ends",
-        "The PostgreSQL send ledger (batten.postgres.notify) is the Databricks provider of the idempotency and rate state: its store tests (claims, lease reclaim, rate windows) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). The Databricks host admitting channels over it has not run on a workspace, and whether an app can reach a mail or chat API through the workspace egress policy is unmeasured",
+        "The PostgreSQL send ledger (batten.postgres.notify) is the Databricks provider of the idempotency and rate state: its store tests (claims, lease reclaim, rate windows) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). The host admitting channels over it ran as an App on the dev workspace (`scripts/workspace_host.py`, 2026-12-09): the send ledger's claim, commit, replay and content-mismatch ran on Lakebase through the host's own binding, but no notification was delivered through a composed host binding. From that App a probe route's direct HTTPS transport call completed and `smtp.gmail.com` accepted connections on ports 25, 465 and 587 (the probe read the banner and sent `QUIT` on ports 25 and 587, no mail, no credentials); the workspace egress policy was the default, so a restrictive policy is unmeasured",
         "Windows in the PostgreSQL ledger are fixed buckets, so a ceiling may admit up to twice its count across a bucket boundary",
         "Recipients are single identities; groups are not built",
         "Delivery tracking beyond accepted or refused is outside version 1"
@@ -991,8 +999,8 @@
       ],
       "gaps": [
         "The local host runs one process with no relay; `publish` returns the viewers reached on the publishing instance only, so 0 does not mean nobody is watching",
-        "On several Databricks instances a message is held in the store schema for up to 30 s so other instances can deliver it, and a message purged before an instance read it is lost without a signal. The relay's store tests (batten.postgres.realtime) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API); no relay ran with several App instances, so cross-instance delivery on a workspace is unmeasured",
-        "Realtime is wired into the deployed Databricks host and tested there with fakes only; the event stream on Databricks Apps never ran, so the proxy's handling of a long-lived event stream is unmeasured. Only the PostgreSQL relay is recorded as a Databricks provider; `batten.realtime.sse` is not",
+        "On several Databricks instances a message is held in the store schema for up to 30 s so other instances can deliver it, and a message purged before an instance read it is lost without a signal. The relay's store tests (batten.postgres.realtime) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API); the relay also ran in the deployed host: on the dev workspace (2026-12-09, `scripts/workspace_host.py`) two different Apps (one in `headers`, one in `token` verification, not replicas of one App) shared one Lakebase database; a message published through one App's route returned `relayed: true`, which only means the publisher wrote the relay row, and a separate stream watch on the other App was compared by hand and showed it within a few seconds; no assertion or timing is scripted (observed by hand)",
+        "The Apps proxy flushes each event as it is written (events written every 10 s arrived every 10 s) and holds a stream idle for at least 120 s, but closes every connection after about 300 s, with or without traffic (a stream with an event every 60 s ended at 301 s). A viewer must reconnect, and a message sent while it is away is not replayed (delivery is at-most-once)",
         "Payload types are checked by a host validator or as bounded JSON, not by UMF types",
         "The browser client does not yet subscribe; browser-client is designed only"
       ],
@@ -1038,7 +1046,7 @@
         "tests/secrets"
       ],
       "gaps": [
-        "The Databricks source ran against a real scope on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`) through the SDK: read, a missing key and a deleted key. The SDK raises the same NotFound for a missing scope and a missing key, so a `get` that maps NotFound to None hides a misnamed scope. Not run with `dbutils.secrets.get` or inside an app (resource-based secret binding unprobed)",
+        "Databricks source takes a caller-supplied client. On an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) the App's service principal read a scope secret through the SDK (`secrets.get_secret`, granted by the App's secret resource) and the value equalled the one injected as an environment variable; a missing key raises `ResourceDoesNotExist`, so the supplied `get` must turn that into None. The source also ran against a real scope through the SDK from the operator's machine (2026-12-09, `scripts/workspace_data_plane.py --run`): read, a missing key and a deleted key. The SDK raises the same NotFound for a missing scope and a missing key, so a `get` that maps NotFound to None hides a misnamed scope. Not run with `dbutils.secrets.get`",
         "Hooks receive the context, but the approval desk defines none"
       ],
       "interface": {
@@ -1080,7 +1088,7 @@
         "tests/network"
       ],
       "gaps": [
-        "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness. On a Databricks app (probe run on the dev workspace, 2026-12-07) public names resolved only to public addresses, TLS 1.3 connected to port 443 and no proxy variable was set, so the address policy is compatible there; the workspace's own egress policy was not exercised",
+        "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness. On a Databricks app (dev workspace, 2026-12-07 and 2026-12-09) public names resolved to public addresses, no proxy variable was set, TLS connected on 443 and a probe route called the repository's `HttpsTransport()` directly and completed a request to a public host; the deployment declares no egress, so the host's own egress binding was not exercised and no Databricks provider is recorded. A dial to example.com on port 5432 failed with network unreachable, most likely a missing IPv6 route; it shows nothing about egress policy. The workspace policy was the default and was not changed, so a restrictive policy is unmeasured",
         "Hooks receive the context, but the approval desk defines none"
       ],
       "interface": {
@@ -1226,7 +1234,7 @@
         "Service use is one request for the declared consumer, not one per requirement, because the catalog is operator-supplied",
         "Platform plan approval and service binding (`may_bind`) are operator actions with their own records, not decisions in this ledger",
         "Approvers decide through the operator CLI (`batten-databricks permissions`) or the approval app, whose roles are a static table pinned by SHA-256; workspace groups do not confer roles; there is no approver notification, and the app uses the default policy, so a host with a custom policy must be approved by an app configured alike",
-        "The PostgreSQL ledger store (batten.postgres.permissions) is the Databricks provider of the ledger: its store tests (up to 25 concurrent submissions from each of four instances with a contiguous sequence and the chain and MAC verified, and an empty-ledger read under the workspace key, in the job only) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). Not run there: the ledger integrity tests (they forge rows as a superuser) and the operator tests, and neither the approval app nor the CLI has run on a Databricks workspace",
+        "The PostgreSQL ledger store (batten.postgres.permissions) is the Databricks provider of the ledger: its store tests (up to 25 concurrent submissions from each of four instances with a contiguous sequence and the chain and MAC verified, and an empty-ledger read under the workspace key, in the job only) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). Not run there: the ledger integrity tests (they forge rows as a superuser) and the operator tests. Host level: the approval app (an App signed in through the forwarded identity, `headers` mode) and `batten-databricks permissions` ran against a Lakebase ledger as the host's permission ledger (`scripts/workspace_host.py` on the dev workspace (2026-12-09)). The host submitted two requests at start and refused to serve while they were pending; one was approved through the app (a POST without the App's `Origin` is refused) and one through the CLI; the host then served; a revoke through the app and one through the CLI each ended the grant (a new subscription was refused `permission_denied`); `verify` returned true. The CLI ran from a serverless job because the Lakebase endpoint does not resolve outside the workspace. A credential request needing two approvers was not run there. These results were observed by hand from `call` output on 2026-12-09; the script asserts nothing and the call sequence is not committed. The approval app does not refresh a Lakebase credential: it takes a static DSN, and the probe wrapper minted one one-hour credential at start and baked it into the DSN, so connections opened after it expired would fail; running it for longer needs a per-connection credential the stock app does not offer",
         "Local default-allow (`default_allow`, `LOCAL_POLICY`) is a library call, and the local host profile's `permissions` section turns it on; the command line has no flag for it",
         "The audit frame does not yet carry the grant ID; `permissions orphans` lists applications absent from the operator's live list and `permissions prune` ends what they hold, by explicit command only",
         "Approver identity and roles are supplied by the host; there is no federated approver for resource owners outside the operator",

@@ -160,7 +160,7 @@ cannot fork history. Nothing is deleted.
 ## Not built
 
 Approver notifications, workspace-group roles, a history view and the grant ID in audit frames. The
-approval app and CLI have not run on a Databricks workspace. The profile section is the only way to
+approval app and CLI ran on a Databricks workspace against Lakebase on 2026-12-09 (a request approved and another revoked through each; see the inventory), with one one-hour Lakebase credential: the stock app takes a static DSN and cannot refresh it. The profile section is the only way to
 switch on default-allow; the host's command line has no flag for it and a deployed host refuses it.
 Platform plan approval and service `may_bind` stay separate: they are operator actions on the
 platform and the catalog, not requests an application makes, and the application never calls them.
