@@ -21,7 +21,8 @@ pythonpath = stubs packages/batten-storage/src packages/batten/src packages/batt
 """
 
 # The store tests that need one identity only. Provisioning, privilege and migration tests
-# depend on a separate provisioner and runtime login, which a Lakebase project cannot make.
+# depend on a separate provisioner and runtime login, and the ledger integrity tests forge rows
+# as a superuser (`DISABLE TRIGGER ALL`); a Lakebase project has neither.
 STORE_TESTS = [
     f"tests/stores/test_{name}.py"
     for name in (
@@ -31,7 +32,6 @@ STORE_TESTS = [
         "vector_store",
         "binding_store",
         "platform_ledger",
-        "ledger_integrity",
         "concurrency",
     )
 ]

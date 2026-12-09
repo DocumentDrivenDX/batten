@@ -100,6 +100,10 @@ def refused(error: BaseException) -> None:
     """Report a known Lakebase refusal as an expected failure, anything else as itself."""
     if isinstance(error, CatalogError) and "external-authority-present" in str(error):
         pytest.xfail(EXTERNAL_REASON)
+    if isinstance(
+        error, psycopg.errors.DuplicateObject
+    ):  # an earlier attempt made the roles
+        pytest.xfail(EXTERNAL_REASON)
     pytest.fail(f"install failed: {error!r}")
 
 
