@@ -102,6 +102,13 @@ async def fetch_items(call, context, proceed):
 LocalApplication(..., hooks={"approvals.list": fetch_items})
 ```
 
+A hook may also pass `proceed` inputs it worked out, in place of the caller's:
+`await proceed({**call.inputs, "stored_at": key})`. The call keeps its key, actor and
+phase, and the wrapped execution checks the new inputs exactly as it checks a caller's
+(they must be transport data, or the outcome is `invalid`). A retry with the same key
+must work out the same inputs: an execution with receipts treats different inputs
+under one key as a conflict.
+
 `with_hooks(execution, hooks, capabilities)` does the same for any host. Operations with no
 hook run unchanged. A hook for a call with no scope is refused as `no_scope` and never
 runs. Both hosts' HTTP routes open a scope for the signed-in person around each call when
