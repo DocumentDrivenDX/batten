@@ -41,3 +41,19 @@ async def test_a_key_reused_after_its_receipt_expired_stages_fresh_messages(
     again = await staged.invoke(call("k1", issued_at="2026-01-17T12:00:00Z"))
     assert again.status == "succeeded"
     assert len(outbox(database)[0]) == 2
+
+
+async def test_a_writer_that_cannot_get_the_lock_gives_up_with_nothing_started(
+    database: str, tmp_path: Path
+) -> None:
+    import psycopg
+
+    app = worker(tmp_path, database, multi=True)
+    app.lock_wait_ms = 300
+    app.raw = reply(SUBMIT[:1])
+    with psycopg.connect(database, autocommit=True) as holder:
+        holder.execute("SELECT pg_advisory_lock(170086)")
+        refused = await app.invoke(call("a"))
+    assert (refused.status, refused.code) == ("unavailable", "backpressure")
+    assert rows(database, "week") == [("w1", "open")]
+    assert (await app.invoke(call("a"))).status == "succeeded"

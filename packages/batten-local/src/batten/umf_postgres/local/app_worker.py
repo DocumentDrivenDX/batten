@@ -61,6 +61,7 @@ class AppWorkerPostgres(GuardedPostgres):
         # The use-time `messaging/stage/<resource>` check; None passes (no ledger bound).
         self.stage_gate: Callable[[str], Awaitable[str]] | None = None
         self.gate_timeout = 5.0
+        self.lock_wait_ms = 20_000
         self._loop: asyncio.AbstractEventLoop | None = None
         self.records: dict[str, dict[str, Any]] = {
             record["id"]: record for record in command.value["records"]
@@ -149,6 +150,11 @@ class AppWorkerPostgres(GuardedPostgres):
                 if not read and call.phase != "observe":
                     # Before any snapshot exists: a SERIALIZABLE transaction that waits for
                     # this lock after its first query would work from a stale snapshot.
+                    connection.execute(
+                        sql.SQL("SET statement_timeout = {}").format(
+                            sql.Literal(self.lock_wait_ms)
+                        )
+                    )
                     connection.execute("SELECT pg_advisory_lock(170086)")
                 with connection.transaction():
                     connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
@@ -297,7 +303,9 @@ class AppWorkerPostgres(GuardedPostgres):
             return OperationOutcome(
                 "invalid", key, {}, "invalid"
             )  # nothing to continue
-        if refused := self._unstaged(key, reply):
+        if refused := refused_staging(
+            self.stage_gate, self._loop, self.gate_timeout, self.channels, key, reply
+        ):
             return refused
         applied: dict[str, Any] = {"effects": len(reply.effects), "messages": []}
         outcome = reply.outcome
@@ -364,11 +372,6 @@ class AppWorkerPostgres(GuardedPostgres):
         if row[0].get("scope") != self._scope(call) or row[1] != self._issued(call):
             return OperationOutcome("invalid", key, {}, "invocation_conflict")
         return replayed(key, row[0])
-
-    def _unstaged(self, key: str, reply: Reply) -> OperationOutcome | None:
-        return refused_staging(
-            self.stage_gate, self._loop, self.gate_timeout, self.channels, key, reply
-        )
 
     def _issued(self, call: OperationCall) -> datetime:
         found = _UTC.fullmatch(call.issued_at or "")
