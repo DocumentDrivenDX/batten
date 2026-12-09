@@ -15,7 +15,7 @@ from batten.capabilities import (
 )
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.governed import source
-from batten.graph import PutEdge, PutNode, graph
+from batten.graph import ABSENT, PutEdge, PutNode, Ref, at_version, graph
 from batten.jobs import job, schedule
 from batten.messaging import OutgoingMessage, for_resource, payloads
 from batten.model import alias
@@ -171,19 +171,22 @@ async def test_notification_audit_omits_address_subject_body_and_values(lab: Lab
 
 async def test_the_graph_applies_atomically_and_keeps_history(lab: Lab):
     g = graph(lab.context)
+    sam, t1 = Ref("person", "sam"), Ref("task", "t1")
     receipt = await g.apply(
         [
-            PutNode("sam", "person", {"name": "Sam"}, expect=0),
-            PutNode("t1", "task", {"title": "Ship"}, expect=0),
-            PutEdge("e1", "assigned", "t1", "sam"),
+            PutNode("person", "sam", {"name": "Sam"}, ABSENT),
+            PutNode("task", "t1", {"title": "Ship"}, ABSENT),
+            PutEdge("assigned", "e1", t1, sam),
         ],
-        receipt_key="seed",
+        request_id="seed",
     )
-    assert receipt.changes == 3
-    (edge,) = await g.neighbors("sam", direction="in", edge_type="assigned")
-    assert edge.source == "t1"
-    await g.apply([PutNode("t1", "task", {"title": "Done"}, expect=1)], receipt_key="2")
-    assert [r.version for r in await g.history("node:t1")] == [2, 1]
+    assert len(receipt.results) == 3
+    (edge,) = (await g.neighbors(sam, direction="in", edge_type="assigned")).edges
+    assert edge.source == t1
+    await g.apply(
+        [PutNode("task", "t1", {"title": "Done"}, at_version(1))], request_id="2"
+    )
+    assert [r.version for r in (await g.history("task", "t1")).revisions] == [2, 1]
     assert audited(lab, "graph:apply")
 
 
@@ -272,11 +275,16 @@ async def test_messaging_publishes_receives_and_settles(lab: Lab):
         assert got.subscription == name
 
 
-async def test_platform_assets_resolve_to_what_the_deployment_made(lab: Lab):
+@pytest.mark.parametrize("platform_host", ["local", "databricks"], indirect=True)
+async def test_platform_assets_resolve_to_what_the_deployment_made(
+    lab: Lab, platform_host: str
+):
     client = assets(lab.context)
     assert client.requirements() == ("customer-table", "review-table")
     found = await client.resolve("review-table")
     assert found is not None and found.access == ("read", "write")
+    if platform_host == "databricks":  # the handle is opaque: no workspace name in it
+        assert "review_table" not in found.ref and "lab" not in found.ref.split("-")
     assert audited(lab, "platform:resolve:review-table")
 
 

@@ -22,7 +22,9 @@ class Routes:
         sessions: LocalSessions,
         assets: Path,
         max_body_bytes: int,
+        *,
         api_digest: str | None,
+        scoped: bool,
     ):
         self.host, self.sessions, self.assets, self.max_body_bytes = (
             host,
@@ -30,8 +32,9 @@ class Routes:
             assets,
             max_body_bytes,
         )
-
-        self.operations = OperationIngress(host, max_body_bytes, api_digest=api_digest)
+        self.operations = OperationIngress(
+            host, max_body_bytes, api_digest=api_digest, scoped=scoped
+        )
 
     @asynccontextmanager
     async def lifetime(self, app: Starlette) -> AsyncGenerator[None, None]:

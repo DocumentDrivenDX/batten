@@ -191,7 +191,7 @@ def test_a_hook_for_an_operation_the_release_lacks_is_refused(tmp_path: Path) ->
         deploy(tmp_path, {"hooks": ["missing"]})
 
 
-@pytest.mark.parametrize("name", ["channels", "graph_data"])
+@pytest.mark.parametrize("name", ["channels"])
 def test_capabilities_this_host_does_not_wire_are_refused(name: str) -> None:
     entry = {
         "id": name,

@@ -35,7 +35,12 @@ class OperationIngress:
     """Dispatch operation HTTP requests for a principal verified by the host."""
 
     def __init__(
-        self, host: Host, max_body_bytes: int, *, api_digest: str | None = None
+        self,
+        host: Host,
+        max_body_bytes: int,
+        *,
+        api_digest: str | None = None,
+        scoped: bool = False,
     ):
         if max_body_bytes < 1:
             raise ValueError("explicit request bound required")
@@ -46,6 +51,7 @@ class OperationIngress:
             max_body_bytes,
             api_digest,
         )
+        self.scoped = scoped
 
     async def invoke(self, request: Request, actor: Actor) -> Response:
         if self.api_digest is not None and request.headers.getlist("x-lintel-api") != [
@@ -72,7 +78,9 @@ class OperationIngress:
 
     async def _dispatch(self, call: OperationCall) -> OperationOutcome:
         if self.api_digest is None:
-            return await self.host.invoke(call)
+            return await (
+                self.host.invoke_scoped(call) if self.scoped else self.host.invoke(call)
+            )
         try:
             scope = await self.host.open_scope(
                 call.actor, uuid.uuid4().hex, api_digest=self.api_digest

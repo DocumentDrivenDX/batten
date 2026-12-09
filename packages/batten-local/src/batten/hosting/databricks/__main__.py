@@ -8,10 +8,9 @@ import json
 import os
 import socket
 import sys
-import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from html import escape
 from pathlib import Path
 from typing import cast
@@ -32,7 +31,10 @@ from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.permissions import PermissionsError
 from batten.postgres.permissions import LedgerKeys
 from batten.runtime import Host, create_host
-from batten.umf_postgres.local.hosted_worker import require_tls_dsn
+from batten.umf_postgres.hosted import (
+    HostedConnection,
+    require_tls_dsn,
+)
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -48,11 +50,14 @@ from ._capabilities import (
     with_ledger,
     with_realtime,
 )
+from ._data_commands import data_commands, provision_arguments, provision_command
 from ._deployment import Deployment, load
 from ._gate import RequestGate
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
 from ._permissions_cli import permissions_command
+from ._platform_cli import platform_command
 from ._realtime import host_built_route, realtime_route
+from ._relational import connection_for
 from ._stage import stage
 from ._stores import ledger_key as decode_ledger_key
 from ._stores import migrate_arguments, needs_key, provision_stores, store_family
@@ -109,13 +114,7 @@ async def call_in_scope(
 ) -> OperationOutcome:
     """Hooks run only inside a live scope, so a deployment that has them opens one for the
     signed-in person around the call; others call the host as they always have."""
-    if not scoped:
-        return await host.invoke(call)
-    scope = await host.open_scope(call.actor, uuid.uuid4().hex)
-    try:
-        return await host.invoke(replace(call, scope=scope))
-    finally:
-        await host.close_scope(scope)
+    return await (host.invoke_scoped(call) if scoped else host.invoke(call))
 
 
 async def invoke(request: Request) -> Response:
@@ -210,9 +209,13 @@ class DrainingServer(uvicorn.Server):
         await super().shutdown(sockets)
 
 
+def connected(database: HostedConnection | str) -> HostedConnection:
+    return HostedConnection(database) if isinstance(database, str) else database
+
+
 def create_app(
     deployment: Deployment,
-    dsn: str,
+    database: HostedConnection | str,
     origin: str,
     audit: Path,
     bindings: DatabricksBindings | None = None,
@@ -240,13 +243,16 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncGenerator[None, None]:
-        with stage(deployment, dsn) as (provider, root):
+        hosted = connected(database)
+        with stage(deployment, hosted) as (provider, root):
             audit.mkdir(parents=True, exist_ok=True, mode=0o700)
             log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
             try:
                 app.state.root, app.state.log = root, log
                 app.state.assets = assets_for(deployment, root)
-                async with store_family(deployment, dsn) as family:
+                async with store_family(
+                    deployment, hosted.conninfo, hosted.async_password
+                ) as family:
                     live = with_realtime(
                         with_ledger(bindings, family, keys), deployment, family
                     )
@@ -311,7 +317,7 @@ def admit(bundle: Path, deployment: Path) -> Deployment:
 
 async def execute_job(
     deployment: Deployment,
-    dsn: str,
+    database: HostedConnection | str,
     audit: Path,
     request: JobRequest,
     bindings: DatabricksBindings | None = None,
@@ -320,11 +326,14 @@ async def execute_job(
 ) -> int:
     bindings = effective_bindings(deployment, bindings, authors)
     keys = None if ledger_key is None else LedgerKeys(ledger_key)
-    with stage(deployment, dsn) as (provider, _):
+    hosted = connected(database)
+    with stage(deployment, hosted) as (provider, _):
         audit.mkdir(parents=True, exist_ok=True, mode=0o700)
         log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
         try:
-            async with store_family(deployment, dsn) as family:
+            async with store_family(
+                deployment, hosted.conninfo, hosted.async_password
+            ) as family:
                 live = with_realtime(
                     with_ledger(bindings, family, keys), deployment, family
                 )
@@ -370,12 +379,11 @@ def job_command(argv: list[str]) -> int:
         request = request_from(
             args.function, args.inputs, args.run_key, args.run_id, args.started_by
         )
-        dsn = require_tls_dsn(os.environ["BATTEN_DATABASE_URL"])
         audit = Path(os.environ["BATTEN_AUDIT_DIRECTORY"])
         return asyncio.run(
             execute_job(
                 admitted,
-                dsn,
+                connection_for(admitted.data),
                 audit,
                 request,
                 ledger_key=key_from_environment(admitted),
@@ -438,38 +446,26 @@ def main() -> None:
         "job-definitions": definitions_command,
         "permissions": permissions_command,
         "stores-migrate": stores_migrate_command,
+        **data_commands(admit),
+        "platform": lambda argv: platform_command(argv, admit),
     }
     if len(sys.argv) > 1 and sys.argv[1] in commands:
         raise SystemExit(commands[sys.argv[1]](sys.argv[2:]))
     parser = argparse.ArgumentParser(prog="python -m batten.hosting.databricks")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
-    parser.add_argument("--provision", metavar="RUNTIME_ROLE")
-    parser.add_argument("--seed-fixtures", action="store_true")
+    provision_arguments(parser)
     args = parser.parse_args()
     try:
         admitted = admit(args.bundle, args.deployment)
         if args.provision:
-            with stage(admitted, "") as (provider, _):
-                provider.provision(
-                    require_tls_dsn(os.environ["BATTEN_PROVISION_DATABASE_URL"]),
-                    args.provision,
-                    seed=args.seed_fixtures,
-                )
-            if admitted.stores is not None:
-                asyncio.run(
-                    provision_stores(
-                        admitted,
-                        require_tls_dsn(os.environ["BATTEN_PROVISION_DATABASE_URL"]),
-                        [args.provision],
-                    )
-                )
+            provision_command(admitted, args)
         elif args.seed_fixtures:
             raise ValueError("fixture seeding requires explicit provisioning")
         else:
             app = create_app(
                 admitted,
-                require_tls_dsn(os.environ["BATTEN_DATABASE_URL"]),
+                connection_for(admitted.data),
                 os.environ["BATTEN_APP_ORIGIN"],
                 Path(os.environ["BATTEN_AUDIT_DIRECTORY"]),
                 verifier=verification_from(

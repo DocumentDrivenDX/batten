@@ -81,3 +81,48 @@ person's own call only; a batch actor gets none. Set `BATTEN_IDENTITY_VERIFICATI
 `headers` (trust the proxy) or `token` (the workspace confirms the token belongs to the
 person). Every refusal is the same 403; the audit log records `identity:refused` with a reason
 class and never a header value or the token. None of this has run on a workspace yet.
+
+## Relational data on Lakebase
+
+Never run on a workspace; every claim below was exercised only against a PostgreSQL 18
+cluster that imitates Lakebase (TLS, password tokens, a cold start).
+
+The `app-data` binding in the pinned host document names its provider:
+
+| Provider id | Settings | Meaning |
+|---|---|---|
+| `batten.postgres.prepared-worker` | none | the prepared worker on a PostgreSQL DSN (`BATTEN_DATABASE_URL`, `sslmode=verify-full`) |
+| `batten.lakebase.prepared-worker` | `endpoint`, `host`, `database` | the prepared worker on Lakebase |
+| `batten.umf_postgres.hosted` | `{"connection": "dsn"}` or `{"connection": "lakebase", "endpoint", "host", "database"}` | `HostedTables`, the `TablePort` provider over UMF |
+
+For Lakebase the document pins which endpoint the app's service principal may mint credentials
+for. At start `PGHOST`, `PGDATABASE` and `ENDPOINT_NAME` must equal the pin, `PGUSER` must be
+`DATABRICKS_CLIENT_ID`, and `PGPASSWORD` or `BATTEN_DATABASE_URL` must be unset. The cohort of a
+Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-local[lakebase]`).
+
+- **Credential.** `LakebaseCredentials` mints with `generate_database_credential`, caches the
+  token for 45 minutes (5 minutes of margin under the documented hour) and asks for it again on
+  every new connection; Lakebase checks expiry at login only. The token never reaches a log,
+  error or audit frame.
+- **TLS.** Only `sslmode=verify-full`, trusting the operating system store
+  (`sslrootcert=system`) or the CA file in `BATTEN_LAKEBASE_CA_FILE`. There is no downgrade.
+  Run `batten-databricks lakebase-probe BUNDLE DEPLOYMENT` to learn which verifies.
+- **Scale to zero.** A connection that fails before any statement is retried three times
+  (about 250 ms, then 1 s) and then reported as `unavailable`, for a write too, because nothing
+  was sent. A failure after the first statement stays `uncertain`; recover by key with
+  `phase="observe"`. At most eight connections per process.
+- **Provisioning** (operator credentials, never at startup): `--provision ROLE --check` reports
+  what the provisioner may do as codes; `--create-login-role CLIENT_ID` makes the service
+  principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
+  elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
+  to `batten_guard_runner` but inherits nothing from it.
+- **Tables (`HostedTables`).** `tables-migrate BUNDLE DEPLOYMENT --config FILE --login ROLE
+  --install` creates the roles, schema and migration 001 and stores the installation reference
+  beside the tables (`batten_tables.installation`). An upgrade is `--previous-model P
+  --migration-id ID --plan` to see the digest, then the same with `--approve-digest D
+  --expected-head H`. The host material (cursor and outcome secrets, 64 bytes) comes from
+  `BATTEN_HOST_MATERIAL`, base64url.
+- **One Lakebase branch per Batten application.** The guard role names are fixed and roles are
+  shared by every database of a branch.
+- **No permission key.** Nothing here can be requested by an application; minting a credential
+  is host plumbing and the endpoint is approved by pinning the host document.

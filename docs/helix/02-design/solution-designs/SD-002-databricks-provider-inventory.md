@@ -61,8 +61,7 @@ Admitted:
   `get`, the egress transport, the Arras backend, the model aliases, the SQL executor and the
   Jobs API client. Only the jobs binding (prefix, run-as) stays in the host document.
 - A hooked operation runs inside a scope the Databricks route opens for the signed-in person.
-  The local host's HTTP route opens none, so over HTTP a hooked operation is denied there
-  (`no_scope`); that is a finding for the local host, not changed here. A Databricks job runs
+  The local host's HTTP route now does the same (`Host.invoke_scoped`). A Databricks job runs
   the function through the same composition, so a hook cannot be skipped by starting the
   function as a job.
 
@@ -138,8 +137,8 @@ operators).
 
 | Capability | Today | What a Databricks deployment needs | Open |
 |---|---|---|---|
-| Relational data | Hosted PostgreSQL by DSN works; Lakebase designed (architecture.md, ADR-011) | Qualify against a real workspace database; Lakebase credential and endpoint handling | Whether Lakebase or an external PostgreSQL is the target |
-| Identity | Forwarded-user headers resolved by `DatabricksIdentities`, with per-operation role grants; the capability lists only the local ASGI provider until the identity probe has run | Run `scripts/probes/identity_probe.py` on the dev workspace, then record the provider | Service-principal identity has an empty email; the hosted worker's acceptance is unverified |
+| Relational data | Built, not run on a workspace: `HostedTables` and the prepared worker over `HostedConnection`, Lakebase credential and pinned endpoint (relational-data-databricks design) | Run on a real Lakebase: role creation, `verify-full` against its certificate, scale to zero | Whether Lakebase or an external PostgreSQL is the target |
+| Identity | Forwarded-user headers resolved by `DatabricksIdentities`, with per-operation role grants; the capability lists only the local ASGI provider until the provider itself has served a request on a workspace (the identity probe ran 2026-12-07: the proxy sets and overwrites the forwarded headers, and the forwarded token verifies) | Run the deployed host on the dev workspace, then record the provider | Service-principal identity has an empty email; the hosted worker's acceptance is unverified |
 | Object storage | Local filesystem only | A Volumes adapter over the Files API (CONTRACT-006): conditional publish, range reads, listing, upload recovery | Files API behavior with the app's credential, unverified |
 | Network egress | Standard-library HTTPS, host-independent | Wire it in the Databricks host; operator approvals through the ledger | Workspace network policy for app egress, unverified |
 | Secrets | Databricks scope provider exists | Wire it in the Databricks host; qualify against real scopes | Resource-based secret binding on Apps, unverified |
@@ -151,7 +150,8 @@ operators).
 | Messaging | SQLite | PostgreSQL `Store` (ADR-011): leases, delayed retry, `transactional_publish` with application tables | The partial-index and locking behavior on Lakebase |
 | Service binding | SQLite binding store, operator-supplied catalog | PostgreSQL `Store`; catalog from the platform or Arras | Discovery through Arras, not built |
 | Graph data | SQLite | PostgreSQL store, or the Truss provider once a release carries the psycopg fix | Truss has no release with the fix (latest 0.0.55) |
-| Vector search | SQLite, exact ranking | PostgreSQL store with `pgvector`, or Databricks Vector Search | Whether Lakebase offers `pgvector`, unverified |
+| Relational data | UMF tables on pgserver PostgreSQL 18 | `HostedTables` on Lakebase | Install refused on the dev workspace (2026-12-08): UMF `external-authority-present`, because PUBLIC can execute `public.grant_*` functions; needs a UMF decision |
+| Vector search | SQLite, exact ranking | PostgreSQL store with `pgvector`, or Databricks Vector Search | Lakebase PostgreSQL 18 offers `vector` and `lakebase_vector` (probe 2026-12-08); the provider has not run |
 | Realtime | In-memory broker, one process | Built: a PostgreSQL polled relay (`batten.postgres.realtime`) for several instances, admitted from the stores binding's `realtime` audiences; `LISTEN`/`NOTIFY` deferred. Needed: a workspace run | Proxy buffering and stream lifetime on Apps, unverified |
 | Permission requests | SQLite hash-chained ledger | PostgreSQL event store with the same hash-chain checks; this is the most urgent store, since approvals and audit must survive a restart | Whether an approver interface lives in the app or elsewhere |
 | Platform assets | Local files provider | `batten.databricks.platform` bundle provider (ADR-012): read-only plan, approval, apply, receipts | Bundle APIs the app's principal may call |

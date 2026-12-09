@@ -91,8 +91,10 @@ path has not been run against a workspace. See `docs/helix/guide/developer/jobs.
 The app requires `BATTEN_IDENTITY_VERIFICATION` (set to `headers` in `app.yaml`). `headers`
 trusts the Databricks Apps proxy to set `x-forwarded-email` and `x-forwarded-user`; `token`
 also asks the workspace (`/api/2.0/preview/scim/v2/Me`) whether the forwarded access token
-belongs to that person and needs user authorization enabled on the app. Neither has run on a
-workspace; `scripts/probes/identity_probe.py` is the probe.
+belongs to that person and needs user authorization enabled on the app. On the dev workspace
+(`scripts/probes/identity_probe.py`, 2026-12-07) the proxy set those headers and overwrote a
+forged `x-forwarded-email`, and the workspace accepted the forwarded token; the host itself has
+not yet served a request there.
 
 ## Provision and start
 

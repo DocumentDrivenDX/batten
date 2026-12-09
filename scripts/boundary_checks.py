@@ -50,6 +50,9 @@ def edge(source: str, target: str, symbol: str) -> None:
                     "importlib.metadata",
                     "version",
                 ),
+                # The operator's `databricks` CLI for bundle deploys: an argument list, no
+                # shell, no application input in it (reviewed with the platform CLI).
+                ("batten.hosting.databricks._bundle", "subprocess", "run"),
             }
             and not (source in CHROMIUM_PROCESS and target == "subprocess")
             and not (
@@ -113,6 +116,24 @@ DATABRICKS_INPUTS = {
         "BATTEN_LEDGER_KEY",
         "BATTEN_STORE_SCHEMA",
         "DATABRICKS_APP_PORT",
+    },
+    "batten.hosting.databricks._relational": {
+        "PGHOST",
+        "PGPORT",
+        "PGDATABASE",
+        "PGUSER",
+        "PGPASSWORD",
+        "ENDPOINT_NAME",
+        "DATABRICKS_CLIENT_ID",
+        "BATTEN_LAKEBASE_CA_FILE",
+        "BATTEN_DATABASE_URL",
+        "BATTEN_PROVISION_DATABASE_URL",
+    },
+    "batten.hosting.databricks._platform_cli": {
+        "BATTEN_PLATFORM_KEY",
+        "DATABRICKS_CONFIG_PROFILE",
+        "DATABRICKS_HOST",
+        "BATTEN_PLATFORM_DATABASE_URL",
     },
 }
 

@@ -460,21 +460,33 @@
     "HttpsBackendConfig"
   ],
   "batten.graph": [
+    "ABSENT",
+    "ANY",
     "Authority",
     "Backend",
     "Change",
     "DeleteEdge",
     "DeleteNode",
     "Edge",
+    "EdgePage",
+    "EdgeSpec",
+    "Expect",
+    "FeedPage",
     "Graph",
     "GraphContext",
     "GraphError",
     "GraphSpec",
+    "HistoryPage",
     "Node",
+    "NodeSpec",
     "PutEdge",
     "PutNode",
     "Receipt",
+    "Ref",
+    "Result",
     "Revision",
+    "Transaction",
+    "at_version",
     "create_graph",
     "graph",
     "parse_graph"
@@ -620,6 +632,7 @@
     "AssetRef",
     "Assets",
     "AssetsContext",
+    "Audit",
     "Authority",
     "Change",
     "Context",
@@ -628,6 +641,7 @@
     "Inspector",
     "Ledger",
     "Manifest",
+    "NativeUnsettled",
     "Observed",
     "Output",
     "Package",
@@ -652,6 +666,20 @@
   "batten.platform.local": [
     "FORMAT",
     "LocalFilesProvider"
+  ],
+  "batten.platform.databricks": [
+    "FORMAT",
+    "PROVIDER",
+    "Binding",
+    "BundleApi",
+    "BundleProvider",
+    "Check",
+    "Limits",
+    "Marker",
+    "Operation",
+    "ReadOnly",
+    "ResourceState",
+    "RunState"
   ],
   "batten.platform.sqlite": [
     "SqliteLedger"
@@ -772,6 +800,13 @@
   "batten.hosting.databricks.prepared": [
     "create_app"
   ],
+  "batten.truss": [],
+  "batten.truss.graph": [
+    "GraphRoles",
+    "TrussGraphBackend",
+    "catalog_document",
+    "provision_graph"
+  ],
   "batten.postgres.notify": [
     "COMPONENT",
     "PostgresSendLedger"
@@ -787,5 +822,41 @@
   "batten.postgres.vector": [
     "COMPONENT",
     "PostgresVectorStore"
+  ],
+  "batten.lakebase": [
+    "LakebaseCredentials",
+    "LakebaseEndpoint",
+    "LakebaseError",
+    "LakebasePin"
+  ],
+  "batten.umf_postgres.hosted": [
+    "HostedConnection",
+    "NotConnected",
+    "dsn_connection",
+    "lakebase_connection",
+    "require_tls_dsn"
+  ],
+  "batten.umf_postgres.hosted_tables": [
+    "HostedTables",
+    "host_material",
+    "read_installation"
+  ],
+  "batten.umf_postgres.local.provision": [
+    "FLAGS",
+    "GUARD_ROLES",
+    "create_guard_roles",
+    "create_login_role",
+    "flags_of",
+    "grant_runtime",
+    "preflight"
+  ],
+  "batten.umf_postgres.local.tables": [
+    "apply_upgrade",
+    "install_tables",
+    "plan_upgrade"
+  ],
+  "batten.postgres.platform": [
+    "COMPONENT",
+    "PostgresLedger"
   ]
 }

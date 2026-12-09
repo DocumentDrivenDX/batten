@@ -95,11 +95,11 @@ def _check_install_args(args: argparse.Namespace, *, prepared: bool) -> None:
     if (args.postgres_install is None) != (args.postgres_install_sha256 is None):
         raise ValueError("supply both --postgres-install and --postgres-install-sha256")
     if args.postgres_install is not None:
-        if not args.init:
-            raise ValueError("--postgres-install is only used with --init")
+        if not (args.init or args.readmit):
+            raise ValueError("--postgres-install is only used with --init or --readmit")
         if not prepared:
             raise ValueError("--postgres-install requires a prepared bundle or command")
-    elif prepared and args.init:
+    elif prepared and (args.init or args.readmit):
         raise ValueError(
             "prepared initialization requires an approved PostgreSQL install plan"
         )
@@ -110,7 +110,7 @@ async def _run(args: argparse.Namespace) -> int:
     _check_install_args(
         args, prepared="worker.mjs" in files or args.prepared is not None
     )
-    if "worker.mjs" in files:
+    if "worker.mjs" in files or args.readmit:
         return await run_bundled_app(args, files)
     if args.prepared is not None:
         return await run_prepared(args)
@@ -162,6 +162,11 @@ def main() -> None:
     run.add_argument("--port", type=int, default=8820)
     run.add_argument(
         "--init", action="store_true", help="explicitly initialize a fresh local store"
+    )
+    run.add_argument(
+        "--readmit",
+        action="store_true",
+        help="admit a new release digest on an existing store whose tables it does not change",
     )
     run.add_argument(
         "--prepared", type=Path, help="separately trusted native command artifact"

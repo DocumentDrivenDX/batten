@@ -2,36 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import psycopg
 from batten.contracts import OperationCall
-from psycopg import sql
-from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from batten.umf_postgres.hosted import HostedConnection, require_tls_dsn
 
 from . import settled
 from .app_worker import AppWorkerPostgres
 from .prepared import PreparedCommand
-
-
-def require_tls_dsn(dsn: str) -> str:
-    try:
-        options = conninfo_to_dict(dsn)
-    except psycopg.Error:
-        raise ValueError("invalid PostgreSQL connection settings") from None
-    host = options.get("host", "")
-    if (
-        not isinstance(host, str)
-        or not host
-        or host.startswith(("/", "@"))
-        or options.get("sslmode") != "verify-full"
-    ):
-        raise ValueError(
-            "Databricks PostgreSQL requires a host and sslmode=verify-full"
-        )
-    return dsn
+from .provision import grant_runtime, preflight
 
 
 class HostedWorkerPostgres(AppWorkerPostgres):
@@ -40,15 +24,21 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         worker: Path,
         source: Path,
         command: PreparedCommand,
-        dsn: str,
+        connection: HostedConnection | None,
         principals: dict[str, dict[str, Any]],
         *,
         ddl: tuple[str, ...] = (),
     ):
+        """`connection` is None only for provisioning, which uses its own DSN."""
         super().__init__(source.parent, command, worker, source)
-        self._uri = make_conninfo(dsn, connect_timeout=5)
+        self._hosted = connection
         self.principals = principals
         self.ddl = ddl
+
+    def _runtime(self) -> HostedConnection:
+        if self._hosted is None:
+            raise ValueError("no runtime database connection")
+        return self._hosted
 
     async def prepare(self) -> None:
         await settled(self._check_installation)
@@ -56,8 +46,13 @@ class HostedWorkerPostgres(AppWorkerPostgres):
     async def aclose(self) -> None:
         pass  # The connection source is borrowed and each invocation closes its connection.
 
+    @contextmanager
+    def _session(self) -> Generator[psycopg.Connection[Any], None, None]:
+        with self._runtime().session() as connection:
+            yield connection
+
     def _check_installation(self) -> None:
-        with psycopg.connect(self._uri, connect_timeout=5) as db:
+        with self._runtime().connect() as db:
             if db.info.server_version // 10000 != 18:
                 raise ValueError("PostgreSQL 18 required")
             db.execute("SET LOCAL ROLE batten_guard_runner")
@@ -65,11 +60,18 @@ class HostedWorkerPostgres(AppWorkerPostgres):
             if row != (self.command.digest,):
                 raise ValueError("hosted database installation pin differs")
 
-    def provision(self, administrator: str, runtime_role: str, *, seed: bool) -> None:
+    def provision(
+        self,
+        administrator: str,
+        runtime_role: str,
+        *,
+        seed: bool,
+        adopt_roles: bool = False,
+    ) -> None:
         if not self.ddl:
             raise ValueError("an approved PostgreSQL installation plan is required")
-        with psycopg.connect(administrator, connect_timeout=5) as db:
-            self._install(db, self.ddl, seed=seed)
+        with psycopg.connect(require_tls_dsn(administrator), connect_timeout=10) as db:
+            self._install(db, self.ddl, seed=seed, adopt_roles=adopt_roles)
             db.execute(
                 "CREATE TABLE batten_guard.installation (digest text PRIMARY KEY)"
             )
@@ -80,11 +82,12 @@ class HostedWorkerPostgres(AppWorkerPostgres):
             db.execute(
                 "GRANT SELECT ON batten_guard.installation TO batten_guard_runner"
             )
-            db.execute(
-                sql.SQL("GRANT batten_guard_runner TO {}").format(
-                    sql.Identifier(runtime_role)
-                )
-            )
+            grant_runtime(db, runtime_role)
+
+    def check(self, administrator: str, runtime_role: str | None) -> dict[str, Any]:
+        """The provisioning preflight: codes only, nothing created."""
+        with psycopg.connect(require_tls_dsn(administrator), connect_timeout=10) as db:
+            return preflight(db, runtime_role)
 
     def _accepts(self, call: OperationCall) -> bool:
         return call.actor.subject in self.principals

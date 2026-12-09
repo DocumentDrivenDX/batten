@@ -58,7 +58,7 @@ All distributions share one version and one `v*` release tag.
 |---|---|---|
 | `novirhyza-batten` | `batten.contracts`, `batten.runtime`, `batten.tables`, `batten.asgi`, `batten.capabilities` and one module per capability (`batten.jobs`, `batten.notify`, `batten.messaging`, `batten.vector`, `batten.model`, `batten.permissions`, and the rest in [SERVICES.md](docs/SERVICES.md)) | Operation contracts, host runtime, table port, ASGI transport and app registry, and the declared-capability modules with their local providers |
 | `novirhyza-batten-storage` | `batten.storage` | Portable object storage and a managed local filesystem store; no dependencies |
-| `novirhyza-batten-local` | `batten.hosting.local`, `batten.umf_postgres` | Local host and UMF/Weft table provider on pgserver PostgreSQL 18 |
+| `novirhyza-batten-local` | `batten.hosting.local`, `batten.umf_postgres`, `batten.lintel` (`lintel` extra) | Local host, UMF/Weft table provider on pgserver PostgreSQL 18, optional Lintel adapter |
 | `novirhyza-batten-approval-desk` | `approval_desk` | The example app (`batten-approval` command) |
 
 ## Development

@@ -137,5 +137,10 @@ operation. The original UMF member is retained for compilation and hashing.
 For first use, pass --init and the independently reviewed SHA-256 of
 manifest.json via --prepared-sha256. The local store records that admission.
 Afterward, batten run FILE starts the app on loopback using the installed
-admission. A changed manifest requires a separate local initialization.
+admission. A changed manifest requires a separate local initialization, or
+re-admission: `--readmit` with the new manifest's reviewed digest admits it on the
+existing store when its table deployment is unchanged. Initialization records the
+deployment's SHA-256 beside the store (`tables.sha256`); re-admission compares the new
+release's deployment with it and refuses any change, since a local store has no
+migrations. The store keeps its rows, and later starts use the new digest.
 Bundled worker execution is limited to this explicitly trusted local profile.
