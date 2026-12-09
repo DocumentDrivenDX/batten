@@ -93,14 +93,34 @@ def stage(folder: Path, config: dict[str, str]) -> None:
 
 def deploy(profile: str, names: Names, folder: Path) -> str:
     app = names.apps[0]
-    path = names.entry_dir.format(user=user_name(profile)) + "/app"  # removed by cleanup
+    path = (
+        names.entry_dir.format(user=user_name(profile)) + "/app"
+    )  # removed by cleanup
     subprocess.run(
         ["databricks", "--profile", profile, "sync", str(folder), path, "--full"],
         check=True,
         capture_output=True,
     )
     databricks(profile, "apps", "start", app, check=False)
-    databricks(profile, "apps", "deploy", app, "--source-code-path", path)
+    try:
+        databricks(profile, "apps", "deploy", app, "--source-code-path", path)
+    except RuntimeError:
+        logs = subprocess.run(
+            [
+                "databricks",
+                "--profile",
+                profile,
+                "apps",
+                "logs",
+                app,
+                "--tail-lines",
+                "80",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        print((logs.stdout + logs.stderr)[-5000:])
+        raise
     return str(json.loads(databricks(profile, "apps", "get", app))["url"])
 
 
