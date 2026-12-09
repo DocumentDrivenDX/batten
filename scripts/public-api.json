@@ -111,6 +111,11 @@
     "UmfTableProvider",
     "initialize"
   ],
+  "batten.umf_postgres.local.consumer": [
+    "Handler",
+    "OutboxConsumer",
+    "Reject"
+  ],
   "batten.asgi": [
     "AppListing",
     "LocalIdentities",
@@ -753,7 +758,16 @@
   "batten.postgres.messaging": [
     "COMPONENT",
     "MaintenanceReport",
-    "PostgresMessageStore"
+    "PostgresMessageStore",
+    "PostgresTransaction",
+    "StageIssuer",
+    "StageLimitExceeded",
+    "StageLimits",
+    "StagedPublication",
+    "StageTarget",
+    "lock_resources_sync",
+    "stage_sync",
+    "topology_digest"
   ],
   "batten.postgres.permissions": [
     "COMPONENT",

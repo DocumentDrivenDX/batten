@@ -198,6 +198,7 @@
       "imports": [
         "batten.umf_postgres",
         "batten.umf_postgres.local",
+        "batten.umf_postgres.local.consumer",
         "batten.umf_postgres.generated",
         "batten.umf_postgres.generated_batch",
         "batten.umf_postgres.generated_command",
@@ -224,7 +225,7 @@
       ],
       "gaps": [
         "No standalone provider README",
-        "Hosted PostgreSQL by DSN and Lakebase (HostedTables, tables-migrate); tested against a TLS fake on native PostgreSQL, never on a workspace"
+        "Hosted PostgreSQL by DSN and Lakebase (HostedTables, tables-migrate); tested against a TLS fake on native PostgreSQL; the multi-row worker ran on Lakebase over a plain DSN (scripts/workspace_actions.py), and the HostedConnection path has not run on a workspace"
       ]
     },
     {

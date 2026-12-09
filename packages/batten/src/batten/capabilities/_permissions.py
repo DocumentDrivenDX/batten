@@ -65,6 +65,8 @@ class PermissionGuard:
             return None if function is None else f"jobs/run-as/{function}"
         if parts[0] in SINGLE:
             return self._single(parts)
+        if parts[:2] == ["messaging", "stage"] and len(parts) == 3:
+            return f"messaging/stage/{parts[2]}"  # staging in an action, apart from publish
         prefix = GUARDED.get(parts[0])
         if prefix is None:
             return ""
@@ -87,6 +89,11 @@ class PermissionGuard:
         if head == "services":
             return f"services/consumer/{name}"
         return f"graph/{'write' if parts[1:] == ['apply'] else 'resource'}/{name}"
+
+    async def stage_status(self, resource: str) -> str:
+        """`approved`, `denied`, `revoked`, `expired`, `absent` or `unavailable`."""
+        key = f"messaging/stage/{resource}"
+        return await self._live.status(key) if key in self._keys else "absent"
 
     async def allowed(self, operation: str) -> bool:
         if operation.startswith("secret:"):
@@ -146,6 +153,13 @@ class PermissionRuntime:
     def operation_guard(self) -> Callable[[str], Awaitable[bool]] | None:
         """Asks the ledger whether an operation name may run; None when no ledger is bound."""
         return None if self._guard is None else self._guard.allowed
+
+    @property
+    def stage_status(self) -> Callable[[str], Awaitable[str]] | None:
+        """The use-time status of `messaging/stage/<resource>` for an action that emits
+        messages; None when no ledger is bound."""
+        guard = self._guard
+        return None if guard is None else guard.stage_status
 
     async def job_access(self, schedule: ScheduleSpec) -> bool:
         """The supervisor's per-firing check: stop a schedule whose grant was revoked."""

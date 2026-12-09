@@ -127,6 +127,10 @@ def test_the_ledger_comes_from_the_family_or_the_operator_never_both_or_neither(
     with pytest.raises(ValueError, match="two permission ledgers"):
         check_bindings(declaring, operator)
     check_bindings(declaring, DatabricksBindings(hooks=operator.hooks))
+    keys = LedgerKeys(b"k" * 32)
+    built = with_ledger(DatabricksBindings(hooks=operator.hooks), family(), keys)
+    assert built is not None
+    check_bindings(declaring, built)  # the host's own ledger is the one declared ledger
     plain_dir = tmp_path / "plain"
     plain_dir.mkdir()
     plain = deploy(plain_dir)

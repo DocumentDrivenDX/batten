@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC
 
 from batten.asgi import LocalIdentities
 from batten.contracts import OperationCall
@@ -35,7 +36,15 @@ class HostExecutor:
             try:
                 outcome = await self._host.invoke(
                     OperationCall(
-                        spec.function, inputs, actor, key=record.run_id, scope=scope
+                        spec.function,
+                        inputs,
+                        actor,
+                        key=record.run_id,
+                        scope=scope,
+                        issued_at=record.created_at
+                        .astimezone(UTC)
+                        .isoformat(timespec="microseconds")
+                        .replace("+00:00", "Z"),
                     )
                 )
             finally:

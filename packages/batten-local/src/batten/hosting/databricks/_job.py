@@ -13,6 +13,7 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from batten.contracts import (
     Execution,
@@ -43,10 +44,34 @@ class JobRequest:
     inputs: Mapping[str, object]
     run_key: str
     started_by: str = ""
+    issued_at: str | None = (
+        None  # the run's start, UTC RFC 3339 `Z`; stable across retries
+    )
+
+
+def utc_instant(text: str) -> str | None:
+    """`text` as the `YYYY-MM-DDTHH:MM:SS[.ffffff]Z` that `umf.actions.tx/2` takes, or None
+    when it is empty. A value that is not an instant is refused."""
+    if not text:
+        return None
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("the run start is not an ISO 8601 instant") from None
+    if moment.tzinfo is None:
+        raise ValueError("the run start needs a UTC offset")
+    return (
+        moment.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    )
 
 
 def request_from(
-    function: str, inputs_text: str, run_key: str, run_id: str, started_by: str
+    function: str,
+    inputs_text: str,
+    run_key: str,
+    run_id: str,
+    started_by: str,
+    issued_at: str = "",
 ) -> JobRequest:
     """Build a request from task arguments; an empty run key falls back to the Databricks run id."""
     if len(inputs_text.encode()) > MAX_INPUT_BYTES:
@@ -57,7 +82,7 @@ def request_from(
     key = run_key or (f"run-{run_id}" if run_id else "")
     if not key:
         raise ValueError("a run key or run id is required")
-    return JobRequest(function, decoded, key, started_by)
+    return JobRequest(function, decoded, key, started_by, utc_instant(issued_at))
 
 
 def invocation_key(request: JobRequest) -> str:
@@ -119,6 +144,7 @@ async def run_job(
                     actor,
                     invocation_key(request),
                     scope=scope,
+                    issued_at=request.issued_at,
                 )
             )
         finally:
@@ -163,6 +189,8 @@ def wheel_task(
                     "{{job.run_id}}",
                     "--started-by",
                     "{{job.parameters.started_by}}",
+                    "--issued-at",
+                    "{{job.start_time.iso_datetime}}",
                 ],
             },
         }
