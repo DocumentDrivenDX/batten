@@ -275,7 +275,7 @@ def job_run(profile: str, names: Names, *pytest_args: str) -> int:
         ],
     }
     databricks(profile, "jobs", "submit", "--json", json.dumps(body), check=False)
-    runs = json.loads(databricks(profile, "jobs", "list-runs", "--limit", "5"))
+    runs = json.loads(databricks(profile, "jobs", "list-runs", "--limit", "50"))
     listed = next(r for r in runs if r.get("run_name") == body["run_name"])
     run = json.loads(databricks(profile, "jobs", "get-run", str(listed["run_id"])))
     task = run["tasks"][0]["run_id"]

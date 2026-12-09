@@ -148,6 +148,23 @@ def call(profile: str, url: str, path: str, method: str = "GET") -> dict[str, ob
 def provision(profile: str, names: Names, key: str, client_id: str) -> int:
     """The operator's side, from a serverless job (the endpoint resolves only inside the
     workspace): a migrated template the app's login may clone, and CREATEDB for that login."""
+    roles = json.loads(
+        databricks(profile, "postgres", "list-roles", names.branch, "-o", "json")
+    )
+    role = next(
+        item["name"]
+        for item in roles
+        if client_id in json.dumps(item.get("status", item.get("spec", {})))
+    )
+    databricks(
+        profile,
+        "postgres",
+        "update-role",
+        role,
+        "spec.attributes.createdb",
+        "--json",
+        '{"spec": {"attributes": {"createdb": true}}}',
+    )
     with tempfile.TemporaryDirectory(prefix="batten-app-job-") as scratch:
         folder = Path(scratch)
         config = {

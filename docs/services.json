@@ -566,7 +566,7 @@
         "tests/messaging"
       ],
       "gaps": [
-        "The local provider is a SQLite file: single machine, one writer at a time. The PostgreSQL store (batten.postgres.messaging) is built by the Databricks host from the stores binding and is not yet listed as a provider because it has not run on a workspace",
+        "The local provider is a SQLite file: single machine, one writer at a time. The PostgreSQL store (batten.postgres.messaging) is the Databricks provider: its store tests (queues, topics, leases, delayed retry, maintenance and ten publishers of one message ID on three pools) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity and as a Databricks App's service principal (it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). The deployed Databricks host serving messaging from it has not run on a workspace",
         "transactional_publish and stage are refused as unsupported by every provider",
         "No operator redrive of rejected or exhausted messages, no topology reconciliation, no scheduling across tenants (the in-flight budget is per subscription), and no host-owned consumer loop",
         "The one codec is UTF-8 JSON with no UMF schema validation; UMF-qualified profiles are not built",
@@ -580,6 +580,13 @@
         {
           "host": "local",
           "name": "batten.messaging.sqlite",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
+          "name": "batten.postgres.messaging",
           "majors": [
             1
           ]
@@ -603,7 +610,7 @@
         "tests/platform_assets"
       ],
       "gaps": [
-        "The Databricks bundle provider has not run on a Databricks workspace, so Databricks is not recorded as a provider host",
+        "Databricks is recorded as a host for the PostgreSQL deployment ledger only (batten.postgres.platform: shared claims, append-only receipts, the ownership lease; its store tests ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity and as a Databricks App's service principal (it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API)). The Databricks bundle provider (`batten.platform.databricks`) has not run on a Databricks workspace",
         "No destroy, ownership transfer or schema migration; removing an app retains its assets, and the Databricks provider has no delete path",
         "Initialization is minimal: one provider-run step per phase (a job in the bundle) and no migration phases",
         "Plans are checked for staleness by a hash of the markers and live job, pipeline, schema and volume state the provider reads, not by native object versions",
@@ -619,6 +626,13 @@
         {
           "host": "local",
           "name": "batten.platform.local",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
+          "name": "batten.postgres.platform",
           "majors": [
             1
           ]
@@ -642,7 +656,7 @@
         "tests/services"
       ],
       "gaps": [
-        "The PostgreSQL binding store (batten.postgres.services) is built and admitted by the Databricks host with an operator-pinned catalog, but has not run on a Databricks workspace and has no databricks provider entry yet; the host has no operator command to issue and activate bindings",
+        "The PostgreSQL binding store (batten.postgres.services) is the Databricks provider: its store tests (immutable revisions, activation log) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity and as a Databricks App's service principal (it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). The host admits it with an operator-pinned catalog but has not served it on a workspace, and has no operator command to issue and activate bindings",
         "Graph discovery through Arras is not built: the catalog snapshot is supplied by the operator as records",
         "No transport accessors: a binding yields the transport, its pinned profile and an opaque resource, and the transport's own capability does the call",
         "No retirement check for active dependents and no drain or replacement flow",
@@ -663,6 +677,13 @@
         },
         {
           "host": "local",
+          "name": "batten.postgres.services",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
           "name": "batten.postgres.services",
           "majors": [
             1
@@ -904,7 +925,7 @@
         "Only SMTP and a generic HTTPS JSON backend ship; no vendor adapter and no OAuth-flow backend",
         "Idempotency keys survive a restart only with the PostgreSQL send ledger, which the local host does not build; the local ledger is in memory",
         "Delivery is at-least-once: a crash after the provider accepted can send again once the claim lease ends",
-        "The Databricks host admits notification channels over the PostgreSQL send ledger, tested with fakes and a native PostgreSQL only; never run on a workspace, and whether an app can reach a mail or chat API through the workspace egress policy is unmeasured",
+        "The PostgreSQL send ledger (batten.postgres.notify) is the Databricks provider of the idempotency and rate state: its store tests (claims, lease reclaim, rate windows) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity and as a Databricks App's service principal (it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). The Databricks host admitting channels over it has not run on a workspace, and whether an app can reach a mail or chat API through the workspace egress policy is unmeasured",
         "Windows in the PostgreSQL ledger are fixed buckets, so a ceiling may admit up to twice its count across a bucket boundary",
         "Recipients are single identities; groups are not built",
         "Delivery tracking beyond accepted or refused is outside version 1"
@@ -924,6 +945,13 @@
         {
           "host": "local",
           "name": "batten.notify.https",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
+          "name": "batten.postgres.notify",
           "majors": [
             1
           ]
@@ -948,8 +976,8 @@
       ],
       "gaps": [
         "The local host runs one process with no relay; `publish` returns the viewers reached on the publishing instance only, so 0 does not mean nobody is watching",
-        "On several Databricks instances a message is held in the store schema for up to 30 s so other instances can deliver it, and a message purged before an instance read it is lost without a signal; never run on a workspace",
-        "Realtime is wired into the deployed Databricks host and tested with fakes only; never run on a workspace, so the Databricks proxy's handling of a long-lived event stream is unmeasured",
+        "On several Databricks instances a message is held in the store schema for up to 30 s so other instances can deliver it, and a message purged before an instance read it is lost without a signal. The relay's store tests (batten.postgres.realtime) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity and as a Databricks App's service principal (it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API); no relay ran with several App instances, so cross-instance delivery on a workspace is unmeasured",
+        "Realtime is wired into the deployed Databricks host and tested there with fakes only; the event stream on Databricks Apps never ran, so the proxy's handling of a long-lived event stream is unmeasured. Only the PostgreSQL relay is recorded as a Databricks provider; `batten.realtime.sse` is not",
         "Payload types are checked by a host validator or as bounded JSON, not by UMF types",
         "The browser client does not yet subscribe; browser-client is designed only"
       ],
@@ -961,6 +989,13 @@
         {
           "host": "local",
           "name": "batten.realtime.sse",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
+          "name": "batten.postgres.realtime",
           "majors": [
             1
           ]
@@ -1176,7 +1211,7 @@
         "Service use is one request for the declared consumer, not one per requirement, because the catalog is operator-supplied",
         "Platform plan approval and service binding (`may_bind`) are operator actions with their own records, not decisions in this ledger",
         "Approvers decide through the operator CLI (`batten-databricks permissions`) or the approval app, whose roles are a static table pinned by SHA-256; workspace groups do not confer roles; there is no approver notification, and the app uses the default policy, so a host with a custom policy must be approved by an app configured alike",
-        "Neither the approval app nor the CLI has run on a Databricks workspace; Databricks is not recorded as a provider host",
+        "The PostgreSQL ledger store (batten.postgres.permissions) is the Databricks provider of the ledger: a ledger over it took twenty-five decisions on each of four instances without a lost or duplicate event, and the sequence and keyed MAC round trip passed, ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity and as a Databricks App's service principal (it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). Not run there: the ledger integrity tests (they forge rows as a superuser) and the operator tests, and neither the approval app nor the CLI has run on a Databricks workspace",
         "Local default-allow (`default_allow`, `LOCAL_POLICY`) is a library call, and the local host profile's `permissions` section turns it on; the command line has no flag for it",
         "The audit frame does not yet carry the grant ID; `permissions orphans` lists applications absent from the operator's live list and `permissions prune` ends what they hold, by explicit command only",
         "Approver identity and roles are supplied by the host; there is no federated approver for resource owners outside the operator",
@@ -1190,6 +1225,13 @@
         {
           "host": "local",
           "name": "batten.permissions.sqlite",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
+          "name": "batten.postgres.permissions",
           "majors": [
             1
           ]
@@ -1214,7 +1256,7 @@
       ],
       "gaps": [
         "Ranking is exact on both providers (a scan of the collection per query), so it suits corpora of tens of thousands of items; no approximate index exists",
-        "The pgvector provider (batten.postgres.vector) has not run on a Databricks workspace: it is built and admitted by the Databricks host but has no databricks provider entry yet. A Lakebase PostgreSQL 18 project offers both `vector` and `lakebase_vector` as available extensions (probe, 2026-12-08); the provider has not created either",
+        "The pgvector provider (batten.postgres.vector) is the Databricks provider: its store tests ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity and as a Databricks App's service principal (it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API), with `CREATE EXTENSION vector` accepted on a Lakebase PostgreSQL 18 project (which also offers `lakebase_vector`; the provider uses `vector`). The deployed Databricks host serving vector search has not run on a workspace",
         "The SQLite provider is single-machine; the PostgreSQL provider has no per-collection item cap",
         "Item access is an explicit list of reader identities supplied by the caller; deriving it from a source record's grants is not built",
         "Vectors only: Batten does not produce embeddings, and keyword search is not part of this interface"
@@ -1233,6 +1275,13 @@
         },
         {
           "host": "local",
+          "name": "batten.postgres.vector",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
           "name": "batten.postgres.vector",
           "majors": [
             1
@@ -1354,7 +1403,7 @@
       "gaps": [
         "No guide",
         "Graph store not built",
-        "Probed on the dev workspace (2026-12-08) from a serverless job: migrate as the workspace identity, a ConnectionSource over verify-full (it needs `sslrootcert` naming the operating system bundle; `sslrootcert=system` fails with psycopg's bundled libpq), a fresh credential per connection across three connection lifetimes with no prepared statements, the first call after the endpoint suspended, and the permissions ledger round trip. The project must be created with `pg_version` 18, which Lakebase accepts. The store tests ran on the dev workspace's Lakebase (2026-12-09, serverless job, PostgreSQL 18, one identity, a database per test): messaging, notify, realtime, vector, service binding, platform ledger and the concurrency suite. Across five runs the suite passed whenever every test database was ready: 59 passed on the last run. Earlier runs lost one to six connection-heavy tests each, always while setting up a database created for that test (`StoreUnavailable`, `SSL connection has been closed unexpectedly`). The cause is the first connection to a just-created database: 2 of 50 took about 15 s, the stores' default acquire timeout is 5 s, and the server itself is not the limit (`max_connections` 225, 128 simultaneous connections accepted). The fixture now connects once, with retries, before a test starts. A store that opens a pool on a new database right after creating it should allow for that wait. Not run there: the ledger integrity tests (they forge rows as a superuser) and the provisioning, privilege and migration tests (they need a separate provisioner login)"
+        "Probed on the dev workspace (2026-12-08) from a serverless job: migrate as the workspace identity, a ConnectionSource over verify-full (it needs `sslrootcert` naming the operating system bundle; `sslrootcert=system` fails with psycopg's bundled libpq), a fresh credential per connection across three connection lifetimes with no prepared statements, the first call after the endpoint suspended, and the permissions ledger round trip. The project must be created with `pg_version` 18, which Lakebase accepts. The store tests ran on the dev workspace's Lakebase (2026-12-09, serverless job, PostgreSQL 18, one identity, a database per test): messaging, notify, realtime, vector, service binding, platform ledger and the concurrency suite. Across five runs the suite passed whenever every test database was ready: 59 passed on the last run. Earlier runs lost one to six connection-heavy tests each, always while setting up a database created for that test (`StoreUnavailable`, `SSL connection has been closed unexpectedly`). The cause is the first connection to a just-created database: 2 of 50 took about 15 s, the stores' default acquire timeout is 5 s, and the server itself is not the limit (`max_connections` 225, 128 simultaneous connections accepted). The fixture now connects once, with retries, before a test starts. A store that opens a pool on a new database right after creating it should allow for that wait. Not run there: the ledger integrity tests (they forge rows as a superuser) and the provisioning, privilege and migration tests (they need a separate provisioner login). The same store tests (52 across messaging, notify, realtime, vector, service binding, platform ledger and concurrency) then passed as a Databricks App's service principal (2026-12-09; `scripts/workspace_apps.py --pytest`): the App's Python 3.11 image, a login that cannot CREATE DATABASE until the Lakebase role API grants CREATEDB, and a template database a serverless job migrates for it. Relational UMF tables are still refused on Lakebase (DocumentDrivenDX/umf#201)."
       ]
     },
     {
