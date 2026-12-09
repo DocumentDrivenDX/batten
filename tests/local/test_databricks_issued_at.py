@@ -1,0 +1,24 @@
+"""A hosted job run carries its start as the `issued_at` a `/2` write requires."""
+
+from __future__ import annotations
+
+import pytest
+from batten.hosting.databricks._job import request_from, utc_instant
+
+
+def test_a_run_start_becomes_a_utc_instant_with_a_z() -> None:
+    assert utc_instant("2026-12-09T03:00:00.123+00:00") == "2026-12-09T03:00:00.123Z"
+    assert utc_instant("2026-12-09T05:00:00+02:00") == "2026-12-09T03:00:00.000Z"
+    assert utc_instant("") is None
+
+
+@pytest.mark.parametrize("text", ["yesterday", "2026-12-09T03:00:00"])
+def test_a_value_that_is_not_an_instant_is_refused(text: str) -> None:
+    with pytest.raises(ValueError):
+        utc_instant(text)
+
+
+def test_the_request_keeps_the_start_so_a_retry_resends_it_unchanged() -> None:
+    request = request_from("approve", "{}", "k", "1", "ana", "2026-12-09T03:00:00Z")
+    assert request.issued_at == "2026-12-09T03:00:00.000Z"
+    assert request_from("approve", "{}", "k", "1", "ana").issued_at is None

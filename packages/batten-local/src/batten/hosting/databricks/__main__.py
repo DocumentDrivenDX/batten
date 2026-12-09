@@ -140,9 +140,11 @@ async def invoke(request: Request) -> Response:
         value.get("key"),
         value.get("phase", "invoke"),
     )
+    issued_at, cursor = value.get("issued_at"), value.get("cursor")
     if (
-        not set(value) <= {"inputs", "key", "phase"}
+        not set(value) <= {"inputs", "key", "phase", "issued_at", "cursor"}
         or not isinstance(inputs, dict)
+        or not all(v is None or isinstance(v, str) for v in (issued_at, cursor))
         or (key is not None and not isinstance(key, str))
         or not isinstance(phase, str)
         or phase not in ("invoke", "observe")
@@ -154,12 +156,15 @@ async def invoke(request: Request) -> Response:
         actor,
         key,
         phase,
+        issued_at=cast("str | None", issued_at),
+        cursor=cast("str | None", cursor),
     )
     result = await call_in_scope(request.app.state.host, call, request.app.state.scoped)
     statuses = {
         "denied": 403,
         "invalid": 400,
         "precondition_failed": 409,
+        "not_found": 404,
         "unavailable": 503,
         "uncertain": 202,
     }
@@ -365,11 +370,17 @@ def job_command(argv: list[str]) -> int:
     parser.add_argument("--run-key", default="")
     parser.add_argument("--run-id", default="")
     parser.add_argument("--started-by", default="")
+    parser.add_argument("--issued-at", default="")
     args = parser.parse_args(argv)
     try:
         admitted = admit(args.bundle, args.deployment)
         request = request_from(
-            args.function, args.inputs, args.run_key, args.run_id, args.started_by
+            args.function,
+            args.inputs,
+            args.run_key,
+            args.run_id,
+            args.started_by,
+            args.issued_at,
         )
         dsn = require_tls_dsn(os.environ["BATTEN_DATABASE_URL"])
         audit = Path(os.environ["BATTEN_AUDIT_DIRECTORY"])
