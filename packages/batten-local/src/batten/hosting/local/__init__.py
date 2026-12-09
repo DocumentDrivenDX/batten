@@ -46,7 +46,7 @@ from batten.realtime.sse import audit_to, events_route
 from batten.runtime import create_host
 from batten.storage import StorageProvider
 from batten.tables import TablePort
-from batten.umf_postgres.local import LocalTables, initialize
+from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initialize
 from starlette.applications import Starlette
 from starlette.routing import BaseRoute
 
@@ -286,7 +286,7 @@ class LocalRuntime:
             self.capabilities.permissions.job_access,
         )
 
-    async def initialize(self) -> None:
+    async def initialize(self, *, prepared: PreparedLocalInstall | None = None) -> None:
         app = self.application
         await initialize(
             self.settings.data,
@@ -294,6 +294,7 @@ class LocalRuntime:
             app.database,
             app.native_people,
             app.memberships,
+            prepared=prepared,
         )
         if self._broker is not None and self._audiences is not None:
             write_audiences(self.settings.data / AUDIENCES_FILE, self._audiences)

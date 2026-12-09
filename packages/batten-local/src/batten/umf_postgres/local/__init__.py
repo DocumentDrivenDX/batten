@@ -16,6 +16,8 @@ from batten.umf_postgres import NativeBinding, UmfTableProvider, create_umf_prov
 from opentelemetry.trace import TracerProvider
 from pgserver.postgres_server import get_server
 
+from ._local_install import PreparedLocalInstall
+
 if TYPE_CHECKING:
     from umf_access.unified import AsyncSession, SessionIdentity
 
@@ -37,7 +39,18 @@ async def initialize(
     configuration: dict[str, object],
     people: dict[str, str],
     memberships: dict[str, list[str]],
+    *,
+    prepared: PreparedLocalInstall | None = None,
 ) -> None:
+    if prepared is not None:
+        from ._local_install import install_local
+
+        await settled(
+            lambda: install_local(
+                data, model, configuration, people, memberships, prepared
+            )
+        )
+        return
     from ._deployment import initialize as initialize_sync
 
     await settled(
@@ -142,4 +155,4 @@ class LocalTables:
             self.server = None
 
 
-__all__ = ["LocalTables", "UmfTableProvider", "initialize"]
+__all__ = ["LocalTables", "PreparedLocalInstall", "UmfTableProvider", "initialize"]

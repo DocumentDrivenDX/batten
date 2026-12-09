@@ -46,7 +46,13 @@ else:
             raise ValueError(str(error)) from None
 
 
-def store(admin: Any, metadata: dict[str, Any], login: str) -> None:
+def store(
+    admin: Any,
+    metadata: dict[str, Any],
+    login: str | None,
+    *,
+    person_roles: tuple[str, ...] = (),
+) -> None:
     admin.execute(
         sql.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(sql.Identifier(META_SCHEMA))
     )
@@ -63,6 +69,14 @@ def store(admin: Any, metadata: dict[str, Any], login: str) -> None:
         ).format(sql.Identifier(META_SCHEMA)),
         (Jsonb(metadata),),
     )
+    if login is None:
+        return
+    for role in person_roles:
+        admin.execute(
+            sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
+                sql.Identifier(role), sql.Identifier(login)
+            )
+        )
     admin.execute(
         sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
             sql.Identifier(META_SCHEMA), sql.Identifier(login)
@@ -101,7 +115,7 @@ def install(
     *,
     artifact_digest: str,
     approved: str,
-    login: str,
+    login: str | None,
     people: dict[str, str],
     memberships: dict[str, list[str]],
     adopt_roles: bool = False,
@@ -159,12 +173,6 @@ def install(
             people=people,
         )
         if result["status"] != "already-applied":
-            for role in people.values():
-                admin.execute(
-                    sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
-                        sql.Identifier(role), sql.Identifier(login)
-                    )
-                )
             store(
                 admin,
                 {
@@ -176,6 +184,7 @@ def install(
                     "reference": result["installationReference"],
                 },
                 login,
+                person_roles=tuple(people.values()),
             )
     return str(result["headDigest"])
 

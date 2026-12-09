@@ -23,6 +23,15 @@ Starting or reloading an application preserves records. Migration and reset are 
 
 Fabricated identity is restricted to local hosting. A local configuration is not evidence of deployed identity or service behavior.
 
+For a compiler-free local PostgreSQL install, use `batten tables-install BUNDLE`
+with the pinned `umf-migration-runtime` wheel. Supply `--data DIRECTORY`,
+`--prepared-migration FILE --artifact-sha256 A --binding FILE --binding-sha256 B
+--approve-digest D`, and `--config FILE --config-sha256 C`. The config contains
+`configuration`, `people`, and `memberships`. The command checks the bundle's
+exact source and writes a fresh database and installation reference. The
+configured generated host can then use that reference when binding the table
+runtime.
+
 ## Run a standalone service
 
 In the standalone pattern, Batten owns its service lifecycle inside operator-managed infrastructure. The operator supplies authenticated identity, approved providers and resources.

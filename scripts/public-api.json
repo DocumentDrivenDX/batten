@@ -131,6 +131,7 @@
   ],
   "batten.umf_postgres.local": [
     "LocalTables",
+    "PreparedLocalInstall",
     "UmfTableProvider",
     "initialize"
   ],

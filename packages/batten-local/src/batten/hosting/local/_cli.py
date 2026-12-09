@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 from dataclasses import asdict
+from hashlib import sha256
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,10 +17,11 @@ from batten.asgi import AppListing
 from batten.contracts import OperationCall
 from batten.tables import TablePort
 from batten.tables.execution import TableExecution
+from batten.umf_postgres.local import PreparedLocalInstall, initialize
 
 from . import LocalApplication, LocalRuntime, LocalSettings
 from ._app_cli import run_bundled_app
-from ._bundle import Bundle, archive_files, load_bundle, parse_json
+from ._bundle import Bundle, archive_files, load_bundle, parse_json, read_application
 from ._prepared_cli import run_prepared
 from ._server import ReadyServer
 
@@ -154,9 +156,55 @@ async def _run(args: argparse.Namespace) -> int:
             await runtime.aclose()
 
 
+def _artifact(path: Path) -> bytes:
+    size = 32 * 1024 * 1024
+    with path.open("rb") as source:
+        payload = source.read(size + 1)
+    if not payload or len(payload) > size:
+        raise ValueError("prepared table artifact size differs")
+    return payload
+
+
+async def _tables_install(args: argparse.Namespace) -> int:
+    _, source, _ = read_application(args.bundle)
+    settings = _artifact(args.config)
+    if sha256(settings).hexdigest() != args.config_sha256:
+        raise ValueError("prepared role settings digest differs")
+    config = parse_json(settings.decode("utf-8"))
+    if not isinstance(config, dict) or set(config) != {
+        "configuration",
+        "people",
+        "memberships",
+    }:
+        raise ValueError(
+            "local role settings require configuration, people, and memberships"
+        )
+    prepared = PreparedLocalInstall(
+        _artifact(args.prepared_migration),
+        args.artifact_sha256,
+        _artifact(args.binding),
+        args.binding_sha256,
+        args.approve_digest,
+    )
+    with TemporaryDirectory(prefix="batten-install-") as directory:
+        root = Path(directory)
+        model = root / "application.umf.json"
+        model.write_bytes(source)
+        await initialize(
+            args.data.resolve(),
+            model,
+            config["configuration"],
+            config["people"],
+            config["memberships"],
+            prepared=prepared,
+        )
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="batten")
-    run = parser.add_subparsers(dest="command", required=True).add_parser("run")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run")
     run.add_argument("bundle", type=Path)
     run.add_argument("--data", type=Path)
     run.add_argument("--port", type=int, default=8820)
@@ -181,9 +229,23 @@ def main() -> None:
     run.add_argument("--inputs", default="{}")
     run.add_argument("--key")
     run.add_argument("--phase", choices=("invoke", "observe"), default="invoke")
+    install = commands.add_parser(
+        "tables-install", help="install approved PostgreSQL table artifacts"
+    )
+    install.add_argument("bundle", type=Path)
+    install.add_argument("--data", type=Path, required=True)
+    install.add_argument("--config", type=Path, required=True)
+    install.add_argument("--config-sha256", required=True)
+    install.add_argument("--prepared-migration", type=Path, required=True)
+    install.add_argument("--artifact-sha256", required=True)
+    install.add_argument("--binding", type=Path, required=True)
+    install.add_argument("--binding-sha256", required=True)
+    install.add_argument("--approve-digest", required=True)
     args = parser.parse_args()
     try:
-        status = asyncio.run(_run(args))
+        status = asyncio.run(
+            _tables_install(args) if args.command == "tables-install" else _run(args)
+        )
     except (OSError, ValueError, RecursionError) as error:
         parser.exit(1, f"batten: {error}\n")
     raise SystemExit(status)
