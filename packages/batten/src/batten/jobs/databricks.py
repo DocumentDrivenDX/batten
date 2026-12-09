@@ -29,6 +29,17 @@ from batten.jobs import (
     to_quartz,
 )
 
+# Set by the backend per job; a caller's value would change when or how a job starts.
+RESERVED = frozenset({
+    "name",
+    "tasks",
+    "parameters",
+    "schedule",
+    "trigger",
+    "continuous",
+    "timeout_seconds",
+    "max_concurrent_runs",
+})
 PARAMETERS = ("function", "inputs", "run_key", "started_by")
 _QUEUED = {"PENDING", "QUEUED", "BLOCKED", "WAITING_FOR_RETRY"}
 _RUNNING = {"RUNNING", "TERMINATING"}
@@ -173,8 +184,10 @@ class DatabricksJobs:
         self._ids: dict[str, int] = {}
         self._max_input_bytes = max_input_bytes
         # Job-level fields a task cannot carry, such as `environments` for serverless
-        # compute, `run_as` or `tags`. They never override name, tasks, parameters or schedule.
+        # compute, `run_as` or `tags`. Fields the backend owns are refused (RESERVED).
         self._extra = dict(job_settings or {})
+        if RESERVED & self._extra.keys():
+            raise ValueError("job_settings names a field the backend owns")
 
     def _call(self, method: str, *args: object, **kwargs: object) -> object:
         return getattr(self._api, method)(*args, **kwargs)

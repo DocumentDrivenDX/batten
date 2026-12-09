@@ -44,6 +44,9 @@ def connection_checks(
             "select version, cipher from pg_stat_ssl where pid = pg_backend_pid()"
         ).fetchone()
     result("verify-full connect", who == (user,), f"{tls}")
+    result(
+        "TLS 1.2 or later", tls is not None and tls[0] in ("TLSv1.2", "TLSv1.3"), tls
+    )
     for _ in range(4):
         with host.session() as db:
             db.execute("select 1")
@@ -60,6 +63,7 @@ def rejection_checks(endpoint: Any, config: dict[str, str], real: str) -> None:
     from batten.umf_postgres.hosted import lakebase_connection
 
     flipped = real[:-4] + ("AAAA" if real[-4:] != "AAAA" else "BBBB")
+    seen: dict[str, tuple[str | None, str]] = {}
     for label, token in (("not a JWT", "not-a-token"), ("signature altered", flipped)):
         try:
             psycopg.connect(
@@ -72,8 +76,19 @@ def rejection_checks(endpoint: Any, config: dict[str, str], real: str) -> None:
                 connect_timeout=10,
             )
         except psycopg.OperationalError as error:
-            first = str(error).strip().splitlines()[0][:160]
-            print("REJECTION", label, repr(error.sqlstate), repr(first), flush=True)
+            seen[label] = (error.sqlstate, str(error))
+    jwt, oauth = (
+        seen.get("not a JWT", (None, "")),
+        seen.get("signature altered", (None, "")),
+    )
+    result(
+        "rejection messages: no SQLSTATE, 'not a valid JWT' and 'OAuth: User is not authorized'",
+        jwt[0] is None
+        and oauth[0] is None
+        and "not a valid JWT" in jwt[1]
+        and "OAuth: User is not authorized" in oauth[1],
+        {k: v[0] for k, v in seen.items()},
+    )
     calls: list[str] = []
 
     def stale(name: str) -> str:
@@ -107,7 +122,13 @@ def rejection_checks(endpoint: Any, config: dict[str, str], real: str) -> None:
 
 def mint_checks(client: Any, endpoint: str) -> None:
     expiry = client.postgres.generate_database_credential(endpoint=endpoint)
-    result("expire_time present", expiry.expire_time is not None, expiry.expire_time)
+    seconds = getattr(expiry.expire_time, "seconds", None)
+    left = None if seconds is None else seconds - time.time()
+    result(
+        "expire_time within 25 minutes to 2 hours",
+        left is not None and 1500 < left < 7200,
+        None if left is None else f"{left:.0f}s",
+    )
     started, errors = time.monotonic(), 0
     for _ in range(40):
         try:
@@ -115,8 +136,8 @@ def mint_checks(client: Any, endpoint: str) -> None:
         except Exception as error:
             errors += 1
             print("mint error", type(error).__name__, str(error)[:80], flush=True)
-    seconds = time.monotonic() - started
-    result("40 sequential mints", errors == 0, f"{seconds:.1f}s, {errors} errors")
+    elapsed = time.monotonic() - started
+    result("40 sequential mints", errors == 0, f"{elapsed:.1f}s, {errors} errors")
 
 
 def main() -> int:

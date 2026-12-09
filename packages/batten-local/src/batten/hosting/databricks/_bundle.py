@@ -36,6 +36,9 @@ DEFINITION = (
     "owner",
     "volume_type",
     "storage_location",
+    "storage_root",
+    "properties",
+    "enable_predictive_optimization",
 )
 
 

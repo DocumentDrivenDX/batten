@@ -9,7 +9,10 @@ import asyncio
 import base64
 import os
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 
 from batten.governed import Delete, GovernedError, Insert, Select, Update
 from batten.governed.databricks import DatabricksSql
@@ -21,6 +24,7 @@ from databricks.sdk.errors import NotFound
 from databricks.sdk.service import compute, jobs
 from databricks.sdk.service.sql import StatementParameterListItem
 
+PREFIX = "batten-test-"
 Report = Callable[[str, bool, object], None]
 DONE = ("succeeded", "failed", "cancelled", "timed_out")
 
@@ -114,9 +118,13 @@ def sql_probe(w: WorkspaceClient, warehouse: str, table: str, report: Report) ->
         report("sql: delete", removed.affected == 1, removed.affected)
         try:
             await run(Select(table + "_missing", ("id",), {}))
-            report("sql: a missing table is refused", False, "no error")
+            report("sql: a missing table is `unavailable`", False, "no error")
         except GovernedError as error:
-            report("sql: a missing table is refused", True, error.code)
+            report(
+                "sql: a missing table is `unavailable`",
+                error.code == "unavailable",
+                error.code,
+            )
 
     ddl(
         f"CREATE TABLE {table} (id STRING, qty BIGINT, price DOUBLE, active BOOLEAN, note STRING)"
@@ -227,10 +235,19 @@ async def jobs_probe(
         cancelled is not None and cancelled.state == "cancelled",
         cancelled and cancelled.code,
     )
+    missing = (
+        1  # run ids on a workspace are large; the platform answers this one NotFound
+    )
+    try:
+        w.jobs.get_run(missing)
+        platform_says_missing = False
+    except NotFound:
+        platform_says_missing = True
     report(
-        "jobs: an unknown run is None, not an error",
-        await backend.get("slow", "12345") is None
-        and await backend.cancel("slow", "12345") is None,
+        "jobs: an unknown run is None, not an error (the platform raises NotFound)",
+        platform_says_missing
+        and await backend.get("slow", str(missing)) is None
+        and await backend.cancel("slow", str(missing)) is None,
         "",
     )
     fired = await backend.schedule_runs("every5", 5)
@@ -240,9 +257,49 @@ async def jobs_probe(
         await asyncio.sleep(5)
         fired = await backend.schedule_runs("every5", 5)
     report(
-        "jobs: the */5 schedule fired a run",
-        bool(fired) and fired[0].origin == "schedule",
+        "jobs: the */5 schedule fired a run that started",
+        bool(fired) and fired[0].state in {"running", "succeeded"},
         [(r.state, r.origin) for r in fired],
+    )
+
+
+def files_probe(w: WorkspaceClient, volume_root: str, report: Report) -> None:
+    """What Files API 2.0 does with the conditions the adapter refuses: `If-None-Match` is
+    ignored, and `overwrite=false` is an atomic create-only (one winner among concurrent writes)."""
+    base = f"{w.config.host}/api/2.0/fs/files{volume_root}/{PREFIX}raw"
+
+    def put(
+        name: str, body: bytes, query: str, headers: dict[str, str] | None = None
+    ) -> int:
+        request = urllib.request.Request(
+            f"{base}/{name}?{query}",
+            data=body,
+            method="PUT",
+            headers={**w.config.authenticate(), **(headers or {})},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=60) as reply:
+                return int(reply.status)
+        except urllib.error.HTTPError as error:
+            return int(error.code)
+
+    put("a.txt", b"one", "overwrite=true")
+    code = put("a.txt", b"two", "overwrite=true", {"If-None-Match": "*"})
+    report(
+        "files 2.0: If-None-Match is ignored (the overwrite succeeds)",
+        code in (200, 204),
+        code,
+    )
+    with ThreadPoolExecutor(8) as pool:
+        codes = sorted(
+            pool.map(
+                lambda n: put("race.txt", f"w{n}".encode(), "overwrite=false"), range(8)
+            )
+        )
+    report(
+        "files 2.0: overwrite=false is an atomic create-only (one winner of eight, the rest 409)",
+        sum(c in (200, 204) for c in codes) == 1 and codes.count(409) == 7,
+        codes,
     )
 
 

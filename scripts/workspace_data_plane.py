@@ -27,10 +27,13 @@ import sys
 import tarfile
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from databricks.sdk import WorkspaceClient
 from probes.data_plane import (
+    files_probe,
     jobs_probe,
     run_as_probe,
     secrets_probe,
@@ -50,6 +53,16 @@ from workspace_stores import (
 PROFILE = "ashlar-dev"
 WAREHOUSE = "dev-default-serverless"
 PROBES = ROOT / "scripts/probes"
+LAKEBASE_CHECKS = (
+    "verify-full connect",
+    "TLS 1.2 or later",
+    "one mint serves five connections",
+    "invalidate re-mints",
+    "rejection messages",
+    "rejected password: invalidate and retry once",
+    "expire_time within",
+    "40 sequential mints",
+)
 failures: list[str] = []
 
 
@@ -125,21 +138,22 @@ def create(profile: str, names: Names, user: str) -> None:
         ("entry.py", "import sys\nprint('batten-test-entry', sys.argv[1:])\n"),
         ("sleep.py", "import time\ntime.sleep(300)\n"),
     ):
-        local = Path(tempfile.mkdtemp(prefix="batten-entry-")) / name
-        local.write_text(text)
-        databricks(
-            profile,
-            "workspace",
-            "import",
-            f"{entry}/{name}",
-            "--file",
-            str(local),
-            "--format",
-            "RAW",
-            "--language",
-            "PYTHON",
-            "--overwrite",
-        )
+        with tempfile.TemporaryDirectory(prefix="batten-entry-") as folder:
+            local = Path(folder) / name
+            local.write_text(text)
+            databricks(
+                profile,
+                "workspace",
+                "import",
+                f"{entry}/{name}",
+                "--file",
+                str(local),
+                "--format",
+                "RAW",
+                "--language",
+                "PYTHON",
+                "--overwrite",
+            )
 
 
 def volumes(profile: str, names: Names, host: str) -> None:
@@ -168,14 +182,19 @@ def volumes(profile: str, names: Names, host: str) -> None:
             print(done.stdout.strip())
             report(
                 f"volumes: Files API {api}, part cap {cap} MB",
-                done.returncode == 0 or api == "3.0",
-                f"exit {done.returncode}",
+                done.returncode == 0 or (api == "3.0" and "denied" in done.stdout),
+                f"exit {done.returncode}"
+                + (", refused as denied" if api == "3.0" else ""),
             )
 
 
 def lakebase_job(profile: str, names: Names, user: str) -> None:
     """`batten.lakebase` from a serverless job: Lakebase answers only inside the workspace."""
-    folder = Path(tempfile.mkdtemp(prefix="batten-lakebase-"))
+    with tempfile.TemporaryDirectory(prefix="batten-lakebase-") as scratch:
+        lakebase_run(profile, names, user, Path(scratch))
+
+
+def lakebase_run(profile: str, names: Names, user: str, folder: Path) -> None:
     with tarfile.open(folder / "sources.tar.gz", "w:gz") as tar:
         for path in (
             "packages/batten/src",
@@ -250,6 +269,7 @@ def lakebase_job(profile: str, names: Names, user: str) -> None:
     run = json.loads(
         databricks(profile, "jobs", "submit", "--no-wait", "--json", json.dumps(body))
     )["run_id"]
+    state: dict[str, Any] = {}
     for _ in range(90):
         state = json.loads(databricks(profile, "jobs", "get-run", str(run)))
         if state["state"]["life_cycle_state"] in {
@@ -259,16 +279,22 @@ def lakebase_job(profile: str, names: Names, user: str) -> None:
         }:
             break
         time.sleep(10)
+    else:
+        databricks(profile, "jobs", "cancel-run", str(run), check=False)
     task = state["tasks"][0]["run_id"]
     logs = json.loads(
         databricks(profile, "jobs", "get-run-output", str(task), check=False) or "{}"
     ).get("logs", "")
     print(logs)
     lines = [line for line in logs.splitlines() if line.startswith("RESULT ")]
-    report("lakebase: the job ran and printed its results", bool(lines), len(lines))
-    for line in lines:
+    result = state.get("state", {}).get("result_state")
+    report("lakebase: the job succeeded", result == "SUCCESS", result)
+    for expected in LAKEBASE_CHECKS:
+        found = [line for line in lines if expected in line]
         report(
-            "lakebase: " + line.split(" ", 2)[2][:90], line.startswith("RESULT ok"), ""
+            f"lakebase: {expected}",
+            bool(found) and all(line.startswith("RESULT ok") for line in found),
+            found[0][:100] if found else "never ran",
         )
 
 
@@ -277,6 +303,7 @@ def probe(profile: str, names: Names, user: str, stage: Path) -> None:
     host = str(w.config.host)
     warehouse = next(x.id for x in w.warehouses.list() if x.name == WAREHOUSE)
     volumes(profile, names, host)
+    files_probe(w, names.volume_root, report)
     asyncio.run(secrets_probe(w, names.scope, report))
     sql_probe(w, str(warehouse), names.table, report)
     entry = names.folders(user)[0]
@@ -287,16 +314,25 @@ def probe(profile: str, names: Names, user: str, stage: Path) -> None:
     lakebase_job(profile, names, user)
 
 
-def cleanup(profile: str, names: Names, user: str) -> list[str]:
-    w = WorkspaceClient(profile=profile)
+def attempt(label: str, call: Callable[[], object]) -> None:
+    """One cleanup step; a failure is printed and the rest still run."""
+    try:
+        call()
+    except Exception as error:
+        print(f"cleanup: {label} failed: {type(error).__name__}", flush=True)
+
+
+def delete_jobs(w: WorkspaceClient, names: Names) -> None:
+    prefixes = (names.jobs, f"{PREFIX}assets-init-{names.token}")
     for job in w.jobs.list():
         name = job.settings.name if job.settings else ""
-        if (
-            job.job_id
-            and name
-            and name.startswith((names.jobs, f"{PREFIX}assets-init-{names.token}"))
-        ):
-            w.jobs.delete(job.job_id)
+        if job.job_id and name and name.startswith(prefixes):
+            attempt(f"job {name}", lambda j=job.job_id: w.jobs.delete(j))
+
+
+def cleanup(profile: str, names: Names, user: str) -> list[str]:
+    w = WorkspaceClient(profile=profile)
+    attempt("jobs", lambda: delete_jobs(w, names))
     steps = [
         ("apps", "delete", names.app),
         ("secrets", "delete-scope", names.scope),

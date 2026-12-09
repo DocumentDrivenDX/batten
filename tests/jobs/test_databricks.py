@@ -274,7 +274,7 @@ def test_sdk_factories_use_the_module_the_host_passes():
     assert json.dumps({}) == "{}"
 
 
-async def test_job_settings_reach_every_job_without_overriding_what_the_backend_owns():
+async def test_job_settings_reach_every_job():
     api = Api()
     environments = [
         {"environment_key": "serverless", "spec": {"environment_version": "3"}}
@@ -285,14 +285,30 @@ async def test_job_settings_reach_every_job_without_overriding_what_the_backend_
         "batten-app",
         JOBS,
         SCHEDULES,
-        job_settings={"environments": environments, "name": "ignored", "tasks": []},
+        job_settings={"environments": environments, "run_as": {"user_name": "ana"}},
     )
-    ids = await db.declare()
-    for name, job_id in ids.items():
+    for job_id in (await db.declare()).values():
         settings = api.jobs[job_id].settings
         assert settings.environments == environments
-        assert settings.name == name
-        assert settings.tasks
+        assert settings.run_as == {"user_name": "ana"}
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "name",
+        "tasks",
+        "parameters",
+        "schedule",
+        "trigger",
+        "continuous",
+        "timeout_seconds",
+        "max_concurrent_runs",
+    ],
+)
+def test_job_settings_cannot_set_what_the_backend_owns(key):
+    with pytest.raises(ValueError):
+        DatabricksJobs(Api(), Factories(), "batten-app", JOBS, job_settings={key: 1})
 
 
 async def test_a_run_read_back_keeps_its_key_and_starter_and_an_unknown_run_is_none():

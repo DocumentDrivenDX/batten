@@ -190,5 +190,12 @@ async def test_a_schema_or_volume_fingerprint_ignores_the_timestamps_the_platfor
         body["updated_at"], body["updated_by"] = 2, "y"
     after = await api.resources(found)
     assert before == after and all(state is not None for state in after.values())
-    bodies["/api/2.1/unity-catalog/schemas/lab.s"]["owner"] = "bob"
-    assert (await api.resources(found))["schemas.s"] != before["schemas.s"]
+    for field, value in (
+        ("owner", "bob"),
+        ("properties", {"k": "v"}),
+        ("storage_root", "abfss://x"),
+    ):
+        bodies["/api/2.1/unity-catalog/schemas/lab.s"][field] = value
+        assert (await api.resources(found))["schemas.s"] != before["schemas.s"]
+        del bodies["/api/2.1/unity-catalog/schemas/lab.s"][field]
+        bodies["/api/2.1/unity-catalog/schemas/lab.s"]["owner"] = "ana"
