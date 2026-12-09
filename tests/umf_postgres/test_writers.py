@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
+from batten.contracts import OperationCall, OperationOutcome
 from test_multirow import EMIT, NOW, SUBMIT, Scripted, call, outbox, reply, rows, worker
 
 pytestmark = pytest.mark.integration
@@ -57,3 +60,37 @@ async def test_a_writer_that_cannot_get_the_lock_gives_up_with_nothing_started(
     assert (refused.status, refused.code) == ("unavailable", "backpressure")
     assert rows(database, "week") == [("w1", "open")]
     assert (await app.invoke(call("a"))).status == "succeeded"
+
+
+async def test_a_connection_lost_at_commit_is_uncertain_and_the_same_key_settles_it(
+    database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The backend is killed after the action ran and before COMMIT is acknowledged. The caller
+    cannot know the outcome (`uncertain`); a lookup finds no receipt, and a retry with the
+    same key applies the action once."""
+    import psycopg
+
+    app = worker(tmp_path, database, multi=True)
+    app.raw = reply(SUBMIT[:1])
+    original = app._write
+
+    def kill_before_commit(
+        connection: psycopg.Connection[Any], call: OperationCall
+    ) -> OperationOutcome:
+        done = original(connection, call)
+        with psycopg.connect(database, autocommit=True) as admin:
+            admin.execute(
+                "SELECT pg_terminate_backend(%s)", (connection.info.backend_pid,)
+            )
+        return done
+
+    monkeypatch.setattr(app, "_write", kill_before_commit)
+    lost = await app.invoke(call("k9"))
+    assert (lost.status, lost.code) == ("uncertain", "provider_unconfirmed")
+    assert rows(database, "week") == [("w1", "open")]
+    monkeypatch.setattr(app, "_write", original)
+    asked = await app.invoke(replace(call("k9"), phase="observe"))
+    assert (asked.status, asked.code) == ("not_found", "not_found")
+    again = await app.invoke(call("k9"))
+    assert (again.status, again.result["status"]) == ("succeeded", "applied")
+    assert rows(database, "week") == [("w1", "submitted")]
