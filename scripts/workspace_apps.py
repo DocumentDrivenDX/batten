@@ -148,14 +148,17 @@ def call(profile: str, url: str, path: str, method: str = "GET") -> dict[str, ob
 def provision(profile: str, names: Names, key: str, client_id: str) -> int:
     """The operator's side, from a serverless job (the endpoint resolves only inside the
     workspace): a migrated template the app's login may clone, and CREATEDB for that login."""
-    roles = json.loads(
-        databricks(profile, "postgres", "list-roles", names.branch, "-o", "json")
-    )
-    role = next(
+    roles = json.loads(databricks(profile, "postgres", "list-roles", names.branch))
+    found = [
         item["name"]
         for item in roles
         if client_id in json.dumps(item.get("status", item.get("spec", {})))
-    )
+    ]
+    if not found:
+        raise RuntimeError(
+            f"no Lakebase role for the app's client id in {names.branch}"
+        )
+    role = found[0]
     databricks(
         profile,
         "postgres",
