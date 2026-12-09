@@ -274,10 +274,25 @@ def job_run(profile: str, names: Names, *pytest_args: str) -> int:
             }
         ],
     }
-    databricks(profile, "jobs", "submit", "--json", json.dumps(body), check=False)
-    runs = json.loads(databricks(profile, "jobs", "list-runs", "--limit", "5"))
-    listed = next(r for r in runs if r.get("run_name") == body["run_name"])
-    run = json.loads(databricks(profile, "jobs", "get-run", str(listed["run_id"])))
+    # A failed run still exits non-zero but prints the run; nothing on stdout is a CLI error.
+    done = subprocess.run(
+        [
+            "databricks",
+            "--profile",
+            check_profile(profile),
+            "-o",
+            "json",
+            "jobs",
+            "submit",
+        ]
+        + ["--json", json.dumps(body)],
+        capture_output=True,
+        text=True,
+    )
+    if not done.stdout.strip():
+        raise RuntimeError(f"jobs submit printed no run: {done.stderr.strip()[:300]}")
+    run_id = json.loads(done.stdout)["run_id"]  # submit waits and prints the run
+    run = json.loads(databricks(profile, "jobs", "get-run", str(run_id)))
     task = run["tasks"][0]["run_id"]
     out = json.loads(
         databricks(profile, "jobs", "get-run-output", str(task), check=False) or "{}"
