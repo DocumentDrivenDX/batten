@@ -45,7 +45,7 @@ class Progress:
         if self.stage != "before":
             raise HookFailure("second_proceed")
         self.stage = "running"
-        outcome = await proceed(inputs)
+        outcome = await (proceed() if inputs is None else proceed(inputs))
         self.stage, self.invocation = "after", outcome.invocation
         return outcome
 
