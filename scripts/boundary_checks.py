@@ -56,6 +56,13 @@ def edge(source: str, target: str, symbol: str) -> None:
             }
             and not (source in CHROMIUM_PROCESS and target == "subprocess")
             and not (
+                # `node --version` once at construction; the hook process itself is
+                # started by asyncio in `batten.nodehook._process` with fixed arguments.
+                source == "batten.nodehook._node"
+                and target == "subprocess"
+                and symbol in {"run", "SubprocessError"}
+            )
+            and not (
                 source == "batten.umf_postgres.local.app_worker"
                 and target == "subprocess"
                 and symbol in {"run", "SubprocessError"}

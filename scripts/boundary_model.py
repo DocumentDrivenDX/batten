@@ -29,6 +29,7 @@ ROOTS = {
     "messaging": ("contracts",),
     "lakebase": ("contracts",),
     "browser": ("contracts",),
+    "nodehook": ("contracts", "capabilities", "network.egress", "jobs", "storage"),
     "chromium": (
         "contracts",
         "browser",

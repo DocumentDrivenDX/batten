@@ -22,7 +22,31 @@ ddx:
 
 # SD-007: TypeScript hooks
 
-**Status**: Proposed. Nothing here is built.
+**Status**: Slice 1 is built: `batten.nodehook` in `batten-local` (`node_hook`,
+`NodeHook`, `NodeRun`, `PROTOCOL`), the runner, and protocol `batten.hook.node/1` with
+capability table version 1 (egress, storage, jobs) on the local host. Not built: the
+Databricks host (slice 3), the other capabilities in §5 and the `.d.ts` package (slice 2),
+a process pool (slice 4). Only Node 22.22.0 on macOS has been run.
+
+Where slice 1 settles or departs from the text below:
+
+- **Network (§3).** On Node 22 the permission model denies file-system writes, reads
+  outside the hook's directory, child processes, worker threads and `process.binding`, but
+  not network access (`fetch` and `node:net` connect). Node 25 added `--allow-net`; not
+  run. So on Node 22 the network trust is that of a Python hook.
+- **Deadline (§3).** The process is killed when the host's timeout cancels the hook. The
+  hook does not set its own timer from `deadline_monotonic`, because that value is in the
+  host's clock, which a host may inject.
+- **stderr (§4).** A hook has no handle on the audit capture, so the bounded stderr excerpt
+  goes to an `observe` callback the operator passes (a `NodeRun` per call), or to the
+  `batten.nodehook` logger. It is never in the outcome.
+- **Storage (§5).** The methods keep the `ObjectStore` names: `write`, `read` (a bounded
+  `open_read`), `stat`, `list`, `delete`. No multipart upload in version 1.
+- **Jobs (§5).** A run crosses as `{job, run_id}`. A hook can address only runs `start`
+  returned in the same call, as a Python hook holds only the `Run` objects it was given.
+- **Failure rules (§4).** Once `proceed` has started (not only once it wrote), a failure
+  is `uncertain`, with `proceed`'s invocation when it finished.
+- Capability messages are answered one at a time, in the order they arrive.
 
 ## Why
 
