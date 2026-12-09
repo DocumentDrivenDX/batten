@@ -235,8 +235,7 @@
         "tests/local"
       ],
       "gaps": [
-        "Not an embedded or production host",
-        "Over HTTP a hooked operation is denied (`no_scope`): the ASGI invoke route opens no execution scope, so hooks run only from jobs or direct scoped calls"
+        "Not an embedded or production host"
       ]
     },
     {

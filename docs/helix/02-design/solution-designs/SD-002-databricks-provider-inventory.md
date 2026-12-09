@@ -61,8 +61,7 @@ Admitted:
   `get`, the egress transport, the Arras backend, the model aliases, the SQL executor and the
   Jobs API client. Only the jobs binding (prefix, run-as) stays in the host document.
 - A hooked operation runs inside a scope the Databricks route opens for the signed-in person.
-  The local host's HTTP route opens none, so over HTTP a hooked operation is denied there
-  (`no_scope`); that is a finding for the local host, not changed here. A Databricks job runs
+  The local host's HTTP route now does the same (`Host.invoke_scoped`). A Databricks job runs
   the function through the same composition, so a hook cannot be skipped by starting the
   function as a job.
 
