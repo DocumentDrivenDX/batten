@@ -42,19 +42,26 @@ def main() -> int:
         return client.postgres.generate_database_credential(task["endpoint"]).token
 
     dsn = make_conninfo(
-        host=task["host"], port=5432, dbname=task["database"], user=task["user"],
-        sslmode="verify-full", sslrootcert="/etc/ssl/certs/ca-certificates.crt",
+        host=task["host"],
+        port=5432,
+        dbname=task["database"],
+        user=task["user"],
+        sslmode="verify-full",
+        sslrootcert="/etc/ssl/certs/ca-certificates.crt",
     )
     code = 0
     for step in task["steps"]:
         print(f"## {json.dumps(step)}", flush=True)
         if step["do"] == "provision":
+
             async def go() -> dict[str, int]:
                 async def password() -> str:
                     return token()
 
                 found = [COMPONENTS[name] for name in task["components"]]
-                return await migrate(dsn, task["schema"], task["logins"], found, password=password)
+                return await migrate(
+                    dsn, task["schema"], task["logins"], found, password=password
+                )
 
             print(json.dumps(aio(go())), flush=True)
         else:

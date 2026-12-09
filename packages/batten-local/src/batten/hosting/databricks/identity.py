@@ -174,9 +174,7 @@ class WorkspaceMe:
 
 def _clean(value: str, limit: int = MAX_HEADER_BYTES) -> bool:
     return (
-        0 < len(value.encode()) <= limit
-        and value.isprintable()
-        and "\n" not in value
+        0 < len(value.encode()) <= limit and value.isprintable() and "\n" not in value
     )
 
 
