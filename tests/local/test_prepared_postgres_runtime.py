@@ -65,6 +65,12 @@ async def replay():
             actor = Actor(next(iter(deployment.identities)))
             read = OperationCall("snapshot", {}, actor)
             before = await provider.invoke(read)
+            if before.status != "succeeded":
+                import shutil, subprocess as sp
+                node = shutil.which("node")
+                print("DIAG", before, node, file=sys.stderr)
+                child = sp.run([node, str(directory / "worker.mjs"), "x"], input=b'{"operation":"snapshot","records":[{"rows":[]}]}', capture_output=True, env={})
+                print("DIAG child", child.returncode, child.stdout[:300], child.stderr[:800], file=sys.stderr)
             assert before.status == "succeeded"
             assert [row["id"] for row in before.result["rows"]] == ["seed"]
             call = OperationCall("submit", {}, actor, "a" * 32)
