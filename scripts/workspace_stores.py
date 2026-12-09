@@ -157,7 +157,7 @@ def cleanup(profile: str, names: Names) -> list[str]:
         ("apps", "delete", names.apps[0]),
         ("apps", "delete", names.apps[1]),
         ("secrets", "delete-scope", names.scope),
-        ("database", "delete-database-instance", names.instance, "--force"),
+        ("database", "delete-database-instance", names.instance, "--purge"),
     ]
     for step in steps:
         check_name(step[2])
