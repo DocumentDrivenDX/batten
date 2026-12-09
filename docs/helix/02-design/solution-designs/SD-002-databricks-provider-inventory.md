@@ -61,8 +61,7 @@ Admitted:
   `get`, the egress transport, the Arras backend, the model aliases, the SQL executor and the
   Jobs API client. Only the jobs binding (prefix, run-as) stays in the host document.
 - A hooked operation runs inside a scope the Databricks route opens for the signed-in person.
-  The local host's HTTP route opens none, so over HTTP a hooked operation is denied there
-  (`no_scope`); that is a finding for the local host, not changed here. A Databricks job runs
+  The local host's HTTP route now does the same (`Host.invoke_scoped`). A Databricks job runs
   the function through the same composition, so a hook cannot be skipped by starting the
   function as a job.
 
@@ -151,6 +150,7 @@ operators).
 | Messaging | SQLite | PostgreSQL `Store` (ADR-011): leases, delayed retry, `transactional_publish` with application tables | The partial-index and locking behavior on Lakebase |
 | Service binding | SQLite binding store, operator-supplied catalog | PostgreSQL `Store`; catalog from the platform or Arras | Discovery through Arras, not built |
 | Graph data | SQLite | PostgreSQL store, or the Truss provider once a release carries the psycopg fix | Truss has no release with the fix (latest 0.0.55) |
+| Relational data | UMF tables on pgserver PostgreSQL 18 | `HostedTables` on Lakebase | Install refused on the dev workspace (2026-12-08): UMF `external-authority-present`, because PUBLIC can execute `public.grant_*` functions; needs a UMF decision |
 | Vector search | SQLite, exact ranking | PostgreSQL store with `pgvector`, or Databricks Vector Search | Lakebase PostgreSQL 18 offers `vector` and `lakebase_vector` (probe 2026-12-08); the provider has not run |
 | Realtime | In-memory broker, one process | Built: a PostgreSQL polled relay (`batten.postgres.realtime`) for several instances, admitted from the stores binding's `realtime` audiences; `LISTEN`/`NOTIFY` deferred. Needed: a workspace run | Proxy buffering and stream lifetime on Apps, unverified |
 | Permission requests | SQLite hash-chained ledger | PostgreSQL event store with the same hash-chain checks; this is the most urgent store, since approvals and audit must survive a restart | Whether an approver interface lives in the app or elsewhere |

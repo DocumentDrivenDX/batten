@@ -77,13 +77,24 @@
     ],
     "graph_data": {
       "graph": "work",
-      "node_types": [
-        "person",
-        "task"
-      ],
-      "edge_types": [
-        "assigned"
-      ],
+      "node_types": {
+        "person": {
+          "name": "string"
+        },
+        "task": {
+          "title": "string"
+        }
+      },
+      "edge_types": {
+        "assigned": {
+          "source": [
+            "task"
+          ],
+          "target": [
+            "person"
+          ]
+        }
+      },
       "history": true
     },
     "realtime": {

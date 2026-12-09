@@ -260,8 +260,8 @@ def test_every_capability_turns_its_declarations_into_permissions():
         },
         "graph_data": {
             "graph": "people",
-            "node_types": ["person"],
-            "edge_types": ["knows"],
+            "node_types": {"person": {}},
+            "edge_types": {"knows": {"source": ["person"], "target": ["person"]}},
         },
     }
     found = {d.key: d.risk for d in permission_drafts(settings)}

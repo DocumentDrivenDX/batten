@@ -42,7 +42,8 @@ JOBS_REQUIREMENTS = {
 }
 CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0"}
 # Declared settings a deployed host can admit: those with a Databricks provider, host-independent
-# ones, and those backed by the store schema or an operator binding. Others are refused here.
+# ones, those backed by the store schema, and those an operator binds (graph data, `_graph.py`).
+# Others are refused here.
 CAPABILITY_REQUIREMENTS = {
     "secrets": "batten.secrets",
     "connections": "batten.network.egress",
@@ -51,6 +52,7 @@ CAPABILITY_REQUIREMENTS = {
     "model": "batten.model",
     "storage": "batten.storage.objects",
     "realtime": "batten.realtime.channels",
+    "graph_data": "batten.data.graph",
     "channels": "batten.notify",
     "vector_search": "batten.search.vector",
     "service_binding": "batten.services.binding",

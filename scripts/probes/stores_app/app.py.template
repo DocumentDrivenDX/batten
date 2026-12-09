@@ -1,0 +1,121 @@
+"""Probe app for the PostgreSQL stores, deployed only to a `batten-test-stores-*` app.
+
+It runs as the app's service principal. GET /diag reports (names and yes/no only, never a token)
+what the app's environment holds and whether the principal can connect to Lakebase, mint a
+credential, create a database and install `vector`. POST /pytest runs the same store tests the
+workspace job runs, as that principal; GET /result returns the summary and the end of the output.
+The server is a few lines of asyncio streams (importing `HTTPServer` from `http.server` failed on the Apps image)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).parent
+STATE: dict[str, object] = {"running": False, "code": None, "tail": ""}
+WATCHED = ("PGHOST", "PGDATABASE", "PGUSER", "PGPORT", "PGSSLMODE", "ENDPOINT_NAME",
+           "DATABRICKS_HOST", "DATABRICKS_CLIENT_ID", "DATABRICKS_CLIENT_SECRET", "DATABRICKS_APP_NAME")
+
+
+def settings() -> dict[str, str]:
+    """The harness's config, with what the app's own environment says taking precedence."""
+    config = json.loads((HERE / "config.json").read_text())
+    for key, name in (("host", "PGHOST"), ("database", "PGDATABASE"), ("endpoint", "ENDPOINT_NAME")):
+        if os.environ.get(name):
+            config[key] = os.environ[name]
+    config["user"] = os.environ.get("PGUSER") or os.environ.get("DATABRICKS_CLIENT_ID", "")
+    bundle = Path("/etc/ssl/certs/ca-certificates.crt")
+    if bundle.exists():
+        config["sslrootcert"] = str(bundle)
+    return config
+
+
+def diag() -> dict[str, object]:
+    import psycopg
+    from databricks.sdk import WorkspaceClient
+    from psycopg.conninfo import make_conninfo
+
+    report: dict[str, object] = {"env": {n: bool(os.environ.get(n)) for n in WATCHED}}
+    config = settings()
+    report["user_is_client_id"] = config["user"] == os.environ.get("DATABRICKS_CLIENT_ID")
+    try:
+        client = WorkspaceClient()
+        password = client.postgres.generate_database_credential(config["endpoint"]).token
+        report["credential"] = "minted"
+        info = make_conninfo(host=config["host"], port=5432, dbname=config["database"],
+                             user=config["user"], password=password, sslmode="verify-full",
+                             sslrootcert=config.get("sslrootcert", "system"))
+        with psycopg.connect(info, autocommit=True) as conn:
+            report["connected"] = True
+            report["server_major"] = conn.info.server_version // 10000
+            row = conn.execute("SELECT rolcreatedb, rolcreaterole, rolsuper FROM pg_roles "
+                               "WHERE rolname = current_user").fetchone()
+            report["role"] = {"createdb": row[0], "createrole": row[1], "super": row[2]} if row else None
+            report["database_create"] = conn.execute(
+                "SELECT has_database_privilege(current_database(), 'CREATE')").fetchone()[0]
+            for label, statement in (("create_database", "CREATE DATABASE batten_probe_db"),
+                                     ("create_vector", "CREATE EXTENSION IF NOT EXISTS vector")):
+                try:
+                    conn.execute(statement)
+                    report[label] = "ok"
+                except psycopg.Error as error:
+                    report[label] = type(error).__name__
+    except Exception as error:
+        report["error"] = type(error).__name__
+        report["error_text"] = str(error).splitlines()[0][:200] if str(error) else ""
+    return report
+
+
+async def run_pytest() -> None:
+    config = settings()
+    (HERE / "config.run.json").write_text(json.dumps(config))
+    command = [sys.executable, "-m", "pytest", "-c", str(HERE / "pytest.ini"), "--rootdir", str(HERE),
+               "-p", "workspace_fixtures", "-m", "workspace or integration", "-q", "-p", "no:cacheprovider",
+               "--workspace-config", str(HERE / "config.run.json"), *json.loads((HERE / "targets.json").read_text())]
+    child = await asyncio.create_subprocess_exec(
+        *command, cwd=HERE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    output, _ = await child.communicate()
+    STATE.update(running=False, code=child.returncode, tail=output.decode(errors="replace")[-6000:])
+
+
+async def route(method: str, path: str) -> object:
+    if method == "POST" and path.startswith("/pytest"):
+        if not STATE["running"]:
+            STATE.update(running=True, code=None, tail="")
+            TASKS.append(asyncio.create_task(run_pytest()))
+        return STATE
+    if path.startswith("/diag"):
+        return await asyncio.to_thread(diag)
+    if path.startswith("/result"):
+        return STATE
+    return {"ok": True}
+
+
+TASKS: list[asyncio.Task[None]] = []
+
+
+async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    try:
+        line = (await reader.readline()).decode().split()
+        while (await reader.readline()).strip():
+            pass
+        body = json.dumps(await route(line[0], line[1])).encode()
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+                     + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+        await writer.drain()
+    finally:
+        writer.close()
+
+
+async def main() -> None:
+    server = await asyncio.start_server(handle, "0.0.0.0", int(os.environ.get("DATABRICKS_APP_PORT", "8000")))
+    async with server:
+        await server.serve_forever()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

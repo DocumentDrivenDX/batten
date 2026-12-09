@@ -13,7 +13,7 @@ from batten.capabilities import (
 )
 from batten.capabilities._permissions import PermissionGuard
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
-from batten.graph import GraphError, PutNode, graph
+from batten.graph import ABSENT, GraphError, PutNode, graph
 from batten.graph.sqlite import SqliteGraphStore
 from batten.permissions import Approver, Ledger, LiveGrants, Policy
 from batten.permissions.sqlite import SqliteEventStore
@@ -21,7 +21,7 @@ from batten.permissions.sqlite import SqliteEventStore
 SHA = "a" * 64
 OPS = Approver("ops", frozenset({"operator"}))
 SETTINGS = {
-    "graph_data": {"graph": "work", "node_types": ["person"], "edge_types": []},
+    "graph_data": {"graph": "work", "node_types": {"person": {}}},
     "ontology": {"modules": ["orders"], "actions": ["close-order"]},
     "service_binding": {"consumer": "review-queue"},
 }
@@ -115,10 +115,10 @@ async def test_revoking_the_graph_write_stops_writes_but_not_reads(tmp_path: Pat
     )
     scope = ExecutionScope(ArtifactRef("a", "d"), Actor("sam"), "req-1", 10**9, "l")
     work = graph(caps.context(scope))
-    await work.apply([PutNode("sam", "person", {}, expect=0)], receipt_key="k1")
+    await work.apply([PutNode("person", "sam", {}, ABSENT)], request_id="k1")
     write = next(r for r in requests if r.key == "graph/write/work")
     await ledger.revoke(ledger._state.granted[write.id], "audit finding", OPS)
     with pytest.raises(GraphError) as denied:
-        await work.apply([PutNode("kim", "person", {}, expect=0)], receipt_key="k2")
+        await work.apply([PutNode("person", "kim", {}, ABSENT)], request_id="k2")
     assert denied.value.code == "permission_denied"
-    assert (await work.get_node("sam")) is not None
+    assert (await work.get_node("person", "sam")) is not None
