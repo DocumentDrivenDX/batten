@@ -27,11 +27,15 @@ def refused_staging(
     if gate is None or not reply.messages:
         return None
     found = _emit.requirements(channels)
+
+    async def ask(resource: str) -> str:  # run_coroutine_threadsafe wants a coroutine
+        return await gate(resource)
+
     for resource in sorted({found[m["channel"]].resource for m in reply.messages}):
         try:
             if loop is None:
                 raise RuntimeError("no event loop to ask the ledger on")
-            status = asyncio.run_coroutine_threadsafe(gate(resource), loop).result(
+            status = asyncio.run_coroutine_threadsafe(ask(resource), loop).result(
                 timeout
             )
         except Exception:  # a gate that cannot answer fails closed
