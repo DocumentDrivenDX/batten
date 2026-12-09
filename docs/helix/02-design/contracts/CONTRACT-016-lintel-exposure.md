@@ -18,7 +18,7 @@ ddx:
 
 **Contract ID**: CONTRACT-016
 **Type**: optional transport adapter
-**Version**: 0.1.0. The `batten.lintel` module is distributed as `novirhyza-batten-lintel`. Install `novirhyza-batten-local[lintel]` for the PostgreSQL composition or `novirhyza-batten-lintel[d1]` for the prepared D1 composition.
+**Version**: 0.1.0. The `batten.lintel` module is distributed as `novirhyza-batten-lintel`. Install `novirhyza-batten-local[lintel]` for the PostgreSQL composition or `novirhyza-batten-lintel[d1]` for the prepared D1 composition. None of the `novirhyza-batten*` packages is published to PyPI yet, and PyPI carries `lintel-api` 0.1.0a1, 0.1.0a6 and 0.1.0a7 only, so the `[d1]` extra (which pins `lintel-api==0.1.0a8`) cannot resolve from PyPI. Until 0.1.0a8 is published, install from this repository's built wheels with a `lintel-api` wheel built from the `DocumentDrivenDX/lintel` ref that CI pins (`.github/workflows/ci.yml`); the PostgreSQL composition resolves against 0.1.0a6.
 **Related**: CONTRACT-001/012; `packages/batten-local/README.md`
 
 ## Purpose

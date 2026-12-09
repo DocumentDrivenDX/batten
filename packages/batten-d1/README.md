@@ -39,5 +39,6 @@ qualified field projection. Decimal2 values leave as tagged decimal tokens.
 The joined result uses `umf.d1-joined-read-result/1` inside the Host
 `{schema, table}` result envelope. It carries D1 target pins and tagged scalar
 values. Selected connections use the Host's prepared request protocol. The
-Note/Task candidate replay exercised this path through local SQLite and through
-Lintel Relay on managed Workers with D1.
+Note/Task candidate replay exercises this path in CI through local SQLite only.
+A run through Lintel Relay on managed Workers with D1 is manual and unqualified:
+the `qualify` workflow has not run, so no Cloudflare result is recorded.

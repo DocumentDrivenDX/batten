@@ -135,6 +135,8 @@ def _table(value: object, key: str, read_fields: Mapping[str, str]) -> _WriteTab
         )
     ):
         raise ValueError("D1 write Field codec differs")
+    if command is not None and any(codec != "string" for codec in fields.values()):
+        raise ValueError("D1 command inputs bind as string tokens only")
     return _WriteTable(
         key,
         MappingProxyType({field: read_fields[field] for field in fields}),

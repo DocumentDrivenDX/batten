@@ -137,8 +137,7 @@ class GeneratedD1Execution:
             raise ValueError("D1 Host routes must be disjoint")
         self._joined_routes = MappingProxyType(joins)
         self._identity_codec = identity_codec
-        self._capability_pins = MappingProxyType(dict(capability_pins or {}))
-        required = {
+        defaults = {
             "read.consistency": "request-snapshot-1",
             "read.profile": _VERSION,
             "source.digest": artifact.source_digest,
@@ -146,30 +145,20 @@ class GeneratedD1Execution:
             "binding.digest": artifact.digest,
             "identity.codec": identity_codec,
         }
-        if any(
-            key in required and required[key] != value
-            for key, value in self._capability_pins.items()
-        ):
+        if joins:
+            defaults["read.joined"] = "statement-1"
+        pins = dict(capability_pins or {})
+        if any(key not in defaults for key in pins):
+            raise ValueError("D1 selected capability pins name an unknown capability")
+        if any(defaults[key] != value for key, value in pins.items()):
             raise ValueError("D1 selected capability pins differ")
+        self._capability_pins = MappingProxyType({**defaults, **pins})
         self._active: dict[str, ExecutionScope] = {}
         self._active_calls: dict[str, int] = {}
         self._plans: dict[str, _D1BatchPlan] = {}
 
     def capabilities(self) -> Mapping[str, str]:
-        if self._capability_pins:
-            return self._capability_pins
-        capabilities = {
-            "read.consistency": "request-snapshot-1",
-            "read.profile": _VERSION,
-            "source.digest": self._artifact.source_digest,
-            "artifact.digest": self._artifact.digest,
-            "binding.digest": self._artifact.digest,
-            "identity.codec": self._identity_codec,
-        }
-        if self._joined_routes:
-            capabilities["read.joined"] = "statement-1"
-        capabilities.update(self._capability_pins)
-        return MappingProxyType(capabilities)
+        return self._capability_pins
 
     async def prepare(self) -> None:
         """Artifact bytes were admitted at construction; D1 guard runs per read."""
