@@ -12,7 +12,7 @@ fi
 cleanup() {
     "$python" -c 'import shutil,sys; from pathlib import Path
 root = Path(sys.argv[1])
-for name in ("20261111", "catalog-wheels", "postgres-macos-wheels", "postgres-linux-wheels", "postgres-apps-wheels"):
+for name in ("20261209", "catalog-wheels", "postgres-macos-wheels", "postgres-linux-wheels", "postgres-apps-wheels"):
     data = root / name
     if data.is_dir():
         shutil.rmtree(data)
@@ -95,4 +95,4 @@ case "$target" in
     *) echo "Unknown gate target" >&2; exit 2 ;;
 esac
 "$python" scripts/note_task_gate/gate.py "$target" \
-    --packet "$directory/20261111" --receipt "$directory/receipt.json" ${args[@]+"${args[@]}"}
+    --packet "$directory/20261209" --receipt "$directory/receipt.json" ${args[@]+"${args[@]}"}

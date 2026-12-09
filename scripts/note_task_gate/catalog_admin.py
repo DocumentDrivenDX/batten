@@ -10,6 +10,7 @@ import importlib.util
 import json
 import sys
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,10 +30,50 @@ else:
 
 ROOT = Path(__file__).resolve().parent
 ACTORS = ("batten8_actor", "batten8_other")
-INITIAL = "dfbd9b47cfe4c5e4826d39f7f95f270115e5594f051b5804ccca3d511b620718"
-FORWARD = "d8889dba1b3a71c0a8b22fe1baaa59adbb591edb024e1e9649e94db1274e3973"
-INITIAL_PLAN = "b9277952cccb3f4f6ede058f5bd858e5ce944902b09dcd35c6eae0c9ff88f730"
-FORWARD_PLAN = "9b710840ce13e0e5ac7b207f2a152d9e59421e795818de96818d72f1bb5c55b5"
+
+
+@dataclass(frozen=True)
+class MigrationArtifact:
+    filename: str
+    digest: str
+    plan: str
+
+    def read(self) -> bytes:
+        return (ROOT / self.filename).read_bytes()
+
+
+HISTORICAL_INITIAL = MigrationArtifact(
+    "fixture-deployment.json",
+    "dfbd9b47cfe4c5e4826d39f7f95f270115e5594f051b5804ccca3d511b620718",
+    "b9277952cccb3f4f6ede058f5bd858e5ce944902b09dcd35c6eae0c9ff88f730",
+)
+HISTORICAL_FORWARD = MigrationArtifact(
+    "forward.json",
+    "d8889dba1b3a71c0a8b22fe1baaa59adbb591edb024e1e9649e94db1274e3973",
+    "9b710840ce13e0e5ac7b207f2a152d9e59421e795818de96818d72f1bb5c55b5",
+)
+CURRENT_INITIAL = MigrationArtifact(
+    "fixture-deployment.json",
+    "c95a6ee5eab1ca221b62bf2cab590c3d3fb69a287b6c3675603d920fe8ecd09d",
+    "9bc1866b930d336c98f804a86b63ad9cd1857151596887cdf5d0df91d44cedab",
+)
+CURRENT_FORWARD = MigrationArtifact(
+    "forward.json",
+    "ae2f5f29d2b944251ba0b13b2987afcb1ae45dd5cf6b862bd30841e9b9a94306",
+    "cf9151c0dab494da1fd7748b7cf548e68874eb18257c155b9ebefc310d474f7a",
+)
+
+
+def migration_artifacts() -> tuple[MigrationArtifact, MigrationArtifact]:
+    initial = hashlib.sha256(CURRENT_INITIAL.read()).hexdigest()
+    forward = hashlib.sha256(CURRENT_FORWARD.read()).hexdigest()
+    for pair in (
+        (CURRENT_INITIAL, CURRENT_FORWARD),
+        (HISTORICAL_INITIAL, HISTORICAL_FORWARD),
+    ):
+        if (initial, forward) == tuple(artifact.digest for artifact in pair):
+            return pair
+    raise ValueError("prepared PostgreSQL migration pair differs from the review pins")
 
 
 def verify_install() -> dict[str, object]:
@@ -78,13 +119,13 @@ def owner(connection):
         yield
 
 
-def apply(connection, file: str, artifact: str, plan: str, head: str | None, **replay):
+def apply(connection, artifact: MigrationArtifact, head: str | None, **replay):
     with owner(connection):
         return apply_prepared_table_migration(
             connection,
-            (ROOT / file).read_bytes(),
-            trusted_artifact_digest=artifact,
-            approved_digest=plan,
+            artifact.read(),
+            trusted_artifact_digest=artifact.digest,
+            approved_digest=artifact.plan,
             expected_head=head,
             person_roles=ACTORS,
             **replay,
@@ -92,6 +133,7 @@ def apply(connection, file: str, artifact: str, plan: str, head: str | None, **r
 
 
 def install(dsn: str, data: Path) -> dict[str, object]:
+    initial, _ = migration_artifacts()
     with psycopg.connect(dsn, autocommit=True) as connection:
         version = connection.execute("SHOW server_version").fetchone()
         assert version is not None and version[0].startswith("18.")
@@ -108,16 +150,22 @@ def install(dsn: str, data: Path) -> dict[str, object]:
                 ).format(sql.Identifier(actor))
             )
         connection.execute("CREATE SCHEMA batten8_demo AUTHORIZATION batten8_owner")
-        entry = apply(
-            connection, "fixture-deployment.json", INITIAL, INITIAL_PLAN, None
-        )
+        entry = apply(connection, initial, None)
         seed(connection)
     reference = entry["installationReference"]
     (data / "installation-reference.json").write_text(json.dumps(reference))
     (data / "migration.json").write_text(
-        json.dumps({"headDigest": entry["headDigest"]})
+        json.dumps({
+            "headDigest": entry["headDigest"],
+            "artifactSha256": initial.digest,
+        })
     )
-    return {"databaseVersion": version[0], "headDigest": entry["headDigest"]}
+    return {
+        "databaseVersion": version[0],
+        "headDigest": entry["headDigest"],
+        "artifactSha256": initial.digest,
+        "planDigest": initial.plan,
+    }
 
 
 def seed(connection) -> None:
@@ -153,12 +201,13 @@ class InjectedRollback(Exception):
 
 
 def forward(dsn: str, data: Path) -> dict[str, object]:
+    _, artifact = migration_artifacts()
     head = json.loads((data / "migration.json").read_bytes())["headDigest"]
     with psycopg.connect(dsn, autocommit=True) as connection:
         baseline = snapshot(connection)
         try:
             with connection.transaction():
-                pending = apply(connection, "forward.json", FORWARD, FORWARD_PLAN, head)
+                pending = apply(connection, artifact, head)
                 assert pending["generation"] == 2
                 raise InjectedRollback
         except InjectedRollback:
@@ -167,23 +216,21 @@ def forward(dsn: str, data: Path) -> dict[str, object]:
             "SELECT to_regclass('batten8_demo.notes_owner_lookup') IS NULL"
         ).fetchone() == (True,)
         assert snapshot(connection) == baseline
-        applied = apply(connection, "forward.json", FORWARD, FORWARD_PLAN, head)
+        applied = apply(connection, artifact, head)
         assert snapshot(connection) == baseline
     committed = applied["headDigest"]
     with psycopg.connect(dsn, autocommit=True) as fresh:
         with owner(fresh):
             inspection = inspect_prepared_table_history(
                 fresh,
-                (ROOT / "forward.json").read_bytes(),
-                trusted_artifact_digest=FORWARD,
+                artifact.read(),
+                trusted_artifact_digest=artifact.digest,
                 expected_head=committed,
                 person_roles=ACTORS,
             )
         replay = apply(
             fresh,
-            "forward.json",
-            FORWARD,
-            FORWARD_PLAN,
+            artifact,
             head,
             expected_replay_head=committed,
         )
@@ -191,8 +238,8 @@ def forward(dsn: str, data: Path) -> dict[str, object]:
     return {
         "status": "pass",
         "compilerModulesAbsent": True,
-        "artifactSha256": FORWARD,
-        "planDigest": FORWARD_PLAN,
+        "artifactSha256": artifact.digest,
+        "planDigest": artifact.plan,
         "predecessorHead": head,
         "head": committed,
         "preservedNotes": len(baseline[0]),

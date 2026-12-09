@@ -55,6 +55,10 @@ def response(*args, **kwargs):
 
 def verify(packet):
     pins = read(HERE / "packet-20261111.json")
+    revised = read(HERE / "packet-20261209-postgres.json")
+    initial = "postgres/fixture-deployment.json"
+    if sha(packet / initial) == revised[initial]:
+        pins = {**pins, **revised}
     members = set()
     for path in packet.rglob("*"):
         relative = path.relative_to(packet).as_posix()
@@ -73,6 +77,14 @@ def verify(packet):
             sha(packet / target / "source.umf.json") == SOURCE, "UMF source differs"
         )
     return len(members)
+
+
+def verify_migration_replay(directory, initial, forward):
+    require(
+        initial == sha(directory / "fixture-deployment.json")
+        and forward == sha(directory / "forward.json"),
+        "PostgreSQL replay used different migration artifacts",
+    )
 
 
 def copy_tree(source, target):
@@ -106,12 +118,21 @@ def pg_results(directory):
         host["leases"] == 12 and len(host["events"]) == 12,
         "host replay coverage differs",
     )
+    if "artifactSha256" in initial:
+        verify_migration_replay(
+            directory, initial["artifactSha256"], forward.get("artifactSha256")
+        )
     forward.pop("inspection")
     return dict(
         reader=reader,
         administrator=admin,
         host=host,
         forward=forward,
+        **(
+            {"initialArtifactSha256": initial["artifactSha256"]}
+            if "artifactSha256" in initial
+            else {}
+        ),
         databaseVersion=initial["databaseVersion"],
         postgresStopped=True,
     )

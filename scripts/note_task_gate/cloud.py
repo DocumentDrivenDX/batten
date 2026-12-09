@@ -229,9 +229,7 @@ def replay_apps(stage, origin, token, exercise, catalog_reader=None):
                 "novirhyza-batten-lintel",
                 "novirhyza-batten-storage",
             }
-            and len(installed["distributions"])
-            == len(catalog_reader["files"])
-            - (3 if "admin.lock" in catalog_reader["files"] else 1),
+            and len(installed["distributions"]) == catalog_reader["wheelCount"],
             "Apps catalog reader installation differs",
         )
     if catalog_reader and "admin.lock" in catalog_reader["files"]:
@@ -274,6 +272,11 @@ def replay_apps(stage, origin, token, exercise, catalog_reader=None):
         require(
             forward["rollbackVerified"] and forward["recoveryVerified"],
             "Apps prepared migration recovery proof differs",
+        )
+        from gate import verify_migration_replay
+
+        verify_migration_replay(
+            stage, verified.get("initialArtifactSha256"), forward.get("artifactSha256")
         )
     return dict(
         events=events,

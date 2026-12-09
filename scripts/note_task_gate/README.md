@@ -54,9 +54,12 @@ same generated Note/Task artifacts. Each wheelhouse contains only wheels,
 wheel. The gate installs the reader offline and checks its installed files
 and compiler-free imports. A catalog wheelhouse may also pin `admin.lock` and the
 `umf-migration-runtime` wheel. The gate installs the standalone administrator
-in its own environment and applies the same approved migration bytes from the
-original packet. Receipts record compiler absence, data preservation, rollback,
-and committed-head recovery.
+in its own environment. The December packet contains the regenerated PostgreSQL
+read, write, Lintel, and migration artifacts for the same Note/Task source.
+The initial and forward plans use `umf.prepared-table-migrations/2`. The runtime
+checks approved artifact and plan digests, and the gate checks which artifacts
+ran. Receipts record compiler absence, data preservation, rollback, and
+committed-head recovery.
 
 The CI workflow reads `BATTEN_POSTGRES_RELEASE` for the release tag. Set
 `BATTEN_POSTGRES_MACOS_ASSET_SHA256` and
@@ -74,8 +77,8 @@ For Databricks Apps, set `BATTEN_POSTGRES_APPS_RELEASE`,
 `BATTEN_POSTGRES_APPS_ASSET_SHA256`, and `BATTEN_POSTGRES_APPS_MANIFEST_SHA256`
 for the `note-task-postgres-apps.zip` archive. The Apps gate stages the prepared
 application and verifies the reader wheel installation and compiler absence
-before it exercises the deployed routes. It installs the separate administrator from its own lock and takes the prepared
-migrations from the shared durable packet.
+before it exercises the deployed routes. It installs the administrator from
+its own lock and uses the prepared migrations from the shared durable packet.
 
 When all readers and the Workers wheelhouse come from the same Batten commit,
 the archive assets can share one `note-task-catalog-` release tag. Keep a separate

@@ -134,6 +134,9 @@ async def serve(data: Path, verifier: TokenVerifier | None = None) -> None:
                 [admin_python, "-I", str(admin_program), "verify"], cwd=ROOT
             )
         )
+        wheel_receipt["initialArtifactSha256"] = json.loads(
+            (data / "migration.json").read_bytes()
+        ).get("artifactSha256")
 
     async def actor(request: Request) -> Actor:
         return request.state.actor
