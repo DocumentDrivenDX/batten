@@ -13,7 +13,7 @@ from psycopg import sql
 from umf_access.lifecycle import apply_table_migration
 from umf_codegen import compile_table_deployment, compile_table_migration
 
-from .provision import FLAGS, flags_of
+from .provision import provision_table_roles
 
 JSON = dict[str, Any]
 
@@ -29,65 +29,6 @@ def compile_model(model: Path, configuration: Any) -> tuple[JSON, JSON]:
     if migration["status"] != "compiled":
         raise ValueError("original UMF initial deployment plan refused")
     return bundle, migration["plan"]
-
-
-def role_names(configuration: JSON, people: dict[str, str]) -> list[str]:
-    return [
-        configuration["ownerRole"],
-        configuration["personRole"],
-        configuration["batchRole"],
-        *configuration["groupRoles"].values(),
-        *people.values(),
-    ]
-
-
-def roles(
-    admin: Any,
-    configuration: JSON,
-    people: dict[str, str],
-    memberships: dict[str, list[str]],
-    *,
-    adopt: bool = False,
-) -> None:
-    """Create the NOLOGIN roles and their grants. With `adopt`, roles an operator created
-    elsewhere are verified for the exact flags instead of created."""
-    for role in role_names(configuration, people):
-        if adopt:
-            if flags_of(admin, role) != (False,) * len(FLAGS):
-                raise ValueError("adopted role is missing or has unexpected attributes")
-            continue
-        admin.execute(
-            sql.SQL(
-                "CREATE ROLE {} NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION"
-            ).format(sql.Identifier(role))
-        )
-    for role in people.values():
-        admin.execute(
-            sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
-                sql.Identifier(configuration["personRole"]), sql.Identifier(role)
-            )
-        )
-    # A provisioner without SUPERUSER is only ADMIN of roles it creates; it must be able to
-    # SET ROLE to the owner to create the schema and run the migration as it.
-    admin.execute(
-        sql.SQL("GRANT {} TO CURRENT_USER WITH SET TRUE, INHERIT FALSE").format(
-            sql.Identifier(configuration["ownerRole"])
-        )
-    )
-    for group, subjects in memberships.items():
-        for subject in subjects:
-            admin.execute(
-                sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
-                    sql.Identifier(configuration["groupRoles"][group]),
-                    sql.Identifier(people[subject]),
-                )
-            )
-    admin.execute(
-        sql.SQL("CREATE SCHEMA {} AUTHORIZATION {}").format(
-            sql.Identifier(configuration["schema"]),
-            sql.Identifier(configuration["ownerRole"]),
-        )
-    )
 
 
 def raw_binding(bundle: JSON) -> JSON:
@@ -153,7 +94,7 @@ def install(
     if admin.info.server_version // 10000 != 18:
         raise ValueError("PostgreSQL 18 required")
     configuration = bundle["configuration"]
-    roles(admin, configuration, people, memberships, adopt=adopt_roles)
+    provision_table_roles(admin, configuration, people, memberships, adopt=adopt_roles)
     with admin.transaction():
         admin.execute(
             sql.SQL("SET LOCAL ROLE {}").format(

@@ -1,4 +1,4 @@
-"""Apply an approved hosted table upgrade using only runtime artifacts."""
+"""Install or upgrade hosted tables using approved runtime artifacts."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any
 from batten.umf_postgres.hosted_tables import META_SCHEMA, read_installation
 from psycopg import sql
 from psycopg.types.json import Jsonb
+
+from .provision import provision_table_roles
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -21,7 +23,7 @@ else:
             from umf_migration_runtime import apply_prepared_table_migration as apply
         except ImportError:
             raise ValueError(
-                "install the pinned UMF migration runtime for prepared upgrades"
+                "install the pinned UMF migration runtime for prepared migrations"
             ) from None
         try:
             return apply(*args, **kwargs)
@@ -36,7 +38,7 @@ else:
             )
         except ImportError:
             raise ValueError(
-                "install the pinned UMF migration runtime for prepared upgrades"
+                "install the pinned UMF migration runtime for prepared migrations"
             ) from None
         try:
             return describe(*args, **kwargs)
@@ -73,6 +75,129 @@ def store(admin: Any, metadata: dict[str, Any], login: str) -> None:
     )
 
 
+def check_binding(bundle: dict[str, Any], binding: dict[str, Any]) -> dict[str, Any]:
+    configuration = bundle["configuration"]
+    if (
+        binding["modelJson"] != bundle["source"]["utf8"]
+        or binding["modelSha256"] != bundle["sourceDigest"]
+        or binding["schema"] != configuration["schema"]
+        or binding["nativeLifecycle"]
+        != {
+            "version": "umf.table-lifecycle/0.1",
+            "module": configuration["module"],
+            "deploymentDigest": bundle["bundleDigest"],
+            "configurationDigest": bundle["configurationDigest"],
+        }
+    ):
+        raise ValueError("prepared table binding differs from the approved migration")
+
+    return configuration
+
+
+def install(
+    admin: Any,
+    migration: bytes,
+    binding: dict[str, Any],
+    *,
+    artifact_digest: str,
+    approved: str,
+    login: str,
+    people: dict[str, str],
+    memberships: dict[str, list[str]],
+    adopt_roles: bool = False,
+    replay_head: str | None = None,
+) -> str:
+    selected = describe_prepared_table_migration(
+        migration,
+        trusted_artifact_digest=artifact_digest,
+        approved_digest=approved,
+    )
+    if selected["fromBundleDigest"] is not None:
+        raise ValueError("prepared installation requires the initial migration")
+    bundle = selected["bundle"]
+    configuration = check_binding(bundle, binding)
+    if admin.info.server_version // 10000 != 18:
+        raise ValueError("PostgreSQL 18 required")
+    if not people or len(set(people.values())) != len(people):
+        raise ValueError("prepared installation requires distinct person roles")
+    with admin.transaction():
+        admin.execute("SELECT pg_catalog.pg_advisory_xact_lock(1952542053, 1)")
+        if replay_head is None:
+            if admin.execute(
+                "SELECT pg_catalog.to_regclass('batten_tables.installation')"
+            ).fetchone() != (None,):
+                raise ValueError("table installation already exists")
+            provision_table_roles(
+                admin, configuration, people, memberships, adopt=adopt_roles
+            )
+        else:
+            installed = read_installation(admin)
+            if (
+                installed["bundle"] != bundle
+                or installed["binding"] != binding
+                or installed["people"] != people
+                or installed["reference"]["headDigest"] != replay_head
+            ):
+                raise ValueError(
+                    "prepared installation differs from the committed head"
+                )
+        result = apply_as_owner(
+            admin,
+            configuration["ownerRole"],
+            migration,
+            artifact_digest=artifact_digest,
+            approved=approved,
+            head=None,
+            replay_head=replay_head,
+            people=people,
+        )
+        if result["status"] != "already-applied":
+            for role in people.values():
+                admin.execute(
+                    sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
+                        sql.Identifier(role), sql.Identifier(login)
+                    )
+                )
+            store(
+                admin,
+                {
+                    "version": 1,
+                    "people": people,
+                    "bundle": bundle,
+                    "binding": binding,
+                    "reference": result["installationReference"],
+                },
+                login,
+            )
+    return str(result["headDigest"])
+
+
+def apply_as_owner(
+    admin: Any,
+    owner: str,
+    migration: bytes,
+    *,
+    artifact_digest: str,
+    approved: str,
+    head: str | None,
+    replay_head: str | None,
+    people: dict[str, str],
+) -> dict[str, Any]:
+    admin.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(owner)))
+    admin.execute("SET LOCAL search_path=pg_catalog")
+    result = apply_prepared_table_migration(
+        admin,
+        migration,
+        trusted_artifact_digest=artifact_digest,
+        approved_digest=approved,
+        expected_head=head,
+        expected_replay_head=replay_head,
+        person_roles=tuple(people.values()),
+    )
+    admin.execute("RESET ROLE")
+    return result
+
+
 def apply_upgrade(
     admin: Any,
     migration: bytes,
@@ -90,21 +215,7 @@ def apply_upgrade(
         approved_digest=approved,
     )
     bundle = selected["bundle"]
-    configuration = bundle["configuration"]
-    if (
-        binding["modelJson"] != bundle["source"]["utf8"]
-        or binding["modelSha256"] != bundle["sourceDigest"]
-        or binding["schema"] != configuration["schema"]
-        or binding["nativeLifecycle"]
-        != {
-            "version": "umf.table-lifecycle/0.1",
-            "module": configuration["module"],
-            "deploymentDigest": bundle["bundleDigest"],
-            "configurationDigest": bundle["configurationDigest"],
-        }
-    ):
-        raise ValueError("prepared table binding differs from the approved migration")
-
+    configuration = check_binding(bundle, binding)
     with admin.transaction():
         installed = read_installation(admin)
         installed_head = installed["reference"]["headDigest"]
@@ -119,22 +230,16 @@ def apply_upgrade(
             or (replay and installed["binding"] != binding)
         ):
             raise ValueError("prepared table migration differs from the installed head")
-        admin.execute(
-            sql.SQL("SET LOCAL ROLE {}").format(
-                sql.Identifier(configuration["ownerRole"])
-            )
-        )
-        admin.execute("SET LOCAL search_path=pg_catalog")
-        result = apply_prepared_table_migration(
+        result = apply_as_owner(
             admin,
+            configuration["ownerRole"],
             migration,
-            trusted_artifact_digest=artifact_digest,
-            approved_digest=approved,
-            expected_head=head,
-            expected_replay_head=replay_head,
-            person_roles=tuple(installed["people"].values()),
+            artifact_digest=artifact_digest,
+            approved=approved,
+            head=head,
+            replay_head=replay_head,
+            people=installed["people"],
         )
-        admin.execute("RESET ROLE")
         if result["status"] == "already-applied":
             return str(result["headDigest"])
         store(

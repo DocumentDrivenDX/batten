@@ -116,16 +116,15 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
   to `batten_guard_runner` but inherits nothing from it.
-- **Tables (`HostedTables`).** `tables-migrate BUNDLE DEPLOYMENT --config FILE --login ROLE
-  --install` creates the roles, schema and migration 001 and stores the installation reference
-  beside the tables (`batten_tables.installation`). Source planning runs in an authoring
-  environment. Prepare the forward migration and its matching table binding there. To apply
-  them, install the pinned `umf-migration-runtime` wheel in the operator environment and run
-  `tables-migrate BUNDLE DEPLOYMENT --login ROLE --prepared-migration FILE
-  --artifact-sha256 A --binding FILE --binding-sha256 B --approve-digest D --expected-head H`.
-  Use independently reviewed hashes for both files and the plan. The prepared upgrade
-  applies the plan and updates the installation reference in one transaction. Supply
-  `--expected-replay-head` with the known committed head to recover after a lost response.
+- **Tables (`HostedTables`).** Build the migration and its matching table binding
+  in the authoring environment. Install the pinned `umf-migration-runtime` wheel in the
+  operator environment. Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
+  --binding-sha256 B --approve-digest D` to `tables-migrate BUNDLE DEPLOYMENT --login ROLE`.
+  For initial installation, add `--install --config FILE --config-sha256 C`. The config
+  contains `people` and `memberships`, and the runtime login already exists. For upgrades,
+  add `--expected-head H`. Use independently reviewed hashes for the files and plan.
+  Both paths commit the installation reference in the database transaction. A retry
+  after losing the response requires the known committed head in `--expected-replay-head`.
   The host material (cursor and outcome secrets, 64 bytes) comes from
   `BATTEN_HOST_MATERIAL`, base64url.
 - **One Lakebase branch per Batten application.** The guard role names are fixed and roles are

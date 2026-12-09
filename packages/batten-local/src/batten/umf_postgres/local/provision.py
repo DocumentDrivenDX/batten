@@ -29,6 +29,65 @@ def flags_of(connection: psycopg.Connection[Any], role: str) -> tuple[bool, ...]
     return None if row is None else tuple(row)
 
 
+def _table_roles(configuration: dict[str, Any], people: dict[str, str]) -> list[str]:
+    return [
+        configuration["ownerRole"],
+        configuration["personRole"],
+        configuration["batchRole"],
+        *configuration["groupRoles"].values(),
+        *people.values(),
+    ]
+
+
+def provision_table_roles(
+    admin: Any,
+    configuration: dict[str, Any],
+    people: dict[str, str],
+    memberships: dict[str, list[str]],
+    *,
+    adopt: bool = False,
+) -> None:
+    """Create the NOLOGIN roles and their grants. With `adopt`, roles an operator created
+    elsewhere are verified for the exact flags instead of created."""
+    for role in _table_roles(configuration, people):
+        if adopt:
+            if flags_of(admin, role) != (False,) * len(FLAGS):
+                raise ValueError("adopted role is missing or has unexpected attributes")
+            continue
+        admin.execute(
+            sql.SQL(
+                "CREATE ROLE {} NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION"
+            ).format(sql.Identifier(role))
+        )
+    for role in people.values():
+        admin.execute(
+            sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
+                sql.Identifier(configuration["personRole"]), sql.Identifier(role)
+            )
+        )
+    # A provisioner without SUPERUSER is only ADMIN of roles it creates; it must be able to
+    # SET ROLE to the owner to create the schema and run the migration as it.
+    admin.execute(
+        sql.SQL("GRANT {} TO CURRENT_USER WITH SET TRUE, INHERIT FALSE").format(
+            sql.Identifier(configuration["ownerRole"])
+        )
+    )
+    for group, subjects in memberships.items():
+        for subject in subjects:
+            admin.execute(
+                sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
+                    sql.Identifier(configuration["groupRoles"][group]),
+                    sql.Identifier(people[subject]),
+                )
+            )
+    admin.execute(
+        sql.SQL("CREATE SCHEMA {} AUTHORIZATION {}").format(
+            sql.Identifier(configuration["schema"]),
+            sql.Identifier(configuration["ownerRole"]),
+        )
+    )
+
+
 def create_guard_roles(connection: psycopg.Connection[Any], *, adopt: bool) -> None:
     """Create the three NOLOGIN guard roles, or with `adopt` verify roles an operator made
     through another route. Any flag that differs is a refusal: the roles carry the guard."""

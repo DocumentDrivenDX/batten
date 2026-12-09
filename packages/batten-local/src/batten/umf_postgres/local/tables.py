@@ -11,6 +11,7 @@ from batten.umf_postgres.hosted_tables import read_installation
 from psycopg import sql
 
 from ._prepared_tables import apply_upgrade as apply_prepared_upgrade
+from ._prepared_tables import install as install_prepared_tables
 from ._prepared_tables import store
 
 if TYPE_CHECKING:
@@ -115,4 +116,10 @@ def apply_upgrade(
     return metadata
 
 
-__all__ = ["apply_prepared_upgrade", "apply_upgrade", "install_tables", "plan_upgrade"]
+__all__ = [
+    "apply_prepared_upgrade",
+    "apply_upgrade",
+    "install_prepared_tables",
+    "install_tables",
+    "plan_upgrade",
+]
