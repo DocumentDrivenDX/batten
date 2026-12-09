@@ -24,7 +24,7 @@ ddx:
 
 **Status**: PARTLY BUILT. The local prepared-app host (profile `umf.app.local-postgres/2`) implements
 multi-effect apply, staged messages, `issued_at` receipts, retention and recorded rejections
-against UMF `tx/2` and `emit/1`. The Databricks hosted worker is written (stores-schema outbox, `umf.app.hosted-postgres/2`) and was run on a PostgreSQL 18 Lakebase Autoscaling project on the dev workspace and as a Databricks App there (invoke, replay, lookup, rejection, staged message, stage grant revoked); stepping and the job `--issued-at` format were not exercised on the workspace. Selector effects (`set`, `delete` by `where`, `assert`) are built, with stepping (`on_limit: step` and a call `cursor`). The `messaging/stage/<resource>` ledger check is built for hosts with a ledger (Databricks). A consumer for the local outbox is built (`OutboxConsumer`), and so is `tx/2` lookup (an `observe` call with `key` and `issued_at`). Not built: a deployed App run. Sections 3 to 8 describe the design as
+against UMF `tx/2` and `emit/1`. The Databricks hosted worker is written (stores-schema outbox, `umf.app.hosted-postgres/2`) and was run on a PostgreSQL 18 Lakebase Autoscaling project on the dev workspace and as a Databricks App there (invoke, replay, lookup, rejection, staged message, stage grant revoked); stepping and the job `--issued-at` format were not exercised on the workspace. Selector effects (`set`, `delete` by `where`, `assert`) are built, with stepping (`on_limit: step` and a call `cursor`). The `messaging/stage/<resource>` ledger check is built for hosts with a ledger (Databricks). A consumer for the local outbox is built (`OutboxConsumer`), and so is `tx/2` lookup (an `observe` call with `key` and `issued_at`). "Scope" below says once what is built and what is not. Sections 3 to 8 describe the design as
 proposed; where the shipped code differs, the code and the UMF contracts govern. Known differences: wire names follow CONTRACT-911 to 913 (`channel`, `id`, `payload`, receipts `{channel, message_id}`, rejection detail `index`, `phase`, `effect`), not the names used below; receipts are kept for one day by default (`retention_ms` in the prepared command) rather than thirty; the binding gains `issued_at` and `cursor`; message ids hash the key and `issued_at`; stepping is built; and a failure before COMMIT is `unavailable` (`backpressure` for pressure a retry clears, `effects_rejected` for a bad reply), `uncertain` only from COMMIT on.
 
 **The question** (from a Studio app author): "Studio apps lean on actions that change several
@@ -45,9 +45,11 @@ The UMF author's direction is that Batten implements directly against UMF's acti
 does not define a parallel vocabulary. The governing documents are `umf.actions` (CONTRACT-900) and
 its first executable profile `umf.actions.tx/1` (CONTRACT-901, with `rules/1`, `keys/1`, `roles/1`) in
 `DocumentDrivenDX/umf`; `bulk/1` (CONTRACT-904) is the separate answer for very large sets. Where
-this note and UMF differ, UMF is right and this note is corrected. Nothing here waits on umf#198;
-that issue records proposals for things the spec does not yet define, and none of them is a
-precondition for Batten's work.
+this note and UMF differ, UMF is right and this note is corrected. UMF has since defined
+`tx/2` (CONTRACT-911: `issued_at`, a retention horizon, recorded rejections, `lookup`), `sets/1`
+(CONTRACT-912: bounded selector effects, optional stepping) and `emit/1` (CONTRACT-913), which
+answer the proposals Batten filed in umf#198. Batten implements them as written; section 11 is
+the record of how they were proposed, not a dependency.
 
 What the spec already gives, which Batten implements and does not invent:
 
@@ -55,8 +57,8 @@ What the spec already gives, which Batten implements and does not invent:
 | --- | --- |
 | An action is one store transaction: guard decision, an ordered recipe of effects (`create`, `set`, `delete`, `link`, `unlink`) across up to 128 frames and 256 effects, verification, receipt and "any outbox fact" commit together | `AppWorkerPostgres._write`: lift the "at most one effect, one row each" rule to the spec's bounds (section 3) |
 | Caller key, replay, `lookup`, `indeterminate`, `Committed {changes, receipt, verification}` | The existing `batten_guard.receipts` row, extended to hold the whole committed result (3.6) |
-| Frames freeze selected identities; effects must stay inside them | The host builds every statement from the prepared declaration, never from worker text |
-| Preconditions with named rejections; postconditions fail with full rollback | Worker refusal commits a refusal receipt; postcondition failure rolls back |
+| Frames freeze selected identities; effects must stay inside them | The host builds every statement from the prepared declaration, never from worker text, and checks each effect's record and fields against it. It does not evaluate UMF frames or authorize per effect: that rests on the trusted worker, which the operator pinned by digest |
+| Preconditions with named rejections; postconditions fail with full rollback | Worker refusal and deterministic rejections commit a recorded receipt (3.6a); postcondition failure rolls back |
 | `atomicity: single-store`; cross-store effects refuse | The same-database proof for messages (4.3) |
 | An outbox fact commits with the changes; typed events are a separate integration contract | Messages (section 4), a Batten host obligation until UMF defines an event effect |
 
@@ -64,18 +66,34 @@ What is Batten's own, because it is a host concern and not UMF's: identity and t
 ledger, guard-role grants, the messaging store and its limits, and the mapping of UMF statuses to
 `OperationOutcome`.
 
-**Implement now:** sections 1 to 8 as they apply to the spec: several effects in one transaction,
-one receipt with message IDs, the same-database proof and `StageIssuer`, permission kind
-`messaging/stage/<resource>`, per-action count and byte limits, committed refusal receipts, unknown
-COMMIT as `uncertain`, TP-1 to TP-11. The recommendations in section 9 are the working decisions; none
-is a gate.
+### Scope: what is built and what is not
 
-**Not implemented unless UMF defines them:** the extras this note explored with the Fireweed
-review: set-selecting `where` effects with `expect` and `limit`, an `assert` effect, `issued_at` and a
-horizon, `tx/2`, `sets/1`, predicate-protection and evaluation profiles, and `step`. They stay in the
-text as design notes marked informational. The compiler's worker reply (today `insert`, `update`,
-`delete`) follows whatever the UMF compiler emits; Batten lifts its own count limit and checks each
-effect against the declaration.
+This is the one statement of scope; the rest of the note is the design behind it.
+
+**Built in slice 1** (the follow-up pull request), on the local prepared-app host
+(`umf.app.local-postgres/2`) and the Databricks hosted worker (`umf.app.hosted-postgres/2`):
+
+- several key-addressed effects (`insert`, `update`, `delete`, one row each) in one `SERIALIZABLE`
+  transaction with one receipt (CONTRACT-911);
+- bounded selector effects (CONTRACT-912): `set`, `delete` and `assert` by `where`, with `limit`
+  and `expect`, and optional stepping (`on_limit: step`, a call `cursor`, a receipt `step` of
+  `{matched, more, last}`);
+- `issued_at` on the call, a retention horizon (`receipt_expired`), recorded rejections committed as
+  receipts (3.6a), and `lookup` (the `observe` phase) that returns the receipt or `not_found`;
+- messages (CONTRACT-913) staged in the action's transaction with deterministic ids, and the
+  permission kind `messaging/stage/<resource>` checked before the first effect;
+- the outbox: the stores-schema store on the Databricks host, and on the local host its own outbox
+  (`batten_messaging`) read by a library consumer (`OutboxConsumer`, at least once).
+
+Where the code departs from the text below (UMF's wire names for the effect kinds, a one-day
+default retention, the binding gaining `issued_at` and `cursor`, message ids that hash `issued_at`,
+the failure mapping in 2d), UMF's contract and the code govern and this note is corrected.
+
+**Not built:** operator redrive of dead messages, topology reconciliation, a host-owned consumer
+loop (the consumer is a library a handler drives), receipt pruning on the hosted worker (the
+runtime login cannot delete receipts), windowed message rate limits, `PostgresMessageStore` on the
+local host, `bulk/1`, a Fireweed executor, and Databricks qualification beyond one run on a
+dev workspace. Sections 10 and 11 are prior art and history, not requirements.
 
 ## 1. What the code does today (verified)
 
@@ -91,6 +109,9 @@ effect against the declaration.
 | Messaging: `Channel.stage` raises `unsupported`; `Store` has `publish`/`lookup` only. CONTRACT-007 already defines `TransactionContext`, `StagedPublication` and the `transactional_publish` feature, and says the feature MUST be refused until an exact bridge exists. | `_client.py`, CONTRACT-007 "Transaction participation" |
 | `PostgresMessageStore.publish` inserts the message, locks the resource row, checks pending bytes and inserts one delivery per subscription, in one async transaction on its own connection. | `postgres/messaging/_store.py` |
 | The permission gate names each messaging call `messaging:<operation>:<resource>` and checks the ledger before the store call. | `messaging/_client.py` `call` |
+
+The advisory lock in the first row changes in the design: it is taken before the transaction
+begins (4.2), so the snapshot is never taken while waiting for it.
 
 The host owns the action's connection. That is the "exact bridge" CONTRACT-007 lacks: the executor
 can issue a `TransactionContext` for a connection it opened and verified, and the messaging store
@@ -109,7 +130,7 @@ sequenceDiagram
   participant L as Permission ledger
   participant P as PostgreSQL (one transaction)
   B->>H: invoke(operation, inputs, key)
-  H->>P: BEGIN SERIALIZABLE, SET ROLE guard, search_path, advisory lock
+  H->>P: advisory lock (autocommit connection, bounded wait), then BEGIN SERIALIZABLE, SET ROLE guard, search_path
   H->>P: SELECT receipt WHERE key
   alt receipt exists, same binding
     P-->>H: stored result (outcome, effects, message ids)
@@ -140,8 +161,8 @@ sequenceDiagram
         end
         H->>P: SET CONSTRAINTS ALL IMMEDIATE, INSERT receipt
         alt any statement fails
-          H->>P: ROLLBACK
-          H-->>B: precondition_failed or unavailable, nothing visible
+          H->>P: recorded rejection: ROLLBACK TO savepoint, INSERT rejection receipt, COMMIT. Error: ROLLBACK
+          H-->>B: precondition_failed (recorded) or unavailable (not recorded), no effect visible
         else COMMIT succeeds
           P-->>H: committed
           H-->>B: succeeded (applied)
@@ -200,22 +221,23 @@ flowchart TB
 | Worker refuses (`ok:false`) but the reply still carries effects or messages | host, shape check | `unavailable` / `effects_rejected` | rolled back; no receipt |
 | Worker refuses cleanly (`ok:false`, no effects, no messages) | host | `precondition_failed` or `denied` with the worker's business code (unchanged) | committed with refusal receipt (0 effects, 0 messages), as today |
 | Reply malformed, over a limit, repeats a row, names an undeclared record, field or resource | host, before any SQL | `unavailable` / `effects_rejected` (reason class in audit, not in the reply) | rolled back |
-| Snapshot table exceeds 1000-row cap before worker runs | host, `_rows` | `precondition_failed` / `limit_exceeded` (data-size cap, not a worker bug) | rolled back |
+| Snapshot table exceeds 1000-row cap before worker runs | host, `_rows` | `unavailable` / `effects_rejected` (a data-size cap the worker cannot fix; not recorded) | rolled back |
 | Messaging resource not granted, revoked, expired | permission gate | `denied` / `permission_denied` (or `permission_revoked`, `permission_expired`) | rolled back; no effects applied |
 | Permission ledger unreachable at use | permission gate | `unavailable` / `ledger_unavailable` (fail closed) | rolled back; no effects applied |
-| Per-action message count or bytes exceeded | host, before SQL | `precondition_failed` / `MESSAGE_LIMIT` | rolled back to the savepoint; rejection receipt committed (recorded) |
-| Resource `max_pending_bytes` exceeded on stage | store | `unavailable` / `backpressure` (transient queue pressure; retry later with the same key) | rolled back; no receipt |
-| An effect hits a missing row (0 rows) | host | `unavailable` / `effects_rejected` (a worker bug under the lock) | whole action rolled back |
-| An effect's row count is outside its `expect`, or a `where` exceeds `limit` | host | `precondition_failed` / `expect_unmet` or `limit_exceeded`, with the failing index | rolled back to the savepoint; rejection receipt committed (recorded) |
+| A message limit in the 3.5 table (count, bytes, one payload, header count or bytes) | host, before SQL | `precondition_failed` / `MESSAGE_LIMIT` | rolled back to the savepoint; rejection receipt committed (recorded) |
+| Resource `max_pending_bytes` exceeded on stage (the store's `limit_exceeded`) | store | `unavailable` / `backpressure` (transient queue pressure; retry later with the same key; the store's code never reaches the caller) | rolled back; no receipt |
+| A key effect hits a missing row (0 rows; key effects carry no `expect`) | host | `unavailable` / `effects_rejected` (a worker bug under the lock; not recorded) | whole action rolled back |
+| A selector effect's row count is outside its `expect`, or its `where` matches more than `limit` | host | `precondition_failed` / `expect_unmet` or `limit_exceeded`, with the failing index | rolled back to the savepoint; rejection receipt committed (recorded) |
 | `CHECK`, `NOT NULL`, or data-type violation on an effect | PostgreSQL | `unavailable` / `effects_rejected` (worker emitted invalid column values), with the failing index | whole action rolled back |
-| Foreign key or unique violation on any effect | PostgreSQL | `precondition_failed` / `FOREIGN_KEY` or `DUPLICATE_KEY` (unchanged codes), with the failing index | rolled back to the savepoint; rejection receipt committed (recorded) |
-| Serialization failure or lock timeout | PostgreSQL | `unavailable` / `provider_unconfirmed`; safe to retry with the same key | rolled back |
+| Foreign key or unique violation on any effect | PostgreSQL | `precondition_failed` / `FOREIGN_KEY` or `DUPLICATE_KEY` (unchanged codes), with the failing index (none for a deferred constraint, found at the final check; 3.3) | rolled back to the savepoint; rejection receipt committed (recorded) |
+| Serialization failure, deadlock, or the bounded wait for the action lock | PostgreSQL | `unavailable` / `backpressure`; safe to retry with the same key | rolled back |
 | Failure before COMMIT was sent (any of the above) | host | status chosen as above, never `uncertain` | rolled back |
 | Failure or lost connection during COMMIT | host | `uncertain` / `provider_unconfirmed`; retry with the same key | unknown: either all committed or none |
 | Retry after a committed action | receipt | `succeeded`, `status: recovered`, same message ids | unchanged |
 | Same key, different identity, operation or inputs | receipt | `invalid` / `invocation_conflict` (unchanged) | unchanged |
 | `observe` phase, receipt present | receipt | `recovered` result, including message ids | unchanged |
-| `observe` phase, no receipt | receipt | `uncertain` / `outcome_not_observed` (unchanged). The action never runs in `observe`. | unchanged |
+| `observe` phase (lookup), no receipt | receipt | `/2`: `not_found` (HTTP 404) for a key inside retention; a key older than the horizon is `receipt_expired`; `/1`: `uncertain` / `outcome_not_observed` (unchanged). The action never runs in `observe`. | unchanged |
+| `observe` phase, same key but another `issued_at` or caller | receipt | `invalid` / `invocation_conflict` | unchanged |
 | Messaging store is not in the application's database (for example SQLite) | host, at admission | action declaring messages is refused at startup (`unsupported`), never at runtime | none |
 
 A reply is accepted whole or not at all. The reply of a refusal must be `{"outcome": {"ok": false, "code": ...}, "effects": [], "messages": []}`; anything
@@ -261,7 +283,7 @@ bundle at admission rather than failing an action at run time.
 
 ### 3.2 Per-effect rules
 
-*Implemented: key-addressed `insert`, `update` and `delete`, each exactly one row. The `where`, `expect`, `limit` and `assert` parts of this section are informational (see "Governing spec"); UMF's spec governs and defines no set-selecting effect.*
+*Built (see Scope): key-addressed `insert`, `update` and `delete`, each exactly one row, and the selector effects of CONTRACT-912. UMF's wire names for the effect kinds govern; `insert`/`update` are this note's table vocabulary.*
 
 | Kind | Required fields | Rows changed | Notes |
 | --- | --- | --- | --- |
@@ -270,21 +292,25 @@ bundle at admission rather than failing an action at run time.
 | `delete` | `record`, and `key` or `where` | `key`: exactly 1; `where`: bounded by `expect` | |
 | `assert` | `record`, `expect`, and `key` or `where` | none (reads) | Checks a precondition with no write. Failing it rejects the action. |
 
-**Addressing.** `key` names one row. `where` is a map of declared-field equality tests
-(`{"week": "w-2026-14-ana", "locked": false}`, all ANDed), never an expression, so every
-statement stays host-built from validated identifiers and bound values. A `where` effect MUST carry
+**Addressing.** `key` names one row. `where` is a typed predicate tree over declared fields
+(`eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `in`, combined with `and`/`or`; at most 64 nodes, depth 8
+and 64 `in` values), never SQL text, so every statement stays host-built from validated identifiers
+and bound values. A `where` effect MUST carry
 `expect: {"min": m, "max": n}`, MUST include a top-level conjunctive access term (`eq`, `in` or `contains` inside the top-level AND) on the record's key or an indexed field (an `or`, a `!=` or an unindexed equality would scan the table under the lock; the prepared declaration lists the indexed fields); ranges may narrow an access term but cannot stand alone, and may carry `limit` (default 1000, ceiling 1000); the host locks at
 most `limit + 1` matching rows, rejects with `limit_exceeded` if more match, and rejects with
-`expect_unmet` if the count is outside `expect`. A `key` effect defaults to `expect: {1, 1}` and may
-state `{0, 1}` to allow a missing row. (This borrows the `expect` and `limit` rules of the Fireweed
+`expect_unmet` if the count is outside `expect`. A `key` effect changes exactly one row and carries no
+`expect`; finding no row is a worker bug (below). (This borrows the `expect` and `limit` rules of the Fireweed
 DSL, section 10.)
 
 Zero rows where `expect` requires one, or more rows than `expect` allows, is a failed action, not a
 no-op. A `where` effect lets "lock all of this week's entries" be one effect instead of one per key;
-the worker may still list keys when it wants an exact set. The worker's snapshot cannot change
-before apply (advisory lock and `SERIALIZABLE`), so a count that differs from what the worker read
-indicates a worker bug and is reported as `expect_unmet`, which is a `precondition_failed`, not an
-infrastructure error.
+the worker may still list keys when it wants an exact set. For a selector
+effect, a count outside the declared `expect` is a business rejection: `expect_unmet`, a
+`precondition_failed`, recorded (3.6a). The selection runs in the action's own transaction at the
+effect's position, so it can differ from the worker's snapshot only through earlier effects of the
+same action, and the author declared the bound. A key effect that finds no row is different: the
+lock and `SERIALIZABLE` keep the row the worker read in place, so no row means a worker bug, which
+is `effects_rejected` (rolled back, not recorded).
 
 ### 3.3 Order and conflicts
 
@@ -302,8 +328,10 @@ infrastructure error.
   parents'. To remove an ordering burden, the prepared app's foreign keys SHOULD be
   `DEFERRABLE INITIALLY DEFERRED`; the host then runs `SET CONSTRAINTS ALL IMMEDIATE` after the last
   effect and before the receipt insert, so a violation is raised inside the transaction and maps to
-  `FOREIGN_KEY`, not to an unknown commit. Non-deferrable constraints are checked per statement as
-  today.
+  `FOREIGN_KEY`, not to an unknown commit. A deferred violation is found only at that check, so it
+  names no effect: its `failed` is `kind: "constraint-check"` with no index, and the receipt of its
+  recorded rejection holds none. Non-deferrable constraints are checked per statement as today and
+  name the effect's index.
 - Unique constraints are checked per statement; the array order decides (delete before insert of a
   value another row holds).
 
@@ -311,14 +339,14 @@ infrastructure error.
 
 | Limit | Default | Hard ceiling | Source |
 | --- | --- | --- | --- |
-| Effects per action | 100 | 500 | `prepared.json` per action (`maxEffects`), clamped by the operator |
+| Effects and messages per action, together | 100 | 256 (UMF's bound, CONTRACT-911) | `prepared.json` per action (`maxEffects`), clamped by the operator |
 | Reply bytes (outcome, effects, messages) | 4 MiB | 4 MiB | unchanged `_MAX_MESSAGE` |
 | Input bytes (snapshot and inputs) | 4 MiB | 4 MiB | unchanged |
 | Rows matched by one `where` effect (`limit`) | 1000 | 1000 | per effect, `limit_exceeded` beyond |
 | Rows per table in the snapshot | 1000 | 1000 | unchanged; see open question 4 |
 | Worker time, statement time | 20 s | 20 s | unchanged; the whole action must fit |
 
-Over a limit the whole reply is rejected before SQL with `effects_rejected`.
+Over the effect-count, reply-byte or snapshot limits the whole reply is rejected with `effects_rejected` (rolled back, not recorded). A `where` over its `limit` is the recorded `limit_exceeded` of 3.5, and message limits follow the table in 3.5.
 
 ### 3.5 Codes
 
@@ -326,9 +354,10 @@ New business codes are minimal because most failures are already typed:
 
 | Code | Status | Meaning |
 | --- | --- | --- |
-| `effects_rejected` | `unavailable` | The worker's reply broke a rule (shape, limit, duplicate row, wrong count, unknown record/field, or `CHECK`/`NOT NULL`/type violation). A bug in the trusted worker or its preparation, never the caller's fault. Rolled back; callers should not blindly auto-retry a deterministic worker bug. |
-| `MESSAGE_LIMIT` | `precondition_failed` | An operator messaging limit (count, bytes, pending bytes) stopped a stage. The caller may retry later. |
-| `expect_unmet`, `limit_exceeded` | `precondition_failed` | An effect's row count was outside its `expect`, a `where` matched more than `limit`, or a snapshot table exceeded 1000 rows. |
+| `effects_rejected` | `unavailable` | The worker's reply broke a rule (shape, limit, duplicate row, a key effect that finds no row, a snapshot over its cap, unknown record/field, or `CHECK`/`NOT NULL`/type violation). A bug in the trusted worker or its preparation, never the caller's fault. Rolled back; callers should not blindly auto-retry a deterministic worker bug. |
+| `MESSAGE_LIMIT` | `precondition_failed` | A limit on what the action stages, deterministic for its data: messages per action, bytes per action, one payload, header count or header bytes. Recorded; the caller needs a new key and a smaller action. |
+| `expect_unmet`, `limit_exceeded` | `precondition_failed` | A selector effect's row count was outside its `expect`, or its `where` matched more than `limit`. Recorded. Callers see `limit_exceeded` only for this; the messaging store's `limit_exceeded` (CONTRACT-007's full-queue code) is mapped to `backpressure`. |
+| `backpressure` | `unavailable` | Pressure that time can clear: a resource's `max_pending_bytes`, a serialization failure, a deadlock, or the bounded wait for the action lock. Rolled back, not recorded; retry with the same key. |
 | `FOREIGN_KEY`, `DUPLICATE_KEY` | `precondition_failed` | Unchanged; now can come from any effect. |
 | `permission_denied`, `permission_revoked`, `permission_expired` | `denied` | A message resource's `messaging/stage/<resource>` grant failed at use (existing ledger codes). |
 | `ledger_unavailable` | `unavailable` | The permission ledger could not be read at use; fail closed and roll back. |
@@ -338,14 +367,23 @@ This changes today's behaviour in one way: errors before COMMIT is sent stop rep
 That is a correction, since they are certain rollbacks, and callers already retry both statuses with
 the same key.
 
-Every rejection names the failing item. The result carries `failed: {"kind": "effect" | "message", "index": n}` (the position in the reply array) beside the code, so an author can find the statement without reading logs. The index is not stored in the receipt of a rolled-back action (there is none).
+**Message limits, one table.** A limit that the action's own data decides is a recorded rejection; a limit that the queue's state decides is retryable backpressure.
+
+| Limit | Set by | Outcome |
+| --- | --- | --- |
+| Messages per action | the smaller of the declaration's `messages.max` and the operator's `StageLimits.max_messages_per_action` | `MESSAGE_LIMIT`, recorded |
+| Encoded bytes per action | `StageLimits.max_bytes_per_action` | `MESSAGE_LIMIT`, recorded |
+| One payload's bytes, header count, header bytes | `Limits.max_payload_bytes`, `max_headers`, `max_header_bytes` | `MESSAGE_LIMIT`, recorded (never retryable backpressure: the same message is over the limit every time) |
+| Pending bytes of a resource | `Limits.max_pending_bytes` | `backpressure`, not recorded |
+
+Every rejection names the failing item. The result carries `failed: {"kind": "effect" | "constraint-check", "index": n}` beside the code: the position in the reply (effects first, then messages in order), absent for a deferred constraint (3.3). An unrecorded error leaves no receipt, so its index lives only in that response and the audit.
 
 A partial failure has no business code of its own: the transaction rolls back every effect and
 message, and the code names the first thing that failed.
 
 ### 3.6 Receipt and replay
 
-`batten_guard.receipts` keeps its columns (`key`, `binding`, `result jsonb`). Profile `/2` stores an
+`batten_guard.receipts` has the columns `key`, `binding`, `code`, `result jsonb` and, for `/2`, `issued_at`. Profile `/2` stores an
 envelope instead of the bare outcome:
 
 ```json
@@ -364,7 +402,7 @@ store is a fresh installation (the guard never migrates), so no old-shape receip
 
 ### 3.6a Receipt retention
 
-*Built as UMF `tx/2` defines `issued_at`, the horizon and `prune`; the text below is the original proposal.*
+*Built (see Scope), as CONTRACT-911 defines it; the text below is the design. Profile `/1` keeps receipts and never prunes.*
 
 Replay only works while the receipt exists. A pruned receipt would let an old retry run the action
 a second time. The Fireweed DSL closes that with an `issued_at` on each request and a per-space
@@ -380,20 +418,23 @@ horizon (section 10). Proposed for `/2`, with all four invariants together:
    after a clock rewind. The store clock (database time) is the one authority for `now`, `issued_at`
    checks and expiry.
 4. **Deterministic rejections are recorded; errors are not.** The host runs the effects and staged
-   messages inside a savepoint. A deterministic rejection against committed data rolls back to the
-   savepoint, writes a receipt holding the rejection code and the failing index (no effects, no
-   message IDs) and commits; a retry of the key replays it identically, even if the conflicting
+   messages inside a savepoint taken before the first effect. A deterministic rejection against
+   committed data rolls back to the savepoint, writes a receipt holding the rejection code and the
+   failing index when there is one (no effects, no message IDs) and commits that receipt in the
+   enclosing transaction; nothing the effects or stage wrote survives (see the CONTRACT-007 text
+   in section 5); a retry of the key replays it identically, even if the conflicting
    row has since changed, and a caller that wants to try again uses a new key.
 
    | Recorded rejection | Unrecorded error (roll back everything, no receipt) |
    | --- | --- |
-   | worker refusal, `DUPLICATE_KEY`, `FOREIGN_KEY`, `expect_unmet`, `limit_exceeded` (a `where` over its `limit`), per-action `MESSAGE_LIMIT` | `invalid`, `permission_denied`/`revoked`/`expired`, `ledger_unavailable`, `receipt_expired`, `invocation_conflict` |
-   | | serialization failure, lock timeout, `unavailable`, `backpressure` (`max_pending_bytes`, transient), `effects_rejected` (worker bug), the 1000-row snapshot cap, unknown COMMIT (`uncertain`) |
+   | worker refusal, `DUPLICATE_KEY`, `FOREIGN_KEY`, `expect_unmet`, `limit_exceeded` (a `where` over its `limit`), `MESSAGE_LIMIT` (3.5) | `invalid`, `permission_denied`/`revoked`/`expired`, `ledger_unavailable`, `receipt_expired`, `invocation_conflict` |
+   | | serialization failure, the bounded lock wait, `unavailable`, `backpressure` (`max_pending_bytes`, transient), `effects_rejected` (worker bug, a key effect that finds no row, the 1000-row snapshot cap), unknown COMMIT (`uncertain`) |
 
    Confirmed rollback is reported as rollback and an unknown COMMIT as `uncertain`, never mixed.
 
-This needs the host to carry `issued_at` with the call (open question 11). Version 1 of the guard
-never prunes. Read-only operations (`snapshot`, `observe`) carry no key and write no receipt, as
+This needs the host to carry `issued_at` with the call (open question 11). Pruning is local to the
+guard's owner role: the hosted worker's runtime login cannot delete receipts, so pruning there is
+not built. Read-only operations (`snapshot`, `observe`) carry no key and write no receipt, as
 today; a profile may mark other self-fenced operations caller-key-optional, but every action that
 creates rows or stages messages needs a key.
 
@@ -401,7 +442,8 @@ creates rows or stages messages needs a key.
 
 `observe` stays a read-only transaction that never runs the worker. With a receipt it returns the
 recovered result including message IDs; without one it returns `uncertain` /
-`outcome_not_observed`. Because messages commit with the receipt, one receipt lookup answers
+`outcome_not_observed` on profile `/1`, and `not_found` on `/2` (the lookup of CONTRACT-911, which
+admits only the key and its `issued_at`). Because messages commit with the receipt, one receipt lookup answers
 "did the action and its messages happen"; the caller does not need `lookup`.
 
 ## 4. Part 2: messages in the same transaction
@@ -472,7 +514,7 @@ class PostgresMessageStore:
         transaction: PostgresTransaction,
         requirement: Requirement,
         message: OutgoingMessage,
-        publisher: str,
+        publisher: str,   # the calling actor's subject, from the request (CONTRACT-030 rule 2)
         limits: Limits,
         stage_limits: "StageLimits",
     ) -> StagedPublication: ...
@@ -513,6 +555,13 @@ To close this:
    the staging loop so all distinct target resource rows are locked and bumped in sorted resource
    order, regardless of message array order (preventing deadlocks).
 
+**The action lock comes first.** The advisory lock (170086) is taken with a session-level
+`pg_advisory_lock` on an autocommit connection *before* `BEGIN`, so a queued action's `SERIALIZABLE`
+snapshot is taken after it holds the lock. A lock call inside the transaction would take the
+snapshot at that statement and the waiter would fail `40001` once it got the lock. The wait is
+bounded: `statement_timeout` is set to `lock_wait_ms` (default 20 s) first, and expiry is
+`unavailable` / `backpressure`.
+
 What `stage_sync` does, in the action's transaction and on its connection:
 
 1. Verify `transaction` came from this store's issuer, is not poisoned, and has not expired; verify
@@ -548,16 +597,17 @@ nonce:
    - Messaging component migration 2 adds the single-row `{schema}.messaging_installation` table
      (`id boolean PRIMARY KEY DEFAULT TRUE CHECK (id), messaging_nonce text NOT NULL`) and
      `messaging_resources.publish_seq bigint NOT NULL DEFAULT 0`.
-   - Local `GuardedPostgres._install` (`prepared.py`) creates `batten_guard.installation` just as
-     `HostedWorkerPostgres.provision` already does (today local mode uses only a `prepared.sha256`
-     file), with a nullable `messaging_nonce text` column.
+   - The guard schema gets a `messaging_installation` row of its own (local install and
+     `HostedWorkerPostgres.provision` alike), holding the same nonce once linked.
 2. **Administrator linkage (one transaction, separate from `postgres/_migrate.py`):**
    Because `postgres/_migrate.py` runs deterministic, digest-pinned migrations as `{schema}_owner`
    and `Grant` targets only `<schema>_runtime`, random nonce pairing and guard-role grants cannot
    live inside migration 2. Instead, an explicit administrator linkage step runs in one admin
    transaction after both `batten_guard` and `{schema}` exist: it writes one random
    `messaging_nonce` into both `batten_guard.installation` and `{schema}.messaging_installation`,
-   and grants `batten_guard_runner` its minimum messaging access (section 4.5).
+   and grants `batten_guard_runner` its minimum messaging access (section 4.5). On a managed
+   database only the schema's owner may grant on it, so the step sets that owner role (which the
+   administrator can assume) for the statements on the messaging schema.
 3. **Admission check:** `StageIssuer` is built only if the action connection (with
    `SET LOCAL search_path = pg_catalog` and schema-qualified table names) reads
    `batten_guard.installation.messaging_nonce` and `{schema}.messaging_installation.messaging_nonce`,
@@ -570,8 +620,8 @@ nonce:
 | Host | Messaging store | Result |
 | --- | --- | --- |
 | Databricks | PostgreSQL store from the stores binding (same Lakebase database as `app_data`) | Supported, once provisioned with the nonce. Needs qualification on a workspace (direct sessions, scale to zero). |
-| Local, PostgreSQL profile | `PostgresMessageStore` opted in, same pgserver database | Supported. |
-| Local, default | SQLite file (a different file) | Refused at admission with `unsupported`. The author can still publish from a hook after commit (not atomic). |
+| Local, PostgreSQL profile | The host's own outbox (`batten_messaging`, scope `local`), installed beside the guard schema in the same pgserver database and read by `OutboxConsumer` | Supported. `PostgresMessageStore` is not used here; only the Databricks host builds it (`hosting/databricks/_capabilities.py`). |
+| Local, any other store | SQLite file (a different file) | Refused at admission with `unsupported`. The author can still publish from a hook after commit (not atomic). |
 
 ### 4.4 Permissions and operator limits
 
@@ -590,7 +640,13 @@ for and an operator approved. So:
   separate `publish` from `stage`. To let operators approve or revoke action staging independently
   of standalone `publish`, add a distinct permission request kind `messaging/stage/<resource>`
   (following `graph/write/<name>` and `ontology/invoke/<a>`), emitted whenever a messaging
-  requirement includes the `stage` operation.
+  requirement includes the `stage` operation and only then. It adds a row to the CONTRACT-027
+  table (section 5): risk `routine`, approver `operator`. It does not replace
+  `messaging/resource/<id>`: that request still exists for the requirement's other operations and
+  is approved separately, so a release that stages needs both approved. `PermissionGuard._key` maps
+  `messaging:stage:<id>` to the new key and every other messaging operation to the old one, and
+  admission refuses a channel an action emits to unless its requirement lists `stage` (otherwise no
+  stage request exists and every emitting action would be denied at run time).
 - At use, before any SQL for the first message, the host reads `LiveGrants.status(key)` (not the
   boolean `PermissionGuard.allowed()`) once per distinct resource so it can surface
   `permission_denied`, `permission_revoked`, or `permission_expired` on `denied`, and fail closed
@@ -604,7 +660,9 @@ for and an operator approved. So:
   lower the ceilings in section 3.4. Windowed rate limiting is deferred in v1 (open question 3).
 - Audit: emit `messaging:stage:<resource>` audit frames (carrying action key, message count, and
   final outcome—never payload or headers) **after** the transaction settles (`ok`, `rolled_back`,
-  or `uncertain`), not pre-COMMIT, alongside the action's own audit frame.
+  or `uncertain`), not pre-COMMIT, alongside the action's own audit frame. UMF frames carry no
+  actor, so the host takes the actor for `publisher` and for audit from the request, as
+  CONTRACT-030 rule 2 requires ("as whom"); frames never supply authority or identity.
 
 ### 4.5 Guard-role access to the messaging schema
 
@@ -657,8 +715,9 @@ Not atomic, and stated so in docs and contract:
 **Edge cases, stated explicitly.** (a) A rejected or rolled-back action stages and emits nothing,
 even though a worker refusal persists its own receipt: the receipt holds no message IDs. (b) The
 pending-bytes check locks the resource row for the rest of the transaction, so concurrent stagers
-to one resource serialize on it. Under `SERIALIZABLE` with the advisory lock that is already true;
-an executor at a weaker isolation level must keep that lock and accept the contention.
+to one resource serialize on it. Under `SERIALIZABLE` with the advisory lock that is already true (the lock is taken
+before the transaction begins; 4.2); an executor at a weaker isolation level must keep that lock
+and accept the contention.
 
 **Relationship to `CONTRACT-030` (declarative effects) and `ADR-020`.** `CONTRACT-030` defines
 static, post-commit declarative effects (`batten.effects`) attached to operations and explicitly
@@ -707,6 +766,13 @@ resource, message retention, deduplication window) apply to each staged message 
 > action's declaration, a message ID, or a database principal. Profile `/1` keeps its zero-or-one
 > effect rule.
 
+### CONTRACT-027, adding a row to the resource-kind table
+
+> | Messaging stage | `messaging/stage/<id>` | routine | quota | operator |
+>
+> Requested only for a messaging requirement that lists the `stage` operation, and separate from
+> `messaging/resource/<id>`: staging in an action's transaction needs both approved.
+
 ### CONTRACT-007, replacing the `transactional_publish` paragraph under "Transaction participation"
 
 > A composition MUST refuse `transactional_publish` unless its host owns the connection that runs
@@ -719,6 +785,12 @@ resource, message retention, deduplication window) apply to each staged message 
 > outbox relay to a broker are different guarantees. What commits atomically is the unit of work's
 > rows and the message and its deliveries; consumer handling, acknowledgement, notifications and
 > any external effect are not enlisted and are at least once.
+>
+> A failure of `stage` poisons the unit of work and the executor MUST roll back every row change
+> and staged message in it. An executor MAY then record the rejection: after rolling back to a
+> savepoint taken before the unit's first effect, it commits a receipt (the code, the failing
+> index when there is one, no effects, no message ids) in the same enclosing transaction. Nothing
+> that was staged survives.
 
 New conformance cases, replacing "refused" with:
 
@@ -849,7 +921,8 @@ recovery depends on `lookup`.
 }
 ```
 
-The schema checks shape only. Record names, field lists, key types, `expect.min <= expect.max`,
+The schema's 500-item bounds are looser than the implemented one: effects and messages together
+are capped at 256, the bound of CONTRACT-911, and checked by the host. The schema checks shape only. Record names, field lists, key types, `expect.min <= expect.max`,
 `maxEffects`, resource membership, duplicate `(record, key)` and byte sizes are checked by the host
 against the prepared declaration, because they depend on the app.
 
@@ -859,10 +932,11 @@ against the prepared declaration, because they depend on the app.
 -  "format": "umf.app.local-postgres/1",
 +  "format": "umf.app.local-postgres/2",
    "operations": ["submit_week", "merge_entries", "remind_short_weeks"],
-+  "records": [
+   "records": [
 +    { "id": "week",  "key": "id", "fields": ["id", "person", "state"], "indexed": ["person", "state"] },
-+    { "id": "entry", "key": "id", "fields": ["id", "week", "hours", "locked"], "indexed": ["week"] }
-+  ],
++    { "id": "entry", "key": "id", "fields": ["id", "week", "hours", "locked"], "indexed": ["week"] },
++    { "id": "person", "key": "id", "fields": ["id", "name", "email"], "indexed": [] }
+   ],
 +  "actions": {
 +    "submit_week": {
 +      "reads":    ["week", "entry"],
@@ -879,7 +953,7 @@ against the prepared declaration, because they depend on the app.
 +  },
 ```
 
-(`prepared.json` uses `"format"`, matching `_app_cli.py`; Databricks deployment admission in
+(`records` already exists in profile `/1`; the diff adds `indexed` to each entry. `prepared.json` uses `"format"`, matching `_app_cli.py`; Databricks deployment admission in
 `hosting/databricks/_deployment.py` also pins `worker.mjs` under `umf.app.hosted-postgres/1`, which
 bumps to `umf.app.hosted-postgres/2` alongside `umf.app.local-postgres/2`.)
 
@@ -904,19 +978,21 @@ profile `/2`:
    `DEFERRABLE INITIALLY DEFERRED`.
 4. `messages` carry `resource`, `payload.profile`, `payload.value`, optional `headers` and
    `correlation_id`; the worker never produces IDs.
-5. The worker stays deterministic in its inputs (the host re-runs it on retry and only the receipt
-   decides what happened). It must not call the network or read the clock beyond the `now` the host
-   passes.
+5. The worker is deterministic given its inputs, which include the `now` the host passes with each
+   call (the hosted worker passes the database clock on every call, so a re-run after a retry can
+   see a later `now`). The host re-runs it on retry and only the receipt decides what happened. It
+   must not call the network or read any other clock.
 6. `where`/`expect`/`limit` and `assert` effects are optional; a worker that lists every key keeps
-   working. `where` is a flat equality map over declared fields with at least one key/indexed field.
+   working. `where` is a bounded predicate tree over declared fields (3.2) with a conjunctive access term on the key or an indexed field.
 7. `reads` lets the host snapshot only those tables, which also shrinks the 4 MiB input.
 
-## 8. Implementation outline (after approval; not part of this PR)
+## 8. Implementation outline (the order slice 1 follows; this PR carries none of it)
 
 1. `worker-reply.schema.json`, `prepared.json` schema (`format: umf.app.local-postgres/2`,
    `records[].indexed`, `actions`), Databricks `umf.app.hosted-postgres/2` pin, and admission
    cross-checks between `prepared.json` and `settings.messaging`; reject mismatched profile/host.
-2. `AppWorkerPostgres._write`: `SET LOCAL search_path = pg_catalog`, validate, check
+2. `AppWorkerPostgres._write`: take the advisory lock on an autocommit connection (bounded by
+   `lock_wait_ms`), then `BEGIN`, `SET LOCAL search_path = pg_catalog`, validate, check
    `LiveGrants.status("messaging/stage/<resource>")`, apply effects, pre-lock message resources in
    sorted order, stage messages, `SET CONSTRAINTS ALL IMMEDIATE`, receipt envelope, status
    refinements, post-settlement audit. `HostedWorkerPostgres` inherits. (Evaluate moving
@@ -926,6 +1002,9 @@ profile `/2`:
    (`messaging_installation` + `messaging_resources.publish_seq`), `batten_guard.installation` in
    local `GuardedPostgres._install`, and an explicit administrator linkage step for nonce pairing
    and guard-role access (`SECURITY DEFINER` function or minimal grants).
+3a. Local host: the host's own outbox (`batten_messaging`, scope `local`), installed beside the
+   guard schema and paired by the same nonce, and `OutboxConsumer` to read it. `PostgresMessageStore`
+   is not used on the local host; only the Databricks host builds it.
 4. Host composition: build the issuer when the nonce matches; refuse otherwise; `stage` operation in
    requirements; new permission request kind `messaging/stage/<resource>` in `_declared.py` and
    `_permissions.py`.
@@ -973,7 +1052,7 @@ None of these blocks implementation. Each recommendation is the working decision
     workspace before it may be called supported. Recommend probes covering mid-COMMIT session kill,
     concurrent `publish`/`receive` against a `SERIALIZABLE` action (TP-11), and scale-to-zero /
     short-lived Lakebase token rotation.
-11. **Receipt retention and horizon** (3.6a). Recommend adopting an `issued_at` on the call, a 30-day
+11. **Receipt retention and horizon** (3.6a). Settled by CONTRACT-911 (`issued_at`, horizon, `receipt_expired`); the local default is one day. Originally: recommend adopting an `issued_at` on the call, a 30-day
     default retention and a horizon row, so a pruned key can never run twice—noting that this adds
     `issued_at` to `OperationCall` and the HTTP invoke wire. Alternative: keep receipts forever in
     v1 and defer pruning, accepting unbounded growth.
@@ -1001,13 +1080,13 @@ None of these blocks implementation. Each recommendation is the working decision
 
 13. **Effect names and compiler mapping.** Recommend the worker reply adopt UMF's recipe kinds (`create`, `set`, `delete`) and move `assert` into declared preconditions, so there is one vocabulary from the action declaration to the worker. Decide with the compiler owners; the current names (`insert`, `update`) stay until then.
 
-14. **Record deterministic rejections.** Settled by the umf#198 review: record the table in 3.6a,
-    do not record errors. Recommended for `/2`; it needs the savepoint structure in 3.6a (roll back
-    to the savepoint on a recorded rejection, then commit the refusal receipt; roll back the whole
-    transaction on an unrecorded error). Note one nuance to confirm before implementation:
-    `MESSAGE_LIMIT` from `max_pending_bytes` is transient queue backpressure (unlike per-action
-    count/byte limits), so callers retrying later will need a new key if it stays in the recorded
-    column—and `stage_sync`'s TP-3 poisoning must abort the current savepoint/transaction rather
+14. **Record deterministic rejections.** Settled: UMF defined it (CONTRACT-911) and Batten records
+    the table in 3.6a through a savepoint (section 3.6a), and does not record errors. The
+    nuance this question carried is resolved by the one message-limit table in 3.5: limits that the
+    action's own data decides (messages per action, bytes per action, one payload, header count
+    and bytes) are `MESSAGE_LIMIT` and recorded; a resource's `max_pending_bytes` is queue state,
+    so it is `backpressure` and not recorded, and the store's own `limit_exceeded` never reaches
+    the caller. `stage_sync`'s TP-3 poisoning aborts the current savepoint or transaction rather
     than preventing the host from rolling back to its own savepoint.
 15. **Permission revocation versus COMMIT.** Batten's use-time check reads the ledger, then acts, so
     a revocation can land between the check and COMMIT. The ledger is an event log with a head row
@@ -1043,9 +1122,9 @@ What is deliberately not taken: Fireweed runs at read-committed isolation with r
 deadlocks, while Batten's action runs `SERIALIZABLE` under an advisory lock, so its concurrency
 rules do not carry over; and its queues are its own tables, not Batten's messaging store.
 
-## 11. Informational: possible UMF extensions (umf#198)
+## 11. History: what Batten proposed to UMF (umf#198)
 
-This section is not a dependency. It records what the Batten work would suggest to UMF if the UMF author wants it.
+This section is history, not a dependency. It records what the Batten work suggested to UMF; UMF has since defined `tx/2`, `sets/1` and `emit/1` (CONTRACT-911 to 913), which cover items 1 to 3 and 5 and receipt retention below, and Batten implements those contracts as written.
 
 ### Notes
 
@@ -1103,8 +1182,8 @@ own count.
 whether a zero-match guard is protected from a concurrent insert. A profile declares
 `predicate_protection: none | matched_rows | predicate` (the guard covers only rows it matched, or
 also new rows matching its predicate). An action that needs `predicate` is refused by an executor
-that gives less. Batten declares `predicate`: `SERIALIZABLE` plus the global advisory lock serializes
-every action writer, and only the guard role writes `app_data`.
+that gives less. Batten declares `predicate`: `SERIALIZABLE` plus the global advisory lock, taken before the
+snapshot (4.2), serializes every action writer, and only the guard role writes `app_data`.
 
 **`emit` is defined in `umf.actions`, not only attached by CONTRACT-907.** The extension mechanism
 registers the kind, but `umf.actions` itself must recognize and validate the nested effect: the
@@ -1157,6 +1236,6 @@ memory, predicates evaluated in the database, index discipline); Batten does not
 executor and Fireweed does not run Batten's worker. The port waits until Batten is functional, as
 agreed; the shared fixtures are what it will run then.
 
-**Filed:** [DocumentDrivenDX/umf#198](https://github.com/DocumentDrivenDX/umf/issues/198) proposes
-items 1 to 3 and 5, and receipt retention (section 3.6a). Contract text follows once UMF agrees the
-direction.
+**Filed:** [DocumentDrivenDX/umf#198](https://github.com/DocumentDrivenDX/umf/issues/198) proposed
+items 1 to 3 and 5, and receipt retention (section 3.6a). UMF answered with CONTRACT-911 to 913;
+where its text differs from the proposal above, the contract governs.
