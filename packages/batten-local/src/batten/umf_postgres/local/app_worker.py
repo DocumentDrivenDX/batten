@@ -445,6 +445,7 @@ class AppWorkerPostgres(GuardedPostgres):
             self.records,
             multi=self.multi,
             channels=self.channels,
+            snapshot=call.operation == "snapshot",
         )
 
     def _rows(self, connection: psycopg.Connection[Any]) -> list[dict[str, Any]]:
