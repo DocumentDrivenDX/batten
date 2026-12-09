@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
@@ -37,7 +37,7 @@ def run(
     admit: Callable[[Path, Path], Deployment] = admitted,
 ) -> int:
     @contextmanager
-    def fake(deployment: object, dsn: str) -> Iterator[tuple[Provider, Path]]:
+    def fake(deployment: object, dsn: str) -> Generator[tuple[Provider, Path]]:
         yield provider, Path()
 
     monkeypatch.setattr(cli, "stage", fake)
