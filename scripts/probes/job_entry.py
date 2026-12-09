@@ -14,10 +14,27 @@ from pathlib import Path
 INI = """[pytest]
 markers =
     workspace: runs against the Databricks dev workspace
+    integration: runs against a PostgreSQL server
 asyncio_mode = auto
 asyncio_default_fixture_loop_scope = function
 pythonpath = stubs packages/batten-storage/src packages/batten/src packages/batten-local/src examples/approval-desk/src tests/stores
 """
+
+# The store tests that need one identity only. Provisioning, privilege and migration tests
+# depend on a separate provisioner and runtime login, which a Lakebase project cannot make.
+STORE_TESTS = [
+    f"tests/stores/test_{name}.py"
+    for name in (
+        "message_store",
+        "notify_store",
+        "realtime_store",
+        "vector_store",
+        "binding_store",
+        "platform_ledger",
+        "ledger_integrity",
+        "concurrency",
+    )
+]
 
 
 def main() -> int:
@@ -55,10 +72,13 @@ def main() -> int:
         str(work / "pytest.ini"),
         "--rootdir",
         str(work),
+        "-p",
+        "workspace_fixtures",
         "-m",
-        "workspace",
+        "workspace or integration",
         "tests/stores/test_workspace.py",
         "tests/relational/test_workspace_tables.py",
+        *STORE_TESTS,
         "-q",
         "-s",
         "-p",

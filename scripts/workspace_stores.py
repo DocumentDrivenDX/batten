@@ -202,7 +202,6 @@ def job_files(folder: Path, config: dict[str, str]) -> Path:
             "tests/stores",
         ):
             tar.add(ROOT / path, arcname=path, filter=_skip_caches)
-        tar.add(ROOT / "tests/conftest.py", arcname="tests/conftest.py")
         relational = "tests/relational/test_workspace_tables.py"
         tar.add(ROOT / relational, arcname=relational)
     (folder / "config.json").write_text(json.dumps(config))
