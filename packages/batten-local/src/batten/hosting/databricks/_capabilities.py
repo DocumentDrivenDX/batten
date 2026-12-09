@@ -444,7 +444,7 @@ async def storage_lifecycle(
 
 def bind_staging(
     provider: object,
-    stage_status: Callable[[str], Awaitable[str]],
+    stage_status: Callable[[str], Awaitable[str]] | None,
     operator: MessagingOperator | None,
 ) -> None:
     """Emitted messages need their stage grant and the operator's message bounds."""

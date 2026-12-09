@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import cast
 
 import pytest
 from batten.hosting.databricks import _receipts_cli as cli
+from batten.hosting.databricks._deployment import Deployment
+
+
+def admitted(bundle: Path, folder: Path) -> Deployment:
+    return cast(Deployment, object())
+
 
 DSN = "host=db.example.com dbname=app user=owner sslmode=verify-full"
 
@@ -25,16 +31,18 @@ class Provider:
         return self.outcome
 
 
-def run(monkeypatch: pytest.MonkeyPatch, provider: Provider, admit: Any = None) -> int:
+def run(
+    monkeypatch: pytest.MonkeyPatch,
+    provider: Provider,
+    admit: Callable[[Path, Path], Deployment] = admitted,
+) -> int:
     @contextmanager
     def fake(deployment: object, dsn: str) -> Iterator[tuple[Provider, Path]]:
         yield provider, Path()
 
     monkeypatch.setattr(cli, "stage", fake)
     monkeypatch.setenv("BATTEN_PROVISION_DATABASE_URL", DSN)
-    return cli.receipts_prune_command(
-        ["app.bab", "deployment"], admit or (lambda bundle, folder: object())
-    )
+    return cli.receipts_prune_command(["app.bab", "deployment"], admit)
 
 
 def test_it_prunes_with_the_owner_login_and_prints_the_count(
@@ -62,12 +70,9 @@ def test_a_database_failure_is_a_refusal_not_a_traceback(
 def test_a_missing_login_or_an_unadmitted_release_is_a_refusal(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def deny(bundle: Path, folder: Path) -> object:
+    def deny(bundle: Path, folder: Path) -> Deployment:
         raise ValueError("pins differ")
 
     assert run(monkeypatch, Provider(0), deny) == 2
     monkeypatch.delenv("BATTEN_PROVISION_DATABASE_URL")
-    assert (
-        cli.receipts_prune_command(["app.bab", "deployment"], lambda b, f: object())
-        == 2
-    )
+    assert cli.receipts_prune_command(["app.bab", "deployment"], admitted) == 2
