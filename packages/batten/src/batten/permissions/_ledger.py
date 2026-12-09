@@ -22,7 +22,7 @@ from ._values import (
     make_request,
     narrows,
 )
-from ._view import GrantSet, Item, Pending
+from ._view import GrantSet, Item, Listed, Pending
 
 R = TypeVar("R")
 Clock = Callable[[], datetime]
@@ -50,14 +50,23 @@ class Ledger:
     # -- plumbing -----------------------------------------------------------------
 
     async def _load(self) -> None:
+        """Fold in what the store has past this ledger's version. Another call may have
+        advanced the version while this one waited on the store, so events already applied
+        are skipped, and a gap is refused rather than folded in."""
         try:
             while True:
                 batch = await self._store.read(self._state.version, BATCH)
                 for event in batch:
+                    if event.seq <= self._state.version:
+                        continue
+                    if event.seq != self._state.version + 1:
+                        raise PermissionsError("ledger_unavailable", "integrity")
                     apply(self._state, event)
                 if len(batch) < BATCH:
                     return
-        except OSError:
+        except PermissionsError:
+            raise
+        except Exception:
             raise PermissionsError("ledger_unavailable") from None
 
     async def _commit(self, plan: Callable[[State, Emitter], R]) -> R:
@@ -74,7 +83,7 @@ class Ledger:
                 if error.code == "approval_conflict":
                     continue
                 raise
-            except OSError:
+            except Exception:
                 raise PermissionsError("ledger_unavailable") from None
             for event in emit.events:
                 apply(self._state, event)
@@ -410,6 +419,19 @@ class Ledger:
             found.append(Pending(r, state.versions.get(r.id, 0), before))
         return tuple(sorted(found, key=lambda p: p.request.requested_at))
 
+    async def listing(self, application: str | None = None) -> tuple[Listed, ...]:
+        """Every request, oldest first, optionally of one application."""
+        await self._load()
+        state, found = self._state, []
+        for r in state.requests.values():
+            if application is not None and r.application != application:
+                continue
+            ident = state.granted.get(r.id)
+            until = state.grants[ident].valid_until if ident else None
+            version = state.versions.get(r.id, 0)
+            found.append(Listed(r, self._status(state, r.id), version, ident, until))
+        return tuple(sorted(found, key=lambda x: x.request.requested_at))
+
     def _before(self, state: State, r: Request) -> Mapping[str, object] | None:
         for old in state.requests.values():
             if old.application == r.application and old.revision != r.revision:
@@ -418,7 +440,12 @@ class Ledger:
         return None
 
     async def events(self, after: int = 0, limit: int = 100) -> Sequence[Event]:
-        return await self._store.read(after, limit)
+        try:
+            return await self._store.read(after, limit)
+        except PermissionsError:
+            raise
+        except Exception:
+            raise PermissionsError("ledger_unavailable") from None
 
     async def verify(self) -> bool:
         """Recompute the hash chain over the whole log."""

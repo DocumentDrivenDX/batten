@@ -1,0 +1,121 @@
+"""The PostgreSQL store family on a deployed Databricks host: which components exist, how the
+host opens them from the admitted deployment, and how an operator provisions them."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import binascii
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from batten.postgres import (
+    Component,
+    ConnectionSource,
+    SourceSettings,
+    StoreFamily,
+    migrate,
+)
+from batten.postgres.messaging import COMPONENT as MESSAGING
+from batten.postgres.notify import COMPONENT as NOTIFY
+from batten.postgres.permissions import COMPONENT as PERMISSIONS
+from batten.postgres.platform import COMPONENT as PLATFORM
+from batten.postgres.realtime import COMPONENT as REALTIME
+from batten.postgres.services import COMPONENT as SERVICES
+from batten.postgres.vector import COMPONENT as VECTOR
+
+from ._deployment import Deployment
+
+# Each provider adds its component here as it is built; a component the admission grammar
+# names but this table lacks is refused before serving.
+COMPONENTS: Mapping[str, Component] = {
+    "permissions": PERMISSIONS,
+    "notify": NOTIFY,
+    "realtime": REALTIME,
+    "services": SERVICES,
+    "vector": VECTOR,
+    "messaging": MESSAGING,
+    "platform": PLATFORM,
+}
+MIN_KEY_BYTES = 32
+
+
+def needs_key(deployment: Deployment) -> bool:
+    """Whether the host builds the permission ledger, which needs `BATTEN_LEDGER_KEY`."""
+    plan = deployment.stores
+    return plan is not None and "permissions" in plan.components
+
+
+def ledger_key(raw: str) -> bytes:
+    """Decode `BATTEN_LEDGER_KEY` (base64url, at least 32 bytes). Refusals name the variable,
+    never its value."""
+    try:
+        key = base64.urlsafe_b64decode(raw.strip() + "=" * (-len(raw.strip()) % 4))
+    except (binascii.Error, ValueError):
+        raise ValueError("BATTEN_LEDGER_KEY is not base64url") from None
+    if len(key) < MIN_KEY_BYTES:
+        raise ValueError("BATTEN_LEDGER_KEY is shorter than 32 bytes")
+    return key
+
+
+def components_of(deployment: Deployment) -> list[Component]:
+    plan = deployment.stores
+    if plan is None:
+        return []
+    missing = [name for name in plan.components if name not in COMPONENTS]
+    if missing:
+        raise ValueError(f"store component not available: {missing[0]}")
+    return [COMPONENTS[name] for name in plan.components]
+
+
+@asynccontextmanager
+async def store_family(
+    deployment: Deployment,
+    dsn: str,
+    password: Callable[[], Awaitable[str]] | None = None,
+) -> AsyncGenerator[StoreFamily | None, None]:
+    """Open the family for the admitted deployment (None when it declares none). Refuses
+    unless every migration is installed; never migrates."""
+    plan = deployment.stores
+    if plan is None:
+        yield None
+        return
+    source = ConnectionSource(
+        SourceSettings(conninfo=dsn, schema=plan.schema), password=password
+    )
+    try:
+        await source.prepare(components_of(deployment))
+        yield StoreFamily(source, deployment.artifact.id)
+    finally:
+        await source.aclose()
+
+
+async def provision_stores(
+    deployment: Deployment,
+    admin_dsn: str,
+    logins: Sequence[str],
+    *,
+    adopt_roles: bool = False,
+) -> dict[str, int]:
+    """Create or upgrade the schema, roles and tables the stores binding declares, as the
+    provisioning identity. `logins` may then run store code."""
+    plan = deployment.stores
+    if plan is None:
+        raise ValueError("deployment declares no stores")
+    return await migrate(
+        admin_dsn,
+        plan.schema,
+        logins,
+        components_of(deployment),
+        adopt_roles=adopt_roles,
+    )
+
+
+def migrate_arguments(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="batten-databricks stores-migrate")
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument("deployment", type=Path)
+    parser.add_argument("--login", action="append", default=[], required=True)
+    parser.add_argument("--adopt-roles", action="store_true")
+    return parser.parse_args(argv)

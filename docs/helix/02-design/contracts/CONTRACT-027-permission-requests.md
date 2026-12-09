@@ -57,7 +57,7 @@ Out of scope for version 1:
 An approval and a binding are two separate facts. A request can be approved and unbound, and the
 application is then refused with `permission_unbound`, not silently started.
 
-Built in `batten.permissions`; see [the guide](../../guide/developer/permission-requests.md). Differences from the design: the ledger is an event log with the projections folded in the process rather than stored tables; `GrantSet`, not `grants`, is what admission reads, and `PermissionBindingConfig` carries one; `permission_unbound` is the existing admission refusal of the unbound capability, not a new code; the use-time check covers vector, messaging, realtime, notifications, model, governed data, platform assets, egress (host and secret pairing, per request), secrets (`secrets/use`) and jobs (`jobs/run-as`, including each schedule firing in the local supervisor), graph writes (`graph/write/<graph>`, apart from the graph's reads), ontology (`ontology/read/<module>`, `ontology/invoke/<action>`) and service use (`services/consumer/<consumer>`, one request for the declared consumer because the catalog is operator-supplied); `default_allow` with `LOCAL_POLICY` approves every request as `local-default` for local use and a normal-policy ledger refuses it; the grant ID is not yet in the audit frame; there is no approver interface or notification. A `version` on a pending request counts the events about it, and `decide` must name it.
+Built in `batten.permissions`; see [the guide](../../guide/developer/permission-requests.md). Differences from the design: the ledger is an event log with the projections folded in the process rather than stored tables; `GrantSet`, not `grants`, is what admission reads, and `PermissionBindingConfig` carries one; `permission_unbound` is the existing admission refusal of the unbound capability, not a new code; the use-time check covers vector, messaging, realtime, notifications, model, governed data, platform assets, egress (host and secret pairing, per request), secrets (`secrets/use`) and jobs (`jobs/run-as`, including each schedule firing in the local supervisor), graph writes (`graph/write/<graph>`, apart from the graph's reads), ontology (`ontology/read/<module>`, `ontology/invoke/<action>`) and service use (`services/consumer/<consumer>`, one request for the declared consumer because the catalog is operator-supplied); `default_allow` with `LOCAL_POLICY` approves every request as `local-default` for local use and a normal-policy ledger refuses it; the grant ID is not yet in the audit frame; the approver interface is the operator CLI (`batten-databricks permissions`) and a minimal approval app (`batten.asgi.approval`, with a Databricks wrapper as its own app) whose roles are a static operator-approved table, and there is no notification. A `version` on a pending request counts the events about it, and `decide` must name it.
 
 ## Normative Surface
 
@@ -172,12 +172,24 @@ only, never bodies or values.
 
 ### Persistence
 
-Version 1 stores the ledger in SQLite (WAL, `BEGIN IMMEDIATE`, lazy schema). A PostgreSQL store
-follows the host profile. Tables: `events` (append-only; `seq`, `at`, `kind`, `subject`,
-`actor`, `body`, `previous_hash`, `hash`), and projections `requests`, `decisions`, `grants`
-rebuilt from events. Writes append an event and update projections in one transaction. The head
-hash is exported with each operator report so tampering with history is detectable; receipts and
-future attestations may sign it with the operator key.
+Version 1 stores the ledger in SQLite (WAL, `BEGIN IMMEDIATE`, lazy schema) or, on a deployed
+host, in PostgreSQL (`batten.postgres.permissions.PostgresEventStore`, ADR-021). Both keep
+`events` (append-only; `seq`, `at`, `kind`, `subject`, `actor`, `body`, `previous_hash`, `hash`);
+the projections `requests`, `decisions`, `grants` are rebuilt from events in memory. The head
+hash is exported with each operator report so tampering with history is detectable.
+
+The PostgreSQL store also keeps a head row per ledger and puts `key_id` and an HMAC-SHA256
+`mac` on every event and on the head row. The key is held outside the database
+(`BATTEN_LEDGER_KEY`). `append` locks the head, checks the chain from it and writes events and
+head in one transaction; `read` verifies every MAC, that `seq` has no gap, and that the head
+matches. A failed check is `ledger_unavailable` with detail `integrity` and callers fail
+closed. A truncation that is replayed with an older valid head row against a freshly started
+instance is not detected; the exported head hash is the check for that.
+
+On a deployed host the approver acts through a separate app or the operator CLI, because a host
+whose required permissions are pending does not start. Both read and append the same ledger; the
+subject comes from the host's identity and the roles from an operator-approved table, never from the
+request.
 
 Nothing is deleted. Free text may be redacted (replaced by its digest) on legal request, as an
 event. Retention of events is indefinite unless the operator's policy states otherwise.
@@ -249,4 +261,4 @@ Every use fails closed: an unreadable ledger is a refusal, never a grant.
 2. How a resource owner outside this operator's organization approves (federated approver
    identity).
 3. Whether `carried` should require a fresh review after a fixed number of revisions.
-4. The first approver interface: a CLI, the host's own pages, or a ticketing integration.
+4. Whether group membership may add to the static approver table, and how a removed member loses a role.

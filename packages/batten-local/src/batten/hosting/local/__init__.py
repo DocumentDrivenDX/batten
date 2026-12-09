@@ -340,6 +340,7 @@ class LocalRuntime:
             origin=f"http://127.0.0.1:{self.settings.port}",
             max_body_bytes=self.settings.max_body_bytes,
             additional_routes=self._realtime_routes(),
+            scoped=bool(self.application.hooks),
         )
 
     def _realtime_routes(self) -> tuple[BaseRoute, ...]:

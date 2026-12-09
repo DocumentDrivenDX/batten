@@ -27,10 +27,13 @@ def create_app(
     origin: str,
     max_body_bytes: int,
     additional_routes: tuple[BaseRoute, ...] = (),
+    scoped: bool = False,
 ) -> Starlette:
+    """The local app's routes. With `scoped`, which a host with hooks needs, each operation
+    call runs inside a scope opened for the signed-in person."""
     if not origin.startswith("http://127.0.0.1:") or max_body_bytes < 1:
         raise ValueError("explicit loopback origin and request bound required")
-    routes = Routes(host, sessions, assets, max_body_bytes)
+    routes = Routes(host, sessions, assets, max_body_bytes, scoped)
     app = Starlette(
         lifespan=routes.lifetime,
         routes=[

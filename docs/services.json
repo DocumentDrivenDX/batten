@@ -67,11 +67,13 @@
       "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
+        "tests/relational",
         "tests/runtime/test_host.py",
         "tests/umf_postgres"
       ],
       "gaps": [
-        "PostgreSQL 18 via pgserver only"
+        "Databricks: HostedTables and the prepared worker are built for Lakebase and external PostgreSQL, and no Databricks provider is recorded. The install is refused on Lakebase (dev workspace, 2026-12-08, from a serverless job): UMF reports `external-authority-present` because PUBLIC can execute `public.grant_all_on_new_sequences`, `public.grant_select_on_new_objects` and `public.grant_usage_on_new_schema`, so a new role holds authority outside its schema. Needs a UMF decision (accept Lakebase's system functions): DocumentDrivenDX/umf#201. The runtime cases past the install have not run there",
+        "The PostgreSQL store trigger functions (e.g. `store_refuse_change`) are also executable by PUBLIC, so UMF tables cannot share a database with the store family until that grant is revoked"
       ],
       "interface": {
         "id": "batten.data.relational",
@@ -164,7 +166,7 @@
         "tests/storage"
       ],
       "gaps": [
-        "Only the local POSIX provider is recorded; the Unity Catalog Volumes adapter has not run on a workspace"
+        "Only the local POSIX provider is recorded. The Unity Catalog Volumes adapter supports Files API 3.0 (Beta) and 2.0, chosen by the host. On the dev workspace (2026-12-08) 3.0 is switched off (PERMISSION_DENIED, \"not enabled\"), so its conditional writes and multipart upload are unproven and refused. The 2.0 path ran end to end there (write, stat, range, overwrite, streamed write, list, delete) but offers read_range only: no ETag or version, no conditional writes, no multipart, no atomic publication (a read during an overwrite can break off). Not yet recorded as a provider because no Databricks app has used it and the person-token path is unprobed"
       ],
       "interface": {
         "id": "batten.storage.objects",
@@ -199,17 +201,23 @@
         "batten.umf_postgres.generated_table",
         "batten.umf_postgres.local.app_worker",
         "batten.umf_postgres.local.hosted_worker",
-        "batten.umf_postgres.local.prepared"
+        "batten.umf_postgres.local.prepared",
+        "batten.umf_postgres.hosted",
+        "batten.umf_postgres.hosted_tables",
+        "batten.umf_postgres.local.provision",
+        "batten.umf_postgres.local.tables"
       ],
       "summary": "UmfTableProvider: TablePort over UMF/Weft tables on PostgreSQL 18, including generated read, batch, command, relationship and connection routes.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
+        "tests/hosted",
+        "tests/relational",
         "tests/umf_postgres"
       ],
       "gaps": [
         "No standalone provider README",
-        "PostgreSQL 18 via pgserver only"
+        "Hosted PostgreSQL by DSN and Lakebase (HostedTables, tables-migrate); tested against a TLS fake on native PostgreSQL, never on a workspace"
       ]
     },
     {
@@ -228,8 +236,7 @@
         "tests/local"
       ],
       "gaps": [
-        "Not an embedded or production host",
-        "Over HTTP a hooked operation is denied (`no_scope`): the ASGI invoke route opens no execution scope, so hooks run only from jobs or direct scoped calls"
+        "Not an embedded or production host"
       ]
     },
     {
@@ -238,9 +245,10 @@
       "kind": "module",
       "package": "novirhyza-batten-local",
       "imports": [
-        "batten.hosting.databricks.identity"
+        "batten.hosting.databricks.identity",
+        "batten.hosting.databricks.approval"
       ],
-      "summary": "The identity half of the deployed Databricks host: forwarded-user people against the deployment roster and the declared action roles, the service principal as the batch actor, and the request-scoped token vault that hands a person's own token to governed data.",
+      "summary": "The identity half of the deployed Databricks host: forwarded-user people against the deployment roster and the declared action roles, the service principal as the batch actor, and the request-scoped token vault that hands a person's own token to governed data; and the permission approval app as its own Databricks app, plus the `permissions` operator commands.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -248,8 +256,8 @@
         "tests/identity"
       ],
       "gaps": [
-        "Has not run on a Databricks app; `scripts/probes/identity_probe.py` is the probe, not yet run",
-        "Header-only verification trusts the Apps proxy to set `x-forwarded-*`; token verification (`BATTEN_IDENTITY_VERIFICATION=token`) depends on the workspace SCIM `Me` endpoint, unproven"
+        "`DatabricksIdentities` itself has not served a request on a Databricks app. `scripts/probes/identity_probe.py` ran on the dev workspace (2026-12-07): the Apps proxy sets `x-forwarded-email`, `x-forwarded-user` (`<digits>@<digits>`), `x-forwarded-preferred-username` and `x-forwarded-access-token` (a JWT), and overwrites a client-sent `X-Forwarded-Email`; the workspace SCIM `Me` endpoint accepted the forwarded token",
+        "Only a request through the Apps proxy is trusted: the container port is not shown to be unreachable from other workloads in the workspace, so `headers` verification still trusts the network path"
       ]
     },
     {
@@ -321,7 +329,7 @@
       "gaps": [
         "The HTTPS backend is tested against a fake transport only; no vendor's request schema was checked",
         "SMTP is tested against a local sink, not a real relay",
-        "The only send ledger is in memory; the PostgreSQL ledger is not built, so the Databricks host refuses notification channels"
+        "The PostgreSQL send ledger and the Databricks host admission of notification channels have not run on a workspace"
       ]
     },
     {
@@ -333,15 +341,36 @@
         "batten.graph",
         "batten.graph.sqlite"
       ],
-      "summary": "A declared property graph: typed nodes and edges, atomic changes with version preconditions and idempotent receipts, exact edge reads, history and a committed change feed, over a SQLite store.",
+      "summary": "A declared property graph in Truss's model: typed nodes and edges addressed by (type, id) with declared properties, atomic groups with any/absent/version preconditions and request ids, edge pages, decoded history and a feed of whole committed transactions, over a SQLite store.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
       "guide": "docs/helix/guide/developer/graph-data.md",
       "tests": [
         "tests/graph"
       ],
       "gaps": [
-        "No Truss backend",
-        "SQLite is a single-machine store"
+        "SQLite is a single-machine store; the Truss store is the `graph-truss` module"
+      ]
+    },
+    {
+      "id": "graph-truss",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.truss",
+        "batten.truss.graph"
+      ],
+      "summary": "The graph capability on Truss in the application's PostgreSQL database: a Backend over Truss's graph interface, a provisioning step that installs Truss and accepts the catalog built from the declared graph, and the Databricks host binding.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
+      "guide": "docs/helix/guide/developer/graph-data.md",
+      "tests": [
+        "tests/graph",
+        "tests/local/test_databricks_graph.py"
+      ],
+      "gaps": [
+        "Needs umf-truss with the graph interface (0.0.57, unpublished), which is not a declared dependency (ADR-017); its tests skip where it is not installed",
+        "Run against a local PostgreSQL 18 only; Lakebase is unprobed, in particular creating Truss's roles",
+        "Truss runs its catalog preparation with Bun, which must be on the host's path"
       ]
     },
     {
@@ -360,7 +389,7 @@
         "tests/realtime"
       ],
       "gaps": [
-        "Single-process broker; no relay ships, so instances do not share messages"
+        "Without a relay the broker is single-process; the PostgreSQL relay is a polled table (about two queries a second per instance with a viewer), tested on native PostgreSQL only"
       ]
     },
     {
@@ -438,7 +467,7 @@
         "tests/messaging"
       ],
       "gaps": [
-        "No PostgreSQL store; SQLite is single-machine"
+        "SQLite is single-machine; the PostgreSQL store is batten.postgres.messaging"
       ]
     },
     {
@@ -448,17 +477,21 @@
       "package": "novirhyza-batten",
       "imports": [
         "batten.platform",
+        "batten.platform.databricks",
         "batten.platform.local",
         "batten.platform.sqlite"
       ],
-      "summary": "Platform asset manifests and validation, read-only plans bound by hash, operator approval, idempotent apply with signed receipts, recovery by observation, inspection of readiness and grants, a local files provider and a SQLite ledger.",
+      "summary": "Platform asset manifests and validation, read-only plans bound by hash, operator approval, idempotent apply under a ledger claim and an ownership lease with signed receipts, planned initialization phases, recovery by observation, inspection of readiness and grants, a local files provider, a SQLite ledger and a Databricks bundle provider (operator apply from a workstation CLI; the application only inspects).",
       "contract": "docs/helix/02-design/contracts/CONTRACT-010-platform-assets.md",
       "guide": "docs/helix/guide/developer/platform-assets.md",
       "tests": [
-        "tests/platform_assets"
+        "tests/platform_assets",
+        "tests/local/test_databricks_platform.py",
+        "tests/local/test_databricks_bundle_api.py",
+        "tests/lab"
       ],
       "gaps": [
-        "No Databricks provider"
+        "The Databricks bundle provider, its workspace adapter, the operator CLI and the PostgreSQL ledger have not run on a Databricks workspace"
       ]
     },
     {
@@ -488,16 +521,17 @@
       "package": "novirhyza-batten",
       "imports": [
         "batten.permissions",
-        "batten.permissions.sqlite"
+        "batten.permissions.sqlite",
+        "batten.asgi.approval"
       ],
-      "summary": "Permission requests derived from a manifest, an append-only hash-chained ledger of decisions and grants, routing by risk class, no self-approval, narrowing-only conditions, two approvers for credentials, envelopes, carry-forward, revocation and expiry, and a use-time check that fails closed.",
+      "summary": "Permission requests derived from a manifest, an append-only hash-chained ledger of decisions and grants, routing by risk class, no self-approval, narrowing-only conditions, two approvers for credentials, envelopes, carry-forward, revocation and expiry, and a use-time check that fails closed; a minimal approval app (JSON API and one page) over operator-approved roles.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-027-permission-requests.md",
       "guide": "docs/helix/guide/developer/permission-requests.md",
       "tests": [
         "tests/permissions"
       ],
       "gaps": [
-        "SQLite log only; a deployed Databricks host refuses a ledger that is not durable, so with no PostgreSQL store it cannot start with capabilities"
+        "The approval app is minimal: pending requests, decide, revoke, verify; no history view, no dashboard, no per-approver rate limit, and origin plus JSON-only bodies stand in for a CSRF token"
       ]
     },
     {
@@ -532,9 +566,9 @@
         "tests/messaging"
       ],
       "gaps": [
-        "The only provider is a SQLite file: single machine, one writer at a time",
-        "The PostgreSQL provider the contract names first is not built, so transactional_publish and stage are refused as unsupported",
-        "No operator redrive of rejected or exhausted messages, no topology reconciliation, no per-owner fairness or in-flight budget, and no host-owned consumer loop",
+        "The local provider is a SQLite file: single machine, one writer at a time. The PostgreSQL store (batten.postgres.messaging) is built by the Databricks host from the stores binding and is not yet listed as a provider because it has not run on a workspace",
+        "transactional_publish and stage are refused as unsupported by every provider",
+        "No operator redrive of rejected or exhausted messages, no topology reconciliation, no scheduling across tenants (the in-flight budget is per subscription), and no host-owned consumer loop",
         "The one codec is UTF-8 JSON with no UMF schema validation; UMF-qualified profiles are not built",
         "Duplicate-publish detection lasts as long as message retention rather than a separate window"
       ],
@@ -569,12 +603,13 @@
         "tests/platform_assets"
       ],
       "gaps": [
-        "The only provider writes package files under a local directory; the Databricks bundle provider is not built",
-        "No destroy, ownership transfer or schema migration; removing an app retains its assets",
-        "No planned initialization or migration phases, so readiness is a provider check of existence",
-        "Plans are checked for staleness by provider revision, not by native object versions",
-        "Audit of a deployment is the receipt's initiator and deployer; no separate audit stream",
-        "Receipts are signed with an operator key held by the service, not by an external attestation service"
+        "The Databricks bundle provider has not run on a Databricks workspace, so Databricks is not recorded as a provider host",
+        "No destroy, ownership transfer or schema migration; removing an app retains its assets, and the Databricks provider has no delete path",
+        "Initialization is minimal: one provider-run step per phase (a job in the bundle) and no migration phases",
+        "Plans are checked for staleness by a hash of the markers and live job, pipeline, schema and volume state the provider reads, not by native object versions",
+        "Audit of a deployment is the receipt and the plan, apply, recover and phase frames given to the service's audit callback; there is no separate audit stream",
+        "Receipts are signed with an operator key shared by the deployer and the application, not by an external attestation service",
+        "Approval is the plan hash and kinds the operator passes to the CLI; it is not read from the permission ledger"
       ],
       "interface": {
         "id": "batten.platform.assets",
@@ -607,15 +642,17 @@
         "tests/services"
       ],
       "gaps": [
-        "CONTRACT-009 declares no capability interface ID",
-        "No settings schema for the `service_binding` key, which holds only the consumer application revision",
+        "The PostgreSQL binding store (batten.postgres.services) is built and admitted by the Databricks host with an operator-pinned catalog, but has not run on a Databricks workspace and has no databricks provider entry yet; the host has no operator command to issue and activate bindings",
         "Graph discovery through Arras is not built: the catalog snapshot is supplied by the operator as records",
         "No transport accessors: a binding yields the transport, its pinned profile and an opaque resource, and the transport's own capability does the call",
         "No retirement check for active dependents and no drain or replacement flow",
         "Artifact bytes are checked against their digests, but UMF semantic validation of contracts and descriptors is not built",
         "No check that a platform resource release and deployment receipt used by an export are verified"
       ],
-      "interface": null,
+      "interface": {
+        "id": "batten.services.binding",
+        "version": "1"
+      },
       "providers": [
         {
           "host": "local",
@@ -623,9 +660,16 @@
           "majors": [
             1
           ]
+        },
+        {
+          "host": "local",
+          "name": "batten.postgres.services",
+          "majors": [
+            1
+          ]
         }
       ],
-      "settings_schema": null,
+      "settings_schema": "docs/helix/02-design/schemas/service-binding.schema.json",
       "implemented_by": [
         "service-binding-core"
       ]
@@ -648,15 +692,16 @@
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "Property-graph storage of an application's entities and relationships, with typed values, history and committed change feeds.",
+      "summary": "Property-graph storage of an application's entities and relationships in Truss's model, with declared properties, history and committed change feeds.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-018-graph-data.md",
       "guide": "docs/helix/guide/developer/graph-data.md",
       "tests": [
         "tests/graph"
       ],
       "gaps": [
-        "The only provider is a SQLite file store for one machine; the Truss provider named in the contract is not built (the psycopg pin fix is merged in Truss but unreleased, ADR-017)",
-        "Values are checked as JSON scalars and lists of scalars, not against UMF types",
+        "Two providers: a SQLite file store, and Truss on PostgreSQL (`batten.truss.graph`, run only against a local PostgreSQL 18; Lakebase is unprobed). Truss is an undeclared optional dependency until a release that carries its graph interface is published (ADR-017)",
+        "Property types are string, integer and boolean; lists, decimals and timestamps are not mapped to Truss",
+        "History of a deleted entity is empty on Truss; the feed has it",
         "A graph and a relational table do not share a transaction",
         "No graph query language or algorithms, by design in version 1"
       ],
@@ -685,19 +730,23 @@
       "package": "novirhyza-batten",
       "imports": [
         "batten.ontology",
-        "batten.ontology.arras"
+        "batten.ontology.arras",
+        "batten.ontology.arras_http"
       ],
       "summary": "Read and act on a shared ontology of types, relationships and actions, where every read states its backend and freshness.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-019-ontology.md",
       "guide": "docs/helix/guide/developer/ontology.md",
       "tests": [
-        "tests/runtime/test_ontology.py"
+        "tests/runtime/test_ontology.py",
+        "tests/ontology/test_arras_http.py",
+        "tests/local/test_databricks_ontology.py"
       ],
       "gaps": [
-        "Adapter tested against Arras-shaped stand-ins, not a running Arras",
+        "batten.ontology.arras is an in-process adapter tested against Arras-shaped stand-ins; batten.ontology.arras_http (the Databricks path) is tested against a fake Arras host only",
+        "No Arras host exists for Databricks: Arras ships no server, and the host that mounts its operator surface has no owner yet (the interface it must meet is in the guide)",
+        "Whether a person's forwarded Databricks token reaches a second app, and whether the Apps proxy forwards the person header, is not established",
         "Arras has no adapter over Batten tables",
-        "Host must supply the actor-to-principal mapping",
-        "A real Truss backend needs a Truss release on psycopg 3.3.7 (ADR-017); the adapter has not run against a real Arras"
+        "Arras on Truss needs a Truss release on psycopg 3.3.7 (ADR-017), so a durable backend is not available"
       ],
       "interface": {
         "id": "batten.ontology",
@@ -853,9 +902,10 @@
       ],
       "gaps": [
         "Only SMTP and a generic HTTPS JSON backend ship; no vendor adapter and no OAuth-flow backend",
-        "Idempotency keys survive a restart only with a durable send ledger, which is not built; the local ledger is in memory",
+        "Idempotency keys survive a restart only with the PostgreSQL send ledger, which the local host does not build; the local ledger is in memory",
         "Delivery is at-least-once: a crash after the provider accepted can send again once the claim lease ends",
-        "The Databricks host does not admit notification channels yet",
+        "The Databricks host admits notification channels over the PostgreSQL send ledger, tested with fakes and a native PostgreSQL only; never run on a workspace, and whether an app can reach a mail or chat API through the workspace egress policy is unmeasured",
+        "Windows in the PostgreSQL ledger are fixed buckets, so a ceiling may admit up to twice its count across a bucket boundary",
         "Recipients are single identities; groups are not built",
         "Delivery tracking beyond accepted or refused is outside version 1"
       ],
@@ -897,7 +947,8 @@
         "tests/realtime"
       ],
       "gaps": [
-        "One process: without a relay a message reaches only viewers connected to the process that published it; the `Relay` seam and an in-memory test bus exist but no relay ships, so a Databricks app that declares realtime must run one instance",
+        "The local host runs one process with no relay; `publish` returns the viewers reached on the publishing instance only, so 0 does not mean nobody is watching",
+        "On several Databricks instances a message is held in the store schema for up to 30 s so other instances can deliver it, and a message purged before an instance read it is lost without a signal; never run on a workspace",
         "Realtime is wired into the deployed Databricks host and tested with fakes only; never run on a workspace, so the Databricks proxy's handling of a long-lived event stream is unmeasured",
         "Payload types are checked by a host validator or as bounded JSON, not by UMF types",
         "The browser client does not yet subscribe; browser-client is designed only"
@@ -979,7 +1030,7 @@
         "tests/network"
       ],
       "gaps": [
-        "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness",
+        "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness. On a Databricks app (probe run on the dev workspace, 2026-12-07) public names resolved only to public addresses, TLS 1.3 connected to port 443 and no proxy variable was set, so the address policy is compatible there; the workspace's own egress policy was not exercised",
         "Hooks receive the context, but the approval desk defines none"
       ],
       "interface": {
@@ -1047,13 +1098,13 @@
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "An app renders or screenshots pages: brand capture, PDFs, previews. The client and its enforcement are built (module browser), and the local host has a browser provider (batten.chromium, chrome-headless-shell over the DevTools protocol) that passed every conformance case against a real browser on macOS. The capability stays designed until the Databricks host has a provider too.",
+      "summary": "An app renders or screenshots pages: brand capture, PDFs, previews. The client and its enforcement are built (module browser), and the local host has a browser provider (batten.chromium, chrome-headless-shell over the DevTools protocol) that passed every conformance case against a real browser on macOS. The Databricks host builds the same provider from an operator binding. The capability stays designed until it has run on a Databricks workspace.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-025-headless-browser.md",
       "guide": "docs/helix/guide/developer/headless-browser.md",
       "design": "docs/helix/02-design/adr/ADR-019-headless-browser-sandbox-provider.md",
       "tests": [],
       "gaps": [
-        "No Databricks provider; it must run where the host runs (a Databricks app has no container runtime), so request limiting is the boundary (ADR-019)",
+        "The Databricks host builds the provider from an operator binding (scrubbed child environment, `allow_nosandbox` approval) but nothing has run on a workspace; whether Chromium starts there, and with or without its sandbox, is what scripts/probes/browser_probe.py will answer",
         "The local provider is qualified on macOS only; no browser build is pinned in pins.json, so an operator supplies the binary and its sha256",
         "Version 1 has no scripted interaction, login flow or application-supplied HTML"
       ],
@@ -1084,7 +1135,7 @@
         "tests/browser"
       ],
       "gaps": [
-        "Tested against a fake sandbox here; the local provider in the chromium module has passed the conformance cases, the Databricks host has none"
+        "Tested against a fake sandbox here; the local provider in the chromium module has passed the conformance cases, the Databricks host has not run one on a workspace"
       ]
     },
     {
@@ -1121,12 +1172,13 @@
         "tests/permissions"
       ],
       "gaps": [
-        "Use-time checks cover every capability that carries a permission key, including egress per request, secrets and jobs with each local schedule firing; graph writes, ontology and service use are separate requests checked on each call; Databricks schedules have no firing hook",
+        "Use-time checks cover every capability that carries a permission key, including egress per request, secrets and jobs with each local schedule firing; graph writes, ontology and service use are separate requests checked on each call; a Databricks job run reads the ledger when it starts, so a revoked required grant stops the next run, while a run already in flight is not stopped",
         "Service use is one request for the declared consumer, not one per requirement, because the catalog is operator-supplied",
         "Platform plan approval and service binding (`may_bind`) are operator actions with their own records, not decisions in this ledger",
-        "Only the SQLite event log exists; there is no PostgreSQL store, no approver interface and no approver notification",
+        "Approvers decide through the operator CLI (`batten-databricks permissions`) or the approval app, whose roles are a static table pinned by SHA-256; workspace groups do not confer roles; there is no approver notification, and the app uses the default policy, so a host with a custom policy must be approved by an app configured alike",
+        "Neither the approval app nor the CLI has run on a Databricks workspace; Databricks is not recorded as a provider host",
         "Local default-allow (`default_allow`, `LOCAL_POLICY`) is a library call, and the local host profile's `permissions` section turns it on; the command line has no flag for it",
-        "The audit frame does not yet carry the grant ID, and nothing prunes grants of removed applications",
+        "The audit frame does not yet carry the grant ID; `permissions orphans` lists applications absent from the operator's live list and `permissions prune` ends what they hold, by explicit command only",
         "Approver identity and roles are supplied by the host; there is no federated approver for resource owners outside the operator",
         "No settings schema for the capability: the host key is the ledger binding, not a manifest setting"
       ],
@@ -1161,8 +1213,9 @@
         "tests/vector"
       ],
       "gaps": [
-        "The only provider is a SQLite file with exact brute-force ranking: it scans the collection per query, so it suits local use and small corpora, and is single-machine",
-        "The pgvector provider the contract names first is not built",
+        "Ranking is exact on both providers (a scan of the collection per query), so it suits corpora of tens of thousands of items; no approximate index exists",
+        "The pgvector provider (batten.postgres.vector) has not run on a Databricks workspace: it is built and admitted by the Databricks host but has no databricks provider entry yet. A Lakebase PostgreSQL 18 project offers both `vector` and `lakebase_vector` as available extensions (probe, 2026-12-08); the provider has not created either",
+        "The SQLite provider is single-machine; the PostgreSQL provider has no per-collection item cap",
         "Item access is an explicit list of reader identities supplied by the caller; deriving it from a source record's grants is not built",
         "Vectors only: Batten does not produce embeddings, and keyword search is not part of this interface"
       ],
@@ -1174,6 +1227,13 @@
         {
           "host": "local",
           "name": "batten.vector.sqlite",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "local",
+          "name": "batten.postgres.vector",
           "majors": [
             1
           ]
@@ -1246,32 +1306,55 @@
     },
     {
       "id": "postgres-services",
-      "status": "designed",
+      "status": "shipped",
       "kind": "module",
-      "package": null,
-      "imports": [],
-      "summary": "PostgreSQL 18 execution, sessions and the messaging provider (proposed batten.postgres). The shipped PostgreSQL provider is umf-postgres.",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.postgres",
+        "batten.postgres.messaging",
+        "batten.postgres.notify",
+        "batten.postgres.permissions",
+        "batten.postgres.platform",
+        "batten.postgres.realtime",
+        "batten.postgres.services",
+        "batten.postgres.vector"
+      ],
+      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, the notification send ledger, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
       "guide": null,
-      "tests": [],
+      "tests": [
+        "tests/stores",
+        "tests/permissions/test_permission_store.py",
+        "tests/vector",
+        "tests/services"
+      ],
       "gaps": [
-        "Messaging provider and session services not built; umf-postgres covers table execution only"
+        "No guide",
+        "Graph store not built",
+        "Probed on the dev workspace (2026-12-08) from a serverless job: migrate as the workspace identity, a ConnectionSource over verify-full (it needs `sslrootcert` naming the operating system bundle; `sslrootcert=system` fails with psycopg's bundled libpq), a fresh credential per connection across three connection lifetimes with no prepared statements, the first call after the endpoint suspended, and the permissions ledger round trip. The project must be created with `pg_version` 18, which Lakebase accepts. The store tests ran on the dev workspace's Lakebase (2026-12-09, serverless job, PostgreSQL 18, one identity, a database per test): messaging, notify, realtime, vector, service binding, platform ledger and the concurrency suite. Across five runs the suite passed whenever every test database was ready: 59 passed on the last run. Earlier runs lost one to six connection-heavy tests each, always while setting up a database created for that test (`StoreUnavailable`, `SSL connection has been closed unexpectedly`). The cause is the first connection to a just-created database: 2 of 50 took about 15 s, the stores' default acquire timeout is 5 s, and the server itself is not the limit (`max_connections` 225, 128 simultaneous connections accepted). The fixture now connects once, with retries, before a test starts. A store that opens a pool on a new database right after creating it should allow for that wait. Not run there: the ledger integrity tests (they forge rows as a superuser) and the provisioning, privilege and migration tests (they need a separate provisioner login)"
       ]
     },
     {
       "id": "lakebase",
-      "status": "designed",
+      "status": "shipped",
       "kind": "module",
-      "package": null,
-      "imports": [],
-      "summary": "Lakebase endpoint, role and credential integration (proposed batten.lakebase).",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.lakebase"
+      ],
+      "summary": "Lakebase endpoint approved by the pinned host document, and a cached database credential minted through the workspace SDK (batten.lakebase).",
       "contract": null,
       "design": "docs/helix/02-design/architecture.md",
       "guide": null,
-      "tests": [],
+      "tests": [
+        "tests/lakebase",
+        "tests/umf_postgres/test_hosted_connection.py",
+        "tests/hosted"
+      ],
       "gaps": [
-        "Proposed in architecture.md; not built"
+        "The `batten.lakebase` module itself has not run on a workspace. A probe on the dev workspace (2026-12-08) used the SDK's `postgres.generate_database_credential` directly: a credential per connection works, the certificate chain verifies against the operating system bundle, and the workspace identity can create the store schema and roles. Token expiry field and mint rate limits are still unmeasured",
+        "Needs databricks-sdk (extra batten-local[lakebase]) at run time"
       ]
     },
     {

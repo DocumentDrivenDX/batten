@@ -1,5 +1,5 @@
-"""Conformance cases for a `SendLedger`. A durable ledger joins `LEDGERS` and runs the same
-cases; `make` returns a new handle over the same state."""
+"""Conformance cases for a `SendLedger`: the in-memory ledger and the PostgreSQL ledger
+(integration tier) run the same cases."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
@@ -7,6 +7,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from batten.notify import Limits, NotifyError, Receipt, Reservation
 from batten.notify.memory import MemorySendLedger
+from batten.postgres import ConnectionSource, SourceSettings
+from batten.postgres.notify import PostgresSendLedger
+from pgsupport import SCHEMA
 
 
 class Clock:
@@ -22,9 +25,17 @@ def clock():
     return Clock()
 
 
-@pytest.fixture
-def ledger(clock):
-    return MemorySendLedger(clock)
+@pytest.fixture(
+    params=["memory", pytest.param("postgres", marks=pytest.mark.integration)]
+)
+async def ledger(request, clock):
+    if request.param == "memory":
+        yield MemorySendLedger(clock)
+        return
+    database = request.getfixturevalue("store_database")
+    source = ConnectionSource(SourceSettings(database, SCHEMA, max_size=8))
+    yield PostgresSendLedger(source, "test.app", clock=clock, prune_every=1)
+    await source.aclose()
 
 
 LIMITS = Limits(sends=100)

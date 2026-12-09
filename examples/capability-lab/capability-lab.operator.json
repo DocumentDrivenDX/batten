@@ -29,7 +29,17 @@
     "tokens": 10000
   },
   "ontology": {
-    "user": "sam"
+    "user": "sam",
+    "http": {
+      "token": "tok-sam",
+      "settings": {
+        "host": "arras.example.test",
+        "base_path": "/api/operate",
+        "actions": {
+          "place-order": "shop/place_order"
+        }
+      }
+    }
   },
   "platform": {
     "files": {
@@ -165,6 +175,148 @@
     "fabricated": {
       "key": "reviews/demo.txt",
       "body": "Fabricated review"
+    }
+  },
+  "platform_databricks": {
+    "manifest": {
+      "kind": "platform-assets",
+      "requirement": "platform",
+      "packages": [
+        {
+          "id": "prepare-reviews",
+          "format": {
+            "id": "batten.databricks.bundle",
+            "version": "1"
+          },
+          "entry": {
+            "id": "reviews/databricks.yml",
+            "sha256": "a3f28b40bad40873a844cf062783e4e6785644e39a8937838a6eb6ac1084d076"
+          },
+          "sources": [
+            {
+              "id": "reviews/databricks.yml",
+              "sha256": "a3f28b40bad40873a844cf062783e4e6785644e39a8937838a6eb6ac1084d076"
+            }
+          ],
+          "outputs": [
+            {
+              "id": "review-table",
+              "interface": {
+                "id": "batten.tables",
+                "version": "1"
+              },
+              "contract": {
+                "id": "contract/review-table",
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            }
+          ],
+          "depends_on": [
+            "customer-table"
+          ],
+          "initialize": [
+            "create_review_table"
+          ]
+        }
+      ],
+      "requirements": [
+        {
+          "id": "customer-table",
+          "required": true,
+          "interface": {
+            "id": "batten.tables",
+            "version": "1"
+          },
+          "contract": {
+            "id": "contract/customer-table",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "access": [
+            "read"
+          ],
+          "readiness": {
+            "profile": {
+              "id": "ready.profile",
+              "version": "1"
+            },
+            "predicates": {
+              "id": "ready/exists",
+              "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          },
+          "source": {
+            "kind": "external",
+            "release": {
+              "id": "customer-data-v3",
+              "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            },
+            "output": "customer-table"
+          }
+        },
+        {
+          "id": "review-table",
+          "required": true,
+          "interface": {
+            "id": "batten.tables",
+            "version": "1"
+          },
+          "contract": {
+            "id": "contract/review-table",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "access": [
+            "read",
+            "write"
+          ],
+          "readiness": {
+            "profile": {
+              "id": "ready.profile",
+              "version": "1"
+            },
+            "predicates": {
+              "id": "ready/exists",
+              "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          },
+          "source": {
+            "kind": "managed",
+            "package": "prepare-reviews",
+            "output": "review-table"
+          }
+        }
+      ]
+    },
+    "files": {
+      "reviews/databricks.yml": "{\n  \"bundle\": {\n    \"name\": \"lab-reviews\"\n  },\n  \"resources\": {\n    \"jobs\": {\n      \"create_review_table\": {\n        \"name\": \"create review table\"\n      }\n    },\n    \"schemas\": {\n      \"reviews\": {\n        \"name\": \"reviews\",\n        \"catalog_name\": \"lab\"\n      }\n    }\n  }\n}\n"
+    },
+    "externals": {
+      "customer-data-v3/customer-table": "uc:table:lab.shared.customers"
+    },
+    "outputs": {
+      "prepare-reviews/review-table": "uc:table:lab.reviews.review_table"
+    },
+    "access_map": {
+      "read": "SELECT",
+      "write": "MODIFY"
+    },
+    "grants": {
+      "lab.shared.customers": [
+        "SELECT"
+      ],
+      "lab.reviews.review_table": [
+        "SELECT",
+        "MODIFY"
+      ]
+    },
+    "catalogs": [
+      "lab"
+    ],
+    "root_path": "/Workspace/Shared/.batten/lab",
+    "target": "dev",
+    "readiness": {
+      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": {
+        "check": "exists"
+      }
     }
   }
 }

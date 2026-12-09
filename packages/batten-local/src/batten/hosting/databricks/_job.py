@@ -24,6 +24,7 @@ from batten.contracts import (
     OperationOutcome,
 )
 from batten.hosting.local.artifacts import parse_json
+from batten.postgres import StoreFamily
 from batten.runtime import create_host
 
 from ._capabilities import DatabricksBindings, hosted_execution
@@ -78,6 +79,7 @@ async def run_job(
     observations: Observations,
     request: JobRequest,
     bindings: DatabricksBindings | None = None,
+    family: StoreFamily | None = None,
 ) -> OperationOutcome:
     """Run one function. A deployment with hooks or capabilities runs it through the same
     composition as the app, so a hook cannot be skipped by starting the function as a job;
@@ -92,7 +94,7 @@ async def run_job(
         Operation(name, True) for name in deployment.operation_names
     )
     execution, gate = await hosted_execution(
-        deployment, bindings, identity.credentials, observations, provider
+        deployment, bindings, identity.credentials, observations, provider, family
     )
     host = create_host(
         HostConfig(

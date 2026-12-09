@@ -77,8 +77,10 @@ itself. One consumer exists: the Databricks Apps host of
 0.1.0) reads one document of each vocabulary at startup and admits only a
 narrow profile of them: exactly that vocabulary at 0.1.0, no document modules,
 the payload's kind and id matching the document, the relational `app-data`
-requirement first, then only the capability requirements that host can bind,
-each named by its setting key with its value under `settings.<key>`, explicit
+requirement first, then only the requirements that host can bind: `jobs` and `schedules`
+(`JOBS_REQUIREMENTS`), whose `settings` the host takes directly, and the
+capability requirements (`CAPABILITY_REQUIREMENTS`), each named by its setting key
+with its value under `settings.<key>`, explicit
 users and no managers in `access` (see
 `packages/batten-local/src/batten/hosting/databricks/_deployment.py`). The
 packages declare `validation: structural`; semantic validators, and any other

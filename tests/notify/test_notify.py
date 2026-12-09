@@ -274,3 +274,31 @@ async def test_frames_and_errors_never_carry_address_subject_body_or_values():
         "Hi ",
     ):
         assert planted not in seen
+
+
+async def test_a_crashed_call_is_not_audited_as_ok():
+    from batten.notify import create_notify
+
+    class Raw:
+        def __init__(self):
+            self.seen = []
+
+        async def check(self, operation):
+            raise RuntimeError("raw failure")
+
+        async def observe(self, operation, outcome, mutation):
+            self.seen.append((operation, outcome))
+
+    clock = Clock()
+    authority = Raw()
+    notify = create_notify(
+        parse_channels(SETTINGS["channels"]),
+        {"mail": ChannelBinding(Outbox(), TEMPLATES, Limits(10, 60))},
+        MemoryDirectory({("sam", "email"): "sam@example.test"}),
+        MemorySendLedger(clock),
+        Actor("alex"),
+        authority,
+    )
+    with pytest.raises(RuntimeError):
+        await notify.channel("mail").send("sam", "welcome", VALUES, key="k1")
+    assert authority.seen and authority.seen[0][1] != "ok"

@@ -1,0 +1,7 @@
+{
+  "approvers": {
+    "user:ana@example.com": {"id": "1234567890@1111111111", "roles": ["operator"]},
+    "user:sam@example.com": {"id": "2345678901@1111111111", "roles": ["secret-owner"]},
+    "user:lee@example.com": {"id": "3456789012@1111111111", "roles": ["owner:governed/table/main.sales."]}
+  }
+}

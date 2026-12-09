@@ -1,0 +1,113 @@
+"""The Databricks wrapper of the approval app: the pinned approver table and forwarded identity."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+from batten.hosting.databricks.approval import (
+    create_approval_app,
+    forwarded_identify,
+    load_approvers,
+)
+from batten.postgres.permissions import LedgerKeys
+from starlette.requests import Request
+
+HOST = "approvals.example.cloud.databricks.com"
+TABLE = {"approvers": {"user:ana@example.com": {"id": "11@22", "roles": ["operator"]}}}
+
+
+def written(tmp_path: Path, value: object = TABLE) -> tuple[Path, str]:
+    path = tmp_path / "approvers.json"
+    path.write_text(json.dumps(value))
+    return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def request(**headers: str) -> Request:
+    raw = [(k.replace("_", "-").encode(), v.encode()) for k, v in headers.items()]
+    return Request({"type": "http", "headers": raw})
+
+
+def test_the_table_is_read_only_if_it_is_the_pinned_file(tmp_path: Path) -> None:
+    path, digest = written(tmp_path)
+    assert load_approvers(path, digest).people["user:ana@example.com"]["id"] == "11@22"
+    with pytest.raises(ValueError, match="differs"):
+        load_approvers(path, "0" * 64)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"id": "1", "roles": []},
+        {"id": "1", "roles": ["root"]},
+        {"id": "1", "roles": ["operator"], "groups": ["admins"]},
+        {"roles": ["operator"]},
+    ],
+)
+def test_an_entry_that_is_not_a_person_with_known_roles_is_refused(
+    tmp_path: Path, entry: dict[str, object]
+) -> None:
+    path, digest = written(tmp_path, {"approvers": {"user:ana@example.com": entry}})
+    with pytest.raises(ValueError, match="invalid entry"):
+        load_approvers(path, digest)
+
+
+async def test_only_the_tabled_person_behind_this_apps_host_is_known(
+    tmp_path: Path,
+) -> None:
+    approvers = load_approvers(*written(tmp_path))
+    identify = forwarded_identify(approvers, HOST)
+    good = {
+        "x_forwarded_email": "ana@example.com",
+        "x_forwarded_user": "11@22",
+        "x_forwarded_host": HOST,
+    }
+    assert await identify(request(**good)) == "user:ana@example.com"
+    assert await identify(request(**{**good, "x_forwarded_user": "99@22"})) is None
+    assert (
+        await identify(request(**{**good, "x_forwarded_host": "other.example"})) is None
+    )
+    assert (
+        await identify(request(**{**good, "x_forwarded_email": "bo@example.com"}))
+        is None
+    )
+
+
+async def test_with_a_verifier_the_token_must_belong_to_the_person(
+    tmp_path: Path,
+) -> None:
+    approvers = load_approvers(*written(tmp_path))
+
+    async def workspace(token: str) -> tuple[str, str] | None:
+        return {"mine": ("11", "ana@example.com"), "his": ("33", "bo@example.com")}.get(
+            token
+        )
+
+    identify = forwarded_identify(approvers, HOST, workspace)
+    base = {
+        "x_forwarded_email": "ana@example.com",
+        "x_forwarded_user": "11@22",
+        "x_forwarded_host": HOST,
+    }
+    assert (
+        await identify(request(**base, x_forwarded_access_token="mine"))
+        == "user:ana@example.com"
+    )
+    assert await identify(request(**base, x_forwarded_access_token="his")) is None
+    assert await identify(request(**base)) is None
+
+
+def test_the_app_refuses_an_origin_that_is_not_the_canonical_https_one(
+    tmp_path: Path,
+) -> None:
+    approvers = load_approvers(*written(tmp_path))
+    keys = LedgerKeys(b"k" * 32)
+    for origin in ("http://x.example.com", f"https://{HOST}/path", ""):
+        with pytest.raises(ValueError, match="canonical"):
+            create_approval_app(approvers, "host=x", origin, tmp_path / "audit", keys)
+    app = create_approval_app(
+        approvers, "host=x", f"https://{HOST}", tmp_path / "audit", keys
+    )
+    assert app.routes

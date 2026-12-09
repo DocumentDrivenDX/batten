@@ -57,7 +57,7 @@ address or credential.
 1. A message is delivered at most once per connected subscriber and may be lost; correctness must not depend on it.
 2. A subscriber receives only messages its identity is allowed to see.
 3. Payloads are typed; a value that fails its type is refused.
-4. Messages are not stored.
+4. Messages are not kept as history. A broker with a shared relay may hold a message for at most 30 seconds (the PostgreSQL relay, in the store schema) so the other instances can deliver it; a subscriber that connects later never receives it, and an instance that does not poll within that time never sees it. `publish` returns the viewers reached on the publishing instance, so 0 does not mean nobody is watching.
 
 ## Error Semantics
 

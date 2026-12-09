@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Mapping
@@ -15,6 +14,17 @@ from batten.contracts import ArtifactRef
 from batten.hosting.local.artifacts import parse_json, prepare_release
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.umf_postgres.local.prepared import PreparedCommand
+
+from ._documents import (
+    SERVICE,
+    bounded,
+    digest,
+    object_fields,
+    pin,
+    principals,
+)
+from ._relational import DataBinding, binding_settings, data_binding
+from ._stores_binding import StoresPlan, check_declared, stores_plan
 
 PROFILE = "umf.app.hosted-postgres/1"
 MODULE = {"id": "batten.databricks.apps", "version": "0.1.0"}
@@ -31,13 +41,9 @@ JOBS_REQUIREMENTS = {
     "schedules": "batten.jobs.schedules",
 }
 CAPABILITIES_MODULE = {"id": "batten.databricks.capabilities", "version": "0.1.0"}
-# Declared settings a deployed host can admit: the capabilities with a Databricks
-# provider (object storage also needs the operator to bind one) plus the
-# host-independent ones, and realtime on a single instance (its broker is in memory; see
-# `DatabricksBindings.realtime`). Everything else HostCapabilities knows (notify, graph,
-# vectors, messaging, platform assets, browser, service binding) needs a
-# durable store or a provider this host does not build, so a release that declares one is
-# refused here rather than failing later.
+# Declared settings a deployed host can admit: those with a Databricks provider, host-independent
+# ones, those backed by the store schema, and those an operator binds (graph data, `_graph.py`).
+# Others are refused here.
 CAPABILITY_REQUIREMENTS = {
     "secrets": "batten.secrets",
     "connections": "batten.network.egress",
@@ -46,28 +52,16 @@ CAPABILITY_REQUIREMENTS = {
     "model": "batten.model",
     "storage": "batten.storage.objects",
     "realtime": "batten.realtime.channels",
+    "graph_data": "batten.data.graph",
+    "channels": "batten.notify",
+    "vector_search": "batten.search.vector",
+    "service_binding": "batten.services.binding",
+    "messaging": "batten.messaging.channels",
+    "platform_assets": "batten.platform.assets",
+    "browser": "batten.browser",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
-SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")
 MAX_ARCHIVE = 4 * 1024 * 1024
-
-
-def digest(raw: bytes) -> str:
-    return hashlib.sha256(raw).hexdigest()
-
-
-def bounded(path: Path, limit: int = 1_048_576) -> bytes:
-    with path.open("rb") as stream:
-        raw = stream.read(limit + 1)
-    if len(raw) > limit:
-        raise ValueError(f"artifact exceeds byte limit: {path.name}")
-    return raw
-
-
-def object_fields(value: object, fields: str, label: str) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(value) != set(fields.split()):
-        raise ValueError(f"unsupported {label}")
-    return cast(dict[str, Any], value)
 
 
 def descriptor(root: Path, kind: str) -> tuple[bytes, dict[str, Any]]:
@@ -98,11 +92,9 @@ def descriptor(root: Path, kind: str) -> tuple[bytes, dict[str, Any]]:
     return raw, ext
 
 
-def pin(identifier: str, raw: bytes) -> dict[str, str]:
-    return {"id": identifier, "sha256": digest(raw)}
-
-
-def installed_cohort() -> dict[str, str]:
+def installed_cohort(lakebase: bool = False) -> dict[str, str]:
+    """The pinned set of installed packages; a Lakebase deployment adds the SDK that mints
+    its database credential."""
     packages = (
         "novirhyza-batten",
         "novirhyza-batten-local",
@@ -112,95 +104,57 @@ def installed_cohort() -> dict[str, str]:
         "umf-codegen",
         "umf-weft",
         "psycopg",
+        "psycopg-pool",
         "pgserver-pg18",
         "starlette",
         "uvicorn",
         "opentelemetry-sdk",
     )
-    installed = {name: version(name) for name in packages}
+    installed = {
+        name: version(name)
+        for name in (*packages, *(("databricks-sdk",) if lakebase else ()))
+    }
     return pin(
         "batten.databricks.apps/0.1.0", json.dumps(installed, sort_keys=True).encode()
     )
 
 
-def principals(env: dict[str, Any], app: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    access = object_fields(env["access"], "use manage", "access policy")
-    entries = access["use"]
+def check_cohort(cohort: object, data: DataBinding) -> None:
+    if cohort != installed_cohort(data.pin is not None):
+        raise ValueError("unsupported standalone host profile")
+
+
+def app_data(
+    host: dict[str, Any], consumer: dict[str, str], env: dict[str, Any]
+) -> tuple[str, DataBinding]:
+    """The `app-data` binding: its resource and provider, which must be exactly what the
+    environment and the pinned cohort approve."""
+    binding = object_fields(
+        host["bindings"][0],
+        "consumer requirement provider placement ownership resource settings",
+        "binding",
+    )
+    resource = binding["resource"]
+    data = data_binding(binding["provider"], binding["settings"])
     if (
-        access["manage"] != []
-        or not isinstance(entries, list)
-        or not entries
-        or any(not isinstance(entry, str) for entry in entries)
-    ):
-        raise ValueError("expected explicit application users")
-    keys = env["identityBindings"]
-    if not isinstance(keys, list) or not isinstance(env["roles"], list):
-        raise ValueError("invalid identity bindings or roles")
-    people: dict[str, dict[str, Any]] = {}
-    seen_subjects: set[str] = set()
-    roles = {role["id"] for role in app["roles"]}
-    for item in keys:
-        binding = object_fields(item, "principal subject key", "identity binding")
-        principal, subject, key = (binding[k] for k in ("principal", "subject", "key"))
-        if (
-            not isinstance(principal, str)
-            or not isinstance(subject, str)
-            or not _identity_form(principal, subject)
-            or not isinstance(key, str)
-            or not key
-            or len(key) > 256
-            or principal in people
-            or subject in seen_subjects
-        ):
-            raise ValueError("invalid or duplicate user identity binding")
-        seen_subjects.add(subject)
-        email = "" if SERVICE.fullmatch(principal) else principal.removeprefix("user:")
-        people[principal] = {
-            "id": subject,
-            "key": key,
-            "email": email,
-            "name": email or principal,
-            "roles": [],
+        not isinstance(resource, str)
+        or not re.fullmatch(r"postgres:[\w./-]+", resource)
+        or binding
+        != {
+            "consumer": consumer,
+            "requirement": "app-data",
+            "provider": data.provider,
+            "placement": "child-process",
+            "ownership": "borrowed",
+            "resource": resource,
+            "settings": binding_settings(data),
         }
-    if sorted(p for p in people if p.startswith("user:")) != sorted(entries):
-        raise ValueError("identity bindings must match allowed users")
-    assign_roles(people, roles, env["roles"])
-    if any(not p["roles"] for p in people.values()):
-        raise ValueError("allowed user has no declared role")
-    return people
-
-
-def _identity_form(principal: str, subject: str) -> bool:
-    """A forwarded Databricks user, or a service principal whose subject is its own id."""
-    if re.fullmatch(r"user:[^\s@,:]+@[^\s@,:]+", principal):
-        return re.fullmatch(r"[0-9]+@[0-9]+", subject) is not None
-    service = SERVICE.fullmatch(principal)
-    return service is not None and service[1] == subject
-
-
-def assign_roles(
-    people: dict[str, dict[str, Any]], declared: set[str], assignments: list[Any]
-) -> None:
-    assigned: set[str] = set()
-    for item in assignments:
-        assignment = object_fields(item, "role principals", "role assignment")
-        role, members = assignment["role"], assignment["principals"]
-        if (
-            not isinstance(role, str)
-            or role not in declared
-            or role in assigned
-            or not isinstance(members, list)
-        ):
-            raise ValueError("unknown or duplicate role assignment")
-        assigned.add(role)
-        for member in members:
-            if (
-                not isinstance(member, str)
-                or member not in people
-                or role in people[member]["roles"]
-            ):
-                raise ValueError("invalid or duplicate role member")
-            people[member]["roles"].append(role)
+        or env["data"] != {"resource": resource, "migration": "preserve"}
+        or env["publish"] != {"publishers": [], "approvers": [], "approval": "none"}
+    ):
+        raise ValueError("unsupported PostgreSQL binding or environment policy")
+    check_cohort(host["cohort"], data)
+    return resource, data
 
 
 @dataclass(frozen=True)
@@ -218,6 +172,8 @@ class Deployment:
     settings: Mapping[str, object] = field(default_factory=dict)
     hooks: tuple[str, ...] = ()
     grants: Mapping[str, frozenset[str] | None] = field(default_factory=dict)
+    stores: StoresPlan | None = None
+    data: DataBinding = field(default_factory=DataBinding)
 
     @property
     def composed(self) -> bool:
@@ -354,36 +310,11 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         ]
         or host["identity"] != IDENTITY
         or host["limits"] != {"bytes": 1_048_576, "items": 1000, "depth": 32}
-        or host["cohort"] != installed_cohort()
     ):
         raise ValueError("unsupported standalone host profile")
-    if not isinstance(host["bindings"], list) or len(host["bindings"]) != 1 + len(
-        jobs_extras
-    ):
-        raise ValueError("exactly the declared bindings required")
-    binding = object_fields(
-        host["bindings"][0],
-        "consumer requirement provider placement ownership resource settings",
-        "binding",
-    )
-    resource = binding["resource"]
-    if (
-        not isinstance(resource, str)
-        or not re.fullmatch(r"postgres:[\w./-]+", resource)
-        or binding
-        != {
-            "consumer": consumer,
-            "requirement": "app-data",
-            "provider": "batten.postgres.prepared-worker",
-            "placement": "child-process",
-            "ownership": "borrowed",
-            "resource": resource,
-            "settings": {},
-        }
-        or env["data"] != {"resource": resource, "migration": "preserve"}
-        or env["publish"] != {"publishers": [], "approvers": [], "approval": "none"}
-    ):
-        raise ValueError("unsupported PostgreSQL binding or environment policy")
+    count = 1 + len(jobs_extras)
+    _declared_bindings(host["bindings"], count, composed)
+    resource, data = app_data(host, consumer, env)
     # Verify and parse the same bytes. Never extract or execute local archive members.
     archived = bounded(archive, MAX_ARCHIVE)
     artifact, command, title, source = prepare_release(archived)
@@ -400,7 +331,12 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     people = principals(env, doc["extensions"]["umf.app"])
     operations = tuple(command.value["operations"])
     hooks = declared_hooks(app["hooks"], operations)
-    plan = _jobs_plan(host["bindings"][1:], jobs_extras, consumer, operations, people)
+    plan = _jobs_plan(
+        host["bindings"][1:count], jobs_extras, consumer, operations, people
+    )
+    stores = check_declared(
+        set(extras), stores_plan(host["bindings"][count:], consumer, resource)
+    )
     settings = {name: _setting(name, entry) for name, entry in extras.items()}
     return Deployment(
         artifact,
@@ -416,6 +352,8 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         settings,
         hooks,
         action_grants(doc),
+        stores,
+        data,
     )
 
 
@@ -481,3 +419,11 @@ def _jobs_plan(
     ):
         raise ValueError("unsupported jobs binding")
     return JobsPlan(jobs, schedules, prefix, run_as, resource)
+
+
+def _declared_bindings(bindings: object, count: int, composed: bool) -> None:
+    """The app-data binding, one per jobs requirement, and for a composed release one more:
+    the stores binding."""
+    allowed = {count, *([count + 1] if composed else [])}
+    if not isinstance(bindings, list) or len(bindings) not in allowed:
+        raise ValueError("exactly the declared bindings required")

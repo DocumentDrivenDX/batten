@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -54,14 +55,18 @@ class Binder:
         found = self.resolve(requirement, visible)
         if found.export is None or not resource:
             raise ServicesError("service_unavailable")
+        # The resource is part of the revision, so the same resolution bound to another
+        # resource is a new revision, not a conflict with the first.
+        pinned = hashlib.sha256(f"{found.evidence_sha256}:{resource}".encode())
+        revision = f"{found.requirement.id}@{pinned.hexdigest()[:16]}"
         binding = ServiceBinding(
-            f"{found.requirement.id}@{found.evidence_sha256[:16]}",
+            revision,
             found.requirement.requirement_id,
             found.requirement.id,
             found.export.id,
             self._deployment,
             resource,
-            f"evidence/{found.requirement.id}@{found.evidence_sha256[:16]}",
+            f"evidence/{revision}",
             found.evidence_sha256,
         )
         await self._store.issue(binding)

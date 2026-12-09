@@ -2,7 +2,6 @@
 No hooks and no application code: the declaration admitted, the operator's local
 providers bound, and each capability called the way an application would call it."""
 
-import asyncio
 import hashlib
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -16,7 +15,7 @@ from batten.capabilities import (
 )
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.governed import source
-from batten.graph import PutEdge, PutNode, graph
+from batten.graph import ABSENT, PutEdge, PutNode, Ref, at_version, graph
 from batten.jobs import job, schedule
 from batten.messaging import OutgoingMessage, for_resource, payloads
 from batten.model import alias
@@ -60,6 +59,7 @@ async def test_a_connection_carries_the_secret_and_a_public_one_does_not(lab: La
     assert "Authorization" not in calls[1]["headers"]
 
 
+@pytest.mark.parametrize("ontology_kind", ["session", "http"], indirect=True)
 async def test_the_ontology_reads_and_invokes_as_the_person(lab: Lab):
     onto = lab.context.ontology()
     rows = await onto.read("shop", "select id, total from Order", limit=5)
@@ -89,6 +89,11 @@ async def test_both_kinds_of_schedule_report_their_next_firing(lab: Lab):
     assert audited(lab, "schedules:pause:nightly")
 
 
+@pytest.mark.parametrize(
+    "send_ledger_kind",
+    ["memory", pytest.param("postgres", marks=pytest.mark.integration)],
+    indirect=True,
+)
 async def test_a_notification_renders_the_template_and_sends_once(lab: Lab):
     values = {"name": "Sam", "number": 7, "state": "paid"}
     mail = channel(lab.context, "mail")
@@ -104,6 +109,11 @@ async def test_a_notification_renders_the_template_and_sends_once(lab: Lab):
     assert "Invoice" not in repr(lab.capture.frames)
 
 
+@pytest.mark.parametrize(
+    "send_ledger_kind",
+    ["memory", pytest.param("postgres", marks=pytest.mark.integration)],
+    indirect=True,
+)
 async def test_a_notification_is_sent_once_across_two_hosts(bindings):
     """Two hosts that share a ledger and a provider send one message for one key."""
     first = bindings["notify"]
@@ -121,6 +131,11 @@ async def test_a_notification_is_sent_once_across_two_hosts(bindings):
     assert one == two and len(first.channels["mail"].backend.messages) == 1
 
 
+@pytest.mark.parametrize(
+    "send_ledger_kind",
+    ["memory", pytest.param("postgres", marks=pytest.mark.integration)],
+    indirect=True,
+)
 async def test_a_notification_stops_at_the_operator_ceiling(lab: Lab):
     values = {"name": "Sam", "number": 7, "state": "paid"}
     mail = channel(lab.context, "mail")
@@ -134,6 +149,11 @@ async def test_a_notification_stops_at_the_operator_ceiling(lab: Lab):
     assert lab.capture.frames[-1][2] == "backpressure"
 
 
+@pytest.mark.parametrize(
+    "send_ledger_kind",
+    ["memory", pytest.param("postgres", marks=pytest.mark.integration)],
+    indirect=True,
+)
 async def test_notification_audit_omits_address_subject_body_and_values(lab: Lab):
     values = {"name": "NAMEMARK", "number": 7, "state": "STATEMARK"}
     await channel(lab.context, "mail").send("sam", "welcome", values, key="k")
@@ -151,23 +171,30 @@ async def test_notification_audit_omits_address_subject_body_and_values(lab: Lab
 
 async def test_the_graph_applies_atomically_and_keeps_history(lab: Lab):
     g = graph(lab.context)
+    sam, t1 = Ref("person", "sam"), Ref("task", "t1")
     receipt = await g.apply(
         [
-            PutNode("sam", "person", {"name": "Sam"}, expect=0),
-            PutNode("t1", "task", {"title": "Ship"}, expect=0),
-            PutEdge("e1", "assigned", "t1", "sam"),
+            PutNode("person", "sam", {"name": "Sam"}, ABSENT),
+            PutNode("task", "t1", {"title": "Ship"}, ABSENT),
+            PutEdge("assigned", "e1", t1, sam),
         ],
-        receipt_key="seed",
+        request_id="seed",
     )
-    assert receipt.changes == 3
-    (edge,) = await g.neighbors("sam", direction="in", edge_type="assigned")
-    assert edge.source == "t1"
-    await g.apply([PutNode("t1", "task", {"title": "Done"}, expect=1)], receipt_key="2")
-    assert [r.version for r in await g.history("node:t1")] == [2, 1]
+    assert len(receipt.results) == 3
+    (edge,) = (await g.neighbors(sam, direction="in", edge_type="assigned")).edges
+    assert edge.source == t1
+    await g.apply(
+        [PutNode("task", "t1", {"title": "Done"}, at_version(1))], request_id="2"
+    )
+    assert [r.version for r in (await g.history("task", "t1")).revisions] == [2, 1]
     assert audited(lab, "graph:apply")
 
 
-@pytest.mark.parametrize("realtime_relay", ["none", "memory-bus"], indirect=True)
+@pytest.mark.parametrize(
+    "realtime_relay",
+    ["none", "memory-bus", pytest.param("postgres-bus", marks=pytest.mark.integration)],
+    indirect=True,
+)
 async def test_a_realtime_publish_reaches_the_connected_viewer(lab: Lab):
     broker = lab.broker
     viewer = await broker.subscribe("invoices", "kim")
@@ -177,7 +204,11 @@ async def test_a_realtime_publish_reaches_the_connected_viewer(lab: Lab):
     assert audited(lab, "realtime:publish:invoices")
 
 
-@pytest.mark.parametrize("realtime_relay", ["memory-bus"], indirect=True)
+@pytest.mark.parametrize(
+    "realtime_relay",
+    ["memory-bus", pytest.param("postgres-bus", marks=pytest.mark.integration)],
+    indirect=True,
+)
 async def test_a_realtime_publish_reaches_a_viewer_on_another_instance(lab: Lab):
     assert lab.bus is not None
     other = Broker(
@@ -186,7 +217,7 @@ async def test_a_realtime_publish_reaches_a_viewer_on_another_instance(lab: Lab)
     )
     other.admit([lab.broker.spec("invoices")])
     viewer = await other.subscribe("invoices", "kim")
-    await asyncio.sleep(0)
+    await lab.bus.settle()
     delivered = await lab.context.realtime().channel("invoices").publish({"id": "i2"})
     message = await viewer.receive(0.1)
     assert delivered == 0 and message is not None and message.value == {"id": "i2"}
@@ -244,11 +275,16 @@ async def test_messaging_publishes_receives_and_settles(lab: Lab):
         assert got.subscription == name
 
 
-async def test_platform_assets_resolve_to_what_the_deployment_made(lab: Lab):
+@pytest.mark.parametrize("platform_host", ["local", "databricks"], indirect=True)
+async def test_platform_assets_resolve_to_what_the_deployment_made(
+    lab: Lab, platform_host: str
+):
     client = assets(lab.context)
     assert client.requirements() == ("customer-table", "review-table")
     found = await client.resolve("review-table")
     assert found is not None and found.access == ("read", "write")
+    if platform_host == "databricks":  # the handle is opaque: no workspace name in it
+        assert "review_table" not in found.ref and "lab" not in found.ref.split("-")
     assert audited(lab, "platform:resolve:review-table")
 
 

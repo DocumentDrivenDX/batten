@@ -1,0 +1,21 @@
+command:
+  - python
+  - -m
+  - batten.hosting.databricks.approval
+env:
+  - name: BATTEN_DATABASE_URL
+    valueFrom: batten-postgres-dsn
+  - name: BATTEN_LEDGER_KEY
+    valueFrom: batten-ledger-key
+  - name: BATTEN_STORE_SCHEMA
+    value: batten_store
+  - name: BATTEN_APP_ORIGIN
+    value: https://replace-with-approval-app-host.example.org
+  - name: BATTEN_APPROVERS_FILE
+    value: approvers.json
+  - name: BATTEN_APPROVERS_SHA256
+    value: replace-with-sha256-of-approvers-json
+  - name: BATTEN_AUDIT_DIRECTORY
+    value: /tmp/batten-approval-audit
+  - name: BATTEN_IDENTITY_VERIFICATION
+    value: headers
