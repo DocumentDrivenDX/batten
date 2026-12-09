@@ -119,6 +119,7 @@ batten-databricks permissions list --status pending
 batten-databricks permissions approve <request id or prefix> --as user:ana@example.com
 batten-databricks permissions reject  <request id> --as user:ana@example.com --note "why"
 batten-databricks permissions revoke  <grant or request id> --as user:ana@example.com --reason "why"
+batten-databricks permissions check --manifest permissions.json --application <id> --resource <r>
 batten-databricks permissions orphans --live-applications live.json   # a JSON list of application ids
 batten-databricks permissions prune --application <id> --as user:ana@example.com --reason "removed"
 ```
@@ -130,6 +131,14 @@ needs two different people, and a decision names the version it saw. `orphans` l
 that hold pending requests or live grants but are not in the list you give; `prune` withdraws their
 pending requests and revokes their grants, by explicit command only, because one ledger can serve
 several applications and hosts.
+
+A release that stages messages in an action's transaction asks for two routine permissions per
+declared messaging resource: `messaging/resource/<resource>` and `messaging/stage/<resource>`
+(the latter only when the declared requirement lists the `stage` operation). The host checks the
+stage permission once per resource before an action runs: a revoked or expired grant refuses the
+call (`permission_revoked`, `permission_expired`) and a ledger that cannot be read refuses it as
+`unavailable`; no receipt, row or message is written. The deployment example lists both keys in
+`examples/time-tracker/databricks/permissions.json`.
 
 `batten.asgi.approval.approval_app(ledger, identify, roles, origin)` is the portable approval app:
 `GET /api/requests` (what the signed-in approver may decide), `GET /api/grants`, `POST

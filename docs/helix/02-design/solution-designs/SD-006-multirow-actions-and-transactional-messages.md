@@ -22,9 +22,10 @@ ddx:
 
 # SD-006: Multi-row actions and transactional messages
 
-**Status**: design, with a first slice built in the follow-up pull request (PR 36, not yet merged). This pull
-request changes no schema, code or contract text except the two pointers to this note. "Scope"
-below says once what is built and what is not; do not describe anything outside it as supported.
+**Status**: design, with a first slice built in PR 36. "Scope" below says once what is built, what ran
+on Databricks and what is not; do not describe anything outside it as supported. Where the shipped
+code differs from sections 3 to 8, the code and the UMF contracts govern (the departures are listed
+in Scope).
 
 **The question** (from a Studio app author): "Studio apps lean on actions that change several
 rows at once (submit a week and lock its entries, merge entries, message everyone whose week is
