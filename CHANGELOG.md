@@ -5,6 +5,13 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- App bundles (CONTRACT-015): a `.bab` ZIP pins a portable UMF application, and
+  optionally a prepared worker and renderer, by SHA-256. `batten run` serves a
+  bundle locally on pgserver PostgreSQL 18; `python -m batten.hosting.databricks`
+  runs a release on Databricks Apps against Lakebase, admitting it with the
+  `batten.application`, `batten.host` and `batten.environment` documents
+  (CONTRACT-014). New example: `examples/time-tracker`, a declarative time
+  tracker with no app-specific Python, SQL or UI.
 - A hook may pass `proceed` inputs it worked out in place of the caller's (`proceed(inputs)`; `proceed()` is unchanged). The call keeps its key, actor and phase; the inputs must be transport data or the outcome is `invalid`, and the wrapped execution checks them as it checks a caller's. `Proceed` is now a protocol with that optional argument.
 - `batten run --readmit`: admit a new release's reviewed manifest digest (`--prepared-sha256`) on an existing bundled-app store when the release leaves its tables as they are, so a change to the worker or the browser files keeps the store's rows. `--init` now records the table deployment's SHA-256 (`tables.sha256`); a release that changes the tables, or a store from before this change, is refused. `--init` and `--readmit` cannot be combined, and `--readmit` applies only to a bundle with a prepared worker.
 - **Breaking:** the graph contract (CONTRACT-018, now 0.2.0) is reshaped around Truss's model. Entities are addressed by (type, id); `apply(changes, *, request_id)` returns a `Receipt` of per-change results; `expect` is `ANY`, `ABSENT` or `at_version(n)`; node and edge types declare their properties and an edge type its source and target node types in the `graph_data` settings (arrays of names are no longer accepted); `neighbors` takes a `Ref` and pages with a continuation; `history(type, id)` returns decoded revisions and pages; `feed(after)` takes an opaque position (or `None`) and returns whole transactions and `next`; an identical put changes nothing and keeps its version. `Backend` follows, and `SqliteGraphStore` is a local provider of the same contract (its schema changed: an existing graph file is not read).

@@ -42,8 +42,13 @@ designed but not built. Nothing here is a claim about the current release.
 - **Headless browser, remaining work.** `batten.browser` ships the client, admission rules, limits, throttle, uniform refusals, output checks and the conformance catalogue. The local host has a provider (`batten.chromium`) and the Databricks host builds it from an operator binding. Not built: any run on a Databricks workspace (the probe `scripts/probes/browser_probe.py` is written, not run; whether Chromium starts there, with or without its sandbox, is unknown), a pinned browser build, scripted interaction, login flows, application-supplied HTML, and attestation of a third-party rendering service.
 - **Declarative coverage.** An application should declare records, CRUD, forms, workflows, a chat assistant and a graph with no code; capabilities are reachable today only from procedural hooks. See [SD-003](docs/helix/02-design/solution-designs/SD-003-declarative-coverage.md) and the proposed effects contract (CONTRACT-030). Workflows should use UMF's workflow declarations (0.10.13 and later; this repository pins 0.10.8) with Batten as the consumer (ADR-020); conversations and graph projection are not designed. The reference application, a case tracker, is scoped in [SD-004](docs/helix/02-design/solution-designs/SD-004-reference-application.md).
 - **Object storage on Databricks, remaining work.** The Unity Catalog Volumes adapter and its Files API transport are built and tested against a fake Files API only; nothing has run on a workspace, so it is not recorded as a provider. Conditional writes (`create_only`, `conditional_replace`, `conditional_delete`) are refused until probes P1 and P2 show the service enforces them at commit; atomic publication, resumable uploads and sealed cursors are not built; the host does not yet construct the provider from an operator document at startup. Other remote object stores do not exist.
-- **Production identity.** The local host uses loopback development identities.
-- **More example apps.** Only the approval desk exists. Twelve were specified
+- **Production identity.** The local host uses loopback development identities;
+  the Databricks Apps host admits only the users an environment lists explicitly
+  and allows each the operations their declared roles permit. Group claims and a
+  general identity provider are not built.
+- **More example apps.** Four examples exist: the approval desk, the
+  declarative time tracker (`examples/time-tracker`), `examples/capability-lab`
+  and `examples/permission-approval`. Twelve more were specified
   (service intake, case tracker, evidence library, document review, entity
   directory, knowledge assistant, inbox triage, data reconciliation, scheduled
   digest, access attestation, service handoff); those specifications were
