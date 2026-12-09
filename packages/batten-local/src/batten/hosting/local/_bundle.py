@@ -108,6 +108,15 @@ def _model(document: dict[str, object]) -> tuple[str, tuple[Operation, ...]]:
     return _name(module.get("id")), _operations(tables)
 
 
+# Members a prepared inventory may add (SD-007 §2): hook modules and capability settings.
+HOOK = re.compile(r"hooks/([A-Za-z0-9][A-Za-z0-9_.-]*)\.mjs")
+SETTINGS = "capabilities.json"
+
+
+def _extra(name: str) -> bool:
+    return name == SETTINGS or HOOK.fullmatch(name) is not None
+
+
 def archive_files(path: Path) -> dict[str, bytes]:
     with path.open("rb") as stream:
         if stream.seek(0, 2) > _MAX_BYTES:
@@ -121,10 +130,13 @@ def _archive_contents(stream: BinaryIO) -> dict[str, bytes]:
             entries = archive.infolist()
             names = {entry.orig_filename for entry in entries}
             base = {_MANIFEST, _APPLICATION}
-            if len(entries) != len(names) or names not in (
+            worker = base | {"prepared.json", "worker.mjs"}
+            # A prepared inventory may also carry hook modules and capability settings.
+            core = {name for name in names if not (worker <= names and _extra(name))}
+            if len(entries) != len(names) or core not in (
                 base,
-                base | {"prepared.json", "worker.mjs"},
-                base | {"prepared.json", "worker.mjs", "app.js", "app.css"},
+                worker,
+                worker | {"app.js", "app.css"},
             ):
                 raise ValueError(
                     "expected exactly manifest.json and application.umf.json or a supported prepared inventory"

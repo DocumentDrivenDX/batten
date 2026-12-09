@@ -29,6 +29,11 @@ Databricks host (slice 3), the other capabilities in §5 and the `.d.ts` package
 a process pool (slice 4). Run on Node 24.22.1 on macOS (with the Node 22+ opt-in, since 24 does
 not gate the network) and, in CI, on Node 26.
 
+A bundled app (`batten run app.bab`) also admits hooks from its release (§2, "In the
+release"): `hooks/<operation>.mjs` members pinned by the manifest, admitted with the
+manifest digest at `--init`, beside a `capabilities.json` with the settings it declares
+(CONTRACT-015). A hook may proceed with inputs it worked out (`proceed(inputs)`).
+
 Where slice 1 settles or departs from the text below:
 
 - **Network (§3).** As the design says: Node 25 or later is required, where `--permission`
