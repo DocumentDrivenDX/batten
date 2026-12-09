@@ -78,13 +78,19 @@ def _prepared(files: dict[str, bytes]) -> tuple[ArtifactRef, PreparedCommand, st
 
 
 async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> int:
+    if "worker.mjs" not in files:
+        raise ValueError("--readmit applies only to a bundle with a prepared worker")
     artifact, command, title = _prepared(files)
     data = (args.data or Path(".local/bundles") / artifact.digest).resolve()
-    if args.init and args.prepared_sha256 != command.digest:
+    if args.init and args.readmit:
         raise ValueError(
-            "review the prepared archive and supply its manifest digest via --prepared-sha256 with --init"
+            "--init makes a fresh store and --readmit keeps one; choose one"
         )
-    if not args.init and (
+    if (args.init or args.readmit) and args.prepared_sha256 != command.digest:
+        raise ValueError(
+            "review the prepared archive and supply its manifest digest via --prepared-sha256 with --init or --readmit"
+        )
+    if not (args.init or args.readmit) and (
         not (data / "prepared.sha256").is_file()
         or (data / "prepared.sha256").read_text() != command.digest
     ):
@@ -159,6 +165,8 @@ async def _run(
     )
     if args.init:
         await provider.initialize()
+    elif args.readmit:
+        await provider.readmit()
     identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
     observations = LocalObservations(data, artifact.id, timeout_ms=30_000)
     host = create_host(
