@@ -132,6 +132,7 @@ class DatabricksBindings:
     transport that does not report the public-address policy (`address_policy`)."""
 
     ledger: Store | None = None
+    host_ledger: bool = False  # the host built `ledger` from the stores binding
     authors: tuple[str, ...] = ()
     policy: Policy = field(default_factory=Policy)
     hooks: Mapping[str, Hook] = field(default_factory=dict)
@@ -180,7 +181,9 @@ def with_ledger(
         return bindings
     if keys is None:
         raise ValueError("BATTEN_LEDGER_KEY required")
-    return replace(bindings, ledger=PostgresEventStore(family.source, keys=keys))
+    return replace(
+        bindings, ledger=PostgresEventStore(family.source, keys=keys), host_ledger=True
+    )
 
 
 def with_realtime(
@@ -254,7 +257,7 @@ def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) 
     if bindings.ledger is None:
         if not declared:
             raise ValueError("a durable permission ledger is required")
-    elif declared:
+    elif declared and not bindings.host_ledger:
         raise ValueError("two permission ledgers declared")
     elif getattr(bindings.ledger, "durable", False) is not True:
         raise ValueError("a durable permission ledger is required")
