@@ -247,3 +247,56 @@ async def test_an_approval_in_the_app_reaches_a_host_on_another_connection(
             == "revoked"
         )
         assert client.get("/api/verify").json() == {"verified": True}
+
+
+async def test_check_compares_the_ledger_with_a_manifest_and_never_decides(
+    host: Ledger,
+    store_database: str,
+    ledger_keys: LedgerKeys,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    manifest = tmp_path / "permissions.json"
+    manifest.write_text(
+        json.dumps({
+            "requests": [
+                {"key": "egress/host/<resource>"},
+                {"key": "secrets/use/crm-api"},
+            ]
+        })
+    )
+
+    async def check(*resources: str):
+        args = ["check", "--manifest", str(manifest), "--application", "desk"]
+        for name in resources:
+            args += ["--resource", name]
+        code = await run(parser().parse_args(args), store_database, ledger_keys)
+        return code, [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+
+    code, found = await check("api.example.com")
+    assert code == 1
+    assert {(p["key"], p["problem"]) for p in found} == {
+        ("egress/host/api.example.com", "not_approved"),
+        ("secrets/use/crm-api", "not_approved"),
+    }
+    code, found = await check("other.example.com")
+    assert {(p["key"], p["problem"]) for p in found} >= {
+        ("egress/host/other.example.com", "not_approved"),
+        ("egress/host/api.example.com", "unexpected"),
+    }
+    listed = await cli(
+        store_database, ledger_keys, capsys, "list", "--application", "desk"
+    )
+    assert {r["status"] for r in listed} == {"pending"}  # check decided nothing
+    credential = next(r for r in listed if r["risk"] == "credential")["request"]
+    external = next(r for r in listed if r["risk"] == "external")["request"]
+    for request, people in (
+        (external, ["user:ops@example.com"]),
+        (credential, ["user:ops@example.com", "user:ops2@example.com"]),
+    ):
+        for person in people:
+            await cli(
+                store_database, ledger_keys, capsys, "approve", request, "--as", person
+            )
+    done_code, done = await check("api.example.com")
+    assert (done_code, done) == (0, [{"status": "matches"}])
