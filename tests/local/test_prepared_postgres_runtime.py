@@ -46,6 +46,15 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 hosted.require_tls_dsn = hosted_worker.require_tls_dsn = lambda dsn: dsn
 
 
+import traceback
+import batten.umf_postgres.local.app_worker as aw
+_orig = aw.refused
+def _refused(error, *a, **k):
+    traceback.print_exception(error, file=sys.stderr)
+    return _orig(error, *a, **k)
+aw.refused = _refused
+
+
 async def replay():
     absent = ("umf_core", "umf_access", "umf_codegen", "umf_weft", "weft")
     assert all(find_spec(name) is None for name in absent)
