@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -74,6 +75,27 @@ def conninfo_for(database: str) -> str:
     return make_conninfo(conninfo(), dbname=database)
 
 
+def warm(server: LakebaseServer, database: str) -> None:
+    """Connect once before the test does. The first connections to a just-created database
+    sometimes failed (`SSL connection has been closed unexpectedly`) and took longer than the
+    store's 5 s acquire timeout; this records how many attempts it took."""
+    started = time.monotonic()
+    for attempt in range(1, 11):
+        try:
+            with psycopg.connect(
+                server.conninfo("", database), autocommit=True
+            ) as conn:
+                conn.execute("SELECT 1")
+            break
+        except psycopg.OperationalError:
+            time.sleep(1)
+    else:
+        raise RuntimeError("a new database never accepted a connection")
+    print(
+        f"new database ready after {attempt} attempt(s), {time.monotonic() - started:.1f}s"
+    )
+
+
 @pytest.fixture
 def new_database(pg_server: LakebaseServer) -> Iterator[Callable[[bool], str]]:
     made: list[str] = []
@@ -89,6 +111,7 @@ def new_database(pg_server: LakebaseServer) -> Iterator[Callable[[bool], str]]:
             sql.SQL("CREATE DATABASE {}{}").format(sql.Identifier(name), extra)
         )
         made.append(name)
+        warm(pg_server, name)
         return name
 
     yield make

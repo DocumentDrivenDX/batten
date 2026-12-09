@@ -7,10 +7,12 @@ from __future__ import annotations
 import asyncio
 import base64
 
+import psycopg
 import pytest
 from batten.postgres import ConnectionSource, SourceSettings, migrate
 from batten.postgres.permissions import COMPONENT, LedgerKeys, PostgresEventStore
-from workspace_support import conninfo, load, setting, token
+from psycopg.conninfo import make_conninfo
+from workspace_support import CONFIG, conninfo, load, setting, token
 
 pytestmark = pytest.mark.workspace
 SCHEMA = "batten_test_store"
@@ -93,3 +95,42 @@ async def test_the_ledger_round_trips_under_the_workspace_key() -> None:
     store = PostgresEventStore(source, "probe", keys=LedgerKeys(key))
     assert list(await store.read(0, 10)) == []
     await source.aclose()
+
+
+async def test_p8_how_many_connections_the_endpoint_takes() -> None:
+    """Probe: the concurrency tests lost connections once. Print the server's limits, the
+    endpoint's compute settings, and how many simultaneous connections succeed."""
+    from databricks.sdk import WorkspaceClient
+
+    client = WorkspaceClient(host=CONFIG["workspace_url"], token=CONFIG["token"])
+    print(
+        "endpoint:", str(client.postgres.get_endpoint(name=setting("ENDPOINT")))[:1500]
+    )
+    async with await psycopg.AsyncConnection.connect(
+        make_conninfo(conninfo(), password=await token())
+    ) as admin:
+        for name in (
+            "max_connections",
+            "superuser_reserved_connections",
+            "shared_buffers",
+        ):
+            row = await (await admin.execute(f"SHOW {name}")).fetchone()
+            print(f"server {name}: {row[0] if row else None}")
+    for count in (8, 16, 32, 64, 128):
+        password = await token()
+
+        async def one() -> str:
+            try:
+                async with await psycopg.AsyncConnection.connect(
+                    make_conninfo(conninfo(), password=password)
+                ) as conn:
+                    await conn.execute("SELECT pg_sleep(1)")
+                return "ok"
+            except psycopg.Error as error:
+                return str(error).splitlines()[0][:120]
+
+        results = await asyncio.gather(*(one() for _ in range(count)))
+        failed = [r for r in results if r != "ok"]
+        print(
+            f"burst of {count}: {count - len(failed)} ok; failures: {sorted(set(failed))}"
+        )
