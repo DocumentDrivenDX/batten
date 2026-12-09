@@ -99,16 +99,21 @@ async def _serve(runtime: LocalRuntime) -> int:
     return 0
 
 
+def _refuse_worker_options(args: argparse.Namespace) -> None:
+    """Options that only a bundle with a prepared worker honours fail closed elsewhere."""
+    for given, flag in (
+        (args.profile, "--profile"),
+        (args.allow_ungated_network, "--allow-ungated-network"),
+    ):
+        if given:
+            raise ValueError(f"{flag} applies only to a bundle with a prepared worker")
+
+
 async def _run(args: argparse.Namespace) -> int:
     files = archive_files(args.bundle)
     if "worker.mjs" in files or args.readmit:
         return await run_bundled_app(args, files)
-    if args.profile:
-        raise ValueError("--profile applies only to a bundle with a prepared worker")
-    if args.allow_ungated_network:
-        raise ValueError(
-            "--allow-ungated-network applies only to a bundle with a prepared worker"
-        )
+    _refuse_worker_options(args)
     if args.prepared is not None:
         return await run_prepared(args)
     if args.prepared_sha256 is not None or args.actor is not None:

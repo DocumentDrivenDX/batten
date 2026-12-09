@@ -44,8 +44,9 @@ Where slice 1 settles or departs from the text below:
   hook does not set its own timer from `deadline_monotonic`, because that value is in the
   host's clock, which a host may inject.
 - **stderr (§4).** A hook has no handle on the audit capture, so the bounded stderr excerpt
-  goes to an `observe` callback the operator passes (a `NodeRun` per call), or to the
-  `batten.nodehook` logger. It is never in the outcome.
+  goes to an `observe` callback the operator passes (a `NodeRun` per call). It is never in
+  the outcome, and never in a log: the `batten.nodehook` logger records only the failure
+  reason, since stderr can carry call inputs and forged lines.
 - **Storage (§5).** The methods keep the `ObjectStore` names: `write`, `read` (a bounded
   `open_read`), `stat`, `list`, `delete`. No multipart upload in version 1.
 - **Jobs (§5).** A run crosses as `{job, run_id}`. A hook can address only runs `start`

@@ -158,7 +158,9 @@ def bundle_storage(data: Path, resources: Sequence[str]) -> BundleStorage:
         roots[resource] = root
     if not roots:
         return BundleStorage(None, {})
-    providers = {name: create_store(root, STORAGE_LIMITS) for name, root in roots.items()}
+    providers = {
+        name: create_store(root, STORAGE_LIMITS) for name, root in roots.items()
+    }
     return BundleStorage(StorageBindingConfig(providers), roots)
 
 
