@@ -131,6 +131,14 @@ that hold pending requests or live grants but are not in the list you give; `pru
 pending requests and revokes their grants, by explicit command only, because one ledger can serve
 several applications and hosts.
 
+A release that stages messages in an action's transaction asks for two routine permissions per
+declared messaging resource: `messaging/resource/<resource>` and `messaging/stage/<resource>`
+(the latter only when the declared requirement lists the `stage` operation). The host checks the
+stage permission once per resource before an action runs: a revoked or expired grant refuses the
+call (`permission_revoked`, `permission_expired`) and a ledger that cannot be read refuses it as
+`unavailable`; no receipt, row or message is written. The deployment example lists both keys in
+`examples/time-tracker/databricks/permissions.json`.
+
 `batten.asgi.approval.approval_app(ledger, identify, roles, origin)` is the portable approval app:
 `GET /api/requests` (what the signed-in approver may decide), `GET /api/grants`, `POST
 /api/requests/{id}/decide`, `POST /api/grants/{id}/revoke`, `GET /api/verify` and one page. The
