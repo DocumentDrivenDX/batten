@@ -36,8 +36,14 @@ import psycopg
 from batten.contracts import Actor, OperationCall
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._stage import stage
+from batten.umf_postgres import hosted
+from batten.umf_postgres.local import hosted_worker
 from pgserver.postgres_server import get_server
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+
+# The fixture database is a local Unix socket; the TLS rule belongs to hosted databases.
+hosted.require_tls_dsn = hosted_worker.require_tls_dsn = lambda dsn: dsn
 
 
 async def replay():
