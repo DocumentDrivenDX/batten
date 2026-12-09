@@ -127,3 +127,7 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
 - **No permission key.** Nothing here can be requested by an application; minting a credential
   is host plumbing and the endpoint is approved by pinning the host document.
 
+
+## Reference
+
+Every public name of `batten.contracts` and `batten.runtime` is in the [API reference](api-reference.md). The PostgreSQL stores of a deployed host are in [PostgreSQL stores](postgres-services.md).
