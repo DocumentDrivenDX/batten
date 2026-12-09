@@ -120,7 +120,13 @@ def install(
         raise ValueError("PostgreSQL 18 required")
     if not people or len(set(people.values())) != len(people):
         raise ValueError("prepared installation requires distinct person roles")
+    settings = {
+        "runtimeRole": login,
+        "memberships": memberships,
+        "adoptRoles": adopt_roles,
+    }
     with admin.transaction():
+        # Serialize installation claims across schemas in this database.
         admin.execute("SELECT pg_catalog.pg_advisory_xact_lock(1952542053, 1)")
         if replay_head is None:
             if admin.execute(
@@ -136,6 +142,7 @@ def install(
                 installed["bundle"] != bundle
                 or installed["binding"] != binding
                 or installed["people"] != people
+                or installed["installationSettings"] != settings
                 or installed["reference"]["headDigest"] != replay_head
             ):
                 raise ValueError(
@@ -163,6 +170,7 @@ def install(
                 {
                     "version": 1,
                     "people": people,
+                    "installationSettings": settings,
                     "bundle": bundle,
                     "binding": binding,
                     "reference": result["installationReference"],
@@ -218,6 +226,8 @@ def apply_upgrade(
     configuration = check_binding(bundle, binding)
     with admin.transaction():
         installed = read_installation(admin)
+        if installed.get("installationSettings", {}).get("runtimeRole", login) != login:
+            raise ValueError("prepared table upgrade must retain the runtime role")
         installed_head = installed["reference"]["headDigest"]
         replay = replay_head is not None and installed_head == replay_head
         expected_bundle = (
