@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import replace
 from typing import Protocol, runtime_checkable
 
 from batten.browser import Browser
@@ -62,8 +63,31 @@ class ContextFactory(Protocol):
     def context(self, scope: ExecutionScope) -> Context: ...
 
 
-Proceed = Callable[[], Awaitable[OperationOutcome]]
+class Proceed(Protocol):
+    """Runs the wrapped execution: with the call's own inputs, or with inputs the hook
+    worked out. The wrapped execution checks either exactly as it checks a caller's."""
+
+    def __call__(
+        self, inputs: Mapping[str, object] | None = None
+    ) -> Awaitable[OperationOutcome]: ...
+
+
 Hook = Callable[[OperationCall, Context, Proceed], Awaitable[OperationOutcome]]
+
+
+def _proceeding(
+    call: OperationCall, run: Callable[[OperationCall], Awaitable[OperationOutcome]]
+) -> Proceed:
+    async def proceed(inputs: Mapping[str, object] | None = None) -> OperationOutcome:
+        if inputs is None:
+            return await run(call)
+        try:
+            changed = replace(call, inputs=inputs).snapshot()
+        except (TypeError, ValueError):
+            return OperationOutcome("invalid", call.key or "", {}, "invalid")
+        return await run(changed)
+
+    return proceed
 
 
 @runtime_checkable
@@ -76,7 +100,8 @@ class HookedExecution:
 
     The hook receives the call, a context bound to the call's live scope, and `proceed`,
     which runs the wrapped execution. A hook may call `proceed` once, never, or after
-    its own work. The host has already admitted the call, checked identity and opened
+    its own work, and may pass `proceed` inputs it worked out in place of the caller's
+    (the same key, actor and phase). The host has already admitted the call, checked identity and opened
     audit before the hook runs, and still applies its timeout and failure handling.
     """
 
@@ -95,7 +120,7 @@ class HookedExecution:
         await self._inner.aclose()
 
     async def invoke(self, call: OperationCall) -> OperationOutcome:
-        return await self._run(call, lambda: self._inner.invoke(call))
+        return await self._run(call, _proceeding(call, self._inner.invoke))
 
     async def _run(self, call: OperationCall, proceed: Proceed) -> OperationOutcome:
         hook = self._hooks.get(call.operation)
@@ -120,7 +145,8 @@ class HookedSelectedExecution(HookedExecution):
         self, call: OperationCall, selection: Selection
     ) -> OperationOutcome:
         return await self._run(
-            call, lambda: self._selected.invoke_selected(call, selection)
+            call,
+            _proceeding(call, lambda c: self._selected.invoke_selected(c, selection)),
         )
 
 
