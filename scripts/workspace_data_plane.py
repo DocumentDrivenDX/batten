@@ -182,7 +182,9 @@ def volumes(profile: str, names: Names, host: str) -> None:
             print(done.stdout.strip())
             report(
                 f"volumes: Files API {api}, part cap {cap} MB",
-                done.returncode == 0 or (api == "3.0" and "denied" in done.stdout),
+                (done.returncode != 0 and "denied" in done.stdout)
+                if api == "3.0"
+                else done.returncode == 0,
                 f"exit {done.returncode}"
                 + (", refused as denied" if api == "3.0" else ""),
             )
@@ -330,6 +332,14 @@ def delete_jobs(w: WorkspaceClient, names: Names) -> None:
             attempt(f"job {name}", lambda j=job.job_id: w.jobs.delete(j))
 
 
+def job_names(w: WorkspaceClient, names: Names) -> str:
+    try:
+        return " ".join(j.settings.name or "" for j in w.jobs.list() if j.settings)
+    except Exception as error:
+        print(f"cleanup: listing jobs failed: {type(error).__name__}", flush=True)
+        return names.jobs  # unknown, so reported as left behind
+
+
 def cleanup(profile: str, names: Names, user: str) -> list[str]:
     w = WorkspaceClient(profile=profile)
     attempt("jobs", lambda: delete_jobs(w, names))
@@ -360,7 +370,7 @@ def cleanup(profile: str, names: Names, user: str) -> list[str]:
         databricks(profile, "secrets", "list-scopes", check=False),
         databricks(profile, "postgres", "list-projects", check=False),
         databricks(profile, "schemas", "list", CATALOG, check=False),
-        " ".join(j.settings.name or "" for j in w.jobs.list() if j.settings),
+        job_names(w, names),
     ])
     return [
         name
@@ -396,6 +406,8 @@ def main() -> int:
     finally:
         left = cleanup(profile, names, user)
         print("left behind:", ", ".join(left) if left else "nothing")
+        if left:
+            failures.append("left behind: " + ", ".join(left))
     print("FAIL: " + ", ".join(failures) if failures else "PASS")
     return 1 if failures else 0
 

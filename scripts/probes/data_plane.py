@@ -326,7 +326,9 @@ def run_as_probe(w: WorkspaceClient, app: str, prefix: str, report: Report) -> N
                 )
             ],
         )
-        report("jobs: run_as a service principal", True, "created")
+        report(
+            "jobs: run_as a service principal is refused", False, "the job was created"
+        )
     except Exception as error:
         report(
             "jobs: run_as a service principal is refused without servicePrincipal.user",
