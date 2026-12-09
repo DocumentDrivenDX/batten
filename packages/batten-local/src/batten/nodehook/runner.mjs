@@ -138,11 +138,14 @@ const context = Object.freeze({
   jobs: () => Object.freeze({ job }),
 });
 
-function proceed() {
+// proceed() runs the operation with the caller's inputs; proceed(inputs) with inputs the
+// hook worked out (the host checks them as it checks a caller's).
+function proceed(inputs) {
   const outcome = new Promise((resolve) => {
     proceeding.push(resolve);
   });
-  return send({ type: "proceed" }).then(() => outcome);
+  const message = inputs === undefined ? { type: "proceed" } : { type: "proceed", inputs };
+  return send(message).then(() => outcome);
 }
 
 const loaded = await import(new URL("./hook.mjs", import.meta.url).href);

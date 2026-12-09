@@ -128,3 +128,26 @@ async def test_a_crash_after_proceed_is_uncertain(tmp_path: Path) -> None:
     assert (result.status, result.code) == ("uncertain", "hook_failed")
     assert built.echo.calls == 1
     await built.aclose()
+
+
+async def test_a_node_hook_may_proceed_with_inputs_it_worked_out(
+    tmp_path: Path,
+) -> None:
+    built = await build(tmp_path, {"a": hook("proceed_inputs", [])})
+    scope = await built.host.open_scope(ALEX, "req-1")
+    call = OperationCall("a", {"name": "n"}, ALEX, key=KEY, scope=scope)
+    result = await built.host.invoke(call)
+    assert result.status == "succeeded"
+    assert built.echo.inputs == [{"name": "n", "stored_at": "objects/v2"}]
+    await built.aclose()
+
+
+async def test_proceed_inputs_that_are_not_an_object_end_the_hook(
+    tmp_path: Path,
+) -> None:
+    built = await build(tmp_path, {"a": hook("proceed_bad_inputs", [])})
+    scope = await built.host.open_scope(ALEX, "req-1")
+    result = await built.host.invoke(OperationCall("a", {}, ALEX, key=KEY, scope=scope))
+    assert (result.status, result.code) == ("unavailable", "hook_failed")
+    assert built.echo.calls == 0
+    await built.aclose()
