@@ -97,6 +97,12 @@ app, table and action inventory, and local sample identity and clock.
 Application semantics belong to the worker's vocabulary. An execution target
 must qualify the preparation profile before it admits the prepared artifacts.
 
+The host serves up to four calls at once, as the plain local host does. Each call is
+its own transaction on its own connection. A write takes the store's advisory lock before
+its SERIALIZABLE transaction begins, so a write that waits runs on a snapshot taken after
+the write it waited for committed; reads are read-only. Native PostgreSQL tests run
+overlapping writes: distinct keys, and a retry of a key still in flight.
+
 The operator authorizes the exact prepared contract at explicit local
 initialization. An embedded digest detects corruption but does not authorize
 code. Later startup compares the admitted preparation and worker digests
