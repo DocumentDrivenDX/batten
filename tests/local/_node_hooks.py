@@ -100,12 +100,14 @@ class Echo:
 
     def __init__(self):
         self.calls = 0
+        self.inputs = []
 
     async def prepare(self):
         return None
 
     async def invoke(self, call):
         self.calls += 1
+        self.inputs.append(dict(call.inputs))
         return OperationOutcome(
             "succeeded", f"inner-{self.calls}", {"inner": call.operation}
         )

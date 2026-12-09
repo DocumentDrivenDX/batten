@@ -7,6 +7,9 @@ happened and the hook's own result is unknown."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import cast
+
 from batten.capabilities import Context, Proceed
 from batten.contracts import OperationCall, OperationOutcome
 
@@ -36,11 +39,13 @@ class Progress:
         invocation = self.invocation or call.key or ""
         return OperationOutcome("uncertain", invocation, {}, "hook_failed")
 
-    async def proceed(self, proceed: Proceed) -> OperationOutcome:
+    async def proceed(
+        self, proceed: Proceed, inputs: Mapping[str, object] | None
+    ) -> OperationOutcome:
         if self.stage != "before":
             raise HookFailure("second_proceed")
         self.stage = "running"
-        outcome = await proceed()
+        outcome = await proceed(inputs)
         self.stage, self.invocation = "after", outcome.invocation
         return outcome
 
@@ -66,8 +71,7 @@ async def converse(
             except Oversize:
                 await process.send(refusal(ident, "message_limit"))
         elif kind == "proceed":
-            shape(message, frozenset())
-            outcome = await progress.proceed(proceed)
+            outcome = await progress.proceed(proceed, _inputs(message))
             await process.send({"type": "proceeded", "outcome": outcome_out(outcome)})
         elif kind == "done":
             shape(message, frozenset({"outcome"}))
@@ -75,3 +79,14 @@ async def converse(
             return outcome_in(message["outcome"], fallback)
         else:
             raise HookFailure("malformed")
+
+
+def _inputs(message: dict[str, object]) -> Mapping[str, object] | None:
+    """`proceed`, or `proceed` with `inputs`: an object the hook worked out."""
+    if "inputs" not in message:
+        shape(message, frozenset())
+        return None
+    shape(message, frozenset({"inputs"}))
+    if not isinstance(message["inputs"], dict):
+        raise HookFailure("malformed")
+    return cast("dict[str, object]", message["inputs"])
