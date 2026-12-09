@@ -106,6 +106,9 @@ snapshot and returns a read result or a typed row change. The host identity,
 PostgreSQL connection, SQL statement construction, transaction, and receipts
 stay with the native adapter. Neither the portable source nor browser input can
 select an executable or database principal.
+The host serves up to four calls at once, as the plain local host does. Each
+call is its own transaction: writes serialize on the store's advisory lock and
+reads are read-only, so overlapping calls do not need to be refused.
 
 The prepared map names each executable member and its SHA-256. With a renderer,
 the map also pins both app.js and app.css. They are served as same-origin
