@@ -1261,6 +1261,21 @@
       ]
     },
     {
+      "id": "typescript-hooks",
+      "status": "designed",
+      "kind": "module",
+      "package": null,
+      "imports": [],
+      "summary": "Application hooks written in TypeScript: an operator-admitted ES module run in a Node process per call, reaching capabilities only through the host over a versioned protocol (proposed node_hook).",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-003-composition.md",
+      "design": "docs/helix/02-design/solution-designs/SD-007-typescript-hooks.md",
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "Proposed in SD-007; not built"
+      ]
+    },
+    {
       "id": "packaging",
       "status": "designed",
       "kind": "module",
