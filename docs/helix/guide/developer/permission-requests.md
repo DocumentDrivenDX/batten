@@ -119,6 +119,7 @@ batten-databricks permissions list --status pending
 batten-databricks permissions approve <request id or prefix> --as user:ana@example.com
 batten-databricks permissions reject  <request id> --as user:ana@example.com --note "why"
 batten-databricks permissions revoke  <grant or request id> --as user:ana@example.com --reason "why"
+batten-databricks permissions check --manifest permissions.json --application <id> --resource <r>
 batten-databricks permissions orphans --live-applications live.json   # a JSON list of application ids
 batten-databricks permissions prune --application <id> --as user:ana@example.com --reason "removed"
 ```

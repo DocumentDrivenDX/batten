@@ -195,6 +195,16 @@ batten-databricks permissions --schema batten_stores list --status pending
 batten-databricks permissions --schema batten_stores approve REQUEST --as user:operator@example.org
 ```
 
+Verify the ledger against the file, before serving or in CI, without deciding anything:
+
+```sh
+batten-databricks permissions --schema batten_stores check --manifest permissions.json \
+  --application RELEASE_ID --resource reminders
+```
+
+It prints each key that is missing, not approved or not in the manifest, and exits 1; with none it
+prints `{"status": "matches"}` and exits 0.
+
 A release that stages messages in an action's transaction needs `messaging/resource/<resource>` and
 `messaging/stage/<resource>`. Revoking the stage grant refuses the next staging call
 (`permission_revoked`) without writing a receipt or a row. A new revision of the release submits new
