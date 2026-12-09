@@ -70,7 +70,7 @@ def decode(line: bytes) -> Message:
     """A message from the hook: a JSON object carrying this protocol and a type."""
     try:
         value = json.loads(line, parse_constant=_no_constant)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         raise HookFailure("malformed") from None
     if (
         not isinstance(value, dict)
@@ -87,7 +87,7 @@ def encode(message: Mapping[str, object], limit: int) -> bytes:
         text = json.dumps(
             {"protocol": PROTOCOL, **message}, allow_nan=False, separators=(",", ":")
         )
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         raise HookFailure("unencodable") from None
     data = text.encode() + b"\n"
     if len(data) > limit:

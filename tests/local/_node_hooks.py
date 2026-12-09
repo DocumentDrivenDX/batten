@@ -31,6 +31,7 @@ from batten.jobs import StoreBackend
 from batten.jobs.memory import MemoryStore
 from batten.network.egress import Caps, RawResponse
 from batten.nodehook import NodeRun, node_hook
+from batten.nodehook._node import locate
 from batten.runtime import create_host
 from batten.storage import Limits
 from batten.storage.local import create_store, initialize
@@ -40,6 +41,17 @@ ARTIFACT = ArtifactRef("app", "digest")
 ALEX = Actor("alex")
 KEY = "0123456789abcdef0123456789abcdef"
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+
+
+def _gates_network() -> bool:
+    try:
+        return locate(None).gates_network
+    except ValueError:
+        return False
+
+
+# Node before 25 does not deny the network; the tests there opt in, as local development does.
+UNGATED = not _gates_network()
 SETTINGS = {
     "connections": [{"id": "crm", "host": "api.example.com", "methods": ["GET"]}],
     "storage": [
@@ -75,6 +87,7 @@ def hook(
         max_messages=max_messages,
         max_stderr_bytes=max_stderr_bytes,
         observe=None if runs is None else runs.append,
+        allow_ungated_network=UNGATED,
     )
 
 

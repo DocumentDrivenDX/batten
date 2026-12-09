@@ -30,7 +30,8 @@ class NodeRun:
 
     `failure` names why the call failed (`exited`, `malformed`, `message_limit`,
     `count_limit`, `unknown_capability`, `second_proceed`, `invalid_outcome`,
-    `unencodable`, `start_failed`, `cancelled`), or is None. `stderr` is a bounded excerpt.
+    `unencodable`, `start_failed`, `cancelled`, or `internal:<ExceptionType>` for any
+    other exception), or is None. `stderr` is a bounded excerpt.
     None of this is ever part of the call's outcome."""
 
     operation: str
@@ -82,9 +83,18 @@ class NodeHook:
         except asyncio.CancelledError:
             failure = "cancelled"
             raise
+        except Exception as error:
+            # Anything unexpected (a capability bug, RecursionError) follows the same
+            # before/after-`proceed` rules, with the reason recorded, never a bare raise.
+            failure = f"internal:{type(error).__name__}"
+            return progress.failed(call)
         finally:
-            ended = await process.close() if process is not None else None
-            self._report(call.operation, failure, ended)
+            ended = None
+            try:
+                if process is not None:
+                    ended = await process.close()
+            finally:
+                self._report(call.operation, failure, ended)
 
     def _report(self, operation: str, failure: str | None, ended: Ended | None) -> None:
         run = NodeRun(
@@ -96,7 +106,12 @@ class NodeHook:
             ended.stderr_truncated if ended else False,
         )
         if self._observe is not None:
-            self._observe(run)
+            try:
+                self._observe(run)
+            except (
+                Exception
+            ) as error:  # an observer must not replace the call's outcome
+                _log.warning("node hook observer raised %s", type(error).__name__)
         else:
             level = logging.WARNING if failure else logging.DEBUG
             _log.log(level, "node hook %s ended: %s", operation, failure or "done")
@@ -111,18 +126,31 @@ def node_hook(
     max_messages: int = 1_000,
     max_stderr_bytes: int = 16_384,
     observe: Observer | None = None,
+    allow_ungated_network: bool = False,
 ) -> NodeHook:
     """Admit `module` by its SHA-256 and return the hook that runs it.
 
     The bytes are read once here and checked against `sha256`; a mismatch raises
     ValueError, so a host built with this hook refuses to start rather than run unverified
     code. Each call runs exactly those bytes. `node` is a path or a name on PATH (default
-    `node`); a missing Node, or one older than 20, also raises ValueError. `observe`
-    receives a `NodeRun` after every call (default: the `batten.nodehook` logger)."""
+    `node`); a missing Node, or one that does not deny the network to the hook (before
+    Node 25), also raises ValueError. `allow_ungated_network=True` is a local-development
+    opt-in that accepts Node 22.13 or later; egress allowlists are then NOT enforced at the
+    process boundary, and each hook built that way is logged. This function runs `node
+    --version`, so call it when the host is built, not on the event loop's hot path.
+    `observe` receives a `NodeRun` after every call (default: the `batten.nodehook`
+    logger)."""
     if SHA256.fullmatch(sha256.lower()) is None:
         raise ValueError("sha256 must be 64 hexadecimal characters")
     data = module.read_bytes()
     if not hmac.compare_digest(hashlib.sha256(data).hexdigest(), sha256.lower()):
         raise ValueError("hook module does not match its admitted sha256")
     limits = Limits(max_message_bytes, max_messages, max_stderr_bytes)
-    return NodeHook(data, RUNNER.read_bytes(), locate(node), limits, observe)
+    command = locate(node, allow_ungated_network=allow_ungated_network)
+    if not command.gates_network:
+        _log.warning(
+            "node hook runs on Node %d.%d.%d, which does not gate the network: egress "
+            "allowlists are not enforced at the process boundary",
+            *command.version,
+        )
+    return NodeHook(data, RUNNER.read_bytes(), command, limits, observe)
