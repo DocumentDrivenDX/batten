@@ -15,8 +15,9 @@ designed but not built. Nothing here is a claim about the current release.
 - **Arras against a running service.** Two ontology adapters ship: `batten.ontology.arras`
   (in-process) and `batten.ontology.arras_http` (an Arras host's operator surface, for the
   Databricks host). Both are tested against stand-ins or a fake Arras host, not a running Arras.
-  Not built: the Arras host on Databricks itself (Arras ships no server and its owner is not
-  decided; the interface it must meet is in the ontology guide), a run against real Arras, and
+  Not built: the Arras host on Databricks itself (Arras ships no production server and its
+  owner is not decided; the proposed smallest host and the decisions it needs are in SD-008,
+  the interface it must meet in the ontology guide), a run against real Arras, and
   a workspace run of the forwarded person token reaching it. Arras has no adapter over Batten's
   tables, so relational and ontology data stay separate stores.
 - **Truss graph storage.** The Truss store (`batten.truss.graph`) and the Databricks host binding are built against Truss's graph interface (DocumentDrivenDX/truss#69), run on a local PostgreSQL 18 only. The `truss` extra of `novirhyza-batten-local` declares `umf-truss==0.0.57` with `umf-weft==0.4.59` (0.4.57 is refused by Truss); the dev group pins the pair and the native CI job runs the Truss graph tests. On Lakebase (PostgreSQL 18.7, run 2026-12-10, `scripts/workspace_graph.py`) `provision_graph` is refused by Truss 0.0.57, which admits only PostgreSQL 18.6 (`Selected psycopg/libpq/PostgreSQL tuple required`); nothing past that is probed there, and it waits for a Truss release that admits 18.7.

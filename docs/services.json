@@ -799,10 +799,10 @@
       ],
       "gaps": [
         "batten.ontology.arras is an in-process adapter tested against Arras-shaped stand-ins; batten.ontology.arras_http (the Databricks path) is tested against a fake Arras host only",
-        "No Arras host exists for Databricks: Arras ships no server, and the host that mounts its operator surface has no owner yet (the interface it must meet is in the guide)",
+        "No Arras host exists for Databricks: Arras ships no production server (only a loopback development host), and the host that mounts its operator surface has no owner yet (the interface it must meet is in the guide; a proposed smallest host is SD-008)",
         "Whether a person's forwarded Databricks token reaches a second app, and whether the Apps proxy forwards the person header, is not established",
         "Arras has no adapter over Batten tables",
-        "Arras on Truss needs a Truss release on psycopg 3.3.7 (ADR-017), so a durable backend is not available"
+        "A durable backend is not available: Arras on Truss on Lakebase waits for Truss to admit PostgreSQL 18.7 (Lakebase's server; Truss admits 18.6, DocumentDrivenDX/truss#71), not for psycopg (ADR-017 is resolved on that point)"
       ],
       "interface": {
         "id": "batten.ontology",
