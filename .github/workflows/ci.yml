@@ -77,7 +77,9 @@ jobs:
         with:
           node-version: '26.13.0'
       - name: Integration tests
-        run: uv run pytest tests/local tests/stores tests/permissions tests/notify tests/realtime tests/lab tests/hosted tests/relational tests/graph -m integration
+        run: uv run pytest tests/local tests/stores tests/permissions tests/notify tests/realtime tests/lab tests/hosted tests/relational -m integration
+      - name: Truss graph integration tests
+        run: uv run pytest tests/graph -m integration
       - name: Prepared-worker integration tests
         run: uv run pytest tests/umf_postgres -m integration
       - run: node node_modules/playwright/cli.js install --with-deps chromium
