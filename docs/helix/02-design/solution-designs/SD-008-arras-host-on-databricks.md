@@ -222,7 +222,7 @@ behaviour until the workspace rows run.
 
 ## 9. Decisions for the user
 
-1. **Owner.** Batten owns a reference host (recommended: smallest, no cross-repo dependency, and
+1. **Owner. Decided (2026-12-10): Batten owns a reference host.** Options were: Batten owns a reference host (recommended: smallest, no cross-repo dependency, and
    the identity mapping lives where the Apps header study already is), or Arras ships a production
    `serve` entry and Batten only configures and deploys it, or an operator owns it entirely.
 2. **Should Arras ship a server?** If yes, it implies Arras taking on Databricks Apps header
