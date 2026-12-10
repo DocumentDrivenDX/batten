@@ -93,7 +93,7 @@ graph capability ships over SQLite only.
 `umf-truss` 0.0.57 was published (the pin is 0.0.58 since 2026-12-10, same tuple for psycopg 3.3.7 and libpq 180006). Its base dependencies (`jsonschema`, `referencing`,
 `mini-racer`) do not pin psycopg, and with `umf-weft==0.4.59` it resolves with
 `psycopg[binary]>=3.3.7` by `uv pip compile`. Decision 2 is met: `novirhyza-batten-local`
-declares a `truss` extra (`umf-truss==0.0.57`, `umf-weft==0.4.59`). Under `umf-weft`
+declares a `truss` extra (`umf-truss==0.0.58`, `umf-weft==0.4.59`). Under `umf-weft`
 0.4.57 Truss refuses the graph interface ("Weft binding with truss-host/0.2 graph.apply
 required"), so the Weft floor for that extra is 0.4.59. The graph tests passed against
 the pair on PostgreSQL 18 (pgserver, Unix socket).
