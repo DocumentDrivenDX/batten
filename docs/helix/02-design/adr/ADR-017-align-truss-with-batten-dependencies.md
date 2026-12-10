@@ -62,6 +62,16 @@ Python 3.13.
 4. The earlier proposal to run Truss out of process is withdrawn: it rested on declared
    pins, not on a measured incompatibility.
 
+## Update (2026-12-10)
+
+`umf-truss` 0.0.57 is published. Its base dependencies (`jsonschema`, `referencing`,
+`mini-racer`) do not pin psycopg, and with `umf-weft==0.4.59` it resolves with
+`psycopg[binary]>=3.3.7` by `uv pip compile`. Decision 2 is met: `novirhyza-batten-local`
+declares a `truss` extra (`umf-truss==0.0.57`, `umf-weft==0.4.59`). Under `umf-weft`
+0.4.57 Truss refuses the graph interface ("Weft binding with truss-host/0.2 graph.apply
+required"), so the Weft floor for that extra is 0.4.59. The graph tests passed against
+the pair on PostgreSQL 18 (pgserver, Unix socket).
+
 ## Consequences
 
 **Good**: one environment, no second process or transport.
