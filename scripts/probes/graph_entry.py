@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -24,6 +25,7 @@ from typing import Any
 BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 failures: list[str] = []
 lines: list[str] = []
+STAMP = time.strftime("%H%M%S")
 SPEC = {
     "graph": "probe",
     "node_types": {"person": {"name": "string"}, "task": {"title": "string"}},
@@ -38,7 +40,7 @@ def emit(line: str) -> None:
     print(line, flush=True)
     lines.append(line)
     # Rewritten whole: a Unity Catalog volume does not support appending.
-    (Path(sys.argv[1]) / "out.txt").write_text("\n".join(lines) + "\n")
+    (Path(sys.argv[1]) / f"out-{STAMP}.txt").write_text("\n".join(lines) + "\n")
 
 
 def result(name: str, ok: bool, detail: object = "") -> None:
@@ -55,6 +57,15 @@ def unpack(volume: Path) -> dict[str, str]:
     work = Path(tempfile.mkdtemp(prefix="batten-graph-"))
     with tarfile.open(volume / "sources.tar.gz") as archive:
         archive.extractall(work, filter="data")
+    # pgserver-pg18 is a GitHub release wheel, not on PyPI. The hosted code only imports it
+    # (batten.umf_postgres.local does); nothing here starts a local server.
+    stub = work / "stubs" / "pgserver"
+    stub.mkdir(parents=True)
+    (stub / "__init__.py").write_text("")
+    (stub / "postgres_server.py").write_text(
+        "def get_server(*args, **kwargs):\n    raise RuntimeError('no local server in a job')\n"
+    )
+    site.addsitedir(str(work / "stubs"))
     for source in ("batten-storage", "batten", "batten-local"):
         site.addsitedir(str(work / "packages" / source / "src"))
     config: dict[str, str] = json.loads((volume / "config.json").read_text())
@@ -130,29 +141,202 @@ def state(connect: Callable[[], Any], label: str) -> None:
 
 
 def provision(
-    config: dict[str, str], spec: Any, bun: str, owner: Callable[[], Any]
+    spec: Any,
+    bun: str,
+    owner: Callable[[], Any],
+    login: Callable[[], Any],
+    login_role: str,
+    name: str = "provision_graph",
 ) -> bool:
     from batten.truss.graph import GraphRoles, provision_graph
 
     try:
         # A thread of its own: Truss runs a JavaScript engine that refuses a running loop.
         with ThreadPoolExecutor(1) as pool:
-            pool.submit(
+            installed = pool.submit(
                 provision_graph,
                 spec,
                 admin=owner,
-                login=owner,
-                login_role=config["user"],
+                login=login,
+                login_role=login_role,
                 roles=GraphRoles(*ROLES),
                 bun=bun,
+                tolerate_lakebase_platform_grantees=True,
             ).result()
     except BaseException as error:
-        result("provision_graph", False, f"{type(error).__name__}: {error}")
-        state(owner, "after failed provision")
+        result(name, False, f"{type(error).__name__}: {error}")
+        state(owner, f"after failed {name}")
         return False
-    result("provision_graph", True)
-    state(owner, "after provision")
+    result(name, True, installed)
+    state(owner, f"after {name}")
     return True
+
+
+def runtime_role(config: dict[str, str], owner: Callable[[], Any]) -> Any:
+    """A password login role other than the owner, made by the owner with a random password
+    that lives in this process only. Returns (name, connect) or None."""
+    import secrets
+
+    from psycopg import sql
+
+    name = f"bg_runtime_{secrets.token_hex(3)}"
+    password = secrets.token_urlsafe(24)
+    try:
+        with owner() as db:
+            db.autocommit = True
+            db.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                    sql.Identifier(name), sql.Literal(password)
+                )
+            )
+        connect = connector(config, name, password)
+        with connect() as db:
+            who = db.execute("select current_user").fetchone()
+    except BaseException as error:
+        result(
+            "a password login role other than the owner",
+            False,
+            f"{type(error).__name__}: {error}",
+        )
+        return None
+    result("a password login role other than the owner", who == (name,), who)
+    return name, password, connect
+
+
+def reprovision(
+    spec: Any,
+    bun: str,
+    owner: Callable[[], Any],
+    login: Callable[[], Any],
+    login_role: str,
+) -> None:
+    """A second `provision_graph` on the installed database: it is refused with
+    `already_installed`, and the schema and the graph are as they were."""
+    from batten.graph import Ref
+    from batten.truss.graph import TrussGraphBackend
+
+    name = "provision_graph again is refused and changes nothing"
+    with owner() as db:
+        before = db.execute(
+            "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+            "where n.nspname = 'truss'"
+        ).fetchone()
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            pool.submit(provision_again, spec, bun, owner, login, login_role).result()
+        result(name, False, "accepted")
+        return
+    except ValueError as error:
+        refused = "already_installed" in str(error)
+        detail = str(error)
+    with owner() as db:
+        after = db.execute(
+            "select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+            "where n.nspname = 'truss'"
+        ).fetchone()
+    holder: list[Any] = []
+
+    async def read() -> None:
+        holder.append(
+            await TrussGraphBackend(spec, login, bun=bun).get_node(Ref("person", "rt"))
+        )
+
+    aside(read())
+    ok = refused and before == after and holder[0] is not None
+    result(name, ok, f"{detail} objects {before}->{after}")
+
+
+def provision_again(
+    spec: Any,
+    bun: str,
+    owner: Callable[[], Any],
+    login: Callable[[], Any],
+    login_role: str,
+) -> Any:
+    from batten.truss.graph import GraphRoles, provision_graph
+
+    return provision_graph(
+        spec,
+        admin=owner,
+        login=login,
+        login_role=login_role,
+        roles=GraphRoles(*ROLES),
+        bun=bun,
+        tolerate_lakebase_platform_grantees=True,
+    )
+
+
+class Release:
+    """Just what `graph_binding` reads of a deployment."""
+
+    def __init__(self, declaration: dict[str, Any]) -> None:
+        self.settings = {"graph_data": declaration}
+
+
+async def runtime_checks(
+    config: dict[str, str],
+    spec: Any,
+    bun: str,
+    name: str,
+    password: str,
+    owner: Callable[[], Any],
+) -> None:
+    """The Databricks binding as the runtime role: it reads and writes the graph and cannot
+    alter it."""
+    from batten.graph import ABSENT, PutNode, Ref
+    from batten.hosting.databricks._graph import graph_binding
+    from psycopg import errors
+
+    dsn = (
+        f"postgresql://{name}@{config['host']}/{config['database']}"
+        f"?sslmode=verify-full&sslrootcert={BUNDLE}"
+    )
+    release: Any = Release(SPEC)
+    binding = graph_binding(release, dsn, password=lambda: password, bun=bun)
+    backend = binding.backend
+    await backend.apply(
+        [PutNode("person", "rt", {"name": "R"}, ABSENT)], "rt", "probe", now()
+    )
+    node = await backend.get_node(Ref("person", "rt"))
+    result(
+        "binding: the runtime role writes and reads the graph", node is not None, node
+    )
+    connect = connector(config, name, password)
+    with owner() as db:
+        table = db.execute(
+            "select c.relname from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+            "where n.nspname = 'truss' and c.relkind = 'r' order by 1 limit 1"
+        ).fetchone()
+    target = f"truss.{table[0]}" if table else "truss.missing"
+    for label, statement in (
+        ("alter a Truss table", f"alter table {target} add column probe_x int"),
+        ("drop a Truss table", f"drop table {target}"),
+        ("create a table in the truss schema", "create table truss.probe_y (a int)"),
+        ("drop the truss schema", "drop schema truss cascade"),
+    ):
+        with connect() as db:
+            db.autocommit = True
+            try:
+                db.execute(statement)
+                result(f"binding: the runtime role cannot {label}", False, "accepted")
+            except errors.InsufficientPrivilege as error:
+                result(
+                    f"binding: the runtime role cannot {label}",
+                    True,
+                    str(error).strip()[:120],
+                )
+            except psycopg_error() as error:
+                result(
+                    f"binding: the runtime role cannot {label}",
+                    False,
+                    f"{type(error).__name__}: {error}",
+                )
+
+
+def psycopg_error() -> type[Exception]:
+    import psycopg
+
+    return psycopg.Error
 
 
 async def operations(backend: Any) -> None:
@@ -229,6 +413,21 @@ async def operations(backend: Any) -> None:
 
 
 def main() -> int:
+    import faulthandler
+
+    # A SIGABRT leaves the job with no output: have Python write where it was to the volume.
+    with open(Path(sys.argv[1]) / f"out-{STAMP}-fault.txt", "w") as fault:
+        faulthandler.enable(file=fault, all_threads=True)
+        return run()
+
+
+def aside(coroutine: Any) -> None:
+    """Run a coroutine in a thread of its own: the job's kernel already has a running loop."""
+    with ThreadPoolExecutor(1) as pool:
+        pool.submit(asyncio.run, coroutine).result()
+
+
+def run() -> int:
     config = unpack(Path(sys.argv[1]))
     from batten.graph import parse_graph
     from batten.truss.graph import TrussGraphBackend
@@ -255,13 +454,24 @@ def main() -> int:
         f"server={server} truss_wants_server={SERVER_VERSION}"
     )
     state(owner, "before")
-    if not provision(config, spec, bun, owner):
+    runtime = runtime_role(config, owner)
+    login, login_role = (runtime[2], runtime[0]) if runtime else (owner, config["user"])
+    if not provision(spec, bun, owner, login, login_role):
         return 1
-    backend = TrussGraphBackend(spec, owner, bun=bun)
+    backend = TrussGraphBackend(spec, login, bun=bun)
     try:
-        asyncio.run(operations(backend))
+        aside(operations(backend))
     except BaseException as error:
         result("operations", False, f"{type(error).__name__}: {error}")
+        return 1
+    if runtime is None:
+        return 1
+    try:
+        aside(runtime_checks(config, spec, bun, runtime[0], runtime[1], owner))
+    except BaseException as error:
+        result("binding", False, f"{type(error).__name__}: {error}")
+        return 1
+    reprovision(spec, bun, owner, login, login_role)
     return 1 if failures else 0
 
 

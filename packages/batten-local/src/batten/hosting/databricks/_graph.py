@@ -2,8 +2,10 @@
 
 The operator runs `provision_graph` once (an administrative step that installs Truss in the
 `truss` schema beside Batten's store schema) and gives the host the binding built here. Truss
-is one installation per database. On Lakebase (18.7) Truss 0.0.58 refuses the install (`third_party_grant`, `databricks_gateway`)
-(`scripts/workspace_graph.py`, 2026-12-10) and neither step has completed there."""
+is one installation per database. On Lakebase the install needs
+`provision_graph(tolerate_lakebase_platform_grantees=True)`, an explicit opt-in whose trade-off is
+in the graph guide; with it, provisioning, the operations and this binding ran there as a
+non-owner role (`scripts/workspace_graph.py`, 2026-12-10). A deployed host serving a graph has not."""
 
 from __future__ import annotations
 

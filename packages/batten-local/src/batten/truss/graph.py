@@ -43,9 +43,11 @@ from batten.graph import (
 from . import _convert as convert
 from ._catalog import MODULE, catalog_document, node_record
 from ._host import Connect, _assembly, _open, _prepare, _truss, _unwrap
+from ._lakebase import GraphInstall
 from ._provision import GraphRoles, provision_graph
 
 __all__ = [
+    "GraphInstall",
     "GraphRoles",
     "TrussGraphBackend",
     "catalog_document",

@@ -102,5 +102,5 @@ Changes are `PutNode(type, id, properties, expect)`, `PutEdge(type, id, source, 
 
 1. How a graph and a relational table in one application share a transaction, if they can.
 2. Which Truss release is first qualified on Batten's `umf-weft` and psycopg versions (ADR-017). Truss 0.0.58 with `umf-weft` 0.4.59 is the pair run so far (0.0.57 before it); the native CI job runs its tests.
-3. On Lakebase (PostgreSQL 18.7), Truss 0.0.58 adopts the host but refuses the install: `third_party_grant` for `databricks_gateway` on a schema (`scripts/workspace_graph.py`, 2026-12-10). Truss's roles, the catalog and the graph operations there are unprobed until that is resolved.
+3. On Lakebase (PostgreSQL 18.7) Truss's install is refused with `third_party_grant` for four platform roles; `provision_graph(tolerate_lakebase_platform_grantees=True)` accepts exactly them, with the trade-off in the graph guide. Provisioning, the graph operations and the Databricks binding as a non-owner role ran there on 2026-12-10 (`scripts/workspace_graph.py`). A deployed host serving a graph, and an App service principal as the runtime role, have not.
 4. Truss reads history by key, so a deleted entity's history is empty until Truss can read it by identity; proposed to the Truss session.

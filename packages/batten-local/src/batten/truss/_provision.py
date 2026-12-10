@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -11,6 +12,9 @@ from batten.graph import (
 
 from ._catalog import MODULE
 from ._host import Connect, _assembly, _open, _prepare, _truss, _unwrap
+from ._lakebase import HINT, REASON, GraphInstall, lakebase_grantees
+
+log = logging.getLogger("batten.truss")
 
 
 @dataclass(frozen=True)
@@ -22,7 +26,7 @@ class GraphRoles:
     writer: str = "batten_graph_writer"
 
 
-def _refusal(installed: object) -> str:
+def _refusal(installed: object, tolerating: bool = False) -> str:
     """The refusal's name and code, and for a third-party grant the role, object class and
     phase Truss reports: they say which grant to look at, and the code alone does not."""
     message = (
@@ -34,7 +38,36 @@ def _refusal(installed: object) -> str:
         for name in ("role_name", "object_class", "phase")
         if (value := getattr(installed, name, None)) is not None
     ]
-    return f"{message} ({', '.join(context)})" if context else message
+    message = f"{message} ({', '.join(context)})" if context else message
+    if getattr(installed, "code", None) == "third_party_grant" and not tolerating:
+        message = f"{message}. {HINT}"
+    if getattr(installed, "code", None) == "already_installed":
+        message = (
+            f"{message}. Truss is already installed in this database; provision_graph is a "
+            "one-time operator step and a re-run changes nothing"
+        )
+    return message
+
+
+def _install(admin: Connect, tolerate_lakebase: bool) -> tuple[Any, tuple[str, ...]]:
+    """Truss's install on its own transaction; the pending installation and the roles tolerated."""
+    first = _open(admin)
+    tolerated: tuple[str, ...] = ()
+    try:
+        if tolerate_lakebase:
+            tolerated = lakebase_grantees(first)
+        host, assembly, tx = _assembly(first)
+        installed = _unwrap(
+            assembly.install_in_transaction(tx, tolerated_grantees=tolerated), "install"
+        )
+        if getattr(installed, "registrar_role", None) is None:
+            # One installation per database; upgrading one is Truss's own operation.
+            raise ValueError(_refusal(installed, bool(tolerated)))
+        host.detach()
+        first.commit()
+    finally:
+        first.close()
+    return installed, tolerated
 
 
 def provision_graph(
@@ -45,27 +78,24 @@ def provision_graph(
     login_role: str,
     roles: GraphRoles = GraphRoles(),
     bun: str = "bun",
-) -> None:
+    tolerate_lakebase_platform_grantees: bool = False,
+) -> GraphInstall:
     """Install Truss in the `truss` schema, accept the graph's catalog and let `login_role`
     write it. Run once on a database without a Truss installation, by an operator; `admin` must be able to create the Truss
     roles and schema and `login` connects as `login_role`. Roles are created if missing.
 
-    On Lakebase (PostgreSQL 18.7) Truss 0.0.58 refuses the install with `third_party_grant`."""
+    On Lakebase, Truss 0.0.58 refuses the install with `third_party_grant`, because Lakebase's
+    event triggers grant on every new object to four platform roles.
+    `tolerate_lakebase_platform_grantees=True` (off by default, never implied) names exactly
+    those four, `databricks_reader_<oid>` and `databricks_writer_<oid>` with the oid of the
+    connected database, to Truss's `tolerated_grantees`; it refuses where they do not all
+    exist, and Truss still refuses any other role. The trade-off is in `_lakebase.TRADE_OFF`.
+    Returns the installation and the roles tolerated, and logs them as `batten.truss`."""
     from psycopg import sql
 
     truss, _, _ = _truss()
-    first = _open(admin)
-    try:
-        host, assembly, tx = _assembly(first)
-        installed = _unwrap(assembly.install_in_transaction(tx), "install")
-        registrar = getattr(installed, "registrar_role", None)
-        if registrar is None:
-            # One installation per database; upgrading one is Truss's own operation.
-            raise ValueError(_refusal(installed))
-        host.detach()
-        first.commit()
-    finally:
-        first.close()
+    installed, tolerated = _install(admin, tolerate_lakebase_platform_grantees)
+    registrar = installed.registrar_role
     _execute(
         admin,
         sql.SQL("GRANT {} TO {} WITH SET FALSE").format(
@@ -108,6 +138,13 @@ def provision_graph(
         sql.SQL("REVOKE {} FROM {}").format(
             sql.Identifier(registrar), sql.Identifier(login_role)
         ),
+    )
+    if tolerated:
+        log.warning("Truss install tolerated %s: %s", ", ".join(tolerated), REASON)
+    return GraphInstall(
+        str(getattr(installed, "installation_id", "")),
+        tolerated,
+        REASON if tolerated else None,
     )
 
 

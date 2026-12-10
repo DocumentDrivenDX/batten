@@ -97,3 +97,17 @@ declares a `truss` extra (`umf-truss==0.0.57`, `umf-weft==0.4.59`). Under `umf-w
 0.4.57 Truss refuses the graph interface ("Weft binding with truss-host/0.2 graph.apply
 required"), so the Weft floor for that extra is 0.4.59. The graph tests passed against
 the pair on PostgreSQL 18 (pgserver, Unix socket).
+
+## Update (2026-12-10, later)
+
+`umf-truss` 0.0.58 admits PostgreSQL 18 servers from 18.6 on the host path Batten uses, and
+Batten pins it. On Lakebase, Truss's install is refused with `third_party_grant` because
+Lakebase's event triggers grant on every new object to `databricks_gateway`,
+`databricks_superuser`, `databricks_reader_<oid>` and `databricks_writer_<oid>`. Truss has no
+code change for it: its `tolerated_grantees` policy admits roles the operator names. Batten
+exposes that as `provision_graph(tolerate_lakebase_platform_grantees=True)`, off by default,
+accepting exactly those four roles (the oid read from the database, each verified to exist).
+The accepted trade-off: the gateway and reader roles can read every Truss table, the writer role
+can create objects in the `truss` schema, `databricks_superuser` holds grant option, and Truss
+still refuses any other role. `scripts/workspace_graph.py` ran the install and the graph
+operations on Lakebase with it on 2026-12-10.

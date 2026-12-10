@@ -817,6 +817,7 @@
   ],
   "batten.truss": [],
   "batten.truss.graph": [
+    "GraphInstall",
     "GraphRoles",
     "TrussGraphBackend",
     "catalog_document",

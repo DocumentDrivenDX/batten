@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import secrets
+import subprocess
 import tarfile
 import tempfile
 import time
@@ -42,6 +44,7 @@ PROBE = ROOT / "scripts/probes/graph_entry.py"
 EXPECTED = (
     "bun on the host",
     "connect as the owner",
+    "a password login role other than the owner",
     "provision_graph",
     "put nodes and an edge",
     "a repeated request id replays",
@@ -54,6 +57,12 @@ EXPECTED = (
     "precondition conflict: delete a node that has edges",
     "update at the current version",
     "delete edge then node",
+    "binding: the runtime role writes and reads the graph",
+    "binding: the runtime role cannot alter a Truss table",
+    "binding: the runtime role cannot drop a Truss table",
+    "binding: the runtime role cannot create a table in the truss schema",
+    "binding: the runtime role cannot drop the truss schema",
+    "provision_graph again is refused and changes nothing",
 )
 DEPENDENCIES = [
     "psycopg[binary]==3.3.7",
@@ -61,6 +70,14 @@ DEPENDENCIES = [
     "umf-truss==0.0.58",
     "umf-weft==0.4.59",
     "pybun==1.4.2",
+    # what `batten.hosting.databricks` imports (the stores probe's list)
+    "psycopg-pool",
+    "umf-access>=0.10.15,<0.11",
+    "umf-codegen>=0.10.15,<0.11",
+    "starlette>=1.10,<2",
+    "uvicorn>=0.54,<1",
+    "opentelemetry-sdk>=1.45,<2",
+    "opentelemetry-instrumentation-psycopg>=0.66b2",
 ]
 
 
@@ -93,6 +110,7 @@ def create(profile: str, names: Names) -> None:
         "spec": {
             "display_name": check_name(names.project),
             "pg_version": 18,
+            "enable_pg_native_login": True,  # a password login role for the runtime probe
             "default_endpoint_settings": {"suspend_timeout_duration": "60s"},
         }
     }
@@ -171,6 +189,7 @@ def run_job(profile: str, names: Names, entry: str) -> tuple[str, str]:
         "tasks": [
             {
                 "task_key": "probe",
+                "max_retries": 0,  # a retry would meet the installation the first run made
                 "environment_key": "p",
                 "spark_python_task": {
                     "python_file": entry,
@@ -204,10 +223,25 @@ def run_job(profile: str, names: Names, entry: str) -> tuple[str, str]:
     out = json.loads(
         databricks(profile, "jobs", "get-run-output", str(task), check=False) or "{}"
     )
-    logs = databricks(profile, "fs", "cat", f"dbfs:{names.volume}/out.txt", check=False)
+    listing = databricks(profile, "fs", "ls", f"dbfs:{names.volume}", check=False)
+    files = sorted(n for n in re.findall(r"out-\d+(?:-fault)?\.txt", listing))
+    print("volume:", " ".join(files) or listing[:300])
+    logs = "".join(
+        f"== {f}\n" + cat(profile, f"dbfs:{names.volume}/{f}") for f in files
+    )
     if not logs:  # the probe wrote nothing: show what the job reported
         logs = str(out.get("error", "")) + "\n" + str(out.get("logs", ""))[:1500]
     return logs, str(state.get("state", {}).get("result_state"))
+
+
+def cat(profile: str, path: str) -> str:
+    """A volume file as text (the `-o json` of `databricks()` does not suit `fs cat`)."""
+    done = subprocess.run(
+        ["databricks", "--profile", check_profile(profile), "fs", "cat", path],
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout or done.stderr[:300]
 
 
 def cleanup(profile: str, names: Names) -> list[str]:
@@ -266,16 +300,8 @@ def main() -> int:
         wait_active(profile, names)
         with tempfile.TemporaryDirectory(prefix="batten-graph-") as folder:
             entry = upload(profile, names, Path(folder))
-        for attempt in (1, 2, 3):
-            logs, result = run_job(profile, names, entry)
-            print(logs)
-            if "RESULT ok connect as the owner" in logs:
-                break
-            # The first job on a new project has been aborted (SIGABRT) while connecting; a
-            # later job on the same project connects. Observed, not explained.
-            print(
-                f"attempt {attempt}: the job died before connecting; running it again"
-            )
+        logs, result = run_job(profile, names, entry)
+        print(logs)
         problems = judge(logs, result)
     finally:
         left = cleanup(profile, names)
