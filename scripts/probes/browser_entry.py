@@ -226,7 +226,11 @@ def main() -> int:
     info("starts without its sandbox", f"{without} {without_detail}")
     # Only one mode needs to work: a container that blocks the setuid sandbox (the common
     # case `ADR-019` and `_browser.py` are built around) is expected to need `--no-sandbox`.
-    if not result("starts in at least one mode", with_sandbox or without, (with_detail, without_detail)):
+    if not result(
+        "starts in at least one mode",
+        with_sandbox or without,
+        (with_detail, without_detail),
+    ):
         return 1
     nosandbox = not with_sandbox
     info("mode used below", "no-sandbox" if nosandbox else "sandbox")

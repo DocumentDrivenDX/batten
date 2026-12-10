@@ -248,7 +248,9 @@ def run_app(profile: str, names: Names, digest: str) -> tuple[str, list[str]]:
     output = done.stdout + done.stderr[-1500:]
     problems: list[str] = []
     if done.returncode:
-        problems.append(f"browser_probe.py exited {done.returncode}: {done.stderr[-300:]}")
+        problems.append(
+            f"browser_probe.py exited {done.returncode}: {done.stderr[-300:]}"
+        )
         return output, problems
     try:
         report, _ = json.JSONDecoder().raw_decode(done.stdout)
@@ -256,14 +258,18 @@ def run_app(profile: str, names: Names, digest: str) -> tuple[str, list[str]]:
         problems.append(f"browser_probe.py printed no parseable report: {error}")
         return output, problems
     if report.get("state") != "done":
-        problems.append(f"app probe state: {report.get('state')} ({report.get('error')})")
+        problems.append(
+            f"app probe state: {report.get('state')} ({report.get('error')})"
+        )
         return output, problems
     with_sandbox = bool(report.get("with_sandbox", {}).get("started"))
     without_sandbox = bool(report.get("without_sandbox", {}).get("started"))
     if not (with_sandbox or without_sandbox):
         problems.append("app probe: neither sandbox mode started")
     if report.get("missing_libraries"):
-        problems.append(f"app probe: missing shared libraries {report['missing_libraries']}")
+        problems.append(
+            f"app probe: missing shared libraries {report['missing_libraries']}"
+        )
     return output, problems
 
 
