@@ -756,7 +756,7 @@
         "tests/graph"
       ],
       "gaps": [
-        "Two providers: a SQLite file store, and Truss on PostgreSQL (`batten.truss.graph`, run only against a local PostgreSQL 18; Lakebase is unprobed). Truss is an undeclared optional dependency until a release that carries its graph interface is published (ADR-017)",
+        "Two providers: a SQLite file store, and Truss on PostgreSQL (`batten.truss.graph`, needs the `truss` extra: umf-truss 0.0.57 with umf-weft 0.4.59; run only against a local PostgreSQL 18, Lakebase is unprobed)",
         "Property types are string, integer and boolean; lists, decimals and timestamps are not mapped to Truss",
         "History of a deleted entity is empty on Truss; the feed has it",
         "A graph and a relational table do not share a transaction",
@@ -773,11 +773,19 @@
           "majors": [
             1
           ]
+        },
+        {
+          "host": "local",
+          "name": "batten.truss.graph",
+          "majors": [
+            1
+          ]
         }
       ],
       "settings_schema": "docs/helix/02-design/schemas/graph-data.schema.json",
       "implemented_by": [
-        "graph"
+        "graph",
+        "graph-truss"
       ]
     },
     {
