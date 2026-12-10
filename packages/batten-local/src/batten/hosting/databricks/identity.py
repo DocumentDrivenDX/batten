@@ -20,10 +20,10 @@ import hashlib
 import hmac
 import json
 import time
-from collections.abc import Awaitable, Callable, Generator, Mapping
+from collections.abc import Awaitable, Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, build_opener
 from urllib.request import Request as HttpRequest
@@ -120,7 +120,8 @@ Verified = tuple[str, str] | tuple[str, str, frozenset[str]]
 class TokenVerifier(Protocol):
     """Who a workspace says this token belongs to: `(user id, user name)`, or None. A verifier
     that also reads the person's workspace groups returns `(user id, user name, group ids)`:
-    all of the person's groups, nested ones included, or None when they could not be read."""
+    all of the person's groups as the workspace reports them (nested ones, if it reports them),
+    or None when they could not be read."""
 
     def __call__(self, token: str) -> Awaitable[Verified | None]: ...
 
@@ -137,13 +138,15 @@ _OPENER = build_opener(_NoRedirect)
 
 class WorkspaceMe:
     """Verifies a token by asking the workspace who it belongs to (SCIM `Me`), and reads the
-    person's group ids from the same answer. `Me` lists a person's direct and inherited
-    (`indirect`) groups, so nesting is the workspace's to resolve. A `groups` value that is
-    not a list of objects with string ids is a failed read, not an empty one.
+    person's group ids from the same answer. Databricks documents `Me` as listing inherited
+    groups too (type `indirect`), so nesting would be the workspace's to resolve; the dev
+    workspace showed only `direct` entries, so that is documented, not observed. A `groups`
+    value that is not a list of objects with string ids is a failed read, not an empty one.
+    This stricter parse and the 64 KiB cap apply to every `token`-mode deployment.
 
     The caller sends only the token it was given, to the workspace host the deployment names,
-    to the workspace host only (no redirects), with a short timeout and a small response cap. Any failure is `None`: unknown, never
-    "let it through"."""
+    to the workspace host only (no redirects), with a per-read timeout, a total deadline and a
+    response cap. Any failure is `None`: unknown, never "let it through"."""
 
     path = "/api/2.0/preview/scim/v2/Me"
 
@@ -152,22 +155,34 @@ class WorkspaceMe:
         host: str,
         timeout: float = 3.0,
         limit: int = 65536,
+        deadline: float = 5.0,
         scheme: str = "https",
         *,
         require_active: bool = False,
     ) -> None:
         self._url = f"{scheme}://{host}{self.path}"
-        self._timeout, self._limit = timeout, limit
+        self._timeout, self._limit, self._deadline = timeout, limit, deadline
         self._require_active = require_active
 
-    def _fetch(self, token: str) -> Verified | None:
+    def _body(self, token: str) -> bytes | None:
+        """The response, read in chunks inside the total deadline, or None."""
         request = HttpRequest(self._url, headers={"Authorization": f"Bearer {token}"})
+        stop = time.monotonic() + self._deadline
+        body = b""
         try:
             with _OPENER.open(request, timeout=self._timeout) as response:
-                body = response.read(self._limit + 1)
+                while len(body) <= self._limit and time.monotonic() < stop:
+                    chunk = response.read1(4096)
+                    if not chunk:
+                        return body
+                    body += chunk
         except (OSError, ValueError, HTTPError):
             return None
-        if len(body) > self._limit:
+        return None
+
+    def _fetch(self, token: str) -> Verified | None:
+        body = self._body(token)
+        if body is None or len(body) > self._limit:
             return None
         try:
             value = json.loads(body)
@@ -284,18 +299,23 @@ class DatabricksPersonIdentities:
             )
         ):
             return False
-        return self._granted(self._with_groups(actor, entry), operation)
+        return self._granted(self.effective(actor.subject, entry), operation)
 
-    def _with_groups(
-        self, actor: Actor, entry: Mapping[str, object]
-    ) -> Mapping[str, object]:
+    @property
+    def effective_people(self) -> Mapping[str, dict[str, Any]]:
+        """The roster with each person's effective roles (roster plus group-granted), for the
+        hosted worker's identity input, receipts and `/session`."""
+        return EffectivePeople(self)
+
+    def effective(self, subject: str, entry: Mapping[str, Any]) -> dict[str, Any]:
         """The person's roster roles plus the roles their groups grant, as last read from the
         workspace. Groups older than the verification window, or never read, grant nothing."""
-        held = self._groups.get(actor.subject)
+        held = self._groups.get(subject)
         if not self._group_roles or held is None or held[1] <= self._clock():
-            return entry
+            return dict(entry)
         extra = frozenset().union(*(self._group_roles.get(g, ()) for g in held[0]))
-        return {**entry, "roles": [*cast(list[str], entry["roles"]), *extra]}
+        roles = {*cast(list[str], entry["roles"]), *extra}
+        return {**entry, "roles": sorted(roles)}
 
     def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
         """Roles the application declares for an operation narrow it; an operation with no
@@ -356,6 +376,22 @@ class DatabricksPersonIdentities:
         return None
 
 
+class EffectivePeople(Mapping[str, dict[str, Any]]):
+    """A read-only view of the roster whose entries carry effective roles."""
+
+    def __init__(self, identities: DatabricksPersonIdentities) -> None:
+        self._identities = identities
+
+    def __getitem__(self, subject: str) -> dict[str, Any]:
+        return self._identities.effective(subject, self._identities.people[subject])
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._identities.people)
+
+    def __len__(self) -> int:
+        return len(self._identities.people)
+
+
 class DatabricksIdentities(DatabricksPersonIdentities):
     """The deployed Apps roster, including its optional job service principal."""
 
@@ -403,6 +439,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
 __all__ = [
     "DatabricksIdentities",
     "DatabricksPersonIdentities",
+    "EffectivePeople",
     "ForwardedPeople",
     "JobIdentity",
     "TokenVault",

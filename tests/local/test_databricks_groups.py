@@ -2,19 +2,24 @@
 
 A group grants roles only to a person the roster already admits; the groups come from the
 workspace's answer to the person's own token, never from a request header. Nothing here ran
-against a workspace; `scripts/workspace_groups_run.py` is the run."""
+against a workspace; `scripts/workspace_groups.py` is the run."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
+from collections.abc import Mapping
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
-from batten.contracts import Actor
+from batten.contracts import Actor, OperationCall
 from batten.hosting.databricks import _deployment
+from batten.hosting.databricks.__main__ import session
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks.identity import (
     DatabricksIdentities,
@@ -22,6 +27,9 @@ from batten.hosting.databricks.identity import (
     Verified,
     WorkspaceMe,
 )
+from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
+from batten.umf_postgres.local.prepared import PreparedCommand
+from starlette.requests import Request
 from test_databricks_identity import PERSON, TOKEN, Log, app_for, call, headers
 from test_databricks_jobs_deployment import USER, build, identities
 
@@ -172,7 +180,7 @@ async def test_a_client_sent_group_header_is_ignored(deployment: Deployment) -> 
     assert await identity.check(PERSON, "submit")
 
 
-async def test_the_gate_applies_the_groups_of_the_request_token(
+async def test_the_last_verified_token_sets_the_persons_groups(
     deployment: Deployment,
 ) -> None:
     identity = DatabricksIdentities(
@@ -228,3 +236,98 @@ async def test_a_malformed_group_list_is_a_failed_read() -> None:
     assert (
         await read_me({**base, "groups": [{"value": "1"}] * 5000}, limit=1024) is None
     )
+
+
+def hosted_worker(tmp_path: Path, people: Mapping[str, Mapping[str, Any]]) -> Any:
+    model = (
+        Path(__file__).resolve().parents[2]
+        / "examples/time-tracker/time-tracker.umf.json"
+    )
+    (tmp_path / "w.mjs").write_text("// not run")
+    (tmp_path / "a.json").write_text("{}")
+    prepared = PreparedCommand(
+        hashlib.sha256(b"fabricated prepared command").hexdigest(),
+        {
+            "physical": json.loads(model.read_text()),
+            "seed": [],
+            "targetTable": "entries",
+            "operation": "submit",
+            "operations": ["submit"],
+            "records": [],
+            "actors": [],
+            "roles": [],
+            "inputs": {},
+            "failureCodes": [],
+            "sql": "",
+        },
+    )
+    return HostedWorkerPostgres(
+        tmp_path / "w.mjs", tmp_path / "a.json", prepared, None, people
+    )
+
+
+async def test_the_worker_the_receipt_and_session_see_the_effective_roles(
+    deployment: Deployment, tmp_path: Path
+) -> None:
+    """A role held only through a group reaches the hosted worker's identity input (which a
+    `policy` authorization is decided on), the receipt identity and `/session`."""
+    now = [0.0]
+    workspace = Workspace(frozenset({GROUP}))
+    identity = DatabricksIdentities(
+        deployment, workspace.verifier(), clock=lambda: now[0]
+    )
+    worker = hosted_worker(tmp_path, identity.effective_people)
+    call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
+    assert worker._identity_input(call)["identity"]["roles"] == [
+        "member"
+    ]  # not read yet
+    assert await enter(identity)
+    assert worker._identity_input(call)["identity"]["roles"] == ["member", "worker"]
+    assert worker._receipt_identity(call) == [
+        USER,
+        "123@456",
+        "business-key",
+        ["member", "worker"],
+    ]
+    scope = {
+        "type": "http",
+        "state": {"actor": PERSON},
+        "app": SimpleNamespace(state=SimpleNamespace(identities=identity)),
+    }
+    shown = json.loads(bytes((await session(Request(scope))).body))
+    assert shown["actor"]["roles"] == ["member", "worker"]
+    assert deployment.identities[USER]["roles"] == ["member"]  # the roster is untouched
+    now[0] = 61.0  # the grant lapses with its window
+    assert worker._identity_input(call)["identity"]["roles"] == ["member"]
+
+
+async def test_a_slow_drip_response_is_cut_off_by_the_total_deadline() -> None:
+    import time
+
+    class Drip(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("content-length", "100000")
+            self.end_headers()
+            try:
+                for _ in range(100):
+                    self.wfile.write(b" ")
+                    self.wfile.flush()
+                    time.sleep(0.2)
+            except OSError:
+                return
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), Drip)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        me = WorkspaceMe(
+            f"127.0.0.1:{server.server_port}", scheme="http", timeout=2.0, deadline=0.6
+        )
+        started = time.monotonic()
+        assert await me("tok") is None
+        assert time.monotonic() - started < 3.0
+    finally:
+        server.shutdown()

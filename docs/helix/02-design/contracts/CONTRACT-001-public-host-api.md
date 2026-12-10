@@ -246,7 +246,9 @@ verification cache and `check` resolves roles from them, so no caller can supply
 
 - *Source.* The person's own forwarded access token, sent to the workspace's SCIM `Me`
   endpoint (`WorkspaceMe`); the same answer that verifies the token lists the person's
-  `groups` (direct and `indirect`, so nested membership is the workspace's to resolve). No
+  `groups`. Databricks documents that list as including inherited groups (`indirect`), so
+  nested membership would be the workspace's to resolve; that is from its documentation, not
+  observed (the dev workspace returned only `direct` entries). No
   service principal and no listing of groups is needed; the App's principal needs no group
   permission. Groups are read only in `token` verification; `headers` mode has no
   verified source, so configuring group roles without a verifier is refused at start.
@@ -263,7 +265,8 @@ verification cache and `check` resolves roles from them, so no caller can supply
   stops verifying. The cache is keyed by token hash and a grant is stored only after the token
   is shown to belong to that person.
 - *Failure.* A `Me` read that fails, times out, exceeds 64 KiB or carries a malformed
-  `groups` list fails the verification: the request is refused (`unverified`) and the
+  `groups` list fails the verification (the 64 KiB cap, total read deadline and strict
+  parse apply to every `token`-mode deployment, not only those with `groupRoles`): the request is refused (`unverified`) and the
   person's group grant is dropped. A group id nobody maps grants nothing.
 - *Not built:* group-based admission (any member of a group), group names, claims on `Actor`
   for other hosts, the local host and studio, Entra or account-level groups beyond what

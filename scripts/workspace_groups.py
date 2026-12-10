@@ -54,6 +54,10 @@ PATCH = "urn:ietf:params:scim:api:messages:2.0:PatchOp"
 
 
 def names(token: str) -> str:
+    """The resource name for a run token, which is six hex digits and nothing else: the name
+    is interpolated into a SCIM filter and a recursive workspace delete."""
+    if re.fullmatch(r"[0-9a-f]{6}", token) is None:
+        raise SystemExit("refused: the token is six hexadecimal digits")
     return check_name(f"{PREFIX}groups-{token}")
 
 
@@ -299,7 +303,9 @@ def main() -> int:
             f'displayName eq "{names(args.token)}"',
         )
     )
-    left = cleanup(profile, args.token, found[0]["id"] if found else None)
+    wanted = names(args.token)
+    owned = [g for g in found if g.get("displayName") == wanted]
+    left = cleanup(profile, args.token, owned[0]["id"] if owned else None)
     print("left behind:", ", ".join(left) if left else "nothing")
     return 1 if left else 0
 

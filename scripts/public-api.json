@@ -166,6 +166,7 @@
   "batten.hosting.databricks.identity": [
     "DatabricksIdentities",
     "DatabricksPersonIdentities",
+    "EffectivePeople",
     "ForwardedPeople",
     "JobIdentity",
     "TokenVault",

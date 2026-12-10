@@ -96,7 +96,12 @@ In `token` mode a person's workspace groups can grant roles. The environment's o
 "roles": ["admin"]}]`); the groups come from the workspace's `Me` answer to the person's own
 token, are re-read at most every 60 seconds, and a group never admits a person who is not in
 the roster. If the read fails the request is refused. A group header from a client is ignored,
-and `groupRoles` without `token` verification is refused at start.
+and `groupRoles` without `token` verification is refused at start. The `Me` read now has a
+64 KiB cap (was 4 KiB), a 5 s total deadline and a stricter parse (a malformed `groups` list
+fails verification); these apply to every `token`-mode deployment, including the approval
+app. The effective roles (roster plus group-granted) reach the hosted worker's identity
+input, its receipts and `/session`, so a `policy` authorization sees them; a receipt
+records the roles held at the call, so a retry after a group change is a different identity.
 
 ## Relational data on Lakebase
 
