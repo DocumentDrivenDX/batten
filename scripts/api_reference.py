@@ -96,14 +96,13 @@ def declaration(node: ast.AST) -> tuple[str, str]:
     for item in node.body:
         if isinstance(item, ast.AnnAssign):
             lines.append(f"    {ast.unparse(item)}")
-    if node.name == "Host":  # Its methods are listed on their own below.
-        init = next(
-            i
-            for i in node.body
-            if isinstance(i, ast.FunctionDef) and i.name == "__init__"
-        )
-        lines.append(f"    {signature(init)}")
-    else:
+    # Host's methods are listed on their own below, so its block holds only __init__.
+    host = node.name == "Host"
+    if host or ("dataclass" not in deco and not protocol):
+        for item in node.body:
+            if isinstance(item, ast.FunctionDef) and item.name == "__init__":
+                lines.append(f"    {signature(item)}")
+    if not host:
         for m in public_methods(node):
             lines += [f"    {line}" for line in signature(m).splitlines()]
     kind = class_kind(deco, protocol)
