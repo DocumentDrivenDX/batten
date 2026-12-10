@@ -67,8 +67,8 @@ this section says "0.9.0" it is main, not a release.
   (its ADR-012), and its portability row names PostgreSQL 18.6 as Truss's tuple.
 
 Not read: the Truss source, so which server versions Arras's pin (`truss-toolkit` 0.0.50)
-admits is **unverified**. Batten's own Truss graph provider uses `umf-truss` 0.0.57, which admits
-18.6 only (`graph-truss` entry).
+admits is **unverified**. Batten's own Truss graph provider uses `umf-truss` 0.0.58, which admits
+18.7 as the host but whose install is refused on Lakebase (`graph-truss` entry; 0.0.57 admitted 18.6 only).
 
 ## 3. What "an Arras host" has to do
 
