@@ -76,7 +76,7 @@ HostCapabilities(gate, capture, settings, graph=GraphBindingConfig(SqliteGraphSt
 ## Truss on PostgreSQL
 
 `batten.truss.graph` stores the graph in Truss (`umf-truss`), in the `truss` schema of the
-application's PostgreSQL database. Truss is an optional dependency, imported when first used,
+application's PostgreSQL database. Truss is an optional dependency (`novirhyza-batten-local[truss]`: `umf-truss==0.0.57` with `umf-weft==0.4.59`), imported when first used,
 and runs its catalog preparation with Bun, which must be on the host's path. Each node type
 becomes a UMF record keyed `id` and each edge type an association relationship between its
 declared types, so the declaration is the catalog.
@@ -111,6 +111,6 @@ Where Truss differs from SQLite, as a caller sees it:
   mapped to Truss yet.
 - Truss on PostgreSQL has run only against a local PostgreSQL 18; Lakebase is unprobed, in
   particular creating Truss's roles there. One installation per database; upgrading one is
-  Truss's own operation. Batten may not depend on `umf-truss` until a published release
-  resolves with Batten's pins (ADR-017), so the dependency is not declared yet.
+  Truss's own operation. The `truss` extra needs `umf-weft` 0.4.59; with 0.4.57 Truss refuses
+  the graph interface and the store reports `unavailable`. CI does not install it.
 - A graph and a relational table do not share a transaction.

@@ -35,7 +35,7 @@ Store an application's entities and relationships as a property graph with decla
 
 The contract exposes the Truss model: a node is a record of a declared type and an edge an association between nodes of declared types, both addressed by (type, id) and carrying declared scalar properties; a write is a group of changes with `any`, `absent` or `version n` preconditions under a request id; history is decoded revisions; the feed is whole committed transactions read after an opaque position. Graph query languages, algorithms and cross-application graphs are outside version 1.
 
-Two providers meet it: Truss on PostgreSQL 18 (`batten.truss.graph`, over Truss's graph interface; run against a local PostgreSQL only, and needing a Truss release that carries the interface, 0.0.57, not yet published) and a SQLite file for one machine (`batten.graph.sqlite`). Where a provider cannot match Truss exactly the difference is stated below, never hidden. See [the guide](../../guide/developer/graph-data.md).
+Two providers meet it: Truss on PostgreSQL 18 (`batten.truss.graph`, over Truss's graph interface; run against a local PostgreSQL only, and needing Truss 0.0.57 with `umf-weft` 0.4.59, the `truss` extra) and a SQLite file for one machine (`batten.graph.sqlite`). Where a provider cannot match Truss exactly the difference is stated below, never hidden. See [the guide](../../guide/developer/graph-data.md).
 
 **Changes from 0.1.0** (all breaking): ids are per type, so entities are addressed by (type, id) and no call takes a bare id; `apply(changes, *, request_id)` returns a `Receipt` of per-change results (`created`, `changed`, `unchanged`, `deleted`, with versions) and a `revision` that identifies the committed group, instead of a revision counter; `expect` is `ANY`, `ABSENT` or `at_version(n)`; node and edge types declare their properties and an edge type its source and target node types; `neighbors` takes a `Ref` and pages with a continuation; `history` takes (type, id), returns decoded revisions (`create`, `update`, `delete`) and pages; `feed(after)` takes an opaque position (or `None`) and returns whole transactions and a `next` position; an identical put changes nothing and keeps its version.
 
@@ -101,6 +101,6 @@ Changes are `PutNode(type, id, properties, expect)`, `PutEdge(type, id, source, 
 ## Open Questions
 
 1. How a graph and a relational table in one application share a transaction, if they can.
-2. Which Truss release is first qualified on Batten's `umf-weft` and psycopg versions (ADR-017). Until one is published the Truss store has no declared dependency and its tests skip where `umf-truss` is not installed.
+2. Which Truss release is first qualified on Batten's `umf-weft` and psycopg versions (ADR-017). Truss 0.0.57 with `umf-weft` 0.4.59 is the pair run so far; CI does not install it, so its tests skip there.
 3. Creating Truss's roles and schema on Lakebase is unprobed.
 4. Truss reads history by key, so a deleted entity's history is empty until Truss can read it by identity; proposed to the Truss session.

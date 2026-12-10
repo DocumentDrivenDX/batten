@@ -395,7 +395,7 @@
         "tests/local/test_databricks_graph.py"
       ],
       "gaps": [
-        "Needs umf-truss with the graph interface (0.0.57, unpublished), which is not a declared dependency (ADR-017); its tests skip where it is not installed",
+        "Needs umf-truss 0.0.57 (published) with umf-weft 0.4.59 (the `truss` extra of novirhyza-batten-local); with the 0.4.57 that the dev group pins, Truss refuses the graph interface (`execution_obligation`) and the store reports `unavailable`. Its tests skip where umf-truss is not installed, and CI does not install it",
         "Run against a local PostgreSQL 18 only; Lakebase is unprobed, in particular creating Truss's roles",
         "Truss runs its catalog preparation with Bun, which must be on the host's path"
       ]
