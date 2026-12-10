@@ -16,6 +16,7 @@ from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
 from batten.umf_postgres.local.prepared import PreparedCommand
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
+from prepare_postgres_install import compile_install_statements
 
 pytestmark = pytest.mark.integration
 
@@ -54,8 +55,14 @@ def command() -> PreparedCommand:
 def worker(tmp_path: Path, runtime: HostedConnection | None) -> HostedWorkerPostgres:
     (tmp_path / "w.mjs").write_text("// not run")
     (tmp_path / "a.json").write_text("{}")
+    manifest = command()
     return HostedWorkerPostgres(
-        tmp_path / "w.mjs", tmp_path / "a.json", command(), runtime, PEOPLE
+        tmp_path / "w.mjs",
+        tmp_path / "a.json",
+        manifest,
+        runtime,
+        PEOPLE,
+        ddl=tuple(compile_install_statements(manifest)),
     )
 
 

@@ -11,7 +11,7 @@ from pathlib import Path
 def test_installed_wheel_has_no_platform_dependencies(tmp_path: Path) -> None:
     root = Path(__file__).resolve().parents[2]
     wheels = tmp_path / "wheels"
-    for name in ("batten-storage", "batten"):
+    for name in ("batten-storage", "batten", "batten-d1"):
         subprocess.run(
             [
                 sys.executable,
@@ -55,9 +55,17 @@ assert not any(n.startswith('batten.storage.local') for n in sys.modules)
 assert not importlib.metadata.distribution('novirhyza-batten-storage').requires
 import batten.storage.local
 import batten.contracts
+import batten.d1
+import batten.d1.migrations
+import batten.d1.writes
 import batten.runtime
-import batten.tables
-assert not any(n.split('.')[0] in {'databricks', 'psycopg', 'tether', 'umf_access', 'umf_codegen', 'weft', 'arras', 'starlette', 'opentelemetry'} for n in sys.modules)
+import batten.secrets.cloudflare
+import batten.tables.execution
+platform = {
+    'databricks', 'psycopg', 'tether', 'umf_access', 'umf_codegen', 'umf_core',
+    'umf_weft', 'weft', 'arras', 'starlette', 'opentelemetry',
+}
+assert not (platform & sys.modules.keys())
 print('installed portable and local imports: no platform dependencies')
 """
     result = subprocess.run(

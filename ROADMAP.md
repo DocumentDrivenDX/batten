@@ -7,7 +7,7 @@ designed but not built. Nothing here is a claim about the current release.
 
 - **Lintel GraphQL on the approval desk.** The optional adapter ships
   (`batten.lintel`, the `lintel` extra of `novirhyza-batten-local`, pinned to
-  `lintel-api==0.1.0a6`), but the approval desk does not mount it. Still to build:
+  `lintel-api==0.1.0a8`), but the approval desk does not mount it. Still to build:
   a read API over the approval desk under `/apps/approval-desk/graphql`, with host
   composition constructing the adapter. Generic core and ASGI code stay free of
   Lintel and GraphQL imports, and resolvers never call providers around

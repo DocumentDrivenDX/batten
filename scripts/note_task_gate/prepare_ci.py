@@ -11,11 +11,11 @@ from gate import require, verify
 
 URL = (
     "https://github.com/DocumentDrivenDX/batten/releases/download/"
-    "note-task-packet-20261111/note-task-20261111.tar.gz"
+    "note-task-catalog-a2b200e/note-task-20261209.tar.gz"
 )
-SHA256 = "55860ce18bb43d2567319dd9dcd842debcee76bedcd97e638e19b8d036c72b90"
-BYTES = 64_390_716
-ROOT = "20261111"
+SHA256 = "532b80d248d4bf7524fc9b201e5ebb41c227e4f65aa6da1400a99a7f2e69af0b"
+BYTES = 64_203_536
+ROOT = "20261209"
 
 
 def download(path):

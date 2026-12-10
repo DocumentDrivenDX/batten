@@ -13,6 +13,7 @@ from typing import Any, cast
 from batten.contracts import ArtifactRef
 from batten.hosting.local.artifacts import parse_json, prepare_release
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
+from batten.umf_postgres.local.install_plan import INSTALL_PLAN, read_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._channels import PROFILE as PROFILE
@@ -100,10 +101,6 @@ def installed_cohort(lakebase: bool = False) -> dict[str, str]:
         "novirhyza-batten",
         "novirhyza-batten-local",
         "novirhyza-batten-storage",
-        "umf-core",
-        "umf-access",
-        "umf-codegen",
-        "umf-weft",
         "psycopg",
         "psycopg-pool",
         "pgserver-pg18",
@@ -169,6 +166,7 @@ class Deployment:
     renderer: dict[str, bytes]
     title: str
     resource: str
+    ddl: tuple[str, ...]
     jobs: JobsPlan | None = None
     settings: Mapping[str, object] = field(default_factory=dict)
     hooks: tuple[str, ...] = ()
@@ -324,8 +322,10 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     renderer = {
         name: bounded(directory / name, MAX_ARCHIVE) for name in ("app.js", "app.css")
     }
+    installation = bounded(directory / INSTALL_PLAN, MAX_ARCHIVE)
     pins = [release, pin("bundle", archived), pin(profile_of(command), worker)]
     pins += [pin(name, raw) for name, raw in renderer.items()]
+    pins.append(pin(INSTALL_PLAN, installation))
     if env["release"] != release or app["artifacts"] != pins:
         raise ValueError("release or hosted artifact pins differ")
     doc = cast(dict[str, Any], parse_json(source.decode()))
@@ -349,6 +349,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         renderer,
         title,
         resource,
+        read_install_plan(command, installation),
         plan,
         settings,
         hooks,

@@ -37,12 +37,14 @@ class Provider:
     def __init__(self, data: Path, *_: object) -> None:
         self.data = data
 
-    async def initialize(self) -> None:
+    async def initialize(self, *, ddl: tuple[str, ...]) -> None:
+        assert ddl
         self.admitted.append("initialize")
         self.data.mkdir(parents=True)
         (self.data / "prepared.sha256").write_text("new")
 
-    async def readmit(self) -> None:
+    async def readmit(self, *, ddl: tuple[str, ...]) -> None:
+        assert ddl
         self.admitted.append("readmit")
         (self.data / "prepared.sha256").write_text("new")
 
@@ -61,6 +63,7 @@ def admitted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     calls: list[str] = []
     Provider.admitted = calls
     monkeypatch.setattr(_app_cli, "AppWorkerPostgres", Provider)
+    monkeypatch.setattr(_app_cli, "installation_sql", lambda *_: ("SELECT 1",))
     return calls
 
 
@@ -78,6 +81,8 @@ def namespace(**given: Any) -> argparse.Namespace:
         allow_ungated_network=UNGATED,
         prepared=None,
         prepared_sha256=None,
+        postgres_install=None,
+        postgres_install_sha256=None,
         issued_at=None,
         cursor=None,
         data=None,

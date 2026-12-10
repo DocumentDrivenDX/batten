@@ -66,37 +66,11 @@ def constraints(root: Path, path: Path) -> None:
     )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--app-only", action="store_true", help="rebuild only the example app"
-    )
-    parser.add_argument(
-        "--assets-only", action="store_true", help="only bundle the web assets"
-    )
-    args = parser.parse_args()
-    root = Path(__file__).resolve().parents[1]
-    cache = root / ".cache"
-    wheels = cache / "approval-wheels"
-    runtime = cache / "approval-runtime"
-    wheels.mkdir(parents=True, exist_ok=True)
-    assets(root)
-    if args.assets_only:
-        return
-    app = root / "examples/approval-desk"
-    projects = (
-        [app]
-        if args.app_only
-        else [
-            *(root / "packages" / name for name in PACKAGES),
-            app,
-        ]
-    )
-    built = [str(build(root, project, wheels)) for project in projects]
+def install(
+    root: Path, runtime: Path, wheels: Path, pins: Path, built: list[str]
+) -> None:
     if not (runtime / "bin/python").exists():
         run(["uv", "venv", "--python", sys.executable, str(runtime)], root)
-    pins = cache / "approval-constraints.txt"
-    constraints(root, pins)
     reinstall = [
         arg
         for wheel in built
@@ -121,7 +95,34 @@ def main() -> None:
         ],
         root,
     )
-    print("Installed the approval desk into", runtime)
+    print("Installed test wheels into", runtime)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--app-only", action="store_true", help="rebuild only the example app"
+    )
+    parser.add_argument(
+        "--assets-only", action="store_true", help="only bundle the web assets"
+    )
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    cache = root / ".cache"
+    wheels = cache / "approval-wheels"
+    wheels.mkdir(parents=True, exist_ok=True)
+    assets(root)
+    if args.assets_only:
+        return
+    pins = cache / "approval-constraints.txt"
+    constraints(root, pins)
+    app = str(build(root, root / "examples/approval-desk", wheels))
+    if args.app_only:
+        install(root, cache / "approval-runtime", wheels, pins, [app])
+        return
+    host = [str(build(root, root / "packages" / name, wheels)) for name in PACKAGES]
+    install(root, cache / "approval-runtime", wheels, pins, [*host, app])
+    install(root, cache / "prepared-runtime", wheels, pins, host)
 
 
 if __name__ == "__main__":

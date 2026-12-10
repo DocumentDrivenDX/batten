@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import prepare_databricks_app
 import pytest
 from batten.capabilities import Context, Proceed
 from batten.capabilities.compose import LateGate
@@ -68,6 +69,11 @@ class DurableStore(MemoryStore):
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(
+        prepare_databricks_app,
+        "compile_install_statements",
+        lambda _command: ["SELECT 1"],
+    )
 
 
 def deploy(

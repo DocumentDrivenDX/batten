@@ -1,4 +1,4 @@
-"""Expose declared native table commands through generic host operations."""
+"""Expose declared table commands through Batten's host operations."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ from collections.abc import Mapping
 from typing import cast
 
 from batten.contracts import Operation, OperationCall, OperationOutcome
-from batten.tables import TablePort
+
+from . import TablePort
 
 _REFUSALS = {
     "DENIED": "denied",
@@ -17,7 +18,9 @@ _REFUSALS = {
 }
 
 
-class BundleExecution:
+class TableExecution:
+    """Dispatch admitted operations to a host-selected table provider."""
+
     def __init__(self, tables: TablePort, operations: tuple[Operation, ...]):
         self.tables = tables
         self.operations = {operation.id: operation for operation in operations}
@@ -79,3 +82,6 @@ def _mutation(result: Mapping[str, object], invocation: str) -> OperationOutcome
 def _unconfirmed(operation: Operation, invocation: str) -> OperationOutcome:
     status = "uncertain" if operation.mutation else "unavailable"
     return OperationOutcome(status, invocation, {}, "provider_unconfirmed")
+
+
+__all__ = ["TableExecution"]

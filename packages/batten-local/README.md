@@ -13,8 +13,8 @@ admits:
 pip install "novirhyza-batten-local[lintel]"
 ```
 
-The extra pins `lintel-api==0.1.0a6`, `umf-access[generated]==0.1.0.dev10` and
-`umf-codegen==0.10.10`. It adds two import paths and nothing loads them unless you do:
+The extra pins `novirhyza-batten-lintel==0.1.0a3`, `lintel-api==0.1.0a8` and
+`umf-access[generated]==0.10.15`. It adds two import paths and nothing loads them unless you do:
 
 | Import | Public names |
 |---|---|

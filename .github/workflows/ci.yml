@@ -39,7 +39,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: DocumentDrivenDX/lintel
-          ref: c99b86bfb4f1f373277e4b81ac41afe258490482
+          ref: b4af3474e2f8c89bc4892d6587366a3fb013fefe
           path: .cache/quality-lintel
           persist-credentials: false
       - name: Install generated-provider test wheels
@@ -49,6 +49,8 @@ jobs:
           uv pip install --python .venv/bin/python .cache/generated-wheels/*.whl
       - name: Boundaries, lint, types and unit tests
         run: uv run --no-sync python scripts/check.py
+      - name: Prepared D1 Relay conformance
+        run: uv run --no-sync pytest tests/d1/test_d1_lintel.py
       - name: Version consistency and tree size guard
         run: |
           uv run python scripts/check_versions.py

@@ -55,6 +55,10 @@ def response(*args, **kwargs):
 
 def verify(packet):
     pins = read(HERE / "packet-20261111.json")
+    revised = read(HERE / "pins-20261209-postgres.json")
+    initial = "postgres/fixture-deployment.json"
+    if sha(packet / initial) == revised[initial]:
+        pins = {**pins, **revised}
     members = set()
     for path in packet.rglob("*"):
         relative = path.relative_to(packet).as_posix()
@@ -73,6 +77,14 @@ def verify(packet):
             sha(packet / target / "source.umf.json") == SOURCE, "UMF source differs"
         )
     return len(members)
+
+
+def verify_migration_replay(directory, initial, forward):
+    require(
+        initial == sha(directory / "fixture-deployment.json")
+        and forward == sha(directory / "forward.json"),
+        "PostgreSQL replay used different migration artifacts",
+    )
 
 
 def copy_tree(source, target):
@@ -106,12 +118,21 @@ def pg_results(directory):
         host["leases"] == 12 and len(host["events"]) == 12,
         "host replay coverage differs",
     )
+    if "artifactSha256" in initial:
+        verify_migration_replay(
+            directory, initial["artifactSha256"], forward.get("artifactSha256")
+        )
     forward.pop("inspection")
     return dict(
         reader=reader,
         administrator=admin,
         host=host,
         forward=forward,
+        **(
+            {"initialArtifactSha256": initial["artifactSha256"]}
+            if "artifactSha256" in initial
+            else {}
+        ),
         databaseVersion=initial["databaseVersion"],
         postgresStopped=True,
     )
@@ -121,6 +142,13 @@ def local(args, packet, work, target, run_id):
     copy_tree(packet / "postgres", work)
     copy_tree(packet / target, work)
     shutil.copyfile(HERE / "local.sh", work / "local.sh")
+    catalog_reader = None
+    if args.postgres_reader_wheels:
+        from postgres_catalog import stage_reader
+
+        catalog_reader = stage_reader(
+            args.postgres_reader_wheels, args.postgres_reader_manifest_sha256, work
+        )
     if target == "macos":
         require(
             os.uname().sysname == "Darwin" and os.uname().machine == "arm64",
@@ -236,7 +264,17 @@ def local(args, packet, work, target, run_id):
                 "mkdir -p /input/logs; ln -s /input/logs logs; bash local.sh linux",
                 timeout=240,
             )
-    return pg_results(work)
+    result = pg_results(work)
+    if catalog_reader is not None:
+        if "admin.lock" in catalog_reader["files"]:
+            require(
+                "umf-migration-runtime" in result["administrator"]["distributions"]
+                and result["forward"]["rollbackVerified"]
+                and result["forward"]["recoveryVerified"],
+                "prepared PostgreSQL administrator proof differs",
+            )
+        result["catalogReader"] = catalog_reader
+    return result
 
 
 def remove_container(name):
@@ -262,7 +300,17 @@ def wait_for(check, *, limit=240):
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "target", choices=("verify", "macos", "linux", "apps", "workers", "all")
+        "target",
+        choices=(
+            "verify",
+            "macos",
+            "linux",
+            "apps",
+            "workers",
+            "verify-catalog",
+            "workers-catalog",
+            "all",
+        ),
     )
     parser.add_argument("--packet", required=True, type=Path)
     parser.add_argument("--receipt", required=True, type=Path)
@@ -274,7 +322,48 @@ def parse_args():
     parser.add_argument("--workspace-host")
     parser.add_argument("--workspace-id")
     parser.add_argument("--cloudflare-account")
-    return parser.parse_args()
+    parser.add_argument("--catalog-wheelhouse", type=Path)
+    parser.add_argument("--catalog-lock-sha256")
+    parser.add_argument("--postgres-reader-wheels", type=Path)
+    parser.add_argument("--postgres-reader-manifest-sha256")
+    args = parser.parse_args()
+    if bool(args.postgres_reader_wheels) != bool(args.postgres_reader_manifest_sha256):
+        parser.error(
+            "supply both the PostgreSQL reader wheelhouse and its manifest digest"
+        )
+    if args.postgres_reader_wheels:
+        if args.target not in {"macos", "linux", "apps"}:
+            parser.error("a PostgreSQL reader wheelhouse requires macos, linux or apps")
+        args.postgres_reader_wheels = args.postgres_reader_wheels.resolve(strict=True)
+    return args
+
+
+def verify_catalog_inputs(args):
+    from catalog import wheel_pins
+
+    require(
+        args.catalog_wheelhouse and args.catalog_lock_sha256,
+        "catalog wheelhouse and lock pin required",
+    )
+    return {
+        "wheelLockSha256": args.catalog_lock_sha256,
+        "wheels": wheel_pins(args.catalog_wheelhouse, args.catalog_lock_sha256),
+    }
+
+
+def execute_target(args, packet, work, target, run_id):
+    if target in {"macos", "linux"}:
+        return local(args, packet, work, target, run_id)
+    if target in {"verify-catalog", "workers-catalog"}:
+        from catalog import qualify
+
+        return qualify(
+            args, packet, work, run_id, verify_only=target == "verify-catalog"
+        )
+    import cloud
+
+    execute = cloud.apps if target == "apps" else cloud.workers
+    return execute(args, packet, work, run_id)
 
 
 def main():
@@ -304,17 +393,13 @@ def main():
         output["verifiedFiles"] = verify(packet)
         for target in targets:
             if target == "verify":
+                if args.catalog_wheelhouse or args.catalog_lock_sha256:
+                    output["catalog"] = verify_catalog_inputs(args)
                 continue
             with tempfile.TemporaryDirectory(prefix="ntg-", dir="/tmp") as directory:
-                work = Path(directory)
-                if target in {"macos", "linux"}:
-                    result = local(args, packet, work, target, run_id)
-                else:
-                    import cloud
-
-                    execute = cloud.apps if target == "apps" else cloud.workers
-                    result = execute(args, packet, work, run_id)
-                output["targets"][target] = result
+                output["targets"][target] = execute_target(
+                    args, packet, Path(directory), target, run_id
+                )
         output["status"] = "pass"
     except BaseException as error:
         output["status"] = "failed"

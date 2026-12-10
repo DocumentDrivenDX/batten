@@ -14,7 +14,7 @@ from batten.umf_postgres.hosted import HostedConnection, require_tls_dsn
 
 from . import _emit, settled
 from .app_worker import AppWorkerPostgres
-from .prepared import PreparedCommand, _ddl
+from .prepared import PreparedCommand
 from .provision import grant_runtime, preflight
 
 
@@ -29,6 +29,8 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         connection: HostedConnection | None,
         principals: dict[str, dict[str, Any]],
         messaging: _emit.StageTarget | None = None,
+        *,
+        ddl: tuple[str, ...] = (),
     ):
         """`connection` is None only for provisioning, which uses its own DSN."""
         super().__init__(source.parent, command, worker, source)
@@ -38,6 +40,7 @@ class HostedWorkerPostgres(AppWorkerPostgres):
             self.target = messaging
         self._hosted = connection
         self.principals = principals
+        self.ddl = ddl
 
     def _runtime(self) -> HostedConnection:
         if self._hosted is None:
@@ -86,9 +89,10 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         seed: bool,
         adopt_roles: bool = False,
     ) -> None:
-        steps = _ddl(self.command)
+        if not self.ddl:
+            raise ValueError("an approved PostgreSQL installation plan is required")
         with psycopg.connect(require_tls_dsn(administrator), connect_timeout=10) as db:
-            self._install(db, steps, seed=seed, adopt_roles=adopt_roles)
+            self._install(db, self.ddl, seed=seed, adopt_roles=adopt_roles)
             db.execute(
                 "CREATE TABLE batten_guard.installation (digest text PRIMARY KEY)"
             )

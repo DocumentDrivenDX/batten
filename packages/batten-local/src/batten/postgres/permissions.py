@@ -117,23 +117,13 @@ class PostgresEventStore:
     # -- read ---------------------------------------------------------------------
 
     async def read(self, after: int, limit: int) -> Sequence[Event]:
+        # A concurrent read can finish ahead of this older snapshot.
+        minimum_head = max(after, self._seen)
+
         async def work(cur: AsyncCursor[Any]) -> tuple[Any, list[Any], bool]:
-            head = await self._head(cur)
+            head, orphaned = await self._head(cur)
             if head is None:
-                await cur.execute(
-                    self._q(
-                        "SELECT 1 FROM {}.permission_events WHERE ledger = %s LIMIT 1"
-                    ),
-                    (self._ledger,),
-                )
-                if await cur.fetchone() is None:
-                    return None, [], False
-                # Each statement takes its own snapshot, so the first append can commit
-                # between the two: events and their head commit together, so a later
-                # statement sees the head too. Still none means events without a head.
-                head = await self._head(cur)
-                if head is None:
-                    return None, [], True
+                return None, [], orphaned
             await cur.execute(
                 self._q(
                     "SELECT seq, at, kind, subject, actor, body, previous_hash, hash,"
@@ -144,25 +134,21 @@ class PostgresEventStore:
             )
             return head, await cur.fetchall(), False
 
-        # The newest head seen before this read began: a read that started later must not see
-        # less. Reads that overlap on this instance may finish in any order, so what other
-        # reads record while this one runs is not a floor for it.
-        floor = self._seen
         try:
             head, rows, orphaned = await self._source.run(work)
         except StoreUnavailable:
             raise PermissionsError("ledger_unavailable") from None
-        if orphaned:
+        if orphaned or (head is None and minimum_head > 0):
             raise _integrity()
         if head is None:
             return []
-        return self._verified(head, rows, after, limit, floor)
+        return self._verified(head, rows, after, limit, minimum_head)
 
     def _verified(
-        self, head: Any, rows: list[Any], after: int, limit: int, floor: int
+        self, head: Any, rows: list[Any], after: int, limit: int, minimum_head: int
     ) -> list[Event]:
         seq, hash = self._check_head(head)
-        if seq < after or seq < floor:
+        if seq < minimum_head:
             raise _integrity()
         events: list[Event] = []
         expected = after
@@ -298,14 +284,20 @@ class PostgresEventStore:
     def _q(self, text: LiteralString) -> Any:
         return sql.SQL(text).format(sql.Identifier(self._source.settings.schema))
 
-    async def _head(self, cur: AsyncCursor[Any]) -> Any:
+    async def _head(self, cur: AsyncCursor[Any]) -> tuple[Any, bool]:
+        # Observe head and orphaned rows in the same READ COMMITTED snapshot.
         await cur.execute(
             self._q(
-                "SELECT seq, hash, key_id, mac FROM {}.permission_heads WHERE ledger = %s"
+                "SELECT h.seq, h.hash, h.key_id, h.mac, h.seq IS NULL AND EXISTS ("
+                " SELECT 1 FROM {0}.permission_events e WHERE e.ledger = requested.ledger)"
+                " FROM (VALUES (%s)) AS requested(ledger)"
+                " LEFT JOIN {0}.permission_heads h ON h.ledger = requested.ledger"
             ),
             (self._ledger,),
         )
-        return await cur.fetchone()
+        row = await cur.fetchone()
+        assert row is not None
+        return (None if row[0] is None else row[:4]), row[4]
 
 
 __all__ = ["COMPONENT", "LedgerKeys", "PostgresEventStore"]

@@ -39,9 +39,10 @@
       "kind": "module",
       "package": "novirhyza-batten",
       "imports": [
-        "batten.tables"
+        "batten.tables",
+        "batten.tables.execution"
       ],
-      "summary": "TablePort: prepare, execute and aclose; implemented by the UMF/Weft provider.",
+      "summary": "TablePort provides prepare, execute and aclose. TableExecution dispatches declared host operations through that port.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -68,6 +69,7 @@
         "tests/umf_postgres"
       ],
       "gaps": [
+        "PostgreSQL 18 via pgserver is the released provider. The prepared Note/Task D1 candidate runs in CI against local sqlite3 only; the managed Workers replay is manual and unqualified.",
         "Databricks: HostedTables and the prepared worker are built for Lakebase and external PostgreSQL, and no Databricks provider is recorded. The install is refused on Lakebase (dev workspace, 2026-12-08, from a serverless job): UMF reports `external-authority-present` because PUBLIC can execute `public.grant_all_on_new_sequences`, `public.grant_select_on_new_objects` and `public.grant_usage_on_new_schema`, so a new role holds authority outside its schema. Needs a UMF decision (accept Lakebase's system functions): DocumentDrivenDX/umf#201. The runtime cases past the install have not run there",
         "The PostgreSQL store trigger functions (e.g. `store_refuse_change`) are also executable by PUBLIC, so UMF tables cannot share a database with the store family until that grant is revoked"
       ],
@@ -85,6 +87,18 @@
         }
       ],
       "settings_schema": "docs/helix/02-design/schemas/relational-data.schema.json"
+    },
+    {
+      "id": "d1-execution",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-d1",
+      "imports": ["batten.d1", "batten.d1.writes", "batten.d1.migrations"],
+      "summary": "Run prepared UMF D1 commands, joins and selected connections, and apply pinned forward migrations through a deployment binding. The adapter is built and CI tests it against local sqlite3 (tests/d1); it is manual and unqualified on Cloudflare D1 until the `qualify` job runs.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
+      "guide": "packages/batten-d1/README.md",
+      "tests": ["tests/d1"],
+      "gaps": ["Unqualified on Cloudflare: no managed Workers or Cloudflare D1 run is recorded: CI covers local sqlite3 only, and the `qualify` workflow has not run. The D1 host composition and catalog permission ledger still require release qualification."]
     },
     {
       "id": "identity",
@@ -213,6 +227,7 @@
         "batten.umf_postgres.generated_table",
         "batten.umf_postgres.local.app_worker",
         "batten.umf_postgres.local.hosted_worker",
+        "batten.umf_postgres.local.install_plan",
         "batten.umf_postgres.local.prepared",
         "batten.umf_postgres.hosted",
         "batten.umf_postgres.hosted_tables",
@@ -257,9 +272,10 @@
       "package": "novirhyza-batten-local",
       "imports": [
         "batten.hosting.databricks.identity",
+        "batten.hosting.databricks.prepared",
         "batten.hosting.databricks.approval"
       ],
-      "summary": "The identity half of the deployed Databricks host: forwarded-user people against the deployment roster and the declared action roles, the service principal as the batch actor, and the request-scoped token vault that hands a person's own token to governed data; and the permission approval app as its own Databricks app, plus the `permissions` operator commands.",
+      "summary": "The Databricks request gate resolves a forwarded person against the roster and declared grants. It can serve a prepared Batten Host, with its own verified identity service, over the shared operation transport. The installed host supplies the batch identity and request token vault. Operators can deploy the permission approval app separately and manage decisions with the permissions commands.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -549,19 +565,21 @@
       "id": "lintel-graphql",
       "status": "shipped",
       "kind": "module",
-      "package": "novirhyza-batten-local[lintel]",
+      "package": "novirhyza-batten-lintel",
       "imports": [
         "batten.lintel",
         "batten.lintel.asgi"
       ],
       "summary": "Optional Lintel GraphQL exposure of configured operations and records; every request crosses the host's admission, permission and audit gates.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-016-lintel-exposure.md",
-      "guide": "packages/batten-local/README.md",
+      "guide": "packages/batten-lintel/README.md",
       "tests": [
-        "tests/runtime/test_lintel_host.py"
+        "tests/runtime/test_lintel_host.py",
+        "tests/d1/test_d1_lintel.py"
       ],
       "gaps": [
-        "Not mounted on the approval desk (see ROADMAP)"
+        "Both the PostgreSQL and D1 paths pin and are tested against `lintel-api==0.1.0a8` (the D1 path requires it); 0.1.0a6 is no longer tested.",
+        "Approval Desk GraphQL mounting is open (see ROADMAP)"
       ]
     },
     {
@@ -1032,7 +1050,8 @@
       "imports": [
         "batten.secrets",
         "batten.secrets.file",
-        "batten.secrets.databricks"
+        "batten.secrets.databricks",
+        "batten.secrets.cloudflare"
       ],
       "summary": "An app signs in to another service with a credential the host holds, referenced by purpose and never by value.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-028-secrets.md",
@@ -1042,6 +1061,7 @@
       ],
       "gaps": [
         "Databricks source takes a caller-supplied client. On an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) the App's service principal read a scope secret through the SDK (`secrets.get_secret`, granted by the App's secret resource) and the value equalled the one injected as an environment variable; a missing key raises `ResourceDoesNotExist`, so the supplied `get` must turn that into None. The source also ran against a real scope through the SDK from the operator's machine (2026-12-09, `scripts/workspace_data_plane.py --run`): read, a missing key and a deleted key. The SDK raises the same NotFound for a missing scope and a missing key, so a `get` that maps NotFound to None hides a misnamed scope. Not run with `dbutils.secrets.get`",
+        "Cloudflare source is covered by capability composition tests; a managed Workers host binding remains unqualified",
         "Hooks receive the context, but the approval desk defines none"
       ],
       "interface": {

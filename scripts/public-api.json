@@ -80,6 +80,29 @@
   "batten.tables": [
     "TablePort"
   ],
+  "batten.tables.execution": [
+    "TableExecution"
+  ],
+  "batten.d1": [
+    "D1Artifact",
+    "D1BatchAdapter",
+    "D1Database",
+    "D1PrimaryBatch",
+    "D1Route",
+    "GeneratedD1Execution"
+  ],
+  "batten.d1.writes": [
+    "D1ReadWriteExecution",
+    "D1WriteArtifact",
+    "D1WriteRoute",
+    "D1Writes"
+  ],
+  "batten.d1.migrations": [
+    "D1InstallationError",
+    "apply_prepared_d1_migration",
+    "inspect_prepared_d1",
+    "install_prepared_d1"
+  ],
   "batten.hosting.local": [
     "BuiltNotify",
     "CapabilityProfile",
@@ -108,6 +131,7 @@
   ],
   "batten.umf_postgres.local": [
     "LocalTables",
+    "PreparedLocalInstall",
     "UmfTableProvider",
     "initialize"
   ],
@@ -120,6 +144,7 @@
     "AppListing",
     "LocalIdentities",
     "LocalSessions",
+    "OperationIngress",
     "create_app",
     "create_registry"
   ],
@@ -140,6 +165,7 @@
   ],
   "batten.hosting.databricks.identity": [
     "DatabricksIdentities",
+    "DatabricksPersonIdentities",
     "ForwardedPeople",
     "JobIdentity",
     "TokenVault",
@@ -174,6 +200,9 @@
     "ShutdownReport"
   ],
   "batten.lintel": [
+    "D1Admission",
+    "D1ExposureRecordRoot",
+    "d1_selected_capabilities",
     "ExposureConfig",
     "ExposureOperation",
     "ExposureRecordRoot",
@@ -183,6 +212,12 @@
   ],
   "batten.lintel.asgi": [
     "HostScopeIngress"
+  ],
+  "batten.umf_postgres.local.install_plan": [
+    "INSTALL_PLAN",
+    "load_install_plan",
+    "read_install_plan",
+    "write_install_plan"
   ],
   "batten.umf_postgres.generated": [
     "GeneratedNativeBinding",
@@ -231,6 +266,9 @@
   ],
   "batten.secrets.file": [
     "FileSecretSource"
+  ],
+  "batten.secrets.cloudflare": [
+    "CloudflareSecretSource"
   ],
   "batten.network.egress": [
     "Authority",
@@ -774,6 +812,9 @@
     "LedgerKeys",
     "PostgresEventStore"
   ],
+  "batten.hosting.databricks.prepared": [
+    "create_app"
+  ],
   "batten.truss": [],
   "batten.truss.graph": [
     "GraphRoles",
@@ -831,7 +872,9 @@
     "preflight"
   ],
   "batten.umf_postgres.local.tables": [
+    "apply_prepared_upgrade",
     "apply_upgrade",
+    "install_prepared_tables",
     "install_tables",
     "plan_upgrade"
   ],

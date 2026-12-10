@@ -82,13 +82,67 @@ def edge(source: str, target: str, symbol: str) -> None:
             raise ValueError(f"{source}: private platform API")
 
 
-DEPLOYMENT_ENTRY_POINTS = {
-    "batten.hosting.databricks.__main__",
-    "batten.hosting.databricks._permissions_cli",
-    "batten.hosting.databricks.approval",
-    "batten.hosting.databricks._relational",
-    "batten.hosting.databricks._platform_cli",
-    "batten.hosting.databricks._receipts_cli",
+DATABRICKS_INPUTS = {
+    "scripts.note_task_gate.catalog_apps": {
+        "APP_ORIGIN",
+        "DATABRICKS_APP_PORT",
+        "DATABRICKS_HOST",
+        "DATABRICKS_WORKSPACE_ID",
+        "FIXTURE_ADMIN_PYTHON",
+        "FIXTURE_DATABASE_URI",
+        "FIXTURE_SUBJECT_ID",
+        "FIXTURE_USERNAME",
+        "FIXTURE_WORKSPACE_HOST",
+        "FIXTURE_WORKSPACE_ID",
+    },
+    "batten.hosting.databricks.__main__": {
+        "BATTEN_ENVIRONMENT_SHA256",
+        "BATTEN_POSTGRES_RESOURCE",
+        "BATTEN_PROVISION_DATABASE_URL",
+        "BATTEN_DATABASE_URL",
+        "BATTEN_APP_ORIGIN",
+        "BATTEN_AUDIT_DIRECTORY",
+        "BATTEN_LEDGER_KEY",
+        "BATTEN_MANIFEST_AUTHORS",
+        "BATTEN_IDENTITY_VERIFICATION",
+        "DATABRICKS_HOST",
+        "DATABRICKS_APP_PORT",
+    },
+    "batten.hosting.databricks._permissions_cli": {
+        "BATTEN_DATABASE_URL",
+        "BATTEN_LEDGER_KEY",
+    },
+    "batten.hosting.databricks.approval": {
+        "DATABRICKS_HOST",
+        "BATTEN_IDENTITY_VERIFICATION",
+        "BATTEN_APPROVERS_FILE",
+        "BATTEN_APPROVERS_SHA256",
+        "BATTEN_DATABASE_URL",
+        "BATTEN_APP_ORIGIN",
+        "BATTEN_AUDIT_DIRECTORY",
+        "BATTEN_LEDGER_KEY",
+        "BATTEN_STORE_SCHEMA",
+        "DATABRICKS_APP_PORT",
+    },
+    "batten.hosting.databricks._relational": {
+        "PGHOST",
+        "PGPORT",
+        "PGDATABASE",
+        "PGUSER",
+        "PGPASSWORD",
+        "ENDPOINT_NAME",
+        "DATABRICKS_CLIENT_ID",
+        "BATTEN_LAKEBASE_CA_FILE",
+        "BATTEN_DATABASE_URL",
+        "BATTEN_PROVISION_DATABASE_URL",
+    },
+    "batten.hosting.databricks._platform_cli": {
+        "BATTEN_PLATFORM_KEY",
+        "DATABRICKS_CONFIG_PROFILE",
+        "DATABRICKS_HOST",
+        "BATTEN_PLATFORM_DATABASE_URL",
+    },
+    "batten.hosting.databricks._receipts_cli": {"BATTEN_PROVISION_DATABASE_URL"},
 }
 
 
@@ -104,43 +158,15 @@ def effects(tree: ast.AST, name: str) -> None:
                 (entry.asname or entry.name, statement.module + "." + entry.name)
                 for entry in statement.names
             )
-    # Databricks supplies explicit operator inputs to its deployment entry point.
+    allowed_inputs = DATABRICKS_INPUTS.get(name, set())
     deployment_inputs = {
         node.value
         for node in ast.walk(tree)
-        if name in DEPLOYMENT_ENTRY_POINTS
-        and isinstance(node, ast.Subscript)
+        if isinstance(node, ast.Subscript)
         and isinstance(node.ctx, ast.Load)
         and ast.unparse(node.value) == "os.environ"
         and isinstance(node.slice, ast.Constant)
-        and node.slice.value
-        in {
-            "BATTEN_ENVIRONMENT_SHA256",
-            "BATTEN_POSTGRES_RESOURCE",
-            "BATTEN_PROVISION_DATABASE_URL",
-            "BATTEN_DATABASE_URL",
-            "BATTEN_APP_ORIGIN",
-            "BATTEN_AUDIT_DIRECTORY",
-            "BATTEN_LEDGER_KEY",
-            "BATTEN_MANIFEST_AUTHORS",
-            "BATTEN_IDENTITY_VERIFICATION",
-            "DATABRICKS_HOST",
-            "DATABRICKS_APP_PORT",
-            "DATABRICKS_CLIENT_ID",
-            "ENDPOINT_NAME",
-            "PGHOST",
-            "PGPORT",
-            "PGDATABASE",
-            "PGUSER",
-            "PGPASSWORD",
-            "BATTEN_LAKEBASE_CA_FILE",
-            "BATTEN_PLATFORM_DATABASE_URL",
-            "BATTEN_PLATFORM_KEY",
-            "DATABRICKS_CONFIG_PROFILE",
-            "BATTEN_APPROVERS_FILE",
-            "BATTEN_APPROVERS_SHA256",
-            "BATTEN_STORE_SCHEMA",
-        }
+        and node.slice.value in allowed_inputs
     }
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and aliases.get(node.id) in {
@@ -163,6 +189,10 @@ def effects(tree: ast.AST, name: str) -> None:
             if (
                 text in {"sys.path", "os.environ", "os.getenv"}
                 and node not in deployment_inputs
+                # The launcher reads no variable by name: it forwards its own environment,
+                # whole, to the fixture processes it starts.
+                and (name, text)
+                != ("scripts.note_task_gate.catalog_apps_launcher", "os.environ")
             ):
                 raise ValueError(f"{name}: ambient configuration/path mutation")
 

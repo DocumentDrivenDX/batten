@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
@@ -187,37 +188,54 @@ async def test_keys_are_never_in_a_repr_or_an_error(stores, ledger_keys):
         LedgerKeys(b"short")
 
 
-async def test_a_slow_read_that_finishes_after_a_newer_one_is_not_a_rollback(
-    stores, store_database, ledger_keys
+async def test_reads_can_complete_out_of_snapshot_order(stores, monkeypatch):
+    store = stores(None)
+    first = events(1)
+    await store.append(0, first)
+    started, resume = asyncio.Event(), asyncio.Event()
+    run = store._source.run
+
+    async def delay_first(work):
+        result = await run(work)
+        if not started.is_set():
+            started.set()
+            await resume.wait()
+        return result
+
+    monkeypatch.setattr(store._source, "run", delay_first)
+    earlier = asyncio.create_task(store.read(0, 10))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        second = events(1, first[-1].hash, start=1)
+        await store.append(1, second)
+        assert list(await store.read(0, 10)) == first + second
+    finally:
+        resume.set()
+        await earlier
+    assert list(earlier.result()) == first
+
+
+async def test_initial_append_after_empty_snapshot_is_not_an_orphan(
+    stores, monkeypatch
 ):
-    """Two reads on one instance: the first takes its snapshot at seq 1 but finishes after a
-    second read has already seen seq 2. That is concurrency, not a head moved back."""
-    import asyncio
+    reader, writer = stores(None), stores(None)
+    observed, resume = asyncio.Event(), asyncio.Event()
+    head = reader._head
 
-    class Held(ConnectionSource):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            self.calls = 0
-            self.release = asyncio.Event()
+    async def pause(cursor):
+        result = await head(cursor)
+        observed.set()
+        await resume.wait()
+        return result
 
-        async def run(self, work, *, retry=True):
-            self.calls += 1
-            first = self.calls == 1
-            result = await super().run(work, retry=retry)
-            if first:
-                await self.release.wait()
-            return result
-
-    writer = stores(None)
-    await writer.append(0, events(1))
-    source = Held(SourceSettings(store_database, SCHEMA, max_size=2))
-    store = PostgresEventStore(source, keys=ledger_keys)
-    slow = asyncio.create_task(store.read(0, 10))
-    while source.calls < 1:
-        await asyncio.sleep(0.01)
-    await asyncio.sleep(0.2)  # the slow read has its snapshot at seq 1
-    await writer.append(1, events(1, events(1)[0].hash, start=1))
-    assert len(await store.read(0, 10)) == 2
-    source.release.set()
-    assert len(await slow) == 1
-    await source.aclose()
+    monkeypatch.setattr(reader, "_head", pause)
+    initial = asyncio.create_task(reader.read(0, 10))
+    try:
+        await asyncio.wait_for(observed.wait(), timeout=5)
+        batch = events(1)
+        await writer.append(0, batch)
+    finally:
+        resume.set()
+        await initial
+    assert not initial.result()
+    assert list(await reader.read(0, 10)) == batch

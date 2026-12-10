@@ -11,10 +11,27 @@ from typing import cast
 from batten.asgi import LocalIdentities
 from batten.contracts import HostConfig, HostServices, Operation, OperationCall
 from batten.runtime import create_host
-from batten.umf_postgres.local.prepared import GuardedPostgres, load_prepared
+from batten.umf_postgres.local.install_plan import load_install_plan
+from batten.umf_postgres.local.prepared import (
+    GuardedPostgres,
+    PreparedCommand,
+    load_prepared,
+)
 
 from ._bundle import parse_json, read_application
 from ._observations import LocalObservations
+
+
+def installation_sql(
+    args: argparse.Namespace, command: PreparedCommand
+) -> tuple[str, ...]:
+    if args.postgres_install is None:
+        raise ValueError(
+            "prepared initialization requires an approved PostgreSQL install plan"
+        )
+    return load_install_plan(
+        command, args.postgres_install, args.postgres_install_sha256
+    )
 
 
 async def run_prepared(args: argparse.Namespace) -> int:
@@ -32,7 +49,7 @@ async def run_prepared(args: argparse.Namespace) -> int:
     data = (args.data or Path(".local/bundles") / command.digest).resolve()
     provider = GuardedPostgres(data, command)
     if args.init:
-        await provider.initialize()
+        await provider.initialize(ddl=installation_sql(args, command))
     identities = LocalIdentities(
         {
             args.actor: {

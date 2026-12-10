@@ -23,6 +23,15 @@ Starting or reloading an application preserves records. Migration and reset are 
 
 Fabricated identity is restricted to local hosting. A local configuration is not evidence of deployed identity or service behavior.
 
+For a compiler-free local PostgreSQL install, use `batten tables-install BUNDLE`
+with the pinned `umf-migration-runtime` wheel. Supply `--data DIRECTORY`,
+`--prepared-migration FILE --artifact-sha256 A --binding FILE --binding-sha256 B
+--approve-digest D`, and `--config FILE --config-sha256 C`. The config contains
+`configuration`, `people`, and `memberships`. The command checks the bundle's
+exact source and writes a fresh database and installation reference. The
+configured generated host can then use that reference when binding the table
+runtime.
+
 ## Run a standalone service
 
 In the standalone pattern, Batten owns its service lifecycle inside operator-managed infrastructure. The operator supplies authenticated identity, approved providers and resources.
@@ -116,11 +125,16 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
   to `batten_guard_runner` but inherits nothing from it.
-- **Tables (`HostedTables`).** `tables-migrate BUNDLE DEPLOYMENT --config FILE --login ROLE
-  --install` creates the roles, schema and migration 001 and stores the installation reference
-  beside the tables (`batten_tables.installation`). An upgrade is `--previous-model P
-  --migration-id ID --plan` to see the digest, then the same with `--approve-digest D
-  --expected-head H`. The host material (cursor and outcome secrets, 64 bytes) comes from
+- **Tables (`HostedTables`).** Build the migration and its matching table binding
+  in the authoring environment. Install the pinned `umf-migration-runtime` wheel in the
+  operator environment. Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
+  --binding-sha256 B --approve-digest D` to `tables-migrate BUNDLE DEPLOYMENT --login ROLE`.
+  For initial installation, add `--install --config FILE --config-sha256 C`. The config
+  contains `people` and `memberships`, and the runtime login already exists. For upgrades,
+  add `--expected-head H`. Use independently reviewed hashes for the files and plan.
+  Both paths commit the installation reference in the database transaction. A retry
+  after losing the response requires the known committed head in `--expected-replay-head`.
+  The host material (cursor and outcome secrets, 64 bytes) comes from
   `BATTEN_HOST_MATERIAL`, base64url.
 - **One Lakebase branch per Batten application.** The guard role names are fixed and roles are
   shared by every database of a branch.

@@ -43,6 +43,7 @@ def stage(
                 hosted,
                 deployment.identities,
                 messaging,
+                ddl=deployment.ddl,
             ),
             root,
         )

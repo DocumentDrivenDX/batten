@@ -52,6 +52,13 @@ and receipts. Batten exposes the declared command IDs through its standard
 host operation boundary. Inserts require stable caller keys and transactional
 replay. Unknown relevant semantics refuse.
 
+`batten.tables.execution.TableExecution` adapts an operator-selected
+`TablePort` and the admitted operation inventory to the host execution contract.
+It uses the same invocation key for execution and observation. A mutation
+requires a key. An unconfirmed mutation is uncertain and an unconfirmed read is
+unavailable. Hosts may reuse this adapter with any provider that implements the
+port and the table result envelope.
+
 ## Lifecycle and verification
 
 The optional local package supplies `batten run FILE`. Startup requires an
@@ -79,6 +86,20 @@ digest and admitted operation. It supplies the generated statement, the
 physical UMF schema projection, and a fabricated local actor and seed
 profile. It is native deployment input and must be trusted as code.
 A document in the ZIP cannot choose or install that input.
+
+Databricks Apps preparation emits `postgres-install.json` using the
+`novirhyza-batten-local[authoring]` build environment. The approved
+application composition pins the file by digest. The file binds the
+PostgreSQL statements to the bundle manifest and the original application
+source digests. Provisioning applies the approved statements with the
+deployment-owned database connection. The prepared hosting runtime
+uses the base wheel and can start without the authoring dependencies.
+
+The local prepared CLI accepts that same plan for `batten run --init`
+through `--postgres-install` and `--postgres-install-sha256`. It checks the
+operator-supplied file digest, the command or bundle manifest digest, and
+the source digest before opening a database. Initializing an original UMF
+source through the authoring path requires the `authoring` extra.
 
 The optional native adapter initializes an isolated PostgreSQL store only
 on explicit request, then runs the prepared statement as a restricted
@@ -121,8 +142,9 @@ static assets. The renderer receives a projection of the portable app with
 sample rows removed. It obtains record data from the actor-scoped snapshot
 operation. The original UMF member is retained for compilation and hashing.
 
-For first use, pass --init and the independently reviewed SHA-256 of
-manifest.json via --prepared-sha256. The local store records that admission.
+For first use, pass --init, the independently reviewed SHA-256 of
+manifest.json via --prepared-sha256, and the approved install plan via
+--postgres-install with its digest in --postgres-install-sha256. The local store records that admission.
 Afterward, batten run FILE starts the app on loopback using the installed
 admission. A changed manifest requires a separate local initialization, or
 re-admission: `--readmit` with the new manifest's reviewed digest admits it on the

@@ -224,8 +224,15 @@ service inventory in `docs/services.json` records their providers.
 
 | Interface | Port | Promise |
 |-----------|------|---------|
-| `batten.data.relational/1` | `batten.tables.TablePort`: `prepare`, `execute(actor, operation, inputs, key, phase, mutation)`, `aclose` | Operations on an application's own records run for the calling `Actor`, and a mutation outcome is recoverable from its original invocation |
+| `batten.data.relational/1` | `batten.tables.TablePort` via `TableExecution`, or scoped `batten.contracts.Execution` with the selected-execution interfaces for structured reads | Operations on an application's own records run for the calling `Actor`, and a mutation outcome is recoverable from its original invocation |
 | `batten.identity/1` | `batten.contracts.Identity`: `check(actor, operation)` | Each operation is allowed or refused for the calling `Actor` before it runs |
+
+For prepared D1 operations, the host scope pins the portable application's source
+digest. The operator pins the read artifact separately and admits its write
+companion against that artifact's digest and schema head. The provider accepts a
+verified person scope and binds the owner from that scope. Ordinary commands and
+selected reads use the same host admission, dispatch, and observation interfaces.
+Schema setup and migration run through the deployment-owned binding.
 
 **Identity, proposed additions (not built).** Version 1 may gain, without a major change,
 optional `Actor` claims for organisation groups and a provider that reads the identity a

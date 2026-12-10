@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -14,7 +15,6 @@ from batten.contracts import OperationCall, OperationOutcome
 from pgserver.postgres_server import get_server
 from psycopg import sql
 from psycopg.types.json import Jsonb
-from umf_codegen import compile_table_deployment
 
 from . import settled
 from .provision import create_guard_roles
@@ -72,31 +72,12 @@ def load_prepared(path: Path, digest: str, source: str) -> PreparedCommand:
     return PreparedCommand(digest, value)
 
 
-def _ddl(command: PreparedCommand) -> list[str]:
-    physical = command.value["physical"]
-    compiled = compile_table_deployment(
-        json.dumps(physical),
-        configuration={
-            "module": physical["modules"][0]["id"],
-            "schema": "app_data",
-            "ownerRole": "batten_guard_owner",
-            "personRole": "batten_guard_runner",
-            "batchRole": "batten_guard_batch",
-            "groupRoles": {},
-        },
-    )
-    if compiled["status"] != "compiled":
-        raise ValueError("UMF physical deployment refused")
-    bundle = cast(dict[str, Any], compiled["bundle"])
-    return [step["sql"] for step in bundle["steps"]]
-
-
-def tables_digest(steps: list[str]) -> str:
+def tables_digest(steps: Sequence[str]) -> str:
     """The digest of a store's table deployment, kept beside it to judge re-admission."""
     return hashlib.sha256(json.dumps(steps).encode()).hexdigest()
 
 
-def readmit(data: Path, digest: str, steps: list[str]) -> None:
+def readmit(data: Path, digest: str, steps: Sequence[str]) -> None:
     """Admit a new prepared release on an initialized store whose tables it leaves as they
     are: the store keeps its rows, and later starts compare against `digest`. A release
     that changes the tables is refused, since a local store has no migrations."""
@@ -132,23 +113,24 @@ class GuardedPostgres:
         self._server: Any = None
         self._uri = ""
 
-    async def initialize(self) -> None:
-        await settled(self._initialize)
+    async def initialize(self, *, ddl: Sequence[str]) -> None:
+        if not ddl:
+            raise ValueError("an approved PostgreSQL installation plan is required")
+        await settled(lambda: self._initialize(ddl))
 
-    async def readmit(self) -> None:
+    async def readmit(self, *, ddl: Sequence[str]) -> None:
         """Admit this release on the existing store when its tables are unchanged."""
-        await settled(
-            lambda: readmit(self.data, self.command.digest, _ddl(self.command))
-        )
+        if not ddl:
+            raise ValueError("an approved PostgreSQL installation plan is required")
+        await settled(lambda: readmit(self.data, self.command.digest, ddl))
 
-    def _initialize(self) -> None:
-        steps = _ddl(self.command)
+    def _initialize(self, ddl: Sequence[str]) -> None:
         self.data.mkdir(parents=True, mode=0o700)
         server = get_server(self.data / "pgdata", cleanup_mode="stop")
         try:
             with psycopg.connect(server.get_uri()) as connection:
-                self._install(connection, steps, seed=True)
-            (self.data / "tables.sha256").write_text(tables_digest(steps))
+                self._install(connection, ddl, seed=True)
+            (self.data / "tables.sha256").write_text(tables_digest(ddl))
             (self.data / "prepared.sha256").write_text(self.command.digest)
         finally:
             server.cleanup()
@@ -156,7 +138,7 @@ class GuardedPostgres:
     def _install(
         self,
         connection: psycopg.Connection[Any],
-        steps: list[str],
+        steps: Sequence[str],
         *,
         seed: bool,
         adopt_roles: bool = False,

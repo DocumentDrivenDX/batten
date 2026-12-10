@@ -26,6 +26,7 @@ ORIGIN = "http://127.0.0.1:8820"
 ARTIFACT = ArtifactRef("app", "digest")
 JSON = {"origin": ORIGIN}
 SECOND_KEY = "fedcba9876543210fedcba9876543210"
+API_DIGEST = "a" * 64
 
 
 class Sessions:
@@ -72,23 +73,40 @@ class Echo:
         return None
 
     async def invoke(self, call: OperationCall) -> OperationOutcome:
-        return OperationOutcome(
-            "succeeded", "x", {"operation": call.operation, "inputs": dict(call.inputs)}
-        )
+        result: dict[str, object] = {
+            "operation": call.operation,
+            "inputs": dict(call.inputs),
+        }
+        if call.confirmation is not None:
+            result["confirmed"] = call.confirmation == "yes"
+        if call.scope is not None:
+            result["apiDigest"] = call.scope.api_digest
+        return OperationOutcome("succeeded", "x", result)
 
     async def aclose(self) -> None:
         return None
 
 
-@pytest.fixture
-def http(tmp_path: Path) -> TestClient:
+def application_client(tmp_path: Path, *, api_digest: str | None = None) -> TestClient:
     (tmp_path / "index.html").write_text("<h1>app</h1>")
     host = create_host(
         HostConfig(ARTIFACT, (Operation("echo", False),), 2, 1.0),
         HostServices(Allow(), Quiet(), Echo(), "owned"),
     )
-    app = create_app(host, Sessions(), tmp_path, origin=ORIGIN, max_body_bytes=64)
+    app = create_app(
+        host,
+        Sessions(),
+        tmp_path,
+        origin=ORIGIN,
+        max_body_bytes=96,
+        api_digest=api_digest,
+    )
     return TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 1))
+
+
+@pytest.fixture
+def http(tmp_path: Path) -> TestClient:
+    return application_client(tmp_path)
 
 
 def login(http: TestClient) -> None:
@@ -156,6 +174,9 @@ def test_operation_runs_through_the_host(http: TestClient) -> None:
         {"inputs": {}, "extra": 1},
         {"inputs": {}, "key": 5},
         {"inputs": {}, "phase": "other"},
+        {"inputs": {}, "confirmation": None},
+        {"inputs": {}, "confirmation": ""},
+        {"inputs": {}, "phase": "observe", "confirmation": "yes"},
     ],
 )
 def test_malformed_operation_requests_are_invalid(
@@ -178,6 +199,36 @@ def test_oversized_and_non_json_bodies_are_rejected(http: TestClient) -> None:
         assert text.status_code == 400
         array = http.post("/api/operations/echo", json=[1], headers=JSON)
         assert array.status_code == 400
+
+
+def test_prepared_operation_pin_and_confirmation(tmp_path: Path) -> None:
+    with application_client(tmp_path, api_digest=API_DIGEST) as http:
+        login(http)
+        route = "/api/operations/echo"
+        body = {"inputs": {}, "confirmation": "yes"}
+        for supplied in (
+            [],
+            [("x-lintel-api", "0" * 64)],
+            [("x-lintel-api", API_DIGEST)] * 2,
+        ):
+            refused = http.post(
+                route, json=body, headers=[("origin", ORIGIN), *supplied]
+            )
+            assert (refused.status_code, refused.json()) == (
+                412,
+                {"status": "precondition_failed"},
+            )
+        for _ in range(3):
+            admitted = http.post(
+                route, json=body, headers={**JSON, "x-lintel-api": API_DIGEST}
+            )
+            assert admitted.status_code == 200
+            assert admitted.json()["result"] == {
+                "operation": "echo",
+                "inputs": {},
+                "confirmed": True,
+                "apiDigest": API_DIGEST,
+            }
 
 
 class Gate:

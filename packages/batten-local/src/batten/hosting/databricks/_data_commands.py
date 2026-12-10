@@ -14,11 +14,6 @@ from typing import Any
 import psycopg
 from batten.lakebase import LakebaseCredentials, LakebaseError
 from batten.umf_postgres.local.provision import create_login_role
-from batten.umf_postgres.local.tables import (
-    apply_upgrade,
-    install_tables,
-    plan_upgrade,
-)
 from psycopg.conninfo import conninfo_to_dict
 
 from ._deployment import Deployment
@@ -100,14 +95,11 @@ def probe_command(argv: list[str], admit: Admit) -> int:
 
 
 def tables_command(argv: list[str], admit: Admit) -> int:
-    """`tables-migrate BUNDLE DEPLOYMENT --config FILE --login ROLE --install` installs;
-    `--previous-model P --migration-id ID --plan` prints the plan; adding
-    `--approve-digest D --expected-head H` applies it. `FILE` holds `model`, `configuration`,
-    `people` and `memberships`."""
+    """Install or upgrade from prepared artifacts, or inspect a source plan."""
     parser = argparse.ArgumentParser(prog="batten-databricks tables-migrate")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
-    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--config", type=Path)
     parser.add_argument("--login", required=True)
     parser.add_argument("--install", action="store_true")
     parser.add_argument("--adopt-roles", action="store_true")
@@ -116,40 +108,112 @@ def tables_command(argv: list[str], admit: Admit) -> int:
     parser.add_argument("--plan", action="store_true")
     parser.add_argument("--approve-digest")
     parser.add_argument("--expected-head")
+    prepared_arguments(parser)
     args = parser.parse_args(argv)
     try:
         if not admit(args.bundle, args.deployment).data.tables:
             raise ValueError("deployment does not bind the TablePort provider")
+        if args.prepared_migration is not None:
+            return prepared_migration(args)
+        if (
+            args.install
+            or args.approve_digest is not None
+            or args.expected_head is not None
+        ):
+            raise ValueError(
+                "table installation and forward application require --prepared-migration"
+            )
+        if args.config is None:
+            raise ValueError("source planning requires --config")
+        from batten.umf_postgres.local.tables import plan_upgrade
+
         config = json.loads(args.config.read_text())
         admin = provisioning_dsn()
         with psycopg.connect(admin, autocommit=True, connect_timeout=10) as db:
             model = Path(config["model"])
-            if args.install:
-                done = install_tables(
-                    db,
-                    model,
-                    config["configuration"],
-                    config["people"],
-                    config["memberships"],
-                    args.login,
-                    adopt_roles=args.adopt_roles,
-                )
-                print(json.dumps({"head": done["reference"]["headDigest"]}))
-                return 0
-            plan, new, head = plan_upgrade(
+            plan, _, head = plan_upgrade(
                 db, args.previous_model, model, args.migration_id or ""
             )
-            if args.plan or args.approve_digest is None:
-                print(json.dumps({"digest": plan["digest"], "head": head}))
-                return 0
-            if args.expected_head != head:
-                raise ValueError("expected head differs from the installed head")
-            done = apply_upgrade(db, plan, new, args.approve_digest, head, args.login)
-            print(json.dumps({"head": done["reference"]["headDigest"]}))
+            print(json.dumps({"digest": plan["digest"], "head": head}))
             return 0
     except (KeyError, OSError, ValueError, TypeError) as error:
         print(f"tables-migrate refused: {error}")
         return 2
+
+
+def prepared_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--prepared-migration", type=Path)
+    parser.add_argument("--artifact-sha256")
+    parser.add_argument("--binding", type=Path)
+    parser.add_argument("--binding-sha256")
+    parser.add_argument("--expected-replay-head")
+    parser.add_argument("--config-sha256")
+
+
+def read_pinned(path: Path, expected: str) -> bytes:
+    from ._documents import bounded, digest
+
+    raw = bounded(path, 32 * 1024 * 1024)
+    if not raw or digest(raw) != expected:
+        raise ValueError("prepared table artifact digest differs")
+    return raw
+
+
+def prepared_migration(args: argparse.Namespace) -> int:
+    from batten.umf_postgres.local.tables import (
+        apply_prepared_upgrade,
+        install_prepared_tables,
+    )
+
+    if (
+        args.plan
+        or args.previous_model is not None
+        or args.migration_id is not None
+        or not all((
+            args.artifact_sha256,
+            args.binding,
+            args.binding_sha256,
+            args.approve_digest,
+        ))
+    ):
+        raise ValueError(
+            "prepared migration requires its artifact, binding, and approved digest"
+        )
+    if args.install:
+        if args.expected_head is not None or not (args.config and args.config_sha256):
+            raise ValueError("prepared installation requires pinned role settings")
+        roles = json.loads(read_pinned(args.config, args.config_sha256))
+        if set(roles) != {"people", "memberships"}:
+            raise ValueError("prepared role settings require people and memberships")
+    elif (
+        not args.expected_head or args.config or args.config_sha256 or args.adopt_roles
+    ):
+        raise ValueError("prepared upgrade requires an expected predecessor head")
+    migration = read_pinned(args.prepared_migration, args.artifact_sha256)
+    binding = json.loads(read_pinned(args.binding, args.binding_sha256))
+    pins = dict(
+        artifact_digest=args.artifact_sha256,
+        approved=args.approve_digest,
+        login=args.login,
+        replay_head=args.expected_replay_head,
+    )
+    with psycopg.connect(provisioning_dsn(), autocommit=True, connect_timeout=10) as db:
+        if args.install:
+            head = install_prepared_tables(
+                db,
+                migration,
+                binding,
+                **pins,
+                people=roles["people"],
+                memberships=roles["memberships"],
+                adopt_roles=args.adopt_roles,
+            )
+        else:
+            head = apply_prepared_upgrade(
+                db, migration, binding, **pins, head=args.expected_head
+            )
+    print(json.dumps({"head": head}))
+    return 0
 
 
 def provision_arguments(parser: argparse.ArgumentParser) -> None:

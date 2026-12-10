@@ -12,8 +12,8 @@ package = false
 find-links = ["https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2"]
 
 [tool.uv.workspace]
-exclude = ["packages/batten-local", "examples/approval-desk"]
-members = ["packages/batten", "packages/batten-storage"]
+exclude = ["packages/batten-local", "packages/batten-lintel", "examples/approval-desk"]
+members = ["packages/batten", "packages/batten-d1", "packages/batten-storage"]
 
 [tool.ruff]
 target-version = "py311"
@@ -35,18 +35,18 @@ max-public-methods = 15
 [tool.ty.environment]
 python = ".venv"
 python-version = "3.11"
-extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets"]
+extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "packages/batten-lintel/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets"]
 
 [tool.ty.analysis]
 # `umf-truss` is an optional dependency (ADR-017) that is not yet published for Batten's pins.
-allowed-unresolved-imports = ["truss", "truss.**"]
+allowed-unresolved-imports = ["truss", "truss.**", "umf_migration_runtime"]
 
 [tool.ty.src]
 include = ["packages", "scripts", "tests", "docs/helix/site", "examples/approval-desk/src"]
 
 [tool.pytest.ini_options]
 markers = ["integration: requires actual native services and installed browser artifacts", "workspace: runs against the Databricks dev workspace; operator-run only"]
-pythonpath = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets"]
+pythonpath = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-local/src", "packages/batten-lintel/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

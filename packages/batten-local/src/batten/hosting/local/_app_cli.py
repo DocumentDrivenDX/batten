@@ -39,6 +39,7 @@ from ._bundle_capabilities import (
     bundle_storage,
 )
 from ._observations import LocalObservations
+from ._prepared_cli import installation_sql
 from ._server import ReadyServer
 
 # Calls a bundled app serves at once, as the plain local host does. The worker
@@ -246,17 +247,18 @@ async def _admit(
     provider: AppWorkerPostgres,
     data: Path,
     stores: BundleStorage,
+    ddl: tuple[str, ...],
 ) -> None:
     """Admit the release to the store: `--init` makes it, `--readmit` keeps it.
 
     A store this call made and could not finish is removed, so `--init` can run again."""
     if args.readmit:
         await stores.create()  # first: a failure here leaves the admitted release alone
-        await provider.readmit()
+        await provider.readmit(ddl=ddl)
     elif args.init:
         fresh = not data.exists()
         try:
-            await provider.initialize()
+            await provider.initialize(ddl=ddl)
             await stores.create()
         except BaseException:
             if fresh:
@@ -293,6 +295,7 @@ async def _run(
     # Everything that can refuse the release is built before the store is admitted to it
     # (`provider.initialize` / `readmit` write prepared.sha256): the declared storage names,
     # the profile, the hooks and the composition. A refused release leaves the store alone.
+    ddl = installation_sql(args, command) if args.init or args.readmit else ()
     stores = bundle_storage(data, extras.resources())
     bound = await asyncio.to_thread(bindings, args.profile or [], stores.binding)
     identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
@@ -301,7 +304,7 @@ async def _run(
         artifact, operations, identities, observations, provider, extras, hooks, bound
     )
     try:
-        await _admit(args, provider, data, stores)
+        await _admit(args, provider, data, stores, ddl)
         await stores.prepare()
         if args.operation is None:
             origin = f"http://127.0.0.1:{args.port}"

@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 import shutil
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable, Generator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -96,7 +96,7 @@ class AppWorkerPostgres(GuardedPostgres):
     def _install(
         self,
         connection: psycopg.Connection[Any],
-        steps: list[str],
+        steps: Sequence[str],
         *,
         seed: bool,
         adopt_roles: bool = False,

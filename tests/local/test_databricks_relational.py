@@ -4,9 +4,11 @@ settings, and how each connects. Fakes only; no database is reached."""
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _data_commands, _deployment
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._relational import (
     HOSTED,
@@ -36,6 +38,10 @@ ENV = {
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(
+        "prepare_databricks_app.compile_install_statements",
+        lambda _command: ["SELECT 1"],
+    )
 
 
 def admitted(tmp_path: Path, data: DataBinding):
@@ -121,3 +127,30 @@ def test_a_dsn_deployment_needs_the_database_url_and_verify_full() -> None:
         {"BATTEN_DATABASE_URL": "host=h dbname=d sslmode=verify-full"},
     )
     assert ok.password is None
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--install", "--config", "source.json"],
+        ["--install", "--prepared-migration", "plan.json"],
+        ["--config", "source.json", "--approve-digest", "unapproved"],
+    ],
+)
+def test_table_mutation_requires_prepared_pins_before_connect(
+    flags: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden():
+        raise AssertionError("unapproved table mutation reached connection setup")
+
+    monkeypatch.setattr(_data_commands, "provisioning_dsn", forbidden)
+    assert (
+        _data_commands.tables_command(
+            ["bundle", "deployment", "--login", "runtime", *flags],
+            lambda *_: cast(
+                _deployment.Deployment,
+                SimpleNamespace(data=SimpleNamespace(tables=True)),
+            ),
+        )
+        == 2
+    )

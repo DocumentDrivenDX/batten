@@ -22,9 +22,14 @@ from batten.lintel._config import (
     checked_operations,
 )
 from batten.lintel._connections import ConnectionAdmission, prepare_connection_admission
+from batten.lintel._d1 import (
+    D1Admission,
+    d1_selected_capabilities,
+    prepare_d1_admission,
+)
 from batten.lintel._failure import failure, native_failure
 from batten.lintel._record_config import checked_record_roots
-from batten.lintel._record_root import ExposureRecordRoot
+from batten.lintel._record_root import D1ExposureRecordRoot, ExposureRecordRoot
 from batten.lintel._session import Session
 from batten.runtime import Host
 
@@ -47,6 +52,28 @@ class _PlannedSession(RequestSession, Protocol):
     async def planned_connection(self, intent: ConnectionIntent) -> ConnectionPage: ...
 
 
+def _d1_inputs(
+    host: Host,
+    config: ExposureConfig,
+    native: AdmittedNativeTable | None,
+    generated: GeneratedExecutor | None,
+    connection_admission: ConnectionAdmission | None,
+    d1_artifact: object,
+    prepared_api: object | None,
+) -> tuple[Mapping[OperationRef, ExposureOperation], D1Admission]:
+    if native is not None or generated is not None or connection_admission is not None:
+        raise ValueError("D1 admission is an independent provider path")
+    from batten.d1 import D1Artifact
+
+    from lintel.projection import AdmittedPreparedApi
+
+    if type(prepared_api) is not AdmittedPreparedApi or config.operations:
+        raise ValueError("D1 admission requires only prepared Record roots")
+    if type(d1_artifact) is not D1Artifact:
+        raise ValueError("D1 artifact must be admitted by batten-d1")
+    return prepare_d1_admission(host, config, d1_artifact, prepared_api)
+
+
 def _native_inputs(
     host: Host,
     config: ExposureConfig,
@@ -55,7 +82,7 @@ def _native_inputs(
     connection_admission: ConnectionAdmission | None,
 ) -> tuple[dict[OperationRef, ExposureOperation], ConnectionAdmission | None]:
     if native is None:
-        raise ValueError("native artifact is required")
+        raise ValueError("native artifact is required without D1 admission")
     operations = dict(checked_operations(host, config, native))
     if config.record_roots:
         if generated is None:
@@ -107,15 +134,34 @@ class LintelExecution:
         *,
         generated: GeneratedExecutor | None = None,
         connection_admission: ConnectionAdmission | None = None,
+        d1_artifact: object | None = None,
+        prepared_api: object | None = None,
     ):
-        operations, connection_admission = _native_inputs(
-            host, config, native, generated, connection_admission
-        )
+        d1_admission: D1Admission | None = None
+        if d1_artifact is not None:
+            operations, d1_admission = _d1_inputs(
+                host,
+                config,
+                native,
+                generated,
+                connection_admission,
+                d1_artifact,
+                prepared_api,
+            )
+            admission = d1_admission if d1_admission.host_operation_by_lookup else None
+        else:
+            if prepared_api is not None:
+                raise ValueError("prepared API requires its D1 artifact")
+            operations, admission = _native_inputs(
+                host, config, native, generated, connection_admission
+            )
         self._operations = MappingProxyType(operations)
         self._host, self._config = host, config
-        self._connection_admission = connection_admission
+        self._connection_admission = admission
         self._response_bytes = (
-            connection_admission.response_bytes
+            d1_admission.response_bytes
+            if d1_admission is not None
+            else connection_admission.response_bytes
             if connection_admission is not None
             else None
         )
@@ -247,7 +293,7 @@ class LintelExecution:
 
 
 def _planned_calls(
-    admission: ConnectionAdmission,
+    admission: ConnectionAdmission | D1Admission,
     intents: tuple[ConnectionIntent, ...],
     authority: ExecutionScope,
     operations: Mapping[OperationRef, ExposureOperation],
@@ -315,6 +361,9 @@ def _valid_cursor(value: str | None, maximum: int) -> bool:
 __all__ = [
     "ExposureConfig",
     "ExposureOperation",
+    "D1Admission",
+    "D1ExposureRecordRoot",
+    "d1_selected_capabilities",
     "ExposureRecordRoot",
     "ConnectionAdmission",
     "LintelExecution",

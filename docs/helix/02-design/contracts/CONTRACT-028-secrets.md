@@ -73,6 +73,14 @@ The host profile binds each declared purpose under `binding.settings.secrets` to
 source of kind `file` or `databricks-scope`, with the key to read. Binding values are
 operator configuration and are never returned to the application.
 
+A Python Worker can supply a `SecretSource` over its `WorkerEntrypoint.env` through
+the same `SecretsBinding` composition API. The operator maps purposes to the
+names of text secret bindings configured on the Worker. The source accepts
+names starting with an ASCII letter and containing ASCII letters, digits, or
+underscores. Missing and non-text bindings are unavailable. The Worker receives
+text variables and secrets through the same object, so the operator owns the
+selection of secret bindings.
+
 ### Client
 
 `batten.secrets.resolve(context, purpose)` returns a `Secret` for the invocation in
