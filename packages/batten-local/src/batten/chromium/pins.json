@@ -1,5 +1,5 @@
 {
-  "note": "Fails closed. No browser build is pinned until the operator permits a download and a version and sha256 are recorded here. Replace each PLACEHOLDER with a lowercase 64-hex digest from the official Chrome for Testing archive.",
+  "note": "Fails closed. No browser build is pinned until the operator permits a download and a version and sha256 are recorded here. Replace each PLACEHOLDER with a lowercase 64-hex digest of the extracted chrome-headless-shell file (not of the zip), from a Chrome for Testing build.",
   "platforms": {
     "mac-arm64": {"version": "PLACEHOLDER", "sha256": "PLACEHOLDER"},
     "mac-x64": {"version": "PLACEHOLDER", "sha256": "PLACEHOLDER"},
