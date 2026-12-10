@@ -67,7 +67,8 @@ def deploy(
     binary_dir: Path | None, sha256: str, fetch_url: str, egress: str, app: str = APP
 ) -> str:
     spec = json.dumps({"name": app, "description": "batten browser probe; delete me"})
-    cli("apps", "create", "--json", spec, "--no-wait")
+    # No `--no-wait`: `create` waits until the app's compute is active, which `deploy` needs.
+    cli("apps", "create", "--json", spec)
     user = json.loads(cli("current-user", "me", "-o", "json"))["userName"]
     path = f"/Workspace/Users/{user}/{app}"
     with tempfile.TemporaryDirectory() as staged:
@@ -107,27 +108,29 @@ def main() -> None:
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--cleanup", action="store_true")
     args = parser.parse_args()
-    if not args.cleanup:
-        if bool(args.binary_dir) == bool(args.fetch_url) or not args.sha256:
-            raise SystemExit(
-                "give exactly one of --binary-dir or --fetch-url, and --sha256"
-            )
-        try:
-            url = deploy(
-                args.binary_dir,
-                args.sha256,
-                args.fetch_url,
-                args.egress_host,
-                args.app_name,
-            )
-            print(json.dumps(fetch(url), indent=2))
-        finally:
-            if args.keep:
-                return
     if not args.app_name.startswith("batten-test-browser-"):
         raise SystemExit("refused: not a batten-test-browser-* app")
-    cli("apps", "delete", args.app_name)
-    print(f"deleted {args.app_name}")
+    if args.cleanup:
+        cli("apps", "delete", args.app_name)
+        print(f"deleted {args.app_name}")
+        return
+    if bool(args.binary_dir) == bool(args.fetch_url) or not args.sha256:
+        raise SystemExit(
+            "give exactly one of --binary-dir or --fetch-url, and --sha256"
+        )
+    try:
+        url = deploy(
+            args.binary_dir,
+            args.sha256,
+            args.fetch_url,
+            args.egress_host,
+            args.app_name,
+        )
+        print(json.dumps(fetch(url), indent=2))
+    finally:
+        if not args.keep:
+            cli("apps", "delete", args.app_name)
+            print(f"deleted {args.app_name}")
 
 
 if __name__ == "__main__":

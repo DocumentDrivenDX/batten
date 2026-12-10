@@ -136,17 +136,26 @@ def qualify(binary: Path, nosandbox: bool, work: Path) -> None:
     command += ["--no-sandbox"] if nosandbox else []
     paths = [str(work / "packages" / p / "src") for p in ("batten-storage", "batten")]
     paths.append(str(work / "packages/batten-local/src"))
-    done = subprocess.run(
-        command,
-        env={
-            "PATH": "/usr/local/bin:/usr/bin:/bin",
-            "PYTHONPATH": os.pathsep.join(paths),
-        },
-        capture_output=True,
-        text=True,
-        timeout=900,
-        check=False,
-    )
+    try:
+        done = subprocess.run(
+            command,
+            env={
+                "PATH": "/usr/local/bin:/usr/bin:/bin",
+                "PYTHONPATH": os.pathsep.join(paths),
+            },
+            capture_output=True,
+            text=True,
+            timeout=900,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        result(
+            "conformance catalogue qualified"
+            + (" without the sandbox" if nosandbox else " with the sandbox"),
+            False,
+            f"{type(error).__name__}: {error}",
+        )
+        return
     rows = done.stdout.splitlines()
     wrong = [r for r in rows if ": " in r and not r.startswith("qualified")][:60]
     info("conformance outcomes", "; ".join(wrong))
@@ -191,15 +200,15 @@ def binding(binary: Path, nosandbox: bool) -> None:
         result("host binding built", False, f"{type(error).__name__}: {error}")
 
 
-def main() -> None:
+def main() -> int:
     volume = Path(sys.argv[1])
     work, config = unpack(volume)
     environment()
     if not config["archive"]:  # `--arch`: facts only, no browser was uploaded
-        return
+        return 0
     binary = provision(volume, config, work)
     if binary is None:
-        return
+        return 1
     info("file header", binary.read_bytes()[:20].hex())
     try:
         done = subprocess.run(
@@ -207,22 +216,27 @@ def main() -> None:
         )
     except OSError as error:
         result("chrome-headless-shell --version", False, f"OSError: {error}")
-        return
+        return 1
     result("chrome-headless-shell --version", done.returncode == 0, done.stdout.strip())
     missing = libraries(binary)
     result("no missing shared libraries", not missing, missing)
-    with_sandbox, detail = start(binary, False)
-    result("starts with its sandbox", with_sandbox, detail)
-    without, detail = start(binary, True)
-    result("starts without its sandbox", without, detail)
-    if not (with_sandbox or without):
-        return
+    with_sandbox, with_detail = start(binary, False)
+    info("starts with its sandbox", f"{with_sandbox} {with_detail}")
+    without, without_detail = start(binary, True)
+    info("starts without its sandbox", f"{without} {without_detail}")
+    # Only one mode needs to work: a container that blocks the setuid sandbox (the common
+    # case `ADR-019` and `_browser.py` are built around) is expected to need `--no-sandbox`.
+    if not result("starts in at least one mode", with_sandbox or without, (with_detail, without_detail)):
+        return 1
     nosandbox = not with_sandbox
     info("mode used below", "no-sandbox" if nosandbox else "sandbox")
     binding(binary, nosandbox)
     qualify(binary, nosandbox, work)
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    main()
+    code = main()
     emit("FAILED: " + ", ".join(failures) if failures else "ALL OK")
+    if code:  # the job runtime reports even SystemExit(0) as a failure
+        raise SystemExit(code)

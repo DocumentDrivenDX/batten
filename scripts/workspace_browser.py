@@ -11,11 +11,13 @@ credential is written anywhere; the job and the App mint nothing and read no sec
     uv run python scripts/workspace_browser.py --run              # serverless job only
     uv run python scripts/workspace_browser.py --run --app        # also the Apps container
 
-The one download is the Chrome for Testing `chrome-headless-shell` build for Linux arm64 (below; the serverless
-nodes are aarch64, so the x86-64 build died with `Exec format error`), taken
-to this machine, checked against the size and MD5 the server states, hashed (the SHA-256 is what
-`pins.json` takes, because the source publishes none), and uploaded to the volume. With `--app`
-the App fetches the same URL itself, which also tests its outbound access to that host.
+The one download is the Chrome for Testing `chrome-headless-shell` build for Linux arm64 (below;
+the serverless nodes are aarch64, so the x86-64 build died with `Exec format error`), taken to
+this machine, checked against the size and MD5 the server states, hashed (that archive sha256
+only verifies the upload; the job separately hashes the *extracted* binary, which is the digest
+`pins.json` takes, and prints it as its own `INFO binary sha256` line), and uploaded to the
+volume. With `--app` the App fetches the same URL itself, which also tests its outbound access to
+that host.
 
 The job (`probes/browser_entry.py`) prints `RESULT ok|FAIL <name>` lines, and this script exits 1
 if one fails or is missing, so claims in docs/services.json that name this script are asserted
@@ -64,8 +66,7 @@ EXPECTED = (
     "chrome-headless-shell in the archive",
     "chrome-headless-shell --version",
     "no missing shared libraries",
-    "starts with its sandbox",
-    "starts without its sandbox",
+    "starts in at least one mode",
     "host binding built",
     "conformance catalogue qualified",
 )
@@ -196,18 +197,24 @@ def run_job(profile: str, names: Names, entry: str) -> tuple[str, str]:
         databricks(profile, "jobs", "submit", "--no-wait", "--json", json.dumps(body))
     )["run_id"]
     state: dict[str, Any] = {}
-    for _ in range(180):
-        state = json.loads(databricks(profile, "jobs", "get-run", str(run)))
-        if state["state"]["life_cycle_state"] in {
-            "TERMINATED",
-            "INTERNAL_ERROR",
-            "SKIPPED",
-        }:
-            break
-        time.sleep(10)
-    else:
-        databricks(profile, "jobs", "cancel-run", str(run), check=False)
-    task = state["tasks"][0]["run_id"]
+    terminal = False
+    try:
+        for _ in range(180):
+            state = json.loads(databricks(profile, "jobs", "get-run", str(run)))
+            if state["state"]["life_cycle_state"] in {
+                "TERMINATED",
+                "INTERNAL_ERROR",
+                "SKIPPED",
+            }:
+                terminal = True
+                break
+            time.sleep(10)
+    finally:
+        # Covers the real timeout, Ctrl-C and a polling error alike: never leave the run going.
+        if not terminal:
+            databricks(profile, "jobs", "cancel-run", str(run), check=False)
+    tasks = state.get("tasks") or []
+    task = tasks[0]["run_id"] if tasks else run
     out = json.loads(
         databricks(profile, "jobs", "get-run-output", str(task), check=False) or "{}"
     )
@@ -218,8 +225,9 @@ def run_job(profile: str, names: Names, entry: str) -> tuple[str, str]:
     return logs, str(state.get("state", {}).get("result_state"))
 
 
-def run_app(profile: str, names: Names, digest: str) -> str:
-    """The existing App probe, fetching the same archive itself. It deletes its own app."""
+def run_app(profile: str, names: Names, digest: str) -> tuple[str, list[str]]:
+    """The existing App probe, fetching the same archive itself. It deletes its own app.
+    Returns its combined output and the problems found in its report (never judged before)."""
     done = subprocess.run(
         [
             sys.executable,
@@ -237,26 +245,55 @@ def run_app(profile: str, names: Names, digest: str) -> str:
         text=True,
         check=False,
     )
-    return done.stdout + done.stderr[-1500:]
+    output = done.stdout + done.stderr[-1500:]
+    problems: list[str] = []
+    if done.returncode:
+        problems.append(f"browser_probe.py exited {done.returncode}: {done.stderr[-300:]}")
+        return output, problems
+    try:
+        report, _ = json.JSONDecoder().raw_decode(done.stdout)
+    except (ValueError, IndexError) as error:
+        problems.append(f"browser_probe.py printed no parseable report: {error}")
+        return output, problems
+    if report.get("state") != "done":
+        problems.append(f"app probe state: {report.get('state')} ({report.get('error')})")
+        return output, problems
+    with_sandbox = bool(report.get("with_sandbox", {}).get("started"))
+    without_sandbox = bool(report.get("without_sandbox", {}).get("started"))
+    if not (with_sandbox or without_sandbox):
+        problems.append("app probe: neither sandbox mode started")
+    if report.get("missing_libraries"):
+        problems.append(f"app probe: missing shared libraries {report['missing_libraries']}")
+    return output, problems
 
 
 def cleanup(profile: str, names: Names) -> list[str]:
     full = f"{CATALOG}.{names.schema}"
-    databricks(profile, "volumes", "delete", f"{full}.scratch", check=False)
-    databricks(profile, "schemas", "delete", full, "--force", check=False)
-    entry = names.folder.format(user=user_name(profile))
-    databricks(profile, "workspace", "delete", entry, "--recursive", check=False)
+    if names.schema.startswith("batten_test_browser_"):
+        databricks(profile, "volumes", "delete", f"{full}.scratch", check=False)
+        databricks(profile, "schemas", "delete", full, "--force", check=False)
+    try:
+        entry = names.folder.format(user=user_name(profile))
+        databricks(profile, "workspace", "delete", entry, "--recursive", check=False)
+    except RuntimeError:
+        pass  # the OAuth session may have expired over a long run; other deletes still ran
     databricks(profile, "apps", "delete", check_name(names.app), check=False)
     left: list[str] = names.all()
+    verified = False
     for _ in range(12):  # deletion is asynchronous
-        listing = " ".join([
-            databricks(profile, "schemas", "list", CATALOG, check=False),
-            databricks(profile, "apps", "list", check=False),
-        ])
+        schemas = databricks(profile, "schemas", "list", CATALOG, check=False)
+        apps = databricks(profile, "apps", "list", check=False)
+        if not schemas and not apps:
+            time.sleep(10)
+            continue
+        verified = True
+        listing = " ".join([schemas, apps])
         left = [name for name in names.all() if name in listing]
         if not left:
             break
         time.sleep(10)
+    if not verified:
+        return [f"{name} (unverified: could not list)" for name in names.all()]
     return left
 
 
@@ -305,13 +342,15 @@ def main() -> int:
                 digest = ""
             else:
                 archive, digest = download(Path(folder))
-                print(f"archive sha256 {digest}")
+                print(f"downloaded archive sha256 {digest} (not the pins.json value)")
             entry = upload(profile, names, Path(folder), digest)
         logs, result = run_job(profile, names, entry)
         print(logs)
         problems = judge(logs, result)
         if args.app:
-            print(run_app(profile, names, digest))
+            output, app_problems = run_app(profile, names, digest)
+            print(output)
+            problems += app_problems
     finally:
         left = cleanup(profile, names)
         print("left behind:", ", ".join(left) if left else "nothing")
