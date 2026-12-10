@@ -110,7 +110,8 @@ does must provide:
    receipt counts, `token`, `replayed` and optionally `group`; errors carry `error.type` and a
    status (400, 401, 403, 404, 409, 413, 422, 429, 5xx). The tests in `tests/ontology` use a fake
    that implements exactly this.
-5. A durable backend is not available until Arras runs on Truss (ADR-017); with the in-memory
+5. A durable backend is not available until Arras on Truss runs on Lakebase, which waits for
+   Truss to admit its PostgreSQL 18.7 (Truss admits 18.6; DocumentDrivenDX/truss#71); with the in-memory
    backend the data does not survive a restart.
 
 ## Not built
