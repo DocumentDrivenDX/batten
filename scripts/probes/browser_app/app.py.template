@@ -56,7 +56,11 @@ def provision() -> tuple[Path | None, dict[str, object]]:
             bundle.extractall(WORK / "browser")
         found = sorted((WORK / "browser").rglob("chrome-headless-shell"))
         if found:
-            found[0].chmod(0o755)
+            # `ZipFile.extractall` drops the mode bits on every file, not just the binary
+            # (e.g. `chrome_crashpad_handler` and `.so` files the binary itself execs/loads).
+            for path in found[0].parent.iterdir():
+                if path.is_file():
+                    path.chmod(0o755)
         return (found[0] if found else None), note
     found = sorted((Path(__file__).parent / "browser").rglob("chrome-headless-shell"))
     note["bundled"] = bool(found)

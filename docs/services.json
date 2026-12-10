@@ -93,11 +93,17 @@
       "status": "shipped",
       "kind": "module",
       "package": "novirhyza-batten-d1",
-      "imports": ["batten.d1", "batten.d1.writes", "batten.d1.migrations"],
+      "imports": [
+        "batten.d1",
+        "batten.d1.writes",
+        "batten.d1.migrations"
+      ],
       "summary": "Run prepared UMF D1 commands, joins and selected connections, and apply pinned forward migrations through a deployment binding. The adapter is built and CI tests it against local sqlite3 (tests/d1); it is manual and unqualified on Cloudflare D1 until the `qualify` job runs.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
       "guide": "packages/batten-d1/README.md",
-      "tests": ["tests/d1"],
+      "tests": [
+        "tests/d1"
+      ],
       "gaps": [
         "Unqualified on Cloudflare: no managed Workers or Cloudflare D1 run is recorded: CI covers local sqlite3 only, and the `qualify` workflow has not run. The D1 host composition and catalog permission ledger still require release qualification."
       ]
@@ -1176,7 +1182,7 @@
       "design": "docs/helix/02-design/adr/ADR-019-headless-browser-sandbox-provider.md",
       "tests": [],
       "gaps": [
-        "The Databricks host builds the provider from an operator binding (scrubbed child environment, `allow_nosandbox` approval) but nothing has run on a workspace; whether Chromium starts there, and with or without its sandbox, is what scripts/probes/browser_probe.py will answer",
+        "Run once on a Databricks serverless job (2026-12-10, scripts/workspace_browser.py): Chromium did not start there for lack of system libraries (libatk-1.0, libXcomposite, libXdamage, libXfixes, libxkbcommon, libatspi), so nothing past the start-up probe has run; the next step is supplying those libraries (the provider's `libraries` setting) or trying the Apps container. Run on the dev workspace on 2026-12-10 with scripts/workspace_browser.py (operator-run, serverless job; probes/browser_entry.py), Chrome for Testing 159.0.8154.59. First run, linux64 (x86-64) build: archive size, md5 and sha256 matched (asserted by the script) but the job died with `OSError: [Errno 8] Exec format error` (hand-observed from the job log): the serverless nodes are aarch64 (Ubuntu 24.04, kernel 6.6.162.1-1.azl3, uid 1007). That exposed a Batten bug, fixed: platform_key() returned linux64 on any Linux, and pins.json had no linux-arm64 key. Second run, linux-arm64 build (archive sha256 d5ab64c278bdc6902aa45101a5b35901436e6f1334c4792a5272a1f1976f1359): the archive checked out, but the browser did not start with or without its sandbox. Verbatim: `error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file: No such file or directory` (exit 127); missing: libatk-1.0.so.0, libXcomposite.so.1, libXdamage.so.1, libXfixes.so.3, libxkbcommon.so.0, libatspi.so.0. So the binding and the conformance catalogue never ran on the workspace, and the Apps container was not tried (--app was not approved). Observed, not asserted: max_user_namespaces 63511, NoNewPrivs 0, memory limit about 8.4 GB, openssl present.",
         "The local provider is qualified on macOS only; no browser build is pinned in pins.json, so an operator supplies the binary and its sha256",
         "Version 1 has no scripted interaction, login flow or application-supplied HTML"
       ],
@@ -1207,7 +1213,7 @@
         "tests/browser"
       ],
       "gaps": [
-        "Tested against a fake sandbox here; the local provider in the chromium module has passed the conformance cases, the Databricks host has not run one on a workspace"
+        "Tested against a fake sandbox here; the local provider in the chromium module has passed the conformance cases. The Databricks host's first workspace run failed before a render: Run on the dev workspace on 2026-12-10 with scripts/workspace_browser.py (operator-run, serverless job; probes/browser_entry.py), Chrome for Testing 159.0.8154.59. First run, linux64 (x86-64) build: archive size, md5 and sha256 matched (asserted by the script) but the job died with `OSError: [Errno 8] Exec format error` (hand-observed from the job log): the serverless nodes are aarch64 (Ubuntu 24.04, kernel 6.6.162.1-1.azl3, uid 1007). That exposed a Batten bug, fixed: platform_key() returned linux64 on any Linux, and pins.json had no linux-arm64 key. Second run, linux-arm64 build (archive sha256 d5ab64c278bdc6902aa45101a5b35901436e6f1334c4792a5272a1f1976f1359): the archive checked out, but the browser did not start with or without its sandbox. Verbatim: `error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file: No such file or directory` (exit 127); missing: libatk-1.0.so.0, libXcomposite.so.1, libXdamage.so.1, libXfixes.so.3, libxkbcommon.so.0, libatspi.so.0. So the binding and the conformance catalogue never ran on the workspace, and the Apps container was not tried (--app was not approved). Observed, not asserted: max_user_namespaces 63511, NoNewPrivs 0, memory limit about 8.4 GB, openssl present."
       ]
     },
     {
@@ -1227,7 +1233,8 @@
         "tests/chromium"
       ],
       "gaps": [
-        "Qualified on macOS only; no browser build is pinned in pins.json, so an operator supplies the binary and its sha256",
+        "Qualified on macOS only; on Linux arm64 the pins.json key is now linux-arm64, but no build is pinned (the pin is the sha256 of the extracted `chrome-headless-shell` file, which no run has yet reported), so an operator supplies the binary and its sha256",
+        "Databricks serverless (aarch64): the Chrome for Testing arm64 build needs system libraries the node lacks. Run on the dev workspace on 2026-12-10 with scripts/workspace_browser.py (operator-run, serverless job; probes/browser_entry.py), Chrome for Testing 159.0.8154.59. First run, linux64 (x86-64) build: archive size, md5 and sha256 matched (asserted by the script) but the job died with `OSError: [Errno 8] Exec format error` (hand-observed from the job log): the serverless nodes are aarch64 (Ubuntu 24.04, kernel 6.6.162.1-1.azl3, uid 1007). That exposed a Batten bug, fixed: platform_key() returned linux64 on any Linux, and pins.json had no linux-arm64 key. Second run, linux-arm64 build (archive sha256 d5ab64c278bdc6902aa45101a5b35901436e6f1334c4792a5272a1f1976f1359): the archive checked out, but the browser did not start with or without its sandbox. Verbatim: `error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file: No such file or directory` (exit 127); missing: libatk-1.0.so.0, libXcomposite.so.1, libXdamage.so.1, libXfixes.so.3, libxkbcommon.so.0, libatspi.so.0. So the binding and the conformance catalogue never ran on the workspace, and the Apps container was not tried (--app was not approved). Observed, not asserted: max_user_namespaces 63511, NoNewPrivs 0, memory limit about 8.4 GB, openssl present.",
         "Real-browser tests are integration tests and need a Playwright-installed chrome-headless-shell"
       ]
     },

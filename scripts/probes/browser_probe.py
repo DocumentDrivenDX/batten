@@ -63,11 +63,14 @@ def app_yaml(sha256: str, fetch_url: str, egress_host: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def deploy(binary_dir: Path | None, sha256: str, fetch_url: str, egress: str) -> str:
-    spec = json.dumps({"name": APP, "description": "batten browser probe; delete me"})
-    cli("apps", "create", "--json", spec, "--no-wait")
+def deploy(
+    binary_dir: Path | None, sha256: str, fetch_url: str, egress: str, app: str = APP
+) -> str:
+    spec = json.dumps({"name": app, "description": "batten browser probe; delete me"})
+    # No `--no-wait`: `create` waits until the app's compute is active, which `deploy` needs.
+    cli("apps", "create", "--json", spec)
     user = json.loads(cli("current-user", "me", "-o", "json"))["userName"]
-    path = f"/Workspace/Users/{user}/{APP}"
+    path = f"/Workspace/Users/{user}/{app}"
     with tempfile.TemporaryDirectory() as staged:
         # The template is not a .py file: it reads the environment, which the repository's
         # boundary check forbids in checked source; the probe app is deployed code, not ours.
@@ -76,8 +79,8 @@ def deploy(binary_dir: Path | None, sha256: str, fetch_url: str, egress: str) ->
         if binary_dir is not None:
             shutil.copytree(binary_dir, Path(staged) / "browser")
         cli("sync", staged, path)
-    cli("apps", "deploy", APP, "--source-code-path", path)
-    return str(json.loads(cli("apps", "get", APP, "-o", "json"))["url"])
+    cli("apps", "deploy", app, "--source-code-path", path)
+    return str(json.loads(cli("apps", "get", app, "-o", "json"))["url"])
 
 
 def fetch(url: str) -> object:
@@ -101,22 +104,33 @@ def main() -> None:
     parser.add_argument("--fetch-url", default="")
     parser.add_argument("--sha256", default="")
     parser.add_argument("--egress-host", default="")
+    parser.add_argument("--app-name", default=APP)
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--cleanup", action="store_true")
     args = parser.parse_args()
-    if not args.cleanup:
-        if bool(args.binary_dir) == bool(args.fetch_url) or not args.sha256:
-            raise SystemExit(
-                "give exactly one of --binary-dir or --fetch-url, and --sha256"
-            )
-        try:
-            url = deploy(args.binary_dir, args.sha256, args.fetch_url, args.egress_host)
-            print(json.dumps(fetch(url), indent=2))
-        finally:
-            if args.keep:
-                return
-    cli("apps", "delete", APP)
-    print(f"deleted {APP}")
+    if not args.app_name.startswith("batten-test-browser-"):
+        raise SystemExit("refused: not a batten-test-browser-* app")
+    if args.cleanup:
+        cli("apps", "delete", args.app_name)
+        print(f"deleted {args.app_name}")
+        return
+    if bool(args.binary_dir) == bool(args.fetch_url) or not args.sha256:
+        raise SystemExit(
+            "give exactly one of --binary-dir or --fetch-url, and --sha256"
+        )
+    try:
+        url = deploy(
+            args.binary_dir,
+            args.sha256,
+            args.fetch_url,
+            args.egress_host,
+            args.app_name,
+        )
+        print(json.dumps(fetch(url), indent=2))
+    finally:
+        if not args.keep:
+            cli("apps", "delete", args.app_name)
+            print(f"deleted {args.app_name}")
 
 
 if __name__ == "__main__":

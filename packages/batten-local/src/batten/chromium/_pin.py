@@ -57,7 +57,7 @@ def platform_key() -> str:
     machine = platform.machine().lower()
     if sys.platform == "darwin":
         return "mac-arm64" if machine in {"arm64", "aarch64"} else "mac-x64"
-    return "linux64"
+    return "linux-arm64" if machine in {"arm64", "aarch64"} else "linux64"
 
 
 def recorded_digest(key: str | None = None) -> str:
