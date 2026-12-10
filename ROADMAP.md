@@ -54,8 +54,10 @@ designed but not built. Nothing here is a claim about the current release.
 - **Object storage on Databricks, remaining work.** The Unity Catalog Volumes adapter and its Files API transport ran on the dev workspace on Files API 2.0 with a person's token (read_range only; Files API 3.0 is switched off there), and Databricks is recorded as a provider; it has not run inside an app. Conditional writes (`create_only`, `conditional_replace`, `conditional_delete`) are refused until probes P1 and P2 show the service enforces them at commit; atomic publication, resumable uploads and sealed cursors are not built; the host does not yet construct the provider from an operator document at startup. Other remote object stores do not exist.
 - **Production identity.** The local host uses loopback development identities;
   the Databricks Apps host admits only the users an environment lists explicitly
-  and allows each the operations their declared roles permit. Group claims and a
-  general identity provider are not built.
+  and allows each the operations their declared roles permit. In `token` mode,
+  workspace group memberships read from the person's own token can grant declared roles
+  (`groupRoles` in the environment). Group-based admission, group claims on the local
+  host and a general identity provider are not built.
 - **More example apps.** Four examples exist: the approval desk, the
   declarative time tracker (`examples/time-tracker`), `examples/capability-lab`
   and `examples/permission-approval`. Twelve more were specified

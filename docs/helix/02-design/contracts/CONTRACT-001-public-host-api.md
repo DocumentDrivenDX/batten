@@ -234,11 +234,40 @@ verified person scope and binds the owner from that scope. Ordinary commands and
 selected reads use the same host admission, dispatch, and observation interfaces.
 Schema setup and migration run through the deployment-owned binding.
 
-**Identity, proposed additions (not built).** Version 1 may gain, without a major change,
-optional `Actor` claims for organisation groups and a provider that reads the identity a
-managed host forwards in request headers, so that Databricks Apps and the studio share
-one carrier. No code reads groups today. Operations stay allowed or refused through
-`Identity.check`; a claim never grants access by itself.
+**Identity, proposed additions.** Version 1 may gain, without a major change, optional
+`Actor` claims for organisation groups and a provider that reads the identity a managed host
+forwards in request headers, so that Databricks Apps and the studio share one carrier.
+Operations stay allowed or refused through `Identity.check`; a claim never grants access by
+itself.
+
+**Group claims on Databricks (built; `batten.hosting.databricks.identity`).** The claim is
+not carried on `Actor`: the Databricks provider keeps each verified person's groups beside its
+verification cache and `check` resolves roles from them, so no caller can supply one.
+
+- *Source.* The person's own forwarded access token, sent to the workspace's SCIM `Me`
+  endpoint (`WorkspaceMe`); the same answer that verifies the token lists the person's
+  `groups` (direct and `indirect`, so nested membership is the workspace's to resolve). No
+  service principal and no listing of groups is needed; the App's principal needs no group
+  permission. Groups are read only in `token` verification; `headers` mode has no
+  verified source, so configuring group roles without a verifier is refused at start.
+  A header such as `X-Forwarded-Groups` is never read.
+- *Grant.* The approved environment's optional `groupRoles` lists `{group, roles}`, where
+  `group` is the workspace group's SCIM id (stable under rename) and `roles` are roles the
+  application declares. Members gain those roles in addition to their roster roles, so
+  per-operation checks are the existing `roles` authorizations. A group never admits
+  anyone: a person must still be an explicitly listed, bound user with a role.
+- *Freshness.* Groups are re-read with the verification, every `verification_ttl` (60 s) per
+  person; a grant is used only while its read is younger than that. A person removed from a
+  group therefore loses the group's roles within 60 s of the workspace reporting the removal
+  (any propagation delay inside the workspace is not measured), and sooner if their token
+  stops verifying. The cache is keyed by token hash and a grant is stored only after the token
+  is shown to belong to that person.
+- *Failure.* A `Me` read that fails, times out, exceeds 64 KiB or carries a malformed
+  `groups` list fails the verification: the request is refused (`unverified`) and the
+  person's group grant is dropped. A group id nobody maps grants nothing.
+- *Not built:* group-based admission (any member of a group), group names, claims on `Actor`
+  for other hosts, the local host and studio, Entra or account-level groups beyond what
+  `Me` returns, per-group audit frames and an administrator view of effective roles.
 
 A major version changes only for a breaking change; additive changes keep the same
 major. A provider lists the majors it supports in the inventory.

@@ -170,6 +170,7 @@
     "JobIdentity",
     "TokenVault",
     "TokenVerifier",
+    "Verified",
     "ForwardedCredentials",
     "WorkspaceMe"
   ],

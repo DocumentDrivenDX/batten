@@ -79,6 +79,30 @@ def principals(env: dict[str, Any], app: dict[str, Any]) -> dict[str, dict[str, 
     return people
 
 
+def group_roles(env: dict[str, Any], declared: set[str]) -> dict[str, frozenset[str]]:
+    """Roles a workspace group grants its members: `groupRoles`, an optional list of
+    `{group, roles}` in the approved environment. `group` is the workspace group's SCIM id,
+    which a rename does not change. A group grants only declared roles, and is named once."""
+    entries = env.get("groupRoles", [])
+    if not isinstance(entries, list):
+        raise ValueError("invalid group roles")
+    mapping: dict[str, frozenset[str]] = {}
+    for item in entries:
+        entry = object_fields(item, "group roles", "group role assignment")
+        group, roles = entry["group"], entry["roles"]
+        if (
+            not isinstance(group, str)
+            or re.fullmatch(r"[0-9]{1,32}", group) is None
+            or group in mapping
+            or not isinstance(roles, list)
+            or not roles
+            or any(not isinstance(role, str) or role not in declared for role in roles)
+        ):
+            raise ValueError("invalid or duplicate group role assignment")
+        mapping[group] = frozenset(roles)
+    return mapping
+
+
 def _identity_form(principal: str, subject: str) -> bool:
     """A forwarded Databricks user, or a service principal whose subject is its own id."""
     if re.fullmatch(r"user:[^\s@,:]+@[^\s@,:]+", principal):

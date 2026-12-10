@@ -114,10 +114,15 @@ class ForwardedCredentials:
         return "ForwardedCredentials()"
 
 
-class TokenVerifier(Protocol):
-    """Who a workspace says this token belongs to: `(user id, user name)`, or None."""
+Verified = tuple[str, str] | tuple[str, str, frozenset[str]]
 
-    def __call__(self, token: str) -> Awaitable[tuple[str, str] | None]: ...
+
+class TokenVerifier(Protocol):
+    """Who a workspace says this token belongs to: `(user id, user name)`, or None. A verifier
+    that also reads the person's workspace groups returns `(user id, user name, group ids)`:
+    all of the person's groups, nested ones included, or None when they could not be read."""
+
+    def __call__(self, token: str) -> Awaitable[Verified | None]: ...
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -131,7 +136,10 @@ _OPENER = build_opener(_NoRedirect)
 
 
 class WorkspaceMe:
-    """Verifies a token by asking the workspace who it belongs to (SCIM `Me`).
+    """Verifies a token by asking the workspace who it belongs to (SCIM `Me`), and reads the
+    person's group ids from the same answer. `Me` lists a person's direct and inherited
+    (`indirect`) groups, so nesting is the workspace's to resolve. A `groups` value that is
+    not a list of objects with string ids is a failed read, not an empty one.
 
     The caller sends only the token it was given, to the workspace host the deployment names,
     to the workspace host only (no redirects), with a short timeout and a small response cap. Any failure is `None`: unknown, never
@@ -143,7 +151,7 @@ class WorkspaceMe:
         self,
         host: str,
         timeout: float = 3.0,
-        limit: int = 4096,
+        limit: int = 65536,
         scheme: str = "https",
         *,
         require_active: bool = False,
@@ -152,7 +160,7 @@ class WorkspaceMe:
         self._timeout, self._limit = timeout, limit
         self._require_active = require_active
 
-    def _fetch(self, token: str) -> tuple[str, str] | None:
+    def _fetch(self, token: str) -> Verified | None:
         request = HttpRequest(self._url, headers={"Authorization": f"Bearer {token}"})
         try:
             with _OPENER.open(request, timeout=self._timeout) as response:
@@ -172,13 +180,23 @@ class WorkspaceMe:
         identifier, name = value.get("id"), value.get("userName")
         if not isinstance(identifier, str) or not isinstance(name, str):
             return None
-        return identifier, name
+        groups = _group_ids(value.get("groups", []))
+        return None if groups is None else (identifier, name, groups)
 
-    async def __call__(self, token: str) -> tuple[str, str] | None:
+    async def __call__(self, token: str) -> Verified | None:
         return await asyncio.to_thread(self._fetch, token)
 
     def __repr__(self) -> str:
         return "WorkspaceMe()"
+
+
+def _group_ids(listed: object) -> frozenset[str] | None:
+    """The ids in a SCIM `groups` list, or None when the list is not well formed."""
+    if not isinstance(listed, list) or any(
+        not isinstance(g, dict) or not isinstance(g.get("value"), str) for g in listed
+    ):
+        return None
+    return frozenset(g["value"] for g in listed)
 
 
 def _clean(value: str, limit: int = MAX_HEADER_BYTES) -> bool:
@@ -230,14 +248,19 @@ class DatabricksPersonIdentities:
         *,
         verification_ttl: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
+        group_roles: Mapping[str, frozenset[str]] | None = None,
     ) -> None:
+        if group_roles and verifier is None:
+            raise ValueError("group roles need token verification")
         self.people = people
+        self._group_roles = group_roles or {}
+        self._groups: dict[str, tuple[frozenset[str], float]] = {}
         self._grants = grants
         self._forwarded = ForwardedPeople(self.people)
         self.vault = TokenVault(clock=clock)
         self.credentials = ForwardedCredentials(self.vault)
         self._verifier, self._ttl, self._clock = verifier, verification_ttl, clock
-        self._verified: dict[str, tuple[str, str, float]] = {}
+        self._verified: dict[str, tuple[str, str, float, frozenset[str]]] = {}
 
     @property
     def verifies_tokens(self) -> bool:
@@ -261,7 +284,18 @@ class DatabricksPersonIdentities:
             )
         ):
             return False
-        return self._granted(entry, operation)
+        return self._granted(self._with_groups(actor, entry), operation)
+
+    def _with_groups(
+        self, actor: Actor, entry: Mapping[str, object]
+    ) -> Mapping[str, object]:
+        """The person's roster roles plus the roles their groups grant, as last read from the
+        workspace. Groups older than the verification window, or never read, grant nothing."""
+        held = self._groups.get(actor.subject)
+        if not self._group_roles or held is None or held[1] <= self._clock():
+            return entry
+        extra = frozenset().union(*(self._group_roles.get(g, ()) for g in held[0]))
+        return {**entry, "roles": [*cast(list[str], entry["roles"]), *extra]}
 
     def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
         """Roles the application declares for an operation narrow it; an operation with no
@@ -275,7 +309,9 @@ class DatabricksPersonIdentities:
         """With a verifier: the token must belong to the forwarded person. Without one, true.
 
         A forged header cannot also bring a token the workspace attributes to that person.
-        The result is cached by the token's hash, never the token."""
+        The result is cached by the token's hash, never the token. The person's groups ride
+        in the same cache entry, so they are re-read when the verification is, and a person
+        removed from a group loses its roles within `verification_ttl`."""
         if self._verifier is None:
             return True
         if token is None:
@@ -287,16 +323,23 @@ class DatabricksPersonIdentities:
             found = await self._verifier(token)
             if found is None:
                 self._verified.pop(key, None)
+                self._groups.pop(actor.subject, None)
                 return False
             if len(self._verified) >= 1024:
                 self._verified.clear()
-            cached = (found[0], found[1], now + self._ttl)
+            groups = found[2] if len(found) > 2 else frozenset[str]()
+            cached = (found[0], found[1], now + self._ttl, groups)
             self._verified[key] = cached
         entry = self.people[actor.subject]
-        return (
+        matches = (
             hmac.compare_digest(cached[1].encode(), str(entry["email"]).encode())
             and cached[0] == str(entry["id"]).split("@")[0]
         )
+        if matches:
+            self._groups[actor.subject] = (cached[3], cached[2])
+        else:
+            self._groups.pop(actor.subject, None)
+        return matches
 
     @contextmanager
     def bind(self, actor: Actor, request: Request) -> Generator[None]:
@@ -330,6 +373,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             verifier,
             verification_ttl=verification_ttl,
             clock=clock,
+            group_roles=deployment.group_roles,
         )
         self._jobs = (
             None
@@ -363,6 +407,7 @@ __all__ = [
     "JobIdentity",
     "TokenVault",
     "TokenVerifier",
+    "Verified",
     "ForwardedCredentials",
     "WorkspaceMe",
 ]
