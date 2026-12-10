@@ -261,7 +261,7 @@ def environment() -> dict[str, object]:
         "proc_visible": Path("/proc/self/status").exists(),
         "max_user_namespaces": read("/proc/sys/user/max_user_namespaces"),
         "unprivileged_userns_clone": read("/proc/sys/kernel/unprivileged_userns_clone"),
-        "no_new_privs": "NoNewPrivs" in (read("/proc/self/status") or ""),
+        "no_new_privs": "NoNewPrivs:\t1" in (read("/proc/self/status") or ""),
         "cgroup_pids_max": read("/sys/fs/cgroup/pids.max"),
         "cgroup_memory_max": read("/sys/fs/cgroup/memory.max"),
         "rlimit_nproc": resource.getrlimit(resource.RLIMIT_NPROC),
