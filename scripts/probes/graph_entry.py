@@ -117,6 +117,16 @@ def state(connect: Callable[[], Any], label: str) -> None:
             )
         ]
     emit(f"STATE {label} schemas={schemas} truss_tables={tables} roles={roles}")
+    with connect() as db:
+        acls = db.execute(
+            "select nspname, nspacl::text from pg_namespace "
+            "where nspname in ('public', 'truss') order by 1"
+        ).fetchall()
+        defaults = db.execute(
+            "select defaclrole::regrole::text, defaclnamespace::regnamespace::text, "
+            "defaclobjtype::text, defaclacl::text from pg_default_acl order by 1, 3"
+        ).fetchall()
+    emit(f"ACL {label} schema_acls={acls} default_acls={defaults}")
 
 
 def provision(

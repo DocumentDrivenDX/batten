@@ -76,7 +76,7 @@ HostCapabilities(gate, capture, settings, graph=GraphBindingConfig(SqliteGraphSt
 ## Truss on PostgreSQL
 
 `batten.truss.graph` stores the graph in Truss (`umf-truss`), in the `truss` schema of the
-application's PostgreSQL database. Truss is an optional dependency (`novirhyza-batten-local[truss]`: `umf-truss==0.0.57` with `umf-weft==0.4.59`), imported when first used,
+application's PostgreSQL database. Truss is an optional dependency (`novirhyza-batten-local[truss]`: `umf-truss==0.0.58` with `umf-weft==0.4.59`), imported when first used,
 and runs its catalog preparation with Bun, which must be on the host's path. Each node type
 becomes a UMF record keyed `id` and each edge type an association relationship between its
 declared types, so the declaration is the catalog.
@@ -109,9 +109,10 @@ Where Truss differs from SQLite, as a caller sees it:
 - Two providers: a SQLite file for one machine, and Truss on PostgreSQL.
 - Property types are `string`, `integer` and `boolean`; lists, decimals and timestamps are not
   mapped to Truss yet.
-- Truss on PostgreSQL has run against a local PostgreSQL 18. On Lakebase (PostgreSQL 18.7) Truss 0.0.57 refuses
-  to adopt the connection (`Selected psycopg/libpq/PostgreSQL tuple required`: it admits server
-  18.6 only; `scripts/workspace_graph.py`, 2026-12-10), so nothing else is probed there. One installation per database; upgrading one is
+- Truss on PostgreSQL has run against a local PostgreSQL 18. On Lakebase (PostgreSQL 18.7) Truss 0.0.57 refused the server
+  version; 0.0.58 adopts it and `provision_graph` is then refused (`InstallRefused third_party_grant`, role
+  `databricks_gateway`, object class `schema`, before ownership; `scripts/workspace_graph.py`, 2026-12-10), so nothing past
+  the install is probed there. One installation per database; upgrading one is
   Truss's own operation. The `truss` extra needs `umf-weft` 0.4.59; with 0.4.57 Truss refuses
   the graph interface and the store reports `unavailable`. The native CI job runs these tests.
 - A graph and a relational table do not share a transaction.

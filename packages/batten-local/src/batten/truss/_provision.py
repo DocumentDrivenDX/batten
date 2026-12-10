@@ -23,7 +23,18 @@ class GraphRoles:
 
 
 def _refusal(installed: object) -> str:
-    return f"Truss install refused: {type(installed).__name__} {getattr(installed, 'code', None)}"
+    """The refusal's name and code, and for a third-party grant the role, object class and
+    phase Truss reports: they say which grant to look at, and the code alone does not."""
+    message = (
+        f"Truss install refused: {type(installed).__name__} "
+        f"{getattr(installed, 'code', None)}"
+    )
+    context = [
+        f"{name}={value}"
+        for name in ("role_name", "object_class", "phase")
+        if (value := getattr(installed, name, None)) is not None
+    ]
+    return f"{message} ({', '.join(context)})" if context else message
 
 
 def provision_graph(
@@ -39,7 +50,7 @@ def provision_graph(
     write it. Run once on a database without a Truss installation, by an operator; `admin` must be able to create the Truss
     roles and schema and `login` connects as `login_role`. Roles are created if missing.
 
-    On Lakebase (PostgreSQL 18.7) Truss 0.0.57 refuses the install: it admits server 18.6 only."""
+    On Lakebase (PostgreSQL 18.7) Truss 0.0.58 refuses the install with `third_party_grant`."""
     from psycopg import sql
 
     truss, _, _ = _truss()

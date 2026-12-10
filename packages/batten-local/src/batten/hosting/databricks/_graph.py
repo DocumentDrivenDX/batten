@@ -2,7 +2,7 @@
 
 The operator runs `provision_graph` once (an administrative step that installs Truss in the
 `truss` schema beside Batten's store schema) and gives the host the binding built here. Truss
-is one installation per database. Truss 0.0.57 admits PostgreSQL 18.6 only, so on Lakebase (18.7) `provision_graph` is refused
+is one installation per database. On Lakebase (18.7) Truss 0.0.58 refuses the install (`third_party_grant`, `databricks_gateway`)
 (`scripts/workspace_graph.py`, 2026-12-10) and neither step has completed there."""
 
 from __future__ import annotations

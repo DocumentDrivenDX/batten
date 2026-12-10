@@ -29,6 +29,21 @@ def test_a_graph_needs_a_node_type():
         catalog_document(parse_graph({"graph": "g"}))
 
 
+def test_a_refused_install_names_the_grant_that_refused_it():
+    from batten.truss._provision import _refusal
+
+    class InstallRefused:
+        code = "third_party_grant"
+        role_name = "some_role"
+        object_class = "routine"
+        phase = "pre_ownership"
+
+    refusal = _refusal(InstallRefused())
+    assert "third_party_grant" in refusal
+    assert "role_name=some_role" in refusal
+    assert "object_class=routine" in refusal and "phase=pre_ownership" in refusal
+
+
 @pytest.mark.integration
 async def test_truss_refuses_what_its_catalog_does_not_allow(truss):
     """The client checks declared types first; a store used directly meets Truss's own

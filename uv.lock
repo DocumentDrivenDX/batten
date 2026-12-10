@@ -120,7 +120,7 @@ dev = [
     { name = "umf-access", specifier = "==0.10.18" },
     { name = "umf-codegen", specifier = "==0.10.18" },
     { name = "umf-core", specifier = "==0.10.18" },
-    { name = "umf-truss", specifier = "==0.0.57" },
+    { name = "umf-truss", specifier = "==0.0.58" },
     { name = "umf-weft", specifier = "==0.4.59" },
 ]
 
@@ -1243,16 +1243,16 @@ wheels = [
 
 [[package]]
 name = "umf-truss"
-version = "0.0.57"
+version = "0.0.58"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jsonschema" },
     { name = "mini-racer" },
     { name = "referencing" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ba/00/40c012d0795b67c7f2fcdebd32e188d13b10533b460635cc61b98235caf3/umf_truss-0.0.57.tar.gz", hash = "sha256:1e847c215e344597db18351340e54acf9565950cc5548b1f997083bc63e6de89", size = 5002626, upload-time = "2026-12-09T00:27:49.297Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/bb/0b/43e4b12967ea6a10d8f31e911c5805c86fb3ff57835dd9859033a64acff5/umf_truss-0.0.58.tar.gz", hash = "sha256:b3aa0e488db94d3244f20e7624f57759b6448414f1f17356c6129baaa704efda", size = 5004049, upload-time = "2026-12-10T20:56:34.286Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2b/f6/84ac84b2554a222259f52cb8fa60f4f5878f8aa8f8e1530040dc8e0c54d7/umf_truss-0.0.57-py3-none-any.whl", hash = "sha256:edfcb74d72a4ea8ffa853adc0c157250952a28930ffa38743215db9344216f4d", size = 4744995, upload-time = "2026-12-09T00:27:47.819Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/d5/eb38fee715af0d8f2bf3d80aeafeaf528339dd64e2c2e08f9354c5cfad38/umf_truss-0.0.58-py3-none-any.whl", hash = "sha256:4ccdabc4aec8670794036d095c6e0e55d687a745d22d48e0d3362a4df2bda778", size = 4745855, upload-time = "2026-12-10T20:56:32.477Z" },
 ]
 
 [[package]]

@@ -90,7 +90,7 @@ graph capability ships over SQLite only.
 
 ## Update (2026-12-10)
 
-`umf-truss` 0.0.57 is published. Its base dependencies (`jsonschema`, `referencing`,
+`umf-truss` 0.0.57 was published (the pin is 0.0.58 since 2026-12-10, same tuple for psycopg 3.3.7 and libpq 180006). Its base dependencies (`jsonschema`, `referencing`,
 `mini-racer`) do not pin psycopg, and with `umf-weft==0.4.59` it resolves with
 `psycopg[binary]>=3.3.7` by `uv pip compile`. Decision 2 is met: `novirhyza-batten-local`
 declares a `truss` extra (`umf-truss==0.0.57`, `umf-weft==0.4.59`). Under `umf-weft`

@@ -404,8 +404,8 @@
         "tests/local/test_databricks_graph.py"
       ],
       "gaps": [
-        "Needs umf-truss 0.0.57 (published) with umf-weft 0.4.59 (the `truss` extra of novirhyza-batten-local); under 0.4.57 Truss refuses the graph interface (`execution_obligation`) and the store reports `unavailable`. Its tests skip where umf-truss is not installed, and the native CI job installs the dev group and runs them",
-        "Run on the dev workspace's Lakebase (PostgreSQL 18.7) on 2026-12-10 by `scripts/workspace_graph.py --run` (an operator-run serverless job, all resources deleted afterwards): `provision_graph` as the project owner failed before touching the database with `ValueError: Selected psycopg/libpq/PostgreSQL tuple required`, because Truss 0.0.57 admits only server 18.6 (its pgserver-pg18 18.6.1 profile) and Lakebase reports 18.7 (`server_version_num` 180007), while psycopg 3.3.7 (binary) and libpq 180006 match. The script asserts that Bun runs and the owner connects and fails on the provision step; the version tuple and the unchanged schema (no `truss` schema, no Truss roles) are read from its printed output, not asserted. Not reached, so unprobed on Lakebase: creating Truss's roles, the catalog install, operations, the Databricks binding with a least-privilege role, and a re-run. Upstream: no Truss release admits 18.7",
+        "Needs umf-truss 0.0.58 (published; it admits PostgreSQL 18 servers at or above 18.6 on the host path graph.py uses) with umf-weft 0.4.59 (the `truss` extra of novirhyza-batten-local); under 0.4.57 Truss refuses the graph interface (`execution_obligation`) and the store reports `unavailable`. Its tests skip where umf-truss is not installed, and the native CI job installs the dev group and runs them",
+        "Run on the dev workspace's Lakebase (PostgreSQL 18.7) on 2026-12-10 by `scripts/workspace_graph.py --run` (an operator-run serverless job, resources deleted afterwards; umf-truss 0.0.57 and then 0.0.58, which also passed `tests/graph` including its 10 native PostgreSQL tests locally). Under 0.0.57 `provision_graph` as the project owner failed with `ValueError: Selected psycopg/libpq/PostgreSQL tuple required` (Truss admitted server 18.6 only; Lakebase is 18.7). Under 0.0.58 the host is adopted and the install is refused: `ValueError: Truss install refused: InstallRefused third_party_grant (role_name=databricks_gateway, object_class=schema, phase=pre_ownership)`, raised by Truss before it takes ownership of the schema, leaving no `truss` schema and no Truss roles. The grant is not on `public` (its ACL lists `pg_database_owner`, PUBLIC and `databricks_superuser`) and `pg_default_acl` lists only `databricks_superuser` defaults, so where `databricks_gateway` holds it is not shown; that it is the same Lakebase grant behaviour as UMF issue 201 is a hypothesis, not observed. The script asserts that Bun runs and the owner connects and fails on the provision step; the version tuple, the refusal text, the ACLs and the unchanged schema are read from its printed output, not asserted. Not reached, so unprobed on Lakebase: Truss's roles, the catalog install, operations, the Databricks binding with a least-privilege role, and a re-run. The refusal text now names the role, object class and phase (`_refusal` in `batten.truss._provision`; before, only the code)",
         "Truss runs its catalog preparation with Bun, which must be on the host's path; a serverless job has none, the 2026-12-10 run installed the `pybun` 1.4.2 wheel from PyPI"
       ]
     },
@@ -753,7 +753,7 @@
         "tests/graph"
       ],
       "gaps": [
-        "Two providers: a SQLite file store, and Truss on PostgreSQL (`batten.truss.graph`, needs the `truss` extra: umf-truss 0.0.57 with umf-weft 0.4.59; run against a local PostgreSQL 18; on Lakebase it is refused by Truss's server-version check, see `graph-truss`)",
+        "Two providers: a SQLite file store, and Truss on PostgreSQL (`batten.truss.graph`, needs the `truss` extra: umf-truss 0.0.58 with umf-weft 0.4.59; run against a local PostgreSQL 18; on Lakebase `provision_graph` is refused with `third_party_grant` (`databricks_gateway`), see `graph-truss`)",
         "Property types are string, integer and boolean; lists, decimals and timestamps are not mapped to Truss",
         "History of a deleted entity is empty on Truss; the feed has it",
         "A graph and a relational table do not share a transaction",
@@ -808,7 +808,7 @@
         "No Arras host exists for Databricks: Arras ships no production server (only a loopback development host), and the host that mounts its operator surface has no owner yet (the interface it must meet is in the guide; a proposed smallest host is SD-008)",
         "Whether a person's forwarded Databricks token reaches a second app, and whether the Apps proxy forwards the person header, is not established",
         "Arras has no adapter over Batten tables",
-        "A durable backend is not available: Arras on Truss on Lakebase waits for Truss to admit PostgreSQL 18.7 (Lakebase's server; Truss admits 18.6, DocumentDrivenDX/truss#71), not for psycopg (ADR-017 is resolved on that point)"
+        "A durable backend is not available: Arras on Truss on Lakebase waits for Truss's install to accept Lakebase's schema grants (Truss 0.0.58 admits the 18.7 host but its install is refused with `third_party_grant`, `graph-truss`), not for psycopg (ADR-017 is resolved on that point)"
       ],
       "interface": {
         "id": "batten.ontology",
