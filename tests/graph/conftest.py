@@ -45,15 +45,24 @@ def truss_store(request: pytest.FixtureRequest) -> Iterator[Callable]:
 
     yield make
     with psycopg.connect(server.conninfo("postgres", database), autocommit=True) as db:
-        names = [
+        candidates = {roles.reader, roles.writer} | {
             r[0]
             for r in db.execute(
                 "SELECT rolname FROM pg_roles WHERE rolname LIKE 'truss\\_%'"
             )
+        }
+        # provision_graph may have failed before creating roles.reader/roles.writer;
+        # only drop roles that actually exist.
+        names = [
+            r[0]
+            for r in db.execute(
+                "SELECT rolname FROM pg_roles WHERE rolname = ANY(%s)",
+                [list(candidates)],
+            )
         ]
-        for role in (*names, roles.reader, roles.writer):
+        for role in names:
             db.execute(sql.SQL("DROP OWNED BY {}").format(sql.Identifier(role)))
-    for role in (*names, roles.reader, roles.writer):
+    for role in names:
         server.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
 
 

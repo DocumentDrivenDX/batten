@@ -25,7 +25,7 @@ def _truss() -> tuple[Any, Any, Any]:
         from truss import contracts, graph
     except ImportError:
         raise ImportError(
-            "the Truss graph provider needs umf-truss (the `umf-truss` extra)"
+            "the Truss graph provider needs umf-truss (the `truss` extra)"
         ) from None
     return truss, graph, contracts
 

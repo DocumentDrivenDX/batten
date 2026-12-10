@@ -31,7 +31,7 @@ and a `kind`:
 | messaging | `batten.messaging.channels/1` | shipped | `batten.messaging.sqlite` (local), `batten.postgres.messaging` (databricks) | CONTRACT-007 |
 | platform-assets | `batten.platform.assets/1` | shipped | `batten.platform.local` (local), `batten.postgres.platform` (databricks), `batten.platform.databricks` (databricks) | CONTRACT-010 |
 | service-binding | `batten.services.binding/1` | shipped | `batten.services.sqlite` (local), `batten.postgres.services` (local), `batten.postgres.services` (databricks) | CONTRACT-009 |
-| graph-data | `batten.data.graph/1` | shipped | `batten.graph.sqlite` (local) | CONTRACT-018 |
+| graph-data | `batten.data.graph/1` | shipped | `batten.graph.sqlite` (local), `batten.truss.graph` (local) | CONTRACT-018 |
 | ontology | `batten.ontology/1` | shipped | `batten.ontology.arras` (local) | CONTRACT-019 |
 | governed-data | `batten.data.catalog/1` | shipped | `batten.governed.sqlite` (local), `batten.governed.databricks` (databricks) | CONTRACT-017 |
 | scheduled-jobs | `batten.jobs.schedules/1` | shipped | `batten.jobs.sqlite` (local), `batten.jobs.databricks` (databricks) | CONTRACT-020 |
