@@ -1,5 +1,7 @@
 # Note/Task qualification
 
+`pins-20261209-postgres.json` is the list of SHA-256 pins the gate reads for the revised PostgreSQL packet members; it is an input to `gate.py`, not a receipt or evidence.
+
 The gate verifies every file in the durable Note/Task packet before it uses
 the prepared artifacts. The PostgreSQL hosts use the packet's macOS, Linux,
 and Databricks Apps runtime closures. The catalog Workers target uses the

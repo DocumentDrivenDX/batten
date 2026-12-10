@@ -189,6 +189,8 @@ def effects(tree: ast.AST, name: str) -> None:
             if (
                 text in {"sys.path", "os.environ", "os.getenv"}
                 and node not in deployment_inputs
+                # The launcher reads no variable by name: it forwards its own environment,
+                # whole, to the fixture processes it starts.
                 and (name, text)
                 != ("scripts.note_task_gate.catalog_apps_launcher", "os.environ")
             ):

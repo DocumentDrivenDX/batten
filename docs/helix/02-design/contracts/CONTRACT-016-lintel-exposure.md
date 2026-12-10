@@ -31,8 +31,7 @@ reach data. This records current behavior; it adds none.
 
 The adapter exposes read and command operations through Lintel (GraphQL and Relay from
 UMF). It is a transport. It does not authenticate, store data, define operations or
-choose which are public. PostgreSQL qualification pins `lintel-api==0.1.0a6`.
-Prepared D1 API 3 requires the `lintel-api==0.1.0a8` D1 profile validator.
+choose which are public. Both compositions pin `lintel-api==0.1.0a8`, the version CI tests the PostgreSQL and D1 paths against; a6 is no longer tested. Prepared D1 API 3 requires the a8 D1 profile validator.
 
 ## Normative Surface
 

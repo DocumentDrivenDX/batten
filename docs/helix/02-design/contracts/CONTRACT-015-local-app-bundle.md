@@ -142,8 +142,9 @@ static assets. The renderer receives a projection of the portable app with
 sample rows removed. It obtains record data from the actor-scoped snapshot
 operation. The original UMF member is retained for compilation and hashing.
 
-For first use, pass --init and the independently reviewed SHA-256 of
-manifest.json via --prepared-sha256. The local store records that admission.
+For first use, pass --init, the independently reviewed SHA-256 of
+manifest.json via --prepared-sha256, and the approved install plan via
+--postgres-install with its digest in --postgres-install-sha256. The local store records that admission.
 Afterward, batten run FILE starts the app on loopback using the installed
 admission. A changed manifest requires a separate local initialization, or
 re-admission: `--readmit` with the new manifest's reviewed digest admits it on the

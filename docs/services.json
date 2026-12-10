@@ -578,7 +578,7 @@
         "tests/d1/test_d1_lintel.py"
       ],
       "gaps": [
-        "The D1 path requires Lintel 0.1.0a8. The prior catalog dependency 0.1.0a6 admits the PostgreSQL path.",
+        "Both the PostgreSQL and D1 paths pin and are tested against `lintel-api==0.1.0a8` (the D1 path requires it); 0.1.0a6 is no longer tested.",
         "Approval Desk GraphQL mounting is open (see ROADMAP)"
       ]
     },

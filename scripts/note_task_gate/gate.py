@@ -55,7 +55,7 @@ def response(*args, **kwargs):
 
 def verify(packet):
     pins = read(HERE / "packet-20261111.json")
-    revised = read(HERE / "packet-20261209-postgres.json")
+    revised = read(HERE / "pins-20261209-postgres.json")
     initial = "postgres/fixture-deployment.json"
     if sha(packet / initial) == revised[initial]:
         pins = {**pins, **revised}

@@ -12,11 +12,11 @@ Databricks Apps default, and the example approval desk end to end on a real pgse
 PostgreSQL 18 cluster with Playwright browser scenarios on Python 3.13. Python 3.12
 is permitted by the package metadata but is not tested in CI.
 
-Batten ships **standalone** for now. It depends on UMF, Weft and pgserver only. An Arras
+Batten ships **standalone** for now. The runtime needs pgserver and the PostgreSQL drivers; compiling an application needs UMF and Weft (the `authoring` extra of `novirhyza-batten-local`). An Arras
 ontology adapter ships behind a port but has not run against a live Arras, and the Truss
 graph provider is not built (see the [roadmap](ROADMAP.md)). An optional Lintel GraphQL
-exposure ships as the `lintel` extra of `novirhyza-batten-local`; see
-[its README](packages/batten-local/README.md).
+exposure ships as `novirhyza-batten-lintel` (the `lintel` extra of `novirhyza-batten-local` selects it); see
+[its README](packages/batten-lintel/README.md).
 
 Beyond the operation host, the SDK ships capabilities an application declares and the
 operator binds: secrets, network egress, scheduled jobs and background runs, notifications,
@@ -58,7 +58,9 @@ All distributions share one version and one `v*` release tag.
 |---|---|---|
 | `novirhyza-batten` | `batten.contracts`, `batten.runtime`, `batten.tables`, `batten.asgi`, `batten.capabilities` and one module per capability (`batten.jobs`, `batten.notify`, `batten.messaging`, `batten.vector`, `batten.model`, `batten.permissions`, and the rest in [SERVICES.md](docs/SERVICES.md)) | Operation contracts, host runtime, table port, ASGI transport and app registry, and the declared-capability modules with their local providers |
 | `novirhyza-batten-storage` | `batten.storage` | Portable object storage and a managed local filesystem store; no dependencies |
-| `novirhyza-batten-local` | `batten.hosting.local`, `batten.umf_postgres`, `batten.lintel` (`lintel` extra) | Local host, UMF/Weft table provider on pgserver PostgreSQL 18, optional Lintel adapter |
+| `novirhyza-batten-local` | `batten.hosting.local`, `batten.hosting.databricks`, `batten.umf_postgres` | Local and Databricks hosts and the prepared PostgreSQL 18 provider (pgserver locally). Compiling needs the `authoring` extra |
+| `novirhyza-batten-d1` | `batten.d1` | Prepared UMF execution on Cloudflare D1 (tested against local sqlite3 only; see [SERVICES.md](docs/SERVICES.md)) |
+| `novirhyza-batten-lintel` | `batten.lintel` | Optional Lintel GraphQL adapter (`[d1]` extra for D1); `novirhyza-batten-local[lintel]` selects it for PostgreSQL |
 | `novirhyza-batten-approval-desk` | `approval_desk` | The example app (`batten-approval` command) |
 
 ## Development
