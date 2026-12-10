@@ -19,8 +19,11 @@ REASON = (
 TRADE_OFF = (
     "Tolerating them means databricks_gateway and databricks_reader_<oid> can read every "
     "Truss table, databricks_writer_<oid> can create objects in the `truss` schema, and "
-    "databricks_superuser holds those privileges with grant option. Truss still refuses any "
-    "other role"
+    "databricks_superuser holds those privileges with grant option, so a member of it can "
+    "re-grant them to a third party after install; Truss does not re-check this at runtime. "
+    "Truss still refuses any other role at install time. A login_role must not itself be a "
+    "member of databricks_reader_<oid>, databricks_writer_<oid> or databricks_superuser, or "
+    "it inherits these privileges regardless of its own grants"
 )
 
 HINT = (
@@ -43,9 +46,9 @@ def lakebase_grantees(connection: Any) -> tuple[str, ...]:
     """The four platform roles of the connected database, each verified to exist. Refuses
     (ValueError) when any is missing, as on a database that is not Lakebase's."""
     row = connection.execute(
-        "SELECT oid FROM pg_database WHERE datname = current_database()"
+        "SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()"
     ).fetchone()
-    if row is None or not isinstance(row[0], int):
+    if row is None or type(row[0]) is not int or row[0] <= 0:
         raise ValueError("the current database's identity was not found")
     names = (
         "databricks_gateway",
@@ -56,7 +59,7 @@ def lakebase_grantees(connection: Any) -> tuple[str, ...]:
     found = {
         r[0]
         for r in connection.execute(
-            "SELECT rolname FROM pg_roles WHERE rolname = ANY(%s)", [list(names)]
+            "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(%s)", [list(names)]
         )
     }
     missing = [name for name in names if name not in found]

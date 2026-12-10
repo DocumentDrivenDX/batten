@@ -100,9 +100,12 @@ transaction; each must exist, or the call is refused and Truss is not asked. It 
 default, never implied, and is not applied to a local PostgreSQL unless you pass it. What you
 accept: `databricks_gateway` and `databricks_reader_<oid>` can read every Truss table,
 `databricks_writer_<oid>` can create objects in the `truss` schema, and `databricks_superuser`
-holds those privileges with grant option. Truss still refuses any other role. The call returns a
-`GraphInstall` naming the roles tolerated and why, logged as `batten.truss`, and Truss keeps its
-own evidence of them in the installation.
+holds those privileges with grant option, so a member of it can re-grant them to a third party
+after install; Truss does not re-check this at runtime. Truss still refuses any other role at
+install time. Your `login_role` must not itself be a member of `databricks_reader_<oid>`,
+`databricks_writer_<oid>` or `databricks_superuser`, or it inherits these privileges regardless
+of its own grants. The call returns a `GraphInstall` naming the roles tolerated and why, logged
+as `batten.truss`, and Truss keeps its own evidence of them in the installation.
 
 On a deployed Databricks host the release declares `graph_data`, the operator supplies
 `DatabricksBindings(graph=graph_binding(deployment, dsn))` (`batten.hosting.databricks._graph`),

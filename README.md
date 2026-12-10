@@ -14,8 +14,9 @@ is permitted by the package metadata but is not tested in CI.
 
 Batten ships **standalone** for now. The runtime needs pgserver and the PostgreSQL drivers; compiling an application needs UMF and Weft (the `authoring` extra of `novirhyza-batten-local`). An Arras
 ontology adapter ships behind a port but has not run against a live Arras. Graph data on
-Truss (`batten.truss.graph`, the `truss` extra of `novirhyza-batten-local`) has run only
-against a local PostgreSQL 18, never Lakebase (see the [roadmap](ROADMAP.md)). An optional Lintel GraphQL
+Truss (`batten.truss.graph`, the `truss` extra of `novirhyza-batten-local`) has run against a
+local PostgreSQL 18 and, with an operator setting that accepts Lakebase's platform grant roles,
+against Lakebase (see the [roadmap](ROADMAP.md)). An optional Lintel GraphQL
 exposure ships as `novirhyza-batten-lintel` (the `lintel` extra of `novirhyza-batten-local` selects it); see
 [its README](packages/batten-lintel/README.md).
 

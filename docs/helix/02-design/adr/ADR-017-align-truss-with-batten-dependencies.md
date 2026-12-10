@@ -109,5 +109,9 @@ exposes that as `provision_graph(tolerate_lakebase_platform_grantees=True)`, off
 accepting exactly those four roles (the oid read from the database, each verified to exist).
 The accepted trade-off: the gateway and reader roles can read every Truss table, the writer role
 can create objects in the `truss` schema, `databricks_superuser` holds grant option, and Truss
-still refuses any other role. `scripts/workspace_graph.py` ran the install and the graph
-operations on Lakebase with it on 2026-12-10.
+still refuses any other role **at install time**. Truss does not re-scan grants at runtime, so a
+member of `databricks_superuser` can re-grant Truss privileges to a third party after install
+without Truss detecting or refusing it; an operator's `login_role` must not itself be a member of
+`databricks_reader_<oid>`, `databricks_writer_<oid>` or `databricks_superuser`, or the runtime
+role inherits these privileges regardless of its own grants. `scripts/workspace_graph.py` ran the
+install and the graph operations on Lakebase with it on 2026-12-10.
