@@ -43,7 +43,18 @@ def capabilities(
 
     Actions run in one `SERIALIZABLE` transaction under a global advisory lock. The worker
     starts from a snapshot, selector effects are evaluated in the database at their
-    position, and predicate reads are protected by serializable isolation."""
+    position, and predicate reads are protected by serializable isolation.
+
+    A profile `/1` worker (not `multi`) applies one change per action with none of `tx/2`'s
+    `issued_at`, retention or stepping, so it names no UMF protocol or profile."""
+    if not multi:
+        return {
+            "protocol": None,
+            "isolation": "serializable",
+            "evaluation": "external-snapshot",
+            "profiles": [],
+            "supports_step": False,
+        }
     return {
         "protocol": "umf.actions.tx/2",
         "isolation": "serializable",
@@ -51,12 +62,12 @@ def capabilities(
         "predicate_protection": "predicate",
         "profiles": [
             "umf.actions.tx/2",
-            *(["umf.actions.sets/1"] if multi else []),
+            "umf.actions.sets/1",
             *(["umf.actions.emit/1"] if emits else []),
         ],
         "retention_ms": int(retention.total_seconds() * 1000),
         "future_skew_ms": int(future_skew.total_seconds() * 1000),
-        "supports_step": True,
+        "supports_step": multi,
     }
 
 

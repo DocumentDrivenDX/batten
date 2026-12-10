@@ -201,7 +201,7 @@ class AppWorkerPostgres(GuardedPostgres):
             )
 
     def executor_capabilities(self) -> dict[str, Any]:
-        """What this executor guarantees (`umf.actions.tx/2`, CONTRACT-911), for admission."""
+        """What this executor guarantees (`umf.actions.tx/2`, CONTRACT-911, on `/2`), for admission."""
         return capabilities(
             self.multi, bool(self.channels), self.retention, self.future_skew
         )

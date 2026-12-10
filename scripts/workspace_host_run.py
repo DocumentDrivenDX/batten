@@ -21,7 +21,7 @@ from workspace_host_names import (
     remote,
     workspace,
 )
-from workspace_stores import databricks
+from workspace_stores import check_profile, databricks
 
 
 def sync(profile: str, names: HostNames, root: Path) -> None:
@@ -140,13 +140,26 @@ def run_job(profile: str, names: HostNames, steps: list[dict[str, object]]) -> i
             }
         ],
     }
-    databricks(profile, "jobs", "submit", "--json", json.dumps(body), check=False)
-    runs = json.loads(databricks(profile, "jobs", "list-runs", "--limit", "25"))
-    listed = next((r for r in runs if r.get("run_name") == body["run_name"]), None)
-    if listed is None:
-        print("the submitted run is not among the last 25 listed")
-        return 1
-    run = json.loads(databricks(profile, "jobs", "get-run", str(listed["run_id"])))
+    # A failed run still exits non-zero but prints the run; nothing on stdout is a CLI error.
+    done = subprocess.run(
+        [
+            "databricks",
+            "--profile",
+            check_profile(profile),
+            "-o",
+            "json",
+            "jobs",
+            "submit",
+            "--json",
+            json.dumps(body),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if not done.stdout.strip():
+        raise RuntimeError(f"jobs submit printed no run: {done.stderr.strip()[:300]}")
+    run_id = json.loads(done.stdout)["run_id"]  # submit waits and prints the run
+    run = json.loads(databricks(profile, "jobs", "get-run", str(run_id)))
     out = json.loads(
         databricks(
             profile,
