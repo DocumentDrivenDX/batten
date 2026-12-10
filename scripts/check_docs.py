@@ -101,6 +101,16 @@ def stale_tables(root: Path) -> list[str]:
     return [] if result.returncode == 0 else [result.stderr.strip() or "SERVICES.md"]
 
 
+def stale_api_reference(root: Path) -> list[str]:
+    result = subprocess.run(
+        [sys.executable, "scripts/api_reference.py", "--check"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+    )
+    return [] if result.returncode == 0 else [result.stderr.strip() or "api-reference"]
+
+
 def problems(root: Path) -> list[str]:
     files = tracked(root, "*.md")
     return (
@@ -108,6 +118,7 @@ def problems(root: Path) -> list[str]:
         + contract_ids(root)
         + unpublished(root)
         + stale_tables(root)
+        + stale_api_reference(root)
     )
 
 
