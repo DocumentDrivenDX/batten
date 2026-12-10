@@ -81,10 +81,15 @@ def refused(
     rejection. Before COMMIT everything else rolled back for certain (`/2`: `unavailable`, with
     `backpressure` for pressure that a retry with the same key can clear and `effects_rejected`
     for what the worker or its preparation got wrong); from COMMIT on, the outcome is unknown."""
-    if isinstance(error, psycopg.errors.ForeignKeyViolation):
-        return OperationOutcome("precondition_failed", key, {}, "FOREIGN_KEY")
-    if isinstance(error, psycopg.errors.UniqueViolation):
-        return OperationOutcome("precondition_failed", key, {}, "DUPLICATE_KEY")
+    if isinstance(
+        error, psycopg.errors.ForeignKeyViolation | psycopg.errors.UniqueViolation
+    ):
+        code = (
+            "FOREIGN_KEY"
+            if isinstance(error, psycopg.errors.ForeignKeyViolation)
+            else "DUPLICATE_KEY"
+        )
+        return OperationOutcome("precondition_failed", key, {}, code)
     if isinstance(error, MessagingError):
         if multi and error.code == "limit_exceeded":
             return OperationOutcome("unavailable", key, {}, "backpressure")
@@ -93,6 +98,13 @@ def refused(
             key,
             {},
             ("effects_rejected" if multi else error.code),
+        )
+    if isinstance(
+        error, (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected)
+    ):
+        # PostgreSQL rolled back, also when this is the COMMIT: nothing was written.
+        return OperationOutcome(
+            "unavailable", key, {}, "backpressure" if multi else "serialization_failure"
         )
     if read or (multi and not committing):
         code = "provider_unconfirmed"

@@ -106,7 +106,7 @@ The `app-data` binding in the pinned host document names its provider:
 
 For Lakebase the document pins which endpoint the app's service principal may mint credentials
 for. At start `PGHOST`, `PGDATABASE` and `ENDPOINT_NAME` must equal the pin, `PGUSER` must be
-`DATABRICKS_CLIENT_ID`, and `PGPASSWORD` or `BATTEN_DATABASE_URL` must be unset. The cohort of a
+`DATABRICKS_CLIENT_ID`, and `PGPASSWORD` or `BATTEN_DATABASE_URL` must be unset. The Apps runtime sets `PGHOST`, `PGDATABASE` and `PGUSER` for a database resource and not `ENDPOINT_NAME`: set it in `app.yaml` (run on the dev workspace, 2026-12-09). The cohort of a
 Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-local[lakebase]`).
 
 - **Credential.** `LakebaseCredentials` mints with `generate_database_credential`, caches the
@@ -140,3 +140,8 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   shared by every database of a branch.
 - **No permission key.** Nothing here can be requested by an application; minting a credential
   is host plumbing and the endpoint is approved by pinning the host document.
+
+
+## Reference
+
+Every public name of `batten.contracts` and `batten.runtime` is in the [API reference](api-reference.md). The PostgreSQL stores of a deployed host are in [PostgreSQL stores](postgres-services.md).

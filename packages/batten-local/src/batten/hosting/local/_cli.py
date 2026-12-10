@@ -115,6 +115,16 @@ def _check_install_args(args: argparse.Namespace, *, prepared: bool) -> None:
         )
 
 
+def _refuse_worker_options(args: argparse.Namespace) -> None:
+    """Options that only a bundle with a prepared worker honours fail closed elsewhere."""
+    for given, flag in (
+        (args.profile, "--profile"),
+        (args.allow_ungated_network, "--allow-ungated-network"),
+    ):
+        if given:
+            raise ValueError(f"{flag} applies only to a bundle with a prepared worker")
+
+
 async def _run(args: argparse.Namespace) -> int:
     files = archive_files(args.bundle)
     _check_install_args(
@@ -122,6 +132,7 @@ async def _run(args: argparse.Namespace) -> int:
     )
     if "worker.mjs" in files or args.readmit:
         return await run_bundled_app(args, files)
+    _refuse_worker_options(args)
     if args.prepared is not None:
         return await run_prepared(args)
     if args.prepared_sha256 is not None or args.actor is not None:
@@ -232,6 +243,18 @@ def main() -> None:
         "--postgres-install", type=Path, help="build-issued SQL installation plan"
     )
     run.add_argument("--postgres-install-sha256")
+    run.add_argument(
+        "--profile",
+        type=Path,
+        action="append",
+        help="operator profile layer for secrets and connections (repeatable; later wins)",
+    )
+    run.add_argument(
+        "--allow-ungated-network",
+        action="store_true",
+        help="local development only: run hooks on Node 22.13+ that does not deny the network "
+        "(egress allowlists are then not enforced at the process boundary)",
+    )
     run.add_argument("--actor")
     run.add_argument("--operation")
     run.add_argument("--inputs", default="{}")

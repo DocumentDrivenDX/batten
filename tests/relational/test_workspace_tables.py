@@ -96,13 +96,19 @@ EXTERNAL_REASON = (
 )
 
 
+def external_authority(error: BaseException) -> bool:
+    return isinstance(error, CatalogError) and "external-authority-present" in str(
+        error
+    )
+
+
 def refused(error: BaseException) -> None:
     """Report a known Lakebase refusal as an expected failure, anything else as itself."""
-    if isinstance(error, CatalogError) and "external-authority-present" in str(error):
+    if external_authority(error):
         pytest.xfail(EXTERNAL_REASON)
-    if isinstance(
-        error, psycopg.errors.DuplicateObject
-    ):  # an earlier attempt made the roles
+    if isinstance(error, psycopg.errors.DuplicateObject) and any(
+        map(external_authority, INSTALLED)
+    ):  # the refused attempt left its roles behind
         pytest.xfail(EXTERNAL_REASON)
     pytest.fail(f"install failed: {error!r}")
 

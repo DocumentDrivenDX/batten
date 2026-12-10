@@ -15,9 +15,7 @@
       "tests": [
         "tests/contracts"
       ],
-      "gaps": [
-        "No per-name API reference"
-      ]
+      "gaps": []
     },
     {
       "id": "runtime",
@@ -33,9 +31,7 @@
       "tests": [
         "tests/runtime/test_host.py"
       ],
-      "gaps": [
-        "No per-name API reference"
-      ]
+      "gaps": []
     },
     {
       "id": "tables",
@@ -126,7 +122,8 @@
       "gaps": [
         "Loopback development identities only; no organisation groups or production authentication",
         "Group claims are proposed in CONTRACT-001, not built",
-        "The Databricks provider (`batten.hosting.databricks.identity`) has not run on a Databricks app, so Databricks is not recorded as a provider host; the identity probe has not been run",
+        "Databricks: `DatabricksIdentities` served requests as an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) in both `headers` and `token` verification: the forwarded person resolved to the roster, a member's `read` was allowed and `write` refused, and the proxy overwrote a client-sent `X-Forwarded-Email`. The access token is 1,264 bytes; the 256-byte header limit refused every request in `token` mode until the limit for that header was raised",
+        "The script always sends a bearer, so how the proxy treats a request without one was not exercised; a POST without the App's `Origin` is refused by the gate; a health check without identity headers is refused as `absent`",
         "Per-operation grants on Databricks come from the roles an action declares; an action with a `policy` authorization is left to the hosted worker"
       ],
       "interface": {
@@ -137,6 +134,13 @@
         {
           "host": "local",
           "name": "batten.asgi",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
+          "name": "batten.hosting.databricks.identity",
           "majors": [
             1
           ]
@@ -180,7 +184,7 @@
         "tests/storage"
       ],
       "gaps": [
-        "Only the local POSIX provider is recorded. The Unity Catalog Volumes adapter supports Files API 3.0 (Beta) and 2.0, chosen by the host. On the dev workspace (2026-12-08) 3.0 is switched off (PERMISSION_DENIED, \"not enabled\"), so its conditional writes and multipart upload are unproven and refused. The 2.0 path ran end to end there (write, stat, range, overwrite, streamed write, list, delete) but offers read_range only: no ETag or version, no conditional writes, no multipart, no atomic publication (a read during an overwrite can break off). Not yet recorded as a provider because no Databricks app has used it and the person-token path is unprobed"
+        "Run on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`) with the signed-in person's token, Files API 2.0 only: write, stat, range read, overwrite, streamed write, list and delete work, as do 3 MB and 48 MB objects (a single write is capped at the host's max_part_bytes, `limit_exceeded` above it). The provider offers read_range only: no ETag or version, conditional writes and multipart are refused as `unsupported`, and a read during an overwrite can break off. Files API 3.0 is switched off there (PERMISSION_DENIED \"not enabled\"), so its conditional writes and multipart upload stay unproven and refused. The same script asserts that the platform ignores `If-None-Match` on 2.0 and that `overwrite=false` is an atomic create-only (one winner of eight concurrent writes, the rest 409); the adapter does not use it. Not run inside a Databricks app (the app's service-principal credential is unprobed)"
       ],
       "interface": {
         "id": "batten.storage.objects",
@@ -190,6 +194,13 @@
         {
           "host": "local",
           "name": "batten.storage.local",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
+          "name": "batten.databricks.volumes",
           "majors": [
             1
           ]
@@ -232,7 +243,6 @@
         "tests/umf_postgres"
       ],
       "gaps": [
-        "No standalone provider README",
         "Hosted PostgreSQL by DSN and Lakebase (HostedTables, tables-migrate); tested against a TLS fake on native PostgreSQL; the multi-row worker ran on Lakebase over a plain DSN (scripts/workspace_actions.py), and the HostedConnection path has not run on a workspace"
       ]
     },
@@ -273,8 +283,8 @@
         "tests/identity"
       ],
       "gaps": [
-        "`DatabricksIdentities` itself has not served a request on a Databricks app. `scripts/probes/identity_probe.py` ran on the dev workspace (2026-12-07): the Apps proxy sets `x-forwarded-email`, `x-forwarded-user` (`<digits>@<digits>`), `x-forwarded-preferred-username` and `x-forwarded-access-token` (a JWT), and overwrites a client-sent `X-Forwarded-Email`; the workspace SCIM `Me` endpoint accepted the forwarded token",
-        "Only a request through the Apps proxy is trusted: the container port is not shown to be unreachable from other workloads in the workspace, so `headers` verification still trusts the network path"
+        "Only a request through the Apps proxy is trusted (the identity results of the 2026-12-09 run were observed by hand: the script asserts nothing and the call sequence is not committed), and whether another workload can reach an App's container port is not settled. Two Apps in `scripts/workspace_host.py` on the dev workspace (2026-12-09) reported the same container address and a request to it from one App reached that App's own listener, so containers appear to be in separate network namespaces; a connection to another workload's container was not found, and no address range was scanned. The check used `/probe/dial`, which the committed flow leaves off (set `BATTEN_PROBE_DIAL=1` in that App's environment to repeat it). `headers` verification still trusts the network path",
+        "The deployed host ran as an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) on a Lakebase project with the permission ledger, the realtime relay and the send ledger, behind the approval app: it submitted its requests, refused to start while they were pending and served after approval. The Studio worker was a stand-in, so no operation was invoked in this run. The run found and fixed three defects the fakes had not shown (the host-built permission ledger and the host-built realtime broker were each refused as a second one, and the identity token limit above). The Apps runtime does not set `ENDPOINT_NAME` for a database resource, so `app.yaml` must; and an App keeps its virtual environment between deployments, so a local wheel of an unchanged version is not reinstalled"
       ]
     },
     {
@@ -317,8 +327,8 @@
         "tests/local/test_local_jobs.py"
       ],
       "gaps": [
-        "Databricks backend tested against a fake of the SDK's jobs API, not a workspace",
-        "The Databricks job entry point and its service-principal admission are untested against a workspace and the generated worker (empty service-principal email unverified)",
+        "The Databricks backend ran on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): create and reset of jobs, an idempotent start (the token returns the same run), a serverless notebook-free python run with the run key and starter read back, cancel, and an unknown run answered as none. Serverless needs job-level `environments`, passed as `job_settings`. A job runs as its creator; `run_as` an app's service principal is refused (PERMISSION_DENIED) unless the creator holds `servicePrincipal.user` on it, which the app's creator does not get automatically",
+        "The Databricks job entry point (`batten-databricks job`, a wheel task) and its service-principal admission are untested against a workspace and the generated worker: no job ran as a service principal (empty service-principal email unverified)",
         "Declared hooks are banned on Databricks, so deployed apps start runs only from schedules or operators",
         "Local runs are one admitted operation, bounded by the host's per-call timeout",
         "A recurring local schedule needs a running host or a script that calls the supervisor's tick; no cron command exists",
@@ -346,7 +356,7 @@
       "gaps": [
         "The HTTPS backend is tested against a fake transport only; no vendor's request schema was checked",
         "SMTP is tested against a local sink, not a real relay",
-        "The PostgreSQL send ledger and the Databricks host admission of notification channels have not run on a workspace"
+        "No notification was delivered through a composed host binding on a workspace (the host admitted channels over the send ledger in an App, 2026-12-09, `scripts/workspace_host.py`)"
       ]
     },
     {
@@ -406,7 +416,7 @@
         "tests/realtime"
       ],
       "gaps": [
-        "Without a relay the broker is single-process; the PostgreSQL relay is a polled table (about two queries a second per instance with a viewer), tested on native PostgreSQL only"
+        "Without a relay the broker is single-process; the PostgreSQL relay is a polled table (about two queries a second per instance with a viewer), tested on native PostgreSQL and observed once between two different Apps on one Lakebase database (2026-12-09, by hand, not asserted)"
       ]
     },
     {
@@ -426,7 +436,7 @@
         "tests/governed"
       ],
       "gaps": [
-        "Databricks executor not run against a workspace"
+        "Run on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`) through a serverless SQL warehouse with a person's token: typed insert, select by equality and IS NULL, update and delete on a scratch table; a missing table surfaces as `unavailable`. The permission-denied mapping and a cold warehouse past the 30 s wait were not exercised"
       ]
     },
     {
@@ -508,7 +518,7 @@
         "tests/lab"
       ],
       "gaps": [
-        "The Databricks bundle provider, its workspace adapter, the operator CLI and the PostgreSQL ledger have not run on a Databricks workspace"
+        "The Databricks bundle provider and workspace adapter ran on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`) with the real `databricks bundle deploy` (the probe sets `DATABRICKS_BUNDLE_ENGINE=direct` so the CLI downloads no Terraform) and a SQLite ledger: create, the init job, a plan of none after apply, drift and `deployment_stale`, healing, and recover. `batten-databricks platform` itself and the PostgreSQL ledger have not run together: Lakebase answers only inside the workspace, so the command cannot run from a workstation"
       ]
     },
     {
@@ -629,10 +639,10 @@
         "tests/platform_assets"
       ],
       "gaps": [
-        "Databricks is recorded as a host for the PostgreSQL deployment ledger only (batten.postgres.platform: shared claims, append-only receipts, the ownership lease; its store tests ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API)). The Databricks bundle provider (`batten.platform.databricks`) has not run on a Databricks workspace",
+        "Databricks is recorded as a host for the PostgreSQL deployment ledger only (batten.postgres.platform: shared claims, append-only receipts, the ownership lease; its store tests ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API)). The Databricks bundle provider (`batten.platform.databricks`) ran on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): schema, volume and job deployed by the CLI, the init phase run once, staleness caught by hash (a changed job makes the plan an update and an apply with the earlier hash is refused), and a receipt recovered, with a SQLite ledger. `batten-databricks platform` and the PostgreSQL ledger have not run together there (Lakebase is private-linked)",
         "No destroy, ownership transfer or schema migration; removing an app retains its assets, and the Databricks provider has no delete path",
         "Initialization is minimal: one provider-run step per phase (a job in the bundle) and no migration phases",
-        "Plans are checked for staleness by a hash of the markers and live job, pipeline, schema and volume state the provider reads, not by native object versions",
+        "Plans are checked for staleness by a hash of the markers, the settings of each live job and pipeline, and the definition of each schema and volume (name, owner, comment, properties, storage and predictive-optimization setting; timestamps are excluded) that the provider reads, not by native object versions",
         "Audit of a deployment is the receipt and the plan, apply, recover and phase frames given to the service's audit callback; there is no separate audit stream",
         "Receipts are signed with an operator key shared by the deployer and the application, not by an external attestation service",
         "Approval is the plan hash and kinds the operator passes to the CLI; it is not read from the permission ledger"
@@ -652,6 +662,13 @@
         {
           "host": "databricks",
           "name": "batten.postgres.platform",
+          "majors": [
+            1
+          ]
+        },
+        {
+          "host": "databricks",
+          "name": "batten.platform.databricks",
           "majors": [
             1
           ]
@@ -816,7 +833,7 @@
         "tests/governed"
       ],
       "gaps": [
-        "Databricks SQL is tested against a fake of the statement execution API, not a workspace",
+        "Databricks SQL ran against a serverless warehouse on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): reads and writes of declared columns with equality and IS NULL filters, parameters kept as values; a missing table is `unavailable`. The permission-denied mapping (needs a principal without grants) and a warehouse starting cold were not exercised",
         "The host must supply each person's own platform token; Batten does not obtain or refresh it",
         "Version 1 reads and writes by declared columns and equality filters only; no free-form SQL, joins or aggregates",
         "The local provider emulates platform grants in a SQLite file; it is not Unity Catalog",
@@ -860,7 +877,7 @@
         "tests/jobs"
       ],
       "gaps": [
-        "Databricks schedules cannot express a cron that restricts both day-of-month and weekday, or an interval off the minute or hour grid (unsupported_schedule)",
+        "Databricks schedules cannot express a cron that restricts both day-of-month and weekday, or an interval off the minute or hour grid (unsupported_schedule). A `*/5 * * * *` schedule fired and started a run on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`), and pause and resume work; the platform minimum interval was not probed",
         "Owner confirmation of a schedule is not implemented"
       ],
       "interface": {
@@ -944,7 +961,7 @@
         "Only SMTP and a generic HTTPS JSON backend ship; no vendor adapter and no OAuth-flow backend",
         "Idempotency keys survive a restart only with the PostgreSQL send ledger, which the local host does not build; the local ledger is in memory",
         "Delivery is at-least-once: a crash after the provider accepted can send again once the claim lease ends",
-        "The PostgreSQL send ledger (batten.postgres.notify) is the Databricks provider of the idempotency and rate state: its store tests (claims, lease reclaim, rate windows) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). The Databricks host admitting channels over it has not run on a workspace, and whether an app can reach a mail or chat API through the workspace egress policy is unmeasured",
+        "The PostgreSQL send ledger (batten.postgres.notify) is the Databricks provider of the idempotency and rate state: its store tests (claims, lease reclaim, rate windows) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). The host admitting channels over it ran as an App on the dev workspace (`scripts/workspace_host.py`, 2026-12-09): the send ledger's claim, commit, replay and content-mismatch ran on Lakebase through the host's own binding, but no notification was delivered through a composed host binding. From that App a probe route's direct HTTPS transport call completed and `smtp.gmail.com` accepted connections on ports 25, 465 and 587 (the probe read the banner and sent `QUIT` on ports 25 and 587, no mail, no credentials); the workspace egress policy was the default, so a restrictive policy is unmeasured",
         "Windows in the PostgreSQL ledger are fixed buckets, so a ceiling may admit up to twice its count across a bucket boundary",
         "Recipients are single identities; groups are not built",
         "Delivery tracking beyond accepted or refused is outside version 1"
@@ -995,8 +1012,8 @@
       ],
       "gaps": [
         "The local host runs one process with no relay; `publish` returns the viewers reached on the publishing instance only, so 0 does not mean nobody is watching",
-        "On several Databricks instances a message is held in the store schema for up to 30 s so other instances can deliver it, and a message purged before an instance read it is lost without a signal. The relay's store tests (batten.postgres.realtime) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API); no relay ran with several App instances, so cross-instance delivery on a workspace is unmeasured",
-        "Realtime is wired into the deployed Databricks host and tested there with fakes only; the event stream on Databricks Apps never ran, so the proxy's handling of a long-lived event stream is unmeasured. Only the PostgreSQL relay is recorded as a Databricks provider; `batten.realtime.sse` is not",
+        "On several Databricks instances a message is held in the store schema for up to 30 s so other instances can deliver it, and a message purged before an instance read it is lost without a signal. The relay's store tests (batten.postgres.realtime) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API); the relay also ran in the deployed host: on the dev workspace (2026-12-09, `scripts/workspace_host.py`) two different Apps (one in `headers`, one in `token` verification, not replicas of one App) shared one Lakebase database; a message published through one App's route returned `relayed: true`, which only means the publisher wrote the relay row, and a separate stream watch on the other App was compared by hand and showed it within a few seconds; no assertion or timing is scripted (observed by hand)",
+        "The Apps proxy flushes each event as it is written (events written every 10 s arrived every 10 s) and holds a stream idle for at least 120 s, but closes every connection after about 300 s, with or without traffic (a stream with an event every 60 s ended at 301 s). A viewer must reconnect, and a message sent while it is away is not replayed (delivery is at-most-once)",
         "Payload types are checked by a host validator or as bounded JSON, not by UMF types",
         "The browser client does not yet subscribe; browser-client is designed only"
       ],
@@ -1043,7 +1060,7 @@
         "tests/secrets"
       ],
       "gaps": [
-        "Databricks source takes a caller-supplied client; none is tested against a workspace",
+        "Databricks source takes a caller-supplied client. On an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) the App's service principal read a scope secret through the SDK (`secrets.get_secret`, granted by the App's secret resource) and the value equalled the one injected as an environment variable; a missing key raises `ResourceDoesNotExist`, so the supplied `get` must turn that into None. The source also ran against a real scope through the SDK from the operator's machine (2026-12-09, `scripts/workspace_data_plane.py --run`): read, a missing key and a deleted key. The SDK raises the same NotFound for a missing scope and a missing key, so a `get` that maps NotFound to None hides a misnamed scope. Not run with `dbutils.secrets.get`",
         "Cloudflare source is covered by capability composition tests; a managed Workers host binding remains unqualified",
         "Hooks receive the context, but the approval desk defines none"
       ],
@@ -1086,7 +1103,7 @@
         "tests/network"
       ],
       "gaps": [
-        "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness. On a Databricks app (probe run on the dev workspace, 2026-12-07) public names resolved only to public addresses, TLS 1.3 connected to port 443 and no proxy variable was set, so the address policy is compatible there; the workspace's own egress policy was not exercised",
+        "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness. On a Databricks app (dev workspace, 2026-12-07 and 2026-12-09) public names resolved to public addresses, no proxy variable was set, TLS connected on 443 and a probe route called the repository's `HttpsTransport()` directly and completed a request to a public host; the deployment declares no egress, so the host's own egress binding was not exercised and no Databricks provider is recorded. A dial to example.com on port 5432 failed with network unreachable, most likely a missing IPv6 route; it shows nothing about egress policy. The workspace policy was the default and was not changed, so a restrictive policy is unmeasured",
         "Hooks receive the context, but the approval desk defines none"
       ],
       "interface": {
@@ -1232,7 +1249,7 @@
         "Service use is one request for the declared consumer, not one per requirement, because the catalog is operator-supplied",
         "Platform plan approval and service binding (`may_bind`) are operator actions with their own records, not decisions in this ledger",
         "Approvers decide through the operator CLI (`batten-databricks permissions`) or the approval app, whose roles are a static table pinned by SHA-256; workspace groups do not confer roles; there is no approver notification, and the app uses the default policy, so a host with a custom policy must be approved by an app configured alike",
-        "The PostgreSQL ledger store (batten.postgres.permissions) is the Databricks provider of the ledger: its store tests (up to 25 concurrent submissions from each of four instances with a contiguous sequence and the chain and MAC verified, and an empty-ledger read under the workspace key, in the job only) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). Not run there: the ledger integrity tests (they forge rows as a superuser) and the operator tests, and neither the approval app nor the CLI has run on a Databricks workspace",
+        "The PostgreSQL ledger store (batten.postgres.permissions) is the Databricks provider of the ledger: its store tests (up to 25 concurrent submissions from each of four instances with a contiguous sequence and the chain and MAC verified, and an empty-ledger read under the workspace key, in the job only) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API). Not run there: the ledger integrity tests (they forge rows as a superuser) and the operator tests. Host level: the approval app (an App signed in through the forwarded identity, `headers` mode) and `batten-databricks permissions` ran against a Lakebase ledger as the host's permission ledger (`scripts/workspace_host.py` on the dev workspace (2026-12-09)). The host submitted two requests at start and refused to serve while they were pending; one was approved through the app (a POST without the App's `Origin` is refused) and one through the CLI; the host then served; a revoke through the app and one through the CLI each ended the grant (a new subscription was refused `permission_denied`); `verify` returned true. The CLI ran from a serverless job because the Lakebase endpoint does not resolve outside the workspace. A credential request needing two approvers was not run there. These results were observed by hand from `call` output on 2026-12-09; the script asserts nothing and the call sequence is not committed. The approval app does not refresh a Lakebase credential: it takes a static DSN, and the probe wrapper minted one one-hour credential at start and baked it into the DSN, so connections opened after it expired would fail; running it for longer needs a per-connection credential the stock app does not offer",
         "Local default-allow (`default_allow`, `LOCAL_POLICY`) is a library call, and the local host profile's `permissions` section turns it on; the command line has no flag for it",
         "The audit frame does not yet carry the grant ID; `permissions orphans` lists applications absent from the operator's live list and `permissions prune` ends what they hold, by explicit command only",
         "Approver identity and roles are supplied by the host; there is no federated approver for resource owners outside the operator",
@@ -1414,7 +1431,7 @@
       "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, the notification send ledger, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
-      "guide": null,
+      "guide": "docs/helix/guide/developer/postgres-services.md",
       "tests": [
         "tests/stores",
         "tests/permissions/test_permission_store.py",
@@ -1422,7 +1439,6 @@
         "tests/services"
       ],
       "gaps": [
-        "No guide",
         "Graph store not built",
         "Probed on the dev workspace (2026-12-08) from a serverless job: migrate as the workspace identity, a ConnectionSource over verify-full (it needs `sslrootcert` naming the operating system bundle; `sslrootcert=system` fails with psycopg's bundled libpq), a fresh credential per connection across three connection lifetimes with no prepared statements, the first call after the endpoint suspended, and the permissions ledger round trip. The project must be created with `pg_version` 18, which Lakebase accepts. The store tests ran on the dev workspace's Lakebase (2026-12-09, serverless job, PostgreSQL 18, one identity, a database per test): messaging, notify, realtime, vector, service binding, platform ledger and the concurrency suite. Across five runs the suite passed whenever every test database was ready: 59 passed on the last run. Earlier runs lost one to six connection-heavy tests each, always while setting up a database created for that test (`StoreUnavailable`, `SSL connection has been closed unexpectedly`). The cause is the first connection to a just-created database: 2 of 50 took about 15 s, the stores' default acquire timeout is 5 s, and the server itself is not the limit (`max_connections` 225, 128 simultaneous connections accepted). The fixture now connects once, with retries, before a test starts. A store that opens a pool on a new database right after creating it should allow for that wait. Not run there: the ledger integrity tests (they forge rows as a superuser) and the provisioning, privilege and migration tests (they need a separate provisioner login). The same store tests (52 across messaging, notify, realtime, vector, service binding, platform ledger and concurrency) then passed as a Databricks App's service principal (2026-12-09; `scripts/workspace_apps.py --pytest`): the App's Python 3.11 image, a login that cannot CREATE DATABASE until the Lakebase role API grants CREATEDB, and a template database a serverless job migrates for it. Relational UMF tables are still refused on Lakebase (DocumentDrivenDX/umf#201)."
       ]
@@ -1445,7 +1461,7 @@
         "tests/hosted"
       ],
       "gaps": [
-        "The `batten.lakebase` module itself has not run on a workspace. A probe on the dev workspace (2026-12-08) used the SDK's `postgres.generate_database_credential` directly: a credential per connection works, the certificate chain verifies against the operating system bundle, and the workspace identity can create the store schema and roles. Token expiry field and mint rate limits are still unmeasured",
+        "`batten.lakebase` ran from a serverless job on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): a credential per connection, one mint shared by five connections, `invalidate` re-mints, `verify-full` against the operating system bundle (TLS 1.3), the response carries an expiry (about an hour), and 40 sequential mints saw no throttling. The job asserts TLS 1.2 or later, an expiry between 25 minutes and 2 hours, no throttling over 40 mints, and Lakebase's rejection of a bad token with no SQLSTATE (\"OAuth: User is not authorized\", \"not a valid JWT encoding\"), which the retry now recognises. Observed but not asserted: `sslrootcert=system` fails in a serverless job, so the bundle path is passed. Not run inside an app with its service-principal login (PGUSER equals the client id)",
         "Needs databricks-sdk (extra batten-local[lakebase]) at run time"
       ]
     },

@@ -134,3 +134,5 @@ async def test_p8_how_many_connections_the_endpoint_takes() -> None:
         print(
             f"burst of {count}: {count - len(failed)} ok; failures: {sorted(set(failed))}"
         )
+        if count == 8:  # the larger bursts only probe the limit; this one must connect
+            assert not failed, sorted(set(failed))

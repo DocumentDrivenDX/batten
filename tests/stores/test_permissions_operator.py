@@ -81,10 +81,12 @@ async def test_list_approve_reject_and_revoke_through_the_cli(
     assert second[0]["status"] == "approved"
     assert await host.key_status("desk", "r1", "secrets/use/crm-api") == "approved"
 
+    approved = await go("list", "--application", "desk", "--status", "approved")
+    grant = next(r for r in approved if r["request"] == external)["grant"]
     revoked = await go(
-        "revoke", external, "--as", "user:ops@example.com", "--reason", "stop"
+        "revoke", grant, "--as", "user:ops@example.com", "--reason", "stop"
     )
-    assert revoked[0]["status"] == "revoked"
+    assert revoked == [{"request": external, "grant": grant, "status": "revoked"}]
     assert (
         await host.key_status("desk", "r1", "egress/host/api.example.com") == "revoked"
     )
@@ -273,6 +275,8 @@ async def test_check_compares_the_ledger_with_a_manifest_and_never_decides(
         code = await run(parser().parse_args(args), store_database, ledger_keys)
         return code, [json.loads(x) for x in capsys.readouterr().out.splitlines()]
 
+    with pytest.raises(ValueError, match="pass --resource"):
+        await check()
     code, found = await check("api.example.com")
     assert code == 1
     assert {(p["key"], p["problem"]) for p in found} == {

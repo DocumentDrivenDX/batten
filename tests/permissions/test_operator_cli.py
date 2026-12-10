@@ -1,0 +1,68 @@
+"""The operator CLI's lookups, without a database."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import cast
+
+import pytest
+from batten.hosting.databricks._permissions_cli import apply, expected_keys, parser
+from batten.permissions import Approver, Ledger, Listed, PermissionsError, Request
+
+REQUEST = "a1" * 32
+GRANT = f"grant-{REQUEST[:16]}"
+
+
+class OneGrant:
+    """A ledger holding one approved request, recording what is revoked."""
+
+    def __init__(self) -> None:
+        self.revoked: list[str] = []
+
+    async def listing(self, application: str | None = None) -> list[Listed]:
+        request = Request(
+            REQUEST,
+            "desk",
+            "r1",
+            "c" * 64,
+            "k",
+            {},
+            "d" * 64,
+            True,
+            "external",
+            "host",
+            "2026-01-01T00:00:00Z",
+        )
+        return [Listed(request, "approved", 2, GRANT, None)]
+
+    async def revoke(self, grant: str, reason: str, who: Approver) -> None:
+        self.revoked.append(grant)
+
+
+async def run(ledger: OneGrant, *argv: str) -> list[dict[str, object]]:
+    return await apply(cast(Ledger, ledger), parser().parse_args(list(argv)))
+
+
+@pytest.mark.parametrize("reference", [GRANT, GRANT[:12], REQUEST, REQUEST[:12]])
+async def test_revoke_takes_a_grant_id_or_a_request_id(reference: str) -> None:
+    ledger = OneGrant()
+    who = ("--as", "user:ops@example.com", "--reason", "stop")
+    done = await run(ledger, "revoke", reference, *who)
+    assert done == [{"request": REQUEST, "grant": GRANT, "status": "revoked"}]
+    assert ledger.revoked == [GRANT]
+
+
+async def test_approve_does_not_take_a_grant_id() -> None:
+    with pytest.raises(PermissionsError, match="unknown_request"):
+        await run(OneGrant(), "approve", GRANT, "--as", "user:ops@example.com")
+
+
+def test_a_templated_manifest_needs_a_resource(tmp_path: Path) -> None:
+    manifest = tmp_path / "permissions.json"
+    manifest.write_text(json.dumps({"requests": [{"key": "egress/host/<resource>"}]}))
+    with pytest.raises(ValueError, match="pass --resource"):
+        expected_keys(manifest, [])
+    assert expected_keys(manifest, ["a"]) == {"egress/host/a"}
+    manifest.write_text(json.dumps({"requests": [{"key": "secrets/use/x"}]}))
+    assert expected_keys(manifest, []) == {"secrets/use/x"}

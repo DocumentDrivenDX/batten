@@ -135,3 +135,25 @@ def test_the_executor_declares_what_it_guarantees(tmp_path: Any) -> None:
         "evaluation",
         "predicate_protection",
     } <= set(capabilities)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs a Node executable")
+def test_a_profile_1_executor_declares_no_tx2_guarantees(tmp_path: Any) -> None:
+    from batten.umf_postgres.local.app_worker import AppWorkerPostgres
+    from batten.umf_postgres.local.prepared import PreparedCommand
+
+    value = {
+        "format": "umf.app.local-postgres/1",
+        "records": list(RECORDS.values()),
+        "operations": [],
+    }
+    capabilities = AppWorkerPostgres(
+        tmp_path, PreparedCommand("0" * 64, value), tmp_path, tmp_path
+    ).executor_capabilities()
+    assert capabilities == {
+        "protocol": None,
+        "isolation": "serializable",
+        "evaluation": "external-snapshot",
+        "profiles": [],
+        "supports_step": False,
+    }

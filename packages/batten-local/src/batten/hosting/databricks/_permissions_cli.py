@@ -77,6 +77,8 @@ def expected_keys(manifest: Path, resources: Sequence[str]) -> set[str]:
     """The keys a manifest (`permissions.json`) expects, `<resource>` expanded per resource."""
     value = json.loads(manifest.read_text())
     templates = [r["key"] for r in value["requests"]]
+    if not resources and any("<resource>" in t for t in templates):
+        raise ValueError("this manifest has <resource> keys: pass --resource")
     return {
         t.replace("<resource>", name) if "<resource>" in t else t
         for t in templates
@@ -110,8 +112,14 @@ def operator(person: str) -> Approver:
     return Approver(person, frozenset({"operator"}))
 
 
-async def find(ledger: Ledger, reference: str) -> Listed:
-    found = [i for i in await ledger.listing() if i.request.id.startswith(reference)]
+async def find(ledger: Ledger, reference: str, *, grants: bool = False) -> Listed:
+    """The one request `reference` is a prefix of; with `grants`, its grant id counts too."""
+    found = [
+        i
+        for i in await ledger.listing()
+        if i.request.id.startswith(reference)
+        or (grants and i.grant is not None and i.grant.startswith(reference))
+    ]
     if len(found) != 1 or not reference:
         raise PermissionsError("unknown_request")
     return found[0]
@@ -137,7 +145,7 @@ async def apply(ledger: Ledger, args: argparse.Namespace) -> list[dict[str, obje
         )
         return [{"request": item.request.id, "status": status}]
     if args.command == "revoke":
-        item = await find(ledger, args.grant)
+        item = await find(ledger, args.grant, grants=True)
         if item.grant is None:
             raise PermissionsError("unknown_request")
         await ledger.revoke(item.grant, args.reason, operator(args.person))
