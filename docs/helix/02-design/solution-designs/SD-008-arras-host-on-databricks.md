@@ -133,7 +133,7 @@ Step B depends on:
 
 - **PostgreSQL 18.6 exactly, if Arras's Truss pin has the same tuple check as 0.0.57.** Lakebase
   reports 18.7; the Batten graph run was refused at provision (`graph-truss`, 2026-12-10). The
-  Truss fix is in a separate session. Unverified for `truss-toolkit` 0.0.50: step B starts with
+  Truss change is DocumentDrivenDX/truss#71 (open). Unverified for `truss-toolkit` 0.0.50: step B starts with
   one read-only probe of that.
 - A Truss release the host's environment resolves with the Arras pin. The host is a separate App
   with its own environment, so it does not hit ADR-017's conflict with `novirhyza-batten-local`
@@ -216,8 +216,9 @@ behaviour until the workspace rows run.
    header limits.
 6. **Cost and cold start.** A second App and a second Lakebase project, with a suspend delay on
    first read. Unmeasured.
-7. **Python 3.11 only** is Arras's supported profile; Batten's hosts are newer. The host is its
-   own App so this is contained, but it is a second runtime to qualify.
+7. **Python 3.11 only** is Arras's supported profile; Batten supports 3.11 up to but not
+   including 3.14. The host is its own App, so this is contained, but it is a separate
+   environment to qualify.
 
 ## 9. Decisions for the user
 
