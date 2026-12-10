@@ -21,9 +21,9 @@ dependencies = [
 
 [project.optional-dependencies]
 lakebase = ["databricks-sdk>=0.81.0"]
-authoring = ["umf-access>=0.10.15,<0.11", "umf-codegen>=0.10.15,<0.11", "umf-weft>=0.4.57,<0.5"]
+authoring = ["umf-access>=0.10.18,<0.11", "umf-codegen>=0.10.18,<0.11", "umf-weft>=0.4.57,<0.5"]
 truss = ["umf-truss==0.0.57", "umf-weft==0.4.59"]
-lintel = ["novirhyza-batten-lintel==0.1.0a3", "lintel-api==0.1.0a8", "umf-access[generated]==0.10.15"]
+lintel = ["novirhyza-batten-lintel==0.1.0a3", "lintel-api==0.1.0a8", "umf-access[generated]==0.10.18"]
 
 [project.scripts]
 batten = "batten.hosting.local._cli:main"

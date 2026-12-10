@@ -117,9 +117,9 @@ dev = [
     { name = "ruff", specifier = "==0.17.3" },
     { name = "trustme", specifier = "==1.2.1" },
     { name = "ty", specifier = "==1.0.0" },
-    { name = "umf-access", specifier = "==0.10.15" },
-    { name = "umf-codegen", specifier = "==0.10.15" },
-    { name = "umf-core", specifier = "==0.10.15" },
+    { name = "umf-access", specifier = "==0.10.18" },
+    { name = "umf-codegen", specifier = "==0.10.18" },
+    { name = "umf-core", specifier = "==0.10.18" },
     { name = "umf-truss", specifier = "==0.0.57" },
     { name = "umf-weft", specifier = "==0.4.59" },
 ]
@@ -1203,42 +1203,42 @@ wheels = [
 
 [[package]]
 name = "umf-access"
-version = "0.10.15"
+version = "0.10.18"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "typing-extensions" },
     { name = "umf-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/80/d1014e3f30091b93d3832bc3498cc239ff65a748eecba9b226db4261ab97/umf_access-0.10.15.tar.gz", hash = "sha256:ddbab946a2149935194578b68e80351c44037a4327f8c129959634d011be3289", size = 592362, upload-time = "2026-11-30T20:48:15.185Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9e/98/0372e1a08ab2e52622de467f55c08504842bc1d0f5d87c8c3198d54dd5cf/umf_access-0.10.18.tar.gz", hash = "sha256:6b515cd4706023ad767a542daca33d6fed6a7af57e302e8cf6c288ee4727d60d", size = 592360, upload-time = "2026-12-09T22:58:00.276Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d5/bb/8137d0b8b6cb5e65ad238ad18c6190765b81027977b9b756357d4f985a8a/umf_access-0.10.15-py3-none-any.whl", hash = "sha256:5d93fac025ba86b62acfb4bd774dd3a6ecabce3aa9b035622c19c275ca0a9ea3", size = 684622, upload-time = "2026-11-30T20:48:13.707Z" },
+    { url = "https://files.pythonhosted.org/packages/29/69/67d7e33928dc1b935144313d690bde96cb52c83a0ac8a5484a20eb7f0786/umf_access-0.10.18-py3-none-any.whl", hash = "sha256:ec7cbb69c39edb12c75bed60b0e0fa77685e0075453295f05bd28395f8ecb851", size = 684623, upload-time = "2026-12-09T22:57:58.812Z" },
 ]
 
 [[package]]
 name = "umf-codegen"
-version = "0.10.15"
+version = "0.10.18"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "umf-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6e/a6/c2e43462b63638f39ada3c6f0f03be3d0e63cb78496a18e59b22e13ca58c/umf_codegen-0.10.15.tar.gz", hash = "sha256:66a617c02eee4e2152f86bd14c4e36e82c960597f6de065c44aca6419a1bcd75", size = 54073, upload-time = "2026-11-30T20:48:15.705Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1c/6e/d156b278cd7935d229fd0a88579656fb2cb02d16f4bcfbbbd1a5ca6cd53c/umf_codegen-0.10.18.tar.gz", hash = "sha256:2336f780d43a9f5690fcc5e9fca4caccb79d2272ef93e8f9e0b403e1403aadca", size = 54074, upload-time = "2026-12-09T22:57:53.091Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f6/8b/42c3dfedaeea485d7c10735872f30e69efd9bfd8fed74f1302070aa8a058/umf_codegen-0.10.15-py3-none-any.whl", hash = "sha256:5807741abaa82d207ef4834013a78a46955b8c76be8006d70aa79bb0b40a4aed", size = 67209, upload-time = "2026-11-30T20:48:14.707Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/f8/41cd64d69588783f797b3d343ad6e687e102a7a36e44797110599d09e382/umf_codegen-0.10.18-py3-none-any.whl", hash = "sha256:3e15f18a8b078cc138e7143d61a755dff682320f47fd6769b793081baa27b302", size = 67211, upload-time = "2026-12-09T22:57:51.828Z" },
 ]
 
 [[package]]
 name = "umf-core"
-version = "0.10.15"
+version = "0.10.18"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f3/27/c30f8d22b38a658144ddb90e782ff7ab6921b5cf6251bf2ccab5a97382a9/umf_core-0.10.15.tar.gz", hash = "sha256:e0292aa502027abc35a77ade189612ad934793b7b69c93531f9b92297000d4b6", size = 8862705, upload-time = "2026-11-30T20:48:24.357Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e7/d1/462916da2c9d6e3bd90951c2051049fb38769adf46e3621c043546447a41/umf_core-0.10.18.tar.gz", hash = "sha256:527b706958aa14d4156fbf32f6b75b1a2725190744d19b904aafede0dc445d51", size = 8959677, upload-time = "2026-12-09T22:58:10.135Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/07/0d/65ed88c0323b1bd8becbd5e895c9a746f8799c9bb1ed7bcf39e567c4133b/umf_core-0.10.15-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:b51be9d1d11247563f16af9fb6237536a3fb77a8f2aac56dcdb4febdbad88686", size = 31636252, upload-time = "2026-11-30T20:48:16.778Z" },
-    { url = "https://files.pythonhosted.org/packages/4f/5e/f42e9e429b538ff1a53338c5227fd9f48f3c93b2b762da91447ba6d66f83/umf_core-0.10.15-cp311-abi3-manylinux_2_34_aarch64.whl", hash = "sha256:a1bac8e418b4f7c82bea0f82dc81f6c94fbe4e751f20b268572918db12907e8f", size = 32681460, upload-time = "2026-11-30T20:48:19.323Z" },
-    { url = "https://files.pythonhosted.org/packages/b1/d0/aa3318bdbc93b626645ae1efc9a481b2a9dbc977772fc4a29f3749760a6d/umf_core-0.10.15-cp311-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:50e9b88530db5326a7e10006eebedf33906e0244936607d353a8eb933ea1ea0d", size = 35363981, upload-time = "2026-11-30T20:48:21.82Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/96/f7c70227320129278defb8116f944d608dc2b6faf52781ed9e020fc1e60e/umf_core-0.10.18-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:2527539adb7dbc777d975df5f28e41c8b5478affabf20112ed080ec313fdc464", size = 31833936, upload-time = "2026-12-09T22:57:59.686Z" },
+    { url = "https://files.pythonhosted.org/packages/51/dc/af52caad5d57dc523c49d9aacf3c68d879fdaf8cd20d2b9026ef199a0dd1/umf_core-0.10.18-cp311-abi3-manylinux_2_34_aarch64.whl", hash = "sha256:8655e6a7afcec78d6e004287db0605baf64b445dd981beac1b2ee415a1138c3f", size = 32996687, upload-time = "2026-12-09T22:58:03.489Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/6a/2f7de1da737e69e54718e68f2b5b58c29a13afe7b67dcace6d450575865b/umf_core-0.10.18-cp311-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:4364a61059c00b9b98be31fd8f1743678eb0f45d6f658d35fb988247d5f0df63", size = 35766697, upload-time = "2026-12-09T22:58:07.532Z" },
 ]
 
 [[package]]
