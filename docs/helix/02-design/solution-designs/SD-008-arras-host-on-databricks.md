@@ -67,8 +67,8 @@ this section says "0.9.0" it is main, not a release.
   (its ADR-012), and its portability row names PostgreSQL 18.6 as Truss's tuple.
 
 Not read: the Truss source, so which server versions Arras's pin (`truss-toolkit` 0.0.50)
-admits is **unverified**. Batten's own Truss graph provider uses `umf-truss` 0.0.58, which admits
-18.7 as the host but whose install is refused on Lakebase (`graph-truss` entry; 0.0.57 admitted 18.6 only).
+admits is **unverified**. Batten's own Truss graph provider uses `umf-truss` 0.0.58, which installs on Lakebase
+with the explicit platform-grantee setting (`graph-truss` entry; 0.0.57 admitted 18.6 only).
 
 ## 3. What "an Arras host" has to do
 
@@ -132,9 +132,9 @@ every read is as that person.
 Step B depends on:
 
 - **PostgreSQL 18.6 exactly, if Arras's Truss pin has the same tuple check as 0.0.57.** Lakebase
-  reports 18.7; the Batten graph run was refused at provision (`graph-truss`, 2026-12-10). The
-  Truss change is DocumentDrivenDX/truss#71 (open). Unverified for `truss-toolkit` 0.0.50: step B starts with
-  one read-only probe of that.
+  reports 18.7. Batten's own graph provider now runs on Lakebase with `umf-truss` 0.0.58, with
+  the install's platform-grantee setting on (`graph-truss`, 2026-12-10). Unverified for
+  `truss-toolkit` 0.0.50: step B starts with one read-only probe of that.
 - A Truss release the host's environment resolves with the Arras pin. The host is a separate App
   with its own environment, so it does not hit ADR-017's conflict with `novirhyza-batten-local`
   (Batten's app never imports Arras), but it needs a consistent `arras[truss]` cohort.
