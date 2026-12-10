@@ -36,6 +36,8 @@ def install_local(
 ) -> None:
     if sha256(prepared.binding).hexdigest() != prepared.binding_sha256:
         raise ValueError("prepared table binding digest differs")
+    if sha256(prepared.migration).hexdigest() != prepared.artifact_sha256:
+        raise ValueError("prepared table artifact digest differs")
     binding = json.loads(prepared.binding)
     description = describe_prepared_table_migration(
         prepared.migration,
