@@ -112,5 +112,5 @@ Where Truss differs from SQLite, as a caller sees it:
 - Truss on PostgreSQL has run only against a local PostgreSQL 18; Lakebase is unprobed, in
   particular creating Truss's roles there. One installation per database; upgrading one is
   Truss's own operation. The `truss` extra needs `umf-weft` 0.4.59; with 0.4.57 Truss refuses
-  the graph interface and the store reports `unavailable`. CI does not install it.
+  the graph interface and the store reports `unavailable`. The native CI job runs these tests.
 - A graph and a relational table do not share a transaction.

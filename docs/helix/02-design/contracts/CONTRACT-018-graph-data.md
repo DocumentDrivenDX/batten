@@ -101,6 +101,6 @@ Changes are `PutNode(type, id, properties, expect)`, `PutEdge(type, id, source, 
 ## Open Questions
 
 1. How a graph and a relational table in one application share a transaction, if they can.
-2. Which Truss release is first qualified on Batten's `umf-weft` and psycopg versions (ADR-017). Truss 0.0.57 with `umf-weft` 0.4.59 is the pair run so far; CI does not install it, so its tests skip there.
+2. Which Truss release is first qualified on Batten's `umf-weft` and psycopg versions (ADR-017). Truss 0.0.57 with `umf-weft` 0.4.59 is the pair run so far; the native CI job runs its tests.
 3. Creating Truss's roles and schema on Lakebase is unprobed.
 4. Truss reads history by key, so a deleted entity's history is empty until Truss can read it by identity; proposed to the Truss session.
