@@ -93,17 +93,11 @@
       "status": "shipped",
       "kind": "module",
       "package": "novirhyza-batten-d1",
-      "imports": [
-        "batten.d1",
-        "batten.d1.writes",
-        "batten.d1.migrations"
-      ],
+      "imports": ["batten.d1", "batten.d1.writes", "batten.d1.migrations"],
       "summary": "Run prepared UMF D1 commands, joins and selected connections, and apply pinned forward migrations through a deployment binding. The adapter is built and CI tests it against local sqlite3 (tests/d1); it is manual and unqualified on Cloudflare D1 until the `qualify` job runs.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
       "guide": "packages/batten-d1/README.md",
-      "tests": [
-        "tests/d1"
-      ],
+      "tests": ["tests/d1"],
       "gaps": [
         "Unqualified on Cloudflare: no managed Workers or Cloudflare D1 run is recorded: CI covers local sqlite3 only, and the `qualify` workflow has not run. The D1 host composition and catalog permission ledger still require release qualification."
       ]
@@ -283,7 +277,7 @@
         "batten.hosting.databricks.prepared",
         "batten.hosting.databricks.approval"
       ],
-      "summary": "The Databricks request gate resolves a forwarded person against the roster and declared grants. It can serve a prepared Batten Host, with its own verified identity service, over the shared operation transport. The installed host supplies the batch identity and request token vault. Operators can deploy the permission approval app separately and manage decisions with the permissions commands. A standalone deployment is described by a host descriptor (CONTRACT-004) whose `app-data` binding names consumer, requirement, provider, placement, ownership, resource and settings; the host refuses a binding that is not exactly what the environment and pinned cohort approve. The Databricks providers themselves belong to their capabilities (object-storage, governed-data, scheduled-jobs, secrets, platform-assets, ai-model, the PostgreSQL stores), not to a separate `batten.databricks` module.",
+      "summary": "The Databricks request gate resolves a forwarded person against the roster and declared grants. It can serve a prepared Batten Host, with its own verified identity service, over the shared operation transport. The installed host supplies the batch identity and request token vault. Operators can deploy the permission approval app separately and manage decisions with the permissions commands. A standalone deployment is described by a host descriptor (CONTRACT-004) whose `app-data` binding names consumer, requirement, provider, placement, ownership, resource and settings; The host admits the `app-data` data binding only with an exact provider and settings pair (`tests/local/test_databricks_relational.py`); other profile checks in `_deployment.py` are not tested individually. The Databricks providers themselves belong to their capabilities (object-storage, governed-data, scheduled-jobs, secrets, platform-assets, ai-model, the PostgreSQL stores), not to a separate `batten.databricks` module.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -293,7 +287,7 @@
       "gaps": [
         "Only a request through the Apps proxy is trusted (the identity results of the 2026-12-09 run were observed by hand: the script asserts nothing and the call sequence is not committed), and whether another workload can reach an App's container port is not settled. Two Apps in `scripts/workspace_host.py` on the dev workspace (2026-12-09) reported the same container address and a request to it from one App reached that App's own listener, so containers appear to be in separate network namespaces; a connection to another workload's container was not found, and no address range was scanned. The check used `/probe/dial`, which the committed flow leaves off (set `BATTEN_PROBE_DIAL=1` in that App's environment to repeat it). `headers` verification still trusts the network path",
         "The deployed host ran as an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) on a Lakebase project with the permission ledger, the realtime relay and the send ledger, behind the approval app: it submitted its requests, refused to start while they were pending and served after approval. The Studio worker was a stand-in, so no operation was invoked in this run. The run found and fixed three defects the fakes had not shown (the host-built permission ledger and the host-built realtime broker were each refused as a second one, and the identity token limit above). The Apps runtime does not set `ENDPOINT_NAME` for a database resource, so `app.yaml` must; and an App keeps its virtual environment between deployments, so a local wheel of an unchanged version is not reinstalled",
-        "CONTRACT-004 is proposed (0.1.0): the host validates the `app-data` binding and the stores binding only; `embedded` mode and general placement relocation are not built, and there is no generic profile validator; lineage is not built (see governed-data)"
+        "CONTRACT-004 is proposed (0.1.0): the host validates the `app-data` binding and the stores binding only; `embedded` mode is not built, only `child-process` placement is admitted, and there is no generic profile validator"
       ]
     },
     {
@@ -1020,7 +1014,7 @@
         "On several Databricks instances a message is held in the store schema for up to 30 s so other instances can deliver it, and a message purged before an instance read it is lost without a signal. The relay's store tests (batten.postgres.realtime) ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API); the relay also ran in the deployed host: on the dev workspace (2026-12-09, `scripts/workspace_host.py`) two different Apps (one in `headers`, one in `token` verification, not replicas of one App) shared one Lakebase database; a message published through one App's route returned `relayed: true`, which only means the publisher wrote the relay row, and a separate stream watch on the other App was compared by hand and showed it within a few seconds; no assertion or timing is scripted (observed by hand)",
         "The Apps proxy flushes each event as it is written (events written every 10 s arrived every 10 s) and holds a stream idle for at least 120 s, but closes every connection after about 300 s, with or without traffic (a stream with an event every 60 s ended at 301 s). A viewer must reconnect, and a message sent while it is away is not replayed (delivery is at-most-once)",
         "Payload types are checked by a host validator or as bounded JSON, not by UMF types",
-        "The browser client does not yet subscribe; browser-client is designed only"
+        "The browser client does not yet subscribe; the browser client is not built (ROADMAP)"
       ],
       "interface": {
         "id": "batten.realtime.channels",
