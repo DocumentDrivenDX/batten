@@ -1,4 +1,4 @@
-"""Operator-run probe: does Chromium start under Databricks Apps constraints? (not run by CI, not run yet).
+"""Operator-run probe: does Chromium start under Databricks Apps constraints? (not run by CI).
 
 Uses the Databricks CLI profile `ashlar-dev` and one app named `batten-test-browser-probe`. It
 deploys `browser_app/`, which tries to start `chrome-headless-shell` with its sandbox and
@@ -63,14 +63,18 @@ def app_yaml(sha256: str, fetch_url: str, egress_host: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def folder(app: str) -> str:
+    user = json.loads(cli("current-user", "me", "-o", "json"))["userName"]
+    return f"/Workspace/Users/{user}/{app}"
+
+
 def deploy(
     binary_dir: Path | None, sha256: str, fetch_url: str, egress: str, app: str = APP
 ) -> str:
     spec = json.dumps({"name": app, "description": "batten browser probe; delete me"})
     # No `--no-wait`: `create` waits until the app's compute is active, which `deploy` needs.
     cli("apps", "create", "--json", spec)
-    user = json.loads(cli("current-user", "me", "-o", "json"))["userName"]
-    path = f"/Workspace/Users/{user}/{app}"
+    path = folder(app)
     with tempfile.TemporaryDirectory() as staged:
         # The template is not a .py file: it reads the environment, which the repository's
         # boundary check forbids in checked source; the probe app is deployed code, not ours.
@@ -112,6 +116,7 @@ def main() -> None:
         raise SystemExit("refused: not a batten-test-browser-* app")
     if args.cleanup:
         cli("apps", "delete", args.app_name)
+        cli("workspace", "delete", folder(args.app_name), "--recursive")
         print(f"deleted {args.app_name}")
         return
     if bool(args.binary_dir) == bool(args.fetch_url) or not args.sha256:
@@ -130,6 +135,7 @@ def main() -> None:
     finally:
         if not args.keep:
             cli("apps", "delete", args.app_name)
+            cli("workspace", "delete", folder(args.app_name), "--recursive")
             print(f"deleted {args.app_name}")
 
 
