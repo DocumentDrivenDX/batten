@@ -1,0 +1,17 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "novirhyza-batten-d1"
+version = "0.1.0a3"
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]
+dependencies = ["novirhyza-batten==0.1.0a3"]
+
+[tool.uv.sources]
+novirhyza-batten = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/batten"]

@@ -445,6 +445,7 @@ def escaped_profile_case(
     bad_fields: list[dict[str, object]] = [dict(field_rows[0]), dict(field_rows[1])]
     bad_fields[0]["fieldId"] = "demo/~module/owner/id~"
     bad_profile: dict[str, object] = {"fields": bad_fields}
+    assert type(exposed) is ExposureRecordRoot
     return connection, exposed, root, good_profile, bad_profile
 
 

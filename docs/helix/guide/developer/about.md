@@ -12,7 +12,7 @@ Written guide pages translate the design into explanations for application autho
 
 ## A standalone site
 
-A Python standard-library builder renders the guide and copies local CSS, JavaScript and artwork. The site needs no application backend or external assets.
+A Python standard-library builder renders the guide and a Services page generated from the repository's checked inventory, and copies local CSS, JavaScript and artwork. The site needs no application backend or external assets.
 
 The architecture explorer changes an illustration of selected capabilities, hosting and execution placement. It does not assess compatibility, execute operations or deploy resources.
 

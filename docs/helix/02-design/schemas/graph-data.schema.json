@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "batten.data.graph.settings",
+  "title": "Graph data requirement settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "graph": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+    },
+    "node_types": {
+      "type": "object",
+      "description": "Each node type with its declared properties (name to scalar type).",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,62}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "pattern": "^(?!id$)[a-z][a-z0-9_]{0,62}$"
+        },
+        "additionalProperties": {
+          "enum": [
+            "string",
+            "integer",
+            "boolean"
+          ]
+        }
+      }
+    },
+    "edge_types": {
+      "type": "object",
+      "description": "Each edge type with the node types it may join and its declared properties. A name is either a node type or an edge type.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,62}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "target"
+        ],
+        "properties": {
+          "source": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,62}$"
+            }
+          },
+          "target": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,62}$"
+            }
+          },
+          "properties": {
+            "type": "object",
+            "propertyNames": {
+              "pattern": "^(?!id$)[a-z][a-z0-9_]{0,62}$"
+            },
+            "additionalProperties": {
+              "enum": [
+                "string",
+                "integer",
+                "boolean"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "history": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "required": [
+    "graph"
+  ]
+}

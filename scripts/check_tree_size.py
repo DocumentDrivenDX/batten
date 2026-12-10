@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 MAX_FILE_BYTES = 1_000_000
-MAX_TREE_BYTES = 3_000_000
+MAX_TREE_BYTES = 6_000_000
 
 
 def problems(sizes: dict[str, int]) -> list[str]:

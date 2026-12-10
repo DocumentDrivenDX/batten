@@ -1,0 +1,350 @@
+{
+  "description": "Fabricated declarations for every capability setting. No code, no credentials: it only asks. The tests admit it, turn it into permission requests and approve them under local default-allow.",
+  "settings": {
+    "secrets": [
+      {
+        "purpose": "crm-api",
+        "description": "Token for the fabricated CRM"
+      },
+      {
+        "purpose": "mail-relay",
+        "description": "Optional relay token",
+        "required": false
+      }
+    ],
+    "connections": [
+      {
+        "id": "crm",
+        "host": "api.crm.example.com",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "auth": {
+          "secret": {
+            "purpose": "crm-api"
+          }
+        },
+        "limits": {
+          "timeout_ms": 5000,
+          "response_bytes": 65536
+        }
+      },
+      {
+        "id": "public-feed",
+        "host": "feed.example.com",
+        "methods": [
+          "GET"
+        ]
+      }
+    ],
+    "ontology": {
+      "modules": [
+        "shop"
+      ],
+      "actions": [
+        "place-order"
+      ]
+    },
+    "jobs": [
+      {
+        "id": "import",
+        "function": "run-import"
+      }
+    ],
+    "schedules": [
+      {
+        "id": "nightly",
+        "function": "run-import",
+        "when": "0 2 * * *",
+        "timezone": "UTC"
+      },
+      {
+        "id": "every-90-minutes",
+        "function": "run-import",
+        "when": "R/2026-01-01T00:00:00Z/PT1H30M",
+        "timezone": "UTC"
+      }
+    ],
+    "channels": [
+      {
+        "id": "mail",
+        "kind": "email",
+        "templates": [
+          "welcome"
+        ]
+      }
+    ],
+    "graph_data": {
+      "graph": "work",
+      "node_types": {
+        "person": {
+          "name": "string"
+        },
+        "task": {
+          "title": "string"
+        }
+      },
+      "edge_types": {
+        "assigned": {
+          "source": [
+            "task"
+          ],
+          "target": [
+            "person"
+          ]
+        }
+      },
+      "history": true
+    },
+    "realtime": {
+      "channels": [
+        {
+          "id": "invoices",
+          "payload": "invoice-event"
+        },
+        {
+          "id": "inbox",
+          "payload": "notice",
+          "scope": "user"
+        }
+      ]
+    },
+    "governed_data": {
+      "sources": [
+        {
+          "id": "invoices",
+          "table": "main.lab.invoices",
+          "access": "write",
+          "columns": [
+            "id",
+            "status",
+            "total"
+          ]
+        },
+        {
+          "id": "readonly",
+          "table": "main.lab.invoices",
+          "access": "read"
+        }
+      ]
+    },
+    "model": {
+      "aliases": [
+        {
+          "id": "summarize",
+          "max_output_tokens": 200
+        },
+        {
+          "id": "extract",
+          "structured": true
+        }
+      ]
+    },
+    "vector_search": {
+      "collections": [
+        {
+          "id": "docs",
+          "dimensions": 3,
+          "filter_fields": [
+            "kind",
+            "year"
+          ]
+        },
+        {
+          "id": "geo",
+          "dimensions": 2,
+          "metric": "l2"
+        }
+      ]
+    },
+    "messaging": [
+      {
+        "interface": "batten.messaging.channels/1",
+        "resource": "reviews",
+        "mode": "queue",
+        "subscriptions": [
+          "work"
+        ],
+        "profiles": [
+          "review-json-v1"
+        ],
+        "operations": [
+          "publish",
+          "lookup",
+          "receive",
+          "ack",
+          "retry",
+          "reject",
+          "extend"
+        ],
+        "features": [
+          "idempotent_publish",
+          "delayed_retry",
+          "extend_visibility"
+        ]
+      },
+      {
+        "interface": "batten.messaging.channels/1",
+        "resource": "events",
+        "mode": "topic",
+        "subscriptions": [
+          "audit",
+          "email"
+        ],
+        "profiles": [
+          "review-json-v1"
+        ],
+        "operations": [
+          "publish",
+          "receive",
+          "ack"
+        ],
+        "features": [
+          "fanout"
+        ]
+      }
+    ],
+    "storage": [
+      {
+        "interface": "batten.storage.objects/1",
+        "resource": "attachments",
+        "operations": [
+          "read",
+          "stat",
+          "write",
+          "delete",
+          "list"
+        ],
+        "features": [
+          "create_only",
+          "conditional_replace",
+          "conditional_delete",
+          "conditional_read",
+          "read_range",
+          "verified_transfer",
+          "multipart_upload"
+        ],
+        "concurrency_domain": "adapter_managed"
+      }
+    ],
+    "platform_assets": {
+      "kind": "platform-assets",
+      "requirement": "platform",
+      "packages": [
+        {
+          "id": "prepare-reviews",
+          "format": {
+            "id": "batten.local.files",
+            "version": "1"
+          },
+          "entry": {
+            "id": "reviews/main.sql",
+            "sha256": "7fdb19e34329971e7fd8583341b52fcd114666be3428d85961e3c180a107f01e"
+          },
+          "sources": [
+            {
+              "id": "reviews/main.sql",
+              "sha256": "7fdb19e34329971e7fd8583341b52fcd114666be3428d85961e3c180a107f01e"
+            }
+          ],
+          "outputs": [
+            {
+              "id": "review-table",
+              "interface": {
+                "id": "batten.tables",
+                "version": "1"
+              },
+              "contract": {
+                "id": "contract/review-table",
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            }
+          ],
+          "depends_on": [
+            "customer-table"
+          ]
+        }
+      ],
+      "requirements": [
+        {
+          "id": "customer-table",
+          "required": true,
+          "interface": {
+            "id": "batten.tables",
+            "version": "1"
+          },
+          "contract": {
+            "id": "contract/customer-table",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "access": [
+            "read"
+          ],
+          "readiness": {
+            "profile": {
+              "id": "ready.profile",
+              "version": "1"
+            },
+            "predicates": {
+              "id": "ready/exists",
+              "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          },
+          "source": {
+            "kind": "external",
+            "release": {
+              "id": "customer-data-v3",
+              "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            },
+            "output": "customer-table"
+          }
+        },
+        {
+          "id": "review-table",
+          "required": true,
+          "interface": {
+            "id": "batten.tables",
+            "version": "1"
+          },
+          "contract": {
+            "id": "contract/review-table",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "access": [
+            "read",
+            "write"
+          ],
+          "readiness": {
+            "profile": {
+              "id": "ready.profile",
+              "version": "1"
+            },
+            "predicates": {
+              "id": "ready/exists",
+              "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          },
+          "source": {
+            "kind": "managed",
+            "package": "prepare-reviews",
+            "output": "review-table"
+          }
+        }
+      ]
+    },
+    "browser": {
+      "sources": [
+        {
+          "id": "brand"
+        }
+      ],
+      "formats": [
+        "png"
+      ]
+    },
+    "service_binding": {
+      "consumer": "queue@1"
+    }
+  }
+}

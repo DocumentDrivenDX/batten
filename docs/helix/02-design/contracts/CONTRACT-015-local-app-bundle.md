@@ -52,6 +52,13 @@ and receipts. Batten exposes the declared command IDs through its standard
 host operation boundary. Inserts require stable caller keys and transactional
 replay. Unknown relevant semantics refuse.
 
+`batten.tables.execution.TableExecution` adapts an operator-selected
+`TablePort` and the admitted operation inventory to the host execution contract.
+It uses the same invocation key for execution and observation. A mutation
+requires a key. An unconfirmed mutation is uncertain and an unconfirmed read is
+unavailable. Hosts may reuse this adapter with any provider that implements the
+port and the table result envelope.
+
 ## Lifecycle and verification
 
 The optional local package supplies `batten run FILE`. Startup requires an
@@ -80,6 +87,20 @@ physical UMF schema projection, and a fabricated local actor and seed
 profile. It is native deployment input and must be trusted as code.
 A document in the ZIP cannot choose or install that input.
 
+Databricks Apps preparation emits `postgres-install.json` using the
+`novirhyza-batten-local[authoring]` build environment. The approved
+application composition pins the file by digest. The file binds the
+PostgreSQL statements to the bundle manifest and the original application
+source digests. Provisioning applies the approved statements with the
+deployment-owned database connection. The prepared hosting runtime
+uses the base wheel and can start without the authoring dependencies.
+
+The local prepared CLI accepts that same plan for `batten run --init`
+through `--postgres-install` and `--postgres-install-sha256`. It checks the
+operator-supplied file digest, the command or bundle manifest digest, and
+the source digest before opening a database. Initializing an original UMF
+source through the authoring path requires the `authoring` extra.
+
 The optional native adapter initializes an isolated PostgreSQL store only
 on explicit request, then runs the prepared statement as a restricted
 database role. The host supplies the verified local actor and the adapter
@@ -97,6 +118,12 @@ app, table and action inventory, and local sample identity and clock.
 Application semantics belong to the worker's vocabulary. An execution target
 must qualify the preparation profile before it admits the prepared artifacts.
 
+The host serves up to four calls at once, as the plain local host does. Each call is
+its own transaction on its own connection. A write takes the store's advisory lock before
+its SERIALIZABLE transaction begins, so a write that waits runs on a snapshot taken after
+the write it waited for committed; reads are read-only. Native PostgreSQL tests run
+overlapping writes: several writers updating one row, and a retry of a key still in flight.
+
 The operator authorizes the exact prepared contract at explicit local
 initialization. An embedded digest detects corruption but does not authorize
 code. Later startup compares the admitted preparation and worker digests
@@ -107,14 +134,54 @@ PostgreSQL connection, SQL statement construction, transaction, and receipts
 stay with the native adapter. Neither the portable source nor browser input can
 select an executable or database principal.
 
+SD-006 designs several row changes and staged messages in one action transaction ([SD-006](../solution-designs/SD-006-multirow-actions-and-transactional-messages.md); first slice built in PR 36, not yet merged).
+
 The prepared map names each executable member and its SHA-256. With a renderer,
 the map also pins both app.js and app.css. They are served as same-origin
 static assets. The renderer receives a projection of the portable app with
 sample rows removed. It obtains record data from the actor-scoped snapshot
 operation. The original UMF member is retained for compilation and hashing.
 
-For first use, pass --init and the independently reviewed SHA-256 of
-manifest.json via --prepared-sha256. The local store records that admission.
+For first use, pass --init, the independently reviewed SHA-256 of
+manifest.json via --prepared-sha256, and the approved install plan via
+--postgres-install with its digest in --postgres-install-sha256. The local store records that admission.
 Afterward, batten run FILE starts the app on loopback using the installed
-admission. A changed manifest requires a separate local initialization.
+admission. A changed manifest requires a separate local initialization, or
+re-admission: `--readmit` with the new manifest's reviewed digest admits it on the
+existing store when its table deployment is unchanged. Initialization records the
+deployment's SHA-256 beside the store (`tables.sha256`); re-admission compares the new
+release's deployment with it and refuses any change, since a local store has no
+migrations. The store keeps its rows, and later starts use the new digest.
 Bundled worker execution is limited to this explicitly trusted local profile.
+
+### Hooks and capabilities in a bundled app
+
+A prepared inventory may also carry TypeScript hook modules (SD-007), one per
+operation as `hooks/<operation>.mjs`, and `capabilities.json`, the capability
+settings the app declares (the same shape as an application's requirement
+settings). They are members like any other: the manifest pins each by SHA-256, so
+the operator admits them with the manifest digest at initialization, as it admits
+the worker. No other member names are accepted, and neither may appear without a
+prepared worker.
+
+The local host builds each hook with `node_hook` from the admitted bytes and wraps
+the worker with them. Hooks need a Node that denies the network to the hook (25 or
+later); `--allow-ungated-network` is a local-development opt-in for Node 22.13 or later,
+without egress containment at the process boundary. A hook naming an operation the app
+does not declare refuses start. The host binds each declared storage resource to a local
+object store under the app's store (`storage/<resource>`), and secrets and connections
+from the operator's profile layers (`--profile`, repeatable; later wins). A resource name
+must be a valid storage resource name (never a path) and names may not differ only by
+case; both are checked before any directory is named. Any other declared capability
+refuses start.
+
+Everything that can refuse the release (storage names, profile, hooks, composition) runs
+before the store is admitted to it: a refused release leaves `prepared.sha256` as it was,
+and a `--init` that cannot finish removes the store it made. Storage directories are made
+only by `--init` and `--readmit`; an ordinary start refuses a missing one rather than
+opening an empty store. `--profile` and `--allow-ungated-network` are refused on a plain
+bundle and with `--prepared`. The HTTP route opens a scope per call when the app has
+hooks, and `--operation` runs its call in a scope of its own. A failed hook's stderr is
+never logged; it reaches only an explicit `observe` callback.
+A deployment host that does not admit bundled hooks or capability settings refuses a
+release that carries them.

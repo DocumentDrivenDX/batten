@@ -35,3 +35,13 @@ body{background:var(--paper);color:var(--ink);font-family:Inter,ui-sans-serif,-a
 @layer responsive {
 @media(max-width:600px){.preview-section{padding-block:36px}.preview-section>p:not(.eyebrow){font-size:12px}.preview-section .hero-actions{flex-wrap:wrap}}
 }
+
+/* Service pages: lists, code, tables, status badges */
+.prose ul,.prose ol{margin:0 0 22px;padding-left:22px;color:var(--muted)}.prose li{margin:0 0 9px}.prose li::marker{color:var(--accent)}
+.prose code{font:.84em ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--panel);border:1px solid var(--line);padding:1px 5px;border-radius:3px;color:var(--ink);overflow-wrap:anywhere}
+.prose pre{margin:0 0 24px;padding:16px 18px;overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:4px;line-height:1.65;tab-size:2}.prose pre code{background:none;border:0;padding:0;font-size:12px;overflow-wrap:normal;white-space:pre}
+.prose h3{font-size:21px;margin:30px 0 12px;letter-spacing:-.02em}.prose strong{color:var(--ink)}
+.table-wrap{overflow-x:auto;margin:0 0 26px;border:1px solid var(--line)}.prose table{border-collapse:collapse;width:100%;font-size:12.5px;line-height:1.6}.prose th,.prose td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--line)}.prose th{font:9px ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);background:var(--panel)}.prose tr:last-child td{border-bottom:0}.prose td small{color:var(--muted);font-size:11px;line-height:1.5;display:block;margin-top:3px}.prose td ul{padding-left:16px;margin:8px 0 0;font-size:11px}
+.catalog table{min-width:860px}.catalog td details summary{cursor:pointer;color:var(--accent)}
+.badge{display:inline-block;font:9px ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;padding:2px 8px;border:1px solid var(--line);border-radius:99px}.badge.shipped{color:var(--green);border-color:var(--green)}.badge.designed{color:var(--muted)}
+.services-teaser{padding-block:50px 20px}.services-teaser p{max-width:680px;color:var(--muted);line-height:1.8;font-size:13px}

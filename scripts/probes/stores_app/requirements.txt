@@ -1,0 +1,5 @@
+pytest
+pytest-asyncio
+psycopg[binary]
+psycopg-pool
+databricks-sdk>=0.81.0

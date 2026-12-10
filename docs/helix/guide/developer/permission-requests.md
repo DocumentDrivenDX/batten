@@ -1,0 +1,166 @@
+# Permission requests
+
+`batten.permissions` implements [CONTRACT-027](../../02-design/contracts/CONTRACT-027-permission-requests.md).
+An application's manifest only asks. A ledger records the ask, who agreed, and when it stopped
+being true, and the host admits the application and checks each call against it.
+
+## Flow
+
+```python
+from batten.capabilities import HostCapabilities, PermissionBindingConfig, permission_drafts
+from batten.permissions import Approver, Ledger
+from batten.permissions.sqlite import SqliteEventStore
+
+ledger = Ledger(SqliteEventStore(path))
+
+# 1. At deploy: persist what the manifest asks for. Idempotent; dropped asks are withdrawn.
+drafts = permission_drafts(settings)            # e.g. egress/host/api.example.com (external)
+requests = await ledger.submit("review-queue", "r2", artifact_sha256, drafts,
+                               requested_by="author", authors=["author"])
+
+# 2. Approvers decide. They see the diff against the previous revision.
+for item in await ledger.pending(Approver("ops", frozenset({"operator"}))):
+    item.request.key, item.request.params, item.previous, item.version
+await ledger.decide(request_id, "approve", approver, decision_id="d-1",
+                    expected_version=1, conditions={"methods": ["GET"]})
+
+# 3. Start the host with the grants as they now stand.
+grants = await ledger.grants("review-queue", "r2")
+caps = HostCapabilities(gate, observations, settings, ...,
+                        permissions=PermissionBindingConfig(ledger, "review-queue", "r2", grants))
+```
+
+`HostCapabilities` refuses with `permission_pending`, `permission_denied`, `permission_revoked` or
+`permission_expired` while a required permission is not approved. Optional ones that are not
+approved leave the feature off. With no `permissions=` the host behaves as before.
+
+## What is a permission
+
+Each declaration maps to a key `<capability>/<kind>/<id>` and a risk class: `egress/host/<host>`
+(external), `secrets/send/<purpose>@<host>` and `secrets/use/<purpose>` (credential),
+`model/alias/<id>`, `governed/table/<id>`, `platform/requirement/<id>`, `graph/write/<graph>`,
+`ontology/read/<module>`, `ontology/invoke/<action>` and `services/consumer/<consumer>` (data),
+`notify/channel/<id>` (external), `jobs/run-as/<function>` (standing), and
+`realtime/channel/<id>`, `messaging/resource/<id>`, `vector/resource/<id>`,
+`graph/resource/<graph>` (routine).
+
+## Rules
+
+- **No self-approval.** The requester and the listed authors cannot decide.
+- **Roles.** `operator` decides most; `owner:<key prefix>` decides data it owns; `credential`
+  needs two distinct approvers (`operator` and `secret-owner`).
+- **Exact and narrowing.** A decision covers the request's exact parameters and artifact digest.
+  `conditions` can only reduce a request (a list to a subset, a number to a lower one).
+- **Idempotent.** The same `decision_id` returns the original result. A stale `expected_version`
+  is `approval_conflict`.
+- **Envelopes.** `add_envelope(id, pattern, "approve" | "deny", operator)`. `approve` never covers
+  credentials; `deny` cannot be overridden.
+- **New revisions.** Identical grants carry forward only with `carry=True`; a widened ask is a new
+  request and `pending` shows the previous grant. Expiry defaults to 90 days for external,
+  credential and standing permissions.
+- **Revocation.** `revoke(grant_id, reason, approver)` ends a grant; every use-time check reads the
+  ledger at its current version, and an unreadable ledger is a refusal.
+
+## Local default allow
+
+On a developer machine, approving every request by hand gets in the way. `default_allow` submits
+what the manifest asks for and approves all of it as `local-default`:
+
+```python
+ledger = Ledger(SqliteEventStore(path), LOCAL_POLICY)
+grants = await default_allow(
+    ledger, "review-queue", "r1", artifact_sha256, permission_drafts(settings)
+)
+binding = PermissionBindingConfig(ledger, "review-queue", "r1", grants)
+```
+
+Every decision is in the log under `local-default` with the note "default allow: not reviewed",
+so the record shows nothing was reviewed. Use-time checks and revocation work as usual. It is
+idempotent and approves a new revision's requests on the next call. `LOCAL_POLICY` lets one
+`local-default` approval stand for a credential and sets no expiry; a ledger built with the
+normal policy refuses `default_allow`, and the `local-default` approver cannot decide there.
+Do not use it on a shared or deployed host.
+
+The local host turns it on from a profile layer (`load_profile`), using an absolute ledger path:
+
+```json
+{"permissions": {"mode": "default-allow", "ledger": "/home/me/.batten/ledger.sqlite3"}}
+```
+
+`bind_permissions(profile, artifact, settings)` then runs `default_allow` for the artifact and
+returns the `PermissionBindingConfig` to pass as `LocalApplication.permissions`, logging one
+warning that requests were approved without review. A profile without a `permissions` section
+binds no ledger, as before. `default-allow` is the only mode a profile accepts; a reviewed ledger
+is bound in code. The Databricks host does not read profiles.
+
+## What the host enforces
+
+Egress hosts and secret-to-host pairs come only from approved grants, so an operator binding cannot
+widen them and a granted method set narrows the connection. Vector, messaging, realtime,
+notification, model, governed and platform-asset calls check the ledger on every call. So do the
+others that carry a key. Each egress request checks `egress/host/<host>` and, when it sends a secret,
+`secrets/send/<purpose>@<host>`, before anything reaches the wire. Resolving a secret checks
+`secrets/use/<purpose>`. Starting, reading or cancelling a job checks `jobs/run-as/<function>`, and
+the local supervisor asks the same question before each schedule firing, so a revoked grant suspends
+the schedule. A graph's reads check `graph/resource/<graph>` and `graph:apply` checks
+`graph/write/<graph>`; ontology reads and invocations check their module or action; `services:use`
+checks the declared consumer. Each is a separate request, so revoking one leaves the others.
+
+## Approving on a deployed host
+
+A deployed host refuses a release while a required permission is pending, so approval cannot live
+in that release. Two operator paths share the ledger the host uses
+(`batten.postgres.permissions`, keyed by `BATTEN_LEDGER_KEY`):
+
+```sh
+export BATTEN_DATABASE_URL=...   # TLS, the stores runtime login
+export BATTEN_LEDGER_KEY=...
+batten-databricks permissions list --status pending
+batten-databricks permissions approve <request id or prefix> --as user:ana@example.com
+batten-databricks permissions reject  <request id> --as user:ana@example.com --note "why"
+batten-databricks permissions revoke  <grant or request id> --as user:ana@example.com --reason "why"
+batten-databricks permissions check --manifest permissions.json --application <id> --resource <r>
+batten-databricks permissions orphans --live-applications live.json   # a JSON list of application ids
+batten-databricks permissions prune --application <id> --as user:ana@example.com --reason "removed"
+```
+
+`--schema` and `--ledger` select the store schema and ledger name. `--as` names the person acting,
+who holds the `operator` role for the command, so the ledger's rules still hold: nobody approves a
+request the host submitted or they wrote (set `authors`, see `DatabricksBindings`), a credential
+needs two different people, and a decision names the version it saw. `orphans` lists applications
+that hold pending requests or live grants but are not in the list you give; `prune` withdraws their
+pending requests and revokes their grants, by explicit command only, because one ledger can serve
+several applications and hosts.
+
+A release that stages messages in an action's transaction asks for two routine permissions per
+declared messaging resource: `messaging/resource/<resource>` and `messaging/stage/<resource>`
+(the latter only when the declared requirement lists the `stage` operation). The host checks the
+stage permission once per resource before an action runs: a revoked or expired grant refuses the
+call (`permission_revoked`, `permission_expired`) and a ledger that cannot be read refuses it as
+`unavailable`; no receipt, row or message is written. The deployment example lists both keys in
+`examples/time-tracker/databricks/permissions.json`.
+
+`batten.asgi.approval.approval_app(ledger, identify, roles, origin)` is the portable approval app:
+`GET /api/requests` (what the signed-in approver may decide), `GET /api/grants`, `POST
+/api/requests/{id}/decide`, `POST /api/grants/{id}/revoke`, `GET /api/verify` and one page. The
+subject comes from `identify` and the roles from a `RoleSource` (`StaticRoles`); the request body
+cannot name either. A mutation needs the app's own `Origin` and a JSON body. A person who is not in
+the role table gets one `403`. On Databricks, `batten.hosting.databricks.approval` runs it as its own
+app from a static table of people and roles pinned by SHA-256, with the forwarded-user headers as
+identity (see `examples/permission-approval/databricks`). The app uses the default policy; give it
+the policy a host with custom rules uses. A job run reads the ledger when it starts, so a revoked
+required grant stops the next run; a run already in flight is not stopped.
+
+## The log
+
+Events are appended with a hash chain: `ledger.verify()` recomputes it, `ledger.events()` exports it.
+`SqliteEventStore` writes with `BEGIN IMMEDIATE` and a last-sequence check, so concurrent writers
+cannot fork history. Nothing is deleted.
+
+## Not built
+
+Approver notifications, workspace-group roles, a history view and the grant ID in audit frames. The
+approval app and CLI ran on a Databricks workspace against Lakebase on 2026-12-09 (a request approved and another revoked through each; see the inventory), with one one-hour Lakebase credential: the stock app takes a static DSN and cannot refresh it. The profile section is the only way to
+switch on default-allow; the host's command line has no flag for it and a deployed host refuses it.
+Platform plan approval and service `may_bind` stay separate: they are operator actions on the
+platform and the catalog, not requests an application makes, and the application never calls them.

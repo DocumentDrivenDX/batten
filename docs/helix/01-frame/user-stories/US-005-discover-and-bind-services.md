@@ -84,7 +84,7 @@ CONTRACT-001/002/003/004/009; ADR-001/002/013; native UMF model and exact public
 Arras/transport cohort. Registry snapshot/visibility and async bridge require
 native proof before discovery support claims. CONTRACT-007 owns messaging delivery;
 platform asset ownership and outputs remain the
-[platform asset contract](../../02-design/contracts/CONTRACT-008-platform-assets.md)'s
+[platform asset contract](../../02-design/contracts/CONTRACT-010-platform-assets.md)'s
 separate responsibility.
 
 ## Out of Scope

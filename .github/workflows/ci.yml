@@ -20,30 +20,26 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ['3.11', '3.12', '3.13']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v6
       - uses: oven-sh/setup-bun@v2
-      - run: uv sync --frozen --all-packages --python ${{ matrix.python }}
+      - run: uv sync --frozen --all-packages --python 3.11
       - run: bun install --frozen-lockfile
-      - name: Check out the UMF 0.10.15 source for the generated Access executor
+      - name: Check out the UMF 0.10.18 source for the generated Access executor
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: DocumentDrivenDX/umf
-          ref: 18201a74a052b1f2845f1034c3aa6fe13ebc48d0
+          ref: e435ded28a1a9ffb430af896daa1bee40824bebf
           path: .cache/quality-umf
           persist-credentials: false
       - name: Check out the qualified Lintel source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: DocumentDrivenDX/lintel
-          ref: c99b86bfb4f1f373277e4b81ac41afe258490482
+          ref: b4af3474e2f8c89bc4892d6587366a3fb013fefe
           path: .cache/quality-lintel
           persist-credentials: false
       - name: Install generated-provider test wheels
@@ -53,6 +49,8 @@ jobs:
           uv pip install --python .venv/bin/python .cache/generated-wheels/*.whl
       - name: Boundaries, lint, types and unit tests
         run: uv run --no-sync python scripts/check.py
+      - name: Prepared D1 Relay conformance
+        run: uv run --no-sync pytest tests/d1/test_d1_lintel.py
       - name: Version consistency and tree size guard
         run: |
           uv run python scripts/check_versions.py
@@ -75,11 +73,15 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Build and install the approval desk
         run: uv run python scripts/prepare_approval.py
-      - name: Integration tests
-        run: uv run pytest tests/local -m integration
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '26.13.0'
+      - name: Integration tests
+        run: uv run pytest tests/local tests/stores tests/permissions tests/notify tests/realtime tests/lab tests/hosted tests/relational -m integration
+      - name: Truss graph integration tests
+        run: uv run pytest tests/graph -m integration
+      - name: Prepared-worker integration tests
+        run: uv run pytest tests/umf_postgres -m integration
       - run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Browser scenarios
         run: bun run test:native

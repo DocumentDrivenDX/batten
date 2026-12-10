@@ -1,0 +1,65 @@
+# Governed data
+
+`batten.governed` implements `batten.data.catalog/1`
+([CONTRACT-017](../../02-design/contracts/CONTRACT-017-governed-data.md)): an application
+reads or changes organisation tables as the signed-in person, so the platform's own grants
+decide what each person sees. Batten keeps no cached rows and no cached decision.
+
+## Declare
+
+```python
+settings = {"governed_data": {"sources": [
+    {"id": "invoices", "table": "main.sales.invoices", "access": "write",
+     "columns": ["id", "status", "total"]},
+    {"id": "customers", "table": "main.sales.customers", "access": "read"},
+]}}
+```
+
+`table` is `catalog.schema.table`. `write` is never implied by `read`. When `columns` is
+given, only those columns can be selected, filtered, ordered or written.
+
+## Use
+
+```python
+from batten.governed import source
+
+invoices = source(context, "invoices")            # no I/O
+result = await invoices.query(["id", "total"], where={"status": "open"},
+                              order_by=["-id"], limit=50)
+result.platform, result.served_at                  # where and when the rows came from
+await invoices.insert({"id": "inv-9", "status": "open", "total": 12})
+await invoices.update({"status": "paid"}, where={"id": "inv-9"})
+await invoices.delete(where={"id": "inv-9"})
+```
+
+There is no free-form SQL. Each call builds one parameterized statement over the declared
+table, so a statement cannot reach an undeclared table, and values are bound, never
+interpolated. Filters are equality joined by AND; `update` and `delete` refuse an empty
+filter. A service or batch identity is refused (`permission_denied`): only a person's own
+credential is used. Calls are audited as `governed:read:<source>` or `governed:write:<source>`
+with the outcome, never rows or values.
+
+## Bind (host)
+
+```python
+from batten.capabilities import GovernedBindingConfig, HostCapabilities
+from batten.governed.databricks import DatabricksSql
+
+executor = DatabricksSql(api_for, warehouse_id, parameter)   # no SDK import in Batten
+HostCapabilities(gate, capture, settings,
+                 governed=GovernedBindingConfig(executor, credentials))
+```
+
+`credentials.credential(actor)` returns that person's token on the platform, or `None`
+(`permission_denied`). `api_for(token)` returns
+`WorkspaceClient(token=token).statement_execution`, and `parameter(name, value)` builds a
+`StatementParameterListItem`. `batten.governed.sqlite.SqliteCatalog(path, grants)` is a local
+stand-in whose operator-written grants emulate the platform's; `LocalApplication.governed`
+carries the binding in the local host.
+
+## Limits
+
+- The Databricks executor is tested against a fake of the statement execution API, not a
+  workspace. The host must obtain and refresh each person's token.
+- Reads and writes only by declared columns and equality filters; no joins or aggregates.
+- The local catalog is not Unity Catalog.

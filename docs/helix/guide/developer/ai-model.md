@@ -1,0 +1,65 @@
+# AI model
+
+`batten.model` implements `batten.model/1`
+([CONTRACT-024](../../02-design/contracts/CONTRACT-024-ai-model.md)): an application calls a
+language model through a host-managed alias. It names an alias and sees the text, the token
+usage and, optionally, a validated value. It never names a vendor, model, key or endpoint.
+
+## Declare and call
+
+```python
+settings = {"model": {"aliases": [
+    {"id": "summarize", "max_output_tokens": 300},
+    {"id": "extract", "structured": True},
+]}}
+
+from batten.model import alias
+
+done = await alias(context, "summarize").complete(
+    [{"role": "user", "content": "Summarize this invoice: ..."}]
+)
+done.text, done.usage            # usage.input_tokens, usage.output_tokens
+
+schema = {"type": "object", "required": ["total"], "properties": {"total": {"type": "number"}}}
+found = await alias(context, "extract").complete(messages, schema=schema)
+found.value                      # parsed JSON that validated against the schema
+```
+
+- Messages have a role of `system`, `user` or `assistant`, at most 64 messages and 100,000
+  characters each. The output cap is the alias's `max_output_tokens` (default 1,024), which a
+  call can lower with `max_tokens`.
+- `schema` needs an alias declared `structured`. The model is asked for JSON only, and the
+  reply must parse and validate (`invalid_output` otherwise; the tokens were still spent). The
+  schema may use `type`, `properties`, `required`, `items`, `enum` and `additionalProperties`.
+- Each alias has a token budget per window. Before a call, the input estimate (characters
+  divided by four) plus the output cap must fit in what is left, else `budget_exhausted`
+  and nothing is sent or charged. Actual tokens are charged after.
+- The audit trail records `model:complete:<alias>`, the actor, the outcome and token counts
+  (`ok in=30 out=12`), never prompt or output text.
+- This capability writes nothing. A model-started write must go through an operation, with
+  that operation's approval rules.
+
+## Bind (host)
+
+```python
+from batten.capabilities import HostCapabilities, ModelBindingConfig
+from batten.model import AliasBinding, Budget
+from batten.model.https import AnthropicBackend, ChatCompletionsBackend
+
+backend = AnthropicBackend(transport, key)      # key: async () -> str from batten.secrets
+binding = ModelBindingConfig({
+    "summarize": AliasBinding("<model id>", backend, Budget(tokens=2_000_000, window_seconds=86_400)),
+    "extract": AliasBinding("<model id>", ChatCompletionsBackend(transport, host, key), Budget(500_000)),
+})
+HostCapabilities(gate, capture, settings, model=binding)
+```
+
+`transport` is the egress transport, so every call leaves on port 443 with no redirect.
+Admission refuses a declared alias with no binding. `LocalApplication.models` carries the
+binding in the local host. Any object with `async complete(request) -> Reply` is a backend.
+
+## Limits
+
+- The providers have been tested against fakes of the wire formats, not live services.
+- Spend is in memory and forgotten on restart.
+- Text completion only: no streaming, tool use or images.

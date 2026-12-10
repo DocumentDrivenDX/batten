@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
+import shutil
 from dataclasses import asdict
 from html import escape
 from pathlib import Path
@@ -12,29 +14,61 @@ from tempfile import TemporaryDirectory
 from typing import Any, cast
 
 import uvicorn
-from batten.asgi import create_app
+from batten.asgi import LocalIdentities, create_app
+from batten.capabilities import Hook
+from batten.capabilities.compose import CapabilityBindings, LateGate, compose
 from batten.contracts import (
     ArtifactRef,
+    Execution,
     HostConfig,
     HostServices,
+    Identity,
+    Observations,
     Operation,
     OperationCall,
 )
-from batten.runtime import create_host
+from batten.runtime import Host, create_host
 from batten.umf_postgres.local.app_worker import AppWorkerPostgres
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._bundle import check_application, parse_json
-from ._identity import LocalIdentities
+from ._bundle_capabilities import (
+    BundleCapabilities,
+    BundleStorage,
+    bindings,
+    bundle_storage,
+)
 from ._observations import LocalObservations
+from ._prepared_cli import installation_sql
 from ._server import ReadyServer
+
+# Calls a bundled app serves at once, as the plain local host does. The worker
+# runs each call in its own transaction: writes serialize on the store's
+# advisory lock and reads are read-only, so a second call never has to be
+# refused just because the first is still running.
+BUNDLED_CONCURRENCY = 4
+
+
+def bundled_host(
+    artifact: ArtifactRef,
+    operations: tuple[Operation, ...],
+    identities: Identity,
+    observations: Observations,
+    provider: Execution,
+) -> Host:
+    return create_host(
+        HostConfig(artifact, operations, BUNDLED_CONCURRENCY, 30.0),
+        HostServices(identities, observations, provider, "owned"),
+    )
 
 
 def _digest(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-def _prepared(files: dict[str, bytes]) -> tuple[ArtifactRef, PreparedCommand, str]:
+def _prepared(
+    files: dict[str, bytes],
+) -> tuple[ArtifactRef, PreparedCommand, str, BundleCapabilities]:
     manifest = cast(dict[str, Any], parse_json(files["manifest.json"].decode("utf-8")))
     if (
         set(manifest) != {"format", "application", "prepared"}
@@ -53,7 +87,7 @@ def _prepared(files: dict[str, bytes]) -> tuple[ArtifactRef, PreparedCommand, st
     )
     value = cast(dict[str, Any], parse_json(files["prepared.json"].decode("utf-8")))
     if (
-        value["format"] != "umf.app.local-postgres/1"
+        value["format"] not in {"umf.app.local-postgres/1", "umf.app.local-postgres/2"}
         or value["sourceSha256"] != artifact.digest
     ):
         raise ValueError("prepared app profile or source differs")
@@ -75,17 +109,24 @@ def _prepared(files: dict[str, bytes]) -> tuple[ArtifactRef, PreparedCommand, st
     title = doc.get("title", artifact.id)
     if not isinstance(title, str):
         raise ValueError("invalid app title")
-    return artifact, PreparedCommand(_digest(files["manifest.json"]), value), title
+    command = PreparedCommand(_digest(files["manifest.json"]), value)
+    return artifact, command, title, BundleCapabilities.read(files, pins)
 
 
 async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> int:
-    artifact, command, title = _prepared(files)
+    if "worker.mjs" not in files:
+        raise ValueError("--readmit applies only to a bundle with a prepared worker")
+    artifact, command, title, extras = _prepared(files)
     data = (args.data or Path(".local/bundles") / artifact.digest).resolve()
-    if args.init and args.prepared_sha256 != command.digest:
+    if args.init and args.readmit:
         raise ValueError(
-            "review the prepared archive and supply its manifest digest via --prepared-sha256 with --init"
+            "--init makes a fresh store and --readmit keeps one; choose one"
         )
-    if not args.init and (
+    if (args.init or args.readmit) and args.prepared_sha256 != command.digest:
+        raise ValueError(
+            "review the prepared archive and supply its manifest digest via --prepared-sha256 with --init or --readmit"
+        )
+    if not (args.init or args.readmit) and (
         not (data / "prepared.sha256").is_file()
         or (data / "prepared.sha256").read_text() != command.digest
     ):
@@ -99,7 +140,12 @@ async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> 
         for path in ("application.umf.json", "worker.mjs"):
             (root / path).write_bytes(files[path])
         _renderer(root, files, title, command)
-        return await _run(args, artifact, command, data, root)
+        hooks = await asyncio.to_thread(
+            extras.write_hooks,
+            root,
+            allow_ungated_network=args.allow_ungated_network,
+        )
+        return await _run(args, artifact, command, data, root, extras, hooks)
 
 
 def _renderer(
@@ -134,12 +180,100 @@ def _renderer(
     )
 
 
+def _hooked_host(
+    artifact: ArtifactRef,
+    operations: tuple[Operation, ...],
+    identities: LocalIdentities,
+    observations: LocalObservations,
+    provider: Execution,
+    extras: BundleCapabilities,
+    hooks: dict[str, Hook],
+    bound: CapabilityBindings,
+) -> Host:
+    """The host, with the release's hooks around the worker and its declared capabilities.
+
+    Refuses to start when a hook names an operation the host doesn't admit, or the
+    declared capabilities can't be bound."""
+    gate = LateGate()
+    composed = compose(
+        gate,
+        observations,
+        extras.settings,
+        bound,
+        provider,
+        hooks,
+        [operation.id for operation in operations],
+    )
+    host = bundled_host(
+        artifact, operations, identities, observations, composed.execution
+    )
+    gate.bind(host)
+    return host
+
+
+async def _invoke_once(
+    args: argparse.Namespace,
+    host: Host,
+    identities: LocalIdentities,
+    artifact: ArtifactRef,
+) -> int:
+    """`--operation`: run one call as a fixture actor, in a scope of its own, and print it."""
+    inputs = parse_json(args.inputs)
+    if not isinstance(inputs, dict):
+        raise ValueError("operation inputs must be a JSON object")
+    actor = identities.resolve(identities.login(args.actor))
+    if actor is None:
+        raise ValueError("local fixture identity unavailable")
+    async with host:
+        if not await host.admit(artifact):
+            raise ValueError("bundled app admission refused")
+        outcome = await host.invoke_scoped(
+            OperationCall(
+                args.operation,
+                cast(dict[str, object], inputs),
+                actor,
+                args.key,
+                args.phase,
+                issued_at=args.issued_at,
+                cursor=args.cursor,
+            )
+        )
+    print(json.dumps(asdict(outcome), ensure_ascii=False))
+    return 0 if outcome.status == "succeeded" else 1
+
+
+async def _admit(
+    args: argparse.Namespace,
+    provider: AppWorkerPostgres,
+    data: Path,
+    stores: BundleStorage,
+    ddl: tuple[str, ...],
+) -> None:
+    """Admit the release to the store: `--init` makes it, `--readmit` keeps it.
+
+    A store this call made and could not finish is removed, so `--init` can run again."""
+    if args.readmit:
+        await stores.create()  # first: a failure here leaves the admitted release alone
+        await provider.readmit(ddl=ddl)
+    elif args.init:
+        fresh = not data.exists()
+        try:
+            await provider.initialize(ddl=ddl)
+            await stores.create()
+        except BaseException:
+            if fresh:
+                await asyncio.to_thread(shutil.rmtree, data, True)
+            raise
+
+
 async def _run(
     args: argparse.Namespace,
     artifact: ArtifactRef,
     command: PreparedCommand,
     data: Path,
     root: Path,
+    extras: BundleCapabilities,
+    hooks: dict[str, Hook],
 ) -> int:
     if not 1024 <= args.port <= 65535:
         raise ValueError("unprivileged loopback port required")
@@ -158,15 +292,20 @@ async def _run(
     provider = AppWorkerPostgres(
         data, command, root / "worker.mjs", root / "application.umf.json"
     )
-    if args.init:
-        await provider.initialize()
+    # Everything that can refuse the release is built before the store is admitted to it
+    # (`provider.initialize` / `readmit` write prepared.sha256): the declared storage names,
+    # the profile, the hooks and the composition. A refused release leaves the store alone.
+    ddl = installation_sql(args, command) if args.init or args.readmit else ()
+    stores = bundle_storage(data, extras.resources())
+    bound = await asyncio.to_thread(bindings, args.profile or [], stores.binding)
     identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
     observations = LocalObservations(data, artifact.id, timeout_ms=30_000)
-    host = create_host(
-        HostConfig(artifact, operations, 1, 30.0),
-        HostServices(identities, observations, provider, "owned"),
+    host = _hooked_host(
+        artifact, operations, identities, observations, provider, extras, hooks, bound
     )
     try:
+        await _admit(args, provider, data, stores, ddl)
+        await stores.prepare()
         if args.operation is None:
             origin = f"http://127.0.0.1:{args.port}"
             server = ReadyServer(
@@ -177,6 +316,7 @@ async def _run(
                         root / "web",
                         origin=origin,
                         max_body_bytes=16_384,
+                        scoped=bool(hooks),
                     ),
                     host="127.0.0.1",
                     port=args.port,
@@ -186,25 +326,7 @@ async def _run(
             )
             await server.serve()
             return 0
-        inputs = parse_json(args.inputs)
-        if not isinstance(inputs, dict):
-            raise ValueError("operation inputs must be a JSON object")
-        actor = identities.resolve(identities.login(args.actor))
-        if actor is None:
-            raise ValueError("local fixture identity unavailable")
-        async with host:
-            if not await host.admit(artifact):
-                raise ValueError("bundled app admission refused")
-            outcome = await host.invoke(
-                OperationCall(
-                    args.operation,
-                    cast(dict[str, object], inputs),
-                    actor,
-                    args.key,
-                    args.phase,
-                )
-            )
-        print(json.dumps(asdict(outcome), ensure_ascii=False))
-        return 0 if outcome.status == "succeeded" else 1
+        return await _invoke_once(args, host, identities, artifact)
     finally:
+        await stores.aclose()
         await observations.aclose()

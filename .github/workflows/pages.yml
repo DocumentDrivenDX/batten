@@ -8,6 +8,7 @@ on:
     # so the deployed site never goes stale.
     paths:
       - 'docs/helix/**'
+      - 'docs/services.json'
       - '.github/workflows/pages.yml'
       - 'packages/batten/pyproject.toml'
   workflow_dispatch:

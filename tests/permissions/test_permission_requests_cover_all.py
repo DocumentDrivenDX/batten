@@ -1,0 +1,124 @@
+"""Graph writes, ontology access and service use ask the ledger like everything else."""
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import cast
+
+import pytest
+from batten.capabilities import (
+    GraphBindingConfig,
+    HostCapabilities,
+    PermissionBindingConfig,
+    permission_drafts,
+)
+from batten.capabilities._permissions import PermissionGuard
+from batten.contracts import Actor, ArtifactRef, ExecutionScope
+from batten.graph import ABSENT, GraphError, PutNode, graph
+from batten.graph.sqlite import SqliteGraphStore
+from batten.permissions import Approver, Ledger, LiveGrants, Policy
+from batten.permissions.sqlite import SqliteEventStore
+
+SHA = "a" * 64
+OPS = Approver("ops", frozenset({"operator"}))
+SETTINGS = {
+    "graph_data": {"graph": "work", "node_types": {"person": {}}},
+    "ontology": {"modules": ["orders"], "actions": ["close-order"]},
+    "service_binding": {"consumer": "review-queue"},
+}
+
+
+class Gate:
+    def scope_active(self, scope):
+        return True
+
+
+class Capture:
+    async def capture(self, actor, operation, invocation, status, mutation):
+        pass
+
+
+class Live:
+    """Stands in for the ledger's live grants: only the listed keys are approved."""
+
+    def __init__(self, approved):
+        self.approved = set(approved)
+        self.asked = []
+
+    async def allowed(self, key):
+        self.asked.append(key)
+        return key in self.approved
+
+
+def test_each_new_request_has_a_key_and_a_risk_class():
+    found = {d.key: d.risk for d in permission_drafts(SETTINGS)}
+    assert found == {
+        "graph/resource/work": "routine",
+        "graph/write/work": "data",
+        "ontology/read/orders": "data",
+        "ontology/invoke/close-order": "data",
+        "services/consumer/review-queue": "data",
+    }
+
+
+async def test_guard_maps_each_operation_to_its_own_key():
+    keys = frozenset(d.key for d in permission_drafts(SETTINGS))
+    live = Live({"graph/resource/work", "ontology/read/orders"})
+    guard = PermissionGuard(
+        cast(LiveGrants, live),
+        keys,
+        names={"graph": "work", "services": "review-queue"},
+    )
+    assert await guard.allowed("graph:get")
+    assert await guard.allowed("graph:history")
+    assert not await guard.allowed("graph:apply")
+    assert await guard.allowed("ontology:read:orders")
+    assert not await guard.allowed("ontology:invoke:close-order")
+    assert not await guard.allowed("services:use:anything")
+    assert live.asked[-3:] == [
+        "ontology/read/orders",
+        "ontology/invoke/close-order",
+        "services/consumer/review-queue",
+    ]
+
+
+async def test_an_undeclared_name_is_refused_not_passed_through():
+    guard = PermissionGuard(cast(LiveGrants, Live(set())), frozenset(), names={})
+    assert not await guard.allowed("graph:apply")
+    assert not await guard.allowed("ontology:read:orders")
+    assert not await guard.allowed("ontology:read")
+    assert not await guard.allowed("services:use:x")
+
+
+async def test_revoking_the_graph_write_stops_writes_but_not_reads(tmp_path: Path):
+    settings = {"graph_data": SETTINGS["graph_data"]}
+    ledger = Ledger(
+        SqliteEventStore(tmp_path / "p.db"), Policy(), lambda: datetime.now(UTC)
+    )
+    requests = await ledger.submit(
+        "review-queue", "r1", SHA, permission_drafts(settings), requested_by="author"
+    )
+    for request in requests:
+        await ledger.decide(
+            request.id,
+            "approve",
+            OPS,
+            decision_id=f"d-{request.id}",
+            expected_version=1,
+        )
+    grants = await ledger.grants("review-queue", "r1")
+    caps = HostCapabilities(
+        Gate(),
+        Capture(),
+        settings,
+        graph=GraphBindingConfig(SqliteGraphStore(tmp_path / "g.db")),
+        permissions=PermissionBindingConfig(ledger, "review-queue", "r1", grants),
+    )
+    scope = ExecutionScope(ArtifactRef("a", "d"), Actor("sam"), "req-1", 10**9, "l")
+    work = graph(caps.context(scope))
+    await work.apply([PutNode("person", "sam", {}, ABSENT)], request_id="k1")
+    write = next(r for r in requests if r.key == "graph/write/work")
+    await ledger.revoke(ledger._state.granted[write.id], "audit finding", OPS)
+    with pytest.raises(GraphError) as denied:
+        await work.apply([PutNode("person", "kim", {}, ABSENT)], request_id="k2")
+    assert denied.value.code == "permission_denied"
+    assert (await work.get_node("person", "sam")) is not None

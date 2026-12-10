@@ -1,7 +1,7 @@
 # Working in Batten
 
 Batten is an application SDK: a UMF/Weft/PostgreSQL-backed local host, an ASGI
-registry and an object store. Packages: `packages/batten` (contracts, runtime,
+registry and an object store. Packages: `packages/batten` (contracts, runtime, capabilities,
 tables, asgi), `packages/batten-storage`, `packages/batten-local` (local host and
 `umf_postgres`); example app in `examples/approval-desk`. One version for all,
 checked by `scripts/check_versions.py`; releases are `v*` tags (`release.yml`).

@@ -2,13 +2,35 @@
 
 from __future__ import annotations
 
+import json
 import math
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from batten.asgi import AppListing, create_app, create_registry
+from batten.asgi import AppListing, LocalIdentities, create_app, create_registry
+from batten.capabilities import (
+    BrowserBindingConfig,
+    EgressBinding,
+    GovernedBindingConfig,
+    GraphBindingConfig,
+    Hook,
+    JobsBindingConfig,
+    MessagingBindingConfig,
+    ModelBindingConfig,
+    NotifyBindingConfig,
+    OntologyBindingConfig,
+    PermissionBindingConfig,
+    PlatformBindingConfig,
+    RealtimeBindingConfig,
+    SecretsBinding,
+    ServicesBindingConfig,
+    StorageBindingConfig,
+    VectorBindingConfig,
+)
+from batten.capabilities.compose import CapabilityBindings, LateGate, compose
+from batten.chromium import ChromiumConfig, build_browser_binding
 from batten.contracts import (
     Actor,
     ArtifactRef,
@@ -17,14 +39,50 @@ from batten.contracts import (
     HostServices,
     Operation,
 )
+from batten.jobs import StoreBackend
+from batten.jobs.sqlite import SqliteStore
+from batten.realtime import Audience, AudienceAccess, Broker, parse_channels
+from batten.realtime.sse import audit_to, events_route
 from batten.runtime import create_host
+from batten.storage import StorageProvider
 from batten.tables import TablePort
-from batten.umf_postgres.local import LocalTables, initialize
+from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initialize
 from starlette.applications import Starlette
+from starlette.routing import BaseRoute
 
-from ._identity import LocalIdentities
+from ._jobs import LocalJobs
+from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
+from ._permissions import bind_permissions
+from ._profile import CapabilityProfile, PermissionsProfile, load_profile
 from ._server import ReadyServer
+
+AUDIENCES_FILE = "realtime-audiences.json"
+
+
+def read_audiences(path: Path) -> dict[str, Audience]:
+    """`{"audiences": {"<channel>": "everyone" | ["<subject>", ...]}}`; errors name no values."""
+    document = json.loads(path.read_text(encoding="utf-8"))
+    found = document.get("audiences") if isinstance(document, dict) else None
+    if not isinstance(found, dict) or set(document) != {"audiences"}:
+        raise ValueError("realtime audiences file must hold only an audiences object")
+    audiences: dict[str, Audience] = {}
+    for channel, who in found.items():
+        if who == "everyone":
+            audiences[str(channel)] = "everyone"
+        elif isinstance(who, list) and all(isinstance(s, str) for s in who):
+            audiences[str(channel)] = frozenset(who)
+        else:
+            raise ValueError(f"realtime audience of {channel} is not valid")
+    return audiences
+
+
+def write_audiences(path: Path, audiences: Mapping[str, Audience]) -> None:
+    shown = {
+        channel: who if who == "everyone" else sorted(who)
+        for channel, who in audiences.items()
+    }
+    path.write_text(json.dumps({"audiences": shown}, indent=2) + "\n", encoding="utf-8")
 
 
 @dataclass(frozen=True)
@@ -39,6 +97,27 @@ class LocalApplication:
     memberships: dict[str, list[str]]
     database: dict[str, object]
     execution: Callable[[TablePort, Mapping[str, str]], Execution]
+    capability_settings: Mapping[str, object] = field(default_factory=dict)
+    secrets: SecretsBinding | None = None
+    egress: EgressBinding | None = None
+    ontology: OntologyBindingConfig | None = None
+    notify: NotifyBindingConfig | None = None
+    graph: GraphBindingConfig | None = None
+    realtime: RealtimeBindingConfig | None = None
+    realtime_audiences: Mapping[str, Audience] | None = None
+    realtime_keepalive: float = 15.0
+    governed: GovernedBindingConfig | None = None
+    models: ModelBindingConfig | None = None
+    vectors: VectorBindingConfig | None = None
+    messaging: MessagingBindingConfig | None = None
+    platform: PlatformBindingConfig | None = None
+    services: ServicesBindingConfig | None = None
+    permissions: PermissionBindingConfig | None = None
+    browser: BrowserBindingConfig | ChromiumConfig | None = None
+    storage: StorageBindingConfig | None = None
+    hooks: Mapping[str, Hook] = field(default_factory=dict)
+    job_subject: str | None = None
+    job_interval_seconds: float = 15.0
 
 
 @dataclass(frozen=True)
@@ -85,6 +164,8 @@ class LocalSettings:
 class LocalRuntime:
     def __init__(self, application: LocalApplication, settings: LocalSettings):
         self.application, self.settings = application, settings
+        self._audiences: Mapping[str, Audience] | None = None
+        self._job_store: SqliteStore | None = None
         self.identities = LocalIdentities(
             application.people,
             max_sessions=settings.max_sessions,
@@ -105,6 +186,35 @@ class LocalRuntime:
             role: subject for subject, role in application.native_people.items()
         }
         execution = application.execution(self.tables.provider, subjects)
+        gate = LateGate()
+        # Refuses construction when declared secrets or connections cannot be admitted.
+        composed = compose(
+            gate,
+            self.observations,
+            application.capability_settings,
+            CapabilityBindings(
+                secrets=application.secrets,
+                egress=application.egress,
+                ontology=application.ontology,
+                jobs=self._jobs_binding(),
+                notify=application.notify,
+                graph=application.graph,
+                realtime=self._realtime_binding(),
+                governed=application.governed,
+                model=application.models,
+                vector=application.vectors,
+                messaging=application.messaging,
+                platform=application.platform,
+                services=application.services,
+                permissions=application.permissions,
+                browser=self._browser_binding(),
+                storage=application.storage,
+            ),
+            execution,
+            application.hooks,
+            {operation.id for operation in application.operations},
+        )
+        self.capabilities, execution = composed.capabilities, composed.execution
         self.host = create_host(
             HostConfig(
                 application.artifact,
@@ -114,8 +224,69 @@ class LocalRuntime:
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
         )
+        gate.bind(self.host)
+        self.jobs = self._build_jobs()
 
-    async def initialize(self) -> None:
+    def _browser_binding(self) -> BrowserBindingConfig | None:
+        """Chromium configuration is verified against its pin and attested here, so the host
+        refuses to start when a source's strings differ from what the provider computed."""
+        given = self.application.browser
+        if isinstance(given, ChromiumConfig):
+            return build_browser_binding(given)
+        return given
+
+    def _realtime_binding(self) -> RealtimeBindingConfig | None:
+        """Declared channels get a broker that serves the people in each channel's audience."""
+        given = self.application.realtime
+        if given is not None or "realtime" not in self.application.capability_settings:
+            self._broker = given.broker if given else None
+            return given
+        people = self.application.people
+        self._audiences = self._realtime_audiences()
+        self._broker = Broker(AudienceAccess(self._audiences, people.__contains__))
+        return RealtimeBindingConfig(self._broker)
+
+    def _realtime_audiences(self) -> Mapping[str, Audience]:
+        """The audiences the application was given, else the file `initialize` wrote, else
+        everyone for each declared application channel (what `initialize` writes)."""
+        if self.application.realtime_audiences is not None:
+            return self.application.realtime_audiences
+        path = self.settings.data / AUDIENCES_FILE
+        if path.is_file():
+            return read_audiences(path)
+        settings = self.application.capability_settings["realtime"]
+        channels = parse_channels(
+            settings["channels"] if isinstance(settings, Mapping) else None
+        )
+        return {c.id: "everyone" for c in channels if c.scope == "application"}
+
+    def _jobs_binding(self) -> JobsBindingConfig | None:
+        """Declared jobs or schedules need a service identity; the store is created lazily."""
+        settings = self.application.capability_settings
+        if not (settings.get("jobs") or settings.get("schedules")):
+            return None
+        subject = self.application.job_subject
+        if subject is None or subject not in self.application.people:
+            raise ValueError("jobs need job_subject naming a declared person")
+        self._job_store = SqliteStore(self.settings.data / "jobs.sqlite3")
+        return JobsBindingConfig(StoreBackend(self._job_store))
+
+    def _build_jobs(self) -> LocalJobs | None:
+        subject = self.application.job_subject
+        if self._job_store is None or subject is None:
+            return None
+        return LocalJobs(
+            self._job_store,
+            self.host,
+            self.identities,
+            subject,
+            self.capabilities.job_specs,
+            self.capabilities.schedule_specs,
+            self.application.job_interval_seconds,
+            self.capabilities.permissions.job_access,
+        )
+
+    async def initialize(self, *, prepared: PreparedLocalInstall | None = None) -> None:
         app = self.application
         await initialize(
             self.settings.data,
@@ -123,7 +294,10 @@ class LocalRuntime:
             app.database,
             app.native_people,
             app.memberships,
+            prepared=prepared,
         )
+        if self._broker is not None and self._audiences is not None:
+            write_audiences(self.settings.data / AUDIENCES_FILE, self._audiences)
 
     async def open(self) -> None:
         incident = uuid.uuid4().hex
@@ -141,10 +315,23 @@ class LocalRuntime:
             await self.observations.capture(
                 Actor("system"), "startup", incident, "succeeded", False
             )
+            for provider in self._storage_providers():
+                await provider.prepare()
+            if self.jobs is not None:
+                await self.jobs.start()
         except BaseException:
+            await self._close_storage()
             await self.tables.aclose()
             await self.observations.aclose()
             raise
+
+    def _storage_providers(self) -> tuple[StorageProvider, ...]:
+        binding = self.application.storage
+        return () if binding is None else tuple(binding.resources.values())
+
+    async def _close_storage(self) -> None:
+        for provider in self._storage_providers():
+            await provider.aclose()
 
     def app(self) -> Starlette:
         return create_app(
@@ -153,6 +340,21 @@ class LocalRuntime:
             self.application.assets,
             origin=f"http://127.0.0.1:{self.settings.port}",
             max_body_bytes=self.settings.max_body_bytes,
+            additional_routes=self._realtime_routes(),
+            scoped=bool(self.application.hooks),
+        )
+
+    def _realtime_routes(self) -> tuple[BaseRoute, ...]:
+        if self._broker is None:
+            return ()
+        identities = self.identities
+        return (
+            events_route(
+                self._broker,
+                lambda request: identities.resolve(request.cookies.get("batten_local")),
+                keepalive=self.application.realtime_keepalive,
+                audit=audit_to(self.observations),
+            ),
         )
 
     def asgi(self) -> Starlette:
@@ -172,16 +374,32 @@ class LocalRuntime:
                 proxy_headers=False,
                 access_log=False,
                 log_level="warning",
-            )
+            ),
+            None if self._broker is None else self._broker.aclose,
         )
         await server.serve()
 
     async def aclose(self) -> None:
+        if self._broker is not None:
+            await self._broker.aclose()  # open streams end before the host drains
+        if self.jobs is not None:
+            await self.jobs.aclose()
         report = await self.host.aclose()
         if report.state != "closed":
             raise RuntimeError("local host still draining; resources retained")
+        await self._close_storage()
         await self.tables.aclose()
         await self.observations.aclose()
 
 
-__all__ = ["LocalApplication", "LocalRuntime", "LocalSettings"]
+__all__ = [
+    "BuiltNotify",
+    "CapabilityProfile",
+    "LocalApplication",
+    "LocalRuntime",
+    "LocalSettings",
+    "PermissionsProfile",
+    "bind_permissions",
+    "build_notify",
+    "load_profile",
+]

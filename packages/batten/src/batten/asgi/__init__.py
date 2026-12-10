@@ -14,6 +14,7 @@ from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from ._identities import LocalIdentities
+from ._operations import OperationIngress
 from ._ports import LocalSessions
 from ._registry import AppListing, registry_app
 from ._routes import Routes
@@ -27,10 +28,15 @@ def create_app(
     origin: str,
     max_body_bytes: int,
     additional_routes: tuple[BaseRoute, ...] = (),
+    scoped: bool = False,
+    api_digest: str | None = None,
 ) -> Starlette:
+    """Mount loopback operations with optional scoped hooks and prepared API pins."""
     if not origin.startswith("http://127.0.0.1:") or max_body_bytes < 1:
         raise ValueError("explicit loopback origin and request bound required")
-    routes = Routes(host, sessions, assets, max_body_bytes)
+    routes = Routes(
+        host, sessions, assets, max_body_bytes, api_digest=api_digest, scoped=scoped
+    )
     app = Starlette(
         lifespan=routes.lifetime,
         routes=[
@@ -83,6 +89,7 @@ __all__ = [
     "AppListing",
     "LocalIdentities",
     "LocalSessions",
+    "OperationIngress",
     "create_app",
     "create_registry",
 ]

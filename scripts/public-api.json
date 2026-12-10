@@ -37,14 +37,17 @@
     "ProviderProfile",
     "ReadCondition",
     "ReadSelection",
+    "Requirement",
     "StorageContext",
     "StorageError",
+    "StorageProvider",
     "TransferVerification",
     "UploadInfo",
     "UploadRef",
     "WriteCondition",
     "WriteReceipt",
-    "for_resource"
+    "for_resource",
+    "parse_requirements"
   ],
   "batten.storage.local": [
     "LocalProvider",
@@ -52,13 +55,64 @@
     "create_store",
     "initialize"
   ],
+  "batten.databricks.volumes": [
+    "ActorAuthority",
+    "AppSource",
+    "FilesApi",
+    "FilesBounds",
+    "FilesResponse",
+    "FilesSource",
+    "NoJournal",
+    "PersonSource",
+    "SweepReport",
+    "UploadJournal",
+    "VolumeJournal",
+    "VolumesProvider",
+    "VolumesStore",
+    "create_provider",
+    "sweep"
+  ],
+  "batten.databricks.volumes.fake": [
+    "FakeFilesApi",
+    "FakeResponse",
+    "Switches"
+  ],
   "batten.tables": [
     "TablePort"
   ],
+  "batten.tables.execution": [
+    "TableExecution"
+  ],
+  "batten.d1": [
+    "D1Artifact",
+    "D1BatchAdapter",
+    "D1Database",
+    "D1PrimaryBatch",
+    "D1Route",
+    "GeneratedD1Execution"
+  ],
+  "batten.d1.writes": [
+    "D1ReadWriteExecution",
+    "D1WriteArtifact",
+    "D1WriteRoute",
+    "D1Writes"
+  ],
+  "batten.d1.migrations": [
+    "D1InstallationError",
+    "apply_prepared_d1_migration",
+    "inspect_prepared_d1",
+    "install_prepared_d1"
+  ],
   "batten.hosting.local": [
+    "BuiltNotify",
+    "CapabilityProfile",
     "LocalApplication",
     "LocalRuntime",
-    "LocalSettings"
+    "LocalSettings",
+    "PermissionsProfile",
+    "bind_permissions",
+    "build_notify",
+    "load_profile"
   ],
   "batten.umf_postgres": [
     "AuthenticatedTransport",
@@ -77,15 +131,47 @@
   ],
   "batten.umf_postgres.local": [
     "LocalTables",
+    "PreparedLocalInstall",
     "UmfTableProvider",
     "initialize"
+  ],
+  "batten.umf_postgres.local.consumer": [
+    "Handler",
+    "OutboxConsumer",
+    "Reject"
   ],
   "batten.asgi": [
     "AppListing",
     "LocalIdentities",
     "LocalSessions",
+    "OperationIngress",
     "create_app",
     "create_registry"
+  ],
+  "batten.asgi.approval": [
+    "ApprovalApp",
+    "Identify",
+    "RoleSource",
+    "StaticRoles",
+    "approval_app",
+    "decision_id"
+  ],
+  "batten.hosting.databricks.approval": [
+    "Approvers",
+    "create_approval_app",
+    "forwarded_identify",
+    "load_approvers",
+    "main"
+  ],
+  "batten.hosting.databricks.identity": [
+    "DatabricksIdentities",
+    "DatabricksPersonIdentities",
+    "ForwardedPeople",
+    "JobIdentity",
+    "TokenVault",
+    "TokenVerifier",
+    "ForwardedCredentials",
+    "WorkspaceMe"
   ],
   "batten.runtime": [
     "Host",
@@ -114,6 +200,9 @@
     "ShutdownReport"
   ],
   "batten.lintel": [
+    "D1Admission",
+    "D1ExposureRecordRoot",
+    "d1_selected_capabilities",
     "ExposureConfig",
     "ExposureOperation",
     "ExposureRecordRoot",
@@ -123,6 +212,12 @@
   ],
   "batten.lintel.asgi": [
     "HostScopeIngress"
+  ],
+  "batten.umf_postgres.local.install_plan": [
+    "INSTALL_PLAN",
+    "load_install_plan",
+    "read_install_plan",
+    "write_install_plan"
   ],
   "batten.umf_postgres.generated": [
     "GeneratedNativeBinding",
@@ -156,5 +251,635 @@
   "batten.umf_postgres.generated_table": [
     "GeneratedTableBinding",
     "GeneratedTableExecution"
+  ],
+  "batten.secrets": [
+    "Authority",
+    "Secret",
+    "SecretRequirement",
+    "SecretSource",
+    "Secrets",
+    "SecretsContext",
+    "SecretsError",
+    "create_secrets",
+    "parse_requirements",
+    "resolve"
+  ],
+  "batten.secrets.file": [
+    "FileSecretSource"
+  ],
+  "batten.secrets.cloudflare": [
+    "CloudflareSecretSource"
+  ],
+  "batten.network.egress": [
+    "Authority",
+    "Caps",
+    "Connection",
+    "ConnectionSpec",
+    "Egress",
+    "EgressContext",
+    "EgressError",
+    "Permit",
+    "RawResponse",
+    "Response",
+    "Transport",
+    "connection",
+    "create_egress",
+    "parse_connections"
+  ],
+  "batten.network.egress.address": [
+    "AddressPolicy",
+    "PRIVATE_ALLOWED",
+    "PUBLIC_ONLY",
+    "Resolver",
+    "public_unicast_only",
+    "system_resolver"
+  ],
+  "batten.network.egress.https": [
+    "HttpsTransport"
+  ],
+  "batten.browser": [
+    "Authority",
+    "Browser",
+    "BrowserContext",
+    "BrowserError",
+    "Declaration",
+    "Job",
+    "Limits",
+    "Link",
+    "Refused",
+    "Rendered",
+    "Sandbox",
+    "Source",
+    "SourceBinding",
+    "SourceSpec",
+    "Throttle",
+    "admit",
+    "create_browser",
+    "host_ok",
+    "parse_declaration",
+    "source",
+    "split_entry"
+  ],
+  "batten.browser.conformance": [
+    "CASES",
+    "CONTAINED",
+    "Case",
+    "KILLED",
+    "NAMES",
+    "REFUSED",
+    "UNAVAILABLE",
+    "unqualified"
+  ],
+  "batten.capabilities": [
+    "BrowserBindingConfig",
+    "Capture",
+    "Context",
+    "ContextFactory",
+    "EgressBinding",
+    "GovernedBindingConfig",
+    "GraphBindingConfig",
+    "Hook",
+    "HookedExecution",
+    "HostCapabilities",
+    "InvocationContext",
+    "JobsBindingConfig",
+    "MessagingBindingConfig",
+    "ModelBindingConfig",
+    "NotifyBindingConfig",
+    "OntologyBindingConfig",
+    "PermissionBindingConfig",
+    "PlatformBindingConfig",
+    "Proceed",
+    "RealtimeBindingConfig",
+    "ScopeGate",
+    "SecretsBinding",
+    "ServicesBindingConfig",
+    "StorageBindingConfig",
+    "VectorBindingConfig",
+    "permission_drafts",
+    "with_hooks"
+  ],
+  "batten.capabilities.compose": [
+    "CapabilityBindings",
+    "Composition",
+    "LateGate",
+    "compose"
+  ],
+  "batten.secrets.databricks": [
+    "DatabricksScopeSource"
+  ],
+  "batten.ontology": [
+    "Authority",
+    "Backend",
+    "Ontology",
+    "OntologyContext",
+    "OntologyError",
+    "OntologySpec",
+    "Receipt",
+    "Rows",
+    "create_ontology",
+    "ontology",
+    "parse_ontology"
+  ],
+  "batten.ontology.arras": [
+    "ArrasBackend"
+  ],
+  "batten.ontology.arras_http": [
+    "ArrasEndpoint",
+    "ArrasHttpBackend",
+    "Credentials",
+    "GatewayToken",
+    "parse_arras_binding"
+  ],
+  "batten.jobs": [
+    "Authority",
+    "Backend",
+    "Claimed",
+    "Clock",
+    "Executor",
+    "Job",
+    "JobSpec",
+    "Jobs",
+    "JobsContext",
+    "JobsError",
+    "Run",
+    "RunRecord",
+    "Schedule",
+    "ScheduleSpec",
+    "ScheduleState",
+    "Store",
+    "StoreBackend",
+    "Supervisor",
+    "create_jobs",
+    "due_firings",
+    "firing_key",
+    "job",
+    "parse_jobs",
+    "parse_schedules",
+    "schedule",
+    "to_quartz"
+  ],
+  "batten.jobs.memory": [
+    "MemoryStore"
+  ],
+  "batten.jobs.sqlite": [
+    "SqliteStore"
+  ],
+  "batten.jobs.databricks": [
+    "DatabricksJobs",
+    "Factories",
+    "JsonFactories",
+    "SdkFactories",
+    "run_state"
+  ],
+  "batten.notify": [
+    "Authority",
+    "Backend",
+    "Channel",
+    "ChannelBinding",
+    "ChannelSpec",
+    "Directory",
+    "Limits",
+    "Message",
+    "Notifications",
+    "NotifyContext",
+    "NotifyError",
+    "Receipt",
+    "Reservation",
+    "SendLedger",
+    "Template",
+    "channel",
+    "create_notify",
+    "parse_channels",
+    "valid_address"
+  ],
+  "batten.notify.memory": [
+    "MemoryDirectory",
+    "MemorySendLedger",
+    "Outbox"
+  ],
+  "batten.notify.smtp": [
+    "SmtpBackend"
+  ],
+  "batten.notify.https": [
+    "HttpsBackend",
+    "HttpsBackendConfig"
+  ],
+  "batten.graph": [
+    "ABSENT",
+    "ANY",
+    "Authority",
+    "Backend",
+    "Change",
+    "DeleteEdge",
+    "DeleteNode",
+    "Edge",
+    "EdgePage",
+    "EdgeSpec",
+    "Expect",
+    "FeedPage",
+    "Graph",
+    "GraphContext",
+    "GraphError",
+    "GraphSpec",
+    "HistoryPage",
+    "Node",
+    "NodeSpec",
+    "PutEdge",
+    "PutNode",
+    "Receipt",
+    "Ref",
+    "Result",
+    "Revision",
+    "Transaction",
+    "at_version",
+    "create_graph",
+    "graph",
+    "parse_graph"
+  ],
+  "batten.graph.sqlite": [
+    "SqliteGraphStore"
+  ],
+  "batten.realtime": [
+    "Access",
+    "Audience",
+    "AudienceAccess",
+    "Authority",
+    "Broker",
+    "Channel",
+    "ChannelSpec",
+    "Limits",
+    "Message",
+    "Realtime",
+    "RealtimeContext",
+    "RealtimeError",
+    "Relay",
+    "RelayLost",
+    "Sent",
+    "Subscription",
+    "Validator",
+    "channel",
+    "create_realtime",
+    "parse_channels"
+  ],
+  "batten.realtime.sse": [
+    "Audit",
+    "audit_to",
+    "events_route"
+  ],
+  "batten.governed": [
+    "Authority",
+    "Catalog",
+    "CatalogContext",
+    "Credentials",
+    "Delete",
+    "Executor",
+    "GovernedError",
+    "Insert",
+    "Operation",
+    "Result",
+    "Scalar",
+    "Select",
+    "Source",
+    "SourceSpec",
+    "Update",
+    "create_catalog",
+    "parse_settings",
+    "parse_sources",
+    "render",
+    "source"
+  ],
+  "batten.governed.sqlite": [
+    "SqliteCatalog"
+  ],
+  "batten.governed.databricks": [
+    "DatabricksSql"
+  ],
+  "batten.model": [
+    "Alias",
+    "AliasBinding",
+    "AliasSpec",
+    "Authority",
+    "Backend",
+    "Budget",
+    "Completion",
+    "Message",
+    "ModelContext",
+    "ModelError",
+    "Models",
+    "Reply",
+    "Request",
+    "Spend",
+    "Usage",
+    "alias",
+    "create_models",
+    "parse_aliases"
+  ],
+  "batten.model.https": [
+    "AnthropicBackend",
+    "ChatCompletionsBackend"
+  ],
+  "batten.vector": [
+    "Authority",
+    "Backend",
+    "Collection",
+    "CollectionSpec",
+    "Item",
+    "Limits",
+    "Match",
+    "Scalar",
+    "VectorContext",
+    "VectorError",
+    "Vectors",
+    "can_read",
+    "check_vector",
+    "collection",
+    "create_vectors",
+    "parse_collections"
+  ],
+  "batten.vector.sqlite": [
+    "SqliteVectorStore"
+  ],
+  "batten.messaging": [
+    "Authority",
+    "CODES",
+    "Channel",
+    "Delivery",
+    "EncodedPayload",
+    "LeaseReceipt",
+    "Limits",
+    "Messaging",
+    "MessagingContext",
+    "MessagingError",
+    "OutgoingMessage",
+    "PayloadCodec",
+    "Payloads",
+    "PublicationReceipt",
+    "Requirement",
+    "SettlementReceipt",
+    "Store",
+    "Subscription",
+    "create_messaging",
+    "for_resource",
+    "message_digest",
+    "parse_requirements",
+    "payloads"
+  ],
+  "batten.messaging.sqlite": [
+    "SqliteMessageStore"
+  ],
+  "batten.messaging.codecs": [
+    "JsonUtf8Codec"
+  ],
+  "batten.platform": [
+    "Approval",
+    "Assessment",
+    "AssetError",
+    "AssetRef",
+    "Assets",
+    "AssetsContext",
+    "Audit",
+    "Authority",
+    "Change",
+    "Context",
+    "Deployment",
+    "DeploymentService",
+    "Inspector",
+    "Ledger",
+    "Manifest",
+    "NativeUnsettled",
+    "Observed",
+    "Output",
+    "Package",
+    "Pin",
+    "Plan",
+    "Provider",
+    "Readiness",
+    "Receipt",
+    "Ref",
+    "Release",
+    "Requirement",
+    "Resolved",
+    "Source",
+    "assets",
+    "create_assets",
+    "order",
+    "parse_manifest",
+    "parse_release",
+    "source_digest",
+    "validate"
+  ],
+  "batten.platform.local": [
+    "FORMAT",
+    "LocalFilesProvider"
+  ],
+  "batten.platform.databricks": [
+    "FORMAT",
+    "PROVIDER",
+    "Binding",
+    "BundleApi",
+    "BundleProvider",
+    "Check",
+    "Limits",
+    "Marker",
+    "Operation",
+    "ReadOnly",
+    "ResourceState",
+    "RunState"
+  ],
+  "batten.platform.sqlite": [
+    "SqliteLedger"
+  ],
+  "batten.services": [
+    "Application",
+    "Authority",
+    "Binder",
+    "CODES",
+    "Catalog",
+    "Limits",
+    "Operator",
+    "Qualified",
+    "Resolution",
+    "ServiceBinding",
+    "ServiceExport",
+    "ServiceHandle",
+    "ServiceInterface",
+    "ServiceRequirement",
+    "Services",
+    "ServicesContext",
+    "ServicesError",
+    "Store",
+    "TRANSPORTS",
+    "check_binding",
+    "create_services",
+    "digest_of",
+    "evidence_for",
+    "parse_binding",
+    "parse_catalog",
+    "resolve",
+    "services",
+    "startup_order",
+    "validate_catalog",
+    "verify_artifacts"
+  ],
+  "batten.services.sqlite": [
+    "SqliteBindingStore"
+  ],
+  "batten.permissions": [
+    "Approver",
+    "CODES",
+    "DEFAULT_RULES",
+    "Decision",
+    "Draft",
+    "Emitter",
+    "Envelope",
+    "Event",
+    "Grant",
+    "GrantSet",
+    "Item",
+    "LOCAL_APPROVER",
+    "LOCAL_POLICY",
+    "Ledger",
+    "Listed",
+    "LiveGrants",
+    "MemoryStore",
+    "Pending",
+    "PermissionsError",
+    "Policy",
+    "RISKS",
+    "Request",
+    "Rule",
+    "State",
+    "StatusSource",
+    "Store",
+    "canonical",
+    "default_allow",
+    "digest",
+    "holds",
+    "make_request",
+    "narrows",
+    "status_of"
+  ],
+  "batten.permissions.sqlite": [
+    "SqliteEventStore"
+  ],
+  "batten.chromium": [
+    "AddressPolicy",
+    "BinaryPin",
+    "ChromiumConfig",
+    "ChromiumSandbox",
+    "Resolver",
+    "SourceConfig",
+    "build_browser_binding"
+  ],
+  "batten.chromium.qualify": [
+    "run_cases"
+  ],
+  "batten.chromium.config": [
+    "NOSANDBOX",
+    "ChromiumConfig",
+    "SourceConfig",
+    "build_browser_binding",
+    "source_from"
+  ],
+  "batten.postgres": [
+    "Component",
+    "ConnectionSource",
+    "Grant",
+    "Migration",
+    "SourceSettings",
+    "StoreFamily",
+    "StoreUnavailable",
+    "database_now",
+    "migrate"
+  ],
+  "batten.postgres.messaging": [
+    "COMPONENT",
+    "MaintenanceReport",
+    "PostgresMessageStore",
+    "PostgresTransaction",
+    "StageIssuer",
+    "StageLimitExceeded",
+    "StageLimits",
+    "StagedPublication",
+    "StageTarget",
+    "lock_resources_sync",
+    "stage_sync",
+    "topology_digest"
+  ],
+  "batten.postgres.permissions": [
+    "COMPONENT",
+    "LedgerKeys",
+    "PostgresEventStore"
+  ],
+  "batten.hosting.databricks.prepared": [
+    "create_app"
+  ],
+  "batten.truss": [],
+  "batten.truss.graph": [
+    "GraphRoles",
+    "TrussGraphBackend",
+    "catalog_document",
+    "provision_graph"
+  ],
+  "batten.postgres.notify": [
+    "COMPONENT",
+    "PostgresSendLedger"
+  ],
+  "batten.postgres.realtime": [
+    "COMPONENT",
+    "PostgresRealtimeRelay"
+  ],
+  "batten.postgres.services": [
+    "COMPONENT",
+    "PostgresBindingStore"
+  ],
+  "batten.postgres.vector": [
+    "COMPONENT",
+    "PostgresVectorStore"
+  ],
+  "batten.lakebase": [
+    "LakebaseCredentials",
+    "LakebaseEndpoint",
+    "LakebaseError",
+    "LakebasePin"
+  ],
+  "batten.nodehook": [
+    "NodeHook",
+    "NodeRun",
+    "PROTOCOL",
+    "node_hook"
+  ],
+  "batten.umf_postgres.hosted": [
+    "HostedConnection",
+    "NotConnected",
+    "dsn_connection",
+    "lakebase_connection",
+    "require_tls_dsn"
+  ],
+  "batten.umf_postgres.hosted_tables": [
+    "HostedTables",
+    "host_material",
+    "read_installation"
+  ],
+  "batten.umf_postgres.local.provision": [
+    "FLAGS",
+    "GUARD_ROLES",
+    "create_guard_roles",
+    "create_login_role",
+    "flags_of",
+    "grant_runtime",
+    "preflight"
+  ],
+  "batten.umf_postgres.local.tables": [
+    "apply_prepared_upgrade",
+    "apply_upgrade",
+    "install_prepared_tables",
+    "install_tables",
+    "plan_upgrade"
+  ],
+  "batten.postgres.platform": [
+    "COMPONENT",
+    "PostgresLedger"
   ]
 }

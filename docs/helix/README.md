@@ -11,6 +11,8 @@ Design records for the Batten application SDK. For what ships today read the
   [technical designs](02-design/technical-designs/).
 - [Developer guide](guide/developer/index.md) (source of the microsite) and the
   [microsite build](site/README.md).
+- [Services](../SERVICES.md): every capability and module, its status and its gaps,
+  generated from [services.json](../services.json).
 
 The contracts and the PRD describe the intended design and are broader than the
 shipped packages. Some prose cites ADR-005, ADR-007, ADR-014, CONTRACT-002 and

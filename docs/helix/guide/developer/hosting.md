@@ -23,6 +23,15 @@ Starting or reloading an application preserves records. Migration and reset are 
 
 Fabricated identity is restricted to local hosting. A local configuration is not evidence of deployed identity or service behavior.
 
+For a compiler-free local PostgreSQL install, use `batten tables-install BUNDLE`
+with the pinned `umf-migration-runtime` wheel. Supply `--data DIRECTORY`,
+`--prepared-migration FILE --artifact-sha256 A --binding FILE --binding-sha256 B
+--approve-digest D`, and `--config FILE --config-sha256 C`. The config contains
+`configuration`, `people`, and `memberships`. The command checks the bundle's
+exact source and writes a fresh database and installation reference. The
+configured generated host can then use that reference when binding the table
+runtime.
+
 ## Run a standalone service
 
 In the standalone pattern, Batten owns its service lifecycle inside operator-managed infrastructure. The operator supplies authenticated identity, approved providers and resources.
@@ -68,3 +77,71 @@ Deployment ownership differs from client lifetime. Stopping or removing an appli
 Profiles contain typed settings and opaque resource references. Trusted host services resolve identity and credentials. Application declarations cannot select another tenant or grant themselves provider access.
 
 [Use the deployment schemas](deployment-schemas.md) to pin a host profile and set environment-specific bindings. [Read the host profile contract](https://github.com/DocumentDrivenDX/batten/blob/main/docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md).
+
+## Identity on Databricks
+
+The deployed Databricks host takes the signed-in person from the headers Databricks Apps
+forwards and checks them against the deployment's roster. A person may invoke an operation
+only when they hold a role that the application declares for that action (`authorization` of
+kind `roles`); an action with a `policy` authorization is left to the hosted worker. The
+service principal is admitted only as the batch actor, for declared job functions. A person's
+forwarded access token is held for the one request and handed to governed data for that
+person's own call only; a batch actor gets none. Set `BATTEN_IDENTITY_VERIFICATION` to
+`headers` (trust the proxy) or `token` (the workspace confirms the token belongs to the
+person). Every refusal is the same 403; the audit log records `identity:refused` with a reason
+class and never a header value or the token. None of this has run on a workspace yet.
+
+## Relational data on Lakebase
+
+Never run on a workspace; every claim below was exercised only against a PostgreSQL 18
+cluster that imitates Lakebase (TLS, password tokens, a cold start).
+
+The `app-data` binding in the pinned host document names its provider:
+
+| Provider id | Settings | Meaning |
+|---|---|---|
+| `batten.postgres.prepared-worker` | none | the prepared worker on a PostgreSQL DSN (`BATTEN_DATABASE_URL`, `sslmode=verify-full`) |
+| `batten.lakebase.prepared-worker` | `endpoint`, `host`, `database` | the prepared worker on Lakebase |
+| `batten.umf_postgres.hosted` | `{"connection": "dsn"}` or `{"connection": "lakebase", "endpoint", "host", "database"}` | `HostedTables`, the `TablePort` provider over UMF |
+
+For Lakebase the document pins which endpoint the app's service principal may mint credentials
+for. At start `PGHOST`, `PGDATABASE` and `ENDPOINT_NAME` must equal the pin, `PGUSER` must be
+`DATABRICKS_CLIENT_ID`, and `PGPASSWORD` or `BATTEN_DATABASE_URL` must be unset. The Apps runtime sets `PGHOST`, `PGDATABASE` and `PGUSER` for a database resource and not `ENDPOINT_NAME`: set it in `app.yaml` (run on the dev workspace, 2026-12-09). The cohort of a
+Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-local[lakebase]`).
+
+- **Credential.** `LakebaseCredentials` mints with `generate_database_credential`, caches the
+  token for 45 minutes (5 minutes of margin under the documented hour) and asks for it again on
+  every new connection; Lakebase checks expiry at login only. The token never reaches a log,
+  error or audit frame.
+- **TLS.** Only `sslmode=verify-full`, trusting the operating system store
+  (`sslrootcert=system`) or the CA file in `BATTEN_LAKEBASE_CA_FILE`. There is no downgrade.
+  Run `batten-databricks lakebase-probe BUNDLE DEPLOYMENT` to learn which verifies.
+- **Scale to zero.** A connection that fails before any statement is retried three times
+  (about 250 ms, then 1 s) and then reported as `unavailable`, for a write too, because nothing
+  was sent. A failure after the first statement stays `uncertain`; recover by key with
+  `phase="observe"`. At most eight connections per process.
+- **Provisioning** (operator credentials, never at startup): `--provision ROLE --check` reports
+  what the provisioner may do as codes; `--create-login-role CLIENT_ID` makes the service
+  principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
+  elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
+  to `batten_guard_runner` but inherits nothing from it.
+- **Tables (`HostedTables`).** Build the migration and its matching table binding
+  in the authoring environment. Install the pinned `umf-migration-runtime` wheel in the
+  operator environment. Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
+  --binding-sha256 B --approve-digest D` to `tables-migrate BUNDLE DEPLOYMENT --login ROLE`.
+  For initial installation, add `--install --config FILE --config-sha256 C`. The config
+  contains `people` and `memberships`, and the runtime login already exists. For upgrades,
+  add `--expected-head H`. Use independently reviewed hashes for the files and plan.
+  Both paths commit the installation reference in the database transaction. A retry
+  after losing the response requires the known committed head in `--expected-replay-head`.
+  The host material (cursor and outcome secrets, 64 bytes) comes from
+  `BATTEN_HOST_MATERIAL`, base64url.
+- **One Lakebase branch per Batten application.** The guard role names are fixed and roles are
+  shared by every database of a branch.
+- **No permission key.** Nothing here can be requested by an application; minting a credential
+  is host plumbing and the endpoint is approved by pinning the host document.
+
+
+## Reference
+
+Every public name of `batten.contracts` and `batten.runtime` is in the [API reference](api-reference.md). The PostgreSQL stores of a deployed host are in [PostgreSQL stores](postgres-services.md).

@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import multiprocessing
-from collections.abc import AsyncIterator, Mapping, Sequence
-from dataclasses import fields
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, fields
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
-from batten.storage import Limits, StorageError
+from batten.databricks.volumes import AppSource, VolumeJournal, create_provider
+from batten.databricks.volumes.fake import FakeFilesApi
+from batten.storage import Limits, StorageError, StorageProvider
 from batten.storage.local import LocalProvider, create_store, initialize
 
 
@@ -78,6 +80,63 @@ async def local(
     await provider.prepare()
     yield provider, Grant()
     await provider.aclose()
+
+
+ROOT = "/Volumes/fabricated/lab/objects/app-a"
+ASSUMED = frozenset({"create_only", "conditional_replace", "conditional_delete"})
+KINDS = ["local", "volumes-fake"]
+
+
+class Clock:
+    """A settable clock for the Volumes provider's expiry."""
+
+    def __init__(self) -> None:
+        self.now = 1_800_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@dataclass
+class Kit:
+    """One provider kind, its grant, and a way to start over on the same backing state."""
+
+    kind: str
+    provider: StorageProvider
+    grant: Grant
+    fake: FakeFilesApi | None
+    clock: Clock
+    restart: Callable[[], Awaitable[StorageProvider]]
+
+
+@pytest_asyncio.fixture(params=KINDS)
+async def kit(request: pytest.FixtureRequest, tmp_path: Path, limits: Limits):
+    """The same conformance suite over every provider kind."""
+    clock, opened = Clock(), []
+    fake = FakeFilesApi(clock=clock) if request.param != "local" else None
+    if request.param == "local":
+        await initialize(tmp_path / "objects")
+
+    async def restart() -> StorageProvider:
+        if fake is None:
+            built: StorageProvider = create_store(tmp_path / "objects", limits)
+        else:
+            built = create_provider(
+                AppSource(fake),
+                ROOT,
+                limits,
+                clock=clock,
+                journal=VolumeJournal(ROOT),
+                assume_features=ASSUMED,
+            )
+        await built.prepare()
+        opened.append(built)
+        return built
+
+    first = await restart()
+    yield Kit(request.param, first, Grant(), fake, clock, restart)
+    for built in opened:
+        await built.aclose()
 
 
 async def competing_write(

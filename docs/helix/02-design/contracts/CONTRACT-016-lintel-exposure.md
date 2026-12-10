@@ -1,0 +1,75 @@
+---
+ddx:
+  id: CONTRACT-016
+  type: contract
+  activity: design
+  authoring:
+    home: repo
+  links:
+    - id: batten.prd
+      kind: derived_from
+    - id: CONTRACT-001
+      kind: informed_by
+    - id: CONTRACT-012
+      kind: informed_by
+---
+
+# CONTRACT-016: Lintel GraphQL exposure
+
+**Contract ID**: CONTRACT-016
+**Type**: optional transport adapter
+**Version**: 0.1.0. The `batten.lintel` module is distributed as `novirhyza-batten-lintel`. Install `novirhyza-batten-local[lintel]` for the PostgreSQL composition or `novirhyza-batten-lintel[d1]` for the prepared D1 composition. None of the `novirhyza-batten*` packages is published to PyPI yet, and PyPI carries `lintel-api` 0.1.0a1, 0.1.0a6 and 0.1.0a7 only, so the `[d1]` extra (which pins `lintel-api==0.1.0a8`) cannot resolve from PyPI. Until 0.1.0a8 is published, install from this repository's built wheels with a `lintel-api` wheel built from the `DocumentDrivenDX/lintel` ref that CI pins (`.github/workflows/ci.yml`); the PostgreSQL composition resolves against 0.1.0a6.
+**Related**: CONTRACT-001/012; `packages/batten-local/README.md`
+
+## Purpose
+
+State what the shipped `batten.lintel` adapter promises, so an application can expose
+operations the host already admits as a GraphQL API without gaining a second way to
+reach data. This records current behavior; it adds none.
+
+## Scope and Boundaries
+
+The adapter exposes read and command operations through Lintel (GraphQL and Relay from
+UMF). It is a transport. It does not authenticate, store data, define operations or
+choose which are public. Both compositions pin `lintel-api==0.1.0a8`, the version CI tests the PostgreSQL and D1 paths against; a6 is no longer tested. Prepared D1 API 3 requires the a8 D1 profile validator.
+
+## Normative Surface
+
+Public names are in `scripts/public-api.json`: `ExposureConfig`, `ExposureOperation`,
+`ExposureRecordRoot`, `ConnectionAdmission`, `LintelExecution`,
+`prepare_connection_admission` in `batten.lintel`, and `HostScopeIngress` in
+`batten.lintel.asgi`.
+
+1. **Same gates.** `LintelExecution(host, config, native, ...)` wraps an existing
+   `batten.runtime.Host`. Every request goes through the host's admission, permission
+   and audit. The adapter never calls a table provider directly.
+2. **Declared exposure only.** `ExposureConfig` pins the application artifact, the API
+   and source digests, the exposed operations and the capability pins. An operation not
+   listed is not reachable.
+3. **Refusal at construction.** Record roots need a verified generated executor, and API
+   connections need explicit record roots. Otherwise construction raises `ValueError`.
+4. **Host-owned scope.** `HostScopeIngress(host, api_digest=..., resolve_actor=...,
+   max_response_bytes=...)` gives a separately mounted Lintel router a request scope the
+   host owns. It refuses an empty API digest or a response bound below one byte. The
+   actor comes from `resolve_actor`, never from the request body.
+5. **Import isolation.** Generic core and ASGI code import neither Lintel nor GraphQL.
+   Nothing loads the adapter unless the application imports it.
+
+For a D1 Record root, `D1ExposureRecordRoot` pins the source, artifact, binding,
+Record key and Field wrappers. The host's application digest is the source
+digest. `d1_selected_capabilities` derives the exact selected-execution pins
+from the prepared API and D1 artifact. `LintelExecution` verifies those pins
+against the host before serving queries. Lintel sends Relay connection
+selections through Batten's prepared request scope.
+
+## Compatibility
+
+The adapter follows the major version of `batten.data.relational/1`: it requires a host
+whose table provider supports that major. A change of the pinned Lintel major is a
+breaking change here.
+
+## Open Questions
+
+1. Mounting on the approval desk at `/apps/approval-desk/graphql`, and which operations
+   it would expose.
+2. Whether exposure becomes a capability applications can require, with an interface ID.

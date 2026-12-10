@@ -1,0 +1,149 @@
+"""`TablePort` over UMF on a hosted PostgreSQL (Lakebase or an external server): the
+provider `LocalTables` is on a local cluster. Startup never migrates; `tables-migrate`
+installs and upgrades."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import hashlib
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, TypeVar, cast
+
+import psycopg
+from batten.contracts import Identity
+from psycopg import sql
+
+from . import NativeBinding, UmfTableProvider, create_umf_provider
+from .hosted import HostedConnection
+
+if TYPE_CHECKING:
+    from umf_access.unified import AsyncSession, SessionIdentity
+
+META_SCHEMA = "batten_tables"
+T = TypeVar("T")
+
+
+def read_installation(connection: psycopg.Connection[Any]) -> dict[str, Any]:
+    """The people, bundle and installation reference `tables-migrate` stored."""
+    row = connection.execute(
+        sql.SQL("SELECT metadata FROM {}.installation").format(
+            sql.Identifier(META_SCHEMA)
+        )
+    ).fetchone()
+    if row is None:
+        raise ValueError("tables are not installed; run tables-migrate --install")
+    metadata: dict[str, Any] = row[0]
+    return metadata
+
+
+def host_material(raw: str) -> bytes:
+    """Decode `BATTEN_HOST_MATERIAL`: 64 bytes, base64url, the cursor and outcome secrets
+    that a local host keeps in its data directory. Refusals never echo the value."""
+    try:
+        material = base64.urlsafe_b64decode(raw.strip() + "=" * (-len(raw.strip()) % 4))
+    except (binascii.Error, ValueError):
+        raise ValueError("BATTEN_HOST_MATERIAL is not base64url") from None
+    if len(material) != 64:
+        raise ValueError("BATTEN_HOST_MATERIAL must be 64 bytes")
+    return material
+
+
+async def _settled(work: Callable[[], T]) -> T:
+    task = asyncio.create_task(asyncio.to_thread(work))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.shield(task)
+        raise
+
+
+class HostedTables:
+    def __init__(
+        self,
+        connection: HostedConnection,
+        model: Path,
+        authority: Identity,
+        material: bytes,
+    ):
+        if len(material) != 64:
+            raise ValueError("invalid host material")
+        self.connection, self.model, self._material = connection, model, material
+        self._session: AsyncSession | None = None
+        self.metadata: dict[str, Any] = {}
+        self.provider: UmfTableProvider = create_umf_provider(self._native, authority)
+
+    async def open(self) -> None:
+        from umf_access.unified import SessionIdentity, observe_table_head_async
+
+        await _settled(self._open)
+        await self.provider.prepare()
+        if self._session is None:
+            raise RuntimeError("native session was not prepared")
+        await observe_table_head_async(
+            self._session,
+            SessionIdentity("person", next(iter(self.metadata["people"]))),
+            self.metadata["bundle"],
+            self.metadata["reference"],
+        )
+
+    def _open(self) -> None:
+        with self.connection.connect() as db:
+            if db.info.server_version // 10000 != 18:
+                raise ValueError("PostgreSQL 18 required")
+            self.metadata = read_installation(db)
+        digest = hashlib.sha256(self.model.read_bytes()).hexdigest()
+        if digest != self.metadata["bundle"]["sourceDigest"]:
+            raise ValueError("installed model differs; startup never migrates")
+
+    @asynccontextmanager
+    async def _connect(self, identity: SessionIdentity) -> AsyncGenerator[Any, None]:
+        connection = await self.connection.aconnect(
+            application_name="batten."
+            + self.metadata["bundle"]["configuration"]["module"]
+            + "."
+            + identity.subject
+        )
+        try:
+            yield connection
+        finally:
+            await connection.close()
+
+    def _native(self) -> NativeBinding:
+        from umf_access.unified import AsyncSession, NativeTableBinding, SessionPolicy
+
+        metadata = self.metadata
+        session = AsyncSession(
+            self._connect,
+            SessionPolicy(
+                metadata["people"],
+                {},
+                metadata["bundle"]["configuration"]["schema"],
+                catalog_only=True,
+            ),
+        )
+        self._session = session
+        return cast(
+            NativeBinding,
+            NativeTableBinding(
+                session,
+                metadata["bundle"],
+                metadata["reference"],
+                metadata["binding"],
+                cursor_secret=self._material[:32],
+                outcome_secret=self._material[32:],
+            ),
+        )
+
+    @property
+    def subjects(self) -> dict[str, str]:
+        return {role: subject for subject, role in self.metadata["people"].items()}
+
+    async def aclose(self) -> None:
+        await self.provider.aclose()
+
+
+__all__ = ["HostedTables", "host_material", "read_installation"]

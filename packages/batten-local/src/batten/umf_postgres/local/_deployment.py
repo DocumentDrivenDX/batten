@@ -13,6 +13,8 @@ from psycopg import sql
 from umf_access.lifecycle import apply_table_migration
 from umf_codegen import compile_table_deployment, compile_table_migration
 
+from .provision import provision_table_roles
+
 JSON = dict[str, Any]
 
 
@@ -27,47 +29,6 @@ def compile_model(model: Path, configuration: Any) -> tuple[JSON, JSON]:
     if migration["status"] != "compiled":
         raise ValueError("original UMF initial deployment plan refused")
     return bundle, migration["plan"]
-
-
-def roles(
-    admin: Any,
-    configuration: JSON,
-    people: dict[str, str],
-    memberships: dict[str, list[str]],
-) -> None:
-    names = [
-        configuration["ownerRole"],
-        configuration["personRole"],
-        configuration["batchRole"],
-        *configuration["groupRoles"].values(),
-        *people.values(),
-    ]
-    for role in names:
-        admin.execute(
-            sql.SQL(
-                "CREATE ROLE {} NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION"
-            ).format(sql.Identifier(role))
-        )
-    for role in people.values():
-        admin.execute(
-            sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
-                sql.Identifier(configuration["personRole"]), sql.Identifier(role)
-            )
-        )
-    for group, subjects in memberships.items():
-        for subject in subjects:
-            admin.execute(
-                sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
-                    sql.Identifier(configuration["groupRoles"][group]),
-                    sql.Identifier(people[subject]),
-                )
-            )
-    admin.execute(
-        sql.SQL("CREATE SCHEMA {} AUTHORIZATION {}").format(
-            sql.Identifier(configuration["schema"]),
-            sql.Identifier(configuration["ownerRole"]),
-        )
-    )
 
 
 def raw_binding(bundle: JSON) -> JSON:
@@ -114,6 +75,60 @@ def raw_binding(bundle: JSON) -> JSON:
     }
 
 
+def install(
+    admin: Any,
+    model: Path,
+    configuration: JSON,
+    people: dict[str, str],
+    memberships: dict[str, list[str]],
+    *,
+    adopt_roles: bool = False,
+    login: str | None = None,
+    after: Any = None,
+) -> JSON:
+    """Create the roles and the schema and apply migration 001 on an autocommit connection
+    to an empty database. `login` (a hosted runtime role) may `SET ROLE` to each person
+    role but inherits nothing. `after(admin, metadata)` runs in the same transaction."""
+    bundle, plan = compile_model(model, configuration)
+    binding = raw_binding(bundle)
+    if admin.info.server_version // 10000 != 18:
+        raise ValueError("PostgreSQL 18 required")
+    configuration = bundle["configuration"]
+    provision_table_roles(admin, configuration, people, memberships, adopt=adopt_roles)
+    with admin.transaction():
+        admin.execute(
+            sql.SQL("SET LOCAL ROLE {}").format(
+                sql.Identifier(configuration["ownerRole"])
+            )
+        )
+        admin.execute("SET LOCAL search_path=pg_catalog")
+        installed = apply_table_migration(
+            admin,
+            plan,
+            approved_digest=plan["digest"],
+            expected_head=None,
+            person_roles=tuple(people.values()),
+        )
+        admin.execute("RESET ROLE")
+        metadata = {
+            "version": 1,
+            "people": people,
+            "bundle": bundle,
+            "reference": installed["installationReference"],
+            "binding": binding,
+        }
+        if login is not None:
+            for person in people.values():
+                admin.execute(
+                    sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
+                        sql.Identifier(person), sql.Identifier(login)
+                    )
+                )
+        if after is not None:
+            after(admin, metadata)
+    return metadata
+
+
 def initialize(
     data: Path,
     model: Path,
@@ -125,37 +140,11 @@ def initialize(
         raise ValueError(
             "local data directory already exists; no implicit adoption/reset"
         )
-    bundle, plan = compile_model(model, configuration)
-    binding = raw_binding(bundle)
     data.mkdir(parents=True, mode=0o700)
     server = get_server(data / "pgdata", cleanup_mode="stop")
     try:
         with psycopg.connect(server.get_uri(), autocommit=True) as admin:
-            if admin.info.server_version // 10000 != 18:
-                raise ValueError("PostgreSQL 18 required")
-            configuration = bundle["configuration"]
-            roles(admin, configuration, people, memberships)
-            with admin.transaction():
-                admin.execute(
-                    sql.SQL("SET LOCAL ROLE {}").format(
-                        sql.Identifier(configuration["ownerRole"])
-                    )
-                )
-                admin.execute("SET LOCAL search_path=pg_catalog")
-                installed = apply_table_migration(
-                    admin,
-                    plan,
-                    approved_digest=plan["digest"],
-                    expected_head=None,
-                    person_roles=tuple(people.values()),
-                )
-        metadata = {
-            "version": 1,
-            "people": people,
-            "bundle": bundle,
-            "reference": installed["installationReference"],
-            "binding": binding,
-        }
+            metadata = install(admin, model, configuration, people, memberships)
         (data / "deployment.json").write_text(json.dumps(metadata))
         fd = os.open(
             data / "host-material.bin", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600

@@ -25,7 +25,7 @@ ddx:
 # CONTRACT-009: Service discovery and binding
 
 **Contract ID**: CONTRACT-009
-**Type**: ontology and application integration boundary
+**Type**: ontology and application integration boundary, built in `batten.services`
 **Version**: 0.1.0
 **Related**: PRD FR-11/15/35/37/42/44; CMP-17, CMP-23–29; US-005; ADR-013
 
@@ -46,6 +46,8 @@ no new UMF extension, business ontology engine, service mesh or broker. Logical
 references to artifacts follow CONTRACT-003; original bytes and their unknown
 content MUST survive without lossy projection. Graph persistence and physical
 hosting remain operator choices requiring qualification.
+
+Built in `batten.services`; see [the guide](../../guide/developer/service-binding.md). Differences from the first design: the catalog snapshot is operator-supplied records (camelCase, as in `services.umf.json`), not an Arras read; the host settings key is `service_binding` with the consumer application revision; a binding yields the transport, its pinned profile and the host's opaque resource, and the transport's own capability performs the call; evidence is a canonical-JSON digest over the snapshot, consumer, provider, interface, descriptor, profile, deployment and dependency edge; retirement has no dependents check or drain; the binding ID includes the resource, so one resolution bound to another resource is a new revision; a second store, `batten.postgres.services`, keeps revisions immutable in the database and logs activations, and a store failure is `store_unavailable`. The capability interface is `batten.services.binding/1`: the `service_binding` settings key (`{"consumer": <application revision>}`), the `Store` semantics and the error table. On the Databricks host the catalog is an operator-supplied file pinned by SHA-256. Not built: Arras discovery and visibility paging, UMF validation of contracts, and the platform-asset receipt link in evidence.
 
 ## Normative Surface
 
@@ -147,7 +149,7 @@ requirements; evidence cannot rewrite that application or install a provider. CO
 requirement ID and opaque host resource. No new ontology field enters core types.
 Resolution evidence MUST also identify any platform resource release/output and
 verified deployment receipt used by the selected export under the
-[platform asset contract](CONTRACT-008-platform-assets.md). Asset
+[platform asset contract](CONTRACT-010-platform-assets.md). Asset
 readiness/ownership remain that contract's responsibility; discovery MUST NOT
 deploy, adopt or reconcile those assets.
 The exact discovery capability ID and native Arras async bridge require upstream
@@ -225,6 +227,7 @@ limits and uncertainty semantics; this contract cannot relax them.
 | Changed binding/catalog continuation | `binding_stale` | After fresh resolution | Reassess; never automatically replay possible effects. |
 | Required startup cycle | `component_cycle` | After dependency repair | No guessed startup order. |
 | Exceeded finite budget | `limit_exceeded` | After bounded request/config change | No truncated eligible resolution. |
+| Binding store unreachable, timed out, locked or corrupt | `store_unavailable` | After the store recovers | No binding is assumed or cached; no native text, address or SQL. An optional requirement whose binding cannot be read raises it instead of returning none. |
 
 Providers translate internal errors before disclosure. Required uncertainty,
 attribution and audit follow the host/transport contracts, including unsampled

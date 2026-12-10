@@ -1,0 +1,15 @@
+{
+  "postgres/artifacts/artifact/algebra/read.json": "18da386441a95e3b80372325867a96819efc7e765d631d9f3d8c659ec51b7237",
+  "postgres/artifacts/artifact/manifest.json": "4be22fc20ca27e4f25b62d35220b0fa74f3d6d334c8c88c5fc29c0138e568bf2",
+  "postgres/artifacts/artifact/native/native-table-source.json": "fee675c1ad0000a504654dc3b1ed1e06d07a4f6cdd5dcfbb62bfd6935f4a19cd",
+  "postgres/artifacts/target.json": "7d9617378da6965555efd1903236b60af71e4327f5629f70753883f6497d7874",
+  "postgres/build-receipt.json": "b5714c37e6da667f6ed747718aa06d7f1ec8e40f9e3398cc4a33651dd547f46b",
+  "postgres/bundle.json": "7c4654d0df35344204a4a5578b09830fd82b0a85bcd63b02b2cf61926f7cb883",
+  "postgres/fixture-deployment.json": "c95a6ee5eab1ca221b62bf2cab590c3d3fb69a287b6c3675603d920fe8ecd09d",
+  "postgres/forward.json": "ae2f5f29d2b944251ba0b13b2987afcb1ae45dd5cf6b862bd30841e9b9a94306",
+  "postgres/host-artifact-trust.json": "d73ccffa0a0125fbc767da8f81f82bf221f2fd305f1e57fe3f8e055f8f115f23",
+  "postgres/host_app.py": "60324d0e99f3d89d28f825430eed5de4a0f1a4d33f366d68aa815a299c215afa",
+  "postgres/prepared-api.json": "ad8a0fa78a672ebb6cc8abcd1e8c3e07bf606a03cb929a0e82d6e603638c9f60",
+  "postgres/prepared-trust.json": "cc2e9c59a6836c3c63d506a34bc26e42fd26019672afa268e83b8006553c3728",
+  "postgres/writes.json": "5ed70aea1870d4769627e7bb442ac92bcb7c036b3fa802c81334d190f9dd9cf8"
+}

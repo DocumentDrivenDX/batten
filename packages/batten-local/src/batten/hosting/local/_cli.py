@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 from dataclasses import asdict
+from hashlib import sha256
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,11 +16,12 @@ import uvicorn
 from batten.asgi import AppListing
 from batten.contracts import OperationCall
 from batten.tables import TablePort
+from batten.tables.execution import TableExecution
+from batten.umf_postgres.local import PreparedLocalInstall, initialize
 
 from . import LocalApplication, LocalRuntime, LocalSettings
 from ._app_cli import run_bundled_app
-from ._bundle import Bundle, archive_files, load_bundle, parse_json
-from ._bundle_execution import BundleExecution
+from ._bundle import Bundle, archive_files, load_bundle, parse_json, read_application
 from ._prepared_cli import run_prepared
 from ._server import ReadyServer
 
@@ -29,8 +31,8 @@ _SUBJECT = "local"
 def _definition(bundle: Bundle, model: Path, assets: Path) -> LocalApplication:
     ids = [operation.id for operation in bundle.operations]
 
-    def execution(tables: TablePort, subjects: object) -> BundleExecution:
-        return BundleExecution(tables, bundle.operations)
+    def execution(tables: TablePort, subjects: object) -> TableExecution:
+        return TableExecution(tables, bundle.operations)
 
     return LocalApplication(
         AppListing("bundle", bundle.title, "Local declarative application", "app.svg"),
@@ -68,7 +70,15 @@ async def _call(
         if actor is None:
             raise ValueError("local fixture identity unavailable")
         outcome = await runtime.host.invoke(
-            OperationCall(args.operation, inputs, actor, args.key, args.phase)
+            OperationCall(
+                args.operation,
+                inputs,
+                actor,
+                args.key,
+                args.phase,
+                issued_at=args.issued_at,
+                cursor=args.cursor,
+            )
         )
     print(json.dumps(asdict(outcome), ensure_ascii=False))
     return 0 if outcome.status == "succeeded" else 1
@@ -91,10 +101,38 @@ async def _serve(runtime: LocalRuntime) -> int:
     return 0
 
 
+def _check_install_args(args: argparse.Namespace, *, prepared: bool) -> None:
+    if (args.postgres_install is None) != (args.postgres_install_sha256 is None):
+        raise ValueError("supply both --postgres-install and --postgres-install-sha256")
+    if args.postgres_install is not None:
+        if not (args.init or args.readmit):
+            raise ValueError("--postgres-install is only used with --init or --readmit")
+        if not prepared:
+            raise ValueError("--postgres-install requires a prepared bundle or command")
+    elif prepared and (args.init or args.readmit):
+        raise ValueError(
+            "prepared initialization requires an approved PostgreSQL install plan"
+        )
+
+
+def _refuse_worker_options(args: argparse.Namespace) -> None:
+    """Options that only a bundle with a prepared worker honours fail closed elsewhere."""
+    for given, flag in (
+        (args.profile, "--profile"),
+        (args.allow_ungated_network, "--allow-ungated-network"),
+    ):
+        if given:
+            raise ValueError(f"{flag} applies only to a bundle with a prepared worker")
+
+
 async def _run(args: argparse.Namespace) -> int:
     files = archive_files(args.bundle)
-    if "worker.mjs" in files:
+    _check_install_args(
+        args, prepared="worker.mjs" in files or args.prepared is not None
+    )
+    if "worker.mjs" in files or args.readmit:
         return await run_bundled_app(args, files)
+    _refuse_worker_options(args)
     if args.prepared is not None:
         return await run_prepared(args)
     if args.prepared_sha256 is not None or args.actor is not None:
@@ -137,9 +175,55 @@ async def _run(args: argparse.Namespace) -> int:
             await runtime.aclose()
 
 
+def _artifact(path: Path) -> bytes:
+    size = 32 * 1024 * 1024
+    with path.open("rb") as source:
+        payload = source.read(size + 1)
+    if not payload or len(payload) > size:
+        raise ValueError("prepared table artifact size differs")
+    return payload
+
+
+async def _tables_install(args: argparse.Namespace) -> int:
+    _, source, _ = read_application(args.bundle)
+    settings = _artifact(args.config)
+    if sha256(settings).hexdigest() != args.config_sha256:
+        raise ValueError("prepared role settings digest differs")
+    config = parse_json(settings.decode("utf-8"))
+    if not isinstance(config, dict) or set(config) != {
+        "configuration",
+        "people",
+        "memberships",
+    }:
+        raise ValueError(
+            "local role settings require configuration, people, and memberships"
+        )
+    prepared = PreparedLocalInstall(
+        _artifact(args.prepared_migration),
+        args.artifact_sha256,
+        _artifact(args.binding),
+        args.binding_sha256,
+        args.approve_digest,
+    )
+    with TemporaryDirectory(prefix="batten-install-") as directory:
+        root = Path(directory)
+        model = root / "application.umf.json"
+        model.write_bytes(source)
+        await initialize(
+            args.data.resolve(),
+            model,
+            config["configuration"],
+            config["people"],
+            config["memberships"],
+            prepared=prepared,
+        )
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="batten")
-    run = parser.add_subparsers(dest="command", required=True).add_parser("run")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run")
     run.add_argument("bundle", type=Path)
     run.add_argument("--data", type=Path)
     run.add_argument("--port", type=int, default=8820)
@@ -147,17 +231,54 @@ def main() -> None:
         "--init", action="store_true", help="explicitly initialize a fresh local store"
     )
     run.add_argument(
+        "--readmit",
+        action="store_true",
+        help="admit a new release digest on an existing store whose tables it does not change",
+    )
+    run.add_argument(
         "--prepared", type=Path, help="separately trusted native command artifact"
     )
     run.add_argument("--prepared-sha256")
+    run.add_argument(
+        "--postgres-install", type=Path, help="build-issued SQL installation plan"
+    )
+    run.add_argument("--postgres-install-sha256")
+    run.add_argument(
+        "--profile",
+        type=Path,
+        action="append",
+        help="operator profile layer for secrets and connections (repeatable; later wins)",
+    )
+    run.add_argument(
+        "--allow-ungated-network",
+        action="store_true",
+        help="local development only: run hooks on Node 22.13+ that does not deny the network "
+        "(egress allowlists are then not enforced at the process boundary)",
+    )
     run.add_argument("--actor")
     run.add_argument("--operation")
     run.add_argument("--inputs", default="{}")
     run.add_argument("--key")
+    run.add_argument("--issued-at")
+    run.add_argument("--cursor")
     run.add_argument("--phase", choices=("invoke", "observe"), default="invoke")
+    install = commands.add_parser(
+        "tables-install", help="install approved PostgreSQL table artifacts"
+    )
+    install.add_argument("bundle", type=Path)
+    install.add_argument("--data", type=Path, required=True)
+    install.add_argument("--config", type=Path, required=True)
+    install.add_argument("--config-sha256", required=True)
+    install.add_argument("--prepared-migration", type=Path, required=True)
+    install.add_argument("--artifact-sha256", required=True)
+    install.add_argument("--binding", type=Path, required=True)
+    install.add_argument("--binding-sha256", required=True)
+    install.add_argument("--approve-digest", required=True)
     args = parser.parse_args()
     try:
-        status = asyncio.run(_run(args))
+        status = asyncio.run(
+            _tables_install(args) if args.command == "tables-install" else _run(args)
+        )
     except (OSError, ValueError, RecursionError) as error:
         parser.exit(1, f"batten: {error}\n")
     raise SystemExit(status)

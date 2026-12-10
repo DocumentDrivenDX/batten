@@ -15,3 +15,5 @@ env:
     value: replace-with-reviewed-environment-sha256
   - name: BATTEN_AUDIT_DIRECTORY
     value: /tmp/batten-audit
+  - name: BATTEN_IDENTITY_VERIFICATION
+    value: headers

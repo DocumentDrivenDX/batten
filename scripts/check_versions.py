@@ -8,6 +8,8 @@ from pathlib import Path
 
 PROJECTS = (
     "packages/batten",
+    "packages/batten-d1",
+    "packages/batten-lintel",
     "packages/batten-storage",
     "packages/batten-local",
     "examples/approval-desk",
