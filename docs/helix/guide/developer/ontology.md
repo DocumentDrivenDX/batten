@@ -94,8 +94,8 @@ Rules that differ from the in-process adapter:
 
 ### What the Arras host must meet
 
-Nobody in this repository builds or runs the Arras host; it is an open question who does. Whoever
-does must provide:
+Nobody in this repository builds or runs the Arras host yet; Batten owns a reference host
+(decided, SD-008), which must provide:
 
 1. A deployed ASGI app (a Databricks App or any HTTPS host on port 443 with a public address) that
    mounts `arras.operate.create_app(arras, principal_for_request=...)` under `base_path`.

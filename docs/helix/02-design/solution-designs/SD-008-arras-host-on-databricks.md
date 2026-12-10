@@ -23,8 +23,8 @@ ddx:
 # SD-008: The smallest Arras host Batten could own, on Databricks
 
 **Status**: Design for approval. Nothing in it is built, and nothing here has run on a
-workspace. It decides no owner: the owner, the version policy and the shape of the host are
-the decisions in section 9.
+workspace. The owner is decided (section 9, item 1: Batten owns a reference host); the version
+policy and the shape of the host are still open, the remaining decisions in section 9.
 
 ## 1. Why
 
@@ -86,7 +86,7 @@ The host is the program that owns the things Arras says it does not:
 
 ## 4. Who owns what
 
-Recommended split (a decision, section 9, item 1):
+Decided split (section 9, item 1):
 
 | Part | Owner | Why |
 |---|---|---|
@@ -201,9 +201,9 @@ behaviour until the workspace rows run.
 
 ## 8. Risks
 
-1. **No owner, so drift.** Batten pins the wire to what it reads; Arras changes it on its own
-   cadence (0.8.1 is released, 0.9.0 is on main). The real-`operate` test in section 7 is the
-   detector, and it needs a pinned Arras version in CI.
+1. **Pinned to a moving target, so drift.** Batten pins the wire to what it reads; Arras changes
+   it on its own cadence (0.8.1 is released, 0.9.0 is on main). The real-`operate` test in
+   section 7 is the detector, and it needs a pinned Arras version in CI.
 2. **Server version.** If Arras's Truss pin has Truss 0.0.57's exact tuple, step B waits for the
    Truss fix. Step A does not.
 3. **Person token as database credential.** Lakebase roles for people are not something Batten

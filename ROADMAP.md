@@ -15,8 +15,8 @@ designed but not built. Nothing here is a claim about the current release.
 - **Arras against a running service.** Two ontology adapters ship: `batten.ontology.arras`
   (in-process) and `batten.ontology.arras_http` (an Arras host's operator surface, for the
   Databricks host). Both are tested against stand-ins or a fake Arras host, not a running Arras.
-  Not built: the Arras host on Databricks itself (Arras ships no production server and its
-  owner is not decided; the proposed smallest host and the decisions it needs are in SD-008,
+  Not built: the Arras host on Databricks itself (Arras ships no production server; Batten owns
+  a reference host, decided in SD-008, whose version policy and shape are still open there,
   the interface it must meet in the ontology guide), a run against real Arras, and
   a workspace run of the forwarded person token reaching it. Arras has no adapter over Batten's
   tables, so relational and ontology data stay separate stores.
