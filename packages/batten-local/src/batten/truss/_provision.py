@@ -46,7 +46,8 @@ def provision_graph(
         registrar = getattr(installed, "registrar_role", None)
         if registrar is None:
             # One installation per database; upgrading one is Truss's own operation.
-            raise ValueError(f"Truss install refused: {type(installed).__name__}")
+            code = getattr(installed, "code", None)
+            raise ValueError(f"Truss install refused: {type(installed).__name__} {code}")
         host.detach()
         first.commit()
     finally:
