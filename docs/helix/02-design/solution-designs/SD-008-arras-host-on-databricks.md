@@ -107,8 +107,11 @@ Two steps, each a stop point.
 ### Step A: the host over the in-memory backend (no Truss, no PostgreSQL)
 
 An App that mounts `operate.create_app` over `memory` with a small fabricated UMF module (the
-`examples/pizza` shape), maps the Apps forwarded headers to `Principal`, and checks person
-tokens only for presence. Its data does not survive a restart; it is a reachability host, and
+shape of Arras's `examples/pizza`), maps the Apps forwarded headers to `Principal`, and does
+not verify the person token: the memory backend never presents it to anything that checks it.
+Like Arras's devhost, it trusts its caller to name the person, so any caller with CAN USE can
+be served as any person. It therefore serves fabricated data only, and it must not hold real
+ones. Its data does not survive a restart; it is a reachability host, and
 the ontology service on Databricks should be described as running against a non-durable backend
 at this step.
 
@@ -170,9 +173,12 @@ Step B depends on:
 1. The Batten host resolves the person and holds their forwarded token (existing).
 2. `ArrasHttpBackend` calls the Arras host with the gateway bearer in `Authorization` and the
    person's token in `credential_header` (existing).
-3. The Arras host's `principal_for_request` reads only `credential_header`. It verifies the token
-   before trusting it (shape and expiry at minimum; in step B the database login is the check) and
-   derives `user` from it, never from a header the Batten app sets. Without it, `None`, and the
+3. The Arras host's `principal_for_request` reads only `credential_header` and derives `user`
+   from it, never from a header the Batten app sets. In step B the database login is the
+   verification: the token is the role's password, so a forged one fails to connect. In step A
+   nothing verifies it (section 5), so step A is fabricated-data only; a host that wants more
+   would check the token against the workspace's current-user call, as the Batten identity
+   module does, which is not proposed here. Without it, `None`, and the
    surface answers 401.
 4. `authorize_operator` is the host's decision that a principal may call the surface; the
    recommendation is that the gateway principal and Batten's person set are the only callers, and
