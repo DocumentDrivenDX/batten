@@ -109,8 +109,9 @@ Where Truss differs from SQLite, as a caller sees it:
 - Two providers: a SQLite file for one machine, and Truss on PostgreSQL.
 - Property types are `string`, `integer` and `boolean`; lists, decimals and timestamps are not
   mapped to Truss yet.
-- Truss on PostgreSQL has run only against a local PostgreSQL 18; Lakebase is unprobed, in
-  particular creating Truss's roles there. One installation per database; upgrading one is
+- Truss on PostgreSQL has run against a local PostgreSQL 18. On Lakebase (PostgreSQL 18.7) Truss 0.0.57 refuses
+  to adopt the connection (`Selected psycopg/libpq/PostgreSQL tuple required`: it admits server
+  18.6 only; `scripts/workspace_graph.py`, 2026-12-10), so nothing else is probed there. One installation per database; upgrading one is
   Truss's own operation. The `truss` extra needs `umf-weft` 0.4.59; with 0.4.57 Truss refuses
   the graph interface and the store reports `unavailable`. The native CI job runs these tests.
 - A graph and a relational table do not share a transaction.
