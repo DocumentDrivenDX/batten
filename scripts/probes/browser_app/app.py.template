@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import resource
 import shutil
 import socket
@@ -90,9 +91,43 @@ def start(binary: Path, nosandbox: bool) -> dict[str, object]:
         }
 
 
-def libraries(binary: Path) -> list[str]:
-    done = subprocess.run(["ldd", str(binary)], capture_output=True, text=True, check=False)
-    return [line.split()[0] for line in done.stdout.splitlines() if "not found" in line]
+def libraries(binary: Path) -> dict[str, object]:
+    """`ldd` output, or the dynamic loader's own `--list` when the image has no `ldd`."""
+    last = ""
+    for command in (["ldd", str(binary)], ["/lib/ld-linux-aarch64.so.1", "--list", str(binary)],
+                    ["/lib64/ld-linux-x86-64.so.2", "--list", str(binary)]):
+        try:
+            done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+        except OSError as error:
+            last = f"{command[0]}: {type(error).__name__}"
+            continue
+        lines = [line.strip() for line in (done.stdout + done.stderr).splitlines()]
+        return {
+            "tool": command[0],
+            "missing": [line.split()[0] for line in lines if "not found" in line],
+            "listing": lines[:60],
+        }
+    return {"tool": None, "error": last, "missing": []}
+
+
+WANTED = ("libatk-1.0.so.0", "libXcomposite.so.1", "libXdamage.so.1", "libXfixes.so.3",
+          "libxkbcommon.so.0", "libatspi.so.0", "libnss3.so", "libgbm.so.1", "libasound.so.2")
+
+
+def wanted_libraries() -> dict[str, list[str]]:
+    """Where each library Chrome for Testing links against exists in this image, if anywhere."""
+    found: dict[str, list[str]] = {name: [] for name in WANTED}
+    for root in ("/usr/lib", "/lib", "/usr/local/lib"):
+        for path in Path(root).rglob("lib*.so*"):
+            if path.name in found and len(found[path.name]) < 3:
+                found[path.name].append(str(path))
+    return found
+
+
+def elf_machine(path: Path) -> int | None:
+    """e_machine of an ELF file (62 is x86-64, 183 is aarch64)."""
+    head = path.read_bytes()[:20]
+    return int.from_bytes(head[18:20], "little") if head[:4] == b"\x7fELF" else None
 
 
 def read(path: str) -> str | None:
@@ -131,23 +166,38 @@ def environment() -> dict[str, object]:
         "cgroup_memory_max": read("/sys/fs/cgroup/memory.max"),
         "rlimit_nproc": resource.getrlimit(resource.RLIMIT_NPROC),
         "os_release": (read("/etc/os-release") or "").splitlines()[:2],
+        "machine": platform.machine(),
+        "kernel": os.uname().release,
+        "wanted_libraries_present": wanted_libraries(),
     }
 
 
 def run() -> None:
+    stage = "provision"
     try:
         binary, note = provision()
         report: dict[str, object] = {"provision": note, "environment": environment()}
         if binary is not None:
-            version = subprocess.run([str(binary), "--version"], capture_output=True, text=True, check=False)
-            report["version"] = version.stdout.strip()
-            report["missing_libraries"] = libraries(binary)
+            stage = "version"
+            report["binary_elf_machine"] = elf_machine(binary)
+            try:
+                version = subprocess.run([str(binary), "--version"], capture_output=True, text=True, check=False)
+                report["version"] = version.stdout.strip()
+                report["version_stderr_tail"] = version.stderr[-300:]
+            except OSError as error:
+                report["version_exec_error"] = str(error)[:200]
+            stage = "libraries"
+            listing = libraries(binary)
+            report["libraries"] = listing
+            report["missing_libraries"] = listing["missing"]
+            stage = "start"
             report["with_sandbox"] = start(binary, False)
             report["without_sandbox"] = start(binary, True)
+        stage = "egress"
         report["egress"] = egress(os.environ.get("PROBE_EGRESS_HOST", ""))
         REPORT.update(report, state="done")
     except Exception as error:
-        REPORT.update(state="failed", error=type(error).__name__)
+        REPORT.update(state="failed", error=type(error).__name__, stage=stage, detail=str(error)[:300])
 
 
 class Handler(BaseHTTPRequestHandler):
