@@ -39,7 +39,7 @@ def provision_graph(
     write it. Run once on a database without a Truss installation, by an operator; `admin` must be able to create the Truss
     roles and schema and `login` connects as `login_role`. Roles are created if missing.
 
-    Nothing here has run against Lakebase: role creation there is not yet probed."""
+    On Lakebase (PostgreSQL 18.7) Truss 0.0.57 refuses the install: it admits server 18.6 only."""
     from psycopg import sql
 
     truss, _, _ = _truss()

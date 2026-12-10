@@ -396,8 +396,8 @@
       ],
       "gaps": [
         "Needs umf-truss 0.0.57 (published) with umf-weft 0.4.59 (the `truss` extra of novirhyza-batten-local); under 0.4.57 Truss refuses the graph interface (`execution_obligation`) and the store reports `unavailable`. Its tests skip where umf-truss is not installed, and the native CI job installs the dev group and runs them",
-        "Run against a local PostgreSQL 18 only; Lakebase is unprobed, in particular creating Truss's roles",
-        "Truss runs its catalog preparation with Bun, which must be on the host's path"
+        "Run on the dev workspace's Lakebase (PostgreSQL 18.7) on 2026-12-10 by `scripts/workspace_graph.py --run` (an operator-run serverless job, all resources deleted afterwards): `provision_graph` as the project owner failed before touching the database with `ValueError: Selected psycopg/libpq/PostgreSQL tuple required`, because Truss 0.0.57 admits only server 18.6 (its pgserver-pg18 18.6.1 profile) and Lakebase reports 18.7 (`server_version_num` 180007), while psycopg 3.3.7 (binary) and libpq 180006 match. The script asserts that Bun runs and the owner connects and fails on the provision step; the version tuple and the unchanged schema (no `truss` schema, no Truss roles) are read from its printed output, not asserted. Not reached, so unprobed on Lakebase: creating Truss's roles, the catalog install, operations, the Databricks binding with a least-privilege role, and a re-run. Upstream: no Truss release admits 18.7",
+        "Truss runs its catalog preparation with Bun, which must be on the host's path; a serverless job has none, the 2026-12-10 run installed the `pybun` 1.4.2 wheel from PyPI"
       ]
     },
     {
@@ -756,7 +756,7 @@
         "tests/graph"
       ],
       "gaps": [
-        "Two providers: a SQLite file store, and Truss on PostgreSQL (`batten.truss.graph`, needs the `truss` extra: umf-truss 0.0.57 with umf-weft 0.4.59; run only against a local PostgreSQL 18, Lakebase is unprobed)",
+        "Two providers: a SQLite file store, and Truss on PostgreSQL (`batten.truss.graph`, needs the `truss` extra: umf-truss 0.0.57 with umf-weft 0.4.59; run against a local PostgreSQL 18; on Lakebase it is refused by Truss's server-version check, see `graph-truss`)",
         "Property types are string, integer and boolean; lists, decimals and timestamps are not mapped to Truss",
         "History of a deleted entity is empty on Truss; the feed has it",
         "A graph and a relational table do not share a transaction",
