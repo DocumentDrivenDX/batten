@@ -29,6 +29,17 @@ from batten.jobs import (
     to_quartz,
 )
 
+# Set by the backend per job; a caller's value would change when or how a job starts.
+RESERVED = frozenset({
+    "name",
+    "tasks",
+    "parameters",
+    "schedule",
+    "trigger",
+    "continuous",
+    "timeout_seconds",
+    "max_concurrent_runs",
+})
 PARAMETERS = ("function", "inputs", "run_key", "started_by")
 _QUEUED = {"PENDING", "QUEUED", "BLOCKED", "WAITING_FOR_RETRY"}
 _RUNNING = {"RUNNING", "TERMINATING"}
@@ -126,6 +137,22 @@ def _millis(value: object) -> datetime | None:
     return datetime.fromtimestamp(value / 1000, UTC) if isinstance(value, int) else None
 
 
+def _gone(error: Exception) -> bool:
+    """The platform's answer for an id it does not hold (`NotFound`, `ResourceDoesNotExist`),
+    recognised by class name so this module imports no SDK."""
+    return any(
+        c.__name__ in {"NotFound", "ResourceDoesNotExist"} for c in type(error).__mro__
+    )
+
+
+def _parameter(run: object, name: str) -> str:
+    """What a run was started with: the platform keeps it as `job_parameters`."""
+    for item in _items(getattr(run, "job_parameters", None) or []):
+        if getattr(item, "name", None) == name:
+            return str(getattr(item, "value", "") or "")
+    return ""
+
+
 def run_state(life_cycle: str, result: str) -> tuple[str, str | None]:
     """Map Databricks lifecycle and result states to a run state and failure code."""
     if life_cycle in _QUEUED:
@@ -149,12 +176,18 @@ class DatabricksJobs:
         schedules: Sequence[ScheduleSpec] = (),
         *,
         max_input_bytes: int = 8192,
+        job_settings: Mapping[str, object] | None = None,
     ) -> None:
         self._api, self._factories, self._prefix = api, factories, prefix
         self._jobs = {job.id: job for job in jobs}
         self._schedules = {schedule.id: schedule for schedule in schedules}
         self._ids: dict[str, int] = {}
         self._max_input_bytes = max_input_bytes
+        # Job-level fields a task cannot carry, such as `environments` for serverless
+        # compute, `run_as` or `tags`. Fields the backend owns are refused (RESERVED).
+        self._extra = dict(job_settings or {})
+        if RESERVED & self._extra.keys():
+            raise ValueError("job_settings names a field the backend owns")
 
     def _call(self, method: str, *args: object, **kwargs: object) -> object:
         return getattr(self._api, method)(*args, **kwargs)
@@ -182,6 +215,7 @@ class DatabricksJobs:
         defaults.update(function=function, inputs="{}")
         defaults["started_by"] = "" if spec else "schedule"
         fields: dict[str, object] = {
+            **self._extra,
             "name": name,
             "tasks": [self._factories.task(name, function)],
             "parameters": self._factories.parameters(defaults),
@@ -264,6 +298,9 @@ class DatabricksJobs:
         by: str | None = None,
         schedule: str | None = None,
     ) -> RunRecord:
+        if schedule is None and not run_key:
+            run_key = _parameter(run, "run_key")
+            by = by or _parameter(run, "started_by") or None
         status = getattr(run, "state", None)
         state, code = run_state(
             _text(getattr(status, "life_cycle_state", "")),
@@ -290,7 +327,12 @@ class DatabricksJobs:
         if spec is None or not run_id.isdecimal():
             return None
         job_id = await self._job_id(self._name("job", spec.id))
-        run = await self._remote("get_run", int(run_id))
+        try:
+            run = await self._remote("get_run", int(run_id))
+        except Exception as error:
+            if _gone(error):
+                return None
+            raise
         if getattr(run, "job_id", None) != job_id:
             return None
         return self._record(run, job)

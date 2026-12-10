@@ -36,6 +36,8 @@ from ._deployment import IDENTITY, Deployment, JobsPlan
 INTERFACE = {"id": "batten.identity", "version": "1"}
 TOKEN_HEADER = "x-forwarded-access-token"
 MAX_HEADER_BYTES = 256
+# A forwarded access token is a JWT: 1,264 bytes on the dev workspace (2026-12-09).
+MAX_TOKEN_BYTES = 8192
 SNAPSHOT = "snapshot"
 UNVERIFIED = "unverified"
 
@@ -179,11 +181,9 @@ class WorkspaceMe:
         return "WorkspaceMe()"
 
 
-def _clean(value: str) -> bool:
+def _clean(value: str, limit: int = MAX_HEADER_BYTES) -> bool:
     return (
-        0 < len(value.encode()) <= MAX_HEADER_BYTES
-        and value.isprintable()
-        and "\n" not in value
+        0 < len(value.encode()) <= limit and value.isprintable() and "\n" not in value
     )
 
 
@@ -308,7 +308,9 @@ class DatabricksPersonIdentities:
     @staticmethod
     def token_of(request: Request) -> str | None:
         tokens = request.headers.getlist(TOKEN_HEADER)
-        return tokens[0] if len(tokens) == 1 and _clean(tokens[0]) else None
+        if len(tokens) == 1 and _clean(tokens[0], MAX_TOKEN_BYTES):
+            return tokens[0]
+        return None
 
 
 class DatabricksIdentities(DatabricksPersonIdentities):

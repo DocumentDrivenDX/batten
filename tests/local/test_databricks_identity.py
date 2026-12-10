@@ -275,6 +275,19 @@ async def test_a_post_needs_the_exact_origin(deployment: Deployment) -> None:
     assert (await call(app, headers(), "POST"))[0] == 403
 
 
+async def test_a_real_sized_token_is_held_and_an_enormous_one_is_not(
+    deployment: Deployment,
+) -> None:
+    """The proxy forwards a 1,264-byte JWT (dev workspace, 2026-12-09); the 256-byte limit that
+    suits the email and user headers once refused every token."""
+    app, seen = app_for(DatabricksIdentities(deployment), Log())
+    real = "a" * 1264
+    assert (await call(app, headers(token=real)))[0] == 200
+    assert seen[-1]["credential"] == real
+    assert (await call(app, headers(token="a" * 9000)))[0] == 200
+    assert seen[-1]["credential"] is None
+
+
 async def test_a_duplicated_token_header_holds_nothing(deployment: Deployment) -> None:
     identity = DatabricksIdentities(deployment)
     app, seen = app_for(identity, Log())
@@ -340,6 +353,18 @@ async def test_token_verification_refuses_a_token_that_is_not_the_persons(
     assert [f[2] for f in log.frames] == ["unverified"] * 4
     assert len(seen) == 3
     assert "tok-" not in json.dumps(log.frames)
+
+
+async def test_token_mode_admits_a_real_sized_token_and_refuses_an_enormous_one(
+    deployment: Deployment,
+) -> None:
+    """Token mode refused every request while the token header shared the 256-byte limit."""
+    real = "a" * 1264
+    known = {real: ("123", "person@example.org")}
+    app, seen = app_for(DatabricksIdentities(deployment, verifier(known)), Log())
+    assert (await call(app, headers(token=real)))[0] == 200
+    assert seen[-1]["credential"] == real
+    assert (await call(app, headers(token="a" * 9000)))[0] == 403
 
 
 async def test_a_failed_verification_is_not_cached(deployment: Deployment) -> None:

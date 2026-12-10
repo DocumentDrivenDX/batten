@@ -18,7 +18,7 @@ from pathlib import Path
 
 from batten.databricks.volumes import AppSource, FilesBounds, create_provider
 from batten.hosting.databricks._files import HttpFilesApi
-from batten.storage import Any, Limits, ObjectStore, StorageError
+from batten.storage import Absent, Any, Limits, Matches, ObjectStore, StorageError
 
 MB = 1024 * 1024
 Step = Callable[[str, bool, object], None]
@@ -41,7 +41,7 @@ class Actor:
         return None
 
 
-def limits(bounds: FilesBounds) -> Limits:
+def limits(bounds: FilesBounds, part_mb: int) -> Limits:
     values = {field.name: 4096 for field in fields(Limits)}
     values.update(
         max_object_bytes=64 * MB,
@@ -52,7 +52,7 @@ def limits(bounds: FilesBounds) -> Limits:
         max_active_transfers=4,
         max_active_uploads=4,
         max_parts=8,
-        max_part_bytes=max(bounds.min_part_bytes, 5 * MB),
+        max_part_bytes=max(bounds.min_part_bytes, part_mb * MB),
         max_parallel_parts=2,
         cursor_ttl_seconds=60,
         upload_ttl_seconds=600,
@@ -73,7 +73,12 @@ async def read_all(
         return b"".join([piece async for piece in read])
 
 
-async def exercise(store: ObjectStore, step: Step) -> None:
+async def exercise(
+    store: ObjectStore,
+    step: Step,
+    features: frozenset[str] = frozenset(),
+    store_cap: int = 5 * MB,
+) -> None:
     receipt = await store.write("a/one.txt", b"0123456789", condition=Any())
     step("write", receipt.info.size_bytes == 10, receipt.info.size_bytes)
     info = await store.stat("a/one.txt")
@@ -98,6 +103,43 @@ async def exercise(store: ObjectStore, step: Step) -> None:
     await store.write("big.bin", chunks(big[:MB], big[MB:]), condition=Any())
     got = await read_all(store, "big.bin")
     step("3 MB streamed write and read", got == big, len(got))
+    await conditional_refused(store, step, features)
+    cap = store_cap
+    if cap < 48 * MB and "multipart_upload" not in features:
+        over = bytes(cap + MB)
+        try:
+            await store.write("over.bin", chunks(over[:MB], over[MB:]), condition=Any())
+            step("object above the part cap refused", False, "wrote")
+        except StorageError as error:
+            step(
+                "object above the part cap refused",
+                error.code == "limit_exceeded",
+                error.code,
+            )
+        return
+    large = bytes(range(251)) * (48 * MB // 251)
+    pieces = [large[i : i + MB] for i in range(0, len(large), MB)]
+    await store.write("large.bin", chunks(*pieces), condition=Any())
+    got = await read_all(store, "large.bin", offset=len(large) - 1000)
+    step("48 MB streamed write, tail read", got == large[-1000:], len(got))
+    info = await store.stat("large.bin")
+    step("48 MB stat", info.size_bytes == len(large), info.size_bytes)
+
+
+async def conditional_refused(
+    store: ObjectStore, step: Step, features: frozenset[str]
+) -> None:
+    """Where the profile lacks a conditional feature the write must be refused, not run."""
+    if "create_only" in features:
+        return
+    for name, condition in (("create-only", Absent()), ("replace", Matches("v1"))):
+        try:
+            await store.write("a/two.txt", b"nope", condition=condition)
+            step(f"conditional {name} refused", False, "wrote")
+        except StorageError as error:
+            step(f"conditional {name} refused", error.code == "unsupported", error.code)
+    got = await read_all(store, "a/two.txt")
+    step("refused write left the object alone", got == b"xxyy", got)
 
 
 async def run(args: argparse.Namespace) -> int:
@@ -105,7 +147,7 @@ async def run(args: argparse.Namespace) -> int:
     bounds = FilesBounds(api=args.api, min_part_bytes=1)
     api = HttpFilesApi(args.host, lambda: {"Authorization": f"Bearer {token}"}, bounds)
     root = f"{args.volume.rstrip('/')}/batten-test-{uuid.uuid4().hex[:8]}"
-    provider = create_provider(AppSource(api), root, limits(bounds))
+    provider = create_provider(AppSource(api), root, limits(bounds, args.part_mb))
     print(f"api {args.api}, features: {sorted(provider.profile.features)}", flush=True)
     failures: list[str] = []
 
@@ -116,7 +158,12 @@ async def run(args: argparse.Namespace) -> int:
 
     try:
         await provider.prepare()
-        await exercise(provider.bind(Actor()), step)
+        await exercise(
+            provider.bind(Actor()),
+            step,
+            provider.profile.features,
+            args.part_mb * MB,
+        )
     except StorageError as error:
         step("storage operation", False, f"{error.code} ({error.effect})")
     finally:
@@ -133,6 +180,9 @@ def main() -> int:
     parser.add_argument("--host", required=True)
     parser.add_argument("--token-file", required=True)
     parser.add_argument("--volume", required=True)
+    parser.add_argument(
+        "--part-mb", type=int, default=5, help="largest single write, MB"
+    )
     args = parser.parse_args()
     if "batten-test-" not in args.volume:
         print("--volume must contain 'batten-test-'", file=sys.stderr)

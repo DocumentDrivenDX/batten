@@ -112,6 +112,31 @@ def test_a_rejection_reported_only_in_the_message_is_recognised() -> None:
     assert invalidated == [1] and opener.calls == 2
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "ERROR:  OAuth: User is not authorized",
+        "ERROR:  Provided authentication token is not a valid JWT encoding",
+    ],
+)
+def test_the_lakebase_rejection_messages_invalidate_and_retry_once(
+    message: str,
+) -> None:
+    invalidated: list[int] = []
+
+    class Opens(Opener):
+        def __call__(self, conninfo: str, **kwargs: Any) -> Any:
+            self.calls += 1
+            if self.calls == 1:
+                raise psycopg.OperationalError(f"connection failed: {message}")
+            return object()
+
+    opener = Opens()
+    connection, _ = hosted(opener, invalidate=lambda: invalidated.append(1))
+    connection.connect()
+    assert invalidated == [1] and opener.calls == 2
+
+
 def test_a_second_rejection_is_final() -> None:
     invalidated: list[int] = []
     opener = Opener("28P01", "28P01", "ok")
