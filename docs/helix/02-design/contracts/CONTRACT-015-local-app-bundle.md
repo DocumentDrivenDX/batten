@@ -131,3 +131,35 @@ deployment's SHA-256 beside the store (`tables.sha256`); re-admission compares t
 release's deployment with it and refuses any change, since a local store has no
 migrations. The store keeps its rows, and later starts use the new digest.
 Bundled worker execution is limited to this explicitly trusted local profile.
+
+### Hooks and capabilities in a bundled app
+
+A prepared inventory may also carry TypeScript hook modules (SD-007), one per
+operation as `hooks/<operation>.mjs`, and `capabilities.json`, the capability
+settings the app declares (the same shape as an application's requirement
+settings). They are members like any other: the manifest pins each by SHA-256, so
+the operator admits them with the manifest digest at initialization, as it admits
+the worker. No other member names are accepted, and neither may appear without a
+prepared worker.
+
+The local host builds each hook with `node_hook` from the admitted bytes and wraps
+the worker with them. Hooks need a Node that denies the network to the hook (25 or
+later); `--allow-ungated-network` is a local-development opt-in for Node 22.13 or later,
+without egress containment at the process boundary. A hook naming an operation the app
+does not declare refuses start. The host binds each declared storage resource to a local
+object store under the app's store (`storage/<resource>`), and secrets and connections
+from the operator's profile layers (`--profile`, repeatable; later wins). A resource name
+must be a valid storage resource name (never a path) and names may not differ only by
+case; both are checked before any directory is named. Any other declared capability
+refuses start.
+
+Everything that can refuse the release (storage names, profile, hooks, composition) runs
+before the store is admitted to it: a refused release leaves `prepared.sha256` as it was,
+and a `--init` that cannot finish removes the store it made. Storage directories are made
+only by `--init` and `--readmit`; an ordinary start refuses a missing one rather than
+opening an empty store. `--profile` and `--allow-ungated-network` are refused on a plain
+bundle and with `--prepared`. The HTTP route opens a scope per call when the app has
+hooks, and `--operation` runs its call in a scope of its own. A failed hook's stderr is
+never logged; it reaches only an explicit `observe` callback.
+A deployment host that does not admit bundled hooks or capability settings refuses a
+release that carries them.

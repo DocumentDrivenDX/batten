@@ -25,6 +25,7 @@ from batten.hosting.local._app_cli import (
     _run,
     bundled_host,
 )
+from batten.hosting.local._bundle_capabilities import BundleCapabilities
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 ARTIFACT = ArtifactRef("app-1", "digest-1")
@@ -157,8 +158,11 @@ async def test_operation_passes_issued_at_and_cursor_to_the_worker(
         phase="invoke",
         issued_at="2026-01-17T12:00:00Z",
         cursor="c1",
+        profile=None,
     )
-    status = await _run(args, ARTIFACT, command, tmp_path, tmp_path)
+    status = await _run(
+        args, ARTIFACT, command, tmp_path, tmp_path, BundleCapabilities({}, {}), {}
+    )
     assert status == 0
     assert worker.seen[0].issued_at == "2026-01-17T12:00:00Z"
     assert worker.seen[0].cursor == "c1"

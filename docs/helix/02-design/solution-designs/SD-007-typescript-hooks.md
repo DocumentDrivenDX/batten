@@ -29,6 +29,11 @@ Databricks host (slice 3), the other capabilities in §5 and the `.d.ts` package
 a process pool (slice 4). Run on Node 24.22.1 on macOS (with the Node 22+ opt-in, since 24 does
 not gate the network) and, in CI, on Node 26.
 
+A bundled app (`batten run app.bab`) also admits hooks from its release (§2, "In the
+release"): `hooks/<operation>.mjs` members pinned by the manifest, admitted with the
+manifest digest at `--init`, beside a `capabilities.json` with the settings it declares
+(CONTRACT-015). A hook may proceed with inputs it worked out (`proceed(inputs)`).
+
 Where slice 1 settles or departs from the text below:
 
 - **Network (§3).** As the design says: Node 25 or later is required, where `--permission`
@@ -39,8 +44,9 @@ Where slice 1 settles or departs from the text below:
   hook does not set its own timer from `deadline_monotonic`, because that value is in the
   host's clock, which a host may inject.
 - **stderr (§4).** A hook has no handle on the audit capture, so the bounded stderr excerpt
-  goes to an `observe` callback the operator passes (a `NodeRun` per call), or to the
-  `batten.nodehook` logger. It is never in the outcome.
+  goes to an `observe` callback the operator passes (a `NodeRun` per call). It is never in
+  the outcome, and never in a log: the `batten.nodehook` logger records only the failure
+  reason, since stderr can carry call inputs and forged lines.
 - **Storage (§5).** The methods keep the `ObjectStore` names: `write`, `read` (a bounded
   `open_read`), `stat`, `list`, `delete`. No multipart upload in version 1.
 - **Jobs (§5).** A run crosses as `{job, run_id}`. A hook can address only runs `start`
