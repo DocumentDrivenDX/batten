@@ -9,7 +9,7 @@ from batten.chromium import (
     SourceConfig,
     build_browser_binding,
 )
-from batten.chromium._pin import recorded_digest
+from batten.chromium._pin import platform_key, recorded_digest
 from batten.chromium.config import identity, source_from
 from chromium_support import stub
 
@@ -136,3 +136,19 @@ def test_concurrency_times_memory_must_fit_the_budget(tmp_path):
     assert build_browser_binding(
         config(pin, sources, operator_concurrency=2, memory_budget_bytes=4 << 30)
     )
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "key"),
+    [
+        ("linux", "x86_64", "linux64"),
+        ("linux", "aarch64", "linux-arm64"),
+        ("darwin", "arm64", "mac-arm64"),
+        ("darwin", "x86_64", "mac-x64"),
+    ],
+)
+def test_each_platform_has_its_own_pin_key(monkeypatch, system, machine, key):
+    monkeypatch.setattr("sys.platform", system)
+    monkeypatch.setattr("platform.machine", lambda: machine)
+    assert platform_key() == key
+    assert recorded_digest(key) == "PLACEHOLDER"

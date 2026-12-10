@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import shutil
 import site
 import subprocess
@@ -69,6 +70,7 @@ def unpack(volume: Path) -> tuple[Path, dict[str, str]]:
 
 
 def environment() -> None:
+    info("machine", platform.machine())
     info("uid", os.getuid())
     info("os-release", " | ".join(read("/etc/os-release").splitlines()[:2]))
     info("kernel", os.uname().release)
@@ -193,12 +195,19 @@ def main() -> None:
     volume = Path(sys.argv[1])
     work, config = unpack(volume)
     environment()
+    if not config["archive"]:  # `--arch`: facts only, no browser was uploaded
+        return
     binary = provision(volume, config, work)
     if binary is None:
         return
-    done = subprocess.run(
-        [str(binary), "--version"], capture_output=True, text=True, check=False
-    )
+    info("file header", binary.read_bytes()[:20].hex())
+    try:
+        done = subprocess.run(
+            [str(binary), "--version"], capture_output=True, text=True, check=False
+        )
+    except OSError as error:
+        result("chrome-headless-shell --version", False, f"OSError: {error}")
+        return
     result("chrome-headless-shell --version", done.returncode == 0, done.stdout.strip())
     missing = libraries(binary)
     result("no missing shared libraries", not missing, missing)

@@ -3,6 +3,7 @@
   "platforms": {
     "mac-arm64": {"version": "PLACEHOLDER", "sha256": "PLACEHOLDER"},
     "mac-x64": {"version": "PLACEHOLDER", "sha256": "PLACEHOLDER"},
+    "linux-arm64": {"version": "PLACEHOLDER", "sha256": "PLACEHOLDER"},
     "linux64": {"version": "PLACEHOLDER", "sha256": "PLACEHOLDER"}
   }
 }

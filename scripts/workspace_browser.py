@@ -11,7 +11,8 @@ credential is written anywhere; the job and the App mint nothing and read no sec
     uv run python scripts/workspace_browser.py --run              # serverless job only
     uv run python scripts/workspace_browser.py --run --app        # also the Apps container
 
-The one download is the Chrome for Testing `chrome-headless-shell` build for Linux (below), taken
+The one download is the Chrome for Testing `chrome-headless-shell` build for Linux arm64 (below; the serverless
+nodes are aarch64, so the x86-64 build died with `Exec format error`), taken
 to this machine, checked against the size and MD5 the server states, hashed (the SHA-256 is what
 `pins.json` takes, because the source publishes none), and uploaded to the volume. With `--app`
 the App fetches the same URL itself, which also tests its outbound access to that host.
@@ -51,11 +52,11 @@ PROFILE = "ashlar-dev"
 VERSION = "159.0.8154.59"
 URL = (
     "https://storage.googleapis.com/chrome-for-testing-public/"
-    f"{VERSION}/linux64/chrome-headless-shell-linux64.zip"
+    f"{VERSION}/linux-arm64/chrome-headless-shell-linux-arm64.zip"
 )
-ARCHIVE = "chrome-headless-shell-linux64.zip"
-SIZE = 131_910_365  # Content-Length, read with a HEAD request on 2026-12-10
-MD5_B64 = "iCCQTYN1SLoP4Z/nYaAlpA=="  # x-goog-hash, same request
+ARCHIVE = "chrome-headless-shell-linux-arm64.zip"
+SIZE = 130_026_028  # Content-Length, read with a HEAD request on 2026-12-10
+MD5_B64 = "i+s9hS3yylK1qwOgMXlAMg=="  # x-goog-hash, same request
 ENTRY = ROOT / "scripts/probes/browser_entry.py"
 APP_PROBE = ROOT / "scripts/probes/browser_probe.py"
 EXPECTED = (
@@ -93,7 +94,7 @@ class Names:
 def plan(names: Names, app: bool) -> list[str]:
     rows = [
         f"DOWNLOAD  {URL}",
-        f"          one file, {SIZE:,} bytes (126 MiB), md5 (base64) {MD5_B64}; to a new empty "
+        f"          one file, {SIZE:,} bytes (124 MiB), md5 (base64) {MD5_B64}; to a new empty "
         "temporary directory on this machine, then uploaded and the local copy removed",
         f"schema    {CATALOG}.{names.schema} with volume scratch ({ARCHIVE}, sources, config)",
         f"folder    {names.folder} (entry script)",
@@ -138,13 +139,13 @@ def upload(profile: str, names: Names, folder: Path, digest: str) -> str:
                 filter=lambda i: None if "__pycache__" in i.name else i,
             )
     (folder / "config.json").write_text(
-        json.dumps({"archive": ARCHIVE, "archive_sha256": digest})
+        json.dumps({"archive": ARCHIVE if digest else "", "archive_sha256": digest})
     )
     databricks(profile, "schemas", "create", names.schema, CATALOG)
     databricks(
         profile, "volumes", "create", CATALOG, names.schema, "scratch", "MANAGED"
     )
-    for source in ("sources.tar.gz", "config.json", ARCHIVE):
+    for source in ("sources.tar.gz", "config.json", *([ARCHIVE] if digest else [])):
         databricks(
             profile,
             "fs",
@@ -276,6 +277,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", default=PROFILE)
     parser.add_argument("--app", action="store_true")
+    parser.add_argument(
+        "--arch", action="store_true", help="job without the browser: facts only"
+    )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--run", action="store_true")
@@ -297,9 +301,12 @@ def main() -> int:
     problems: list[str] = ["the run did not finish"]
     try:
         with tempfile.TemporaryDirectory(prefix="batten-browser-dl-") as folder:
-            archive, digest = download(Path(folder))
-            print(f"archive sha256 {digest}")
-            entry = upload(profile, names, archive.parent, digest)
+            if args.arch:
+                digest = ""
+            else:
+                archive, digest = download(Path(folder))
+                print(f"archive sha256 {digest}")
+            entry = upload(profile, names, Path(folder), digest)
         logs, result = run_job(profile, names, entry)
         print(logs)
         problems = judge(logs, result)
