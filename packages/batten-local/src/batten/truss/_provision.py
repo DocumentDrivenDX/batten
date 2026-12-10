@@ -22,6 +22,10 @@ class GraphRoles:
     writer: str = "batten_graph_writer"
 
 
+def _refusal(installed: object) -> str:
+    return f"Truss install refused: {type(installed).__name__} {getattr(installed, 'code', None)}"
+
+
 def provision_graph(
     spec: GraphSpec,
     *,
@@ -46,8 +50,7 @@ def provision_graph(
         registrar = getattr(installed, "registrar_role", None)
         if registrar is None:
             # One installation per database; upgrading one is Truss's own operation.
-            code = getattr(installed, "code", None)
-            raise ValueError(f"Truss install refused: {type(installed).__name__} {code}")
+            raise ValueError(_refusal(installed))
         host.detach()
         first.commit()
     finally:
