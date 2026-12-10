@@ -39,11 +39,12 @@ def parse_reply(
     *,
     multi: bool,
     channels: Collection[str] = (),
+    snapshot: bool = False,
 ) -> Reply:
     """The checked reply, or `ValueError` naming the first rule it breaks. A member of the
     wrong JSON type (a list where a name belongs) is a malformed reply, not a host fault."""
     try:
-        return _parse(raw, records, multi, channels)
+        return _parse(raw, records, multi, channels, snapshot)
     except (TypeError, KeyError, AttributeError):
         raise ValueError("malformed worker reply") from None
 
@@ -53,6 +54,7 @@ def _parse(
     records: Mapping[str, Mapping[str, Any]],
     multi: bool,
     channels: Collection[str],
+    snapshot: bool,
 ) -> Reply:
     outcome, effects, messages = _members(raw, multi)
     succeeded = outcome["ok"]
@@ -62,7 +64,7 @@ def _parse(
         raise ValueError("worker reply exceeds the effect limit")
     if multi and outcome.keys() & _RESERVED:
         raise ValueError("outcome carries a member the host owns")
-    if not multi and len(effects) != int(succeeded):
+    if not multi and not snapshot and len(effects) != int(succeeded):
         raise ValueError("unexpected action effect count")
     _check_effects(effects, records, multi)
     ids: set[str] = set()
