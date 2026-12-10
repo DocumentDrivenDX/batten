@@ -34,6 +34,9 @@ def _open(connect: Connect) -> Any:
     connection = connect()
     connection.autocommit = True
     connection.execute(f"SET statement_timeout = {TIMEOUT_MS}")
+    # Truss refuses an install where TimeZone is not UTC (or America/New_York); a cluster
+    # may default to Etc/UTC, as on the CI runner.
+    connection.execute("SET TimeZone = 'UTC'")
     connection.execute("BEGIN")
     return connection
 
