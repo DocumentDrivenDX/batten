@@ -14,7 +14,7 @@ pip install "novirhyza-batten-local[lintel]"
 ```
 
 The extra pins `novirhyza-batten-lintel==0.1.0a3`, `lintel-api==0.1.0a8` and
-`umf-access[generated]==0.10.15`. It adds two import paths and nothing loads them unless you do:
+`umf-access[generated]==0.10.18`. It adds two import paths and nothing loads them unless you do:
 
 | Import | Public names |
 |---|---|
