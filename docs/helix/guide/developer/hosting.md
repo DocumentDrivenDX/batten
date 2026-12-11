@@ -92,7 +92,7 @@ person). Every refusal is the same 403; the audit log records `identity:refused`
 class and never a header value or the token.
 
 In `token` mode a person's workspace groups can grant roles. The environment's optional
-`groupRoles` maps a group's SCIM id to declared roles (`[{"group": "151280219457883",
+`groupRoles` maps a group's SCIM id to declared roles (`[{"group": "123456789012345",
 "roles": ["admin"]}]`); the groups come from the workspace's `Me` answer to the person's own
 token, are re-read at most every 60 seconds, and a group never admits a person who is not in
 the roster. If the read fails the request is refused. A group header from a client is ignored,
