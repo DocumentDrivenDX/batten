@@ -8,6 +8,7 @@ import json
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 from batten.permissions import (
@@ -168,3 +169,50 @@ async def test_concurrent_ledgers_never_fork_the_history(factory: Factory):
     n = done[0]
     live = LiveGrants(ledgers[1], f"app{n}", "r1")
     assert await live.status(drafts[n].key) == "pending"
+
+
+def linked(*bodies: dict[str, object], at: str = AT.isoformat()) -> list[Event]:
+    """A valid chain of one event per body, all stamped `at`."""
+    events, head = [], ""
+    for n, body in enumerate(bodies, 1):
+        head = digest([head, n, at, "requested", f"s{n}", "actor", body])
+        events.append(Event(n, at, "requested", f"s{n}", "actor", body, "", head))
+    return events
+
+
+CASES = {
+    "nul-escaped-in-body": linked({"t": "a\x00b"}),
+    "big-integers": linked({"a": 2**53 + 1, "b": -(2**63) - 1, "c": 10**30}),
+    "floats": linked({"a": 1.0, "b": 1e22, "c": 1e-7, "d": 0.1 + 0.2, "e": -0.0}),
+    "non-ascii": linked({"é": "ß", "k": "  日本語😀"}),
+    "empty-strings": linked({"": "", "a": ""}),
+    "long-text": linked({"t": "x" * 200_000}),
+    "microseconds": linked({}, at="2026-01-01T00:00:00.123456+00:00"),
+    "equal-timestamps": linked(
+        *(cast("dict[str, object]", {"n": n}) for n in range(5))
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(CASES))
+async def test_values_that_differ_between_engines_read_back_exactly(
+    factory: Factory, name: str
+):
+    """Every store takes these and returns them unchanged, in the same order."""
+    events = CASES[name]
+    await factory().append(0, events)
+    back = list(await factory().read(0, 1000))
+    assert back == events
+    assert [canonical(e.body) for e in back] == [canonical(e.body) for e in events]
+
+
+async def test_a_nul_in_a_text_field_is_refused_the_same_way_by_every_store(
+    factory: Factory,
+):
+    """SQLite stores NUL in text; PostgreSQL cannot. The ledger refuses it before either
+    store sees it, so neither holds a record the other could not."""
+    ledger = Ledger(factory(), Policy(), lambda: AT)
+    with pytest.raises(PermissionsError) as caught:
+        await ledger.submit("review-queue", "r1", SHA, [HOST], requested_by="a\x00b")
+    assert caught.value.code == "invalid_request"
+    assert await factory().read(0, 10) == []
