@@ -75,8 +75,10 @@ def find_pin(config: ChromiumConfig) -> BinaryPin:
     return BinaryPin(config.binary, config.sha256 or recorded_digest())
 
 
-def identity(pin: BinaryPin, digest: str) -> str:
-    return f"chrome-headless-shell/{version_of(pin.path)}/{digest[:16]}/sandbox"
+def identity(pin: BinaryPin, digest: str, libraries: str | None = None) -> str:
+    return (
+        f"chrome-headless-shell/{version_of(pin.path, libraries)}/{digest[:16]}/sandbox"
+    )
 
 
 def sandbox_works(pin: BinaryPin, libraries: str | None = None) -> tuple[bool, int]:
@@ -164,7 +166,7 @@ def build_browser_binding(
     pin = find_pin(config)
     digest = pin.verify()
     reap_stale()
-    expected = identity(pin, digest)
+    expected = identity(pin, digest, config.libraries)
     modes = {
         name: _check_source(name, s, config, expected)
         for name, s in config.sources.items()

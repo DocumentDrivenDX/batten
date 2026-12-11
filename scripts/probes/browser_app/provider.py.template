@@ -32,7 +32,7 @@ def binding(binary: Path, nosandbox: bool, libraries: str) -> bool:
     info("binary sha256", digest)
     result("binary matches pins.json", digest == recorded_digest(), recorded_digest())
     pin = BinaryPin(binary, digest)
-    sandbox = identity(pin, digest) + ("+nosandbox" if nosandbox else "")
+    sandbox = identity(pin, digest, libraries or None) + ("+nosandbox" if nosandbox else "")
     config = ChromiumConfig(
         sources={
             "brand": SourceConfig(

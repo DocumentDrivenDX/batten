@@ -173,3 +173,24 @@ def test_the_start_up_check_gives_the_browser_its_supplied_libraries(tmp_path):
     refused(config(pin, sources), "unknown_source")
     refused(config(pin, sources, libraries="/other"), "unknown_source")
     assert build_browser_binding(config(pin, sources, libraries="/supplied"))
+
+
+def test_identity_gives_version_of_its_own_libraries(tmp_path):
+    """A real ELF binary fails at the dynamic linker, before main(), so `--version` itself
+    needs the supplied libraries: identity() must thread them through to version_of()."""
+    path = tmp_path / "chrome-headless-shell"
+    path.write_text(
+        f"#!{sys.executable}\nimport os, sys\n"
+        "if os.environ.get('LD_LIBRARY_PATH') != '/supplied':\n"
+        "    sys.exit(127)\n"
+        "print('Google Chrome for Testing 1.2.3.4')\n"
+    )
+    path.chmod(path.stat().st_mode | 0o111)
+    pin = BinaryPin(path, hashlib.sha256(path.read_bytes()).hexdigest())
+    assert identity(pin, pin.sha256).startswith("chrome-headless-shell/unknown/")
+    assert identity(pin, pin.sha256, "/other").startswith(
+        "chrome-headless-shell/unknown/"
+    )
+    assert identity(pin, pin.sha256, "/supplied").startswith(
+        "chrome-headless-shell/1.2.3.4/"
+    )
