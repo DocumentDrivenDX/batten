@@ -79,9 +79,11 @@ def identity(pin: BinaryPin, digest: str) -> str:
     return f"chrome-headless-shell/{version_of(pin.path)}/{digest[:16]}/sandbox"
 
 
-def sandbox_works(pin: BinaryPin) -> tuple[bool, int]:
+def sandbox_works(pin: BinaryPin, libraries: str | None = None) -> tuple[bool, int]:
     """Start the browser once with its sandbox on, scrubbed environment, throwaway profile.
-    Returns whether it started and how long that took in milliseconds."""
+    `libraries` is the operator's `LD_LIBRARY_PATH`, passed as a render passes it: a browser
+    that needs supplied libraries cannot start without it. Returns whether it started and how
+    long that took in milliseconds."""
     began = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="batten-probe-") as scratch:
         try:
@@ -94,7 +96,12 @@ def sandbox_works(pin: BinaryPin) -> tuple[bool, int]:
                     "--dump-dom",
                     "about:blank",
                 ],
-                env={"HOME": scratch, "TMPDIR": scratch, "LANG": "C"},
+                env={
+                    "HOME": scratch,
+                    "TMPDIR": scratch,
+                    "LANG": "C",
+                    **({"LD_LIBRARY_PATH": libraries} if libraries else {}),
+                },
                 capture_output=True,
                 timeout=PROBE_SECONDS,
                 check=False,
@@ -164,7 +171,7 @@ def build_browser_binding(
     }
     _check_memory(config)
     if config.selfcheck:
-        works, launch_ms = sandbox_works(pin)
+        works, launch_ms = sandbox_works(pin, config.libraries)
         if not works and not all(modes.values()):
             raise BrowserError(
                 "unknown_source", next(n for n, m in modes.items() if not m)

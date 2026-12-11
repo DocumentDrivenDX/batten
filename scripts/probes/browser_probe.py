@@ -43,10 +43,12 @@ def cli(*args: str, profile: str = PROFILE) -> str:
         raise SystemExit("this probe runs on profile ashlar-dev only")
     done = subprocess.run(
         ["databricks", "--profile", profile, *args],
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
     )
+    if done.returncode:
+        raise SystemExit(f"databricks {args[0]} {args[1]} failed: {done.stderr[-600:]}")
     return done.stdout
 
 

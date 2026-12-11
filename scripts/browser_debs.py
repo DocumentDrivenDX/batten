@@ -51,6 +51,9 @@ ROOTS = {
     ],
 }
 RANK = {"needed": 0}
+# Data-only dependencies (alsa and atk data, drm ids, keyboard layouts): no `ldd` line names
+# them, and the conformance catalogue qualified in the App without them (2026-12-10).
+SKIP = {"libasound2-data", "libatk1.0-data", "libdrm-common", "xkb-data"}
 LAUNCHPAD = "https://api.launchpad.net/devel/ubuntu/+archive/primary"
 SERIES = "https://api.launchpad.net/devel/ubuntu/jammy/amd64"
 OUT = Path(__file__).parent / "probes" / "browser_files.json"
@@ -154,7 +157,7 @@ def main(installed_file: str, cache: str | None = None) -> None:
     todo = [(root, tier) for tier, roots in ROOTS.items() for root in roots]
     while todo:
         name, tier = todo.pop(0)
-        if name in installed:
+        if name in installed or name in SKIP:
             continue
         known = found.get(name)
         if known and RANK[str(known["tier"])] <= RANK[tier]:

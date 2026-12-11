@@ -1,9 +1,9 @@
 {
-  "note": "Fails closed. No browser build is pinned until the operator permits a download and a version and sha256 are recorded here. Replace each PLACEHOLDER with a lowercase 64-hex digest of the extracted chrome-headless-shell file (not of the zip), from a Chrome for Testing build.",
+  "note": "Fails closed. A platform is pinned only where a run has recorded a version and sha256 here (linux64: Chrome for Testing 159.0.8154.59, from the Databricks Apps run of 2026-12-10). Replace each PLACEHOLDER with a lowercase 64-hex digest of the extracted chrome-headless-shell file (not of the zip), from a Chrome for Testing build.",
   "platforms": {
     "mac-arm64": {"version": "PLACEHOLDER", "sha256": "PLACEHOLDER"},
     "mac-x64": {"version": "PLACEHOLDER", "sha256": "PLACEHOLDER"},
     "linux-arm64": {"version": "PLACEHOLDER", "sha256": "PLACEHOLDER"},
-    "linux64": {"version": "PLACEHOLDER", "sha256": "PLACEHOLDER"}
+    "linux64": {"version": "159.0.8154.59", "sha256": "b133931445d6038cf0a929f82b9b8f10b67904366df54d294c09affcdd0bda61"}
   }
 }

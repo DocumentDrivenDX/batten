@@ -11,15 +11,6 @@
    "tier": "needed"
   },
   {
-   "package": "libasound2-data",
-   "pocket": "Updates",
-   "filename": "libasound2-data_1.2.6.1-1ubuntu1.4_all.deb",
-   "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/alsa-lib/libasound2-data_1.2.6.1-1ubuntu1.4_all.deb",
-   "size": 19438,
-   "sha256": "d0a85b6668ccdcbc57e1fe7f874e0b5d38c26503749f67c7f0345437ede35be5",
-   "tier": "needed"
-  },
-  {
    "package": "libatk-bridge2.0-0",
    "pocket": "Release",
    "filename": "libatk-bridge2.0-0_2.38.0-3_amd64.deb",
@@ -38,15 +29,6 @@
    "tier": "needed"
   },
   {
-   "package": "libatk1.0-data",
-   "pocket": "Release",
-   "filename": "libatk1.0-data_2.36.0-3build1_all.deb",
-   "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/atk1.0/libatk1.0-data_2.36.0-3build1_all.deb",
-   "size": 2824,
-   "sha256": "a023521fb4930ba6a1f0c5a72a0d1c575b881ce1e117893621cab74e4bd0a60e",
-   "tier": "needed"
-  },
-  {
    "package": "libatspi2.0-0",
    "pocket": "Release",
    "filename": "libatspi2.0-0_2.44.0-3_amd64.deb",
@@ -62,15 +44,6 @@
    "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dbus/libdbus-1-3_1.12.20-2ubuntu4.3_amd64.deb",
    "size": 189154,
    "sha256": "4e320d12d4e2916758bac854956cf3c19ff5f314dbe2ec50f4b129b6fe73117e",
-   "tier": "needed"
-  },
-  {
-   "package": "libdrm-common",
-   "pocket": "Updates",
-   "filename": "libdrm-common_2.4.113-2~ubuntu0.22.04.1_all.deb",
-   "url": "https://archive.ubuntu.com/ubuntu/pool/main/libd/libdrm/libdrm-common_2.4.113-2~ubuntu0.22.04.1_all.deb",
-   "size": 5450,
-   "sha256": "35a306712d8b15b30c42ecd73ec087813eb01c0b3125dc8f7ca2b5134e133522",
    "tier": "needed"
   },
   {
@@ -197,15 +170,6 @@
    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxrender/libxrender1_0.9.10-1ubuntu0.22.04.1_amd64.deb",
    "size": 19784,
    "sha256": "ce28aa1271c0c7cfd8e86c73b38a4e9d5267f146679498baa1f8a2b0afaae6ab",
-   "tier": "needed"
-  },
-  {
-   "package": "xkb-data",
-   "pocket": "Release",
-   "filename": "xkb-data_2.33-1_all.deb",
-   "url": "https://archive.ubuntu.com/ubuntu/pool/main/x/xkeyboard-config/xkb-data_2.33-1_all.deb",
-   "size": 394460,
-   "sha256": "26f74d6ac0caf3f7b2926d9c1fca85bc868531c8159f943fb78fbb4b6c5a8c80",
    "tier": "needed"
   }
  ]

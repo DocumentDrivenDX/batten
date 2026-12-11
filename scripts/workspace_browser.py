@@ -321,7 +321,11 @@ def run_app(profile: str, names: Names) -> tuple[str, list[str]]:
     else:
         rows = str(ran.get("stdout", "")).splitlines()
         problems += [r for r in rows if r.startswith("RESULT FAIL")]
-        for name in ("host binding built", "conformance catalogue qualified"):
+        for name in (
+            "binary matches pins.json",
+            "host binding built",
+            "conformance catalogue qualified",
+        ):
             if not any(r.startswith("RESULT ok") and name in r for r in rows):
                 problems.append(f"app provider: never passed: {name}")
     if report.get("missing_libraries"):

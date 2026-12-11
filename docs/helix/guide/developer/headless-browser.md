@@ -171,8 +171,9 @@ start. What is different on a deployed host:
   Unity Catalog volume as a file path (volume access is the Files API with a grant), so the
   smallest mechanism that needs no new grant is a start-up step that fetches the
   files from an allowed URL, checks them and unpacks them with `dpkg-deb -x` (present in the
-  Ubuntu image) into a private directory before the host builds the binding. No Batten code
-  needs to change for that; see `scripts/probes/browser_files.json` for a checked list.
+  Ubuntu image) into a private directory before the host builds the binding. This ran in a
+  Databricks App on 2026-12-10 (the host's start-up self-check now passes `libraries` too); see
+  `scripts/probes/browser_files.json` for the 19 files that worked there.
 - **Rates are per instance.** The throttle is in memory, so a horizontally scaled app allows
   `instances * per_minute` renders; the concurrency cap is per instance too.
 

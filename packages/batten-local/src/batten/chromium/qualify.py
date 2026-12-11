@@ -232,7 +232,25 @@ def _gone(group: int | None) -> bool:
         return True
     except PermissionError:
         return False
-    return False
+    return _only_zombies(group)
+
+
+def _only_zombies(group: int) -> bool:
+    """A killed process nobody has waited for is a zombie: it holds nothing and cannot run, but
+    `killpg(group, 0)` still finds it. An Apps container's PID 1 does not reap orphans, so every
+    killed browser leaves some. Linux only (/proc); elsewhere a found group counts as left."""
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return False
+    for entry in proc.glob("[0-9]*/stat"):
+        try:
+            text = entry.read_text()
+        except OSError:
+            continue  # the process ended while we looked
+        state, _ppid, pgid = text[text.rindex(")") + 2 :].split()[:3]
+        if int(pgid) == group and state != "Z":
+            return False
+    return True
 
 
 async def run_case(sandbox: ChromiumSandbox, fx: Fixture, plan: Plan) -> str:

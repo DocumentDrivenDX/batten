@@ -149,7 +149,7 @@ def provider(binary: Path, nosandbox: bool) -> dict[str, object]:
     sources = [str(here / "src" / name) for name in ("batten-storage", "batten", "batten-local")]
     try:
         done = subprocess.run(
-            [sys.executable, "-I", str(here / "provider.py"), str(binary), "1" if nosandbox else "0", LIBPATH],
+            [sys.executable, str(here / "provider.py"), str(binary), "1" if nosandbox else "0", LIBPATH],
             env={"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONPATH": os.pathsep.join(sources)},
             capture_output=True, text=True, timeout=1500, check=False,
         )

@@ -142,3 +142,20 @@ def test_the_qualify_command_line_takes_libraries(monkeypatch):
     monkeypatch.setattr(qualify, "qualify", fake)
     qualify.main(["/b", "--no-sandbox", "--libraries", "/a:/b"])
     assert seen == {"binary": "/b", "nosandbox": True, "libraries": "/a:/b"}
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc"), reason="needs /proc")
+def test_a_killed_process_nobody_has_waited_for_is_not_left_behind():
+    import subprocess
+
+    from batten.chromium.qualify import _gone
+
+    child = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+    try:
+        for _ in range(100):  # it exits at once and stays a zombie until waited for
+            if _gone(child.pid):
+                break
+            time.sleep(0.05)
+        assert _gone(child.pid)
+    finally:
+        child.wait()

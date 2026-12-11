@@ -26,8 +26,11 @@ def binding(binary: Path, nosandbox: bool, libraries: str) -> bool:
     from batten.chromium.config import build_browser_binding, identity
     from batten.hosting.databricks._browser import BrowserOperator, check_browser
 
+    from batten.chromium._pin import recorded_digest
+
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     info("binary sha256", digest)
+    result("binary matches pins.json", digest == recorded_digest(), recorded_digest())
     pin = BinaryPin(binary, digest)
     sandbox = identity(pin, digest) + ("+nosandbox" if nosandbox else "")
     config = ChromiumConfig(
@@ -40,7 +43,6 @@ def binding(binary: Path, nosandbox: bool, libraries: str) -> bool:
             )
         },
         binary=binary,
-        sha256=digest,
         libraries=libraries or None,
         own_hosts=("workspace.example.invalid",),
     )
@@ -66,10 +68,25 @@ def qualify(binary: Path, nosandbox: bool, libraries: str) -> bool:
     return result(name, "qualified=True" in rows, "qualified" if "qualified=True" in rows else done.stderr[-700:] or rows[-5:])
 
 
+def processes() -> str:
+    """pid, ppid, pgid, state and name of every process, from /proc (no `ps` is assumed)."""
+    rows = []
+    for stat in sorted(Path("/proc").glob("[0-9]*/stat"), key=lambda p: int(p.parent.name)):
+        try:
+            text = stat.read_text()
+        except OSError:
+            continue
+        name = text[text.index("(") + 1 : text.rindex(")")]
+        state, ppid, pgid = text[text.rindex(")") + 2 :].split()[:3]
+        rows.append(f"{stat.parent.name}:{ppid}:{pgid}:{state}:{name}")
+    return " ".join(rows)
+
+
 def main() -> int:
     binary, nosandbox, libraries = Path(sys.argv[1]), sys.argv[2] == "1", sys.argv[3]
     ok = binding(binary, nosandbox, libraries)
     ok = qualify(binary, nosandbox, libraries) and ok
+    info("processes pid:ppid:pgid:state:name", processes())
     return 0 if ok else 1
 
 
