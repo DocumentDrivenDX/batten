@@ -8,6 +8,7 @@ import json
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 from batten.permissions import (
@@ -187,7 +188,9 @@ CASES = {
     "empty-strings": linked({"": "", "a": ""}),
     "long-text": linked({"t": "x" * 200_000}),
     "microseconds": linked({}, at="2026-01-01T00:00:00.123456+00:00"),
-    "equal-timestamps": linked(*({"n": n} for n in range(5))),
+    "equal-timestamps": linked(
+        *(cast("dict[str, object]", {"n": n}) for n in range(5))
+    ),
 }
 
 
