@@ -102,6 +102,15 @@ def test_group_roles_need_a_verifier(deployment: Deployment) -> None:
     DatabricksIdentities(deployment, Workspace(frozenset()).verifier())
 
 
+def test_a_job_deployment_with_group_roles_builds_identities_with_no_verifier(
+    deployment: Deployment,
+) -> None:
+    """The batch job path (`_job.run_job`) has no verifier and `JobIdentity` never consults
+    group roles, so it must not hit `test_group_roles_need_a_verifier`'s refusal."""
+    assert deployment.group_roles  # the fixture declares some
+    DatabricksIdentities(replace(deployment, group_roles={}))
+
+
 async def test_a_group_grant_allows_and_removal_revokes_within_the_window(
     deployment: Deployment,
 ) -> None:
@@ -154,6 +163,11 @@ async def test_a_failed_group_read_refuses_and_drops_the_grant(
     )
     assert await enter(identity) and await identity.check(PERSON, "run")
     workspace.groups = None  # the workspace cannot answer
+    # Well within the original 60s window: an uncached token forces a fresh, failing
+    # verification here, isolating that the drop is real and not just the window expiring.
+    now[0] = 30.0
+    assert not await identity.verified(PERSON, "a-different-uncached-token")
+    assert not await identity.check(PERSON, "run")
     now[0] = 61.0
     assert not await enter(identity)
     assert not await identity.check(PERSON, "run")
