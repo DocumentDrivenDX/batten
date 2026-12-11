@@ -16,6 +16,7 @@ import platform
 import resource
 import shutil
 import socket
+import sys
 import subprocess
 import tempfile
 import threading
@@ -104,7 +105,7 @@ def supply() -> dict[str, object]:
             with urllib.request.urlopen(item["url"], timeout=120) as response, target.open("wb") as out:
                 shutil.copyfileobj(response, out)
         except Exception as error:
-            row["fetch"] = type(error).__name__
+            row["fetch"] = f"{type(error).__name__} {getattr(error, 'code', '')}".strip()
             continue
         row["size_ok"] = target.stat().st_size == item["size"]
         row["sha256_ok"] = digest(target) == item["sha256"]
@@ -137,6 +138,24 @@ def start(binary: Path, nosandbox: bool) -> dict[str, object]:
             "ms": int((time.monotonic() - began) * 1000),
             "stderr_tail": done.stderr.decode("utf-8", "replace")[-400:],
         }
+
+
+def provider(binary: Path, nosandbox: bool) -> dict[str, object]:
+    """Batten's own provider code on the real browser: the host binding and the conformance
+    catalogue, run by `provider.py` with the bundled sources (only when they were synced)."""
+    here = Path(__file__).parent
+    if not (here / "provider.py").exists():
+        return {"asked": False}
+    sources = [str(here / "src" / name) for name in ("batten-storage", "batten", "batten-local")]
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", str(here / "provider.py"), str(binary), "1" if nosandbox else "0", LIBPATH],
+            env={"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONPATH": os.pathsep.join(sources)},
+            capture_output=True, text=True, timeout=1500, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"asked": True, "timeout": True}
+    return {"asked": True, "exit": done.returncode, "stdout": done.stdout[-12000:], "stderr_tail": done.stderr[-1500:]}
 
 
 def libraries(binary: Path) -> dict[str, object]:
@@ -266,7 +285,10 @@ def run() -> None:
             stage = "version"
             report["binary_elf_machine"] = elf_machine(binary)
             try:
-                version = subprocess.run([str(binary), "--version"], capture_output=True, text=True, check=False)
+                version = subprocess.run(
+                    [str(binary), "--version"], capture_output=True, text=True, check=False,
+                    env={"LD_LIBRARY_PATH": LIBPATH} if LIBPATH else None,
+                )
                 report["version"] = version.stdout.strip()
                 report["version_stderr_tail"] = version.stderr[-300:]
             except OSError as error:
@@ -276,8 +298,11 @@ def run() -> None:
             report["libraries"] = listing
             report["missing_libraries"] = listing["missing"]
             stage = "start"
-            report["with_sandbox"] = start(binary, False)
-            report["without_sandbox"] = start(binary, True)
+            with_sandbox, without_sandbox = start(binary, False), start(binary, True)
+            report["with_sandbox"], report["without_sandbox"] = with_sandbox, without_sandbox
+            stage = "provider"
+            if with_sandbox["started"] or without_sandbox["started"]:
+                report["provider"] = provider(binary, not with_sandbox["started"])
         stage = "egress"
         report["egress"] = egress(os.environ.get("PROBE_EGRESS_HOST", ""))
         REPORT.update(report, state="done")

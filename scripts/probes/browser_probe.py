@@ -72,6 +72,23 @@ def app_yaml(
     return "\n".join(lines) + "\n"
 
 
+ROOT = Path(__file__).resolve().parents[2]
+SOURCES = ("batten-storage", "batten", "batten-local")
+
+
+def bundle_provider(staged: Path, requirements: list[str]) -> None:
+    """Batten's own sources and the entry that runs the provider and the conformance catalogue
+    on the browser that started (no network fixture beyond the loopback one it builds)."""
+    for name in SOURCES:
+        shutil.copytree(
+            ROOT / "packages" / name / "src",
+            staged / "src" / name,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+    shutil.copy(SOURCE / "provider.py.template", staged / "provider.py")
+    (staged / "requirements.txt").write_text("\n".join(requirements) + "\n")
+
+
 def folder(app: str) -> str:
     user = json.loads(cli("current-user", "me", "-o", "json"))["userName"]
     return f"/Workspace/Users/{user}/{app}"
@@ -86,6 +103,7 @@ def deploy(
     files: str = "",
     zip_md5: str = "",
     zip_size: str = "",
+    requirements: list[str] | None = None,
 ) -> str:
     spec = json.dumps({"name": app, "description": "batten browser probe; delete me"})
     # No `--no-wait`: `create` waits until the app's compute is active, which `deploy` needs.
@@ -98,6 +116,8 @@ def deploy(
         (Path(staged) / "app.yaml").write_text(
             app_yaml(sha256, fetch_url, egress, files, zip_md5, zip_size)
         )
+        if requirements:
+            bundle_provider(Path(staged), requirements)
         if binary_dir is not None:
             shutil.copytree(binary_dir, Path(staged) / "browser")
         cli("sync", staged, path)
@@ -108,7 +128,7 @@ def deploy(
 def fetch(url: str) -> object:
     token = json.loads(cli("auth", "token", "-o", "json"))["access_token"]
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-    for _ in range(60):
+    for _ in range(180):
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 report = json.loads(response.read(1 << 21))
@@ -130,6 +150,12 @@ def main() -> None:
         "--files",
         default="",
         help="JSON list of filename, url, size, sha256: library .deb files the App fetches",
+    )
+    parser.add_argument(
+        "--requirement",
+        action="append",
+        default=[],
+        help="a pip requirement; any given also runs the provider and conformance in the App",
     )
     parser.add_argument(
         "--zip-md5", default="", help="base64 MD5 the archive must have"
@@ -171,6 +197,7 @@ def main() -> None:
             args.files,
             args.zip_md5,
             args.zip_size,
+            args.requirement,
         )
         print(json.dumps(fetch(url), indent=2))
     finally:

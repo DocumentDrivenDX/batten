@@ -1,16 +1,17 @@
-"""Reads packages.ubuntu.com (HTML pages only, no .deb, no Packages index) and writes
-`scripts/probes/browser_files.json`: the Ubuntu 22.04 (jammy) amd64 .deb files Chromium may need
-in the Apps container that the image does not already install.
+"""Reads package metadata (no .deb, no Packages index) and writes `scripts/probes/browser_files.json`:
+the Ubuntu 22.04 (jammy) amd64 .deb files `chrome-headless-shell-linux64` needs in the Apps
+container that the image does not already install.
 
-    uv run python scripts/browser_debs.py INSTALLED.txt
+    uv run python scripts/browser_debs.py INSTALLED.txt [CACHE_DIR]
 
 `INSTALLED.txt` is the `name version` list the App probe reports from /var/lib/dpkg/status
-(`browser_probe.py --no-browser`). A package whose name is installed there is taken as present;
-version bounds are not checked, so the App verifies each file's soname after unpacking. A
-dependency is followed through its first alternative that is not installed. Tier says how sure
-the root is: `certain` (the six libraries the arm64 job and the matching x86-64 binary both
-name), `likely` (Playwright's Chromium dependency list for Ubuntu 22.04), `uncertain` (linked
-by full Chromium, perhaps not by chrome-headless-shell). `ldd` of the extracted binary decides.
+(`browser_probe.py --no-browser`). The roots are the packages of the libraries the real binary's
+`ldd` reported missing in the App (2026-12-10 run); dependencies come from packages.ubuntu.com
+(the first real list, built from a guess, followed none because of a parsing bug and named three
+files the binary never loads). Filename, size and sha256 come from Launchpad's publishing record
+of the newest published version, which is what the archive pool holds (older versions are
+deleted, so a list goes stale); each URL answers a HEAD request. A package whose name is
+installed is taken as present; version bounds are not checked.
 """
 
 from __future__ import annotations
@@ -27,28 +28,31 @@ from typing import Any
 
 SUITES = ("jammy-updates", "jammy")
 ROOTS = {
-    "certain": [
+    "needed": [
         "libatk1.0-0",
+        "libatk-bridge2.0-0",
+        "libatspi2.0-0",
+        "libasound2",
+        "libdbus-1-3",
+        "libdrm2",
+        "libgbm1",
+        "libglib2.0-0",
+        "libnspr4",
+        "libnss3",
+        "libwayland-server0",
+        "libxcb-randr0",
         "libxcomposite1",
         "libxdamage1",
         "libxfixes3",
+        "libxi6",
         "libxkbcommon0",
-        "libatspi2.0-0",
-    ],
-    "likely": [
-        "libnss3",
-        "libgbm1",
-        "libasound2",
-        "libatk-bridge2.0-0",
-        "libcups2",
-        "libdbus-1-3",
-        "libdrm2",
-        "libglib2.0-0",
         "libxrandr2",
+        "libxrender1",
     ],
-    "uncertain": ["libpango-1.0-0", "libcairo2"],
 }
-RANK = {"certain": 0, "likely": 1, "uncertain": 2}
+RANK = {"needed": 0}
+LAUNCHPAD = "https://api.launchpad.net/devel/ubuntu/+archive/primary"
+SERIES = "https://api.launchpad.net/devel/ubuntu/jammy/amd64"
 OUT = Path(__file__).parent / "probes" / "browser_files.json"
 
 
@@ -88,7 +92,10 @@ def fetch(url: str) -> str | None:
 
 def depends(page: str) -> list[list[str]]:
     """The hard dependencies, each a list of alternatives, from the first `uldep` list."""
-    start = page.find('<ul class="uldep">', page.index('id="pdeps"'))
+    if "Other Packages Related" not in page:
+        return []  # no dependencies at all
+    start = page.find('<ul class="uldep">', page.index("Other Packages Related"))
+    start = page.find('<ul class="uldep">', page.index("</table>", start))
     end = page.find("</ul>", start)
     out = []
     for dt in re.findall(r"<dt>(.*?)</dt>", page[start:end], re.S):
@@ -98,28 +105,41 @@ def depends(page: str) -> list[list[str]]:
     return out
 
 
+def newest(name: str) -> dict[str, Any]:
+    """Launchpad's record of the newest published jammy amd64 build: filename, size, sha256."""
+    query = (
+        f"{LAUNCHPAD}?ws.op=getPublishedBinaries&binary_name={name}&exact_match=true"
+        f"&distro_arch_series={SERIES}&status=Published"
+    )
+    entries = json.loads(get(query) or "{}").get("entries", [])
+    if not entries:
+        raise RuntimeError(f"{name}: no published jammy amd64 build")
+    best = max(entries, key=lambda e: e["date_published"])
+    (meta,) = json.loads(
+        get(best["self_link"] + "?ws.op=binaryFileUrls&include_meta=true") or "[]"
+    )
+    filename = meta["url"].rsplit("/", 1)[1]
+    source = best["source_package_name"]
+    prefix = source[:4] if source.startswith("lib") else source[0]
+    pool = f"pool/{best['component_name']}/{prefix}/{source}/{filename}"
+    return {
+        "package": name,
+        "pocket": best["pocket"],
+        "filename": filename,
+        "url": f"https://archive.ubuntu.com/ubuntu/{pool}",
+        "size": meta["size"],
+        "sha256": meta["sha256"],
+    }
+
+
 def package(name: str) -> dict[str, Any]:
+    info = newest(name)
     for suite in SUITES:
         page = get(f"https://packages.ubuntu.com/{suite}/{name}")
-        down = get(f"https://packages.ubuntu.com/{suite}/amd64/{name}/download")
-        if page is None or down is None:
-            continue
-        size = re.search(r"Exact Size</th>\s*<td[^>]*>(\d+) Byte", down, re.S)
-        sha = re.search(r"SHA256 checksum</th>\s*<td><tt>([0-9a-f]{64})", down, re.S)
-        path = re.search(r'href="https?://[^"/]+(?:/[^"/]+)*?/(pool/[^"]+\.deb)"', down)
-        if not (size and sha and path):
-            continue  # this suite's page says "Not Available": the file is in the other one
-        pool = path.group(1)
-        return {
-            "package": name,
-            "suite": suite,
-            "filename": pool.rsplit("/", 1)[1],
-            "url": f"https://archive.ubuntu.com/ubuntu/{pool}",
-            "size": int(size.group(1)),
-            "sha256": sha.group(1),
-            "depends": depends(page),
-        }
-    raise RuntimeError(f"{name}: not in {SUITES}")
+        if page and "<h1>Package:" in page:
+            info["depends"] = depends(page)
+            return info
+    raise RuntimeError(f"{name}: no packages.ubuntu.com page in {SUITES}")
 
 
 def main(installed_file: str, cache: str | None = None) -> None:

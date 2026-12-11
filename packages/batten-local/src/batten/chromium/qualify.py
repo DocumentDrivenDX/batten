@@ -322,7 +322,10 @@ async def run_cases(sandbox: ChromiumSandbox, fx: Fixture) -> dict[str, str]:
 
 
 def make_sandbox(
-    pin: BinaryPin, fx: Fixture, nosandbox: bool = False
+    pin: BinaryPin,
+    fx: Fixture,
+    nosandbox: bool = False,
+    libraries: str | None = None,
 ) -> ChromiumSandbox:
     """A provider wired to the fixture: fake resolver, a dialer that leads to the fixture and
     the one place the certificate check is relaxed (by SPKI hash, in qualification only)."""
@@ -332,15 +335,19 @@ def make_sandbox(
         resolver=fx.resolver,
         dialer=fx.dialer,
         nosandbox=nosandbox,
+        libraries=libraries,
         spki=fx.spki,
     )
 
 
-async def qualify(binary: Path, nosandbox: bool = False) -> dict[str, str]:
+async def qualify(
+    binary: Path, nosandbox: bool = False, libraries: str | None = None
+) -> dict[str, str]:
     fx = new_fixture()
     await fx.start()
     try:
-        return await run_cases(make_sandbox(_pin_for(binary), fx, nosandbox), fx)
+        sandbox = make_sandbox(_pin_for(binary), fx, nosandbox, libraries)
+        return await run_cases(sandbox, fx)
     finally:
         await fx.stop()
 
@@ -353,10 +360,14 @@ def main(argv: list[str] | None = None) -> int:
 
     args = argv if argv is not None else sys.argv[1:]
     if not args or args[0].startswith("-"):
-        print("usage: python -m batten.chromium.qualify BINARY [--no-sandbox]")
+        print(
+            "usage: python -m batten.chromium.qualify BINARY [--no-sandbox] "
+            "[--libraries LD_LIBRARY_PATH]"
+        )
         return 2
     binary = Path(args[0])
-    results = asyncio.run(qualify(binary, "--no-sandbox" in args))
+    libraries = args[args.index("--libraries") + 1] if "--libraries" in args else None
+    results = asyncio.run(qualify(binary, "--no-sandbox" in args, libraries))
     wrong = unqualified(results)
     for name, outcome in sorted(results.items()):
         print(f"{name}: {outcome}")

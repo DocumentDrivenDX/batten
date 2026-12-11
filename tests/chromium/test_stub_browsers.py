@@ -116,3 +116,29 @@ async def test_a_same_user_child_cannot_read_the_hosts_environment(tmp_path):
     with pytest.raises(BrowserError):
         await box.render(job(wall_clock_ms=1500))
     assert seen.read_text() == "false"
+
+
+async def test_qualification_can_pass_supplied_libraries_to_the_browser(tmp_path):
+    fx = new_fixture()
+    await fx.start()
+    try:
+        pin = stub(tmp_path, "pass\n")
+        box = make_sandbox(pin, fx, libraries="/supplied/libs:/more")
+    finally:
+        await fx.stop()
+    assert box.libraries == "/supplied/libs:/more"
+    assert make_sandbox(pin, fx).libraries is None
+
+
+def test_the_qualify_command_line_takes_libraries(monkeypatch):
+    from batten.chromium import qualify
+
+    seen = {}
+
+    async def fake(binary, nosandbox=False, libraries=None):
+        seen.update(binary=str(binary), nosandbox=nosandbox, libraries=libraries)
+        return {}
+
+    monkeypatch.setattr(qualify, "qualify", fake)
+    qualify.main(["/b", "--no-sandbox", "--libraries", "/a:/b"])
+    assert seen == {"binary": "/b", "nosandbox": True, "libraries": "/a:/b"}
