@@ -108,7 +108,9 @@ async def asset(request: Request) -> Response:
 
 async def session(request: Request) -> Response:
     actor = cast(Actor, request.state.actor)
-    return JSONResponse({"actor": request.app.state.identities.people[actor.subject]})
+    return JSONResponse({
+        "actor": request.app.state.identities.effective_people[actor.subject]
+    })
 
 
 async def call_in_scope(
@@ -213,7 +215,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncGenerator[None, None]:
         hosted = connected(database)
-        with stage(deployment, hosted) as (provider, root):
+        with stage(deployment, hosted, identities.effective_people) as (provider, root):
             audit.mkdir(parents=True, exist_ok=True, mode=0o700)
             log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
             try:

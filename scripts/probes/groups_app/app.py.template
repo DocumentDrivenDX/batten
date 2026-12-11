@@ -1,0 +1,62 @@
+"""Probe App for workspace group claims. Deployed only to a `batten-test-groups-*` App.
+
+It runs the real request gate and `DatabricksPersonIdentities` in token mode with one fabricated
+roster entry (the operator), `read` granted to role `member` and `write` to role `admin`. The
+operator's roster role is `member`; the only way to `admin` is membership of the test group,
+read from the workspace with the person's own forwarded token. `GET /` reports what the
+identity allows for the caller, as booleans; it returns no token, header value or group id."""
+
+from __future__ import annotations
+
+import os
+from urllib.parse import urlsplit
+
+import uvicorn
+from batten.hosting.databricks._gate import RequestGate
+from batten.hosting.databricks.identity import DatabricksPersonIdentities, WorkspaceMe
+from starlette.applications import Starlette
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+ORIGIN = os.environ["BATTEN_APP_ORIGIN"]
+EMAIL = os.environ["BATTEN_PROBE_EMAIL"]
+HOST = os.environ["DATABRICKS_HOST"].removeprefix("https://").rstrip("/")
+identities = DatabricksPersonIdentities(
+    {
+        f"user:{EMAIL}": {
+            "id": os.environ["BATTEN_PROBE_SCIM"],
+            "email": EMAIL,
+            "name": EMAIL,
+            "roles": ["member"],
+        }
+    },
+    {"read": frozenset({"member"}), "write": frozenset({"admin"})},
+    WorkspaceMe(HOST),
+    verification_ttl=float(os.environ["BATTEN_PROBE_TTL"]),
+    group_roles={os.environ["BATTEN_PROBE_GROUP"]: frozenset({"admin"})},
+)
+
+
+async def report(request: Request) -> JSONResponse:
+    actor = request.state.actor
+    return JSONResponse({
+        "read": await identities.check(actor, "read"),
+        "write": await identities.check(actor, "write"),
+        "group_header_sent": "x-forwarded-groups" in request.headers,
+    })
+
+
+app = Starlette(routes=[Route("/", report)])
+gate = RequestGate(identities, str(urlsplit(ORIGIN).hostname), ORIGIN, app, {})
+app.add_middleware(BaseHTTPMiddleware, dispatch=gate)
+
+if __name__ == "__main__":
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=int(os.environ["DATABRICKS_APP_PORT"]),
+        proxy_headers=False,
+        access_log=False,
+    )

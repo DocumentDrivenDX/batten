@@ -166,10 +166,12 @@
   "batten.hosting.databricks.identity": [
     "DatabricksIdentities",
     "DatabricksPersonIdentities",
+    "EffectivePeople",
     "ForwardedPeople",
     "JobIdentity",
     "TokenVault",
     "TokenVerifier",
+    "Verified",
     "ForwardedCredentials",
     "WorkspaceMe"
   ],

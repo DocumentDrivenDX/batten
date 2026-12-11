@@ -155,9 +155,11 @@ def prepare(
     capabilities = read_capabilities(capabilities_file)
     hooks = [{"operation": name} for name in capabilities.get("hooks", [])]
     composed = bool(hooks or capability_requirements(capabilities))
+    given = parse_json(bounded(identity_file).decode())
     identities = object_fields(
-        parse_json(bounded(identity_file).decode()),
-        "identityBindings roles",
+        given,
+        "identityBindings roles"
+        + (" groupRoles" if isinstance(given, dict) and "groupRoles" in given else ""),
         "operator identity map",
     )
     artifacts = [

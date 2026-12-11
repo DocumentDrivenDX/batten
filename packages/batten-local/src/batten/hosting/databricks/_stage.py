@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 from batten.postgres.messaging import StageTarget
 from batten.umf_postgres.hosted import HostedConnection
@@ -16,7 +17,9 @@ from ._deployment import Deployment
 
 @contextmanager
 def stage(
-    deployment: Deployment, database: HostedConnection | str
+    deployment: Deployment,
+    database: HostedConnection | str,
+    people: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> Generator[tuple[HostedWorkerPostgres, Path], None, None]:
     hosted = (
         HostedConnection(database) if isinstance(database, str) and database else None
@@ -41,7 +44,7 @@ def stage(
                 source,
                 deployment.command,
                 hosted,
-                deployment.identities,
+                deployment.identities if people is None else people,
                 messaging,
                 ddl=deployment.ddl,
             ),

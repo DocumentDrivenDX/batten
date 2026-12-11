@@ -51,7 +51,7 @@ class StandIn:
 
 
 @contextmanager
-def stage(deployment, database):
+def stage(deployment, database, people=None):
     with tempfile.TemporaryDirectory(prefix="batten-probe-") as directory:
         yield StandIn(), Path(directory)
 
