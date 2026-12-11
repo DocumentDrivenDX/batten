@@ -22,6 +22,7 @@ from ._documents import (
     SERVICE,
     bounded,
     digest,
+    group_roles,
     object_fields,
     pin,
     principals,
@@ -173,6 +174,7 @@ class Deployment:
     grants: Mapping[str, frozenset[str] | None] = field(default_factory=dict)
     stores: StoresPlan | None = None
     data: DataBinding = field(default_factory=DataBinding)
+    group_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
     @property
     def composed(self) -> bool:
@@ -279,7 +281,8 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         raise ValueError("environment approval digest differs")
     object_fields(
         env,
-        "kind id version application release host access publish roles data identityBindings",
+        "kind id version application release host access publish roles data identityBindings"
+        + (" groupRoles" if "groupRoles" in env else ""),
         "environment",
     )
     app_raw, app = descriptor(directory, "application")
@@ -331,6 +334,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     doc = cast(dict[str, Any], parse_json(source.decode()))
     people = principals(env, doc["extensions"]["umf.app"])
     operations = tuple(command.value["operations"])
+    groups = group_roles(
+        env, {role["id"] for role in doc["extensions"]["umf.app"]["roles"]}
+    )
     hooks = declared_hooks(app["hooks"], operations)
     plan = _jobs_plan(
         host["bindings"][1:count], jobs_extras, consumer, operations, people
@@ -356,6 +362,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         action_grants(doc),
         stores,
         data,
+        groups,
     )
 
 

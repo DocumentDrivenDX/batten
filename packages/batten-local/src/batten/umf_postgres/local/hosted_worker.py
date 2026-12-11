@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,7 +27,7 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         source: Path,
         command: PreparedCommand,
         connection: HostedConnection | None,
-        principals: dict[str, dict[str, Any]],
+        principals: Mapping[str, Mapping[str, Any]],
         messaging: _emit.StageTarget | None = None,
         *,
         ddl: tuple[str, ...] = (),
@@ -124,7 +124,7 @@ class HostedWorkerPostgres(AppWorkerPostgres):
 
     def _identity_input(self, call: OperationCall) -> dict[str, Any]:
         return {
-            "identity": self.principals[call.actor.subject],
+            "identity": dict(self.principals[call.actor.subject]),
             "now": datetime.now(UTC).isoformat(),
         }
 

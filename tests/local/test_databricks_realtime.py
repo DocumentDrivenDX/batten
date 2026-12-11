@@ -82,7 +82,9 @@ async def ask_and_approve(
 
 def staged(tmp_path: Path):
     @contextmanager
-    def stage(deployment: object, dsn: str) -> Generator[tuple[Provider, Path]]:
+    def stage(
+        deployment: object, dsn: str, people: object = None
+    ) -> Generator[tuple[Provider, Path]]:
         yield Provider(), tmp_path
 
     return stage
