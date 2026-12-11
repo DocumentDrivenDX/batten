@@ -7,9 +7,10 @@ application whose author you do not trust, so a manifest only *asks* and the ope
 *approves* each source by binding it.
 
 **Both hosts use one provider: `batten.chromium`**, `chrome-headless-shell` driven over the
-DevTools protocol on a pipe, with request limiting as the boundary. It is qualified on macOS only (see
-"Qualify a sandbox"). The Databricks host builds it from an operator binding (see "On Databricks");
-it has not run on a workspace. Request limiting does not contain a renderer exploit (CONTRACT-025
+DevTools protocol on a pipe, with request limiting as the boundary. It is qualified on macOS and,
+with supplied libraries, on x86-64 Ubuntu 22.04 in a Databricks App (see "Qualify a sandbox"). The
+Databricks host builds it from an operator binding (see "On Databricks"); no host has yet served a
+render there. Request limiting does not contain a renderer exploit (CONTRACT-025
 "Residual risk").
 
 ## Declare
@@ -110,8 +111,9 @@ LocalApplication(..., browser=ChromiumConfig(
 ```
 
 - **The binary is pinned.** `sha256` (or the digest recorded in `batten/chromium/pins.json`, which
-  holds only placeholders until a build is chosen) must match the file or nothing renders. Batten
-  downloads nothing. The host never reads the environment for the path or the digest.
+  holds linux64 159.0.8154.59 from the App run and placeholders elsewhere until a build is chosen)
+  must match the file or nothing renders. Batten downloads nothing. The host never reads the
+  environment for the path or the digest.
 - **A binding cannot lie about the binary.** The provider computes `sandbox`
   (`chrome-headless-shell/<version>/<sha256 prefix>/sandbox`), `profile` (`renderer-v1`) and `proxy`
   (`inproc-connect-v1`); the host refuses to start (`unknown_source`) when a source says otherwise or when
@@ -176,6 +178,10 @@ start. What is different on a deployed host:
   `scripts/probes/browser_files.json` for the 19 files that worked there.
 - **Rates are per instance.** The throttle is in memory, so a horizontally scaled app allows
   `instances * per_minute` renders; the concurrency cap is per instance too.
+- **Killed browsers leave zombies.** An App's PID 1 does not reap reparented orphans, so each
+  killed render leaves a few zombie processes behind (about 40 after one conformance run); a
+  long-lived App accumulates them until the container's pid limit is hit. Not built: a reaping
+  init process or subreaper for the App container.
 
 `scripts/probes/browser_probe.py` is the operator-run probe (profile `ashlar-dev`, a short-lived
 `batten-test-browser-*` app; run on 2026-12-10, see docs/services.json for what it found). It deploys a stdlib app that starts the browser
@@ -204,7 +210,9 @@ integration tests (`pytest -m integration tests/chromium tests/lab`).
 
 ## Not built
 
-Any run on a Databricks workspace (the probe is written, not run). Operator-wide limits beyond the concurrency cap, scripted interaction, login
-flows, and application-supplied HTML are out of version 1. Attestation of a third-party rendering
-service is open. The reaper removes only the job directories of dead hosts; the browser exits when the
-host's pipe closes.
+A host serving a render in a Databricks App (the provider's binding and conformance catalogue
+qualified there on 2026-12-10, but no host process rendered). Reaping of killed browser processes
+in a container whose PID 1 does not; pins for linux-arm64 and macOS. Operator-wide limits beyond
+the concurrency cap, scripted interaction, login flows, and application-supplied HTML are out of
+version 1. Attestation of a third-party rendering service is open. The reaper removes only the job
+directories of dead hosts; the browser exits when the host's pipe closes.

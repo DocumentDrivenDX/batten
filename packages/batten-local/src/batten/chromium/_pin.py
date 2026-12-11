@@ -67,14 +67,17 @@ def recorded_digest(key: str | None = None) -> str:
     return str(entry.get("sha256", "PLACEHOLDER"))
 
 
-def version_of(path: Path) -> str:
-    """The browser's own `--version` line, shortened to the number."""
+def version_of(path: Path, libraries: str | None = None) -> str:
+    """The browser's own `--version` line, shortened to the number. `libraries` is the
+    operator's `LD_LIBRARY_PATH`, matching `sandbox_works`'s scrubbed environment: a binary
+    that needs supplied libraries cannot even print its version without it."""
     out = subprocess.run(
         [str(path), "--version"],
         capture_output=True,
         text=True,
         timeout=20,
         check=False,
+        env={"LANG": "C", **({"LD_LIBRARY_PATH": libraries} if libraries else {})},
     ).stdout
     found = re.search(r"\d+(?:\.\d+){2,3}", out)
     return found.group(0) if found else "unknown"
