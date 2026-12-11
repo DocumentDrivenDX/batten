@@ -59,7 +59,8 @@ def lakebase_grantees(connection: Any) -> tuple[str, ...]:
     found = {
         r[0]
         for r in connection.execute(
-            "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(%s)", [list(names)]
+            "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(%s)",
+            [list(names)],
         )
     }
     missing = [name for name in names if name not in found]
