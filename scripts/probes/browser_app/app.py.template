@@ -7,7 +7,9 @@ scrubbed environment the provider uses (HOME, TMPDIR, LANG and nothing else)."""
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -20,6 +22,7 @@ import threading
 import time
 import urllib.request
 import zipfile
+from hashlib import md5
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -50,9 +53,17 @@ def provision() -> tuple[Path | None, dict[str, object]]:
         except Exception as error:
             return None, {"fetch": type(error).__name__}
         note = {"fetch_ms": int((time.monotonic() - began) * 1000), "archive_bytes": archive.stat().st_size}
-        note["archive_sha256_matches"] = digest(archive) == expected
-        if note["archive_sha256_matches"] is not True:
-            return None, note
+        note["archive_sha256"] = digest(archive)  # observed; the pin takes the binary's digest
+        want_md5, want_size = os.environ.get("PROBE_ZIP_MD5", ""), os.environ.get("PROBE_ZIP_SIZE", "")
+        if want_md5:  # Google publishes the MD5 and size, not a SHA-256
+            note["archive_size_matches"] = str(archive.stat().st_size) == want_size
+            note["archive_md5_matches"] = base64.b64encode(md5(archive.read_bytes()).digest()).decode() == want_md5
+            if not (note["archive_size_matches"] and note["archive_md5_matches"]):
+                return None, note
+        else:
+            note["archive_sha256_matches"] = note["archive_sha256"] == expected
+            if note["archive_sha256_matches"] is not True:
+                return None, note
         with zipfile.ZipFile(archive) as bundle:
             bundle.extractall(WORK / "browser")
         found = sorted((WORK / "browser").rglob("chrome-headless-shell"))
@@ -71,6 +82,43 @@ def provision() -> tuple[Path | None, dict[str, object]]:
     return (found[0] if found else None), note
 
 
+LIBPATH = ""  # LD_LIBRARY_PATH for the browser, set by `supply` (the provider's `libraries`)
+
+
+def supply() -> dict[str, object]:
+    """Fetch the operator's approved .deb files (`PROBE_FILES`: JSON list of filename, url, size,
+    sha256), refuse any whose size or sha256 differs, unpack each with `dpkg-deb -x` into a
+    private directory (nothing is installed) and set `LIBPATH` to the directories holding
+    shared objects."""
+    global LIBPATH
+    files = json.loads(os.environ.get("PROBE_FILES") or "[]")
+    rows: list[dict[str, object]] = []
+    report: dict[str, object] = {"asked": len(files), "files": rows}
+    root = WORK / "libs"
+    for item in files:
+        row: dict[str, object] = {"filename": item["filename"]}
+        rows.append(row)
+        target = WORK / "debs" / item["filename"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with urllib.request.urlopen(item["url"], timeout=120) as response, target.open("wb") as out:
+                shutil.copyfileobj(response, out)
+        except Exception as error:
+            row["fetch"] = type(error).__name__
+            continue
+        row["size_ok"] = target.stat().st_size == item["size"]
+        row["sha256_ok"] = digest(target) == item["sha256"]
+        if not (row["size_ok"] and row["sha256_ok"]):
+            target.unlink()
+            continue
+        done = subprocess.run(["dpkg-deb", "-x", str(target), str(root)], capture_output=True, check=False)
+        row["unpacked"] = done.returncode == 0
+    folders = sorted({str(path.parent) for path in root.rglob("*.so*")}) if root.exists() else []
+    LIBPATH = ":".join(folders)
+    report["library_path"] = LIBPATH
+    return report
+
+
 def start(binary: Path, nosandbox: bool) -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix="batten-probe-") as scratch:
         command = [str(binary), "--headless", "--disable-gpu", f"--user-data-dir={scratch}/p"]
@@ -78,7 +126,7 @@ def start(binary: Path, nosandbox: bool) -> dict[str, object]:
         began = time.monotonic()
         try:
             done = subprocess.run(
-                command, env={"HOME": scratch, "TMPDIR": scratch, "LANG": "C"},
+                command, env={"HOME": scratch, "TMPDIR": scratch, "LANG": "C", **({"LD_LIBRARY_PATH": LIBPATH} if LIBPATH else {})},
                 capture_output=True, timeout=40, check=False, cwd=scratch,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
@@ -97,7 +145,10 @@ def libraries(binary: Path) -> dict[str, object]:
     for command in (["ldd", str(binary)], ["/lib/ld-linux-aarch64.so.1", "--list", str(binary)],
                     ["/lib64/ld-linux-x86-64.so.2", "--list", str(binary)]):
         try:
-            done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=30)
+            done = subprocess.run(
+                command, capture_output=True, text=True, check=False, timeout=30,
+                env={"LD_LIBRARY_PATH": LIBPATH} if LIBPATH else None,
+            )
         except OSError as error:
             last = f"{command[0]}: {type(error).__name__}"
             continue
@@ -110,8 +161,14 @@ def libraries(binary: Path) -> dict[str, object]:
     return {"tool": None, "error": last, "missing": []}
 
 
-WANTED = ("libatk-1.0.so.0", "libXcomposite.so.1", "libXdamage.so.1", "libXfixes.so.3",
-          "libxkbcommon.so.0", "libatspi.so.0", "libnss3.so", "libgbm.so.1", "libasound.so.2")
+WANTED = (
+    "libatk-1.0.so.0", "libXcomposite.so.1", "libXdamage.so.1", "libXfixes.so.3",
+    "libxkbcommon.so.0", "libatspi.so.0", "libnss3.so", "libgbm.so.1", "libasound.so.2",
+    "libatk-bridge-2.0.so.0", "libcairo.so.2", "libcups.so.2", "libdbus-1.so.3", "libdrm.so.2",
+    "libglib-2.0.so.0", "libnspr4.so", "libpango-1.0.so.0", "libwayland-client.so.0",
+    "libX11.so.6", "libxcb.so.1", "libXext.so.6", "libXrandr.so.2", "libexpat.so.1",
+    "libfontconfig.so.1", "libfreetype.so.6", "libpthread.so.0", "libdl.so.2", "libm.so.6",
+)
 
 
 def wanted_libraries() -> dict[str, list[str]]:
@@ -122,6 +179,28 @@ def wanted_libraries() -> dict[str, list[str]]:
             if path.name in found and len(found[path.name]) < 3:
                 found[path.name].append(str(path))
     return found
+
+
+def installed_packages() -> dict[str, object]:
+    """`name version` of every installed package from dpkg's status file, plus whether the
+    tools that would unpack a .deb exist (the supplied files are not installed by dpkg)."""
+    text = read("/var/lib/dpkg/status") or ""
+    names: list[str] = []
+    for block in text.split("\n\n"):
+        fields = dict(
+            line.split(": ", 1) for line in block.splitlines() if ": " in line and line[0] != " "
+        )
+        if fields.get("Status", "").endswith(" installed") and "Package" in fields:
+            names.append(f"{fields['Package']} {fields.get('Version', '')}")
+    has_lzma = importlib.util.find_spec("lzma") is not None  # only with liblzma built in
+    return {
+        "count": len(names),
+        "packages": names,
+        "dpkg_deb": shutil.which("dpkg-deb"),
+        "ar": shutil.which("ar"),
+        "python_lzma": has_lzma,
+        "python": platform.python_version(),
+    }
 
 
 def elf_machine(path: Path) -> int | None:
@@ -138,6 +217,8 @@ def read(path: str) -> str | None:
 
 
 def egress(host: str) -> dict[str, object]:
+    if "," in host:
+        return {name: egress(name) for name in host.split(",")}
     if not host:
         return {"asked": False}
     report: dict[str, object] = {"asked": True}
@@ -169,6 +250,7 @@ def environment() -> dict[str, object]:
         "machine": platform.machine(),
         "kernel": os.uname().release,
         "wanted_libraries_present": wanted_libraries(),
+        "dpkg": installed_packages(),
     }
 
 
@@ -177,6 +259,9 @@ def run() -> None:
     try:
         binary, note = provision()
         report: dict[str, object] = {"provision": note, "environment": environment()}
+        if os.environ.get("PROBE_FILES"):
+            stage = "supply"
+            report["supplied_libraries"] = supply()
         if binary is not None:
             stage = "version"
             report["binary_elf_machine"] = elf_machine(binary)

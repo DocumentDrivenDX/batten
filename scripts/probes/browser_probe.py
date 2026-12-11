@@ -50,12 +50,21 @@ def cli(*args: str, profile: str = PROFILE) -> str:
     return done.stdout
 
 
-def app_yaml(sha256: str, fetch_url: str, egress_host: str) -> str:
+def app_yaml(
+    sha256: str,
+    fetch_url: str,
+    egress_host: str,
+    files: str = "",
+    zip_md5: str = "",
+    zip_size: str = "",
+) -> str:
     """The app's command and the three values it reads; JSON strings are valid YAML scalars."""
     env = {
         "PROBE_SHA256": sha256,
         "PROBE_FETCH_URL": fetch_url,
         "PROBE_EGRESS_HOST": egress_host,
+        **({"PROBE_FILES": files} if files else {}),
+        **({"PROBE_ZIP_MD5": zip_md5, "PROBE_ZIP_SIZE": zip_size} if zip_md5 else {}),
     }
     lines = ['command: ["python", "app.py"]', "env:"]
     for name, value in env.items():
@@ -69,7 +78,14 @@ def folder(app: str) -> str:
 
 
 def deploy(
-    binary_dir: Path | None, sha256: str, fetch_url: str, egress: str, app: str = APP
+    binary_dir: Path | None,
+    sha256: str,
+    fetch_url: str,
+    egress: str,
+    app: str = APP,
+    files: str = "",
+    zip_md5: str = "",
+    zip_size: str = "",
 ) -> str:
     spec = json.dumps({"name": app, "description": "batten browser probe; delete me"})
     # No `--no-wait`: `create` waits until the app's compute is active, which `deploy` needs.
@@ -79,7 +95,9 @@ def deploy(
         # The template is not a .py file: it reads the environment, which the repository's
         # boundary check forbids in checked source; the probe app is deployed code, not ours.
         shutil.copy(SOURCE / "app.py.template", Path(staged) / "app.py")
-        (Path(staged) / "app.yaml").write_text(app_yaml(sha256, fetch_url, egress))
+        (Path(staged) / "app.yaml").write_text(
+            app_yaml(sha256, fetch_url, egress, files, zip_md5, zip_size)
+        )
         if binary_dir is not None:
             shutil.copytree(binary_dir, Path(staged) / "browser")
         cli("sync", staged, path)
@@ -93,7 +111,7 @@ def fetch(url: str) -> object:
     for _ in range(60):
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                report = json.loads(response.read(65536))
+                report = json.loads(response.read(1 << 21))
             if report.get("state") != "running":
                 return report
         except Exception as error:
@@ -108,7 +126,23 @@ def main() -> None:
     parser.add_argument("--fetch-url", default="")
     parser.add_argument("--sha256", default="")
     parser.add_argument("--egress-host", default="")
+    parser.add_argument(
+        "--files",
+        default="",
+        help="JSON list of filename, url, size, sha256: library .deb files the App fetches",
+    )
+    parser.add_argument(
+        "--zip-md5", default="", help="base64 MD5 the archive must have"
+    )
+    parser.add_argument(
+        "--zip-size", default="", help="byte size the archive must have"
+    )
     parser.add_argument("--app-name", default=APP)
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="download nothing: report the image (installed packages, libraries, egress)",
+    )
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--cleanup", action="store_true")
     args = parser.parse_args()
@@ -119,7 +153,11 @@ def main() -> None:
         cli("workspace", "delete", folder(args.app_name), "--recursive")
         print(f"deleted {args.app_name}")
         return
-    if bool(args.binary_dir) == bool(args.fetch_url) or not args.sha256:
+    if args.no_browser:
+        args.sha256 = args.sha256 or "none"
+    elif bool(args.binary_dir) == bool(args.fetch_url) or not (
+        args.sha256 or args.zip_md5
+    ):
         raise SystemExit(
             "give exactly one of --binary-dir or --fetch-url, and --sha256"
         )
@@ -130,6 +168,9 @@ def main() -> None:
             args.fetch_url,
             args.egress_host,
             args.app_name,
+            args.files,
+            args.zip_md5,
+            args.zip_size,
         )
         print(json.dumps(fetch(url), indent=2))
     finally:

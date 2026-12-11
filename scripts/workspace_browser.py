@@ -59,6 +59,14 @@ URL = (
 ARCHIVE = "chrome-headless-shell-linux-arm64.zip"
 SIZE = 130_026_028  # Content-Length, read with a HEAD request on 2026-12-10
 MD5_B64 = "i+s9hS3yylK1qwOgMXlAMg=="  # x-goog-hash, same request
+# The Apps container is x86-64 (Ubuntu 22.04), not aarch64: it needs this build, not the one above.
+APP_URL = (
+    "https://storage.googleapis.com/chrome-for-testing-public/"
+    f"{VERSION}/linux64/chrome-headless-shell-linux64.zip"
+)
+APP_SIZE = 131_910_365  # Content-Length, HEAD request on 2026-12-10
+APP_MD5_B64 = "iCCQTYN1SLoP4Z/nYaAlpA=="  # x-goog-hash, same request
+FILES = ROOT / "scripts/probes/browser_files.json"  # written by scripts/browser_debs.py
 ENTRY = ROOT / "scripts/probes/browser_entry.py"
 APP_PROBE = ROOT / "scripts/probes/browser_probe.py"
 EXPECTED = (
@@ -103,11 +111,39 @@ def plan(names: Names, app: bool) -> list[str]:
         "build the host binding, run the conformance catalogue against a loopback fixture",
     ]
     if app:
-        rows.append(
-            f"app       {names.app}: downloads the same URL itself ({SIZE:,} bytes from the "
-            "workspace side), starts it in the Apps container with and without the sandbox"
-        )
+        rows += app_plan(names)
     return rows + ["then: list and delete all of it and print what is left"]
+
+
+def app_files() -> list[dict[str, Any]]:
+    return list(json.loads(FILES.read_text())["files"])
+
+
+def app_plan(names: Names) -> list[str]:
+    """What the App itself downloads, and what it checks before using each file."""
+    files = app_files()
+    total = APP_SIZE + sum(f["size"] for f in files)
+    rows = [
+        f"app       {names.app} (x86-64 Ubuntu 22.04) downloads, from the workspace side:",
+        f"  zip     {APP_URL}",
+        f"          {APP_SIZE:,} bytes, md5 (base64) {APP_MD5_B64}; the App refuses it unless "
+        "size and md5 match, and reports the sha256 it saw",
+    ]
+    for tier in ("certain", "likely", "uncertain"):
+        rows.append(f"  debs    tier {tier}:")
+        for f in files:
+            if f["tier"] == tier:
+                rows += [
+                    f"    {f['filename']}  {f['size']:,} bytes",
+                    f"      {f['url']}",
+                    f"      sha256 {f['sha256']}",
+                ]
+    rows.append(
+        f"  total   {len(files) + 1} files, {total:,} bytes ({total / 2**20:.1f} MiB); each "
+        "deb is refused unless size and sha256 match, then unpacked with `dpkg-deb -x` into a "
+        "private directory (nothing is installed) and its directories become LD_LIBRARY_PATH"
+    )
+    return rows
 
 
 def download(folder: Path) -> tuple[Path, str]:
@@ -225,7 +261,7 @@ def run_job(profile: str, names: Names, entry: str) -> tuple[str, str]:
     return logs, str(state.get("state", {}).get("result_state"))
 
 
-def run_app(profile: str, names: Names, digest: str) -> tuple[str, list[str]]:
+def run_app(profile: str, names: Names) -> tuple[str, list[str]]:
     """The existing App probe, fetching the same archive itself. It deletes its own app.
     Returns its combined output and the problems found in its report (never judged before)."""
     done = subprocess.run(
@@ -235,11 +271,18 @@ def run_app(profile: str, names: Names, digest: str) -> tuple[str, list[str]]:
             "--app-name",
             check_name(names.app),
             "--fetch-url",
-            URL,
-            "--sha256",
-            digest,
+            APP_URL,
+            "--zip-md5",
+            APP_MD5_B64,
+            "--zip-size",
+            str(APP_SIZE),
+            "--files",
+            json.dumps([
+                {k: f[k] for k in ("filename", "url", "size", "sha256")}
+                for f in app_files()
+            ]),
             "--egress-host",
-            "storage.googleapis.com",
+            "storage.googleapis.com,archive.ubuntu.com",
         ],
         capture_output=True,
         text=True,
@@ -354,7 +397,7 @@ def main() -> int:
         print(logs)
         problems = judge(logs, result)
         if args.app:
-            output, app_problems = run_app(profile, names, digest)
+            output, app_problems = run_app(profile, names)
             print(output)
             problems += app_problems
     finally:

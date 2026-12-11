@@ -164,11 +164,20 @@ start. What is different on a deployed host:
   libraries in the app bundle (or fetch them in your own start-up step) and give `binary`, the
   archive-independent `sha256` of the executable and, when the image lacks shared libraries,
   `libraries` (an `LD_LIBRARY_PATH`). Batten downloads nothing.
+  `libraries` is one string, passed unchanged as `LD_LIBRARY_PATH` into the browser's scrubbed
+  environment (the host process and the launcher keep `LANG` only), so it must name directories
+  of already-unpacked `.so` files that the app user can read; it is not pinned, so the start-up
+  step that unpacks them must check each file's sha256 first. Nothing here shows an App reading a
+  Unity Catalog volume as a file path (volume access is the Files API with a grant), so the
+  smallest mechanism that needs no new grant is a start-up step that fetches the
+  files from an allowed URL, checks them and unpacks them with `dpkg-deb -x` (present in the
+  Ubuntu image) into a private directory before the host builds the binding. No Batten code
+  needs to change for that; see `scripts/probes/browser_files.json` for a checked list.
 - **Rates are per instance.** The throttle is in memory, so a horizontally scaled app allows
   `instances * per_minute` renders; the concurrency cap is per instance too.
 
-`scripts/probes/browser_probe.py` is the operator-run probe (profile `ashlar-dev`, app
-`batten-test-browser-probe`; written, not yet run). It deploys a stdlib app that starts the browser
+`scripts/probes/browser_probe.py` is the operator-run probe (profile `ashlar-dev`, a short-lived
+`batten-test-browser-*` app; run on 2026-12-10, see docs/services.json for what it found). It deploys a stdlib app that starts the browser
 with and without its sandbox under a scrubbed environment and reports exit codes, missing libraries,
 temp space, `/proc`, pid and memory limits, user-namespace settings and outbound access to one host.
 `tests/lab/test_lab_browser_databricks.py` runs the lab browser test through the Databricks

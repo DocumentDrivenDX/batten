@@ -1,0 +1,158 @@
+{
+ "suite": "ubuntu jammy amd64",
+ "files": [
+  {
+   "package": "libatk1.0-0",
+   "suite": "jammy",
+   "filename": "libatk1.0-0_2.36.0-3build1_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/atk1.0/libatk1.0-0_2.36.0-3build1_amd64.deb",
+   "size": 51938,
+   "sha256": "598b522b64a20c9a3ea44fa816b539976c39d41bf2bccd104fed49954638f0f9",
+   "tier": "certain"
+  },
+  {
+   "package": "libatspi2.0-0",
+   "suite": "jammy",
+   "filename": "libatspi2.0-0_2.44.0-3_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/at-spi2-core/libatspi2.0-0_2.44.0-3_amd64.deb",
+   "size": 80886,
+   "sha256": "93b243e9d8fb3de9ba78251cf3dec2c6b66836ea7329ae4026981ce8dda62de4",
+   "tier": "certain"
+  },
+  {
+   "package": "libxcomposite1",
+   "suite": "jammy",
+   "filename": "libxcomposite1_0.4.5-1build2_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxcomposite/libxcomposite1_0.4.5-1build2_amd64.deb",
+   "size": 7192,
+   "sha256": "1e3d7e7b53149f6fff92e1fbf4203b61301ca4e251b2949a34bf788dd999621f",
+   "tier": "certain"
+  },
+  {
+   "package": "libxdamage1",
+   "suite": "jammy",
+   "filename": "libxdamage1_1.1.5-2build2_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxdamage/libxdamage1_1.1.5-2build2_amd64.deb",
+   "size": 7154,
+   "sha256": "a705af86334b9c219e5f50e21e5bc51bfbf8b8189ca88d4fcafff734de81a503",
+   "tier": "certain"
+  },
+  {
+   "package": "libxfixes3",
+   "suite": "jammy",
+   "filename": "libxfixes3_6.0.0-1_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxfixes/libxfixes3_6.0.0-1_amd64.deb",
+   "size": 11656,
+   "sha256": "f627555440060edf19801d77d369c99547cf47123fe4e30c5bdb8b664f0b4467",
+   "tier": "certain"
+  },
+  {
+   "package": "libxkbcommon0",
+   "suite": "jammy",
+   "filename": "libxkbcommon0_1.4.0-1_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxkbcommon/libxkbcommon0_1.4.0-1_amd64.deb",
+   "size": 124684,
+   "sha256": "a0470edb237d52b71ad41f755c043164abed01423585ed5ea19525b3baaf84f7",
+   "tier": "certain"
+  },
+  {
+   "package": "libasound2",
+   "suite": "jammy-updates",
+   "filename": "libasound2_1.2.6.1-1ubuntu1.2_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/alsa-lib/libasound2_1.2.6.1-1ubuntu1.2_amd64.deb",
+   "size": 390788,
+   "sha256": "dce4ce1043cde35f4bc375a4b1bd84badd5dec7e656ea2a8849edf9215bc8c33",
+   "tier": "likely"
+  },
+  {
+   "package": "libatk-bridge2.0-0",
+   "suite": "jammy",
+   "filename": "libatk-bridge2.0-0_2.38.0-3_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/at-spi2-atk/libatk-bridge2.0-0_2.38.0-3_amd64.deb",
+   "size": 66556,
+   "sha256": "98924a5b376da9c075663ea61721fb0d91a55be3473c4643286491247f229b48",
+   "tier": "likely"
+  },
+  {
+   "package": "libcups2",
+   "suite": "jammy-updates",
+   "filename": "libcups2_2.4.1op1-1ubuntu4.21_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/cups/libcups2_2.4.1op1-1ubuntu4.21_amd64.deb",
+   "size": 265558,
+   "sha256": "563f1355772c47290633c0283e6c53f6ba109d4961dee3397c9ed96359722630",
+   "tier": "likely"
+  },
+  {
+   "package": "libdbus-1-3",
+   "suite": "jammy-updates",
+   "filename": "libdbus-1-3_1.12.20-2ubuntu4.1_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dbus/libdbus-1-3_1.12.20-2ubuntu4.1_amd64.deb",
+   "size": 188562,
+   "sha256": "6a5171696c3b05aca273d637d9c0501c8033fda64a971e09fd545bc1ab72ca1e",
+   "tier": "likely"
+  },
+  {
+   "package": "libdrm2",
+   "suite": "jammy-updates",
+   "filename": "libdrm2_2.4.113-2~ubuntu0.22.04.1_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/libd/libdrm/libdrm2_2.4.113-2~ubuntu0.22.04.1_amd64.deb",
+   "size": 38106,
+   "sha256": "555925f1caedfd98d89bae3bc11b4fe3401c2c4817dbbafcab25e1144582e946",
+   "tier": "likely"
+  },
+  {
+   "package": "libgbm1",
+   "suite": "jammy-updates",
+   "filename": "libgbm1_23.2.1-1ubuntu3.1~22.04.4_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/mesa/libgbm1_23.2.1-1ubuntu3.1~22.04.4_amd64.deb",
+   "size": 33678,
+   "sha256": "10d37ffd63f8f98fc9a1ad5b32abc7a9da760f4ed85c806d98f10a61c17f8ef5",
+   "tier": "likely"
+  },
+  {
+   "package": "libglib2.0-0",
+   "suite": "jammy-updates",
+   "filename": "libglib2.0-0_2.72.4-0ubuntu2.11_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glib2.0/libglib2.0-0_2.72.4-0ubuntu2.11_amd64.deb",
+   "size": 1468958,
+   "sha256": "78352d59576a9d6113163a53e51dc4d521315e50f983817eac54eaf2f20fd018",
+   "tier": "likely"
+  },
+  {
+   "package": "libnss3",
+   "suite": "jammy-updates",
+   "filename": "libnss3_3.98-0ubuntu0.22.04.5_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/n/nss/libnss3_3.98-0ubuntu0.22.04.5_amd64.deb",
+   "size": 1345528,
+   "sha256": "75f3879ab9969a930b5bf4b9229345d57e2ebe310ad8ce58c9d91393d823b236",
+   "tier": "likely"
+  },
+  {
+   "package": "libxrandr2",
+   "suite": "jammy",
+   "filename": "libxrandr2_1.5.2-1build1_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxrandr/libxrandr2_1.5.2-1build1_amd64.deb",
+   "size": 20394,
+   "sha256": "5fbce1f1ec150c715fd83eeef5626363580218db09cedc8ac888b172476b0c82",
+   "tier": "likely"
+  },
+  {
+   "package": "libcairo2",
+   "suite": "jammy-updates",
+   "filename": "libcairo2_1.16.0-5ubuntu2.1_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/cairo/libcairo2_1.16.0-5ubuntu2.1_amd64.deb",
+   "size": 627714,
+   "sha256": "096c5309b8fb37aeb32636f13c58309005ef4aa73aaa4c4299c2e824c1fbd359",
+   "tier": "uncertain"
+  },
+  {
+   "package": "libpango-1.0-0",
+   "suite": "jammy-updates",
+   "filename": "libpango-1.0-0_1.50.6+ds-2ubuntu1_amd64.deb",
+   "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/pango1.0/libpango-1.0-0_1.50.6+ds-2ubuntu1_amd64.deb",
+   "size": 229548,
+   "sha256": "cbc98b6f1676ea97454639c573f81ac7578224b7733dc80b377eca82d1eb0c86",
+   "tier": "uncertain"
+  }
+ ]
+}
