@@ -59,6 +59,14 @@ URL = (
 ARCHIVE = "chrome-headless-shell-linux-arm64.zip"
 SIZE = 130_026_028  # Content-Length, read with a HEAD request on 2026-12-10
 MD5_B64 = "i+s9hS3yylK1qwOgMXlAMg=="  # x-goog-hash, same request
+# The Apps container is x86-64 (Ubuntu 22.04), not aarch64: it needs this build, not the one above.
+APP_URL = (
+    "https://storage.googleapis.com/chrome-for-testing-public/"
+    f"{VERSION}/linux64/chrome-headless-shell-linux64.zip"
+)
+APP_SIZE = 131_910_365  # Content-Length, HEAD request on 2026-12-10
+APP_MD5_B64 = "iCCQTYN1SLoP4Z/nYaAlpA=="  # x-goog-hash, same request
+FILES = ROOT / "scripts/probes/browser_files.json"  # written by scripts/browser_debs.py
 ENTRY = ROOT / "scripts/probes/browser_entry.py"
 APP_PROBE = ROOT / "scripts/probes/browser_probe.py"
 EXPECTED = (
@@ -92,22 +100,51 @@ class Names:
         return [self.schema, self.app]
 
 
-def plan(names: Names, app: bool) -> list[str]:
-    rows = [
-        f"DOWNLOAD  {URL}",
-        f"          one file, {SIZE:,} bytes (124 MiB), md5 (base64) {MD5_B64}; to a new empty "
-        "temporary directory on this machine, then uploaded and the local copy removed",
-        f"schema    {CATALOG}.{names.schema} with volume scratch ({ARCHIVE}, sources, config)",
-        f"folder    {names.folder} (entry script)",
-        "one serverless job run: unzip, sha256, ldd, start with and without the sandbox, "
-        "build the host binding, run the conformance catalogue against a loopback fixture",
-    ]
+def plan(names: Names, app: bool, job: bool = True) -> list[str]:
+    rows = (
+        []
+        if not job
+        else [
+            f"DOWNLOAD  {URL}",
+            f"          one file, {SIZE:,} bytes (124 MiB), md5 (base64) {MD5_B64}; to a new empty "
+            "temporary directory on this machine, then uploaded and the local copy removed",
+            f"schema    {CATALOG}.{names.schema} with volume scratch ({ARCHIVE}, sources, config)",
+            f"folder    {names.folder} (entry script)",
+            "one serverless job run: unzip, sha256, ldd, start with and without the sandbox, "
+            "build the host binding, run the conformance catalogue against a loopback fixture",
+        ]
+    )
     if app:
-        rows.append(
-            f"app       {names.app}: downloads the same URL itself ({SIZE:,} bytes from the "
-            "workspace side), starts it in the Apps container with and without the sandbox"
-        )
+        rows += app_plan(names)
     return rows + ["then: list and delete all of it and print what is left"]
+
+
+def app_files() -> list[dict[str, Any]]:
+    return list(json.loads(FILES.read_text())["files"])
+
+
+def app_plan(names: Names) -> list[str]:
+    """What the App itself downloads, and what it checks before using each file."""
+    files = app_files()
+    total = APP_SIZE + sum(f["size"] for f in files)
+    rows = [
+        f"app       {names.app} (x86-64 Ubuntu 22.04) downloads, from the workspace side:",
+        f"  zip     {APP_URL}",
+        f"          {APP_SIZE:,} bytes, md5 (base64) {APP_MD5_B64}; the App refuses it unless "
+        "size and md5 match, and reports the sha256 it saw",
+    ]
+    for f in files:
+        rows += [
+            f"  deb     {f['filename']}  {f['size']:,} bytes",
+            f"          {f['url']}",
+            f"          sha256 {f['sha256']}",
+        ]
+    rows.append(
+        f"  total   {len(files) + 1} files, {total:,} bytes ({total / 2**20:.1f} MiB); each "
+        "deb is refused unless size and sha256 match, then unpacked with `dpkg-deb -x` into a "
+        "private directory (nothing is installed) and its directories become LD_LIBRARY_PATH"
+    )
+    return rows
 
 
 def download(folder: Path) -> tuple[Path, str]:
@@ -225,7 +262,7 @@ def run_job(profile: str, names: Names, entry: str) -> tuple[str, str]:
     return logs, str(state.get("state", {}).get("result_state"))
 
 
-def run_app(profile: str, names: Names, digest: str) -> tuple[str, list[str]]:
+def run_app(profile: str, names: Names) -> tuple[str, list[str]]:
     """The existing App probe, fetching the same archive itself. It deletes its own app.
     Returns its combined output and the problems found in its report (never judged before)."""
     done = subprocess.run(
@@ -235,11 +272,23 @@ def run_app(profile: str, names: Names, digest: str) -> tuple[str, list[str]]:
             "--app-name",
             check_name(names.app),
             "--fetch-url",
-            URL,
-            "--sha256",
-            digest,
+            APP_URL,
+            "--zip-md5",
+            APP_MD5_B64,
+            "--zip-size",
+            str(APP_SIZE),
+            "--files",
+            json.dumps([
+                {k: f[k] for k in ("filename", "url", "size", "sha256")}
+                for f in app_files()
+            ]),
             "--egress-host",
-            "storage.googleapis.com",
+            "storage.googleapis.com,archive.ubuntu.com",
+            *[
+                arg
+                for dependency in DEPENDENCIES
+                for arg in ("--requirement", dependency)
+            ],
         ],
         capture_output=True,
         text=True,
@@ -266,6 +315,19 @@ def run_app(profile: str, names: Names, digest: str) -> tuple[str, list[str]]:
     without_sandbox = bool(report.get("without_sandbox", {}).get("started"))
     if not (with_sandbox or without_sandbox):
         problems.append("app probe: neither sandbox mode started")
+    ran = report.get("provider", {})
+    if not ran.get("asked"):
+        problems.append("app probe: the provider was not run")
+    else:
+        rows = str(ran.get("stdout", "")).splitlines()
+        problems += [r for r in rows if r.startswith("RESULT FAIL")]
+        for name in (
+            "binary matches pins.json",
+            "host binding built",
+            "conformance catalogue qualified",
+        ):
+            if not any(r.startswith("RESULT ok") and name in r for r in rows):
+                problems.append(f"app provider: never passed: {name}")
     if report.get("missing_libraries"):
         problems.append(
             f"app probe: missing shared libraries {report['missing_libraries']}"
@@ -321,6 +383,11 @@ def main() -> int:
     parser.add_argument("--profile", default=PROFILE)
     parser.add_argument("--app", action="store_true")
     parser.add_argument(
+        "--app-only",
+        action="store_true",
+        help="the App only (implies --app): no job, no arm64 download, no schema or volume",
+    )
+    parser.add_argument(
         "--arch", action="store_true", help="job without the browser: facts only"
     )
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -329,7 +396,8 @@ def main() -> int:
     args = parser.parse_args()
     profile = check_profile(args.profile)
     names = Names(secrets.token_hex(3))
-    print("\n".join(plan(names, args.app)))
+    args.app = args.app or args.app_only
+    print("\n".join(plan(names, args.app, not args.app_only)))
     if args.dry_run:
         return 0
     describe = subprocess.run(
@@ -343,26 +411,34 @@ def main() -> int:
         return 2
     problems: list[str] = ["the run did not finish"]
     try:
-        with tempfile.TemporaryDirectory(prefix="batten-browser-dl-") as folder:
-            if args.arch:
-                digest = ""
-            else:
-                archive, digest = download(Path(folder))
-                print(f"downloaded archive sha256 {digest} (not the pins.json value)")
-            entry = upload(profile, names, Path(folder), digest)
-        logs, result = run_job(profile, names, entry)
-        print(logs)
-        problems = judge(logs, result)
-        if args.app:
-            output, app_problems = run_app(profile, names, digest)
+        if args.app_only:
+            output, problems = run_app(profile, names)
             print(output)
-            problems += app_problems
+        else:
+            problems = run_everything(profile, names, args)
     finally:
         left = cleanup(profile, names)
         print("left behind:", ", ".join(left) if left else "nothing")
     print("\n".join(problems))
     print("PASS" if not problems else "FAIL")
     return 1 if problems else 0
+
+
+def run_everything(profile: str, names: Names, args: argparse.Namespace) -> list[str]:
+    with tempfile.TemporaryDirectory(prefix="batten-browser-dl-") as folder:
+        digest = ""
+        if not args.arch:
+            _, digest = download(Path(folder))
+            print(f"downloaded archive sha256 {digest} (not the pins.json value)")
+        entry = upload(profile, names, Path(folder), digest)
+    logs, result = run_job(profile, names, entry)
+    print(logs)
+    problems = judge(logs, result)
+    if args.app:
+        output, app_problems = run_app(profile, names)
+        print(output)
+        problems += app_problems
+    return problems
 
 
 if __name__ == "__main__":

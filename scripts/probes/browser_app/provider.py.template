@@ -1,0 +1,93 @@
+"""Runs inside the probe App after the browser has started: Batten's own provider code, not a
+stand-in. Arguments: the browser binary, `1` if it only starts without its sandbox else `0`, and
+the `libraries` string (an LD_LIBRARY_PATH, may be empty). Prints `RESULT ok|FAIL name detail`
+and `INFO name value` lines. The browser gets only the provider's scrubbed environment."""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import sys
+from pathlib import Path
+
+
+def result(name: str, ok: bool, detail: object = "") -> bool:
+    print(f"RESULT {'ok' if ok else 'FAIL'} {name} {str(detail)[:900]}", flush=True)
+    return ok
+
+
+def info(name: str, value: object) -> None:
+    print(f"INFO {name} {str(value)[:900]}", flush=True)
+
+
+def binding(binary: Path, nosandbox: bool, libraries: str) -> bool:
+    from batten.browser import Limits
+    from batten.chromium import BinaryPin, ChromiumConfig, SourceConfig
+    from batten.chromium.config import build_browser_binding, identity
+    from batten.hosting.databricks._browser import BrowserOperator, check_browser
+
+    from batten.chromium._pin import recorded_digest
+
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    info("binary sha256", digest)
+    result("binary matches pins.json", digest == recorded_digest(), recorded_digest())
+    pin = BinaryPin(binary, digest)
+    sandbox = identity(pin, digest) + ("+nosandbox" if nosandbox else "")
+    config = ChromiumConfig(
+        sources={
+            "brand": SourceConfig(
+                sandbox=sandbox,
+                hosts=("brand.example.com/public",),
+                approved_by="batten-test-operator",
+                limits=Limits(refusal_floor_ms=5000),
+            )
+        },
+        binary=binary,
+        libraries=libraries or None,
+        own_hosts=("workspace.example.invalid",),
+    )
+    try:
+        check_browser(True, BrowserOperator(config, allow_nosandbox=nosandbox))
+        built = build_browser_binding(config)
+        return result("host binding built", True, type(built).__name__)
+    except Exception as error:
+        return result("host binding built", False, f"{type(error).__name__}: {error}")
+
+
+def qualify(binary: Path, nosandbox: bool, libraries: str) -> bool:
+    command = [sys.executable, "-m", "batten.chromium.qualify", str(binary)]
+    command += ["--no-sandbox"] if nosandbox else []
+    command += ["--libraries", libraries] if libraries else []
+    name = "conformance catalogue qualified" + (" without the sandbox" if nosandbox else " with the sandbox")
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False)
+    except subprocess.TimeoutExpired as error:
+        return result(name, False, f"{type(error).__name__}: {error}")
+    rows = done.stdout.splitlines()
+    info("conformance outcomes", "; ".join([r for r in rows if ": " in r and not r.startswith("qualified")][:60]))
+    return result(name, "qualified=True" in rows, "qualified" if "qualified=True" in rows else done.stderr[-700:] or rows[-5:])
+
+
+def processes() -> str:
+    """pid, ppid, pgid, state and name of every process, from /proc (no `ps` is assumed)."""
+    rows = []
+    for stat in sorted(Path("/proc").glob("[0-9]*/stat"), key=lambda p: int(p.parent.name)):
+        try:
+            text = stat.read_text()
+        except OSError:
+            continue
+        name = text[text.index("(") + 1 : text.rindex(")")]
+        state, ppid, pgid = text[text.rindex(")") + 2 :].split()[:3]
+        rows.append(f"{stat.parent.name}:{ppid}:{pgid}:{state}:{name}")
+    return " ".join(rows)
+
+
+def main() -> int:
+    binary, nosandbox, libraries = Path(sys.argv[1]), sys.argv[2] == "1", sys.argv[3]
+    ok = binding(binary, nosandbox, libraries)
+    ok = qualify(binary, nosandbox, libraries) and ok
+    info("processes pid:ppid:pgid:state:name", processes())
+    return 0 if ok else 1
+
+
+raise SystemExit(main())

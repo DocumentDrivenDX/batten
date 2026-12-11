@@ -1,5 +1,7 @@
 import dataclasses
+import hashlib
 import os
+import sys
 
 import pytest
 from batten.browser import BrowserError, Limits
@@ -16,11 +18,15 @@ from chromium_support import stub
 pytestmark = pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs POSIX groups")
 
 
+# Taken from the INFO line of the Databricks Apps run on 2026-12-10, not from the network.
+PINNED = {"linux64": "b133931445d6038cf0a929f82b9b8f10b67904366df54d294c09affcdd0bda61"}
+
+
 def test_the_recorded_pin_is_a_placeholder_that_fails_closed(tmp_path):
-    assert recorded_digest("linux64") == "PLACEHOLDER"
+    assert recorded_digest("mac-x64") == "PLACEHOLDER"
     pin = stub(tmp_path, "")
     with pytest.raises(BrowserError) as error:
-        BinaryPin(pin.path, recorded_digest("linux64")).verify()
+        BinaryPin(pin.path, recorded_digest("mac-x64")).verify()
     assert error.value.code == "unavailable"
 
 
@@ -151,4 +157,19 @@ def test_each_platform_has_its_own_pin_key(monkeypatch, system, machine, key):
     monkeypatch.setattr("sys.platform", system)
     monkeypatch.setattr("platform.machine", lambda: machine)
     assert platform_key() == key
-    assert recorded_digest(key) == "PLACEHOLDER"
+    assert recorded_digest(key) == PINNED.get(key, "PLACEHOLDER")
+
+
+def test_the_start_up_check_gives_the_browser_its_supplied_libraries(tmp_path):
+    pin = stub(tmp_path, "")
+    pin.path.write_text(
+        f"#!{sys.executable}\nimport os, sys\n"
+        "if '--version' in sys.argv:\n"
+        "    print('Google Chrome for Testing 1.2.3.4'); sys.exit(0)\n"
+        "sys.exit(0 if os.environ.get('LD_LIBRARY_PATH') == '/supplied' else 127)\n"
+    )
+    pin = BinaryPin(pin.path, hashlib.sha256(pin.path.read_bytes()).hexdigest())
+    sources = {"brand": source_for(pin)}
+    refused(config(pin, sources), "unknown_source")
+    refused(config(pin, sources, libraries="/other"), "unknown_source")
+    assert build_browser_binding(config(pin, sources, libraries="/supplied"))
