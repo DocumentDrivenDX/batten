@@ -12,6 +12,7 @@ from batten.contracts import (
     ExecutionScope,
     OperationCall,
     OperationOutcome,
+    RequestScopedSelectedExecution,
     SelectedExecution,
     Selection,
 )
@@ -150,14 +151,37 @@ class HookedSelectedExecution(HookedExecution):
         )
 
 
+class HookedRequestExecution(HookedSelectedExecution):
+    """Forwards `open_request` and the capability pin. Prepared scopes stay refused."""
+
+    def __init__(
+        self,
+        inner: RequestScopedSelectedExecution,
+        hooks: Mapping[str, Hook],
+        capabilities: ContextFactory,
+    ) -> None:
+        if not isinstance(inner, _SelectedInner):
+            raise TypeError("hooks cannot forward this execution")
+        super().__init__(inner, hooks, capabilities)
+        self._request = inner
+
+    def capabilities(self) -> Mapping[str, str]:
+        return self._request.capabilities()
+
+    def open_request(self, scope: ExecutionScope):
+        return self._request.open_request(scope)
+
+
 def with_hooks(
     inner: Execution,
     hooks: Mapping[str, Hook],
     capabilities: ContextFactory,
 ) -> Execution:
-    """Wrap `inner`; refuses executions whose request-scoped protocol it cannot forward."""
-    if hasattr(inner, "open_request") or hasattr(inner, "open_prepared_request"):
-        raise TypeError("hooks do not support request-scoped selected execution yet")
+    """Wrap `inner`. A prepared request scope is still refused."""
+    if hasattr(inner, "open_prepared_request"):
+        raise TypeError("hooks do not support prepared request-scoped execution yet")
+    if isinstance(inner, RequestScopedSelectedExecution):
+        return HookedRequestExecution(inner, hooks, capabilities)
     if isinstance(inner, _SelectedInner):
         return HookedSelectedExecution(inner, hooks, capabilities)
     return HookedExecution(inner, hooks, capabilities)

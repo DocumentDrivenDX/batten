@@ -33,8 +33,23 @@ What to know before using it:
 - `HostScopeIngress(host, api_digest=..., resolve_actor=..., max_response_bytes=...)` gives
   an independently mounted Lintel router a host-owned request scope. It refuses an empty
   API digest or a response bound below one byte.
-- The approval desk does not mount this endpoint yet (see the [roadmap](../../ROADMAP.md)).
-  The tests under `tests/runtime/` exercise it against fixtures.
+- The approval desk sets `LocalApplication.graphql` (`GraphqlExposure` and
+  `GraphqlOperation`, public on `batten.hosting.local`). With the extra installed,
+  the host mounts `/apps/approval-desk/graphql` for `list`, `get`, `submit`,
+  `edit` and `decide`. `source_digest` is the SHA-256 of that operation inventory,
+  not a Weft or UMF artifact. The session cookie stays on `/apps/approval-desk/api`.
+  The GraphQL body uses the host's `max_body_bytes`. A query is refused past depth
+  7, 8 aliases, or 32 fields. The route still opens a selected session with the
+  ingress pin `request-snapshot-1`. That pin is not a database snapshot. The desk
+  does not freeze a page: `get` calls `get_request`, and `list` returns at most
+  13 rows so the page fits in 16384 bytes. Edges have no cursor. `endCursor` is
+  the one table continuation. HTTP operations stay plain strings in,
+  `{recovered, durability}` out. `{string: ...}` is accepted only on a GraphQL
+  scope.
+  A prepared API document and a TypeScript Relay client are not built (see the
+  [roadmap](../../ROADMAP.md)). The tests under `tests/runtime/` exercise the
+  adapter against fixtures; `tests/local/test_approval_graphql.py` exercises the
+  mounted route against an in-memory table.
 
 The adapter's promises are in
 [CONTRACT-016](../../docs/helix/02-design/contracts/CONTRACT-016-lintel-exposure.md). Its status is tracked in

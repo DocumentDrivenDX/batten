@@ -3,6 +3,10 @@
 from starlette.types import Message, Send
 
 
+class ResponseTooLarge(Exception):
+    """A finished response passed the byte limit."""
+
+
 class BufferedResponse:
     def __init__(self, maximum: int):
         self.maximum = maximum
@@ -37,7 +41,7 @@ class BufferedResponse:
         else:
             raise ValueError("unsupported response event")
         if self.used > self.maximum:
-            raise ValueError("response capacity exceeded")
+            raise ResponseTooLarge("response capacity exceeded")
 
     async def flush(self, send: Send) -> None:
         if self.start is None or not self.complete:

@@ -17,8 +17,8 @@ ontology adapter ships behind a port but has not run against a live Arras. Graph
 Truss (`batten.truss.graph`, the `truss` extra of `novirhyza-batten-local`) has run against a
 local PostgreSQL 18 and, with an operator setting that accepts Lakebase's platform grant roles,
 against Lakebase (see the [roadmap](ROADMAP.md)). An optional Lintel GraphQL
-exposure ships as `novirhyza-batten-lintel` (the `lintel` extra of `novirhyza-batten-local` selects it); see
-[its README](packages/batten-lintel/README.md).
+exposure ships as `novirhyza-batten-lintel` (the `lintel` extra of `novirhyza-batten-local` selects it). With that extra installed, the approval desk serves `list`, `get`, `submit`, `edit` and `decide` at `/apps/approval-desk/graphql`. A prepared API document and a TypeScript Relay client are still to build; see the [roadmap](ROADMAP.md) and
+[the adapter README](packages/batten-lintel/README.md).
 
 Beyond the operation host, the SDK ships capabilities an application declares and the
 operator binds: secrets, network egress, scheduled jobs and background runs, notifications,

@@ -38,7 +38,8 @@ choose which are public. Both compositions pin `lintel-api==0.1.0a8`, the versio
 Public names are in `scripts/public-api.json`: `ExposureConfig`, `ExposureOperation`,
 `ExposureRecordRoot`, `ConnectionAdmission`, `LintelExecution`,
 `prepare_connection_admission` in `batten.lintel`, and `HostScopeIngress` in
-`batten.lintel.asgi`.
+`batten.lintel.asgi`. Host composition adds `GraphqlExposure` and
+`GraphqlOperation` on `batten.hosting.local` and `batten.hosting.local.graphql`.
 
 1. **Same gates.** `LintelExecution(host, config, native, ...)` wraps an existing
    `batten.runtime.Host`. Every request goes through the host's admission, permission
@@ -51,9 +52,15 @@ Public names are in `scripts/public-api.json`: `ExposureConfig`, `ExposureOperat
 4. **Host-owned scope.** `HostScopeIngress(host, api_digest=..., resolve_actor=...,
    max_response_bytes=...)` gives a separately mounted Lintel router a request scope the
    host owns. It refuses an empty API digest or a response bound below one byte. The
-   actor comes from `resolve_actor`, never from the request body.
+   actor comes from `resolve_actor`, never from the request body. A finished response
+   over `max_response_bytes` is HTTP 400 `RESPONSE_TOO_LARGE`: it names no rows and no
+   row count, and the caller asks for fewer rows or fields. A host whose changes can
+   return large answers must bound them before they run. When GraphQL is enabled, a
+   configured response limit below 4096 bytes is refused at startup.
 5. **Import isolation.** Generic core and ASGI code import neither Lintel nor GraphQL.
-   Nothing loads the adapter unless the application imports it.
+   Host composition imports the adapter only inside the GraphQL route, and only
+   when `LocalApplication.graphql` is set and the extra imports. A missing extra
+   leaves the host without that route.
 
 For a D1 Record root, `D1ExposureRecordRoot` pins the source, artifact, binding,
 Record key and Field wrappers. The host's application digest is the source
@@ -68,8 +75,51 @@ The adapter follows the major version of `batten.data.relational/1`: it requires
 whose table provider supports that major. A change of the pinned Lintel major is a
 breaking change here.
 
+## Approval desk
+
+`examples/approval-desk` sets `LocalApplication.graphql`. When the extra imports,
+the local host mounts `/apps/approval-desk/graphql` for the five host operations
+the desk already admits: `list`, `get`, `submit`, `edit` and `decide` (native
+`list_requests`, `get_request`, `submit_request`, `edit_request`,
+`decide_request`). Resolvers call `LintelExecution.session`, which calls
+`host.invoke`. They do not call a table provider. The session cookie stays on
+`/apps/approval-desk/api`; a GraphQL client sends `batten_local` and
+`x-lintel-api` itself. The document is the desk SDL. It is not Lintel's
+`create_router` output and it is not a `lintel.prepared-api/5` document. The
+native table passed to `LintelExecution` is an admitted inventory pin (`SELECT 1`
+programs for the two reads); the route does not execute that SQL. Its digests,
+including the exposure `source_digest`, are SHA-256 hashes of the values this
+inventory declares. They are not a UMF source tree, a Weft build, or a receipt.
+The exposure lists no record roots, so the route opens a host selected session
+with the ingress pin `request-snapshot-1` around each query. That pin is not a
+database snapshot. The desk does not freeze a page. `get` calls `get_request`.
+`list` calls `list_requests` for at most 13 rows, below the table maximum of
+50, so a page of 240-character titles at four UTF-8 bytes each, plus one
+continuation cursor, fits in the shipped 16384-byte response. One row,
+every field, one alias, and one continuation always fits, including a stored
+title of control characters. A control character in a title is INVALID when
+the request is opened. Edges have no
+cursor. `pageInfo.endCursor` is the table continuation after the last row's
+primary key, sent once. The next page sends that cursor with the same page
+size. A different size is INVALID. If that row is gone, the next page still
+starts after that key. An empty cursor, a cursor with a non-ASCII digit, or
+any other unusable cursor is INVALID. A denied list is DENIED and does not
+also return BUSY.
+This is not a database transaction. Mutations do not share those reads. A
+later request sees later commits. `HostConfig.selected_capabilities` carries
+the pin only when an exposure is set. The GraphQL body stops at the host
+`max_body_bytes` (a larger body is HTTP 400 `INVALID`). A query deeper than 7,
+with more than 8 aliases, or with more than 32 fields is HTTP 400 `LIMIT`.
+HTTP operation calls have no scope. They still accept only plain strings and
+still return `{recovered, durability}`. A `{string: ...}` input is invalid on
+that route. It is accepted only on a GraphQL scope (an API digest and
+`request-snapshot-1`). A hook opens a scope without those pins, so HTTP on a
+host that has hooks still rejects the wrapped form. An unexpected resolver
+exception is logged on the server and returned as `BUSY`.
+
 ## Open Questions
 
-1. Mounting on the approval desk at `/apps/approval-desk/graphql`, and which operations
-   it would expose.
+1. Resolved for this mount: `/apps/approval-desk/graphql` exposes `list`, `get`,
+   `submit`, `edit` and `decide`. A prepared API 5 document, Relay global IDs
+   and a TypeScript Relay client are not part of it.
 2. Whether exposure becomes a capability applications can require, with an interface ID.

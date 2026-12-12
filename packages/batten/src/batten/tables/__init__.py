@@ -17,6 +17,8 @@ class TablePort(Protocol):
         key: str | None,
         phase: str,
         mutation: bool,
+        cursor: str | None = None,
+        size: int | None = None,
     ) -> Mapping[str, object]: ...
     async def aclose(self) -> None: ...
 
