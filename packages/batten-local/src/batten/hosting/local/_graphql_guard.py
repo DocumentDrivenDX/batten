@@ -10,6 +10,7 @@ _LOGGER = logging.getLogger("batten.hosting.local.graphql")
 
 MAX_DEPTH = 7
 MAX_ALIASES = 8
+MAX_ALIAS_LENGTH = 64
 MAX_COST = 32
 
 
@@ -33,7 +34,7 @@ async def read_body(request: Request, maximum: int) -> bytes:
 
 
 def enforce(document: object) -> None:
-    """Refuse a document whose depth, alias count or field count exceeds the caps."""
+    """Refuse a document past the caps, a long alias, or a mutation that repeats work."""
     count = _Count()
     fragments = {
         _name(node): node
@@ -45,14 +46,89 @@ def enforce(document: object) -> None:
             _walk(
                 getattr(node, "selection_set", None), 1, frozenset(), count, fragments
             )
+            _bound_mutation(node, fragments)
 
 
 def _charge(count: _Count, selection: object) -> None:
     count.cost += 1
-    if getattr(selection, "alias", None) is not None:
+    alias = getattr(selection, "alias", None)
+    if alias is not None:
+        if len(getattr(alias, "value")) > MAX_ALIAS_LENGTH:
+            raise ValueError("invalid query")
         count.aliases += 1
     if count.cost > MAX_COST or count.aliases > MAX_ALIASES:
         raise QueryLimit("cost")
+
+
+def _bound_mutation(node: object, fragments: dict[str, object]) -> None:
+    if getattr(getattr(node, "operation", None), "value", None) != "mutation":
+        return
+    selection = getattr(node, "selection_set", None)
+    if len(_names(selection, fragments, frozenset())) > 1:
+        raise ValueError("invalid query")
+    _once(selection, fragments, frozenset())
+
+
+def _names(
+    selection_set: object, fragments: dict[str, object], stack: frozenset[str]
+) -> list[str]:
+    if selection_set is None:
+        return []
+    names: list[str] = []
+    for selection in getattr(selection_set, "selections"):
+        names.extend(_entry(selection, fragments, stack))
+    return names
+
+
+def _entry(
+    selection: object, fragments: dict[str, object], stack: frozenset[str]
+) -> list[str]:
+    kind = type(selection).__name__
+    if kind == "FieldNode":
+        return [_name(selection)]
+    if kind == "InlineFragmentNode":
+        return _names(getattr(selection, "selection_set", None), fragments, stack)
+    if kind != "FragmentSpreadNode":
+        raise QueryLimit("cost")
+    spread = _name(selection)
+    if spread in stack:
+        raise QueryLimit("depth")
+    fragment = fragments.get(spread)
+    if fragment is None:
+        return []
+    return _names(getattr(fragment, "selection_set", None), fragments, stack | {spread})
+
+
+def _once(
+    selection_set: object, fragments: dict[str, object], stack: frozenset[str]
+) -> None:
+    if selection_set is None:
+        return
+    names = _names(selection_set, fragments, stack)
+    if len(names) != len(set(names)):
+        raise ValueError("invalid query")
+    for selection in getattr(selection_set, "selections"):
+        _deeper(selection, fragments, stack)
+
+
+def _deeper(
+    selection: object, fragments: dict[str, object], stack: frozenset[str]
+) -> None:
+    kind = type(selection).__name__
+    if kind == "FieldNode":
+        _once(getattr(selection, "selection_set", None), fragments, stack)
+        return
+    if kind == "InlineFragmentNode":
+        _once(getattr(selection, "selection_set", None), fragments, stack)
+        return
+    if kind != "FragmentSpreadNode":
+        return
+    spread = _name(selection)
+    if spread in stack:
+        raise QueryLimit("depth")
+    fragment = fragments.get(spread)
+    if fragment is not None:
+        _once(getattr(fragment, "selection_set", None), fragments, stack | {spread})
 
 
 def _walk(

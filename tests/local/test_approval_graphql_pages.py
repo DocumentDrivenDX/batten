@@ -269,6 +269,113 @@ def test_one_row_with_a_continuation_fits(tmp_path: Path) -> None:
     assert max(sizes) <= 16384
 
 
+def _alias(letter: str) -> str:
+    return letter * 64
+
+
+class Recovered(Memory):
+    async def execute(
+        self,
+        actor: Actor,
+        operation: str,
+        inputs: Mapping[str, object],
+        *,
+        key: str | None,
+        phase: str,
+        mutation: bool,
+        cursor: str | None = None,
+        size: int | None = None,
+    ) -> Mapping[str, object]:
+        result = await super().execute(
+            actor,
+            operation,
+            inputs,
+            key=key,
+            phase=phase,
+            mutation=mutation,
+            cursor=cursor,
+            size=size,
+        )
+        if operation != "edit_request":
+            return result
+        raw = result["table"]
+        if not isinstance(raw, dict):
+            return result
+        return {"table": {**raw, "status": "recovered"}}
+
+
+def test_the_largest_mutation_response_is_far_below_the_limit(tmp_path: Path) -> None:
+    memory = Recovered()
+    memory.rows = _wide("\u0001" * 240, 1)
+    key = "a" * 8 + "-" + "b" * 4 + "-" + "c" * 4 + "-" + "d" * 4 + "-" + "e" * 12
+    query = (
+        "mutation Edit($id: ID!, $title: String!, $revision: String!, $key: String!) { "
+        + _alias("a")
+        + ": editRequest(id: $id, title: $title, revision: $revision, invocationKey: $key) { "
+        + _alias("b")
+        + ": status "
+        + _alias("c")
+        + ": invocationKey "
+        + _alias("d")
+        + ": durability } }"
+    )
+    runtime, _held = desk(tmp_path, memory, body_bytes=16384)
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        response = post(
+            http,
+            runtime.identities.login("alex"),
+            query,
+            {
+                "id": memory.rows[0]["id"],
+                "title": "Lunch",
+                "revision": memory.rows[0]["revision"],
+                "key": key,
+            },
+        )
+    record = response.json()["data"][_alias("a")]
+    size = _shipped_bytes(response.content)
+    assert memory.rows[0]["title"] == "\u0001" * 240
+    assert record[_alias("b")] == "recovered"
+    assert record[_alias("c")] == key
+    assert record[_alias("d")] == "committed"
+    assert response.status_code == 200
+    assert size < 4096
+
+
+def test_one_row_with_long_aliases_fits(tmp_path: Path) -> None:
+    memory = Pages()
+    memory.rows = _wide("\u0001" * 240, 2)
+    names = [_alias(letter) for letter in "abcdefgh"]
+    query = (
+        "query Page($after: String) { "
+        + names[0]
+        + ": requests(first: 1, after: $after) { edges { node { "
+        + names[1]
+        + ": id "
+        + names[2]
+        + ": owner "
+        + names[3]
+        + ": title "
+        + names[4]
+        + ": state "
+        + names[5]
+        + ": revision "
+        + names[6]
+        + ": decidedBy } } pageInfo { hasNextPage "
+        + names[7]
+        + ": endCursor } } }"
+    )
+    runtime, _held = desk(tmp_path, memory, body_bytes=16384)
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        first = post(http, runtime.identities.login("alex"), query)
+    page = first.json()["data"][names[0]]
+    node = page["edges"][0]["node"]
+    assert first.status_code == 200
+    assert node[names[3]] == "\u0001" * 240
+    assert len(page["pageInfo"][names[7]]) == TOKEN_SIZE
+    assert _shipped_bytes(first.content) <= 16384
+
+
 def test_denied_list_and_resolver_text_stay_off_the_client(tmp_path: Path, caplog):
     runtime, _memory = desk(tmp_path, Denied())
     secret = "secret-token"

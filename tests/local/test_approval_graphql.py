@@ -354,6 +354,36 @@ def test_rest_rejects_wrapped_inputs(tmp_path: Path) -> None:
     assert memory.calls == ["submit_request"]
 
 
+def test_a_refused_mutation_stores_nothing(tmp_path: Path) -> None:
+    runtime, memory = desk(tmp_path)
+    long = "a" * 65
+    repeated = (
+        'mutation { submitRequest(title: "Hello", invocationKey: "%s")'
+        " { a: status b: status } }" % KEY
+    )
+    doubled = (
+        'mutation { a: submitRequest(title: "Hello", invocationKey: "%s")'
+        ' { status } b: editRequest(id: "%s", title: "Next", revision: "%s",'
+        ' invocationKey: "%s") { status } }'
+        % (KEY, SEED["id"], SEED["revision"], OTHER)
+    )
+    aliased = (
+        'mutation { %s: submitRequest(title: "Hello", invocationKey: "%s")'
+        " { status } }" % (long, KEY)
+    )
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        cookie = runtime.identities.login("alex")
+        refused = [post(http, cookie, query) for query in (aliased, repeated, doubled)]
+    path = tmp_path / "audit.jsonl"
+    text = path.read_text() if path.exists() else ""
+    frames = [json.loads(line) for line in text.splitlines() if line]
+    audits = [frame for frame in frames if frame.get("type") == "audit"]
+    assert [item.status_code for item in refused] == [400, 400, 400]
+    assert [codes(item.json()) for item in refused] == [{"INVALID"}] * 3
+    assert memory.calls == []
+    assert audits == []
+
+
 def test_a_control_character_in_a_new_title_is_invalid(tmp_path: Path) -> None:
     runtime, memory = desk(tmp_path)
     with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:

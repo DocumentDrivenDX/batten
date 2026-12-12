@@ -52,7 +52,10 @@ Public names are in `scripts/public-api.json`: `ExposureConfig`, `ExposureOperat
 4. **Host-owned scope.** `HostScopeIngress(host, api_digest=..., resolve_actor=...,
    max_response_bytes=...)` gives a separately mounted Lintel router a request scope the
    host owns. It refuses an empty API digest or a response bound below one byte. The
-   actor comes from `resolve_actor`, never from the request body.
+   actor comes from `resolve_actor`, never from the request body. A finished response
+   over `max_response_bytes` is HTTP 400 `RESPONSE_TOO_LARGE`: it names no rows and no
+   row count, and the caller asks for fewer rows or fields. A host whose changes can
+   return large answers must bound them before they run.
 5. **Import isolation.** Generic core and ASGI code import neither Lintel nor GraphQL.
    Host composition imports the adapter only inside the GraphQL route, and only
    when `LocalApplication.graphql` is set and the extra imports. A missing extra
@@ -91,9 +94,7 @@ with the ingress pin `request-snapshot-1` around each query. That pin is not a
 database snapshot. The desk does not freeze a page. `get` calls `get_request`.
 `list` calls `list_requests` for at most 13 rows, below the table maximum of
 50, so a page of 240-character titles at four UTF-8 bytes each, plus one
-continuation cursor, fits in the shipped 16384-byte response. A finished
-response over that limit is HTTP 400 `RESPONSE_TOO_LARGE`: it names no rows
-and no row count, and the caller asks for fewer rows or fields. One row,
+continuation cursor, fits in the shipped 16384-byte response. One row,
 every field, one alias, and one continuation always fits, including a stored
 title of control characters. A control character in a title is INVALID when
 the request is opened. Edges have no
