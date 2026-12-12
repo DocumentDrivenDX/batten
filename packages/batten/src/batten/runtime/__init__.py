@@ -26,7 +26,7 @@ from batten.contracts import (
     Selection,
     ShutdownReport,
 )
-from batten.runtime._scope_close import close_scope
+from batten.runtime._scope_close import close_scope, release_when_ended
 from batten.runtime._scoped import invoke_scoped
 from batten.runtime._selected_session import SelectedSession, open_selected_session
 from batten.runtime._selection import selection_failure, valid_selection
@@ -453,8 +453,10 @@ class Host:
             return ShutdownReport(
                 "draining", (self.config.artifact.id,), ("cleanup_pending",)
             )
-        for resource in tuple(self._scope_resources.values()):
+        for lease, resource in tuple(self._scope_resources.items()):
             if not await resource.close(self.config.timeout_seconds):
+                if scope := self._scopes.get(lease):
+                    release_when_ended(self, scope)
                 return ShutdownReport(
                     "draining", (self.config.artifact.id,), ("cleanup_pending",)
                 )

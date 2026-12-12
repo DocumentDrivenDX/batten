@@ -35,10 +35,10 @@ async def close_scope(host: _ClosingHost, scope: ExecutionScope) -> ShutdownRepo
             "draining", (host.config.artifact.id,), ("scope_cleanup_pending",)
         )
     finally:
-        _release_when_ended(host, scope)
+        release_when_ended(host, scope)
 
 
-def _release_when_ended(host: _ClosingHost, scope: ExecutionScope) -> None:
+def release_when_ended(host: _ClosingHost, scope: ExecutionScope) -> None:
     """Release a closing scope now, or when its calls and selected session are done."""
     if host._scopes.get(scope.lease_id) is not scope:
         return
@@ -47,7 +47,8 @@ def _release_when_ended(host: _ClosingHost, scope: ExecutionScope) -> None:
     if resource is not None and resource.task and not resource.task.done():
         running.append(resource.task)
     if running:
-        running[0].add_done_callback(lambda _: _release_when_ended(host, scope))
+        # Closing the event loop can drop this callback; a closed loop ends the host.
+        running[0].add_done_callback(lambda _: release_when_ended(host, scope))
         return
     host._scope_resources.pop(scope.lease_id, None)
     host._scope_calls.pop(scope.lease_id)

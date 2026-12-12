@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Protocol, cast
@@ -22,6 +23,13 @@ from batten.runtime._selection import selection_failure
 
 _MAX_PREPARED_CALLS = 256
 GRACE = 10.0
+_LOGGER = logging.getLogger("batten.runtime")
+
+
+def _log_late_failure(task: asyncio.Task[None]) -> None:
+    error = None if task.cancelled() else task.exception()
+    if error is not None:
+        _LOGGER.error("selected session cleanup failed", exc_info=error)
 
 
 class _SelectedSessionHost(Protocol):
@@ -156,17 +164,22 @@ async def open_selected_session(
         yield
         completed = True
     finally:
-        draining_scopes.add(scope.lease_id)
-        if not await asyncio.shield(resource.close(host.config.timeout_seconds)):
+        try:
             draining_scopes.add(scope.lease_id)
-            if completed:
-                raise RuntimeError("selected request cleanup pending")
-        elif not resource.failed:
-            draining_scopes.discard(scope.lease_id)
-        if resource.failed and completed:
-            raise RuntimeError("selected request failed") from resource.failure
-        if resource.refusal is not None and completed:
-            raise resource.refusal
+            if not await asyncio.shield(resource.close(host.config.timeout_seconds)):
+                draining_scopes.add(scope.lease_id)
+                if completed:
+                    raise RuntimeError("selected request cleanup pending")
+            elif not resource.failed:
+                draining_scopes.discard(scope.lease_id)
+            if resource.failed and completed:
+                raise RuntimeError("selected request failed") from resource.failure
+            if resource.refusal is not None and completed:
+                raise resource.refusal
+        finally:
+            # A scope already released keeps no draining entry.
+            if resources.get(scope.lease_id) is not resource:
+                draining_scopes.discard(scope.lease_id)
 
 
 class SelectedSession:
@@ -257,7 +270,12 @@ class SelectedSession:
         task = self._task
         if task is None:
             return True
-        _done, pending = await asyncio.wait({task}, timeout=timeout)
+        try:
+            _done, pending = await asyncio.wait({task}, timeout=timeout)
+        finally:
+            if not task.done():  # given up on: nobody else will read its error
+                task.remove_done_callback(_log_late_failure)
+                task.add_done_callback(_log_late_failure)
         if pending:
             task.cancel()
             return False

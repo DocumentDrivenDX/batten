@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -39,6 +40,8 @@ class Services:
         self.release = asyncio.Event()
         self.started = asyncio.Event()
         self.cleaned = False
+        self.cleanup: asyncio.Task[object] | None = None
+        self.error: Exception | None = None
 
     async def check(self, actor: Actor, operation: str) -> bool:
         return True
@@ -67,11 +70,14 @@ class Services:
 
     @asynccontextmanager
     async def open_request(self, scope: ExecutionScope) -> AsyncGenerator[None]:
+        self.cleanup = asyncio.current_task()
         try:
             yield
         finally:
             await _wait_through_cancellation(self.release)
             self.cleaned = True
+            if self.error is not None:
+                raise self.error
 
     async def invoke_selected(
         self, call: OperationCall, selection: object
@@ -91,10 +97,12 @@ async def services() -> AsyncGenerator[Services]:
         services.release.set()  # a failed test must not leave the loop waiting
 
 
-async def _host(services: Services) -> Host:
+async def _host(services: Services, timeout: float = 0.05) -> Host:
+    """A blocked cleanup outlasts any `timeout`. The clock stands still, so a scope
+    never expires, however slow the machine."""
     host = Host(
-        HostConfig(ARTIFACT, (Operation("read", False),), 1, 0.05, PINS),
-        HostServices(services, services, services),
+        HostConfig(ARTIFACT, (Operation("read", False),), 1, timeout, PINS),
+        HostServices(services, services, services, monotonic=lambda: 0.0),
     )
     await host.start()
     assert await host.admit(ARTIFACT)
@@ -107,9 +115,11 @@ async def _scope(host: Host) -> ExecutionScope:
     )
 
 
-async def _settle() -> None:
-    for _ in range(10):
-        await asyncio.sleep(0)
+async def _end_cleanup(services: Services) -> None:
+    services.release.set()
+    assert services.cleanup is not None
+    # The host's callbacks were added first, so they have run when this returns.
+    await asyncio.wait({services.cleanup})
 
 
 async def _assert_one_slot_again(host: Host, closed: ExecutionScope) -> None:
@@ -135,8 +145,7 @@ async def test_a_slot_returns_when_a_cleanup_slower_than_both_attempts_ends(
     with pytest.raises(RuntimeError, match="scope limit"):
         await _scope(host)
 
-    services.release.set()
-    await _settle()
+    await _end_cleanup(services)
 
     assert services.cleaned
     await _assert_one_slot_again(host, scope)
@@ -157,7 +166,6 @@ async def test_a_slot_returns_when_a_call_outlasting_its_scope_ends(
 
     services.release.set()
     await asyncio.wait({call})
-    await _settle()
 
     await _assert_one_slot_again(host, scope)
 
@@ -178,8 +186,7 @@ async def test_a_slot_returns_when_the_caller_stops_waiting_for_the_close(
     with pytest.raises(RuntimeError, match="scope limit"):
         await _scope(host)
 
-    services.release.set()
-    await _settle()
+    await _end_cleanup(services)
 
     await _assert_one_slot_again(host, scope)
 
@@ -193,11 +200,56 @@ async def test_a_cleanup_that_never_ends_keeps_its_slot_and_holds_shutdown(
         async with host.open_selected_session(scope, consistency="request-snapshot-1"):
             pass
     assert (await host.close_scope(scope)).state == "draining"
-    await asyncio.sleep(0.1)
+    assert (await host.close_scope(scope)).state == "draining"
     with pytest.raises(RuntimeError, match="scope limit"):
         await _scope(host)
     assert (await host.aclose()).state == "draining"
 
+    await _end_cleanup(services)
+    assert (await host.aclose()).state == "closed"
+
+
+async def test_a_released_scope_keeps_no_draining_entry(services: Services) -> None:
+    services.error = RuntimeError("fabricated cleanup failure")
     services.release.set()
-    await _settle()
+    host = await _host(services, timeout=60)
+    scope = await _scope(host)
+    with pytest.raises(RuntimeError, match="selected request failed"):
+        async with host.open_selected_session(scope, consistency="request-snapshot-1"):
+            assert (await host.close_scope(scope)).state == "closed"
+    assert not host._draining_scopes
+
+
+async def test_an_error_from_a_cleanup_that_ends_late_is_logged_once(
+    services: Services, caplog: pytest.LogCaptureFixture
+) -> None:
+    services.error = RuntimeError("fabricated cleanup failure")
+    host = await _host(services)
+    scope = await _scope(host)
+    with pytest.raises(RuntimeError, match="cleanup pending"):
+        async with host.open_selected_session(scope, consistency="request-snapshot-1"):
+            pass
+    assert (await host.close_scope(scope)).state == "draining"
+
+    await _end_cleanup(services)
+
+    logged = [r for r in caplog.records if r.name == "batten.runtime"]
+    assert [(r.levelno, r.exc_info and r.exc_info[1]) for r in logged] == [
+        (logging.ERROR, services.error)
+    ]
+
+
+async def test_a_scope_that_only_shutdown_gave_up_on_is_released(
+    services: Services,
+) -> None:
+    host = await _host(services)
+    scope = await _scope(host)
+    async with host.open_selected_session(scope, consistency="request-snapshot-1"):
+        assert (await host.aclose()).state == "draining"
+        assert host._scopes
+
+        await _end_cleanup(services)
+
+        assert not host._scopes and not host._scope_resources
+    assert not host._draining_scopes
     assert (await host.aclose()).state == "closed"
