@@ -1,5 +1,6 @@
 """The bundled worker's database-local release pin and migration lock."""
 
+import os
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from pathlib import Path
@@ -7,10 +8,11 @@ from typing import Any
 
 import psycopg
 from pgserver.postgres_server import PostgresServer, get_server
+from pgserver.utils import process_is_running
 
 from . import settled
 from ._additive import apply_additions
-from .prepared import GuardedPostgres, tables_digest
+from .prepared import GuardedPostgres, PreparedCommand, tables_digest
 
 _LOCK = 170087
 _DATABASE_PIN = "database-managed"
@@ -66,41 +68,64 @@ def _adopt(db: psycopg.Connection[Any], data: Path) -> None:
 def readmit(
     db: psycopg.Connection[Any],
     data: Path,
-    digest: str,
+    command: PreparedCommand,
     ddl: Sequence[str],
     grant: Callable[[psycopg.Connection[Any]], None],
     verify: Callable[[psycopg.Connection[Any]], None],
+    check_snapshot: Callable[[psycopg.Connection[Any]], None],
+    check_hosts: Callable[[], None],
 ) -> None:
     lock(db, shared=False)
+    check_hosts()
     _adopt(db, data)
     deployment = tables_digest(ddl)
 
     def show(changes: list[str]) -> None:
         print(
-            f"Readmit {digest}: {', '.join(changes) or 'tables unchanged'}", flush=True
+            f"Readmit {command.digest} (includes worker and app authorization): "
+            f"{', '.join(changes) or 'tables unchanged'}",
+            flush=True,
         )
-
-    def retire_legacy_pin() -> None:
-        # The old binary only understands the file. Disable its start before any
-        # schema commit, after the old release pin is durable in PostgreSQL.
-        installed = data / "prepared.sha256"
-        pending = installed.with_suffix(".sha256.new")
-        pending.write_text(_DATABASE_PIN)
-        pending.replace(installed)
 
     with db.transaction():
         verify(db)
-        if db.execute(
-            "SELECT tables_digest FROM batten_guard.local_release"
-        ).fetchone() == (deployment,):
-            show([])
-        else:
-            apply_additions(db, ddl, grant, show)
-        retire_legacy_pin()
+        apply_additions(db, ddl, grant, show)
+        check_snapshot(db)
+        _retire_legacy_pins(data)
+        check_hosts()
         db.execute(
             "UPDATE batten_guard.local_release SET digest = %s, tables_digest = %s",
-            (digest, deployment),
+            (command.digest, deployment),
         )
+
+
+def _retire_legacy_pins(data: Path) -> None:
+    # Invalidate legacy --readmit first. The old release pin is already durable
+    # in PostgreSQL, so a crash during either rename leaves a valid DB pin.
+    for name in ("tables.sha256", "prepared.sha256"):
+        installed = data / name
+        if installed.read_text() == _DATABASE_PIN:
+            continue
+        pending = installed.with_suffix(".sha256.new")
+        with pending.open("w") as file:
+            file.write(_DATABASE_PIN)
+            file.flush()
+            os.fsync(file.fileno())
+        pending.replace(installed)
+    if os.name == "posix":
+        directory = os.open(data, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+
+def _check_hosts(server: PostgresServer) -> None:
+    if any(
+        pid != os.getpid() and process_is_running(pid)
+        for pid in server.global_process_id_list.get()
+    ):
+        raise ValueError("the local store is in use; stop the host before re-admission")
 
 
 class AdmittedPostgres(GuardedPostgres):
@@ -130,10 +155,12 @@ class AdmittedPostgres(GuardedPostgres):
                 readmit(
                     db,
                     self.data,
-                    self.command.digest,
+                    self.command,
                     ddl,
                     self._grant_mutations,
                     self._verify_profile,
+                    self._check_snapshot,
+                    lambda: _check_hosts(server),
                 )
         except psycopg.Error as error:
             raise ValueError(
@@ -142,6 +169,9 @@ class AdmittedPostgres(GuardedPostgres):
 
     def _verify_profile(self, db: psycopg.Connection[Any]) -> None:
         """Check the worker-specific store structures before changing the release."""
+
+    def _check_snapshot(self, db: psycopg.Connection[Any]) -> None:
+        """Check the incoming worker can still read the store before committing."""
 
     def _prepare(self) -> None:
         if self._local_lifetime is not None:

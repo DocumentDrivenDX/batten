@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -176,7 +177,8 @@ def test_optional_field_and_new_table_keep_sharing_identity_and_version(
         tmp_path,
         "new",
         FIELDS + ", note text",
-        "CREATE TABLE app_data.team (id text PRIMARY KEY, sharing_id text REFERENCES app_data.sharing(id))",
+        "CREATE TABLE app_data.team (id text PRIMARY KEY)",
+        "GRANT SELECT ON app_data.team TO batten_guard_runner",
         "GRANT UPDATE (note) ON app_data.sharing TO batten_guard_runner",
         record_fields=("id", "version", "note"),
     )
@@ -187,9 +189,9 @@ def test_optional_field_and_new_table_keep_sharing_identity_and_version(
     assert snapshot(old) == [ROW]
     migrated = run([*new, "--readmit", *pins])
     assert migrated.returncode == 0, migrated.stdout + migrated.stderr
-    assert (
-        f"Readmit {pins[1]}: add table team, add field sharing.note" in migrated.stdout
-    )
+    assert 'CREATE TABLE "app_data"."team"' in migrated.stdout
+    assert 'ALTER TABLE "app_data"."sharing" ADD COLUMN "note"' in migrated.stdout
+    assert "GRANT UPDATE" in migrated.stdout
     assert snapshot(new) == [{**ROW, "note": None}]
     assert "installed release digest differs" in run(old).stderr
     _, old_pins = release(tmp_path, "old", FIELDS)
@@ -203,14 +205,19 @@ def test_optional_field_and_new_table_keep_sharing_identity_and_version(
 
 
 def test_default_and_unchanged_tables(tmp_path: Path, old: list[str]) -> None:
-    new, pins = release(
-        tmp_path, "default", FIELDS + ", visibility text DEFAULT 'private' NOT NULL"
+    fields = (
+        FIELDS
+        + """, visibility text COLLATE "C" DEFAULT ('private'::text COLLATE "C") NOT NULL"""
     )
+    new, pins = release(tmp_path, "default", fields)
     expected = [{**ROW, "visibility": "private"}]
-    assert snapshot([*new, "--readmit", *pins]) == expected
-    same, pins = release(
-        tmp_path, "same", FIELDS + ", visibility text DEFAULT 'private' NOT NULL"
+    admitted = run([*new, "--readmit", *pins])
+    assert admitted.returncode == 0, admitted.stderr
+    assert (
+        """DEFAULT ('private'::text COLLATE "C")""" in admitted.stdout.splitlines()[0]
     )
+    assert snapshot(new) == expected
+    same, pins = release(tmp_path, "same", fields)
     assert snapshot([*same, "--readmit", *pins]) == expected
 
 
@@ -237,7 +244,7 @@ def test_default_and_unchanged_tables(tmp_path: Path, old: list[str]) -> None:
         ),
         (
             FIELDS + ", rank integer DEFAULT 0 NOT NULL CHECK (rank > 0)",
-            "sharing.rank: existing rows violate",
+            "sharing.rank: key or constraint changed",
         ),
     ],
 )
@@ -347,6 +354,71 @@ def test_write_keeps_a_full_table_readable(tmp_path: Path) -> None:
     assert run(delete).returncode == 0
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE batten_previous_data.sharing SET version = 999",
+        "DELETE FROM batten_previous_data.sharing",
+        "DELETE FROM batten_guard.receipts",
+        "GRANT ALL ON batten_guard.receipts TO PUBLIC",
+        "COMMIT; SELECT 1/0",
+        "CREATE TABLE app_data.extra (id text); SELECT 1",
+        "CREATE TABLE app_data.stashed AS SELECT * FROM batten_previous_data.sharing",
+        "CREATE TABLE app_data.stashed (id) AS SELECT (1) WHERE FALSE",
+    ],
+)
+def test_readmission_refuses_statements_outside_install_ddl(
+    tmp_path: Path, old: list[str], statement: str
+) -> None:
+    new, pins = release(tmp_path, "new", FIELDS + ", note text", statement)
+    result = run([*new, "--readmit", *pins])
+    assert result.returncode == 1 and "install statement" in result.stderr
+    assert snapshot(old) == [ROW]
+
+
+def test_legacy_readmission_cannot_reuse_the_old_tables_pin(
+    tmp_path: Path, old: list[str]
+) -> None:
+    _, old_pins = release(tmp_path, "old", FIELDS)
+    new, pins = release(tmp_path, "new", FIELDS + ", note text")
+    assert snapshot([*new, "--readmit", *pins]) == [{**ROW, "note": None}]
+    legacy_table_pin = (tmp_path / "store" / "tables.sha256").read_text()
+    old_statements = json.loads(Path(old_pins[3]).read_text())["statements"]
+    assert legacy_table_pin != digest(json.dumps(old_statements).encode())
+    assert not re.fullmatch("[0-9a-f]{64}", legacy_table_pin)
+    assert run(old).returncode == 1
+
+
+def test_readmission_refuses_an_open_legacy_host(
+    tmp_path: Path, old: list[str]
+) -> None:
+    new, pins = release(tmp_path, "new", FIELDS + ", note text")
+    script = """
+import sys
+from pathlib import Path
+from pgserver import get_server
+with get_server(Path(sys.argv[1]) / "pgdata") as server:
+    print("legacy server open", flush=True)
+    sys.stdin.readline()
+"""
+    with subprocess.Popen(
+        command([str(tmp_path / "store")], script),
+        env=environment(),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as child:
+        assert child.stdout is not None
+        try:
+            assert child.stdout.readline().strip() == "legacy server open"
+            result = run([*new, "--readmit", *pins])
+            assert result.returncode == 1 and "store is in use" in result.stderr
+        finally:
+            child.communicate(timeout=30)
+    assert snapshot(old) == [ROW]
+
+
 def _large_store(tmp_path: Path) -> tuple[list[str], str]:
     fields = FIELDS + ", memo text NOT NULL"
     rows = [{"id": f"{i:04}", "version": 7, "memo": "x" * 4140} for i in range(990)]
@@ -362,4 +434,16 @@ def test_write_keeps_snapshot_below_byte_limit(tmp_path: Path) -> None:
     rejected = run(operation(args, "add", '{"memoSize":75000}'))
     assert rejected.returncode == 1
     assert json.loads(rejected.stdout)["code"] == "STORE_LIMIT_EXCEEDED"
+    assert len(snapshot(args)) == 990
+
+
+def test_readmission_keeps_snapshot_below_byte_limit(tmp_path: Path) -> None:
+    args, fields = _large_store(tmp_path)
+    new, pins = release(
+        tmp_path,
+        "larger",
+        fields + f", note text DEFAULT '{'x' * 80}' NOT NULL",
+    )
+    refused = run([*new, "--readmit", *pins])
+    assert refused.returncode == 1 and "worker inputs exceed limit" in refused.stderr
     assert len(snapshot(args)) == 990

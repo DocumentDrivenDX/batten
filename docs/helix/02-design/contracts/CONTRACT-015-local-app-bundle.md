@@ -148,23 +148,30 @@ manifest.json via --prepared-sha256, and the approved install plan via
 Afterward, batten run FILE starts the app on loopback using the installed
 admission. Stop the running host before re-admission. Use `--readmit` with the
 new manifest's reviewed digest and the approved PostgreSQL install plan and its
-digest. The host prints the proposed additions and the release digest before
-applying them. A build may leave the tables unchanged, add a table, or add a
-nullable field or a required field with a storage default. Existing tables,
-fields, types, keys and rules must be preserved. Refusals identify the affected
-table and, where applicable, field. New tables start empty. Existing rows keep
-their keys and version fields, with null or the declared default for added fields.
+digest. The host prints the generated DDL, including literal defaults and grants,
+before applying it. The reviewed manifest also authorizes the incoming worker
+and its application access rules. Batten does not compare the behavior of two
+workers. A build may keep the tables unchanged, add a plain table with primary
+or unique keys, or add a nullable field or a required field with a literal
+storage default. Re-admission refuses advanced rules for added tables or fields,
+such as RLS, foreign keys and check constraints. Existing fields, types, keys and
+database rules must be preserved. Refusals
+identify the affected table and field when applicable. New tables start empty.
 
-The local worker's install plan contains SQL for `app_data` and has no UMF
-migration history or installation reference. The deployed UMF migration runner
-requires both. The local host compares the approved SQL's PostgreSQL catalog
-with the installed catalog and uses the same forward-only transactional approach
-as deployed stores. DDL and the new release pin commit in the same PostgreSQL
-transaction. Older stores adopt their current file pin before their first
-re-admission. Batten versions that only understand the file pin refuse a
-database-managed store. After an additive upgrade, a plain start with the old bundle
-refuses on its release pin and re-admitting it refuses on the missing table or
-field. To return to the earlier schema, restore a pre-upgrade backup.
+Bundled stores have no deployed UMF migration history or installation
+reference. Batten interprets the supported install statements in a disposable
+PostgreSQL cluster with no application data. It generates the additions from
+that catalog and runs them on the store as its non-login application owner.
+Batten checks that the original rows and their version marks are unchanged
+and that the incoming worker's snapshot fits the 1,000-row-per-table and 4 MiB
+limits. A write that would cross either limit rolls back.
+
+DDL and the incoming release pin commit in one PostgreSQL transaction.
+Re-admission refuses an open store, including when an older host opened it.
+Both legacy file pins are retired so older Batten versions refuse to start
+or re-admit a database-managed store. The current Batten also refuses the
+older bundle after a schema upgrade. To return to the earlier schema, restore
+a pre-upgrade backup.
 
 Bundled worker execution is limited to this explicitly trusted local profile.
 
