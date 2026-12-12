@@ -18,8 +18,8 @@ ddx:
 
 # SD-009: Reading through GraphQL in the browser, with a generated TypeScript client
 
-**Status**: Design for approval. Nothing in it is built. "Today" means behaviour run on
-2026-12-12 with the desk's in-memory table.
+**Status**: Design for approval. Jobs 1 to 3 in section 6 are built; 4 to 7 are not. "Today"
+means behaviour run on 2026-12-12, before job 1, with the desk's in-memory table.
 
 ## 1. Scope
 
