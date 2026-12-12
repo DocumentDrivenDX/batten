@@ -26,8 +26,9 @@ class GraphqlOperation:
 class GraphqlExposure:
     """Artifact pins and the operations a host may serve at its GraphQL route.
 
-    `source_digest` matches the admitted native inventory. `api_digest` is the
-    value clients send in `x-lintel-api`. Field names are record elements.
+    `source_digest` is the SHA-256 of the published operation inventory. It is
+    not a Weft or UMF artifact. `api_digest` is the value clients send in
+    `x-lintel-api`. Field names are record elements.
     """
 
     source_digest: str

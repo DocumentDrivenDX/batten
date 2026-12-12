@@ -106,8 +106,8 @@ def _applied() -> dict[str, object]:
     }
 
 
-def desk(tmp_path: Path) -> tuple[LocalRuntime, Memory]:
-    memory = Memory()
+def desk(tmp_path: Path, memory: Memory | None = None) -> tuple[LocalRuntime, Memory]:
+    memory = memory or Memory()
     definition = application(MODEL, ASSETS)
 
     def execution(_tables: object, subjects: Mapping[str, str]) -> ApprovalOperations:
@@ -170,7 +170,7 @@ def test_allowed_read_and_submit(tmp_path: Path) -> None:
         "invocationKey": KEY,
         "durability": "committed",
     }
-    assert "get_request" in memory.calls and "submit_request" in memory.calls
+    assert memory.calls == ["list_requests", "submit_request"]
 
 
 def test_decide_without_permission_never_reaches_the_table(tmp_path: Path) -> None:
@@ -260,6 +260,7 @@ def test_audit_records_the_success_and_the_refusal(tmp_path: Path) -> None:
 
     assert seen("submit", "succeeded", True)
     assert seen("decide", "denied", True)
+    assert not seen("decide", "started", True)
 
 
 def test_host_starts_when_the_lintel_extra_is_missing(tmp_path: Path) -> None:
@@ -299,7 +300,8 @@ def test_host_starts_when_the_lintel_extra_is_missing(tmp_path: Path) -> None:
 
 
 async def test_plain_string_results_stay_unwrapped() -> None:
-    operations = ApprovalOperations(Memory(), {"approval_alex": "alex"})
+    memory = Memory()
+    operations = ApprovalOperations(memory, {"approval_alex": "alex"})
     actor = Actor("alex")
     listed = await operations.invoke(OperationCall("list", {}, actor))
     submitted = await operations.invoke(
@@ -308,3 +310,129 @@ async def test_plain_string_results_stay_unwrapped() -> None:
     rows = cast(list[dict[str, str]], listed.result["rows"])
     assert rows[0]["owner"] == "alex"
     assert set(submitted.result) == {"recovered", "durability"}
+    wrapped = await operations.invoke(
+        OperationCall("submit", {"title": {"string": "Hello"}}, actor, OTHER)
+    )
+    assert wrapped.status == "invalid"
+    assert memory.calls == ["list_requests", "submit_request"]
+
+
+def test_rest_rejects_wrapped_inputs(tmp_path: Path) -> None:
+    runtime, memory = desk(tmp_path)
+    headers = {"origin": ORIGIN}
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        cookie = runtime.identities.login("alex")
+        http.cookies.set("batten_local", str(cookie), path="/")
+        wrapped = http.post(
+            "/apps/approval-desk/api/operations/submit",
+            json={"inputs": {"title": {"string": "Hello"}}, "key": KEY},
+            headers=headers,
+        )
+        plain = http.post(
+            "/apps/approval-desk/api/operations/submit",
+            json={"inputs": {"title": "Hello"}, "key": OTHER},
+            headers=headers,
+        )
+    assert wrapped.status_code == 400
+    assert wrapped.json()["status"] == "invalid"
+    assert plain.status_code == 200
+    assert plain.json()["result"] == {"recovered": False, "durability": "committed"}
+    assert memory.calls == ["submit_request"]
+
+
+def test_body_and_query_shape_are_bounded(tmp_path: Path) -> None:
+    runtime, memory = desk(tmp_path)
+    wide = json.dumps({"query": "query { __typename }" + (" " * (200 * 1024))}).encode()
+    aliases = "query { " + " ".join(f"a{i}: __typename" for i in range(9)) + " }"
+    deep = "query { a { b { c { d { e { f { g { h } } } } } } } }"
+    costly = 'query { request(id: "x") { ' + " ".join(["id"] * 32) + " } }"
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        cookie = runtime.identities.login("alex")
+        http.cookies.set("batten_local", str(cookie), path="/")
+        huge = http.post(
+            "/apps/approval-desk/graphql",
+            content=wide,
+            headers={
+                "origin": ORIGIN,
+                "content-type": "application/json",
+                "x-lintel-api": API_DIGEST,
+            },
+        )
+        refused = [post(http, cookie, query) for query in (aliases, deep, costly)]
+    assert len(wide) > 65536
+    assert huge.status_code == 400
+    assert huge.json()["errors"][0]["extensions"]["code"] == "INVALID"
+    assert [item.status_code for item in refused] == [400, 400, 400]
+    assert [codes(item.json()) for item in refused] == [{"LIMIT"}, {"LIMIT"}, {"LIMIT"}]
+    assert memory.calls == []
+
+
+class Moving(Memory):
+    async def execute(
+        self,
+        actor: Actor,
+        operation: str,
+        inputs: Mapping[str, object],
+        *,
+        key: str | None,
+        phase: str,
+        mutation: bool,
+    ) -> Mapping[str, object]:
+        if operation != "list_requests":
+            return await super().execute(
+                actor, operation, inputs, key=key, phase=phase, mutation=mutation
+            )
+        self.calls.append(operation)
+        copied = [dict(row) for row in self.rows]
+        self.rows[0]["title"] = "Changed"
+        return {"table": {"rows": copied, "cursor": None}}
+
+
+def test_one_request_shares_one_list(tmp_path: Path) -> None:
+    runtime, memory = desk(tmp_path, Moving())
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        cookie = runtime.identities.login("alex")
+        first = post(http, cookie, READ, {"id": SEED["id"]}).json()
+        second = post(http, cookie, READ, {"id": SEED["id"]}).json()
+    assert first["data"]["request"]["title"] == "Lunch"
+    assert first["data"]["requests"]["edges"][0]["node"]["title"] == "Lunch"
+    assert second["data"]["request"]["title"] == "Changed"
+    assert memory.calls == ["list_requests", "list_requests"]
+
+
+def test_each_permission_check_stops_the_table(tmp_path: Path) -> None:
+    runtime, memory = desk(tmp_path)
+    original = runtime.identities.check
+    seen = {"decide": 0}
+
+    async def check(actor: Actor, operation: str) -> bool:
+        if operation != "decide":
+            return await original(actor, operation)
+        seen["decide"] += 1
+        return seen["decide"] == 1
+
+    setattr(runtime.identities, "check", check)
+    variables = {
+        "id": SEED["id"],
+        "revision": SEED["revision"],
+        "decision": "approved",
+        "key": OTHER,
+    }
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        refused = post(
+            http, runtime.identities.login("blake"), DECIDE, variables
+        ).json()
+    frames = [
+        json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()
+    ]
+    audits = [frame for frame in frames if frame["type"] == "audit"]
+    assert "DENIED" in codes(refused)
+    assert refused["data"] is None
+    assert "decide_request" not in memory.calls
+    assert seen["decide"] == 2
+    decide = {
+        frame["status"]
+        for frame in audits
+        if frame["actor"] == "blake" and frame["operation"] == "decide"
+    }
+    assert {"started", "denied"} <= decide

@@ -1,7 +1,8 @@
-"""Fabricated native inventory so Lintel can pin operations without a query compiler.
+"""Native inventory so Lintel can admit the desk's operations.
 
-The approval model is a table deployment, not generated-read-algebra/8, so this
-inventory is not executable SQL. Resolvers still dispatch through the host.
+This table deployment has no Weft generated artifact. Every digest below is the
+SHA-256 of the value this module declares beside it. None of them is a UMF
+source tree, a Weft build, or a receipt. The SQL is `SELECT 1` and is not run.
 """
 
 from __future__ import annotations
@@ -74,7 +75,7 @@ def native_source(
     }
     return {
         "version": "umf.native-table-source/1",
-        "bundleDigest": "c" * 64,
+        "bundleDigest": digest([list(item) for item in operations]),
         "sourceDigest": source,
         "configurationDigest": digest(configuration),
         "configuration": configuration,
@@ -109,7 +110,8 @@ def _manifest(
     files: GeneratedFiles,
     programs: dict[str, dict[str, str]],
 ) -> tuple[GeneratedManifest, TrustedArtifactRef, TargetBinding]:
-    target = TargetBinding("postgresql18", "pg18/1", "18", "d" * 64)
+    binding = digest(["postgresql18", "pg18/1", "18"])
+    target = TargetBinding("postgresql18", "pg18/1", "18", binding)
     payload: dict[str, object] = {
         "version": "weft.generated-execution/1",
         "artifactId": module,
@@ -118,15 +120,15 @@ def _manifest(
             "coreVersion": "0.10.0",
             "sha256": source,
             "moduleIds": [module],
-            "bundleInputDigest": "e" * 64,
+            "bundleInputDigest": digest([module, source]),
         },
         "generator": {
             "umfDistribution": "umf-core",
             "umfVersion": "0.10.0",
-            "umfSourceDigest": "1" * 64,
+            "umfSourceDigest": digest(["umf-core", "0.10.0", source]),
             "weftDistribution": "weft-sql",
             "weftVersion": "0.4.54",
-            "weftSourceDigest": "2" * 64,
+            "weftSourceDigest": digest(["weft-sql", "0.4.54", source]),
             "abi": "weft.generated-execution/1",
         },
         "executor": {
@@ -146,12 +148,13 @@ def _manifest(
         "inventory": dict(files.inventory),
     }
     payload_digest = digest(payload)
+    receipt = digest([payload_digest, source])
     manifest = {
         **payload,
         "provenance": {
-            "receiptDigest": "3" * 64,
-            "issuer": "fabricated-build",
-            "buildId": "fixture",
+            "receiptDigest": receipt,
+            "issuer": "batten-approval-desk",
+            "buildId": "inventory",
         },
     }
     artifact_digest = digest(manifest)
@@ -159,13 +162,13 @@ def _manifest(
     trusted = TrustedArtifactRef(
         module,
         artifact_digest,
-        "3" * 64,
+        receipt,
         payload_digest,
         source,
         target.binding_digest,
         files.inventory,
-        "fabricated-build",
-        "fixture",
+        "batten-approval-desk",
+        "inventory",
     )
     return GeneratedManifest.from_json(canonical(manifest)), trusted, target
 

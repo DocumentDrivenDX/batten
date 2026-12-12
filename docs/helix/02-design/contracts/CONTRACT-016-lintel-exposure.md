@@ -83,11 +83,21 @@ the desk already admits: `list`, `get`, `submit`, `edit` and `decide` (native
 `x-lintel-api` itself. The document is the desk SDL. It is not Lintel's
 `create_router` output and it is not a `lintel.prepared-api/5` document. The
 native table passed to `LintelExecution` is an admitted inventory pin (`SELECT 1`
-programs for the two reads); the route does not execute that SQL. The exposure
-lists no record roots, so the route opens a host selected session at
-`request-snapshot-1` around each query. `HostConfig.selected_capabilities`
-carries that pin only when an exposure is set. HTTP operation calls, which have
-no scope, are unchanged.
+programs for the two reads); the route does not execute that SQL. Its digests,
+including the exposure `source_digest`, are SHA-256 hashes of the values this
+inventory declares. They are not a UMF source tree, a Weft build, or a receipt.
+The exposure lists no record roots, so the route opens a host selected session
+at `request-snapshot-1` around each query. For that consistency, reads in one
+request share one `list_requests` result: a later read in the same request does
+not see a commit made after that list, and a later request does. This is not a
+database transaction. Mutations do not read that result. `HostConfig.selected_capabilities`
+carries the pin only when an exposure is set. The GraphQL body stops at the
+host `max_body_bytes` (a larger body is HTTP 400 `INVALID`). A query deeper
+than 7, with more than 8 aliases, or with more than 32 fields is HTTP 400
+`LIMIT`. HTTP operation calls have no scope. They still accept only plain
+strings and still return `{recovered, durability}`. A `{string: ...}` input is
+invalid on that route; a scoped call, which is how GraphQL submits a command,
+may use it.
 
 ## Open Questions
 

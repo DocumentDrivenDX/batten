@@ -36,7 +36,12 @@ What to know before using it:
 - The approval desk sets `LocalApplication.graphql` (`GraphqlExposure` and
   `GraphqlOperation`, public on `batten.hosting.local`). With the extra installed,
   the host mounts `/apps/approval-desk/graphql` for `list`, `get`, `submit`,
-  `edit` and `decide`. The session cookie stays on `/apps/approval-desk/api`.
+  `edit` and `decide`. `source_digest` is the SHA-256 of that operation inventory,
+  not a Weft or UMF artifact. The session cookie stays on `/apps/approval-desk/api`.
+  The GraphQL body uses the host's `max_body_bytes`. A query is refused past depth
+  7, 8 aliases, or 32 fields. Reads in one request share one `list_requests`
+  result; that is one list, not a database transaction. HTTP operations are
+  unchanged: plain strings in, `{recovered, durability}` out.
   A prepared API document and a TypeScript Relay client are not built (see the
   [roadmap](../../ROADMAP.md)). The tests under `tests/runtime/` exercise the
   adapter against fixtures; `tests/local/test_approval_graphql.py` exercises the

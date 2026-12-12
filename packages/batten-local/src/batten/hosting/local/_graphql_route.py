@@ -14,6 +14,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Mount
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from ._graphql_guard import QueryLimit, enforce, read_body
+
 SDL = """
 type Query {
   request(id: ID!): Request
@@ -31,8 +33,7 @@ type RequestConnection {
   edges: [RequestEdge!]!
   pageInfo: PageInfo!
 }
-type RequestEdge { cursor: String!  node: Request! }
-type PageInfo { hasNextPage: Boolean!  endCursor: String }
+type RequestEdge { cursor: String!  node: Request! } type PageInfo { hasNextPage: Boolean!  endCursor: String }
 type Mutation {
   submitRequest(title: String!, invocationKey: String!): CommandResult!
   editRequest(id: ID!, title: String!, revision: String!, invocationKey: String!): CommandResult!
@@ -209,11 +210,13 @@ def _kind(graphql: object, query: str, name: object) -> str:
             for node in operations
             if node.name is not None and node.name.value == name
         )
-    if chosen.operation == nodes.OperationType.MUTATION:
-        return "mutation"
-    if chosen.operation == nodes.OperationType.QUERY:
-        return "query"
-    raise ValueError("unsupported operation")
+    if chosen.operation not in {
+        nodes.OperationType.MUTATION,
+        nodes.OperationType.QUERY,
+    }:
+        raise ValueError("unsupported operation")
+    enforce(document)
+    return "mutation" if chosen.operation == nodes.OperationType.MUTATION else "query"
 
 
 def _variables(
@@ -231,14 +234,16 @@ def _variables(
 
 
 async def _document(
-    request: Request,
+    request: Request, maximum: int
 ) -> tuple[Mapping[str, object] | None, JSONResponse | None]:
     media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media != "application/json":
         return None, _error("INVALID", 415)
     try:
-        raw = await request.body()
+        raw = await read_body(request, maximum)
         body = json.loads(raw)
+    except QueryLimit:
+        return None, _error("INVALID", 400)
     except (UnicodeError, json.JSONDecodeError, ValueError):
         return None, _error("INVALID", 400)
     if (
@@ -367,6 +372,7 @@ def _endpoint(
             exposure,
             record,
             by_host,
+            maximum,
         )
         await response(scope, receive, send)
 
@@ -383,16 +389,17 @@ async def _answer(
     exposure: GraphqlExposure,
     record: object,
     by_host: Mapping[str, object],
+    maximum: int,
 ) -> JSONResponse:
-    body, problem = await _document(request)
-    if problem is not None or body is None:
+    body, problem = await _document(request, maximum)
+    variables, name = _variables(body) if body is not None else (None, None)
+    if problem is not None or body is None or variables is None:
         return problem or _error("INVALID", 400)
-    variables, name = _variables(body)
-    if variables is None:
-        return _error("INVALID", 400)
     try:
         scope = await getattr(ingress, "resolve_context")(request, exposure.api_digest)
         kind = _kind(graphql, str(body["query"]), body.get("operationName"))
+    except QueryLimit:
+        return _error("LIMIT", 400)
     except execution_error as error:
         return _error(getattr(error, "code", "BUSY"), 403)
     except (ValueError, StopIteration, getattr(graphql, "GraphQLError")):

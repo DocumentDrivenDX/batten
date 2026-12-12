@@ -1,34 +1,44 @@
-"""GraphQL pins for the approval desk. The native digest is an inventory pin, not Weft algebra."""
+"""GraphQL pins for the approval desk. The source digest hashes this inventory."""
 
 from __future__ import annotations
 
 import hashlib
+import json
 
 from batten.hosting.local import GraphqlExposure, GraphqlOperation
 
-SOURCE_DIGEST = "b" * 64
 API_DIGEST = hashlib.sha256(b"batten.approval-desk.graphql/1").hexdigest()
 FIELDS = ("id", "owner", "title", "state", "revision", "decided_by")
+OPERATIONS = (
+    ("approval", "list_requests", "list", False, ("connection",)),
+    ("approval", "get_request", "get", False, ("get_many",)),
+    ("approval", "submit_request", "submit", True, ()),
+    ("approval", "edit_request", "edit", True, ()),
+    ("approval", "decide_request", "decide", True, ()),
+)
+
+
+def source_digest() -> str:
+    """SHA-256 of the operations this route publishes. Not a Weft or UMF artifact."""
+    body = {
+        "fields": FIELDS,
+        "operations": OPERATIONS,
+        "record": ("approval", "Request"),
+    }
+    encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def graphql_exposure() -> GraphqlExposure:
-    reads = (
-        GraphqlOperation("approval", "list_requests", "list", False, ("connection",)),
-        GraphqlOperation("approval", "get_request", "get", False, ("get_many",)),
-    )
-    writes = tuple(
-        GraphqlOperation("approval", native, host, True)
-        for native, host in (
-            ("submit_request", "submit"),
-            ("edit_request", "edit"),
-            ("decide_request", "decide"),
-        )
+    operations = tuple(
+        GraphqlOperation(module, native, host, mutation, kinds)
+        for module, native, host, mutation, kinds in OPERATIONS
     )
     return GraphqlExposure(
-        SOURCE_DIGEST,
+        source_digest(),
         API_DIGEST,
         "approval",
         "Request",
         FIELDS,
-        reads + writes,
+        operations,
     )

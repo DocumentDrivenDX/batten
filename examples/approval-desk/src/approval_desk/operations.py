@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
@@ -9,6 +10,7 @@ from dataclasses import replace
 from typing import cast
 
 from batten.contracts import (
+    Actor,
     ExecutionScope,
     OperationCall,
     OperationOutcome,
@@ -58,11 +60,13 @@ def rows(value: object, subjects: Mapping[str, str]) -> list[dict[str, str]]:
     return result
 
 
-def text_of(value: object) -> str:
+def literal(value: object, scoped: bool) -> str:
+    """Plain strings are the HTTP contract. A scoped call may send `{string: ...}`."""
     if isinstance(value, str):
         return value
     if (
-        isinstance(value, Mapping)
+        scoped
+        and isinstance(value, Mapping)
         and set(value) == {"string"}
         and isinstance(value["string"], str)
     ):
@@ -73,10 +77,15 @@ def text_of(value: object) -> str:
 def read_inputs(call: OperationCall) -> tuple[dict[str, str], bool]:
     if call.operation not in REQUIRED or set(call.inputs) != REQUIRED[call.operation]:
         raise ValueError("undeclared operation or inputs")
-    wrapped = any(not isinstance(value, str) for value in call.inputs.values())
+    scoped = call.scope is not None
+    wrapped = bool(call.inputs) and all(
+        not isinstance(value, str) for value in call.inputs.values()
+    )
+    if wrapped and not scoped:
+        raise ValueError("invalid input")
     data: dict[str, str] = {}
     for name, value in call.inputs.items():
-        text = text_of(value).strip()
+        text = literal(value, scoped).strip()
         if not text or len(text) > (240 if name == "title" else 64):
             raise ValueError("invalid input")
         data[name] = text
@@ -103,7 +112,9 @@ def parameters(call: OperationCall) -> tuple[dict[str, object], dict[str, str], 
             uuid.NAMESPACE_URL, "batten.approval.request/" + str(call.key)
         ).hex
     if call.operation in {"edit", "decide"}:
-        data["expected_revision"] = text_of(call.inputs["revision"])
+        data["expected_revision"] = literal(
+            call.inputs["revision"], call.scope is not None
+        )
     if call.operation == "decide":
         data["state"] = data.pop("decision")
     return {name: {"string": value} for name, value in data.items()}, data, wrapped
@@ -112,6 +123,8 @@ def parameters(call: OperationCall) -> tuple[dict[str, object], dict[str, str], 
 class ApprovalOperations:
     def __init__(self, tables: TablePort, subjects: Mapping[str, str]):
         self.tables, self.subjects = tables, subjects
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._views: dict[str, list[dict[str, str]]] = {}
 
     def capabilities(self) -> Mapping[str, str]:
         return {"read.consistency": "request-snapshot-1"}
@@ -120,7 +133,15 @@ class ApprovalOperations:
     async def open_request(self, scope: ExecutionScope) -> AsyncGenerator[None]:
         if scope.consistency not in {None, "request-snapshot-1"}:
             raise ValueError("unsupported request consistency")
-        yield
+        if scope.consistency != "request-snapshot-1":
+            yield
+            return
+        self._locks[scope.lease_id] = asyncio.Lock()
+        try:
+            yield
+        finally:
+            self._locks.pop(scope.lease_id, None)
+            self._views.pop(scope.lease_id, None)
 
     async def prepare(self) -> None:
         await self.tables.prepare()
@@ -134,6 +155,17 @@ class ApprovalOperations:
             inputs, data, wrapped = parameters(call)
         except ValueError:
             return OperationOutcome("invalid", invocation, {}, "invalid")
+        if call.operation in {"list", "get"}:
+            view = await self._snapshot(call)
+            if view is not None:
+                shown = view
+                if call.operation == "get":
+                    shown = [row for row in view if row["id"] == data["id"]]
+                return OperationOutcome(
+                    "succeeded",
+                    invocation,
+                    {"rows": [dict(row) for row in shown], "cursor": None},
+                )
         native = await self.tables.execute(
             call.actor,
             OPERATIONS[call.operation],
@@ -168,6 +200,34 @@ class ApprovalOperations:
                 },
             )
         return self._mutation(table, invocation, data, wrapped)
+
+    async def _snapshot(self, call: OperationCall) -> list[dict[str, str]] | None:
+        scope = call.scope
+        if scope is None:
+            return None
+        lock = self._locks.get(scope.lease_id)
+        if lock is None:
+            return None
+        async with lock:
+            cached = self._views.get(scope.lease_id)
+            if cached is None:
+                cached = await self._load_rows(call.actor)
+                self._views[scope.lease_id] = cached
+            return cached
+
+    async def _load_rows(self, actor: Actor) -> list[dict[str, str]]:
+        native = await self.tables.execute(
+            actor,
+            OPERATIONS["list"],
+            {},
+            key=None,
+            phase="invoke",
+            mutation=False,
+        )
+        if "error" in native:
+            raise ValueError("snapshot unavailable")
+        table = object_value(native["table"])
+        return rows(table["rows"], self.subjects)
 
     async def invoke_selected(
         self, call: OperationCall, selection: Selection
