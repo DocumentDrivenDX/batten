@@ -14,7 +14,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Mount
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from ._graphql_guard import QueryLimit, enforce, query_errors, read_body
+from ._graphql_guard import QueryLimit, enforce, parse, query_errors, read_body
 
 SDL = """
 type Query {
@@ -195,7 +195,7 @@ def _schema(graphql: object) -> object:
 
 
 def _kind(graphql: object, query: str, name: object) -> str:
-    document = getattr(graphql, "parse")(query)
+    document = parse(graphql, query)
     nodes = getattr(graphql, "language").ast
     operations = [
         node
@@ -245,7 +245,7 @@ async def _document(
         body = json.loads(raw)
     except QueryLimit:
         return None, _error("INVALID", 400)
-    except (UnicodeError, json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return None, _error("INVALID", 400)
     if (
         not isinstance(body, dict)
@@ -391,6 +391,8 @@ async def _answer(
     by_host: Mapping[str, object],
     maximum: int,
 ) -> JSONResponse:
+    if request.headers.get("x-lintel-api") != exposure.api_digest:
+        return _error("API_MISMATCH", 412)
     body, problem = await _document(request, maximum)
     variables, name = _variables(body) if body is not None else (None, None)
     if problem is not None or body is None or variables is None:
@@ -404,8 +406,6 @@ async def _answer(
         return _error(getattr(error, "code", "BUSY"), 403)
     except (ValueError, StopIteration, getattr(graphql, "GraphQLError")):
         return _error("INVALID", 400)
-    if request.headers.get("x-lintel-api") != exposure.api_digest:
-        return _error("API_MISMATCH", 412)
     return await _execute(
         getattr(ingress, "host"),
         execution,

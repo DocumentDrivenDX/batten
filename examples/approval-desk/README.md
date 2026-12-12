@@ -56,8 +56,10 @@ With the `lintel` extra installed, the same host serves GraphQL at
 `batten_local` cookie explicitly (its path is `/apps/approval-desk/api`) and
 the header `x-lintel-api` equal to the SHA-256 of
 `batten.approval-desk.graphql/1`. The body stops at the host's
-`max_body_bytes`. A query deeper than 7, with more than 8 aliases, or with
-more than 32 fields is refused. The route opens a selected session with the ingress pin
+`max_body_bytes`. A query is refused past 500 tokens, 8 arguments on a
+field, 16 arguments in all, 16 variables, depth 7, 8 aliases, or 32 steps;
+each field, fragment use and inline fragment is one step. `__schema` and
+`__type` are refused; `__typename` is served. The route opens a selected session with the ingress pin
 `request-snapshot-1`. That pin is not a database snapshot. The desk does not
 freeze a page: `get` calls `get_request`, and `list` returns at most 13 rows
 so the page fits in 16384 bytes. Edges have no cursor. `endCursor` is the one

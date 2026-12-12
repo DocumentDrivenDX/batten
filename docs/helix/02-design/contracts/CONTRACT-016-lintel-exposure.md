@@ -108,14 +108,19 @@ also return BUSY.
 This is not a database transaction. Mutations do not share those reads. A
 later request sees later commits. `HostConfig.selected_capabilities` carries
 the pin only when an exposure is set. The GraphQL body stops at the host
-`max_body_bytes` (a larger body is HTTP 400 `INVALID`). A query deeper than 7,
-with more than 8 aliases, or with more than 32 fields is HTTP 400 `LIMIT`.
+`max_body_bytes` (a larger body is HTTP 400 `INVALID`). A different
+`x-lintel-api` is HTTP 412 `API_MISMATCH`, before the body is read. A query with
+more than 500 tokens, 8 arguments on a field, 16 arguments in all, 16
+variables, depth 7, 8 aliases, or 32 steps is HTTP 400 `LIMIT`; each field,
+fragment use and inline fragment is one step. Introspection is off: `__schema`
+and `__type` are HTTP 400 `INVALID`, and `__typename` is served.
 HTTP operation calls have no scope. They still accept only plain strings and
 still return `{recovered, durability}`. A `{string: ...}` input is invalid on
 that route. It is accepted only on a GraphQL scope (an API digest and
 `request-snapshot-1`). A hook opens a scope without those pins, so HTTP on a
 host that has hooks still rejects the wrapped form. An unexpected resolver
-exception is logged on the server and returned as `BUSY`.
+exception is logged on the server and returned as `BUSY`. A query or variables
+the schema does not accept are one `INVALID` error without the library's text.
 
 ## Open Questions
 
