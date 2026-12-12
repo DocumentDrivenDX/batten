@@ -141,10 +141,10 @@ def test_body_byte_limit(client: Client) -> None:
         "x-lintel-api": API_DIGEST,
     }
     at = http.post(
-        "/apps/approval-desk/graphql", content=body.ljust(4096), headers=headers
+        "/apps/approval-desk/api/graphql", content=body.ljust(4096), headers=headers
     )
     over = http.post(
-        "/apps/approval-desk/graphql", content=body.ljust(4097), headers=headers
+        "/apps/approval-desk/api/graphql", content=body.ljust(4097), headers=headers
     )
     assert at.status_code == 200
     _no(over, "INVALID")
@@ -204,7 +204,7 @@ def test_wrong_digest_skips_parse(
     for query in (READ, "{", _uses(33), "{ __schema { types { name } } }"):
         _no(post(http, cookie, query, digest="f" * 64), "API_MISMATCH", 412)
     unread = http.post(
-        "/apps/approval-desk/graphql",
+        "/apps/approval-desk/api/graphql",
         content=b"{",
         headers={"origin": ORIGIN, "content-type": "application/json"},
     )
@@ -286,7 +286,7 @@ def test_deeply_nested_body_is_a_bad_request(tmp_path: Path) -> None:
         cookie = str(runtime.identities.login("alex"))
         http.cookies.set("batten_local", cookie, path="/")
         response = http.post(
-            "/apps/approval-desk/graphql",
+            "/apps/approval-desk/api/graphql",
             content=b"[" * 200_000,
             headers={
                 "origin": ORIGIN,

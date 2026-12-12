@@ -7,7 +7,7 @@ designed but not built. Nothing here is a claim about the current release.
 
 - **Prepared Lintel API and a TypeScript Relay client.** With the `lintel` extra
   installed, the approval desk serves `list`, `get`, `submit`, `edit` and `decide`
-  at `/apps/approval-desk/graphql` through `LintelExecution` (CONTRACT-016). Host
+  at `/apps/approval-desk/api/graphql` through `LintelExecution` (CONTRACT-016). Host
   composition builds that route; generic core and ASGI code do not import Lintel
   or GraphQL, and resolvers do not call a table provider. Not built: a
   `lintel.prepared-api/5` document (prepare v1 rejects this UMF; v5 needs a

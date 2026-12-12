@@ -78,13 +78,14 @@ breaking change here.
 ## Approval desk
 
 `examples/approval-desk` sets `LocalApplication.graphql`. When the extra imports,
-the local host mounts `/apps/approval-desk/graphql` for the five host operations
+the local host mounts `/apps/approval-desk/api/graphql` for the five host operations
 the desk already admits: `list`, `get`, `submit`, `edit` and `decide` (native
 `list_requests`, `get_request`, `submit_request`, `edit_request`,
 `decide_request`). Resolvers call `LintelExecution.session`, which calls
 `host.invoke`. They do not call a table provider. The session cookie stays on
-`/apps/approval-desk/api`; a GraphQL client sends `batten_local` and
-`x-lintel-api` itself. The document is the desk SDL. It is not Lintel's
+`/apps/approval-desk/api`, which now covers the GraphQL address, so a standard
+cookie jar carries `batten_local` and the client still sends `x-lintel-api`.
+The document is the desk SDL. It is not Lintel's
 `create_router` output and it is not a `lintel.prepared-api/5` document. The
 native table passed to `LintelExecution` is an admitted inventory pin (`SELECT 1`
 programs for the two reads); the route does not execute that SQL. Its digests,
@@ -124,7 +125,7 @@ the schema does not accept are one `INVALID` error without the library's text.
 
 ## Open Questions
 
-1. Resolved for this mount: `/apps/approval-desk/graphql` exposes `list`, `get`,
+1. Resolved for this mount: `/apps/approval-desk/api/graphql` exposes `list`, `get`,
    `submit`, `edit` and `decide`. A prepared API 5 document, Relay global IDs
    and a TypeScript Relay client are not part of it.
 2. Whether exposure becomes a capability applications can require, with an interface ID.

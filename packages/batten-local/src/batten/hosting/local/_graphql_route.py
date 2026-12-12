@@ -11,9 +11,10 @@ from batten.hosting.local.graphql import GraphqlExposure, GraphqlOperation
 from batten.runtime import Host
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.routing import BaseRoute, Mount
+from starlette.routing import BaseRoute, get_route_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from ._exact_route import _ExactRoute
 from ._graphql_guard import QueryLimit, enforce, parse, query_errors, read_body
 
 SDL = """
@@ -53,14 +54,6 @@ class QueryContext:
         self.session: object = None
         self.by_host, self.record, self.key_id = by_host, record, key_id
         self.refusal: object = None
-
-
-def _route_path(scope: Scope) -> str:
-    path = str(scope.get("path", ""))
-    root = str(scope.get("root_path", ""))
-    if root and path.startswith(root):
-        path = path[len(root) :] or "/"
-    return path
 
 
 def _error(code: str, status: int) -> JSONResponse:
@@ -356,7 +349,7 @@ def _endpoint(
         if scope.get("type") != "http":
             await _error("INVALID", 404)(scope, receive, send)
             return
-        path = _route_path(scope)
+        path = get_route_path(scope)
         if scope.get("method") != "POST" or path not in {"", "/"}:
             status = 404 if path not in {"", "/"} else 405
             await _error("INVALID", status)(scope, receive, send)
@@ -486,7 +479,7 @@ def graphql_routes(
     exposure: GraphqlExposure | None,
     max_response_bytes: int,
 ) -> tuple[BaseRoute, ...]:
-    """GraphQL mount for `exposure`, or nothing when the extra is not installed."""
+    """GraphQL route for `exposure`, or nothing when the extra is not installed."""
     if exposure is None:
         return ()
     try:
@@ -494,4 +487,4 @@ def graphql_routes(
     except ImportError:
         return ()
     mounted = _endpoint(host, identities, exposure, max_response_bytes, symbols)
-    return (Mount("/graphql", app=mounted),)
+    return (_ExactRoute("/api/graphql", app=mounted),)
