@@ -393,6 +393,9 @@ class Host:
         self, call: OperationCall, result: OperationOutcome
     ) -> OperationOutcome:
         scope = call.scope
+        operation = self.operations.get(call.operation)
+        if operation and operation.mutation and result.status == "uncertain":
+            return result  # a refusal would say it failed
         if scope is not None:
             resource = self._scope_resources.get(scope.lease_id)
             if (

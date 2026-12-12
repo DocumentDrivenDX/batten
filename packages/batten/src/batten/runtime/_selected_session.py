@@ -21,6 +21,7 @@ from batten.contracts import (
 from batten.runtime._selection import selection_failure
 
 _MAX_PREPARED_CALLS = 256
+GRACE = 10.0
 
 
 class _SelectedSessionHost(Protocol):
@@ -217,9 +218,8 @@ class SelectedSession:
                     else self._execution.open_request(self._scope)
                 )
                 async with context:
-                    # Each call ends itself at the scope's deadline. A second timer
-                    # here would cancel the task that reports how it ended.
-                    opening.reschedule(None)
+                    # Calls end first, then the ingress, so both can answer.
+                    opening.reschedule((opening.when() or 0) + GRACE)
                     self._ready.set()
                     try:
                         await self._stop.wait()

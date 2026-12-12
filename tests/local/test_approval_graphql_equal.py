@@ -9,6 +9,9 @@ from typing import Any
 
 import pytest
 from approval_desk.exposure import API_DIGEST
+from batten.hosting.local import _graphql_route as route
+from batten.lintel import asgi
+from lintel.ports import RequestScope
 from starlette.testclient import TestClient
 from test_approval_graphql import KEY, ORIGIN, READ, SEED, SUBMIT, Memory, desk
 
@@ -55,6 +58,12 @@ def app(tmp_path: Path) -> Iterator[Desk]:
         yield app
 
 
+def _hurry(app: Desk) -> Any:
+    host = app.runtime.host
+    host.config = replace(host.config, timeout_seconds=0.05)
+    return host
+
+
 def _error(code: str) -> dict[str, object]:
     return {"errors": [{"message": code, "extensions": {"code": code}}]}
 
@@ -74,7 +83,7 @@ def _break(app: Desk, cause: str) -> None:
     else:
         app.runtime.identities.check = check
     if cause == "slow":
-        host.config = replace(host.config, timeout_seconds=0.05)
+        _hurry(app)
 
 
 @pytest.mark.parametrize(
@@ -169,8 +178,8 @@ def test_a_change_that_saved_nothing_gets_the_last_check(app: Desk, query: str) 
 
 
 def test_a_stalled_table_is_busy_or_uncertain(app: Desk) -> None:
-    host, app.stall = app.runtime.host, 5
-    host.config = replace(host.config, timeout_seconds=0.1)
+    _hurry(app)
+    app.stall = 5
     api = app.post("operations/get", {"inputs": {"id": SEED["id"]}})
     assert (api.status_code, api.json()["code"]) == (503, "timeout")
     read = app.ask(READ, id=SEED["id"]).json()
@@ -185,3 +194,32 @@ def test_a_stalled_table_is_busy_or_uncertain(app: Desk) -> None:
         {"data": {"submitRequest": unknown}},
     )
     assert len(app.rows) == 3  # both were saved before the stall
+
+
+def test_an_app_that_waits_on_itself_is_ended(
+    app: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def waits(*_args: object) -> None:
+        await asyncio.Event().wait()
+
+    host = _hurry(app)
+    monkeypatch.setattr(asgi, "GRACE", 0.05)
+    monkeypatch.setattr(route, "_answer", waits)
+    answer = app.ask(READ).json()
+    assert (answer, host._scopes) == (_error("LIMIT_EXCEEDED"), {})
+
+
+async def test_a_stalled_record_root_change_stays_uncertain(app: Desk) -> None:
+    host, exposure, app.stall = _hurry(app), app.runtime.application.graphql, 5
+    execution, _record, specs = route._adapter(host, exposure, route._load())
+    roots: Any = {"record_roots": ("pretend",)}  # opens its own session
+    execution._config = replace(execution._config, **roots)
+    actor = app.runtime.identities.resolve(app.http.cookies["batten_local"])
+    pins = {"api_digest": API_DIGEST, "consistency": "request-snapshot-1"}
+    lease = await host.open_scope(actor, "r", **pins)
+    ends, title = lease.deadline_monotonic, {"title": {"string": "Saved"}}
+    scope = RequestScope("MA-001", API_DIGEST, "mutation", lease, "r", ends)
+    async with execution.session(scope) as session:
+        result = await session.invoke(specs["submit"].ref, title, KEY, None)
+    await host.close_scope(lease)
+    assert (result.status, len(app.rows)) == ("unknown", 2)
