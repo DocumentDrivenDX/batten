@@ -119,7 +119,8 @@ still return `{recovered, durability}`. A `{string: ...}` input is invalid on
 that route. It is accepted only on a GraphQL scope (an API digest and
 `request-snapshot-1`). A hook opens a scope without those pins, so HTTP on a
 host that has hooks still rejects the wrapped form. An unexpected resolver
-exception is logged on the server and returned as `BUSY`.
+exception is logged on the server and returned as `BUSY`. A query or variables
+the schema does not accept are one `INVALID` error without the library's text.
 
 ## Open Questions
 

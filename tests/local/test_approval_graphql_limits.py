@@ -32,7 +32,7 @@ Client = tuple[TestClient, str, Any]
 def client(tmp_path: Path) -> Iterator[Client]:
     runtime, memory = desk(tmp_path, body_bytes=4096)
     with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
-        yield http, runtime.identities.login("blake"), memory
+        yield http, str(runtime.identities.login("blake")), memory
 
 
 def _no(response: Any, code: str, status: int = 400) -> None:
@@ -249,3 +249,47 @@ def test_operations_and_installed_documents(client: Client) -> None:
         assert response.status_code == 200 and response.json().get("errors") is None
     for query in (installed.PAGE, installed.ONE, installed.SUBMIT):
         _kind(query)
+
+
+INVALID = {"message": "INVALID", "extensions": {"code": "INVALID"}}
+HUGE = "9" * 40
+
+
+@pytest.mark.parametrize(
+    ("query", "variables"),
+    [
+        ("{ " + "z" * 900 + " }", None),
+        ("{ requests(first: " + HUGE + ") { __typename } }", None),
+        ("query($n: Int!) { requests(first: $n) { __typename } }", {"n": int(HUGE)}),
+        (
+            "{ __typename } "
+            + " ".join(f"fragment F{i} on Query {{ __typename }}" for i in range(40)),
+            None,
+        ),
+    ],
+)
+def test_library_refusal_is_a_fixed_code(
+    client: Client, query: str, variables: dict[str, object] | None
+) -> None:
+    http, cookie, memory = client
+    response = post(http, cookie, query, variables)
+    assert response.json() == {"data": None, "errors": [INVALID]}
+    assert not memory.calls
+
+
+def test_deeply_nested_body_is_a_bad_request(tmp_path: Path) -> None:
+    runtime, memory = desk(tmp_path, body_bytes=262144)
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        cookie = str(runtime.identities.login("alex"))
+        http.cookies.set("batten_local", cookie, path="/")
+        response = http.post(
+            "/apps/approval-desk/graphql",
+            content=b"[" * 200_000,
+            headers={
+                "origin": ORIGIN,
+                "content-type": "application/json",
+                "x-lintel-api": API_DIGEST,
+            },
+        )
+    _no(response, "INVALID")
+    assert not memory.calls

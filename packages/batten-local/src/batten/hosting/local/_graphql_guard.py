@@ -248,15 +248,16 @@ def query_errors(errors: object, refusal: object) -> list[dict[str, object]]:
         return [{"message": text, "extensions": {"code": text}}]
     if not isinstance(errors, list):
         return []
-    return [client_error(error) for error in errors]
+    found = [client_error(error) for error in errors]
+    return list({item["message"]: item for item in found}.values())
 
 
 def client_error(error: object) -> dict[str, object]:
-    """A resolver exception stays in the server log. The client gets a fixed code."""
-    original = getattr(error, "original_error", None)
-    if isinstance(original, BaseException):
+    """No library text reaches the client. A resolver exception stays in the server log."""
+    code = "INVALID"
+    # Only an error raised while resolving a field has a path.
+    if getattr(error, "path", None) is not None:
+        original = getattr(error, "original_error", None)
         _LOGGER.error("graphql resolver failed", exc_info=original)
-        return {"message": "BUSY", "extensions": {"code": "BUSY"}}
-    message = getattr(error, "message", "")
-    text = message if isinstance(message, str) and message else "BUSY"
-    return {"message": text}
+        code = "BUSY"
+    return {"message": code, "extensions": {"code": code}}

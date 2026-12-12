@@ -245,7 +245,7 @@ async def _document(
         body = json.loads(raw)
     except QueryLimit:
         return None, _error("INVALID", 400)
-    except (UnicodeError, json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return None, _error("INVALID", 400)
     if (
         not isinstance(body, dict)
