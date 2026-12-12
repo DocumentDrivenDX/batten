@@ -12,6 +12,8 @@ MAX_DEPTH = 7
 MAX_ALIASES = 8
 MAX_ALIAS_LENGTH = 64
 MAX_COST = 32
+# A passing mutation fits under this floor. A lower limit stores the change, then reports RESPONSE_TOO_LARGE.
+MIN_RESPONSE_BYTES = 4096
 
 
 class QueryLimit(ValueError):

@@ -50,6 +50,7 @@ from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initial
 from starlette.applications import Starlette
 from starlette.routing import BaseRoute
 
+from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
 from ._jobs import LocalJobs
 from ._notify import BuiltNotify, build_notify
@@ -166,6 +167,13 @@ class LocalSettings:
 
 class LocalRuntime:
     def __init__(self, application: LocalApplication, settings: LocalSettings):
+        if (
+            application.graphql is not None
+            and settings.max_body_bytes < MIN_RESPONSE_BYTES
+        ):
+            raise ValueError(
+                f"configured response limit below {MIN_RESPONSE_BYTES} bytes"
+            )
         self.application, self.settings = application, settings
         self._audiences: Mapping[str, Audience] | None = None
         self._job_store: SqliteStore | None = None

@@ -10,6 +10,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import cast
 
+import pytest
 from approval_desk.cli import application
 from approval_desk.exposure import API_DIGEST
 from approval_desk.operations import ApprovalOperations
@@ -462,3 +463,12 @@ def test_each_permission_check_stops_the_table(tmp_path: Path) -> None:
         if frame["actor"] == "blake" and frame["operation"] == "decide"
     }
     assert {"started", "denied"} <= decide
+
+
+def test_graphql_refuses_a_response_limit_under_4096(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="4096"):
+        desk(tmp_path, body_bytes=4095)
+    runtime, _memory = desk(tmp_path, body_bytes=4096)
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        started = http.get("/")
+    assert started.status_code == 200

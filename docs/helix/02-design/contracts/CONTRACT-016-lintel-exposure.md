@@ -55,7 +55,8 @@ Public names are in `scripts/public-api.json`: `ExposureConfig`, `ExposureOperat
    actor comes from `resolve_actor`, never from the request body. A finished response
    over `max_response_bytes` is HTTP 400 `RESPONSE_TOO_LARGE`: it names no rows and no
    row count, and the caller asks for fewer rows or fields. A host whose changes can
-   return large answers must bound them before they run.
+   return large answers must bound them before they run. When GraphQL is enabled, a
+   configured response limit below 4096 bytes is refused at startup.
 5. **Import isolation.** Generic core and ASGI code import neither Lintel nor GraphQL.
    Host composition imports the adapter only inside the GraphQL route, and only
    when `LocalApplication.graphql` is set and the extra imports. A missing extra

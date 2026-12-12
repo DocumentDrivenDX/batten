@@ -306,12 +306,12 @@ class Recovered(Memory):
 
 def test_the_largest_mutation_response_is_far_below_the_limit(tmp_path: Path) -> None:
     memory = Recovered()
-    memory.rows = _wide("\u0001" * 240, 1)
     key = "a" * 8 + "-" + "b" * 4 + "-" + "c" * 4 + "-" + "d" * 4 + "-" + "e" * 12
     query = (
         "mutation Edit($id: ID!, $title: String!, $revision: String!, $key: String!) { "
         + _alias("a")
         + ": editRequest(id: $id, title: $title, revision: $revision, invocationKey: $key) { "
+        + "__typename "
         + _alias("b")
         + ": status "
         + _alias("c")
@@ -334,7 +334,7 @@ def test_the_largest_mutation_response_is_far_below_the_limit(tmp_path: Path) ->
         )
     record = response.json()["data"][_alias("a")]
     size = _shipped_bytes(response.content)
-    assert memory.rows[0]["title"] == "\u0001" * 240
+    assert record["__typename"] == "CommandResult"
     assert record[_alias("b")] == "recovered"
     assert record[_alias("c")] == key
     assert record[_alias("d")] == "committed"
