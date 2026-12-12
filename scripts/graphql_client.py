@@ -18,16 +18,42 @@ DIGEST = Path("web/schema-digest.ts")
 ARTIFACTS = Path("web/generated")
 
 
+def relay_binary() -> Path:
+    install = "Missing Bun or Relay compiler. Please run bun install --frozen-lockfile."
+    index = ROOT / "node_modules/relay-compiler/index.js"
+    bun = shutil.which("bun")
+    if bun is None or not index.is_file():
+        raise SystemExit(install)
+    result = subprocess.run(
+        [bun, "-e", 'console.log(require(process.argv[1]) ?? "")', str(index)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    binary = Path(result.stdout.strip())
+    if not binary.is_file():
+        raise SystemExit(install)
+    return binary
+
+
 def compile_client(desk: Path, build: Path) -> None:
-    for name in (CONFIG, SCHEMA, DOCUMENTS):
+    sources = (path.relative_to(desk) for path in (desk / "web").glob("*.ts"))
+    for name in (CONFIG, SCHEMA, *sources):
         target = build / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(desk / name, target)
     (build / ARTIFACTS).mkdir()
-    compiler = ROOT / "node_modules/relay-compiler/cli.js"
-    subprocess.run(["bun", "--bun", str(compiler), str(CONFIG)], cwd=build, check=True)
+    subprocess.run(
+        [str(relay_binary()), str(CONFIG)],
+        cwd=build,
+        env={"FORCE_NO_WATCHMAN": "1"},
+        check=True,
+    )
 
-    for artifact in (build / ARTIFACTS).iterdir():
+    artifacts = list((build / ARTIFACTS).iterdir())
+    if not artifacts:
+        raise SystemExit("Relay produced no GraphQL query artifacts.")
+    for artifact in artifacts:
         if b'"operationKind": "query"' not in artifact.read_bytes():
             raise SystemExit(f"Only GraphQL queries are supported: {artifact.name}")
 
@@ -47,6 +73,7 @@ def client_files(desk: Path) -> dict[Path, bytes | None]:
     return {
         path.relative_to(desk): path.read_bytes() if path.is_file() else None
         for path in paths
+        if path.name != ".DS_Store"
     }
 
 

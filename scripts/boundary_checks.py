@@ -82,7 +82,8 @@ def edge(source: str, target: str, symbol: str) -> None:
             raise ValueError(f"{source}: private platform API")
 
 
-DATABRICKS_INPUTS = {
+ENVIRONMENT_INPUTS = {
+    "tests.boundaries.test_graphql_client": {"CI"},
     "scripts.note_task_gate.catalog_apps": {
         "APP_ORIGIN",
         "DATABRICKS_APP_PORT",
@@ -158,7 +159,7 @@ def effects(tree: ast.AST, name: str) -> None:
                 (entry.asname or entry.name, statement.module + "." + entry.name)
                 for entry in statement.names
             )
-    allowed_inputs = DATABRICKS_INPUTS.get(name, set())
+    allowed_inputs = ENVIRONMENT_INPUTS.get(name, set())
     deployment_inputs = {
         node.value
         for node in ast.walk(tree)

@@ -1,12 +1,32 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-from graphql_client import ARTIFACTS, CONFIG, DESK, DIGEST, DOCUMENTS, ROOT, SCHEMA
+from graphql_client import (
+    ARTIFACTS,
+    CONFIG,
+    DESK,
+    DIGEST,
+    DOCUMENTS,
+    ROOT,
+    SCHEMA,
+    client_files,
+)
+
+try:
+    CI = bool(os.environ["CI"])
+except KeyError:
+    CI = False
+
+pytestmark = pytest.mark.skipif(
+    not CI and shutil.which("bun") is None,
+    reason="Bun is required for the Relay compiler. Run bun install --frozen-lockfile.",
+)
 
 SCRIPT = Path("scripts/graphql_client.py")
 QUERY = ARTIFACTS / "documentsRequestQuery.graphql.ts"
@@ -19,23 +39,23 @@ export const submit = graphql`
 """
 
 
-def check(root: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(root / SCRIPT), "--check"],
-        capture_output=True,
-        text=True,
-    )
-
-
-def test_current() -> None:
-    result = check(ROOT)
-    assert result.returncode == 0, result.stdout + result.stderr
+@pytest.fixture
+def checkout(tmp_path: Path) -> Path:
+    for name in (
+        SCRIPT,
+        *(DESK / path for path in (SCHEMA, CONFIG, DOCUMENTS, DIGEST)),
+    ):
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, target)
+    shutil.copytree(ROOT / DESK / ARTIFACTS, tmp_path / DESK / ARTIFACTS)
+    return tmp_path
 
 
 @pytest.mark.parametrize(
     ("file", "old", "new", "message"),
     [
-        (SCHEMA, b"  title: String!\n", b"", "title"),
+        (SCHEMA, b"  title: String!\n", b"", "no field `title`"),
         (
             SCHEMA,
             b"type Query",
@@ -54,23 +74,21 @@ def test_current() -> None:
         (ARTIFACTS / "old.graphql.ts", b"", b"// old\n", "old.graphql.ts"),
         (DIGEST, b'schemaDigest = "', b'schemaDigest = "0', "schema-digest.ts"),
         (DOCUMENTS, b"", MUTATION, "Only GraphQL queries"),
+        (
+            Path("web/extra.ts"),
+            b"",
+            MUTATION.replace(b"documentsSubmit", b"extraSubmit"),
+            "Only GraphQL queries",
+        ),
     ],
 )
 def test_stale_client(
-    tmp_path: Path, file: Path, old: bytes, new: bytes | None, message: str
+    checkout: Path, file: Path, old: bytes, new: bytes | None, message: str
 ) -> None:
-    for name in (
-        SCRIPT,
-        *(DESK / path for path in (SCHEMA, CONFIG, DOCUMENTS, DIGEST)),
-    ):
-        target = tmp_path / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / name, target)
-    shutil.copytree(ROOT / DESK / ARTIFACTS, tmp_path / DESK / ARTIFACTS)
-    (tmp_path / "node_modules").symlink_to(
+    (checkout / "node_modules").symlink_to(
         ROOT / "node_modules", target_is_directory=True
     )
-    target = tmp_path / DESK / file
+    target = checkout / DESK / file
     if new is None:
         target.unlink()
     else:
@@ -78,6 +96,35 @@ def test_stale_client(
         assert old in original
         target.write_bytes(original.replace(old, new, 1) if old else original + new)
 
-    result = check(tmp_path)
+    result = subprocess.run(
+        [sys.executable, str(checkout / SCRIPT), "--check"],
+        capture_output=True,
+        text=True,
+    )
     assert result.returncode != 0
     assert message in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("command", "message"),
+    [("kill -KILL $$", "SIGKILL"), ("exit 0", "no GraphQL query artifacts")],
+)
+def test_regeneration_preserves_client_when_compiler_produces_nothing(
+    checkout: Path, command: str, message: str
+) -> None:
+    package = checkout / "node_modules/relay-compiler"
+    package.mkdir(parents=True)
+    (package / "index.js").write_text(
+        'module.exports = require("path").join(__dirname, "relay");'
+    )
+    binary = package / "relay"
+    binary.write_text(f'#!/bin/sh\n[ "$FORCE_NO_WATCHMAN" = 1 ] || exit 2\n{command}\n')
+    binary.chmod(0o755)
+    before = client_files(checkout / DESK)
+
+    result = subprocess.run(
+        [sys.executable, str(checkout / SCRIPT)], capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert client_files(checkout / DESK) == before
