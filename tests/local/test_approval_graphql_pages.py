@@ -198,6 +198,77 @@ def test_largest_page_fits_the_shipped_limit(tmp_path: Path) -> None:
     assert "BUSY" not in json.dumps({"empty": empty, "digits": digits})
 
 
+_FIELDS = (
+    "edges { node { id owner title state revision decidedBy } }"
+    " pageInfo { hasNextPage endCursor }"
+)
+_TOO_LARGE = {
+    "errors": [
+        {
+            "message": "RESPONSE_TOO_LARGE",
+            "extensions": {"code": "RESPONSE_TOO_LARGE"},
+        }
+    ]
+}
+
+
+def _wide(title: str, count: int) -> list[dict[str, str]]:
+    return [
+        {
+            "id": f"{index:032x}",
+            "owner": "approval_casey",
+            "title": title,
+            "state": "rejected",
+            "revision": "d" * 32,
+            "decided_by": "approval_casey",
+        }
+        for index in range(count)
+    ]
+
+
+def test_an_oversized_page_is_response_too_large(tmp_path: Path) -> None:
+    memory = Pages()
+    memory.rows = _wide("\u0001" * 240, PAGE_SIZE * 2 + 1)
+    single = "query { requests(first: %d) { %s } }" % (PAGE_SIZE, _FIELDS)
+    doubled = (
+        "query { a: requests(first: %d) { %s } b: requests(first: %d) { %s } }"
+        % (PAGE_SIZE, _FIELDS, PAGE_SIZE, _FIELDS)
+    )
+    runtime, _held = desk(tmp_path, memory, body_bytes=16384)
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        cookie = runtime.identities.login("alex")
+        wide = post(http, cookie, single)
+        memory.rows = _wide("\U0001f600" * 240, PAGE_SIZE * 2 + 1)
+        both = post(http, cookie, doubled)
+    assert wide.status_code == both.status_code == 400
+    assert wide.json() == both.json() == _TOO_LARGE
+
+
+def test_one_row_with_a_continuation_fits(tmp_path: Path) -> None:
+    memory = Pages()
+    memory.rows = _wide("\u0001" * 240, 2)
+    query = (
+        "query Page($after: String) { one: requests(first: 1, after: $after) { "
+        + _FIELDS
+        + " } }"
+    )
+    runtime, _held = desk(tmp_path, memory, body_bytes=16384)
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        cookie = runtime.identities.login("alex")
+        first = post(http, cookie, query)
+        token = first.json()["data"]["one"]["pageInfo"]["endCursor"]
+        second = post(http, cookie, query, {"after": token})
+    page = first.json()["data"]["one"]
+    sizes = (_shipped_bytes(first.content), _shipped_bytes(second.content))
+    assert first.status_code == second.status_code == 200
+    assert page["edges"][0]["node"]["title"] == "\u0001" * 240
+    assert page["pageInfo"]["hasNextPage"] is True
+    assert len(token) == TOKEN_SIZE
+    assert first.text.count(token) == 1
+    assert second.json()["data"]["one"]["edges"][0]["node"]["id"] == f"{1:032x}"
+    assert max(sizes) <= 16384
+
+
 def test_denied_list_and_resolver_text_stay_off_the_client(tmp_path: Path, caplog):
     runtime, _memory = desk(tmp_path, Denied())
     secret = "secret-token"

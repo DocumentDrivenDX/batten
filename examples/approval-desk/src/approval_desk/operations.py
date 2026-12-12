@@ -98,6 +98,8 @@ def read_inputs(call: OperationCall) -> tuple[dict[str, str], bool]:
         text = literal(value, graphql).strip()
         if not text or len(text) > (240 if name == "title" else 64):
             raise ValueError("invalid input")
+        if name == "title" and _controls(text):
+            raise ValueError("invalid input")
         data[name] = text
     if call.operation == "decide" and data["decision"] not in {"approved", "rejected"}:
         raise ValueError("invalid decision")
@@ -302,6 +304,12 @@ def native_status(code: object) -> tuple[str, str]:
         return "unavailable", "provider_unavailable"
     public = "invalid" if name == "INVALID_CURSOR" else name
     return statuses[name], public
+
+
+def _controls(text: str) -> bool:
+    return any(
+        ord(character) < 32 or 127 <= ord(character) <= 159 for character in text
+    )
 
 
 def _limit(first: object) -> int:

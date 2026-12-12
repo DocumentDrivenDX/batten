@@ -16,7 +16,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from lintel.ports import ExecutionError, RequestScope
 
-from ._response import BufferedResponse
+from ._response import BufferedResponse, ResponseTooLarge
 
 
 class HostScopeIngress:
@@ -119,18 +119,30 @@ class _ScopedApp:
             remaining = authority.deadline_monotonic - owner.host.services.monotonic()
             async with asyncio.timeout(remaining):
                 await self.app(request_scope, receive, response.capture)
-        except TimeoutError:
-            failure = "LIMIT_EXCEEDED"
-        except Exception:
-            failure = "BUSY"
+        except Exception as error:
+            failure = _ingress_failure(error)
         finally:
             if authority is not None:
                 if not await _close_scope(owner, authority):
                     failure = "BUSY"
         if failure is not None or not response.complete:
-            await _error(failure or "BUSY", scope, receive, send)
+            await _error(
+                failure or "BUSY",
+                scope,
+                receive,
+                send,
+                400 if failure == "RESPONSE_TOO_LARGE" else 503,
+            )
         else:
             await response.flush(send)
+
+
+def _ingress_failure(error: BaseException) -> str:
+    if type(error) is ResponseTooLarge:
+        return "RESPONSE_TOO_LARGE"
+    if type(error) is TimeoutError:
+        return "LIMIT_EXCEEDED"
+    return "BUSY"
 
 
 async def _close_scope(owner: HostScopeIngress, authority: ExecutionScope) -> bool:

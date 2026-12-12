@@ -91,7 +91,12 @@ with the ingress pin `request-snapshot-1` around each query. That pin is not a
 database snapshot. The desk does not freeze a page. `get` calls `get_request`.
 `list` calls `list_requests` for at most 13 rows, below the table maximum of
 50, so a page of 240-character titles at four UTF-8 bytes each, plus one
-continuation cursor, fits in the shipped 16384-byte response. Edges have no
+continuation cursor, fits in the shipped 16384-byte response. A finished
+response over that limit is HTTP 400 `RESPONSE_TOO_LARGE`: it names no rows
+and no row count, and the caller asks for fewer rows or fields. One row,
+every field, one alias, and one continuation always fits, including a stored
+title of control characters. A control character in a title is INVALID when
+the request is opened. Edges have no
 cursor. `pageInfo.endCursor` is the table continuation after the last row's
 primary key, sent once. The next page sends that cursor with the same page
 size. A different size is INVALID. If that row is gone, the next page still

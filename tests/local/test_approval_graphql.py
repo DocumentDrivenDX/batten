@@ -354,6 +354,21 @@ def test_rest_rejects_wrapped_inputs(tmp_path: Path) -> None:
     assert memory.calls == ["submit_request"]
 
 
+def test_a_control_character_in_a_new_title_is_invalid(tmp_path: Path) -> None:
+    runtime, memory = desk(tmp_path)
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        opened = post(
+            http,
+            runtime.identities.login("alex"),
+            SUBMIT,
+            {"title": "Need \u0001 review", "key": KEY},
+        )
+    assert codes(opened.json()) == {"INVALID"}
+    assert opened.json()["data"] is None
+    assert memory.calls == []
+    assert "BUSY" not in opened.text
+
+
 def test_body_and_query_shape_are_bounded(tmp_path: Path) -> None:
     runtime, memory = desk(tmp_path)
     wide = json.dumps({"query": "query { __typename }" + (" " * (200 * 1024))}).encode()
