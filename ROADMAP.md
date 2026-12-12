@@ -13,7 +13,9 @@ designed but not built. Nothing here is a claim about the current release.
   `lintel.prepared-api/5` document (prepare v1 rejects this UMF; v5 needs a
   generated read algebra this table deployment does not bind), Relay global IDs
   from that document, and the TypeScript Relay client. The session cookie path
-  stays `/apps/approval-desk/api`.
+  stays `/apps/approval-desk/api`, so a page cannot use the route after login;
+  [SD-009](docs/helix/02-design/solution-designs/SD-009-browser-graphql-client.md) proposes the
+  browser route, the first typed client and the order to build them.
 - **Arras against a running service.** Two ontology adapters ship: `batten.ontology.arras`
   (in-process) and `batten.ontology.arras_http` (an Arras host's operator surface, for the
   Databricks host). Both are tested against stand-ins or a fake Arras host, not a running Arras.
