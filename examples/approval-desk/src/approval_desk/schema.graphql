@@ -1,0 +1,24 @@
+type Query {
+  request(id: ID!): Request
+  requests(first: Int!, after: String): RequestConnection!
+}
+type Request {
+  id: ID!
+  owner: String!
+  title: String!
+  state: String!
+  revision: String!
+  decidedBy: String!
+}
+type RequestConnection {
+  edges: [RequestEdge!]!
+  pageInfo: PageInfo!
+}
+type RequestEdge { node: Request! }
+type PageInfo { hasNextPage: Boolean!  endCursor: String }
+type Mutation {
+  submitRequest(title: String!, invocationKey: String!): CommandResult!
+  editRequest(id: ID!, title: String!, revision: String!, invocationKey: String!): CommandResult!
+  decideRequest(id: ID!, revision: String!, decision: String!, invocationKey: String!): CommandResult!
+}
+type CommandResult { status: String!  invocationKey: String!  durability: String! }

@@ -7,7 +7,12 @@ from collections.abc import Callable, Mapping
 from typing import Protocol, cast
 
 from batten.contracts import Actor, SelectedRequestError
-from batten.hosting.local.graphql import GraphqlExposure, GraphqlOperation
+from batten.hosting.local.graphql import (
+    GraphqlExposure,
+    GraphqlOperation,
+    _checked_schema,
+    _field_name,
+)
 from batten.runtime import Host
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -16,33 +21,6 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ._exact_route import _ExactRoute, route_path
 from ._graphql_guard import QueryLimit, enforce, parse, query_errors, read_body
-
-SDL = """
-type Query {
-  request(id: ID!): Request
-  requests(first: Int!, after: String): RequestConnection!
-}
-type Request {
-  id: ID!
-  owner: String!
-  title: String!
-  state: String!
-  revision: String!
-  decidedBy: String!
-}
-type RequestConnection {
-  edges: [RequestEdge!]!
-  pageInfo: PageInfo!
-}
-type RequestEdge { node: Request! }
-type PageInfo { hasNextPage: Boolean!  endCursor: String }
-type Mutation {
-  submitRequest(title: String!, invocationKey: String!): CommandResult!
-  editRequest(id: ID!, title: String!, revision: String!, invocationKey: String!): CommandResult!
-  decideRequest(id: ID!, revision: String!, decision: String!, invocationKey: String!): CommandResult!
-}
-type CommandResult { status: String!  invocationKey: String!  durability: String! }
-"""
 
 
 class SessionResolver(Protocol):
@@ -70,8 +48,7 @@ def project(node: object) -> dict[str, str]:
             continue
         text = item.get("string")
         if isinstance(text, str):
-            name = "decidedBy" if ref.element == "decided_by" else ref.element
-            shown[name] = text
+            shown[_field_name(ref.element)] = text
     return shown
 
 
@@ -176,8 +153,8 @@ async def resolve_decide(
     return await _command(info, "decide", arguments, invocationKey)
 
 
-def _schema(graphql: object) -> object:
-    schema = getattr(graphql, "build_schema")(SDL)
+def _schema(graphql: object, exposure: GraphqlExposure) -> object:
+    schema = _checked_schema(graphql, exposure)
     schema.query_type.fields["request"].resolve = resolve_request
     schema.query_type.fields["requests"].resolve = resolve_requests
     mutations = schema.mutation_type.fields
@@ -333,7 +310,7 @@ def _endpoint(
     graphql = symbols[0]
     execution_error = cast(type[BaseException], symbols[6])
     execution, record, by_host = _adapter(host, exposure, symbols)
-    schema = _schema(graphql)
+    schema = _schema(graphql, exposure)
 
     async def resolve_actor(request: Request) -> Actor | None:
         return identities.resolve(request.cookies.get("batten_local"))

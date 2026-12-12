@@ -55,8 +55,17 @@ With the `lintel` extra installed, the same host serves GraphQL at
 `/apps/approval-desk/api/graphql` for list, get, submit, edit and decide. The
 session cookie path is `/apps/approval-desk/api`, which now covers that address,
 so a normal cookie jar carries `batten_local` after login and there is no need
-to hand-copy the cookie. Send the header `x-lintel-api` equal to the SHA-256 of
-`batten.approval-desk.graphql/1`. The body stops at the host's
+to hand-copy the cookie. The schema is
+[schema.graphql](src/approval_desk/schema.graphql). Send the header
+`x-lintel-api` equal to the SHA-256 of that file:
+
+```text
+4cb4c7e34293ef0c0988adec8fafd7c7658d5ec7eec6e7d3bedbf747b19d62f0
+```
+
+Any change to the file, even an added field, changes the value, and a client that
+sends the old one gets HTTP 412 `API_MISMATCH` before anything runs. The host
+refuses to start if the file differs from what its resolvers serve. The body stops at the host's
 `max_body_bytes`. A query is refused past 500 tokens, 8 arguments on a
 field, 16 arguments in all, 16 variables, depth 7, 8 aliases, or 32 steps;
 each field, fragment use and inline fragment is one step. `__schema` and

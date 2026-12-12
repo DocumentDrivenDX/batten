@@ -61,6 +61,12 @@ Public names are in `scripts/public-api.json`: `ExposureConfig`, `ExposureOperat
    Host composition imports the adapter only inside the GraphQL route, and only
    when `LocalApplication.graphql` is set and the extra imports. A missing extra
    leaves the host without that route.
+6. **The schema is the version.** `GraphqlExposure.schema` is the bytes of the
+   GraphQL schema file, and `api_digest` is their SHA-256. A client works with
+   exactly the schema it was built from: any changed byte gives an older client HTTP
+   412 `API_MISMATCH` before anything runs. The digest does not cover limits or row
+   rules. With the extra installed, the host refuses to start, naming each
+   difference, unless the fields, arguments and types are those its resolvers serve.
 
 For a D1 Record root, `D1ExposureRecordRoot` pins the source, artifact, binding,
 Record key and Field wrappers. The host's application digest is the source
@@ -85,12 +91,12 @@ the desk already admits: `list`, `get`, `submit`, `edit` and `decide` (native
 `host.invoke`. They do not call a table provider. The session cookie stays on
 `/apps/approval-desk/api`, which now covers the GraphQL address, so a standard
 cookie jar carries `batten_local` and the client still sends `x-lintel-api`.
-The document is the desk SDL. It is not Lintel's
+The schema is the desk's own `schema.graphql`. It is not Lintel's
 `create_router` output and it is not a `lintel.prepared-api/5` document. The
 native table passed to `LintelExecution` is an admitted inventory pin (`SELECT 1`
 programs for the two reads); the route does not execute that SQL. Its digests,
 including the exposure `source_digest`, are SHA-256 hashes of the values this
-inventory declares. They are not a UMF source tree, a Weft build, or a receipt.
+inventory declares; `api_digest` hashes the schema file. They are not a UMF source tree, a Weft build, or a receipt.
 The exposure lists no record roots, so the route opens a host selected session
 with the ingress pin `request-snapshot-1` around each query. That pin is not a
 database snapshot. The desk does not freeze a page. `get` calls `get_request`.
