@@ -43,8 +43,7 @@ What to know before using it:
   `GraphqlOperation`, public on `batten.hosting.local`). With the extra installed,
   the host mounts `/apps/approval-desk/api/graphql` for `list`, `get`, `submit`,
   `edit` and `decide`. `source_digest` is the SHA-256 of that operation inventory,
-  not a Weft or UMF artifact. `schema` is the schema file's bytes (CONTRACT-016).
-  The session cookie stays on `/apps/approval-desk/api`.
+  not a Weft or UMF artifact. The session cookie stays on `/apps/approval-desk/api`.
   The GraphQL body uses the host's `max_body_bytes`. A query is refused past 500
   tokens, 8 arguments on a field, 16 arguments in all, 16 variables, depth 7,
   8 aliases, or 32 steps; each field, fragment use and inline fragment is one

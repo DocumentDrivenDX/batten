@@ -100,9 +100,17 @@ def _canonical(graphql: Any, text: str) -> tuple[Any, object, list[str]]:
         descriptions=False,
         schema_description=False,
     )
-    lines: list[str] = []
+    for directive in facts["__schema"]["directives"]:
+        directive["locations"].sort()
+    client = graphql.build_client_schema(facts)
+    # print_schema leaves out built-in directives.
+    lines = [
+        graphql.print_directive(item)
+        for item in client.directives
+        if graphql.is_specified_directive(item)
+    ]
     owner = ""
-    for line in graphql.print_schema(graphql.build_client_schema(facts)).splitlines():
+    for line in graphql.print_schema(client).splitlines():
         owner = owner if line.startswith(" ") else line
         if line.strip("}"):
             lines.append(line if line == owner else f"{owner} {line.strip()}")
@@ -121,9 +129,7 @@ def _checked_schema(graphql: Any, exposure: GraphqlExposure) -> Any:
     except (UnicodeDecodeError, TypeError, graphql.GraphQLError) as error:
         raise ValueError(f"graphql schema is not valid: {error}") from error
     if facts != served:
-        # The printed lines leave out built-in directives.
-        lines = [line for line in ndiff(wants, has) if line[0] in "-+"]
-        detail = "; ".join(lines) or "a built-in directive is redefined"
+        detail = "; ".join(line for line in ndiff(wants, has) if line[0] in "-+")
         raise ValueError(f"graphql schema differs (- missing, + not served): {detail}")
     return schema
 

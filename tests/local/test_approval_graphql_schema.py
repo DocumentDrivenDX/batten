@@ -14,6 +14,10 @@ APP = Path(__file__).resolve().parents[2] / "examples/approval-desk"
 FILE = (APP / "src/approval_desk/schema.graphql").read_bytes()
 ONE = "request(id: ID!): Request\n"
 END = "durability: String! }\n"
+SKIP = "directive @skip on FIELD"
+SAME_SKIP = (
+    b"directive @skip(if: Boolean!) on INLINE_FRAGMENT | FRAGMENT_SPREAD | FIELD"
+)
 
 
 def _with(tmp_path: Path, schema: bytes) -> tuple[LocalRuntime, list[str]]:
@@ -49,7 +53,7 @@ def test_an_old_digest_argument_is_refused() -> None:
         (END, END + "interface Extra { a: Int }", "+ interface Extra"),
         (END, END + "type Subscription { a: Int }", "+ type Subscription"),
         (END, END + "directive @flag on FIELD", "+ directive @flag"),
-        (END, END + "directive @skip on FIELD", "built-in directive"),
+        (END, END + "type Extra { a: Int } " + SKIP, "+ directive @skip on FIELD"),
         ("title: String!\n", "title: String! @deprecated\n", "@deprecated"),
         ("type Query", "schema { query: Q }\ntype Q", "+ type Q {"),
         ("type Query {", "type Query", "not valid"),
@@ -67,7 +71,7 @@ def test_any_other_schema_refuses_at_start(
 
 def test_order_and_descriptions_start_but_change_the_digest(tmp_path: Path) -> None:
     changed = FILE.replace(b"first: Int!, after: String", b"after: String, first: Int!")
-    changed = b'"Reads"\n' + changed + b"# End"
+    changed = b'"Reads"\n' + changed + SAME_SKIP
     runtime, calls = _with(tmp_path, changed)
     with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
         cookie, values = runtime.identities.login("alex"), {"id": SEED["id"]}
