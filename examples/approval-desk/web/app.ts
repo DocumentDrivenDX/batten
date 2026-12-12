@@ -1,15 +1,9 @@
 import {invoke, login, session, type Actor, type Call, type Outcome, type RequestRecord} from './api';
-
-function element<T extends HTMLElement>(selector: string): T {
-  const value = document.querySelector<T>(selector);
-  if (!value) throw new Error('Missing app control: ' + selector);
-  return value;
-}
+import {element, facts, fail, message, notice, person, row} from './view';
 
 const actorSelect = element<HTMLSelectElement>('#actor');
 const requests = element<HTMLUListElement>('#requests');
 const detail = element<HTMLElement>('#detail');
-const notice = element<HTMLElement>('#notice');
 const observe = element<HTMLButtonElement>('#observe');
 const submit = element<HTMLButtonElement>('#submit');
 const summary = element<HTMLTextAreaElement>('#title');
@@ -24,25 +18,6 @@ let needsRefresh = false;
 let lookAgain = false;
 const PENDING = 'batten.approval.pending.';
 
-function message(text: string, error = false): void {
-  notice.textContent = text;
-  notice.dataset.error = String(error);
-  notice.hidden = false;
-}
-
-// Report a failure, after what the notice already says if `keep`.
-function fail(text: string, keep = true): void {
-  message((keep && !notice.hidden ? notice.textContent + ' ' : '') + text, true);
-}
-
-function statusLabel(state: string): string {
-  return ({pending: 'Pending review', approved: 'Approved', rejected: 'Rejected'} as Record<string,string>)[state] || state;
-}
-
-function person(id: string): string {
-  return ({alex: 'Alex', blake: 'Blake', casey: 'Casey'} as Record<string,string>)[id] || id;
-}
-
 function savePending(call: Call): void {
   pending = call;
   if (actor) localStorage.setItem(PENDING + actor.id, JSON.stringify(call));
@@ -52,39 +27,6 @@ function savePending(call: Call): void {
 function forget(owner: string, call: Call): void {
   if (pending?.key === call.key) {pending = null; render();}
   if (localStorage.getItem(PENDING + owner)?.includes(`"key":"${call.key}"`)) localStorage.removeItem(PENDING + owner);
-}
-
-function badge(state: string): HTMLSpanElement {
-  const value = document.createElement('span');
-  value.className = 'badge ' + state;
-  value.textContent = statusLabel(state);
-  return value;
-}
-
-function row(record: RequestRecord): HTMLLIElement {
-  const item = document.createElement('li');
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.setAttribute('aria-pressed', String(record.id === selected?.id));
-  const title = document.createElement('strong');
-  title.textContent = record.title;
-  const meta = document.createElement('span');
-  meta.className = 'row-meta';
-  const owner = document.createElement('span');
-  owner.textContent = person(record.owner);
-  meta.append(badge(record.state), owner);
-  button.append(title, meta);
-  button.addEventListener('click', () => {selected = record; render(); detail.focus();});
-  item.append(button);
-  return item;
-}
-
-function info(label: string, text: string, list: HTMLDListElement): void {
-  const term = document.createElement('dt');
-  term.textContent = label;
-  const description = document.createElement('dd');
-  description.textContent = text;
-  list.append(term, description);
 }
 
 function action(label: string, operation: string, inputs: Record<string,string>, className = ''): HTMLButtonElement {
@@ -120,13 +62,7 @@ function renderDetail(): void {
     text.textContent = 'Select a request to inspect its current record.'; detail.append(text); return;
   }
   const record = selected;
-  const heading = document.createElement('h3'); heading.textContent = record.title;
-  const list = document.createElement('dl');
-  info('Requested by', person(record.owner), list);
-  info('Current decision', statusLabel(record.state), list);
-  if (record.decided_by) info('Decided by', person(record.decided_by), list);
-  info('Revision', record.revision.slice(0, 12), list);
-  detail.append(badge(record.state), heading, list);
+  detail.append(...facts(record));
   if (record.state !== 'pending') return;
   if (record.owner === actor?.id) {editable(record); return;}
   if (!actor?.can_review) return;
@@ -137,7 +73,7 @@ function renderDetail(): void {
 }
 
 function render(): void {
-  requests.replaceChildren(...records.map(row));
+  requests.replaceChildren(...records.map(record => row(record, record.id === selected?.id, () => {selected = record; render(); detail.focus();})));
   element('#empty').hidden = records.length > 0;
   element('#count').textContent = actor ? `${records.length} requests in this view` : 'Choose an identity to begin.';
   submit.disabled = !actor || busy || !!pending;

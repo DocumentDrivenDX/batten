@@ -54,6 +54,12 @@ script without `--lintel` leaves Lintel in an existing
 `.cache/approval-runtime`. Delete that directory and run the script again
 to install without it.
 
+With Lintel installed, <http://127.0.0.1:8820/apps/approval-desk/assets/requests.html> lists
+the requests you may see and reads one at a time, through GraphQL. It changes nothing;
+sign in and make changes at the desk. Without Lintel it says so. Its queries are in
+[documents.ts](web/documents.ts); after editing them or the schema, run
+`uv run python scripts/graphql_client.py`.
+
 With the `lintel` extra installed, the same host serves GraphQL at
 `/apps/approval-desk/api/graphql` for list, get, submit, edit and decide. The
 session cookie path is `/apps/approval-desk/api`, which now covers that address,
@@ -84,7 +90,7 @@ table continuation, and the next page sends it with the same page size. If the
 row at that key is gone, the next page still starts after the key. The next
 request sees later commits. HTTP operations
 still take plain strings only, including on a host that has hooks.
-`{string: ...}` is accepted only on a GraphQL scope. A prepared Relay client
+`{string: ...}` is accepted only on a GraphQL scope. A client for changes
 is not built.
 
 The installed CLI uses the same host, identity, business operations and native

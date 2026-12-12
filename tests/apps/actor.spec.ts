@@ -1,6 +1,6 @@
 import {test, expect, type Browser, type Page} from '@playwright/test';
 import {AppHost} from './host.js';
-import {loseResponse} from './fixtures.js';
+import {choose, front, loseResponse} from './fixtures.js';
 
 const SUBMIT = '**/api/operations/submit';
 const CHANGED = 'Another person signed in, in this browser.';
@@ -20,10 +20,6 @@ async function tabs(browser: Browser): Promise<{first: Page; second: Page; calls
   });
   return {first, second, calls};
 }
-async function choose(page: Page, actor: string): Promise<void> {
-  await page.locator('#actor').selectOption(actor);
-  await page.locator('#refresh:enabled').waitFor();
-}
 async function submit(page: Page, title: string): Promise<void> {
   await page.locator('#title').fill(title);
   await page.locator('#submit').click();
@@ -32,7 +28,6 @@ async function shows(page: Page, actor: string, text: string): Promise<void> {
   await expect(page.locator('#notice')).toHaveText(text);
   await expect(page.locator('#actor')).toHaveValue(actor);
 }
-const front = (page: Page): Promise<boolean> => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 const rows = (page: Page) => page.locator('#requests strong');
 const pending = (page: Page): Promise<string | null> => page.evaluate(() => localStorage.getItem('batten.approval.pending.alex'));
 

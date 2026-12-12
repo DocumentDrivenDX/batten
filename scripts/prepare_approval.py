@@ -20,7 +20,7 @@ def run(args: list[str], cwd: Path) -> None:
 
 
 def assets(root: Path) -> None:
-    """Bundle the TypeScript app into .cache/approval-ui, which the app wheel includes."""
+    """Bundle the TypeScript pages into .cache/approval-ui, which the app wheel includes."""
     target = root / ".cache/approval-ui"
     target.mkdir(parents=True, exist_ok=True)
     source = root / "examples/approval-desk/web"
@@ -29,6 +29,7 @@ def assets(root: Path) -> None:
             "bun",
             "build",
             str(source / "app.ts"),
+            str(source / "requests.ts"),
             "--target=browser",
             "--format=esm",
             "--outdir",
@@ -36,7 +37,13 @@ def assets(root: Path) -> None:
         ],
         root,
     )
-    for name in ("index.html", "style.css", "tokens.css", "thumbnail.svg"):
+    for name in (
+        "index.html",
+        "requests.html",
+        "style.css",
+        "tokens.css",
+        "thumbnail.svg",
+    ):
         (target / name).write_bytes((source / name).read_bytes())
 
 

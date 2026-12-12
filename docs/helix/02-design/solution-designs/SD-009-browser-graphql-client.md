@@ -18,7 +18,7 @@ ddx:
 
 # SD-009: Reading through GraphQL in the browser, with a generated TypeScript client
 
-**Status**: Design for approval. Jobs 1 to 6 in section 6 are built. Job 7 remains. "Today"
+**Status**: Slice 1 is built: all seven jobs in section 6. Slices 2 and 3 are not. "Today"
 means behaviour run on 2026-12-12, before job 1, with the desk's in-memory table.
 
 ## 1. Scope
@@ -158,8 +158,7 @@ browser client on the [roadmap](../../../../ROADMAP.md) when a second app needs 
 ## 6. Jobs
 
 One pull request each, in order; each corrects the documents it makes false. Sizes are estimates of
-tracked bytes added. About 47,800 are free after this document and the jobs need about 43,000, so
-other work could use up the rest: check `scripts/check_tree_size.py` before jobs 6 and 7.
+tracked bytes added.
 
 | # | Job | Files | Tests that prove it | Size | Small model, one step |
 | --- | --- | --- | --- | --- | --- |
@@ -171,7 +170,9 @@ other work could use up the rest: check `scripts/check_tree_size.py` before jobs
 | 6 | Generator and its check | `package.json`, `bun.lock`, `scripts/graphql_client.py`, `scripts/check.py`; the example's `relay.config.json`, `web/documents.ts`, `web/schema-digest.ts`, `web/generated/` | `tests/boundaries/test_graphql_client.py`: the tree is current; in a copy, each failure listed under *Current* fails | 11,000, of which 7,700 generated | Yes |
 | 7 | Read-only page | `web/graphql.ts`, `web/requests.html`, `web/requests.ts`; `scripts/prepare_approval.py` | `tests/apps/graphql.spec.ts`: list, next page and one request for two people; expiry and a login in another tab clear the rows; a late answer is discarded; without Lintel the page says so. Also the *Installed* test | 9,000 | No: late answers and identity changes interact |
 
-The page is `/apps/approval-desk/assets/requests.html`. It links to the desk for login and changes. No job
+The page is `/apps/approval-desk/assets/requests.html`. It links to the desk for login and changes.
+The two pages share `web/api.ts` and `web/view.ts`. On 412 the page asks the person to reload once; it never
+reloads itself. No job
 edits a workflow. Each fresh `bun install` grows by 118 MB, because the compiler ships for every platform.
 
 ## 7. Owner decisions

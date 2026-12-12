@@ -35,3 +35,9 @@ export async function loseResponse(route: Route): Promise<void> {
   await route.fetch();
   await route.abort('failed');
 }
+export async function choose(page: Page, actor: string): Promise<void> {
+  await page.locator('#actor').selectOption(actor);
+  await page.locator('#refresh:enabled').waitFor();
+}
+// A tab that comes to the front.
+export const front = (page: Page): Promise<boolean> => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));

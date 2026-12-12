@@ -147,6 +147,7 @@ the schema does not accept are one `INVALID` error without the library's text.
 ## Open Questions
 
 1. Resolved for this mount: `/apps/approval-desk/api/graphql` exposes `list`, `get`,
-   `submit`, `edit` and `decide`. A prepared API 5 document, Relay global IDs
-   and a TypeScript Relay client are not part of it.
+   `submit`, `edit` and `decide`. The desk's read-only page uses its two reads
+   through generated queries (SD-009). A prepared API 5 document, Relay global IDs
+   and a client for changes are not part of it.
 2. Whether exposure becomes a capability applications can require, with an interface ID.
