@@ -82,4 +82,7 @@ class Routes:
         actor = self.sessions.resolve(request.cookies.get("batten_local"))
         if actor is None:
             return JSONResponse({"status": "denied", "code": "denied"}, status_code=403)
+        expected = request.headers.get("x-batten-actor")
+        if expected is not None and expected != actor.subject:
+            return JSONResponse({"status": "actor_changed"}, status_code=409)
         return await self.operations.invoke(request, actor)

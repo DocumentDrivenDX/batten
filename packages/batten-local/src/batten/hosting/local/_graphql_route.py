@@ -331,14 +331,18 @@ def _endpoint(
 
     async def endpoint(scope: Scope, receive: Receive, send: Send) -> None:
         if scope.get("type") != "http":
-            await _error("INVALID", 404)(scope, receive, send)
-            return
+            return await _error("INVALID", 404)(scope, receive, send)
         path = route_path(scope)
         if scope.get("method") != "POST" or path not in {"", "/"}:
             status = 404 if path not in {"", "/"} else 405
-            await _error("INVALID", status)(scope, receive, send)
-            return
+            return await _error("INVALID", status)(scope, receive, send)
         request = Request(scope, receive)
+        if (
+            (expected := request.headers.get("x-batten-actor"))
+            and (actor := identities.resolve(request.cookies.get("batten_local")))
+            and actor.subject != expected
+        ):
+            return await _error("ACTOR_CHANGED", 409)(scope, receive, send)
         response = await _answer(
             request,
             ingress,
@@ -460,9 +464,6 @@ async def _execute(
 
 
 def _last_check(app: ASGIApp, identities: SessionResolver) -> ASGIApp:
-    """Refuse an answer whose session ended before it is sent. A change is exempt: a
-    401 after a saved change would look like nothing happened."""
-
     async def checked(scope: Scope, receive: Receive, send: Send) -> None:
         cookie = Request(scope).cookies.get("batten_local")
         actor = identities.resolve(cookie)
@@ -489,7 +490,6 @@ def graphql_routes(
     exposure: GraphqlExposure | None,
     max_response_bytes: int,
 ) -> tuple[BaseRoute, ...]:
-    """GraphQL route for `exposure`, or nothing when the extra is not installed."""
     if exposure is None:
         return ()
     try:

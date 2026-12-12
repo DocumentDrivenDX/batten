@@ -18,7 +18,7 @@ ddx:
 
 # SD-009: Reading through GraphQL in the browser, with a generated TypeScript client
 
-**Status**: Design for approval. Jobs 1 to 4 in section 6 are built; 5 to 7 are not. "Today"
+**Status**: Design for approval. Jobs 1 to 5 in section 6 are built; 6 and 7 are not. "Today"
 means behaviour run on 2026-12-12, before job 1, with the desk's in-memory table.
 
 ## 1. Scope
@@ -56,7 +56,8 @@ with no change to login. Widening the cookie would send it with every page and a
 ends it with no replacement. Today the first tab then acts as the new person without knowing. The rule:
 a page sends `x-batten-actor` with the identity it is showing, on GraphQL and on
 `/api/operations`. If the session belongs to someone else, the answer is 409 `ACTOR_CHANGED` and nothing
-runs. The header can only refuse, never grant; callers that omit it see no change. On 409 or 401
+runs. The header can only refuse, never grant; callers that omit it see no change. The session alone
+decides who is signed in. On 409 or 401
 the page drops its rows, asks `/api/session` who is signed in, and discards late answers. It
 asks again when the tab becomes visible. An idle tab may show old rows until then.
 

@@ -1,4 +1,4 @@
-import {invoke, login, session, type Actor, type Call, type Outcome, type RequestRecord} from './api';
+import {invoke, login, session, setActor, type Actor, type Call, type Outcome, type RequestRecord} from './api';
 
 function element<T extends HTMLElement>(selector: string): T {
   const value = document.querySelector<T>(selector);
@@ -203,7 +203,7 @@ function restorePending(): void {
 
 async function chooseActor(): Promise<void> {
   const current = ++epoch;
-  busy = false; actor = null; records = []; selected = null; pending = null; needsRefresh = false;
+  busy = false; actor = null; setActor(null); records = []; selected = null; pending = null; needsRefresh = false;
   actorSelect.disabled = true; notice.hidden = true; render();
   try {
     await login(actorSelect.value);
