@@ -42,7 +42,8 @@ CI pins and installs those wheel files, so the package index cannot supply
 either one.
 
 That command needs git and a network. The pinned projects build as Python
-wheels, so Rust is not required. Start the desk with `just approval`. If
+wheels, so Rust is not required. A fresh checkout needs `just approval-init`,
+then `just approval`. If
 `.cache/quality-lintel` or `.cache/quality-umf` is left behind and is not a
 git checkout, delete that directory and run the command again. A checkout
 that stopped during fetch continues when you run it again. Running the

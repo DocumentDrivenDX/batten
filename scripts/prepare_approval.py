@@ -86,6 +86,7 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def at_commit(dest: Path, commit: str) -> bool:
+    """True when dest is that commit and the worktree has no local source changes."""
     if not (dest / ".git").is_dir():
         return False
     found = subprocess.run(
@@ -95,7 +96,22 @@ def at_commit(dest: Path, commit: str) -> bool:
         capture_output=True,
         text=True,
     )
-    return found.returncode == 0 and found.stdout.strip() == commit
+    if found.returncode != 0 or found.stdout.strip() != commit:
+        return False
+    # Ignored build output is not source. A dirty tree must not be built.
+    status = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=dest,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if status.returncode != 0 or status.stdout.strip():
+        raise SystemExit(
+            f"{dest} is at the pinned commit with local changes; "
+            "delete that directory and run again"
+        )
+    return True
 
 
 def checkout(url: str, commit: str, dest: Path) -> None:

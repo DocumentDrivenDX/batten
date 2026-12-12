@@ -18,14 +18,26 @@ from approval_desk.operations import PAGE_SIZE
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / ".cache/approval-runtime/bin/python"
-CLI = [str(RUNTIME), "-I", "-m", "approval_desk.cli"]
 PAGE = (
     "query Page($after: String) { requests(first: "
     f"{PAGE_SIZE}, after: $after) {{"
     " edges { node { id } } pageInfo { hasNextPage endCursor } } }"
 )
 ONE = "query One($id: ID!) { request(id: $id) { id } }"
+SUBMIT = (
+    "mutation Submit($title: String!, $key: String!) {"
+    " submitRequest(title: $title, invocationKey: $key) {"
+    " status invocationKey durability } }"
+)
 MISSING = "f" * 32
+_LINTEL_PROBE = "\n".join((
+    "import importlib.metadata as meta",
+    "names = {item.metadata['Name'] for item in meta.distributions()}",
+    "wanted = {'lintel-api', 'novirhyza-batten-lintel',"
+    " 'umf-access-generated-executor'}",
+    "print('opted' if names & wanted else 'absent')",
+    "import lintel, batten.lintel",
+))
 
 
 def _checkout_refs(workflow: str) -> dict[str, str]:
@@ -47,6 +59,37 @@ def test_the_pinned_commits_match_ci() -> None:
     refs = _checkout_refs((ROOT / ".github/workflows/ci.yml").read_text())
     assert refs.get("DocumentDrivenDX/lintel") == LINTEL_COMMIT
     assert refs.get("DocumentDrivenDX/umf") == UMF_COMMIT
+
+
+def test_a_dirty_pinned_checkout_is_refused(tmp_path: Path) -> None:
+    from prepare_approval import at_commit
+
+    repo = tmp_path / "quality-lintel"
+    repo.mkdir()
+    git = ["git", "-c", "user.email=test@example.com", "-c", "user.name=test"]
+
+    def run(*args: str) -> None:
+        subprocess.run([*git, *args], cwd=repo, check=True, capture_output=True)
+
+    run("init")
+    (repo / "pyproject.toml").write_text("name='lintel'\n")
+    (repo / ".gitignore").write_text("build/\n")
+    run("add", "pyproject.toml", ".gitignore")
+    run("commit", "-m", "pin")
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    (repo / "build").mkdir()
+    (repo / "build" / "out").write_text("ignored")
+    assert at_commit(repo, head) is True
+    assert at_commit(repo, "0" * 40) is False
+    (repo / "pyproject.toml").write_text("name='changed'\n")
+    with pytest.raises(SystemExit, match="quality-lintel"):
+        at_commit(repo, head)
 
 
 def test_the_default_install_leaves_lintel_out() -> None:
@@ -118,26 +161,53 @@ def test_lintel_packages_come_from_the_local_wheels(
     assert "novirhyza-batten-local[lintel]==0.1.0a3" not in prepared
 
 
-def _lintel_installed() -> bool:
-    if not RUNTIME.is_file():
-        return False
+def _runtime(value: object) -> Path:
+    if isinstance(value, str) and value:
+        return Path(value)
+    return RUNTIME
+
+
+def _lintel_state(runtime: Path) -> tuple[int, str, bool]:
+    if not runtime.is_file():
+        return 1, f"{runtime} is not installed", False
     probe = subprocess.run(
-        [str(RUNTIME), "-I", "-c", "import lintel, batten.lintel"],
+        [str(runtime), "-I", "-c", _LINTEL_PROBE],
         check=False,
         capture_output=True,
+        text=True,
     )
-    return probe.returncode == 0
+    detail = probe.stderr.strip() or probe.stdout.strip()
+    return probe.returncode, detail, probe.stdout.startswith("opted")
 
 
-def _require_lintel() -> None:
-    if not _lintel_installed():
-        pytest.fail("prepare_approval.py --lintel has not been run")
+def _require_lintel(runtime: Path, required: bool) -> None:
+    code, detail, opted = _lintel_state(runtime)
+    if code == 0:
+        return
+    if required or opted:
+        pytest.fail(detail)
+    pytest.skip("Lintel was left out of this runtime; run prepare_approval.py --lintel")
 
 
-def test_a_missing_lintel_install_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(f"{__name__}._lintel_installed", lambda: False)
-    with pytest.raises(pytest.fail.Exception, match="--lintel"):
-        _require_lintel()
+def test_lintel_is_required_only_when_opted_in_or_by_ci(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        f"{__name__}._lintel_state", lambda _runtime: (1, "no module", False)
+    )
+    with pytest.raises(pytest.skip.Exception, match="left out"):
+        _require_lintel(RUNTIME, False)
+    monkeypatch.setattr(
+        f"{__name__}._lintel_state", lambda _runtime: (1, "ImportError: broken", True)
+    )
+    with pytest.raises(pytest.fail.Exception, match="ImportError"):
+        _require_lintel(RUNTIME, False)
+    monkeypatch.setattr(
+        f"{__name__}._lintel_state",
+        lambda _runtime: (1, "ModuleNotFoundError: lintel", False),
+    )
+    with pytest.raises(pytest.fail.Exception, match="ModuleNotFoundError"):
+        _require_lintel(RUNTIME, True)
 
 
 def _port() -> int:
@@ -153,35 +223,22 @@ def _config(path: Path, port: int) -> None:
     )
 
 
-def _cli(args: list[str]) -> str:
+def _command(runtime: Path) -> list[str]:
+    return [str(runtime), "-I", "-m", "approval_desk.cli"]
+
+
+def _cli(runtime: Path, args: list[str]) -> str:
     result = subprocess.run(
-        [*CLI, *args], check=True, capture_output=True, text=True, timeout=180
+        [*_command(runtime), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=180,
     )
     return result.stdout
 
 
-def _submit(data: Path, config: Path, key: str, title: str) -> None:
-    outcome = json.loads(
-        _cli([
-            "call",
-            "--data",
-            str(data),
-            "--config",
-            str(config),
-            "--actor",
-            "alex",
-            "--operation",
-            "submit",
-            "--inputs",
-            json.dumps({"title": title}),
-            "--key",
-            key,
-        ])
-    )
-    assert outcome["status"] == "succeeded"
-
-
-def _socket_host(data: Path) -> str:
+def _socket_host(runtime: Path, data: Path) -> str:
     script = (
         "import sys\n"
         "from pathlib import Path\n"
@@ -194,7 +251,7 @@ def _socket_host(data: Path) -> str:
         "    server.cleanup()\n"
     )
     result = subprocess.run(
-        [str(RUNTIME), "-I", "-c", script, str(data)],
+        [str(runtime), "-I", "-c", script, str(data)],
         check=True,
         capture_output=True,
         text=True,
@@ -288,6 +345,23 @@ def _ids(page: dict[str, object]) -> set[str]:
     return found
 
 
+def _seed(origin: str, cookie: str) -> set[str]:
+    created: set[str] = set()
+    for index in range(PAGE_SIZE + 1):
+        key = f"{index:032x}"
+        status, body = _graphql(
+            origin, cookie, SUBMIT, {"title": f"row {index}", "key": key}
+        )
+        result = _object(_object(body["data"])["submitRequest"])
+        applied = result["status"] == "applied" and result["durability"] == "committed"
+        if status != 200 or not applied or result["invocationKey"] != key:
+            raise AssertionError((status, result))
+        created.add(
+            uuid.uuid5(uuid.NAMESPACE_URL, "batten.approval.request/" + key).hex
+        )
+    return created
+
+
 def _past(origin: str, cookie: str, created: set[str]) -> str:
     status, first = _graphql(origin, cookie, PAGE, {"after": None})
     page = _object(_object(first["data"])["requests"])
@@ -316,33 +390,30 @@ def _same_null(origin: str, cookie: str, hidden: str) -> None:
 
 
 @pytest.mark.integration
-def test_installed_graphql_reads_two_pages_on_a_unix_socket(tmp_path: Path) -> None:
-    _require_lintel()
+def test_installed_graphql_reads_two_pages_on_a_unix_socket(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
+    runtime = _runtime(request.config.getoption("--approval-runtime"))
+    _require_lintel(runtime, request.config.getoption("--require-lintel") is True)
     data = tmp_path / "approval"
     config = tmp_path / "local.toml"
     port = _port()
     _config(config, port)
-    _cli(["init", "--data", str(data), "--config", str(config)])
-    assert _socket_host(data).startswith("/")
-    created = set()
-    for index in range(PAGE_SIZE + 1):
-        key = f"{index:032x}"
-        _submit(data, config, key, f"row {index}")
-        created.add(
-            uuid.uuid5(uuid.NAMESPACE_URL, "batten.approval.request/" + key).hex
-        )
-    assert MISSING not in created
+    _cli(runtime, ["init", "--data", str(data), "--config", str(config)])
+    assert _socket_host(runtime, data).startswith("/")
     origin = f"http://127.0.0.1:{port}"
     log = tmp_path / "serve.log"
     handle = log.open("wb")
     process = subprocess.Popen(
-        [*CLI, "serve", "--data", str(data), "--config", str(config)],
+        [*_command(runtime), "serve", "--data", str(data), "--config", str(config)],
         stdout=handle,
         stderr=subprocess.STDOUT,
     )
     try:
         _wait(origin, log)
         alex = _login(origin, "alex")
+        created = _seed(origin, alex)
+        assert MISSING not in created
         past = _past(origin, alex, created)
         status, found = _graphql(origin, alex, ONE, {"id": past})
         row_id = _object(_object(found["data"])["request"])["id"]
