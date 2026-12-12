@@ -233,7 +233,7 @@ def main() -> None:
     run.add_argument(
         "--readmit",
         action="store_true",
-        help="admit a new release on an existing store with unchanged or additive tables",
+        help="admit a new release on an existing store with the same tables and supported field additions",
     )
     run.add_argument(
         "--prepared", type=Path, help="separately trusted native command artifact"

@@ -9,6 +9,7 @@ from psycopg import sql
 
 MAX_MESSAGE = 4 * 1024 * 1024
 MAX_ROWS = 1000
+_INPUT_HEADROOM = 64 * 1024
 
 
 class SnapshotLimit(ValueError):
@@ -43,4 +44,10 @@ def check(
     actors: Iterable[str],
 ) -> None:
     actor = max(actors, key=lambda name: len(json.dumps(name)), default="")
-    payload(db, records, {"actor": actor, "operation": "snapshot", "inputs": {}})
+    snapshot = payload(
+        db, records, {"actor": actor, "operation": "snapshot", "inputs": {}}
+    )
+    if len(snapshot) > MAX_MESSAGE - _INPUT_HEADROOM:
+        raise SnapshotLimit(
+            "prepared worker inputs exceed limit with 64 KiB reserved for operation inputs"
+        )

@@ -33,7 +33,7 @@ import { readFileSync } from 'node:fs';
 const {operation, records, inputs} = JSON.parse(readFileSync(0, 'utf8'));
 const rows = records[0].rows;
 const effects = {
-  remove: [{kind: 'delete', record: 'sharing', key: 'example'}],
+  remove: [{kind: 'delete', record: 'sharing', key: inputs.id ?? 'example'}],
   add: [{kind: 'insert', record: 'sharing', values: {id: 'added', version: 1, ...(inputs.memoSize ? {memo: 'x'.repeat(inputs.memoSize)} : {})}}],
   change: rows[0].version === inputs.expected
     ? [{kind: 'update', record: 'sharing', key: 'example', values: {version: inputs.expected + 1}}]
@@ -169,7 +169,7 @@ def old(tmp_path: Path) -> list[str]:
     return args
 
 
-def test_optional_field_and_new_table_keep_sharing_identity_and_version(
+def test_optional_field_keeps_sharing_identity_and_version(
     tmp_path: Path,
     old: list[str],
 ) -> None:
@@ -177,8 +177,6 @@ def test_optional_field_and_new_table_keep_sharing_identity_and_version(
         tmp_path,
         "new",
         FIELDS + ", note text",
-        "CREATE TABLE app_data.team (id text PRIMARY KEY)",
-        "GRANT SELECT ON app_data.team TO batten_guard_runner",
         "GRANT UPDATE (note) ON app_data.sharing TO batten_guard_runner",
         record_fields=("id", "version", "note"),
     )
@@ -189,7 +187,6 @@ def test_optional_field_and_new_table_keep_sharing_identity_and_version(
     assert snapshot(old) == [ROW]
     migrated = run([*new, "--readmit", *pins])
     assert migrated.returncode == 0, migrated.stdout + migrated.stderr
-    assert 'CREATE TABLE "app_data"."team"' in migrated.stdout
     assert 'ALTER TABLE "app_data"."sharing" ADD COLUMN "note"' in migrated.stdout
     assert "GRANT UPDATE" in migrated.stdout
     assert snapshot(new) == [{**ROW, "note": None}]
@@ -421,7 +418,7 @@ with get_server(Path(sys.argv[1]) / "pgdata") as server:
 
 def _large_store(tmp_path: Path) -> tuple[list[str], str]:
     fields = FIELDS + ", memo text NOT NULL"
-    rows = [{"id": f"{i:04}", "version": 7, "memo": "x" * 4140} for i in range(990)]
+    rows = [{"id": f"{i:04}", "version": 7, "memo": "x" * 4100} for i in range(990)]
     args, pins = release(
         tmp_path, "large", fields, rows=rows, record_fields=("id", "version", "memo")
     )
@@ -431,7 +428,7 @@ def _large_store(tmp_path: Path) -> tuple[list[str], str]:
 
 def test_write_keeps_snapshot_below_byte_limit(tmp_path: Path) -> None:
     args, _ = _large_store(tmp_path)
-    rejected = run(operation(args, "add", '{"memoSize":75000}'))
+    rejected = run(operation(args, "add", '{"memoSize":110000}'))
     assert rejected.returncode == 1
     assert json.loads(rejected.stdout)["code"] == "STORE_LIMIT_EXCEEDED"
     assert len(snapshot(args)) == 990
@@ -447,3 +444,29 @@ def test_readmission_keeps_snapshot_below_byte_limit(tmp_path: Path) -> None:
     refused = run([*new, "--readmit", *pins])
     assert refused.returncode == 1 and "worker inputs exceed limit" in refused.stderr
     assert len(snapshot(args)) == 990
+
+
+def test_write_reserves_room_for_delete_inputs(tmp_path: Path) -> None:
+    args, _ = _large_store(tmp_path)
+    added = run(operation(args, "add", '{"memoSize":45000}'))
+    assert added.returncode == 1
+    assert json.loads(added.stdout)["code"] == "STORE_LIMIT_EXCEEDED"
+    delete = operation(
+        args, "remove", json.dumps({"id": "0000", "reason": "x" * 60000})
+    )
+    delete[delete.index("--key") + 1] = "b" * 32
+    assert run(delete).returncode == 0
+    assert len(snapshot(args)) == 989
+
+
+def test_readmission_refuses_new_tables(tmp_path: Path, old: list[str]) -> None:
+    new, pins = release(
+        tmp_path, "new", FIELDS, "CREATE TABLE app_data.team (id text PRIMARY KEY)"
+    )
+    refused = run([*new, "--readmit", *pins])
+    assert refused.returncode == 1
+    assert (
+        "cannot readmit team: new tables are not supported by readmission"
+        in refused.stderr
+    )
+    assert snapshot(old) == [ROW]

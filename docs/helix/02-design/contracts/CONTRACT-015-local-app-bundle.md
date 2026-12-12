@@ -151,12 +151,10 @@ new manifest's reviewed digest and the approved PostgreSQL install plan and its
 digest. The host prints the generated DDL, including literal defaults and grants,
 before applying it. The reviewed manifest also authorizes the incoming worker
 and its application access rules. Batten does not compare the behavior of two
-workers. A build may keep the tables unchanged, add a plain table with primary
-or unique keys, or add a nullable field or a required field with a literal
-storage default. Re-admission refuses advanced rules for added tables or fields,
-such as RLS, foreign keys and check constraints. Existing fields, types, keys and
-database rules must be preserved. Refusals
-identify the affected table and field when applicable. New tables start empty.
+workers. A build may keep the tables unchanged or add a nullable field or a
+required field with a literal storage default. Re-admission refuses new tables
+and changes to existing fields, types, keys or database rules. Refusals identify
+the affected table and field when applicable.
 
 Bundled stores have no deployed UMF migration history or installation
 reference. Batten interprets the supported install statements in a disposable
@@ -164,7 +162,8 @@ PostgreSQL cluster with no application data. It generates the additions from
 that catalog and runs them on the store as its non-login application owner.
 Batten checks that the original rows and their version marks are unchanged
 and that the incoming worker's snapshot fits the 1,000-row-per-table and 4 MiB
-limits. A write that would cross either limit rolls back.
+limits, with 64 KiB reserved for operation inputs. A write that would cross
+either limit rolls back.
 
 DDL and the incoming release pin commit in one PostgreSQL transaction.
 Re-admission refuses an open store, including when an older host opened it.

@@ -151,7 +151,7 @@ def _new_fields(table: str, old: Table, new: Table) -> dict[str, Column]:
         name: col for name, col in new.columns.items() if name not in old.columns
     }
     for field, column in additions.items():
-        _check_column(table, field, column, existing=True)
+        _check_column(table, field, column)
     return additions
 
 
@@ -228,8 +228,8 @@ def _candidate(
                 return tables, _schema_permissions(db)
 
 
-def _check_column(table: str, field: str, column: Column, *, existing: bool) -> None:
-    if existing and column.required and column.default is None:
+def _check_column(table: str, field: str, column: Column) -> None:
+    if column.required and column.default is None:
         _refuse(table, field, "new required field has no default")
     if any(column.special):
         _refuse(table, field, "new field uses an unsupported storage rule")
@@ -261,14 +261,8 @@ def _relation(table: str) -> sql.Identifier:
     return sql.Identifier("app_data", table)
 
 
-def _constraint(name: str, rule: Constraint) -> sql.Composed:
-    return sql.SQL("CONSTRAINT {} {}").format(
-        sql.Identifier(name), sql.SQL(cast(LiteralString, rule.definition))
-    )
-
-
 def _grants(
-    table: str, grants: Sequence[tuple[str, str | None, bool]], field: str = ""
+    table: str, grants: Sequence[tuple[str, str | None, bool]], field: str
 ) -> list[sql.Composed]:
     statements: list[sql.Composed] = []
     for privilege, grantee, grantable in grants:
@@ -280,18 +274,15 @@ def _grants(
                 "SELECT",
                 "INSERT",
                 "UPDATE",
-                "DELETE",
                 "REFERENCES",
             }
         ):
             _refuse(table, field, "unsupported new grant")
         assert grantee is not None
         statements.append(
-            sql.SQL("GRANT {}{} ON {} TO {}").format(
+            sql.SQL("GRANT {} ({}) ON {} TO {}").format(
                 sql.SQL(cast(LiteralString, privilege)),
-                sql.SQL(" ({})").format(sql.Identifier(field))
-                if field
-                else sql.SQL(""),
+                sql.Identifier(field),
                 _relation(table),
                 sql.Identifier(grantee),
             )
@@ -299,30 +290,9 @@ def _grants(
     return statements
 
 
-def _new_table(table: str, target: Table) -> list[sql.Composed]:
-    if target.rules != ("r", False, False, False, [], [], []):
-        _refuse(table, "", "unsupported new table storage or access rules")
-    columns: list[sql.Composed] = []
-    grants = _grants(table, target.grants)
-    for field, column in target.columns.items():
-        _check_column(table, field, column, existing=False)
-        columns.append(
-            sql.SQL("{} {}").format(sql.Identifier(field), column.definition())
-        )
-        grants.extend(_grants(table, column.grants, field))
-    for name, rule in target.constraints.items():
-        if rule.kind not in {"p", "u"}:
-            _refuse(table, ", ".join(rule.fields), "unsupported new table constraint")
-        columns.append(_constraint(name, rule))
-    create = sql.SQL("CREATE TABLE {} ({})").format(
-        _relation(table), sql.SQL(", ").join(columns)
-    )
-    return [create, *grants]
-
-
 def _plan(
     old: dict[str, Table], new: dict[str, Table]
-) -> tuple[list[sql.Composed], dict[str, list[str]], bool]:
+) -> tuple[list[sql.Composed], dict[str, list[str]]]:
     statements: list[sql.Composed] = []
     additions: dict[str, list[str]] = {}
     for table, previous in old.items():
@@ -341,10 +311,9 @@ def _plan(
                 )
             )
             statements.extend(_grants(table, column.grants, field))
-    new_tables = new.keys() - old.keys()
-    for table in sorted(new_tables):
-        statements.extend(_new_table(table, new[table]))
-    return statements, additions, bool(new_tables)
+    for table in sorted(new.keys() - old.keys()):
+        _refuse(table, "", "new tables are not supported by readmission")
+    return statements, additions
 
 
 def _rows(db: psycopg.Connection[Any], table: str, fields: list[str]) -> list[Any]:
@@ -366,24 +335,15 @@ def _apply(
     db: psycopg.Connection[Any],
     statements: list[sql.Composed],
     additions: dict[str, list[str]],
-    creates_tables: bool,
 ) -> None:
     # Legacy tables belong to the database administrator. Delegate ownership only
     # during this transaction and only for the tables receiving new fields.
     owners = {}
-    privileges = ("USAGE", "CREATE") if creates_tables else ("USAGE",)
-    temporary = []
-    for privilege in privileges:
-        if db.execute(
-            "SELECT has_schema_privilege('batten_guard_owner', 'app_data', %s)",
-            (privilege,),
-        ).fetchone() == (False,):
-            temporary.append(privilege)
-            db.execute(
-                sql.SQL("GRANT {} ON SCHEMA app_data TO batten_guard_owner").format(
-                    sql.SQL(cast(LiteralString, privilege)),
-                )
-            )
+    grant_usage = db.execute(
+        "SELECT has_schema_privilege('batten_guard_owner', 'app_data', 'USAGE')"
+    ).fetchone() == (False,)
+    if grant_usage:
+        db.execute("GRANT USAGE ON SCHEMA app_data TO batten_guard_owner")
     for table in additions:
         row = db.execute(
             "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = %s::regclass",
@@ -406,12 +366,8 @@ def _apply(
                 _relation(table), sql.Identifier(owner)
             )
         )
-    for privilege in temporary:
-        db.execute(
-            sql.SQL("REVOKE {} ON SCHEMA app_data FROM batten_guard_owner").format(
-                sql.SQL(cast(LiteralString, privilege)),
-            )
-        )
+    if grant_usage:
+        db.execute("REVOKE USAGE ON SCHEMA app_data FROM batten_guard_owner")
 
 
 def apply_additions(
@@ -425,19 +381,16 @@ def apply_additions(
     old = _catalog(db)
     if _schema_permissions(db) != acl:
         raise ValueError("cannot readmit app_data: schema access rules changed")
-    statements, additions, creates_tables = _plan(old, new)
+    statements, additions = _plan(old, new)
     show([statement.as_string(db) for statement in statements])
     if not statements:
         return
     before = {table: _rows(db, table, []) for table in old}
     create_guard_roles(db, adopt=True)
-    _apply(db, statements, additions, creates_tables)
+    _apply(db, statements, additions)
     for table, rows in before.items():
         if rows != _rows(db, table, additions.get(table, [])):
             _refuse(table, "", "existing rows changed during re-admission")
-    for table in new.keys() - old.keys():
-        if _rows(db, table, []):
-            _refuse(table, "", "new table is not empty")
     actual = _catalog(db)
     for table in actual.keys() | new.keys():
         if actual.get(table) != new.get(table):
