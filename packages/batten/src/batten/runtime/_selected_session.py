@@ -192,6 +192,11 @@ class SelectedSession:
             self.refusal = SelectedRequestError(outcome.status, outcome.code)
 
     @property
+    def task(self) -> asyncio.Task[None] | None:
+        """The task that holds the selected resources until it is done."""
+        return self._task
+
+    @property
     def active(self) -> bool:
         return (
             self._task is not None

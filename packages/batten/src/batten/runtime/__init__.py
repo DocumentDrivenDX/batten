@@ -6,6 +6,7 @@ import asyncio
 import math
 import re
 import uuid
+import weakref
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -25,6 +26,7 @@ from batten.contracts import (
     Selection,
     ShutdownReport,
 )
+from batten.runtime._scope_close import close_scope
 from batten.runtime._scoped import invoke_scoped
 from batten.runtime._selected_session import SelectedSession, open_selected_session
 from batten.runtime._selection import selection_failure, valid_selection
@@ -60,6 +62,9 @@ class Host:
         ] = {}
         self._draining_scopes: set[str] = set()
         self._scope_resources: dict[str, SelectedSession] = {}
+        self._released: weakref.WeakValueDictionary[str, ExecutionScope] = (
+            weakref.WeakValueDictionary()
+        )
 
     async def start(self) -> None:
         if self.state == "running":
@@ -163,24 +168,9 @@ class Host:
         return True
 
     async def close_scope(self, scope: ExecutionScope) -> ShutdownReport:
-        if self._scopes.get(scope.lease_id) is not scope:
-            raise ValueError("scope is not issued by this host")
-        if not await self._drain_scope(scope):
-            return ShutdownReport(
-                "draining", (self.config.artifact.id,), ("scope_cleanup_pending",)
-            )
-        resource = self._scope_resources.get(scope.lease_id)
-        if resource is not None and not await resource.close(
-            self.config.timeout_seconds
-        ):
-            return ShutdownReport(
-                "draining", (self.config.artifact.id,), ("scope_cleanup_pending",)
-            )
-        self._scope_resources.pop(scope.lease_id, None)
-        self._scope_calls.pop(scope.lease_id, None)
-        self._scopes.pop(scope.lease_id, None)
-        self._draining_scopes.discard(scope.lease_id)
-        return ShutdownReport("closed", (), ())
+        """End a scope. Its slot is given back once its calls and selected session have
+        ended, which after a `draining` report, or a cancelled close, is later."""
+        return await close_scope(self, scope)
 
     async def _capture(
         self,
@@ -463,7 +453,7 @@ class Host:
             return ShutdownReport(
                 "draining", (self.config.artifact.id,), ("cleanup_pending",)
             )
-        for resource in self._scope_resources.values():
+        for resource in tuple(self._scope_resources.values()):
             if not await resource.close(self.config.timeout_seconds):
                 return ShutdownReport(
                     "draining", (self.config.artifact.id,), ("cleanup_pending",)
