@@ -5,4 +5,4 @@ li button[aria-pressed=true]{box-shadow:inset 3px 0 #315e45}.detail:focus-visibl
 
 .topbar{justify-content:flex-start;gap:20px}.topbar .workspace{margin-left:auto}.app-name{font-size:14px}.app-name .separator{margin:0 12px 0 0}
 
-.app-name a,.identity-panel a{color:#315e45}#next{margin:14px 19px}
+.identity-panel a{color:#315e45}#next{margin:14px 19px}

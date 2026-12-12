@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
-import {test, expect, type Browser, type Page, type Route} from '@playwright/test';
+import {test, expect, type Browser, type Page} from '@playwright/test';
 import {AppHost} from './host.js';
-import {api, choose, front} from './fixtures.js';
+import {api, choose, front, trace, twoTabs} from './fixtures.js';
 
 const GRAPHQL = '**/api/graphql';
 const CHANGED = 'Another person signed in, in this browser.';
@@ -19,24 +19,42 @@ test.beforeAll(async ({browser}) => {
 });
 test.afterAll(() => app.stop());
 
-/** The desk and the read-only page in two tabs that share one cookie, and the queries the page sent. */
-async function tabs(browser: Browser, actor: string): Promise<{desk: Page; page: Page; sent: string[]}> {
-  const context = await browser.newContext();
-  const [desk, page] = [await context.newPage(), await context.newPage()];
+/** The desk and the read-only page in two tabs that share one cookie, and the answers the page got. */
+async function tabs(browser: Browser, actor: string): Promise<{desk: Page; page: Page; calls: string[]}> {
+  const [desk, page] = await twoTabs(browser);
   await desk.goto(app.url + '/apps/approval-desk/');
   await choose(desk, actor);
-  const sent: string[] = [];
-  page.on('request', request => {
-    if (request.method() !== 'GET' && page.url().endsWith('.html')) sent.push(`${request.url().split('/').pop()} ${request.headers()['x-batten-actor']} ${(request.postDataJSON() as {query: string}).query.split('(')[0]}`);
-  });
+  const calls = trace(page);
   await page.goto(app.url + '/apps/approval-desk/assets/requests.html');
-  return {desk, page, sent};
+  return {desk, page, calls};
+}
+/** Keep the host's next answer from the page. `sent` resolves once the host gave it; `release` delivers it. */
+async function hold(page: Page, url: string): Promise<{sent: Promise<void>; release: () => Promise<void>}> {
+  let [taken, give, open] = [false, (): void => {}, (): void => {}];
+  const sent = new Promise<void>(done => {give = done;});
+  const opened = new Promise<void>(done => {open = done;});
+  // Not `times: 1`: when the last such route is done, Playwright lets other held requests go.
+  await page.route(url, async route => {
+    if (taken) return route.fallback();
+    taken = true;
+    const response = await route.fetch();
+    give();
+    await opened;
+    await route.fulfill({response});
+  });
+  return {sent, release: async () => {
+    const arrived = page.waitForResponse(url);
+    open();
+    await (await arrived).finished();
+    await page.waitForTimeout(300);
+  }};
 }
 const rows = (page: Page) => page.locator('#requests strong');
-const LIST = (actor: string): string => `graphql ${actor} query documentsRequestsQuery`;
+const SESSION = 'session undefined 200';
+const LIST = 'query documentsRequestsQuery alex';
 
 test('two people read the list, the next page and one request', async ({browser}) => {
-  const {desk, page, sent} = await tabs(browser, 'alex');
+  const {desk, page, calls} = await tabs(browser, 'alex');
   await expect(page.locator('#who')).toHaveText('Alex');
   await expect(page.locator('#count')).toHaveText('Requests 1 to 10');
   const first = await rows(page).allTextContents();
@@ -48,7 +66,7 @@ test('two people read the list, the next page and one request', async ({browser}
   await rows(page).first().click();
   await expect(page.locator('#detail h3')).toHaveText(all[10]);
   await expect(page.locator('#detail dl')).toContainText('Alex');
-  expect(sent).toEqual([LIST('alex'), LIST('alex'), 'graphql alex query documentsRequestQuery']);
+  expect(calls).toEqual([SESSION, LIST + ' 200', LIST + ' 200', 'query documentsRequestQuery alex 200']);
   // A request that is gone for this person says so.
   await page.route(GRAPHQL, route => route.continue({postData: {...route.request().postDataJSON() as object, variables: {id: 'f'.repeat(32)}}}), {times: 1});
   await rows(page).last().click();
@@ -88,22 +106,13 @@ test('a login in another tab or an ended session clears the rows', async ({brows
 test('a late answer is discarded', async ({browser}) => {
   const {desk, page} = await tabs(browser, 'alex');
   await expect(rows(page)).toHaveCount(10);
-  let held: Route | undefined;
-  let late: () => Promise<void> = async () => {};
-  await page.route(GRAPHQL, async route => {
-    const response = await route.fetch();
-    held = route;
-    late = () => route.fulfill({response});
-  }, {times: 1});
+  const late = await hold(page, GRAPHQL);
   await page.locator('#refresh').click();
-  await expect.poll(() => held).toBeTruthy();
+  await late.sent;
   await choose(desk, 'casey');
   await front(page);
   await expect(rows(page)).toHaveText(['Fabricated casey 1']);
-  const arrived = page.waitForResponse(GRAPHQL);
-  await late();
-  await (await arrived).finished();
-  await page.waitForTimeout(300);
+  await late.release();
   await expect(rows(page)).toHaveText(['Fabricated casey 1']);
   // Reading one draws the list again, so rows kept in memory would show too.
   await rows(page).first().click();
@@ -112,8 +121,55 @@ test('a late answer is discarded', async ({browser}) => {
   await expect(page.locator('#who')).toHaveText('Casey');
 });
 
+test('nothing is shown or drawn until the host says who is signed in', async ({browser}) => {
+  const {desk, page, calls} = await tabs(browser, 'alex');
+  await page.locator('#next').click();
+  await expect(rows(page)).toHaveCount(2);
+  const [first, last] = await rows(page).allTextContents();
+  const ask = async (index: number) => {
+    const [detail, who] = [await hold(page, GRAPHQL), await hold(page, '**/api/session')];
+    await rows(page).nth(index).click();
+    await detail.sent;
+    return {detail, who};
+  };
+  const hidden = async (): Promise<void> => {
+    await expect(page.locator('#count')).toHaveText('Checking who is signed in…');
+    await expect(rows(page)).toHaveCount(0);
+    await expect(page.locator('#detail')).toBeHidden();
+    await expect(page.locator('#next')).toBeHidden();
+    await expect(page.locator('body')).not.toContainText('Alex');
+  };
+  // The same person: the rows and the late answer come back.
+  const same = await ask(0);
+  await front(page);
+  await hidden();
+  await same.detail.release();
+  await hidden();
+  await same.who.release();
+  await expect(page.locator('#detail h3')).toHaveText(first);
+  await expect(rows(page)).toHaveText([first, last]);
+  await expect(page.locator('#count')).toHaveText('Requests 11 to 12');
+  // Another person: the old answer is never drawn.
+  const other = await ask(1);
+  await choose(desk, 'casey');
+  await front(page);
+  await other.detail.release();
+  await hidden();
+  await other.who.release();
+  await expect(page.locator('#who')).toHaveText('Casey');
+  await expect(rows(page)).toHaveText(['Fabricated casey 1']);
+  await expect(page.locator('#detail')).not.toContainText('alex');
+  // The tab stays in front: the host itself refuses a read that was on its way when Alex signed in.
+  await page.route(GRAPHQL, async route => {await choose(desk, 'alex'); await route.continue();}, {times: 1});
+  calls.length = 0;
+  await rows(page).first().click();
+  await expect(page.locator('#who')).toHaveText('Alex');
+  await expect(page.locator('#detail')).not.toContainText('casey');
+  expect(calls[0]).toMatch(/^query documentsRequestQuery casey 4(01|09)$/);
+});
+
 test('a host without GraphQL or with another schema is explained once', async ({browser}) => {
-  const {page, sent} = await tabs(browser, 'alex');
+  const {page, calls} = await tabs(browser, 'alex');
   await expect(rows(page)).toHaveCount(10);
   await page.route(GRAPHQL, route => route.fulfill({status: 403, json: {errors: [{extensions: {code: 'DENIED'}}]}}), {times: 1});
   await rows(page).first().click();
@@ -127,9 +183,9 @@ test('a host without GraphQL or with another schema is explained once', async ({
   await expect(page.locator('#count')).toHaveText('Requests could not be read.');
   await page.unroute(GRAPHQL);
   await page.route(GRAPHQL, route => route.continue({headers: {...route.request().headers(), 'x-lintel-api': '0'.repeat(64)}}));
-  sent.length = 0;
+  calls.length = 0;
   await page.reload();
   await expect(page.locator('#notice')).toHaveText('This page and the host do not match. Reload the page once. If this message stays, the installation needs an update.');
   await page.waitForTimeout(500);
-  expect([loads, sent]).toEqual([2, [LIST('alex')]]);
+  expect([loads, calls]).toEqual([2, [SESSION, LIST + ' 412']]);
 });

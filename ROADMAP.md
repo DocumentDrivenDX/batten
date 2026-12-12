@@ -12,9 +12,8 @@ designed but not built. Nothing here is a claim about the current release.
   or GraphQL, and resolvers do not call a table provider. Not built: a
   `lintel.prepared-api/5` document (prepare v1 rejects this UMF; v5 needs a
   generated read algebra this table deployment does not bind), Relay global IDs
-  from that document, typed changes, and Relay's store. The desk's read-only page,
-  `/apps/approval-desk/assets/requests.html`, reads through queries Relay's compiler
-  generates; [SD-009](docs/helix/02-design/solution-designs/SD-009-browser-graphql-client.md)
+  from that document, typed changes, and Relay's store. The read-only page is slice 1 of
+  [SD-009](docs/helix/02-design/solution-designs/SD-009-browser-graphql-client.md), which
   says what slices 2 and 3 add.
 - **Arras against a running service.** Two ontology adapters ship: `batten.ontology.arras`
   (in-process) and `batten.ontology.arras_http` (an Arras host's operator surface, for the

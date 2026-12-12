@@ -172,7 +172,7 @@ tracked bytes added.
 
 The page is `/apps/approval-desk/assets/requests.html`. It links to the desk for login and changes.
 The two pages share `web/api.ts` and `web/view.ts`. On 412 the page asks the person to reload once; it never
-reloads itself. No job
+reloads itself. While it asks who is signed in, it hides its rows and holds back any answer. No job
 edits a workflow. Each fresh `bun install` grows by 118 MB, because the compiler ships for every platform.
 
 ## 7. Owner decisions

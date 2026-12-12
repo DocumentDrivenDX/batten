@@ -41,3 +41,19 @@ export async function choose(page: Page, actor: string): Promise<void> {
 }
 // A tab that comes to the front.
 export const front = (page: Page): Promise<boolean> => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+/** Two tabs that share one cookie. */
+export async function twoTabs(browser: Browser): Promise<[Page, Page]> {
+  const context = await browser.newContext();
+  return [await context.newPage(), await context.newPage()];
+}
+/** The API answers a page gets: the query or endpoint, the actor sent and the status. */
+export function trace(page: Page): string[] {
+  const calls: string[] = [];
+  page.on('response', response => {
+    const [name, request] = [response.url().split('/').pop(), response.request()];
+    if (!response.url().includes('/api/')) return;
+    const asked = name === 'graphql' ? (request.postDataJSON() as {query: string}).query.split('(')[0] : name;
+    calls.push(`${asked} ${request.headers()['x-batten-actor']} ${response.status()}`);
+  });
+  return calls;
+}

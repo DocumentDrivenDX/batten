@@ -1,6 +1,6 @@
 import {test, expect, type Browser, type Page} from '@playwright/test';
 import {AppHost} from './host.js';
-import {choose, front, loseResponse} from './fixtures.js';
+import {choose, front, loseResponse, trace, twoTabs} from './fixtures.js';
 
 const SUBMIT = '**/api/operations/submit';
 const CHANGED = 'Another person signed in, in this browser.';
@@ -11,14 +11,9 @@ test.afterAll(() => app.stop());
 
 /** Two tabs that share one cookie, and the API answers the first one got. */
 async function tabs(browser: Browser): Promise<{first: Page; second: Page; calls: string[]}> {
-  const context = await browser.newContext();
-  const [first, second] = [await context.newPage(), await context.newPage()];
+  const [first, second] = await twoTabs(browser);
   for (const page of [first, second]) await page.goto(app.url + '/apps/approval-desk/');
-  const calls: string[] = [];
-  first.on('response', response => {
-    if (response.url().includes('/api/')) calls.push(`${response.url().split('/').pop()} ${response.request().headers()['x-batten-actor']} ${response.status()}`);
-  });
-  return {first, second, calls};
+  return {first, second, calls: trace(first)};
 }
 async function submit(page: Page, title: string): Promise<void> {
   await page.locator('#title').fill(title);

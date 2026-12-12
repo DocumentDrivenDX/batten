@@ -24,25 +24,28 @@ let cursor: string | null = null;
 let chosen = '';
 let loading = false;
 let known = false; // The list was answered.
+let checking: Promise<unknown> | null = null; // The open question who is signed in.
 let epoch = 0; // Each question raises it. An answer to an older one is dropped.
 
 const record = ({decidedBy, ...rest}: Row): RequestRecord => ({...rest, decided_by: decidedBy});
 
 function caption(): string {
   if (!actor) return 'Sign in at the approval desk to see requests.';
+  if (checking) return 'Checking who is signed in…';
   if (loading) return 'Loading…';
   if (!known) return 'Requests could not be read.';
   return rows.length ? `Requests ${start + 1} to ${start + rows.length}` : 'No requests to show.';
 }
 
 function render(): void {
-  list.replaceChildren(...rows.map(item => row(record(item), item.id === chosen, () => void open(item.id))));
+  list.replaceChildren(...(checking ? [] : rows).map(item => row(record(item), item.id === chosen, () => void open(item.id))));
   list.setAttribute('aria-busy', String(loading));
-  element('#who').textContent = actor ? actor.name : 'Nobody';
+  detail.hidden = !!checking;
+  element('#who').textContent = checking ? '…' : actor?.name || 'Nobody';
   element('#count').textContent = caption();
-  refresh.disabled = !actor || loading;
+  refresh.disabled = !actor || loading || !!checking;
   next.disabled = loading;
-  next.hidden = !cursor;
+  next.hidden = !cursor || !!checking;
 }
 
 function describe(text: string): void {
@@ -67,8 +70,10 @@ async function ask<T>(question: (actor: string) => Promise<T>, show: (answer: T)
   render();
   try {
     const answer = await question(actor.id);
+    await settled();
     if (current === epoch) show(answer);
   } catch (error) {
+    await settled();
     if (current !== epoch) return;
     const code = error instanceof Refused ? error.code : '';
     if (follow && ['ACTOR_CHANGED', 'DENIED'].includes(code)) {await again(); return;}
@@ -113,12 +118,21 @@ async function enter(): Promise<void> {
   await load(null, false);
 }
 
-/** Another tab may have signed in or out. */
+/** Another tab may have signed in or out. Until the host says who is signed in, nothing is shown or drawn. */
 async function look(): Promise<void> {
   if (document.hidden) return;
-  const before = actor;
-  const value = await session().catch(() => before);
-  if (actor === before && value?.id !== before?.id) await enter();
+  const answer = session().catch(() => undefined);
+  checking = answer;
+  render();
+  const value = await answer;
+  if (checking !== answer) return; // A newer look decides.
+  checking = null;
+  if (value === undefined || value?.id !== actor?.id) await enter();
+  else render();
+}
+
+async function settled(): Promise<void> {
+  while (checking) await checking;
 }
 
 refresh.addEventListener('click', () => void load(null));
