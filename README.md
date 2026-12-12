@@ -50,7 +50,11 @@ batten-approval serve
 `init` creates a fabricated local PostgreSQL 18 cluster in `.local/approval`;
 `call` runs one operation as Alex; `serve` starts the app. Open
 <http://127.0.0.1:8820/> and choose **Approval desk**. CI runs these exact commands
-against the built wheels before every release.
+against the built wheels before every release. The quickstart does not install
+Lintel, so this install has no GraphQL route. From a checkout,
+`uv run python scripts/prepare_approval.py --lintel` installs the `lintel` extra
+into `.cache/approval-runtime`. While `lintel-api` 0.1.0a8 is unpublished, that
+command builds the wheel from the Lintel commit CI pins.
 
 ## Packages
 

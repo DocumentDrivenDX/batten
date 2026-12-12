@@ -34,6 +34,11 @@ No application environment variables or cloud credentials are needed.
 `just approval-prepare` bundles the TypeScript app, builds the Batten wheels from
 this checkout and installs them with their dependencies into
 `.cache/approval-runtime`. Serving and calling the app do not install anything.
+That install leaves Lintel out, so `/graphql` is not mounted. Opt in with
+`uv run python scripts/prepare_approval.py --lintel`. It installs
+`novirhyza-batten-local[lintel]` into the same runtime. `lintel-api` 0.1.0a8 is
+not on PyPI, so the script builds that wheel from the Lintel commit CI pins and
+installs it from the wheel.
 
 With the `lintel` extra installed, the same host serves GraphQL at
 `/apps/approval-desk/graphql` for list, get, submit, edit and decide. Send the
