@@ -33,12 +33,12 @@ const {operation, records, inputs} = JSON.parse(readFileSync(0, 'utf8'));
 const rows = records[0].rows;
 const effects = {
   remove: [{kind: 'delete', record: 'sharing', key: 'example'}],
-  add: [{kind: 'insert', record: 'sharing', values: {id: 'added', version: 1}}],
+  add: [{kind: 'insert', record: 'sharing', values: {id: 'added', version: 1, ...(inputs.memoSize ? {memo: 'x'.repeat(inputs.memoSize)} : {})}}],
   change: rows[0].version === inputs.expected
     ? [{kind: 'update', record: 'sharing', key: 'example', values: {version: inputs.expected + 1}}]
     : [],
 }[operation] ?? [];
-console.log(JSON.stringify({outcome: {ok: true, rows}, effects}));
+console.log(JSON.stringify({outcome: {ok: true, rows: operation === "snapshot" ? rows : []}, effects}));
 """
 
 
@@ -330,7 +330,7 @@ def operation(args: list[str], name: str, inputs: str = "{}") -> list[str]:
     return [*call, "--key", "a" * 32, "--inputs", inputs]
 
 
-def test_snapshot_cap_also_blocks_a_fresh_delete(tmp_path: Path) -> None:
+def test_write_keeps_a_full_table_readable(tmp_path: Path) -> None:
     args, pins = release(
         tmp_path,
         "full",
@@ -338,17 +338,28 @@ def test_snapshot_cap_also_blocks_a_fresh_delete(tmp_path: Path) -> None:
         rows=[ROW, *({"id": str(i), "version": 1} for i in range(999))],
     )
     assert len(snapshot([*args, "--init", *pins])) == 1000
-    adding = operation(args, "add")
-    added = run(adding)
-    assert added.returncode == 0, added.stdout + added.stderr
-    full = run(args)
-    assert full.returncode == 1
-    assert json.loads(full.stdout)["status"] == "unavailable"
+    rejected = run(operation(args, "add"))
+    assert rejected.returncode == 1
+    assert json.loads(rejected.stdout)["code"] == "STORE_LIMIT_EXCEEDED"
+    assert len(snapshot(args)) == 1000
     delete = operation(args, "remove")
     delete[delete.index("--key") + 1] = "b" * 32
-    outcome = run(delete)
-    assert outcome.returncode == 1
-    assert json.loads(outcome.stdout)["status"] == "uncertain"
-    replay = run(adding)
-    assert replay.returncode == 0
-    assert json.loads(replay.stdout)["result"]["status"] == "recovered"
+    assert run(delete).returncode == 0
+
+
+def _large_store(tmp_path: Path) -> tuple[list[str], str]:
+    fields = FIELDS + ", memo text NOT NULL"
+    rows = [{"id": f"{i:04}", "version": 7, "memo": "x" * 4140} for i in range(990)]
+    args, pins = release(
+        tmp_path, "large", fields, rows=rows, record_fields=("id", "version", "memo")
+    )
+    assert len(snapshot([*args, "--init", *pins])) == 990
+    return args, fields
+
+
+def test_write_keeps_snapshot_below_byte_limit(tmp_path: Path) -> None:
+    args, _ = _large_store(tmp_path)
+    rejected = run(operation(args, "add", '{"memoSize":75000}'))
+    assert rejected.returncode == 1
+    assert json.loads(rejected.stdout)["code"] == "STORE_LIMIT_EXCEEDED"
+    assert len(snapshot(args)) == 990

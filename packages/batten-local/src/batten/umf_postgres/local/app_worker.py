@@ -20,7 +20,7 @@ from batten.umf_postgres.hosted import NotConnected
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from . import _effects, _emit, _sets, settled
+from . import _effects, _emit, _sets, _snapshot, settled
 from ._admission import AdmittedPostgres
 from ._effects import Reply, parse_reply
 from ._gate import refused_staging
@@ -30,7 +30,6 @@ from ._receipts import admit_issued, capabilities, prune_sync
 from ._rowwrite import write_row
 from .prepared import PreparedCommand
 
-_MAX_MESSAGE = 4 * 1024 * 1024
 MULTI_FORMAT = "umf.app.local-postgres/2"
 RETENTION_MS = 86_400_000
 FUTURE_SKEW_MS = 300_000
@@ -117,8 +116,11 @@ class AppWorkerPostgres(AdmittedPostgres):
             connection.execute(
                 "GRANT SELECT ON batten_guard.receipt_horizon TO batten_guard_runner"
             )
-        if self.channels and self.installs_outbox:
-            _emit.install(connection, self.channels)
+        if self.installs_outbox:
+            if self.channels:
+                _emit.install(connection, self.channels)
+            if seed:
+                self._check_snapshot(connection)
 
     def _verify_profile(self, db: psycopg.Connection[Any]) -> None:
         if db.execute(
@@ -195,6 +197,8 @@ class AppWorkerPostgres(AdmittedPostgres):
                         found = self._write(connection, call)
                     committing = True  # a failure now is the COMMIT: unknown
                 return found
+        except _Rejected as rejected:
+            return result(key, {"ok": False, "code": rejected.code}, "applied")
         except NotConnected:
             # Nothing was sent, so a write is not ambiguous.
             return OperationOutcome("unavailable", key, {}, "provider_unconfirmed")
@@ -282,6 +286,7 @@ class AppWorkerPostgres(AdmittedPostgres):
         if not self.multi:
             for effect in reply.effects:
                 self._apply(connection, effect)
+            self._check_write_size(connection, reply)
             response = result(key, reply.outcome, "applied")
             connection.execute(
                 "INSERT INTO batten_guard.receipts (key, binding, result) VALUES (%s, %s, %s)",
@@ -304,6 +309,7 @@ class AppWorkerPostgres(AdmittedPostgres):
             # here and its receipt still commits.
             with connection.transaction():
                 applied["messages"], step = self._apply_all(connection, call, reply)
+                self._check_write_size(connection, reply)
                 if step is not None:
                     applied["step"] = step
         except _Rejected as rejected:
@@ -422,17 +428,32 @@ class AppWorkerPostgres(AdmittedPostgres):
             raise _Rejected("DUPLICATE_KEY", None, "constraint-check") from None
         return published, step
 
+    def _check_snapshot(self, db: psycopg.Connection[Any]) -> None:
+        _snapshot.check(db, self.records.values(), self.command.actors)
+
+    def _check_write_size(self, db: psycopg.Connection[Any], reply: Reply) -> None:
+        if not self.installs_outbox or not reply.effects:
+            return
+        # Count all rows, including those hidden by the runner's access policies.
+        db.execute("RESET ROLE")
+        try:
+            self._check_snapshot(db)
+        except _snapshot.SnapshotLimit:
+            raise _Rejected("STORE_LIMIT_EXCEEDED", None, "effect") from None
+        db.execute("SET LOCAL ROLE batten_guard_runner")
+
     def _evaluate(
         self, connection: psycopg.Connection[Any], call: OperationCall
     ) -> Reply:
-        inputs = json.dumps({
-            **self._identity_input(call),
-            "operation": call.operation,
-            "inputs": dict(call.inputs),
-            "records": self._rows(connection),
-        }).encode()
-        if len(inputs) > _MAX_MESSAGE:
-            raise ValueError("prepared worker inputs exceed limit")
+        inputs = _snapshot.payload(
+            connection,
+            self.records.values(),
+            {
+                **self._identity_input(call),
+                "operation": call.operation,
+                "inputs": dict(call.inputs),
+            },
+        )
         child = run(
             [self.node, str(self.worker), str(self.source)],
             input=inputs,
@@ -441,7 +462,7 @@ class AppWorkerPostgres(AdmittedPostgres):
             timeout=20,
             env={},
         )
-        if len(child.stdout) > _MAX_MESSAGE:
+        if len(child.stdout) > _snapshot.MAX_MESSAGE:
             raise ValueError("prepared worker result exceeds limit")
         return parse_reply(
             json.loads(child.stdout),
@@ -450,21 +471,6 @@ class AppWorkerPostgres(AdmittedPostgres):
             channels=self.channels,
             snapshot=call.operation == "snapshot",
         )
-
-    def _rows(self, connection: psycopg.Connection[Any]) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        for record in self.records.values():
-            table = sql.Identifier("app_data", record["id"])
-            key = sql.Identifier(record["key"])
-            result = connection.execute(
-                sql.SQL("SELECT to_jsonb(t) FROM {} t ORDER BY {} LIMIT 1001").format(
-                    table, key
-                ),
-            ).fetchall()
-            if len(result) > 1000:
-                raise ValueError("local worker table limit exceeded")
-            rows.append({"record": record["id"], "rows": [row[0] for row in result]})
-        return rows
 
     def _apply(
         self, connection: psycopg.Connection[Any], effect: dict[str, Any]
