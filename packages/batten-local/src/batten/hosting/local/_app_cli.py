@@ -126,13 +126,6 @@ async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> 
         raise ValueError(
             "review the prepared archive and supply its manifest digest via --prepared-sha256 with --init or --readmit"
         )
-    if not (args.init or args.readmit) and (
-        not (data / "prepared.sha256").is_file()
-        or (data / "prepared.sha256").read_text() != command.digest
-    ):
-        raise ValueError(
-            "bundled app needs explicit initialization with its trusted manifest digest"
-        )
     if args.prepared is not None or args.prepared_sha256 not in (None, command.digest):
         raise ValueError("prepared sidecars are unavailable for this manifest")
     with TemporaryDirectory(prefix="batten-worker-") as name:
@@ -293,7 +286,7 @@ async def _run(
         data, command, root / "worker.mjs", root / "application.umf.json"
     )
     # Everything that can refuse the release is built before the store is admitted to it
-    # (`provider.initialize` / `readmit` write prepared.sha256): the declared storage names,
+    # (`provider.initialize` / `readmit` record the release pin): the declared storage names,
     # the profile, the hooks and the composition. A refused release leaves the store alone.
     ddl = installation_sql(args, command) if args.init or args.readmit else ()
     stores = bundle_storage(data, extras.resources())
