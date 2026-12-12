@@ -62,6 +62,10 @@ to hand-copy the cookie. Send the header `x-lintel-api` equal to the SHA-256 of
 4cb4c7e34293ef0c0988adec8fafd7c7658d5ec7eec6e7d3bedbf747b19d62f0
 ```
 
+A browser page also sends `x-batten-actor`, the identity it shows (`alex`), here and on
+`/api/operations`. If another tab has signed in as someone else, the answer is 409
+and nothing is saved. Scripts can leave it out.
+
 A client takes that file from the release the host runs and hashes its raw bytes.
 On 412, load the new file or rebuild the client. See
 [the promise](../../docs/helix/02-design/contracts/CONTRACT-016-lintel-exposure.md#normative-surface).

@@ -5,6 +5,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- Two tabs: a request may carry `x-batten-actor`, the person its page shows. If someone else is signed in, the API and GraphQL answer 409 and nothing runs (SD-009). The approval desk sends it, then shows whoever is signed in.
 - GraphQL refuses as the HTTP API does: a stale change is `PRECONDITION_FAILED`, unusable text `INVALID`, a stopping host `API_MISMATCH` and a full one `LIMIT_EXCEEDED`, not `BUSY`. A read gives all its rows or one refusal, and 401 if its session ended first. A change that times out is `unknown`.
 - **Breaking:** `GraphqlExposure` takes `schema`, the bytes of the GraphQL schema file, in place of `api_digest`, now their SHA-256 (CONTRACT-016). The approval desk's `x-lintel-api` value changed; its README gives the new one.
 - Approval desk GraphQL is served at `/apps/approval-desk/api/graphql`, under the session cookie path `/apps/approval-desk/api`, so a standard cookie jar now carries `batten_local` after login and no cookie is hand-copied. The address answers directly with no redirect; adding a trailing slash redirects to the exact address; the old `/apps/approval-desk/graphql` and `/apps/approval-desk/graphql/` are a plain 404. Login, the Origin check, the `x-lintel-api` digest, the limits and the answers are unchanged. Tests: `tests/local/test_graphql_browser_session.py`; the approval GraphQL tests use the new address.

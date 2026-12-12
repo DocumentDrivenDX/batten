@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Mapping
 from typing import Protocol, cast
 
@@ -20,7 +19,15 @@ from starlette.routing import BaseRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ._exact_route import _ExactRoute, route_path
-from ._graphql_guard import QueryLimit, enforce, parse, query_errors, read_body
+from ._graphql_guard import (
+    QueryLimit,
+    _document,
+    _error,
+    _variables,
+    enforce,
+    parse,
+    query_errors,
+)
 
 _CHANGES = "batten.graphql.changes"  # keys of changes that may be saved
 
@@ -35,13 +42,6 @@ class QueryContext:
         self.changes: list[str] = []
         self.by_host, self.record, self.key_id = by_host, record, key_id
         self.refusal: object = None
-
-
-def _error(code: str, status: int) -> JSONResponse:
-    return JSONResponse(
-        {"errors": [{"message": code, "extensions": {"code": code}}]},
-        status_code=status,
-    )
 
 
 def project(node: object) -> dict[str, str]:
@@ -197,43 +197,6 @@ def _kind(graphql: object, query: str, name: object) -> str:
     return "mutation" if chosen.operation == nodes.OperationType.MUTATION else "query"
 
 
-def _variables(
-    body: Mapping[str, object],
-) -> tuple[dict[str, object] | None, str | None]:
-    variables = body.get("variables", {})
-    name = body.get("operationName")
-    if variables is None:
-        variables = {}
-    if not isinstance(variables, dict) or (
-        name is not None and not isinstance(name, str)
-    ):
-        return None, None
-    return variables, name if isinstance(name, str) else None
-
-
-async def _document(
-    request: Request, maximum: int
-) -> tuple[Mapping[str, object] | None, JSONResponse | None]:
-    media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if media != "application/json":
-        return None, _error("INVALID", 415)
-    try:
-        raw = await read_body(request, maximum)
-        body = json.loads(raw)
-    except QueryLimit:
-        return None, _error("INVALID", 400)
-    except (ValueError, RecursionError):
-        return None, _error("INVALID", 400)
-    if (
-        not isinstance(body, dict)
-        or not isinstance(body.get("query"), str)
-        or not body["query"].strip()
-        or set(body) - {"query", "operationName", "variables"}
-    ):
-        return None, _error("INVALID", 400)
-    return body, None
-
-
 def _fn(value: object) -> Callable[..., object]:
     return cast(Callable[..., object], value)
 
@@ -337,12 +300,6 @@ def _endpoint(
             status = 404 if path not in {"", "/"} else 405
             return await _error("INVALID", status)(scope, receive, send)
         request = Request(scope, receive)
-        if (
-            (expected := request.headers.get("x-batten-actor"))
-            and (actor := identities.resolve(request.cookies.get("batten_local")))
-            and actor.subject != expected
-        ):
-            return await _error("ACTOR_CHANGED", 409)(scope, receive, send)
         response = await _answer(
             request,
             ingress,
@@ -463,10 +420,18 @@ async def _execute(
     return response if response is not None else _error("BUSY", 503)
 
 
-def _last_check(app: ASGIApp, identities: SessionResolver) -> ASGIApp:
+def _session_checks(app: ASGIApp, identities: SessionResolver) -> ASGIApp:
+    """Before the app: refuse a request sent for someone other than the session's person.
+    After it: refuse an answer whose session ended before it is sent. A change is exempt
+    from the second: a 401 after a saved change would look like nothing happened."""
+
     async def checked(scope: Scope, receive: Receive, send: Send) -> None:
-        cookie = Request(scope).cookies.get("batten_local")
+        request = Request(scope)
+        cookie = request.cookies.get("batten_local")
         actor = identities.resolve(cookie)
+        sent_for = request.headers.getlist("x-batten-actor")
+        if actor is not None and sent_for and sent_for != [actor.subject]:
+            return await _error("ACTOR_CHANGED", 409)(scope, receive, send)
         changes: list[str] = []
         ended = False
 
@@ -490,6 +455,7 @@ def graphql_routes(
     exposure: GraphqlExposure | None,
     max_response_bytes: int,
 ) -> tuple[BaseRoute, ...]:
+    """GraphQL route for `exposure`, or nothing when the extra is not installed."""
     if exposure is None:
         return ()
     try:
@@ -497,4 +463,4 @@ def graphql_routes(
     except ImportError:
         return ()
     mounted = _endpoint(host, identities, exposure, max_response_bytes, symbols)
-    return (_ExactRoute("/api/graphql", app=_last_check(mounted, identities)),)
+    return (_ExactRoute("/api/graphql", app=_session_checks(mounted, identities)),)

@@ -91,6 +91,9 @@ the desk already admits: `list`, `get`, `submit`, `edit` and `decide` (native
 `host.invoke`. They do not call a table provider. The session cookie stays on
 `/apps/approval-desk/api`, which now covers the GraphQL address, so a standard
 cookie jar carries `batten_local` and the client still sends `x-lintel-api`.
+A client may also send `x-batten-actor`, the subject it believes is signed in. Any other
+value, an empty one, or the header sent twice is HTTP 409 `ACTOR_CHANGED`: nothing ran
+and the invocation key is unused. The header never grants anything.
 The schema is the desk's own `schema.graphql`. It is not Lintel's
 `create_router` output and it is not a `lintel.prepared-api/5` document. The
 native table passed to `LintelExecution` is an admitted inventory pin (`SELECT 1`

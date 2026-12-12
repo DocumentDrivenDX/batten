@@ -1,4 +1,4 @@
-import {invoke, login, session, setActor, type Actor, type Call, type Outcome, type RequestRecord} from './api';
+import {invoke, login, session, type Actor, type Call, type Outcome, type RequestRecord} from './api';
 
 function element<T extends HTMLElement>(selector: string): T {
   const value = document.querySelector<T>(selector);
@@ -20,11 +20,17 @@ let pending: Call | null = null;
 let epoch = 0;
 let busy = false;
 let needsRefresh = false;
+const PENDING = 'batten.approval.pending.';
 
 function message(text: string, error = false): void {
   notice.textContent = text;
   notice.dataset.error = String(error);
   notice.hidden = false;
+}
+
+// Report a failure, after what the notice already says if `keep`.
+function fail(text: string, keep = true): void {
+  message((keep && !notice.hidden ? notice.textContent + ' ' : '') + text, true);
 }
 
 function statusLabel(state: string): string {
@@ -38,12 +44,18 @@ function person(id: string): string {
 function savePending(call: Call | null): void {
   pending = call;
   if (actor) {
-    const key = 'batten.approval.pending.' + actor.id;
+    const key = PENDING + actor.id;
     if (call) localStorage.setItem(key, JSON.stringify(call));
     else localStorage.removeItem(key);
   }
   observe.hidden = !pending;
   submit.disabled = !actor || busy || !!pending;
+}
+
+// A change that was certainly not saved needs no recovery, even if the page now shows someone else.
+function forget(owner: string, call: Call): void {
+  if (pending?.key === call.key) savePending(null);
+  else if (localStorage.getItem(PENDING + owner)?.includes(call.key!)) localStorage.removeItem(PENDING + owner);
 }
 
 function badge(state: string): HTMLSpanElement {
@@ -138,19 +150,38 @@ function render(): void {
   renderDetail();
 }
 
-async function load(): Promise<void> {
+// After a refusal, show whoever is signed in if that is no longer the person shown. True: the page moved on.
+async function follow(outcome: Outcome, note: string): Promise<boolean> {
+  const current = epoch;
+  const changed = outcome.status === 'actor_changed'
+    || (outcome.status === 'denied' && (await session().catch(() => null))?.id !== actor?.id);
+  if (changed && current === epoch) await enter('', note);
+  return current !== epoch;
+}
+
+async function list(person: Actor, note?: string): Promise<void> {
+  const current = epoch;
+  const outcome = await invoke({operation: 'list', inputs: {}}, person.id);
+  if (current !== epoch) return;
+  if (outcome.status === 'succeeded') {
+    records = outcome.result?.rows || [];
+    selected = records.find(record => record.id === selected?.id) || records[0] || null;
+  } else {
+    records = []; selected = null; render();
+    if (note !== undefined && await follow(outcome, note)) return;
+    fail('This view is unavailable or your access has changed. Refresh to try again.', note === undefined);
+  }
+  needsRefresh = false; render();
+}
+
+// `note` is added to the news that the person changed. Without it, a refusal is shown and not followed,
+// so that entering never repeats itself.
+async function load(note?: string): Promise<void> {
+  if (!actor) return;
   const current = epoch;
   requests.setAttribute('aria-busy', 'true');
-  try {
-    const outcome = await invoke({operation: 'list', inputs: {}});
-    if (current !== epoch) return;
-    if (outcome.status !== 'succeeded') {message('This view is unavailable or your access has changed.', true); records = []; selected = null;}
-    else {
-      records = outcome.result?.rows || [];
-      selected = records.find(record => record.id === selected?.id) || records[0] || null;
-    }
-    needsRefresh = false; render();
-  } catch {if (current === epoch) message('The host is unavailable. Your records have not been changed.', true);}
+  try {await list(actor, note);}
+  catch {if (current === epoch) fail('The host is unavailable. Your records have not been changed.', note === undefined);}
   finally {if (current === epoch) requests.setAttribute('aria-busy', 'false');}
 }
 
@@ -162,73 +193,84 @@ function explain(outcome: Outcome): void {
   else message('The operation is unavailable. Keep the original outcome identity for recovery.', true);
 }
 
+const REFUSED = ['actor_changed', 'denied', 'invalid', 'precondition_failed'];
 function refused(outcome: Outcome): void {
-  if (['denied','invalid','precondition_failed'].includes(outcome.status)) savePending(null);
+  if (REFUSED.includes(outcome.status)) savePending(null);
   needsRefresh = outcome.status === 'precondition_failed';
   explain(outcome);
 }
 
-function canMutate(): boolean {
-  return actor !== null && !busy;
+async function settle(call: Call, outcome: Outcome, first: boolean, owner: string): Promise<void> {
+  if (outcome.status === 'succeeded') {
+    savePending(null); message(first ? 'The current record has been saved.' : 'The original outcome is confirmed.');
+    if (call.operation === 'submit') element<HTMLTextAreaElement>('#title').value = '';
+    await load('Your change was saved.');
+    return;
+  }
+  const note = first ? 'The change was not saved.' : `The earlier change is still not confirmed. Sign in as ${person(owner)} to check it.`;
+  if (!await follow(outcome, note)) refused(outcome);
 }
 
 async function mutate(call: Call, phase = 'invoke'): Promise<void> {
-  if (!canMutate()) return;
-  const current = epoch; busy = true; savePending(call); render();
+  if (!actor || busy) return;
+  const current = epoch; const owner = actor.id; const first = phase === 'invoke';
+  busy = true; savePending(call); render();
   try {
-    const outcome = await invoke(call, phase);
-    if (current !== epoch) return;
-    if (outcome.status === 'succeeded') {
-      savePending(null); message(phase === 'observe' ? 'The original outcome is confirmed.' : 'The current record has been saved.');
-      if (call.operation === 'submit') element<HTMLTextAreaElement>('#title').value = '';
-      await load();
-    } else {
-      refused(outcome);
-    }
+    const outcome = await invoke(call, owner, phase);
+    if (first && REFUSED.includes(outcome.status)) forget(owner, call);
+    if (current === epoch) await settle(call, outcome, first, owner);
   } catch {if (current === epoch) message('The response was lost. Check the original outcome; do not submit a new command.', true);}
   finally {if (current === epoch) {busy = false; render();}}
 }
 
 function restorePending(): void {
   if (!actor) return;
-  const stored = localStorage.getItem('batten.approval.pending.' + actor.id);
+  const stored = localStorage.getItem(PENDING + actor.id);
   if (!stored) return;
   try {
     const value = JSON.parse(stored);
     if (!['submit', 'edit', 'decide'].includes(value.operation) || typeof value.key !== 'string' || !value.inputs || typeof value.inputs !== 'object') throw new Error('Invalid recovery identity');
     savePending(value);
-    message('An earlier operation needs its original outcome checked.', true);
-  } catch {message('The saved recovery record is unreadable. Inspect records before making another change.', true); needsRefresh = true;}
+    fail('An earlier operation needs its original outcome checked.');
+  } catch {fail('The saved recovery record is unreadable. Inspect records before making another change.'); needsRefresh = true;}
 }
 
-async function chooseActor(): Promise<void> {
+function announce(note = ''): void {
+  fail((actor ? 'Another person signed in, in this browser. ' : 'You are signed out in this browser. ') + note);
+}
+
+async function arrive(chosen: string, note?: string): Promise<void> {
+  const current = epoch;
+  if (chosen) await login(chosen);
+  const value = await session();
+  if (current !== epoch) return;
+  actor = value; actorSelect.value = value?.id || '';
+  if (note !== undefined || (chosen && value?.id !== chosen)) announce(note);
+  restorePending();
+  await load();
+}
+
+// Clear the page, log in as `chosen` if given, then show whoever the session says is signed in.
+async function enter(chosen = '', note?: string): Promise<void> {
   const current = ++epoch;
-  busy = false; actor = null; setActor(null); records = []; selected = null; pending = null; needsRefresh = false;
-  actorSelect.disabled = true; notice.hidden = true; render();
-  try {
-    await login(actorSelect.value);
-    const value = await session();
-    if (current !== epoch) return;
-    actor = value; restorePending();
-    if (actor) await load();
-  } catch {if (current === epoch) message('This local identity is unavailable.', true);}
+  busy = false; actor = null; records = []; selected = null; pending = null; needsRefresh = false;
+  actorSelect.disabled = true; notice.hidden = true; requests.setAttribute('aria-busy', 'false'); render();
+  try {await arrive(chosen, note);}
+  catch {if (current === epoch) fail((chosen ? 'This local identity is unavailable. ' : 'Start the local host to use this app. ') + (note || ''));}
   finally {if (current === epoch) {actorSelect.disabled = false; render();}}
 }
 
-async function boot(): Promise<void> {
+// Another tab may have signed in or out. A change in flight gets its own answer.
+async function look(): Promise<void> {
+  if (document.hidden || actorSelect.disabled || busy) return;
   const current = epoch;
-  try {
-    const value = await session();
-    if (current !== epoch) return;
-    actor = value;
-    if (actor) {actorSelect.value = actor.id; restorePending(); await load();}
-    render();
-  } catch {if (current === epoch) message('Start the local host to use this app.', true);}
-  finally {if (current === epoch) actorSelect.disabled = false;}
+  const value = await session().catch(() => actor); // The next request reports a host that is down.
+  if (current === epoch && !busy && value?.id !== actor?.id) await enter('', actor ? '' : undefined);
 }
 
-actorSelect.addEventListener('change', () => void chooseActor());
-refresh.addEventListener('click', () => void load());
+actorSelect.addEventListener('change', () => void enter(actorSelect.value));
+refresh.addEventListener('click', () => void load(''));
+document.addEventListener('visibilitychange', () => void look());
 observe.addEventListener('click', () => {if (pending) void mutate(pending, 'observe');});
 element<HTMLFormElement>('#submit-form').addEventListener('submit', event => {
   event.preventDefault();
@@ -236,4 +278,4 @@ element<HTMLFormElement>('#submit-form').addEventListener('submit', event => {
   if (!title.value.trim()) {title.focus(); return;}
   void mutate({operation: 'submit', inputs: {title: title.value.trim()}, key: crypto.randomUUID()});
 });
-void boot();
+void enter();

@@ -56,9 +56,10 @@ with no change to login. Widening the cookie would send it with every page and a
 ends it with no replacement. Today the first tab then acts as the new person without knowing. The rule:
 a page sends `x-batten-actor` with the identity it is showing, on GraphQL and on
 `/api/operations`. If the session belongs to someone else, the answer is 409 `ACTOR_CHANGED` and nothing
-runs. The header can only refuse, never grant; callers that omit it see no change. The session alone
-decides who is signed in. On 409 or 401
-the page drops its rows, asks `/api/session` who is signed in, and discards late answers. It
+runs. An empty or repeated header is refused the same way. The header can only refuse, never grant;
+callers that omit it see no change. On 409 or 401 (403 `denied` from the API, if the person did change)
+the page drops its rows, asks `/api/session` who is signed in, and discards late answers. A first send that got
+409 was not saved, so the page forgets it; a refused check of an unconfirmed change keeps it. The page
 asks again when the tab becomes visible. An idle tab may show old rows until then.
 
 **Two apps.** Each app has its own cookie and its own sessions, so logging in or out of one does not affect
@@ -74,6 +75,7 @@ Checked in this order, each before the next costs anything:
 
 | Step | Limit | Refusal |
 | --- | --- | --- |
+| `Origin`, then session, then `x-batten-actor` | Exact; signed in; that person, if sent | 403; 401 `DENIED`; 409 `ACTOR_CHANGED` |
 | Digest, then body | `x-lintel-api` matches; body within `max_body_bytes` | 412 `API_MISMATCH`; 400 `INVALID` |
 | Parse | 500 tokens, through the parser's own `max_tokens` | 400 `LIMIT` |
 | One flat pass over the parsed document | 8 arguments on a field, 16 in all, 16 variables | 400 `LIMIT` |
@@ -111,6 +113,7 @@ fixed keys and so fixed IDs.
 | API status | API codes | GraphQL code |
 | --- | --- | --- |
 | `denied` | `denied`, `DENIED`, `authority_revoked` | `DENIED` |
+| `actor_changed` | none | `ACTOR_CHANGED` |
 | `denied` | `not_admitted` (the host is stopping) | `API_MISMATCH` |
 | `invalid` | `invalid`, `INVALID`, `invalid_inputs` | `INVALID` |
 | `precondition_failed` | `stale_or_denied`, `PRECONDITION_FAILED` | `PRECONDITION_FAILED` |

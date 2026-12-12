@@ -1,30 +1,95 @@
-import {createHash} from 'node:crypto';
-import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
-import {test, expect, api} from './fixtures.js';
+import {test, expect, type Browser, type Page} from '@playwright/test';
+import {AppHost} from './host.js';
+import {loseResponse} from './fixtures.js';
 
-const digest = createHash('sha256').update(readFileSync(resolve('examples/approval-desk/src/approval_desk/schema.graphql'))).digest('hex');
+const SUBMIT = '**/api/operations/submit';
+const CHANGED = 'Another person signed in, in this browser.';
+const KEPT = ' The earlier change is still not confirmed. Sign in as Alex to check it.';
+let app: AppHost;
+test.beforeAll(async () => {test.setTimeout(300_000); app = await AppHost.create();});
+test.afterAll(() => app.stop());
 
-test('a second tab cannot use the first tab actor', async ({app, browser}) => {
+/** Two tabs that share one cookie, and the API answers the first one got. */
+async function tabs(browser: Browser): Promise<{first: Page; second: Page; calls: string[]}> {
   const context = await browser.newContext();
-  const [alex, blake] = await Promise.all([context.newPage(), context.newPage()]);
-  for (const [page, actor] of [[alex, 'alex'], [blake, 'blake']] as const) {
-    await page.goto(app.url);
-    await page.getByRole('link', {name: 'Open Approval desk', exact: true}).click();
-    await page.locator('#actor').selectOption(actor);
-    await page.locator('#actor:enabled').waitFor();
-  }
-  const stale = await alex.evaluate(async digest => {
-    const response = await fetch('./api/graphql', {method: 'POST', headers: {'content-type': 'application/json', 'x-batten-actor': 'alex', 'x-lintel-api': digest}, body: JSON.stringify({query: '{ requests(first: 1) { edges { node { id } } } }'})});
-    return response.status;
-  }, digest);
-  expect(stale).toBe(409);
-  const changed = await alex.evaluate(async digest => {
-    const response = await fetch('./api/graphql', {method: 'POST', headers: {'content-type': 'application/json', 'x-batten-actor': 'alex', 'x-lintel-api': digest}, body: JSON.stringify({query: 'mutation { submitRequest(title: "Fabricated", invocationKey: "' + crypto.randomUUID() + '") { status } }'})});
-    return response.status;
-  }, digest);
-  expect(changed).toBe(409);
-  expect((await api(blake, 'list', {})).status).toBe('succeeded');
-  expect(await alex.evaluate(async () => (await fetch('./api/operations/submit', {method: 'POST', headers: {'content-type': 'application/json', 'x-batten-actor': 'alex'}, body: JSON.stringify({inputs: {title: 'Fabricated stale request'}, key: crypto.randomUUID()})})).status)).toBe(409);
-  await context.close();
+  const [first, second] = [await context.newPage(), await context.newPage()];
+  for (const page of [first, second]) await page.goto(app.url + '/apps/approval-desk/');
+  const calls: string[] = [];
+  first.on('response', response => {
+    if (response.url().includes('/api/')) calls.push(`${response.url().split('/').pop()} ${response.request().headers()['x-batten-actor']} ${response.status()}`);
+  });
+  return {first, second, calls};
+}
+async function choose(page: Page, actor: string): Promise<void> {
+  await page.locator('#actor').selectOption(actor);
+  await page.locator('#refresh:enabled').waitFor();
+}
+async function submit(page: Page, title: string): Promise<void> {
+  await page.locator('#title').fill(title);
+  await page.locator('#submit').click();
+}
+async function shows(page: Page, actor: string, text: string): Promise<void> {
+  await expect(page.locator('#notice')).toHaveText(text);
+  await expect(page.locator('#actor')).toHaveValue(actor);
+}
+const rows = (page: Page) => page.locator('#requests strong');
+const pending = (page: Page): Promise<string | null> => page.evaluate(() => localStorage.getItem('batten.approval.pending.alex'));
+
+test('a change or read for the person before is refused and the tab follows', async ({browser}) => {
+  const {first, second, calls} = await tabs(browser);
+  await choose(second, 'casey');
+  await submit(second, 'Fabricated by Casey');
+  await expect(rows(second)).toHaveText('Fabricated by Casey');
+  await choose(first, 'alex');
+  await submit(first, 'Fabricated by Alex');
+  await expect(rows(first)).toHaveText('Fabricated by Alex');
+  await choose(second, 'casey');
+  calls.length = 0;
+  await submit(first, 'Fabricated stale change');
+  await shows(first, 'casey', CHANGED + ' The change was not saved.');
+  await expect(rows(first)).toHaveText('Fabricated by Casey');
+  await expect(first.locator('#detail')).not.toContainText('Alex');
+  await expect(first.locator('#observe')).toBeHidden();
+  expect(await pending(first)).toBeNull();
+  await first.waitForTimeout(500); // No loop, and the change is not sent again.
+  expect(calls).toEqual(['submit alex 409', 'session undefined 200', 'list casey 200']);
+  // Alex is not locked out.
+  await choose(first, 'alex');
+  await submit(first, 'Fabricated second try');
+  await expect(rows(first)).toHaveCount(2);
+  await second.locator('#refresh').click();
+  await shows(second, 'alex', CHANGED);
+  // A tab that comes to the front asks who is signed in.
+  await choose(second, 'casey');
+  calls.length = 0;
+  await first.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await shows(first, 'casey', CHANGED);
+  await expect(rows(first)).toHaveText('Fabricated by Casey');
+  expect(calls).toEqual(['session undefined 200', 'session undefined 200', 'list casey 200']);
+});
+
+test('an unconfirmed change survives a check refused for another person', async ({browser}) => {
+  const {first, second} = await tabs(browser);
+  await choose(first, 'alex');
+  await first.route(SUBMIT, loseResponse);
+  await submit(first, 'Fabricated lost answer');
+  await expect(first.locator('#notice')).toContainText('response was lost');
+  await first.unroute(SUBMIT, loseResponse);
+  const kept = await pending(first);
+  expect(kept).toContain('Fabricated lost answer');
+  await choose(second, 'casey');
+  await first.locator('#observe').click();
+  await shows(first, 'casey', CHANGED + KEPT);
+  expect(await pending(first)).toBe(kept);
+  await choose(first, 'alex');
+  await second.evaluate(() => fetch('./api/logout', {method: 'POST'}));
+  await first.locator('#observe').click();
+  await shows(first, '', 'You are signed out in this browser.' + KEPT);
+  await expect(rows(first)).toHaveCount(0);
+  expect(await pending(first)).toBe(kept);
+  await choose(first, 'alex');
+  await first.locator('#observe').click();
+  await shows(first, 'alex', 'The original outcome is confirmed.');
+  await expect(rows(first).filter({hasText: 'Fabricated lost answer'})).toHaveCount(1);
+  expect(await pending(first)).toBeNull();
 });
