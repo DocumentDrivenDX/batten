@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import subprocess
+import sys
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -10,10 +12,9 @@ from typing import Any
 import pytest
 from approval_desk.exposure import API_DIGEST
 from batten.hosting.local import _graphql_route as route
-from batten.lintel import asgi
-from lintel.ports import RequestScope
 from starlette.testclient import TestClient
 from test_approval_graphql import KEY, ORIGIN, READ, SEED, SUBMIT, Memory, desk
+from test_approval_graphql_install import _require_lintel, _runtime
 
 FAILED = "PRECONDITION_FAILED"
 EDIT = (
@@ -199,6 +200,8 @@ def test_a_stalled_table_is_busy_or_uncertain(app: Desk) -> None:
 def test_an_app_that_waits_on_itself_is_ended(
     app: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from batten.lintel import asgi
+
     async def waits(*_args: object) -> None:
         await asyncio.Event().wait()
 
@@ -210,6 +213,8 @@ def test_an_app_that_waits_on_itself_is_ended(
 
 
 async def test_a_stalled_record_root_change_stays_uncertain(app: Desk) -> None:
+    from lintel.ports import RequestScope
+
     host, exposure, app.stall = _hurry(app), app.runtime.application.graphql, 5
     execution, _record, specs = route._adapter(host, exposure, route._load())
     roots: Any = {"record_roots": ("pretend",)}  # opens its own session
@@ -223,3 +228,21 @@ async def test_a_stalled_record_root_change_stays_uncertain(app: Desk) -> None:
         result = await session.invoke(specs["submit"].ref, title, KEY, None)
     await host.close_scope(lease)
     assert (result.status, len(app.rows)) == ("unknown", 2)
+
+
+@pytest.mark.integration
+def test_these_pass_with_the_installed_lintel(request: pytest.FixtureRequest) -> None:
+    """The native job has Lintel only in the approval runtime, so lend it from there."""
+    runtime = _runtime(request.config.getoption("--approval-runtime"))
+    _require_lintel(runtime, request.config.getoption("--require-lintel") is True)
+    where = "import sysconfig; print(sysconfig.get_path('purelib'))"
+    found = subprocess.check_output([str(runtime), "-I", "-c", where], text=True)
+    ran = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-m", "not integration", __file__],
+        cwd=request.config.rootpath,
+        env={"PYTHONPATH": found.strip()},
+        capture_output=True,
+        text=True,
+    )
+    assert ran.returncode == 0, ran.stdout[-4000:] + ran.stderr[-2000:]
+    print(ran.stdout.splitlines()[-1])
