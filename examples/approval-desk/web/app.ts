@@ -12,6 +12,7 @@ const detail = element<HTMLElement>('#detail');
 const notice = element<HTMLElement>('#notice');
 const observe = element<HTMLButtonElement>('#observe');
 const submit = element<HTMLButtonElement>('#submit');
+const summary = element<HTMLTextAreaElement>('#title');
 const refresh = element<HTMLButtonElement>('#refresh');
 let actor: Actor | null = null;
 let records: RequestRecord[] = [];
@@ -42,21 +43,15 @@ function person(id: string): string {
   return ({alex: 'Alex', blake: 'Blake', casey: 'Casey'} as Record<string,string>)[id] || id;
 }
 
-function savePending(call: Call | null): void {
+function savePending(call: Call): void {
   pending = call;
-  if (actor) {
-    const key = PENDING + actor.id;
-    if (call) localStorage.setItem(key, JSON.stringify(call));
-    else localStorage.removeItem(key);
-  }
-  observe.hidden = !pending;
-  submit.disabled = !actor || busy || !!pending;
+  if (actor) localStorage.setItem(PENDING + actor.id, JSON.stringify(call));
 }
 
-// A change that was certainly not saved needs no recovery, even if the page now shows someone else.
+// The answer to `call` is definite. Tabs share the stored record, so it may by now hold another change.
 function forget(owner: string, call: Call): void {
-  if (pending?.key === call.key) savePending(null);
-  else if (localStorage.getItem(PENDING + owner)?.includes(call.key!)) localStorage.removeItem(PENDING + owner);
+  if (pending?.key === call.key) {pending = null; render();}
+  if (localStorage.getItem(PENDING + owner)?.includes(`"key":"${call.key}"`)) localStorage.removeItem(PENDING + owner);
 }
 
 function badge(state: string): HTMLSpanElement {
@@ -146,6 +141,7 @@ function render(): void {
   element('#empty').hidden = records.length > 0;
   element('#count').textContent = actor ? `${records.length} requests in this view` : 'Choose an identity to begin.';
   submit.disabled = !actor || busy || !!pending;
+  summary.disabled = !actor;
   refresh.disabled = !actor || busy;
   observe.hidden = !pending;
   renderDetail();
@@ -195,8 +191,13 @@ function explain(outcome: Outcome): void {
 }
 
 const REFUSED = ['actor_changed', 'denied', 'invalid', 'precondition_failed'];
+function definite(outcome: Outcome, first: boolean): boolean {
+  if (outcome.status === 'succeeded') return true;
+  // A refused check says nothing about the change. Only its receipt, which shows no effect, does.
+  return first ? REFUSED.includes(outcome.status) : outcome.code === 'stale_or_denied';
+}
+
 function refused(outcome: Outcome): void {
-  if (REFUSED.includes(outcome.status)) savePending(null);
   needsRefresh = outcome.status === 'precondition_failed';
   explain(outcome);
 }
@@ -207,24 +208,40 @@ function unconfirmed(owner: string): string {
 
 async function settle(call: Call, outcome: Outcome, first: boolean, owner: string): Promise<void> {
   if (outcome.status === 'succeeded') {
-    savePending(null); message(first ? 'The current record has been saved.' : 'The original outcome is confirmed.');
-    if (call.operation === 'submit') element<HTMLTextAreaElement>('#title').value = '';
+    message(first ? 'The current record has been saved.' : 'The original outcome is confirmed.');
+    if (call.operation === 'submit' && call.inputs.title === summary.value.trim()) summary.value = '';
     await load('Your change was saved.');
     return;
   }
   if (await follow(outcome, first ? 'The change was not saved.' : unconfirmed(owner))) return;
-  // A refused check says nothing about the change. Only its receipt, which shows no effect, does.
-  if (first || outcome.code === 'stale_or_denied') refused(outcome);
+  if (first || definite(outcome, first)) refused(outcome);
   else message('The original outcome is still not confirmed. Check it again before doing anything else.', true);
 }
 
+// Record a new change before it is sent, unless another tab has one open: then show that one.
+function claim(call: Call, first: boolean): boolean {
+  if (!first) return true;
+  notice.hidden = true; restorePending();
+  if (!pending) savePending(call);
+  render();
+  return pending === call;
+}
+
+async function check(): Promise<void> {
+  if (!pending || !actor || busy) return;
+  if (localStorage.getItem(PENDING + actor.id)) {await mutate(pending, 'observe'); return;}
+  pending = null; message('Another tab already settled that change.'); render();
+  await load('');
+}
+
 async function mutate(call: Call, phase = 'invoke'): Promise<void> {
-  if (!actor || busy) return;
-  const current = epoch; const owner = actor.id; const first = phase === 'invoke';
-  busy = true; savePending(call); render();
+  const first = phase === 'invoke';
+  if (!actor || busy || !claim(call, first)) return;
+  const current = epoch; const owner = actor.id;
+  busy = true; render();
   try {
     const outcome = await invoke(call, owner, phase);
-    if (first && REFUSED.includes(outcome.status)) forget(owner, call);
+    if (definite(outcome, first)) forget(owner, call);
     if (current === epoch) await settle(call, outcome, first, owner);
   } catch {if (current === epoch) message('The response was lost. Check the original outcome; do not submit a new command.', true);}
   finally {if (current === epoch) {busy = false; ready();}}
@@ -251,7 +268,7 @@ async function arrive(chosen: string, note?: string): Promise<void> {
   if (chosen) await login(chosen);
   const value = await session();
   if (current !== epoch) return;
-  actor = value; actorSelect.value = value?.id || '';
+  summary.value = ''; actor = value; actorSelect.value = value?.id || '';
   if (note !== undefined || (chosen && value?.id !== chosen)) announce(note);
   restorePending();
   await load();
@@ -261,7 +278,7 @@ async function arrive(chosen: string, note?: string): Promise<void> {
 async function enter(chosen = '', note?: string): Promise<void> {
   const current = ++epoch;
   busy = false; actor = null; records = []; selected = null; pending = null; needsRefresh = false; lookAgain = false;
-  element<HTMLTextAreaElement>('#title').value = ''; // An edit draft goes with the detail.
+  summary.value = ''; // An edit draft goes with the detail.
   actorSelect.disabled = true; notice.hidden = true; requests.setAttribute('aria-busy', 'false'); render();
   try {await arrive(chosen, note);}
   catch {if (current === epoch) fail((chosen ? 'This local identity is unavailable. ' : 'Start the local host to use this app. ') + (note || ''));}
@@ -293,11 +310,10 @@ async function look(): Promise<void> {
 actorSelect.addEventListener('change', () => void enter(actorSelect.value));
 refresh.addEventListener('click', () => void load(''));
 document.addEventListener('visibilitychange', () => void look());
-observe.addEventListener('click', () => {if (pending) void mutate(pending, 'observe');});
+observe.addEventListener('click', () => void check());
 element<HTMLFormElement>('#submit-form').addEventListener('submit', event => {
   event.preventDefault();
-  const title = element<HTMLTextAreaElement>('#title');
-  if (!title.value.trim()) {title.focus(); return;}
-  void mutate({operation: 'submit', inputs: {title: title.value.trim()}, key: crypto.randomUUID()});
+  if (!summary.value.trim()) {summary.focus(); return;}
+  void mutate({operation: 'submit', inputs: {title: summary.value.trim()}, key: crypto.randomUUID()});
 });
 void enter();

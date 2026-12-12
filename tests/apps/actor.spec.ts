@@ -46,8 +46,12 @@ test('a change or read for the person before is refused and the tab follows', as
   await expect(rows(first)).toHaveText('Fabricated by Alex');
   await choose(second, 'casey');
   calls.length = 0;
+  let typable = true;
+  await first.route('**/api/session', async route => {typable = await first.locator('#title').isEnabled(); await route.continue();}, {times: 1});
   await submit(first, 'Fabricated stale change');
   await shows(first, 'casey', CHANGED + ' The change was not saved.');
+  expect(typable).toBe(false);
+  await expect(first.locator('#title')).toBeEnabled();
   await expect(rows(first)).toHaveText('Fabricated by Casey');
   await expect(first.locator('#detail')).not.toContainText('Alex');
   await expect(first.locator('#observe')).toBeHidden();
@@ -121,4 +125,30 @@ test('a lost answer still lets the tab follow, and a refused check keeps the cha
   await first.locator('#observe').click();
   await shows(first, 'alex', 'The original outcome is confirmed.');
   expect(await pending(first)).toBeNull();
+});
+
+test('two tabs of one person keep each other\'s unconfirmed change', async ({browser}) => {
+  const {first, second} = await tabs(browser);
+  for (const page of [first, second]) await choose(page, 'alex');
+  await second.route(SUBMIT, loseResponse, {times: 1});
+  await submit(second, 'Fabricated in the second tab');
+  await expect(second.locator('#notice')).toContainText('response was lost');
+  const kept = await pending(first);
+  await submit(first, 'Fabricated in the first tab');
+  await shows(first, 'alex', 'An earlier operation needs its original outcome checked.');
+  expect(await pending(first)).toBe(kept);
+  await first.locator('#observe').click();
+  await shows(first, 'alex', 'The original outcome is confirmed.');
+  await expect(first.locator('#title')).toHaveValue('Fabricated in the first tab');
+  await second.locator('#observe').click();
+  await shows(second, 'alex', 'Another tab already settled that change.');
+  // The stored record became another change before the answer came.
+  await first.route(SUBMIT, async route => {
+    await second.evaluate(record => localStorage.setItem('batten.approval.pending.alex', record!), kept);
+    await route.continue();
+  }, {times: 1});
+  await submit(first, 'Fabricated in the first tab');
+  await shows(first, 'alex', 'The current record has been saved.');
+  await expect(rows(first).filter({hasText: 'in the first tab'})).toHaveCount(1);
+  expect(await pending(first)).toBe(kept);
 });
