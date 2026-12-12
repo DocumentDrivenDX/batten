@@ -1,7 +1,5 @@
 """The schema file is the API: the host checks it at start and its SHA-256 is the digest."""
 
-from __future__ import annotations
-
 import hashlib
 from dataclasses import replace
 from pathlib import Path
@@ -14,7 +12,8 @@ from test_approval_graphql import ORIGIN, READ, SEED, desk, post
 
 APP = Path(__file__).resolve().parents[2] / "examples/approval-desk"
 FILE = (APP / "src/approval_desk/schema.graphql").read_bytes()
-REQUEST = "request(id: ID!): Request\n"
+ONE = "request(id: ID!): Request\n"
+END = "durability: String! }\n"
 
 
 def _with(tmp_path: Path, schema: bytes) -> tuple[LocalRuntime, list[str]]:
@@ -25,50 +24,54 @@ def _with(tmp_path: Path, schema: bytes) -> tuple[LocalRuntime, list[str]]:
 
 
 def test_the_digest_is_the_file_and_the_readme_gives_it() -> None:
-    assert API_DIGEST == hashlib.sha256(FILE).hexdigest()
-    assert graphql_exposure().api_digest == API_DIGEST
+    digest = hashlib.sha256(FILE).hexdigest()
+    assert digest == API_DIGEST == graphql_exposure().api_digest
     assert API_DIGEST in (APP / "README.md").read_text()
+
+
+def test_an_old_digest_argument_is_refused() -> None:
+    with pytest.raises(ValueError, match="schema file's bytes"):
+        replace(graphql_exposure(), schema=API_DIGEST)
 
 
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
-        (REQUEST, "", "Query.request(id: ID!): Request is missing"),
-        ("  decidedBy: String!\n", "", "Request.decidedBy: String! is missing"),
-        (REQUEST, REQUEST + "  more: Int\n", "Query.more: Int is not served"),
-        ("after: String", "after: String, by: Int", "(after: String, by: Int, first: "),
-        ("decision: String!, ", "", "revision: String!): CommandResult! should be "),
-        ("first: Int!", "first: ID!", "first: ID!): RequestConnection! should be "),
-        ("first: Int!", "first: Int! = 5", "first: Int! = default): "),
-        (REQUEST, "request(id: ID!): String\n", "String should be request(id: ID!): "),
-        ("type Query {", "type Query", "graphql schema is not valid: "),
-        ("type Query", "type Empty\ntype Query", "graphql schema is not valid: "),
+        (ONE, "", "- type Query { request(id: ID!): Request"),
+        (ONE, ONE + "more: Int\n", "+ type Query { more: Int"),
+        ("after: String", "after: String, by: Int", "by: Int"),
+        ("decision: String!, ", "", "- type Mutation { decideRequest("),
+        ("first: Int!", "first: ID! = 5", "first: ID! = 5"),
+        (ONE, "request(id: ID!): String\n", "(id: ID!): String"),
+        (END, END + "type Extra { a: Int }", "+ type Extra"),
+        (END, END + "enum Extra { A }", "+ enum Extra { A"),
+        (END, END + "input Extra { a: Int }", "+ input Extra { a: Int"),
+        (END, END + "interface Extra { a: Int }", "+ interface Extra"),
+        (END, END + "type Subscription { a: Int }", "+ type Subscription"),
+        (END, END + "directive @flag on FIELD", "+ directive @flag"),
+        (END, END + "directive @skip on FIELD", "built-in directive"),
+        ("title: String!\n", "title: String! @deprecated\n", "@deprecated"),
+        ("type Query", "schema { query: Q }\ntype Q", "+ type Q {"),
+        ("type Query {", "type Query", "not valid"),
     ],
 )
-def test_a_schema_the_resolvers_do_not_serve_refuses_at_start(
+def test_any_other_schema_refuses_at_start(
     tmp_path: Path, old: str, new: str, message: str
 ) -> None:
     text = FILE.decode()
     assert text.count(old) == 1
-    runtime, _calls = _with(tmp_path, text.replace(old, new).encode())
     with pytest.raises(ValueError) as refused:
-        runtime.asgi()
+        _with(tmp_path, text.replace(old, new).encode())[0].asgi()
     assert message in str(refused.value)
 
 
-def test_argument_order_does_not_matter(tmp_path: Path) -> None:
-    old, new = b"first: Int!, after: String", b"after: String, first: Int!"
-    assert old in FILE
-    _with(tmp_path, FILE.replace(old, new))[0].asgi()
-
-
-def test_one_changed_byte_refuses_the_old_digest(tmp_path: Path) -> None:
-    changed = FILE[:-1] + b" "
+def test_order_and_descriptions_start_but_change_the_digest(tmp_path: Path) -> None:
+    changed = FILE.replace(b"first: Int!, after: String", b"after: String, first: Int!")
+    changed = b'"Reads"\n' + changed + b"# End"
     runtime, calls = _with(tmp_path, changed)
     with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
-        cookie = runtime.identities.login("alex")
-        values = {"id": SEED["id"]}
-        old = post(http, cookie, READ, values)
-        assert (old.status_code, calls) == (412, [])
+        cookie, values = runtime.identities.login("alex"), {"id": SEED["id"]}
+        assert post(http, cookie, READ, values).status_code == 412
+        assert calls == []
         digest = hashlib.sha256(changed).hexdigest()
         assert post(http, cookie, READ, values, digest=digest).status_code == 200

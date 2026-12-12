@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from difflib import ndiff
 from typing import Any
 
 
@@ -30,7 +31,7 @@ class GraphqlExposure:
 
     `source_digest` is the SHA-256 of the published operation inventory. It is
     not a Weft or UMF artifact. `schema` is the bytes of the GraphQL schema file.
-    The host refuses to start unless it declares what the resolvers serve.
+    The host refuses to start unless it is exactly what the resolvers serve.
     Field names are record elements.
     """
 
@@ -45,6 +46,8 @@ class GraphqlExposure:
     def __post_init__(self) -> None:
         if not _digest(self.source_digest):
             raise ValueError("graphql exposure source digest must be sha256 hex")
+        if not isinstance(self.schema, bytes):
+            raise ValueError("graphql exposure schema must be the schema file's bytes")
         if (
             not self.record_module
             or not self.record_name
@@ -88,47 +91,40 @@ def _field_name(element: str) -> str:
     return "decidedBy" if element == "decided_by" else element
 
 
-def _shape(graphql: Any, kind: Any) -> dict[str, str]:
-    """Each field of an object type as `name(argument: Type): Type`, arguments sorted."""
-    shapes: dict[str, str] = {}
-    for name, field in kind.fields.items() if graphql.is_object_type(kind) else ():
-        arguments = ", ".join(
-            f"{key}: {item.type}{' = default' if item.ast_node.default_value else ''}"
-            for key, item in sorted(field.args.items())
-        )
-        arguments = f"({arguments})" if arguments else ""
-        shapes[name] = f"{name}{arguments}: {field.type}"
-    return shapes
+def _canonical(graphql: Any, text: str) -> tuple[Any, object, list[str]]:
+    """The schema, all it declares but descriptions, and that as sorted lines."""
+    schema = graphql.build_schema(text)
+    graphql.assert_valid_schema(schema)
+    facts = graphql.introspection_from_schema(
+        graphql.lexicographic_sort_schema(schema),
+        descriptions=False,
+        schema_description=False,
+    )
+    lines: list[str] = []
+    owner = ""
+    for line in graphql.print_schema(graphql.build_client_schema(facts)).splitlines():
+        owner = owner if line.startswith(" ") else line
+        if line.strip("}"):
+            lines.append(line if line == owner else f"{owner} {line.strip()}")
+    return schema, facts, lines
 
 
 def _checked_schema(graphql: Any, exposure: GraphqlExposure) -> Any:
-    """Build the schema, or refuse with every difference from what the resolvers serve."""
-    try:
-        schema = graphql.build_schema(exposure.schema.decode())
-        graphql.assert_valid_schema(schema)
-    except (UnicodeDecodeError, TypeError, graphql.GraphQLError) as error:
-        raise ValueError(f"graphql schema is not valid: {error}") from error
+    """Build the schema, or refuse if it is not exactly what the resolvers serve."""
     record = (
         f"{_field_name(name)}: {'ID' if name == 'id' else 'String'}!"
         for name in exposure.fields
     )
-    served = graphql.build_schema(_SERVED + " ".join(record) + "}")
-    roots = {"Query": schema.query_type, "Mutation": schema.mutation_type}
-    problems: list[str] = []
-    for owner, kind in served.type_map.items():
-        if owner.startswith("__"):
-            continue
-        wants = _shape(graphql, kind)
-        has = _shape(graphql, roots.get(owner, schema.type_map.get(owner)))
-        for name in {**wants, **has}:
-            if name not in has:
-                problems.append(f"{owner}.{wants[name]} is missing")
-            elif name not in wants:
-                problems.append(f"{owner}.{has[name]} is not served")
-            elif has[name] != wants[name]:
-                problems.append(f"{owner}.{has[name]} should be {wants[name]}")
-    if problems:
-        raise ValueError("graphql schema differs: " + "; ".join(problems))
+    _, served, wants = _canonical(graphql, _SERVED + " ".join(record) + "}")
+    try:
+        schema, facts, has = _canonical(graphql, exposure.schema.decode())
+    except (UnicodeDecodeError, TypeError, graphql.GraphQLError) as error:
+        raise ValueError(f"graphql schema is not valid: {error}") from error
+    if facts != served:
+        # The printed lines leave out built-in directives.
+        lines = [line for line in ndiff(wants, has) if line[0] in "-+"]
+        detail = "; ".join(lines) or "a built-in directive is redefined"
+        raise ValueError(f"graphql schema differs (- missing, + not served): {detail}")
     return schema
 
 

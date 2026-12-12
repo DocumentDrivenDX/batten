@@ -1,0 +1,2 @@
+# The API digest hashes the schema file's bytes.
+*.graphql text eol=lf
