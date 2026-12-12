@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -25,25 +25,41 @@ from test_approval_graphql import (
     post,
 )
 
-
-def _commented(tokens: int) -> str:
-    """A comment is a token, and `{ __typename }` is three."""
-    return "#\n" * (tokens - 3) + "{ __typename }"
+Client = tuple[TestClient, str, Any]
 
 
-def _on_field(count: int) -> str:
-    return " ".join(f"a{index}: 1" for index in range(count))
+@pytest.fixture
+def client(tmp_path: Path) -> Iterator[Client]:
+    runtime, memory = desk(tmp_path, body_bytes=4096)
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        yield http, runtime.identities.login("blake"), memory
 
 
-def _arguments(total: int) -> str:
-    groups = [min(8, total - start) for start in range(0, total, 8)]
-    fields = " ".join(f"request({_on_field(size)}) {{ id }}" for size in groups)
-    return "{ " + fields + " }"
+def _no(response: Any, code: str, status: int = 400) -> None:
+    assert response.status_code == status and codes(response.json()) == {code}
 
 
-def _variables(count: int) -> str:
-    declared = ", ".join(f"$v{index}: Int" for index in range(count))
-    return f"query Many({declared}) {{ __typename }}"
+def _commented(count: int) -> str:
+    return "#\n" * (count - 3) + "{ __typename }"
+
+
+def _one(count: int) -> str:
+    args = " ".join(f"a{i}: 1" for i in range(count))
+    return "request(" + args + ") { id }"
+
+
+def _field(count: int) -> str:
+    return "{ " + _one(count) + " }"
+
+
+def _args(count: int) -> str:
+    sizes = [min(8, count - start) for start in range(0, count, 8)]
+    return "{ " + " ".join(_one(size) for size in sizes) + " }"
+
+
+def _vars(count: int) -> str:
+    names = ", ".join(f"$v{i}: Int" for i in range(count))
+    return f"query M({names}) {{ __typename }}"
 
 
 def _deep(depth: int) -> str:
@@ -51,7 +67,8 @@ def _deep(depth: int) -> str:
 
 
 def _aliases(count: int) -> str:
-    return "{ " + " ".join(f"a{index}: __typename" for index in range(count)) + " }"
+    names = " ".join(f"a{i}: __typename" for i in range(count))
+    return "{ " + names + " }"
 
 
 def _fields(steps: int) -> str:
@@ -59,19 +76,18 @@ def _fields(steps: int) -> str:
 
 
 def _inline(steps: int) -> str:
-    """Each inline fragment and the field in it are one step each."""
     pairs, odd = divmod(steps, 2)
-    return "{ " + "... { __typename } " * pairs + "__typename " * odd + "}"
+    body = "... { __typename } " * pairs + "__typename " * odd
+    return "{ " + body + "}"
 
 
 def _uses(steps: int) -> str:
-    """One field in a fragment: each use is that field and the use itself."""
     pairs, odd = divmod(steps, 2)
     body = "...F " * pairs + "__typename " * odd
     return "{ " + body + "} fragment F on Query { __typename }"
 
 
-def _checked(query: str) -> str:
+def _kind(query: str) -> str:
     return route._kind(graphql, query, None)
 
 
@@ -79,130 +95,99 @@ def _checked(query: str) -> str:
     ("build", "limit"),
     [
         (_commented, 500),
-        (lambda count: "{ request(" + _on_field(count) + ") { id } }", 8),
-        (_arguments, 16),
-        (_variables, 16),
+        (_field, 8),
+        (_args, 16),
+        (_vars, 16),
         (_deep, 7),
         (_aliases, 8),
         (_fields, 32),
         (_inline, 32),
         (_uses, 32),
     ],
-    ids=(
-        "tokens",
-        "field-arguments",
-        "arguments",
-        "variables",
-        "depth",
-        "aliases",
-        "fields",
-        "inline-fragments",
-        "fragment-uses",
-    ),
 )
-def test_each_limit_holds_at_its_value_and_refuses_over_it(
-    build: Callable[[int], str], limit: int
-) -> None:
-    assert _checked(build(limit)) == "query"
+def test_limit_holds_at_its_value(build: Callable[[int], str], limit: int) -> None:
+    assert _kind(build(limit)) == "query"
     with pytest.raises(guard.QueryLimit):
-        _checked(build(limit + 1))
+        _kind(build(limit + 1))
 
 
-def test_directive_arguments_count_toward_all_arguments() -> None:
-    query = _arguments(16).replace("{ id }", "{ id @include(if: true) }", 1)
+def test_directive_arguments_count() -> None:
+    query = _args(16).replace("{ id }", "{ id @include(if: true) }", 1)
     with pytest.raises(guard.QueryLimit):
-        _checked(query)
+        _kind(query)
 
 
-def test_over_a_limit_is_answered_limit(tmp_path: Path) -> None:
-    runtime, memory = desk(tmp_path)
-    over = (
+def test_over_limit_answers_limit(client: Client) -> None:
+    http, cookie, memory = client
+    for query in (
         _commented(501),
-        _arguments(17),
-        _variables(17),
+        _args(17),
+        _vars(17),
         _uses(33),
         "{ request(id: " + "[" * 300,
-    )
-    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
-        cookie = runtime.identities.login("alex")
-        refused = [post(http, cookie, query) for query in over]
-    assert [item.status_code for item in refused] == [400] * len(over)
-    assert [codes(item.json()) for item in refused] == [{"LIMIT"}] * len(over)
-    assert memory.calls == []
+    ):
+        _no(post(http, cookie, query), "LIMIT")
+    assert not memory.calls
 
 
-def test_a_body_at_the_byte_limit_is_read_and_one_over_is_not(tmp_path: Path) -> None:
-    runtime, memory = desk(tmp_path, body_bytes=4096)
+def test_body_byte_limit(client: Client) -> None:
+    http, cookie, memory = client
+    http.cookies.set("batten_local", cookie, path="/")
     body = json.dumps({"query": "{ __typename }"}).encode()
     headers = {
         "origin": ORIGIN,
         "content-type": "application/json",
         "x-lintel-api": API_DIGEST,
     }
-    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
-        cookie = runtime.identities.login("alex")
-        http.cookies.set("batten_local", str(cookie), path="/")
-        at, over = (
-            http.post(
-                "/apps/approval-desk/graphql",
-                content=body.ljust(size),
-                headers=headers,
-            )
-            for size in (4096, 4097)
-        )
-    assert at.status_code == 200
-    assert over.status_code == 400
-    assert codes(over.json()) == {"INVALID"}
-    assert memory.calls == []
-
-
-def test_doubling_fragments_are_refused_within_32_steps(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fragments = " ".join(
-        f"fragment F{index} on Query {{ ...F{index + 1} ...F{index + 1} }}"
-        for index in range(19)
+    at = http.post(
+        "/apps/approval-desk/graphql", content=body.ljust(4096), headers=headers
     )
-    query = "{ ...F0 } " + fragments + " fragment F19 on Query { __typename }"
-    charge = guard._charge
+    over = http.post(
+        "/apps/approval-desk/graphql", content=body.ljust(4097), headers=headers
+    )
+    assert at.status_code == 200
+    _no(over, "INVALID")
+    assert not memory.calls
+
+
+def test_doubling_fragments_stop_at_33_steps(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chain = " ".join(
+        f"fragment F{i} on Query {{ ...F{i + 1} ...F{i + 1} }}" for i in range(19)
+    )
+    query = "{ ...F0 } " + chain + " fragment F19 on Query { __typename }"
     steps: list[object] = []
+    charge = guard._charge
 
     def counted(count: guard._Count, selection: object) -> None:
         steps.append(selection)
         charge(count, selection)
 
     monkeypatch.setattr(guard, "_charge", counted)
-    runtime, memory = desk(tmp_path)
-    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
-        refused = post(http, runtime.identities.login("alex"), query)
-    assert refused.status_code == 400
-    assert codes(refused.json()) == {"LIMIT"}
-    # 32 steps are admitted, and the walk stops on the next one.
-    assert len(steps) == guard.MAX_STEPS + 1
-    assert memory.calls == []
+    http, cookie, memory = client
+    _no(post(http, cookie, query), "LIMIT")
+    assert len(steps) == 33 and not memory.calls
 
 
-def test_introspection_is_off_and_typename_is_served(tmp_path: Path) -> None:
-    runtime, memory = desk(tmp_path)
+def test_introspection(client: Client) -> None:
+    http, cookie, memory = client
     hidden = (
         "{ __schema { queryType { name } } }",
         '{ __type(name: "Request") { name } }',
         "{ ...F } fragment F on Query { __schema { queryType { name } } }",
         '{ __typename } fragment F on Query { other: __type(name: "A") { name } }',
     )
-    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
-        cookie = runtime.identities.login("alex")
-        refused = [post(http, cookie, query) for query in hidden]
-        served = post(http, cookie, "{ __typename }")
-    assert [item.status_code for item in refused] == [400] * len(hidden)
-    assert [codes(item.json()) for item in refused] == [{"INVALID"}] * len(hidden)
+    for query in hidden:
+        _no(post(http, cookie, query), "INVALID")
+    served = post(http, cookie, "{ __typename }")
     assert served.status_code == 200
     assert served.json() == {"data": {"__typename": "Query"}}
-    assert memory.calls == []
+    assert not memory.calls
 
 
-def test_a_wrong_digest_is_refused_before_parsing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_wrong_digest_skips_parse(
+    client: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     parsed: list[str] = []
     real = graphql.parse
@@ -212,58 +197,55 @@ def test_a_wrong_digest_is_refused_before_parsing(
         return real(source, **options)
 
     monkeypatch.setattr(graphql, "parse", spy)
-    runtime, memory = desk(tmp_path)
-    queries = (READ, "{", _uses(33), "{ __schema { types { name } } }")
-    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
-        cookie = runtime.identities.login("alex")
-        refused = [post(http, cookie, query, digest="f" * 64) for query in queries]
-        http.cookies.set("batten_local", str(cookie), path="/")
-        unread = http.post(
-            "/apps/approval-desk/graphql",
-            content=b"{",
-            headers={"origin": ORIGIN, "content-type": "application/json"},
-        )
-    assert [item.status_code for item in (*refused, unread)] == [412] * 5
-    assert codes(unread.json()) == {"API_MISMATCH"}
-    assert parsed == []
-    assert memory.calls == []
+    http, cookie, memory = client
+    for query in (READ, "{", _uses(33), "{ __schema { types { name } } }"):
+        _no(post(http, cookie, query, digest="f" * 64), "API_MISMATCH", 412)
+    unread = http.post(
+        "/apps/approval-desk/graphql",
+        content=b"{",
+        headers={"origin": ORIGIN, "content-type": "application/json"},
+    )
+    _no(unread, "API_MISMATCH", 412)
+    assert not parsed and not memory.calls
 
 
-def test_the_five_operations_and_the_installed_queries_fit(tmp_path: Path) -> None:
+def test_operations_and_installed_documents(client: Client) -> None:
     row = "id owner title state revision decidedBy"
-    result = "{ status invocationKey durability }"
-    change = {"id": SEED["id"], "revision": SEED["revision"]}
+    out = "{ status invocationKey durability }"
+    base = {"id": SEED["id"], "revision": SEED["revision"]}
     operations = (
         (
-            "query List($first: Int!, $after: String) {"
-            " requests(first: $first, after: $after) {"
-            f" edges {{ node {{ {row} }} }} pageInfo {{ hasNextPage endCursor }} }} }}",
+            "query List($first: Int!, $after: String) { requests(first: $first,"
+            " after: $after) { edges { node { "
+            + row
+            + " } } pageInfo { hasNextPage endCursor } } }",
             {"first": 13},
         ),
-        (f"query Get($id: ID!) {{ request(id: $id) {{ {row} }} }}", {"id": SEED["id"]}),
         (
-            "mutation Submit($title: String!, $key: String!) {"
-            f" submitRequest(title: $title, invocationKey: $key) {result} }}",
+            "query Get($id: ID!) { request(id: $id) { " + row + " } }",
+            {"id": base["id"]},
+        ),
+        (
+            "mutation Submit($title: String!, $key: String!) { submitRequest"
+            "(title: $title, invocationKey: $key) " + out + " }",
             {"title": "Need a review", "key": KEY},
         ),
         (
             "mutation Edit($id: ID!, $title: String!, $revision: String!,"
-            " $key: String!) { editRequest(id: $id, title: $title,"
-            f" revision: $revision, invocationKey: $key) {result} }}",
-            {**change, "title": "Dinner", "key": OTHER},
+            " $key: String!) { editRequest(id: $id, title: $title, revision:"
+            " $revision, invocationKey: $key) " + out + " }",
+            {**base, "title": "Dinner", "key": OTHER},
         ),
         (
             "mutation Decide($id: ID!, $revision: String!, $decision: String!,"
             " $key: String!) { decideRequest(id: $id, revision: $revision,"
-            f" decision: $decision, invocationKey: $key) {result} }}",
-            {**change, "decision": "approved", "key": "e" * 32},
+            " decision: $decision, invocationKey: $key) " + out + " }",
+            {**base, "decision": "approved", "key": "e" * 32},
         ),
     )
-    runtime, _memory = desk(tmp_path, body_bytes=16384)
-    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
-        cookie = runtime.identities.login("blake")
-        answers = [post(http, cookie, *item) for item in operations]
-    assert [item.status_code for item in answers] == [200] * 5
-    assert [item.json().get("errors") for item in answers] == [None] * 5
+    http, cookie, _memory = client
+    for query, variables in operations:
+        response = post(http, cookie, query, variables)
+        assert response.status_code == 200 and response.json().get("errors") is None
     for query in (installed.PAGE, installed.ONE, installed.SUBMIT):
-        _checked(query)
+        _kind(query)
