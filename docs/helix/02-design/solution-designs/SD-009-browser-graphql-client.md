@@ -155,8 +155,9 @@ browser client on the [roadmap](../../../../ROADMAP.md) when a second app needs 
 ## 6. Jobs
 
 One pull request each, in order; each corrects the documents it makes false. Sizes are estimates of
-tracked bytes added. About 47,800 are free after this document and the jobs need about 43,000, so
-other work could use up the rest: check `scripts/check_tree_size.py` before jobs 6 and 7.
+tracked bytes added. Keep large generated files out of git: `scripts/check_tree_size.py` caps each
+tracked file at 250,000 bytes and all tracked data files together at 1,500,000 bytes. Check it before
+jobs 6 and 7.
 
 | # | Job | Files | Tests that prove it | Size | Small model, one step |
 | --- | --- | --- | --- | --- | --- |

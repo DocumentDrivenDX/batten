@@ -146,12 +146,32 @@ For first use, pass --init, the independently reviewed SHA-256 of
 manifest.json via --prepared-sha256, and the approved install plan via
 --postgres-install with its digest in --postgres-install-sha256. The local store records that admission.
 Afterward, batten run FILE starts the app on loopback using the installed
-admission. A changed manifest requires a separate local initialization, or
-re-admission: `--readmit` with the new manifest's reviewed digest admits it on the
-existing store when its table deployment is unchanged. Initialization records the
-deployment's SHA-256 beside the store (`tables.sha256`); re-admission compares the new
-release's deployment with it and refuses any change, since a local store has no
-migrations. The store keeps its rows, and later starts use the new digest.
+admission. Stop the running host before re-admission. Use `--readmit` with the
+new manifest's reviewed digest and the approved PostgreSQL install plan and its
+digest. The host prints the generated DDL, including literal defaults and grants,
+before applying it. The reviewed manifest also authorizes the incoming worker
+and its application access rules. Batten does not compare the behavior of two
+workers. A build may keep the tables unchanged or add a nullable field or a
+required field with a literal storage default. Re-admission refuses new tables
+and changes to existing fields, types, keys or database rules. Refusals identify
+the affected table and field when applicable.
+
+Bundled stores have no deployed UMF migration history or installation
+reference. Batten interprets the supported install statements in a disposable
+PostgreSQL cluster with no application data. It generates the additions from
+that catalog and runs them on the store as its non-login application owner.
+Batten checks that the original rows and their version marks are unchanged
+and that the incoming worker's snapshot fits the 1,000-row-per-table and 4 MiB
+limits, with 64 KiB reserved for operation inputs. A write that would cross
+either limit rolls back.
+
+DDL and the incoming release pin commit in one PostgreSQL transaction.
+Re-admission refuses an open store, including when an older host opened it.
+Both legacy file pins are retired so older Batten versions refuse to start
+or re-admit a database-managed store. The current Batten also refuses the
+older bundle after a schema upgrade. To return to the earlier schema, restore
+a pre-upgrade backup.
+
 Bundled worker execution is limited to this explicitly trusted local profile.
 
 ### Hooks and capabilities in a bundled app
@@ -176,7 +196,7 @@ case; both are checked before any directory is named. Any other declared capabil
 refuses start.
 
 Everything that can refuse the release (storage names, profile, hooks, composition) runs
-before the store is admitted to it: a refused release leaves `prepared.sha256` as it was,
+before the store is admitted to it: a refused release preserves the admitted digest,
 and a `--init` that cannot finish removes the store it made. Storage directories are made
 only by `--init` and `--readmit`; an ordinary start refuses a missing one rather than
 opening an empty store. `--profile` and `--allow-ungated-network` are refused on a plain

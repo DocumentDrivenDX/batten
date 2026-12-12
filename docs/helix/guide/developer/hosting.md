@@ -32,6 +32,24 @@ exact source and writes a fresh database and installation reference. The
 configured generated host can then use that reference when binding the table
 runtime.
 
+### Re-admit a local bundle
+
+Stop the local host and run `batten run BUNDLE --data STORE --readmit` with
+the reviewed `--prepared-sha256`, `--postgres-install` and
+`--postgres-install-sha256`. You can add nullable fields to existing tables.
+A new required field needs a literal default. Readmission refuses new tables,
+changes to existing fields and rules, and computed defaults. Batten prints the
+generated DDL before applying it. It reserves 64 KiB of the worker's 4 MiB
+message budget for operation inputs.
+
+If readmission is killed, its disposable PostgreSQL cluster can remain in
+a `batten-readmit-*` directory under your system's temporary directory.
+After confirming the directory belongs to the stopped readmission, use
+pgserver's PostgreSQL 18 `pg_ctl -D DIRECTORY/pgdata -m fast -w stop`
+if the scratch server is still running, then remove that temporary directory.
+Use the scratch path here. Your application data is in the separate `--data`
+directory.
+
 ## Run a standalone service
 
 In the standalone pattern, Batten owns its service lifecycle inside operator-managed infrastructure. The operator supplies authenticated identity, approved providers and resources.
