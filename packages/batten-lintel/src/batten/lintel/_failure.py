@@ -7,22 +7,25 @@ from lintel.ports import ExecutionError, ExecutionErrorCode
 
 
 def failure(status: str, code: str | None) -> ExecutionError:
+    """The host's status is the meaning; its code only picks a name within it."""
     aliases = {
         "not_admitted": "API_MISMATCH",
-        "scope_invalid": "DENIED",
         "deadline_exceeded": "LIMIT_EXCEEDED",
         "limit_exceeded": "LIMIT_EXCEEDED",
         "invalid_selection": "INVALID",
         "unsupported_selection": "UNSUPPORTED",
         "invalid_key": "INVALID",
-        "timeout": "BUSY",
-        "SCHEMA_MISMATCH": "API_MISMATCH",
     }
     public = aliases.get(code or "", (code or "").upper())
+    named = status in {"denied", "invalid", "precondition_failed"}
+    meaning = cast(ExecutionErrorCode, status.upper() if named else "BUSY")
+    only = {"denied": "API_MISMATCH", "unavailable": "LIMIT_EXCEEDED"}
+    if public != only.get(status, public):
+        public = meaning
     try:
         return ExecutionError(cast(ExecutionErrorCode, public))
     except ValueError:
-        return ExecutionError("DENIED" if status == "denied" else "BUSY")
+        return ExecutionError(meaning)
 
 
 def native_failure(error: BaseException) -> ExecutionError:
@@ -45,7 +48,8 @@ def native_failure(error: BaseException) -> ExecutionError:
                 "PRECONDITION_FAILED",
                 "BUSY",
             }:
-                return failure("denied" if code == "DENIED" else "unavailable", code)
+                public = "API_MISMATCH" if code == "SCHEMA_MISMATCH" else code
+                return ExecutionError(cast(ExecutionErrorCode, public))
         if isinstance(current, TimeoutError):
             return ExecutionError("LIMIT_EXCEEDED")
         current = current.__cause__

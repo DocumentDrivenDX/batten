@@ -17,10 +17,12 @@ from batten.runtime import Host
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ._exact_route import _ExactRoute, route_path
 from ._graphql_guard import QueryLimit, enforce, parse, query_errors, read_body
+
+_CHANGES = "batten.graphql.changes"  # noted on the request that runs one
 
 
 class SessionResolver(Protocol):
@@ -53,7 +55,8 @@ def project(node: object) -> dict[str, str]:
 
 
 def _fail(info: object, error: BaseException) -> None:
-    getattr(info, "context").refusal = error
+    context = getattr(info, "context")
+    context.refusal = context.refusal or error
 
 
 async def resolve_request(_parent: object, info: object, id: str) -> object:
@@ -376,6 +379,8 @@ async def _answer(
         return _error(getattr(error, "code", "BUSY"), 403)
     except (ValueError, StopIteration, getattr(graphql, "GraphQLError")):
         return _error("INVALID", 400)
+    if kind == "mutation":
+        request.scope[_CHANGES].append(kind)
     return await _execute(
         getattr(ingress, "host"),
         execution,
@@ -415,11 +420,10 @@ async def _query(
             )
     except ExecutionError as error:
         return _error(error.code, 403)
-    payload: dict[str, object] = {"data": result.data}
     errors = query_errors(result.errors, context.refusal)
     if errors:
-        payload["errors"] = errors
-    return JSONResponse(payload)
+        return JSONResponse({"data": None, "errors": errors})
+    return JSONResponse({"data": result.data})
 
 
 async def _execute(
@@ -450,6 +454,30 @@ async def _execute(
     return response if response is not None else _error("BUSY", 503)
 
 
+def _last_check(app: ASGIApp, identities: SessionResolver) -> ASGIApp:
+    """Refuse an answer whose session ended before it is sent. A change is exempt: a
+    401 after a saved change would look like nothing happened."""
+
+    async def checked(scope: Scope, receive: Receive, send: Send) -> None:
+        cookie = Request(scope).cookies.get("batten_local")
+        actor = identities.resolve(cookie)
+        changes: list[str] = []
+        ended = False
+
+        async def last(message: Message) -> None:
+            nonlocal ended
+            if message["type"] == "http.response.start" and not changes:
+                ended = identities.resolve(cookie) != actor
+                if ended:
+                    await _error("DENIED", 401)(scope, receive, send)
+            if not ended:
+                await send(message)
+
+        await app({**scope, _CHANGES: changes}, receive, last)
+
+    return checked
+
+
 def graphql_routes(
     host: Host,
     identities: SessionResolver,
@@ -464,4 +492,4 @@ def graphql_routes(
     except ImportError:
         return ()
     mounted = _endpoint(host, identities, exposure, max_response_bytes, symbols)
-    return (_ExactRoute("/api/graphql", app=mounted),)
+    return (_ExactRoute("/api/graphql", app=_last_check(mounted, identities)),)

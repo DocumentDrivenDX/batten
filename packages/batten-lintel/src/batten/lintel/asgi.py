@@ -104,13 +104,19 @@ class _ScopedApp:
             if actor is None:
                 await _error("DENIED", scope, receive, send, 401)
                 return
-            authority = await owner.host.open_scope(
-                actor,
-                uuid.uuid4().hex,
-                deadline_monotonic=deadline,
-                api_digest=owner.api_digest,
-                consistency="request-snapshot-1",
-            )
+            try:
+                authority = await owner.host.open_scope(
+                    actor,
+                    uuid.uuid4().hex,
+                    deadline_monotonic=deadline,
+                    api_digest=owner.api_digest,
+                    consistency="request-snapshot-1",
+                )
+            except RuntimeError:
+                # Every scope is taken, or the host is stopping.
+                code = "LIMIT_EXCEEDED" if owner.host.admitted else "API_MISMATCH"
+                await _error(code, scope, receive, send)
+                return
             request_scope = dict(scope)
             request_scope["state"] = {
                 **scope.get("state", {}),
