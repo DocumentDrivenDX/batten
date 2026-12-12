@@ -5,7 +5,7 @@ keeps in the application's PostgreSQL 18 database. It is native only: no portabl
 imports it. The application's own records are a different thing: they go through the table
 port, which the UMF provider answers (see [hosting](hosting.md)).
 
-Seven components share one connection source, one schema and one migration runner:
+Eight components share one connection source, one schema and one migration runner:
 
 | Component | Class | Module | Serves |
 |---|---|---|---|
@@ -16,6 +16,7 @@ Seven components share one connection source, one schema and one migration runne
 | `vector` | `PostgresVectorStore` | `batten.postgres.vector` | pgvector search ([vector search](vector-search.md)) |
 | `services` | `PostgresBindingStore` | `batten.postgres.services` | service binding revisions ([service binding](service-binding.md)) |
 | `platform` | `PostgresLedger` | `batten.postgres.platform` | platform deployment claims, receipts and lease ([platform assets](platform-assets.md)) |
+| `settings` | `PostgresSettings` | `batten.postgres.settings` | a person's settings, including the warehouse choice ([governed data](governed-data.md)) |
 
 Each module exports a `COMPONENT`: its name, ordered migrations and the extensions it needs
 (`vector` needs the `vector` extension, or Lakebase's `lakebase_vector` where the database
@@ -109,6 +110,10 @@ A scope must match `[a-zA-Z][a-zA-Z0-9_.-]{0,63}`; every store keys its rows by 
   request ID cannot both run effects; the lease serializes applies for one ownership scope in
   database time. Requests and receipts are append-only. The application only reads; the
   deployer writes from a login of its own. A database failure is `capability_unavailable`.
+- **Person settings.** One row per application, person and setting name. The application
+  column holds the family's scope. The value is text. The warehouse choice uses the name
+  `warehouse` and stores the warehouse id; the row is not a grant. Version 1 is additive,
+  and the runtime role may replace a row. A database failure is `unavailable`.
 
 ## On a deployed Databricks host
 
@@ -122,7 +127,8 @@ Connections to Lakebase use `verify-full` TLS (see the provider notes in
 
 ## Tested, and not built
 
-Tests run on SQLite where a store has a SQLite twin and on native PostgreSQL 18
+Tests run on SQLite where a store has a SQLite twin (person settings included; a Databricks
+App's disk does not survive a restart, so the deployed host uses PostgreSQL) and on native PostgreSQL 18
 (`tests/stores`, `tests/vector`, `tests/services`, `tests/permissions`). On the dev
 workspace's Lakebase (2026-12-09, a serverless job, one identity, a database per test) the
 messaging, notify, realtime, vector, service binding, platform ledger and concurrency

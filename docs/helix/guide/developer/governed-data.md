@@ -57,6 +57,25 @@ HostCapabilities(gate, capture, settings,
 stand-in whose operator-written grants emulate the platform's; `LocalApplication.governed`
 carries the binding in the local host.
 
+## Warehouses
+
+`DatabricksSql(api_for, warehouse_id, parameter)` uses that one warehouse for every person.
+A choice is refused (`capability_unavailable`): this host keeps one warehouse and does not
+store a choice. Statements still run as the person, with that person's token.
+
+To offer more, pass `offered=(warehouse_id, ...)` — the constructor's id is the default and
+must be in the list — and list `settings` in the stores binding
+([PostgreSQL stores](postgres-services.md)). After `batten-databricks stores-migrate`, the
+host keeps each person's choice in `person_settings`. The person calls
+`await context.catalog().choose_warehouse(warehouse_id)`. Only that session can set it.
+No row means the default. An id that is not in the current list is `warehouse_refused` and
+sends no SQL. The choice does not change the person's token, and the platform's grants still
+decide each query.
+
+A deployment with no stores binding, or a stores binding that does not list `settings`,
+keeps the single warehouse. Offering more than one warehouse without `settings` is refused
+when the host starts.
+
 ## Limits
 
 - The Databricks executor is tested against a fake of the statement execution API, not a

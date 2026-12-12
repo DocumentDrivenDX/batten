@@ -7,6 +7,8 @@ from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.governed import GovernedError, Select, parse_settings, render, source
 from batten.governed.databricks import DatabricksSql
 from batten.governed.sqlite import SqliteCatalog
+from batten.settings import WAREHOUSE
+from batten.settings.sqlite import SqliteSettings
 
 TABLE = "main.sales.invoices"
 SETTINGS = {
@@ -111,7 +113,8 @@ async def test_undeclared_columns_and_bad_requests_never_reach_the_platform(tmp_
     class Spy:
         calls = 0
 
-        async def execute(self, credential, operation):
+        async def execute(self, credential, operation, *, person=None):
+            del person
             Spy.calls += 1
 
     ctx, gate, _ = build(tmp_path, executor=Spy())
@@ -144,7 +147,8 @@ async def test_undeclared_columns_and_bad_requests_never_reach_the_platform(tmp_
 
 async def test_platform_failures_are_unavailable(tmp_path):
     class Down:
-        async def execute(self, credential, operation):
+        async def execute(self, credential, operation, *, person=None):
+            del person
             raise OSError("down")
 
     ctx, *_ = build(tmp_path, executor=Down())
@@ -258,3 +262,125 @@ async def test_databricks_maps_denial_and_failure():
         )
         with pytest.raises(GovernedError, match=code):
             await backend.execute("t", Select(TABLE, ("id",)))
+
+
+def _rows():
+    return response(rows=[("inv-1",)], columns=[("id", "STRING")])
+
+
+def _sql(api, store, *offered, default="wh-1"):
+    return DatabricksSql(
+        lambda token, api=api: api,
+        default,
+        lambda name, value: (name, value),
+        offered=offered or (default,),
+        choices=store,
+    )
+
+
+async def test_a_choice_survives_for_the_same_person(tmp_path):
+    path = tmp_path / "settings.sqlite3"
+    store = SqliteSettings(path, "example.app")
+    api = FakeApi(_rows())
+    ctx, _, capture = build(tmp_path, executor=_sql(api, store, "wh-1", "wh-2"))
+    await ctx.catalog().choose_warehouse("wh-2")
+    assert api.calls == []
+    await source(ctx, "invoices").query(["id"])
+    assert api.calls[-1]["warehouse_id"] == "wh-2"
+    again = FakeApi(_rows())
+    reopened = SqliteSettings(path, "example.app")
+    ctx2, *_ = build(tmp_path, executor=_sql(again, reopened, "wh-1", "wh-2"))
+    await source(ctx2, "invoices").query(["id"])
+    assert again.calls[-1]["warehouse_id"] == "wh-2"
+    assert await SqliteSettings(path, "other.app").get("sam", WAREHOUSE) is None
+    assert ("sam", "governed:choose:warehouse", "ok", True) in capture.frames
+
+
+async def test_two_people_keep_different_warehouses(tmp_path):
+    store = SqliteSettings(tmp_path / "settings.sqlite3", "example.app")
+    sam_api, kim_api = FakeApi(_rows()), FakeApi(_rows())
+    sam, *_ = build(
+        tmp_path, "sam", executor=_sql(sam_api, store, "wh-1", "wh-2", "wh-3")
+    )
+    kim, *_ = build(
+        tmp_path, "kim", executor=_sql(kim_api, store, "wh-1", "wh-2", "wh-3")
+    )
+    await sam.catalog().choose_warehouse("wh-2")
+    await kim.catalog().choose_warehouse("wh-3")
+    await source(sam, "invoices").query(["id"])
+    await source(kim, "invoices").query(["id"])
+    assert sam_api.calls[-1]["warehouse_id"] == "wh-2"
+    assert kim_api.calls[-1]["warehouse_id"] == "wh-3"
+
+
+async def test_a_warehouse_outside_the_offer_sends_no_sql(tmp_path):
+    store = SqliteSettings(tmp_path / "settings.sqlite3", "example.app")
+    api = FakeApi(_rows())
+    ctx, *_ = build(tmp_path, executor=_sql(api, store, "wh-1", "wh-2"))
+    with pytest.raises(GovernedError, match="choose a warehouse the operator offers"):
+        await ctx.catalog().choose_warehouse("wh-nope")
+    assert api.calls == []
+    assert await store.get("sam", WAREHOUSE) is None
+    await ctx.catalog().choose_warehouse("wh-2")
+    fresh = FakeApi(_rows())
+    later, *_ = build(tmp_path, executor=_sql(fresh, store, "wh-1"))
+    with pytest.raises(GovernedError, match="choose a warehouse the operator offers"):
+        await source(later, "invoices").query(["id"])
+    assert fresh.calls == []
+
+
+async def test_no_stored_choice_uses_the_default_warehouse(tmp_path):
+    store = SqliteSettings(tmp_path / "settings.sqlite3", "example.app")
+    api = FakeApi(_rows())
+    ctx, *_ = build(tmp_path, executor=_sql(api, store, "wh-1", "wh-2"))
+    await source(ctx, "invoices").query(["id"])
+    assert api.calls[-1]["warehouse_id"] == "wh-1"
+
+
+async def test_a_batch_actor_cannot_store_a_choice(tmp_path):
+    store = SqliteSettings(tmp_path / "settings.sqlite3", "example.app")
+    api = FakeApi(_rows())
+    ctx, _, capture = build(
+        tmp_path, "sam", kind="batch", executor=_sql(api, store, "wh-1", "wh-2")
+    )
+    with pytest.raises(GovernedError, match="permission_denied"):
+        await ctx.catalog().choose_warehouse("wh-2")
+    assert await store.get("sam", WAREHOUSE) is None
+    assert capture.frames[-1][2] == "permission_denied"
+    assert api.calls == []
+
+
+async def test_one_warehouse_refuses_a_choice_and_keeps_the_persons_token(tmp_path):
+    api = FakeApi(_rows())
+    seen = []
+    backend = DatabricksSql(
+        lambda token: (seen.append(token), api)[1],
+        "wh-1",
+        lambda name, value: (name, value),
+    )
+    ctx, *_ = build(tmp_path, executor=backend)
+    with pytest.raises(GovernedError, match="does not store a choice"):
+        await ctx.catalog().choose_warehouse("wh-2")
+    await source(ctx, "invoices").query(["id"])
+    assert seen == ["tok-sam"]
+    assert api.calls[-1]["warehouse_id"] == "wh-1"
+
+
+async def test_a_choice_does_not_replace_the_platform_grant(tmp_path):
+    denied = SimpleNamespace(error_code="PERMISSION_DENIED", message="no")
+    api = FakeApi(response("FAILED", error=denied))
+    seen = []
+    store = SqliteSettings(tmp_path / "settings.sqlite3", "example.app")
+    backend = DatabricksSql(
+        lambda token: (seen.append(token), api)[1],
+        "wh-1",
+        lambda name, value: (name, value),
+        offered=("wh-1", "wh-2"),
+        choices=store,
+    )
+    ctx, *_ = build(tmp_path, executor=backend)
+    await ctx.catalog().choose_warehouse("wh-2")
+    with pytest.raises(GovernedError, match="permission_denied"):
+        await source(ctx, "invoices").query(["id"])
+    assert seen == ["tok-sam"]
+    assert api.calls[-1]["warehouse_id"] == "wh-2"

@@ -65,7 +65,10 @@ class SqliteCatalog:
             affected = 0 if isinstance(operation, Select) else max(cursor.rowcount, 0)
             return Result("sqlite", datetime.now(UTC), names, tuple(rows), affected)
 
-    async def execute(self, credential: str, operation: Operation) -> Result:
+    async def execute(
+        self, credential: str, operation: Operation, *, person: str | None = None
+    ) -> Result:
+        del person
         if not self._allowed(credential, operation):
             raise GovernedError("permission_denied", "grant")
         return await asyncio.to_thread(self._run, operation)

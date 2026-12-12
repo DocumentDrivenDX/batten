@@ -128,6 +128,9 @@ class DatabricksBindings:
     `platform_assets`; the stores binding must list `platform`, and the host reads the newest
     receipt from the ledger. The application never applies.
 
+    `governed` is the SQL executor. One warehouse id is unchanged. Several require
+    `offered` and the stores component `settings`; the choice is not a grant.
+
     `browser` is the operator's Chromium binding (`_browser.py`): the pinned binary, the approved
     sources and, only when the Apps container cannot run the browser sandbox, the explicit
     `allow_nosandbox` approval. The child environment is scrubbed in every case.

@@ -733,6 +733,16 @@
   "batten.services.sqlite": [
     "SqliteBindingStore"
   ],
+  "batten.settings": [
+    "SettingsError",
+    "Store",
+    "WAREHOUSE",
+    "check_application",
+    "check_setting"
+  ],
+  "batten.settings.sqlite": [
+    "SqliteSettings"
+  ],
   "batten.permissions": [
     "Approver",
     "CODES",
@@ -842,6 +852,10 @@
   "batten.postgres.services": [
     "COMPONENT",
     "PostgresBindingStore"
+  ],
+  "batten.postgres.settings": [
+    "COMPONENT",
+    "PostgresSettings"
   ],
   "batten.postgres.vector": [
     "COMPONENT",

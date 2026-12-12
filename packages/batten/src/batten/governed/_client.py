@@ -26,9 +26,15 @@ T = TypeVar("T")
 
 
 class Executor(Protocol):
-    """Runs one operation with the caller's own credential. It caches nothing."""
+    """Runs one operation with the caller's own credential. It caches nothing.
 
-    async def execute(self, credential: str, operation: Operation) -> Result: ...
+    `person` is the signed-in subject. An executor that keeps a warehouse choice
+    reads only that person's row; it never takes a subject from the caller.
+    """
+
+    async def execute(
+        self, credential: str, operation: Operation, *, person: str | None = None
+    ) -> Result: ...
 
 
 class Credentials(Protocol):
@@ -161,13 +167,31 @@ class Catalog:
             if credential is None:
                 raise GovernedError("permission_denied", spec.id)
             try:
-                return await self._executor.execute(credential, operation)
+                return await self._executor.execute(
+                    credential, operation, person=self._actor.subject
+                )
             except GovernedError:
                 raise
             except Exception:
                 raise GovernedError("unavailable", spec.id) from None
 
         return await self._run(name, write, call)
+
+    async def choose_warehouse(self, warehouse: str) -> None:
+        """Keep `warehouse` for this person. The choice grants nothing."""
+
+        async def call() -> None:
+            if self._actor.kind != "person":
+                raise GovernedError("permission_denied", "warehouse")
+            choose = getattr(self._executor, "choose", None)
+            if not callable(choose):
+                raise GovernedError(
+                    "capability_unavailable",
+                    "this host keeps one warehouse and does not store a choice",
+                )
+            await choose(self._actor.subject, warehouse)
+
+        await self._run("governed:choose:warehouse", True, call)
 
     async def _run(
         self, name: str, mutation: bool, call: Callable[[], Awaitable[T]]

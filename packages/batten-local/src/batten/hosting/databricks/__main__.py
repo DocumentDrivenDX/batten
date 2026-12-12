@@ -62,7 +62,13 @@ from ._receipts_cli import receipts_prune_command
 from ._relational import connection_for, provisioning_dsn
 from ._stage import stage
 from ._stores import ledger_key as decode_ledger_key
-from ._stores import migrate_arguments, needs_key, provision_stores, store_family
+from ._stores import (
+    migrate_arguments,
+    needs_key,
+    provision_stores,
+    store_family,
+    with_settings,
+)
 from .identity import (
     DatabricksIdentities,
     TokenVerifier,
@@ -224,8 +230,12 @@ def create_app(
                 async with store_family(
                     deployment, hosted.conninfo, hosted.async_password
                 ) as family:
-                    live = with_realtime(
-                        with_ledger(bindings, family, keys), deployment, family
+                    live = with_settings(
+                        with_realtime(
+                            with_ledger(bindings, family, keys), deployment, family
+                        ),
+                        deployment,
+                        family,
                     )
                     app.router.routes.extend(
                         host_built_route(
@@ -305,8 +315,12 @@ async def execute_job(
             async with store_family(
                 deployment, hosted.conninfo, hosted.async_password
             ) as family:
-                live = with_realtime(
-                    with_ledger(bindings, family, keys), deployment, family
+                live = with_settings(
+                    with_realtime(
+                        with_ledger(bindings, family, keys), deployment, family
+                    ),
+                    deployment,
+                    family,
                 )
                 async with draining(live):
                     outcome = await run_job(
