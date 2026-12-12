@@ -114,6 +114,8 @@ class DatabricksSql:
                 "capability_unavailable",
                 "this host keeps one warehouse and does not store a choice",
             )
+        if _bad_warehouse(warehouse):
+            raise GovernedError("invalid_request", "warehouse")
         if warehouse not in self._offered:
             raise GovernedError(
                 "warehouse_refused",
@@ -124,6 +126,16 @@ class DatabricksSql:
         except SettingsError as error:
             code = "unavailable" if error.code == "unavailable" else "invalid_request"
             raise GovernedError(code, "warehouse") from None
+
+    async def warehouse_choice(self, person: str) -> tuple[tuple[str, ...], str | None]:
+        """The offer, and the stored id even when it is no longer offered."""
+        if self._choices is None:
+            return self._offered, None
+        try:
+            found = await self._choices.get(person, WAREHOUSE)
+        except SettingsError:
+            raise GovernedError("unavailable", "warehouse") from None
+        return self._offered, found
 
     async def _resolve(self, person: str | None) -> str:
         if self._choices is None or not person:

@@ -402,3 +402,16 @@ def test_without_the_settings_store_one_warehouse_is_unchanged(tmp_path: Path) -
     assert kept is not None and kept.governed is one
     assert getattr(kept.governed, "choices", None) is None
     assert getattr(kept.governed, "offered", ()) == ("wh-1",)
+
+
+def test_one_warehouse_does_not_attach_settings_when_listed(tmp_path: Path) -> None:
+    from batten.governed.databricks import DatabricksSql
+    from batten.hosting.databricks._stores import with_settings
+
+    one = DatabricksSql(lambda _token: None, "wh-1", lambda _name, _value: None)
+    listed = tmp_path / "one-listed"
+    listed.mkdir()
+    deployment = deploy(listed, declared(components=["permissions", "settings"]))
+    kept = with_settings(DatabricksBindings(governed=one), deployment, family())
+    assert kept is not None and kept.governed is one
+    assert getattr(kept.governed, "choices", None) is None

@@ -61,10 +61,11 @@ def with_settings(
     deployment: Deployment,
     family: StoreFamily | None,
 ) -> DatabricksBindings | None:
-    """Attach person_settings when the stores binding lists it.
+    """Attach person_settings only when more than one warehouse is offered.
 
-    Without that component the single configured warehouse stays, and a choice is refused.
-    Offering more than one warehouse then is refused: there is nowhere to keep a choice.
+    One warehouse stays the configured id even if `settings` is listed, so a settings
+    outage or an old row cannot block that app. Offering more than one warehouse
+    without the component is refused: there is nowhere to keep a choice.
     """
     if bindings is None:
         return None
@@ -74,7 +75,12 @@ def with_settings(
     offered = tuple(getattr(governed, "offered", ()) or ())
     if len(offered) > 1 and not listed:
         raise ValueError("warehouse choice needs the stores binding to list settings")
-    if not listed or family is None or not hasattr(governed, "with_choices"):
+    if (
+        len(offered) < 2
+        or not listed
+        or family is None
+        or not hasattr(governed, "with_choices")
+    ):
         return bindings
     store = PostgresSettings(family.source, family.scope)
     attached = cast("Any", governed).with_choices(store)

@@ -21,6 +21,8 @@ __all__ = [
 WAREHOUSE = "warehouse"
 APPLICATION = re.compile(r"[a-zA-Z][a-zA-Z0-9_.-]{0,63}")
 NAME = re.compile(r"[a-z][a-z0-9-]{0,62}")
+# The host accepts an email of 256 bytes and stores the subject as `user:` + email.
+_PERSON_BYTES = 261
 
 
 class SettingsError(Exception):
@@ -49,7 +51,7 @@ def check_setting(person: str, name: str, value: str | None = None) -> None:
     """Refuse a key the table does not store. `value` is checked only when given."""
     if (
         not isinstance(person, str)
-        or not 1 <= len(person) <= 256
+        or not 1 <= len(person.encode()) <= _PERSON_BYTES
         or any(ord(c) < 32 for c in person)
         or not isinstance(name, str)
         or NAME.fullmatch(name) is None

@@ -54,7 +54,9 @@ address or credential.
 
 `Source.query(columns, where=, order_by=, limit=)` runs a parameterized read of the declared table. `Source.insert(values)`, `Source.update(values, where=)` and `Source.delete(where=)` apply a declared write. There is no statement argument and no `apply`. Filters are equality joined by AND; `update` and `delete` refuse an empty filter.
 
-`Catalog.choose_warehouse(warehouse)` stores that warehouse id for the signed-in person. Only that person's session can set it, and the next statement from that session is the only way it is read. The choice grants nothing.
+`Catalog.choose_warehouse(warehouse)` stores that warehouse id for the signed-in person. Only that person's session can set it, and only when that session holds the person's token. The next statement from that session is the only way it is read. The choice grants nothing. A malformed warehouse id is `invalid_request`. An id that is not in the operator's current list is `warehouse_refused`.
+
+`Catalog.warehouses()` returns the warehouse ids the operator offers and the signed-in person's stored choice. The stored id is included when it is no longer offered, and no statement is sent. An executor that does not keep a choice returns an empty offer and no choice.
 
 ### Rules
 
@@ -62,7 +64,7 @@ address or credential.
 2. Only declared tables are reachable; a statement naming another table is refused before it is sent.
 3. Reads state the platform and the time they were served, so staleness is visible.
 4. `write` is never implied by `read`; a write needs its own declaration and the platform's own grant.
-5. The operator offers one warehouse, or a list that includes that warehouse as the default. One configured `warehouse_id`, and a deployment that does not keep the settings store, uses that warehouse for every statement and refuses a choice.
+5. The operator offers one warehouse, or a list that includes that warehouse as the default. One configured `warehouse_id` uses that warehouse for every statement and refuses a choice, including when the stores binding lists `settings`. The host attaches the settings store only when more than one warehouse is offered. A deployment that does not keep the settings store does the same.
 6. A choice is one row in the store family's `person_settings` table, keyed by the application, the person and the setting name `warehouse`. The value is the warehouse id. The row is not a grant. Another person's session cannot read or replace it.
 7. A statement is sent only when the warehouse is in the operator's current list. No stored choice uses the default. An id that was never offered, or is no longer offered, sends nothing.
 

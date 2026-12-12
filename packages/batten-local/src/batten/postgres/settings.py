@@ -1,7 +1,7 @@
 """A person's settings on PostgreSQL: one row per application, person and name.
 
 Version 1 is additive, so a process that does not know this component keeps running.
-The runtime role may read and replace a row. The row is not a grant.
+The runtime role may read and replace a row. It is not granted DELETE. The row is not a grant.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ COMPONENT = Component(
         Migration(
             1,
             (CREATE,),
-            (Grant("person_settings", ("SELECT", "INSERT", "UPDATE", "DELETE")),),
+            (Grant("person_settings", ("SELECT", "INSERT", "UPDATE")),),
             additive=True,
         ),
     ),

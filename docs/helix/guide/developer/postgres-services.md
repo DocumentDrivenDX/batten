@@ -112,8 +112,9 @@ A scope must match `[a-zA-Z][a-zA-Z0-9_.-]{0,63}`; every store keys its rows by 
   deployer writes from a login of its own. A database failure is `capability_unavailable`.
 - **Person settings.** One row per application, person and setting name. The application
   column holds the family's scope. The value is text. The warehouse choice uses the name
-  `warehouse` and stores the warehouse id; the row is not a grant. Version 1 is additive,
-  and the runtime role may replace a row. A database failure is `unavailable`.
+  `warehouse` and stores the warehouse id; the row is not a grant. Version 1 is additive.
+  The runtime role may read and replace a row and is not granted `DELETE`. A database
+  failure is `unavailable`.
 
 ## On a deployed Databricks host
 

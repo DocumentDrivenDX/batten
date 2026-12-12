@@ -61,16 +61,24 @@ carries the binding in the local host.
 
 `DatabricksSql(api_for, warehouse_id, parameter)` uses that one warehouse for every person.
 A choice is refused (`capability_unavailable`): this host keeps one warehouse and does not
-store a choice. Statements still run as the person, with that person's token.
+store a choice. Statements still run as the person, with that person's token. Listing
+`settings` does not change this. The host attaches the settings store only when more than
+one warehouse is offered, so a settings outage or an old row cannot block a one-warehouse app.
 
 To offer more, pass `offered=(warehouse_id, ...)` — the constructor's id is the default and
 must be in the list — and list `settings` in the stores binding
 ([PostgreSQL stores](postgres-services.md)). After `batten-databricks stores-migrate`, the
 host keeps each person's choice in `person_settings`. The person calls
-`await context.catalog().choose_warehouse(warehouse_id)`. Only that session can set it.
-No row means the default. An id that is not in the current list is `warehouse_refused` and
-sends no SQL. The choice does not change the person's token, and the platform's grants still
-decide each query.
+`await context.catalog().choose_warehouse(warehouse_id)`. Only that session can set it, and
+the call needs that person's token. No row means the default.
+`await context.catalog().warehouses()` returns the offered ids and the stored choice,
+including an id that is no longer offered, and sends no SQL. An id that is not in the
+current list is `warehouse_refused` and sends no SQL. A malformed id is `invalid_request`.
+The choice does not change the person's token, and the platform's grants still decide each
+query.
+
+The row is keyed by the forwarded subject `user:<email>`. A reassigned email keeps the
+previous person's choice. This build does not separate them.
 
 A deployment with no stores binding, or a stores binding that does not list `settings`,
 keeps the single warehouse. Offering more than one warehouse without `settings` is refused
