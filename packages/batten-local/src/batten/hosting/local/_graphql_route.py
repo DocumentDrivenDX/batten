@@ -14,7 +14,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Mount
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from ._graphql_guard import QueryLimit, enforce, read_body
+from ._graphql_guard import QueryLimit, client_error, enforce, read_body
 
 SDL = """
 type Query {
@@ -33,7 +33,8 @@ type RequestConnection {
   edges: [RequestEdge!]!
   pageInfo: PageInfo!
 }
-type RequestEdge { cursor: String!  node: Request! } type PageInfo { hasNextPage: Boolean!  endCursor: String }
+type RequestEdge { cursor: String!  node: Request! }
+type PageInfo { hasNextPage: Boolean!  endCursor: String }
 type Mutation {
   submitRequest(title: String!, invocationKey: String!): CommandResult!
   editRequest(id: ID!, title: String!, revision: String!, invocationKey: String!): CommandResult!
@@ -261,9 +262,8 @@ def _fn(value: object) -> Callable[..., object]:
 
 
 def _native_kind(operation: GraphqlOperation) -> str:
-    if not operation.mutation:
-        return "query"
-    return "insert" if operation.host_operation == "submit" else "update"
+    kind = "insert" if operation.host_operation == "submit" else "update"
+    return "query" if not operation.mutation else kind
 
 
 def _adapter(host: Host, exposure: GraphqlExposure, symbols: tuple[object, ...]):
@@ -446,7 +446,7 @@ async def _query(
     except ExecutionError as error:
         return _error(error.code, 403)
     payload: dict[str, object] = {"data": result.data}
-    errors = [{"message": error.message} for error in (result.errors or ())]
+    errors = [client_error(error) for error in (result.errors or ())]
     if context.refusal is not None:
         code = getattr(context.refusal, "code", "BUSY")
         errors.append({"message": code, "extensions": {"code": code}})

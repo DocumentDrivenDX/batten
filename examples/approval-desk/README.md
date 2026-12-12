@@ -41,9 +41,12 @@ With the `lintel` extra installed, the same host serves GraphQL at
 the header `x-lintel-api` equal to the SHA-256 of
 `batten.approval-desk.graphql/1`. The body stops at the host's
 `max_body_bytes`. A query deeper than 7, with more than 8 aliases, or with
-more than 32 fields is refused. Reads in one request share one `list_requests`
-result; that is not a database transaction, and the next request sees later
-commits. HTTP operations still take plain strings only. A prepared Relay client
+more than 32 fields is refused. The route opens a selected session at
+`request-snapshot-1` because the ingress requires that pin. The desk does not
+freeze a page: `get` calls `get_request`, and `list` returns at most 50 rows
+plus the table cursor. The next request sees later commits. HTTP operations
+still take plain strings only, including on a host that has hooks.
+`{string: ...}` is accepted only on a GraphQL scope. A prepared Relay client
 is not built.
 
 The installed CLI uses the same host, identity, business operations and native

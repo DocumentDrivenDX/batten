@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import logging
+
 from starlette.requests import Request
+
+_LOGGER = logging.getLogger("batten.hosting.local.graphql")
 
 MAX_DEPTH = 7
 MAX_ALIASES = 8
@@ -116,3 +120,14 @@ def _follow(
 
 def _name(node: object) -> str:
     return str(getattr(getattr(node, "name"), "value"))
+
+
+def client_error(error: object) -> dict[str, object]:
+    """A resolver exception stays in the server log. The client gets a fixed code."""
+    original = getattr(error, "original_error", None)
+    if isinstance(original, BaseException):
+        _LOGGER.error("graphql resolver failed", exc_info=original)
+        return {"message": "BUSY", "extensions": {"code": "BUSY"}}
+    message = getattr(error, "message", "")
+    text = message if isinstance(message, str) and message else "BUSY"
+    return {"message": text}

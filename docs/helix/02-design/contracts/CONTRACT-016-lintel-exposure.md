@@ -87,17 +87,22 @@ programs for the two reads); the route does not execute that SQL. Its digests,
 including the exposure `source_digest`, are SHA-256 hashes of the values this
 inventory declares. They are not a UMF source tree, a Weft build, or a receipt.
 The exposure lists no record roots, so the route opens a host selected session
-at `request-snapshot-1` around each query. For that consistency, reads in one
-request share one `list_requests` result: a later read in the same request does
-not see a commit made after that list, and a later request does. This is not a
-database transaction. Mutations do not read that result. `HostConfig.selected_capabilities`
-carries the pin only when an exposure is set. The GraphQL body stops at the
-host `max_body_bytes` (a larger body is HTTP 400 `INVALID`). A query deeper
-than 7, with more than 8 aliases, or with more than 32 fields is HTTP 400
-`LIMIT`. HTTP operation calls have no scope. They still accept only plain
-strings and still return `{recovered, durability}`. A `{string: ...}` input is
-invalid on that route; a scoped call, which is how GraphQL submits a command,
-may use it.
+at `request-snapshot-1` around each query, because the ingress requires that
+pin. The desk does not freeze a page. `get` calls `get_request`. `list` calls
+`list_requests` with the requested page size, capped at the native maximum of
+50, and with the table cursor. When another page exists, the last edge cursor
+is that token, and the next page sends the same cursor and the same page size.
+This is not a database transaction. Mutations do not share those reads. A
+later request sees later commits. `HostConfig.selected_capabilities` carries
+the pin only when an exposure is set. The GraphQL body stops at the host
+`max_body_bytes` (a larger body is HTTP 400 `INVALID`). A query deeper than 7,
+with more than 8 aliases, or with more than 32 fields is HTTP 400 `LIMIT`.
+HTTP operation calls have no scope. They still accept only plain strings and
+still return `{recovered, durability}`. A `{string: ...}` input is invalid on
+that route. It is accepted only on a GraphQL scope (an API digest and
+`request-snapshot-1`). A hook opens a scope without those pins, so HTTP on a
+host that has hooks still rejects the wrapped form. An unexpected resolver
+exception is logged on the server and returned as `BUSY`.
 
 ## Open Questions
 

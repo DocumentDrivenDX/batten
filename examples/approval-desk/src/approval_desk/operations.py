@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
@@ -10,7 +9,6 @@ from dataclasses import replace
 from typing import cast
 
 from batten.contracts import (
-    Actor,
     ExecutionScope,
     OperationCall,
     OperationOutcome,
@@ -60,12 +58,22 @@ def rows(value: object, subjects: Mapping[str, str]) -> list[dict[str, str]]:
     return result
 
 
-def literal(value: object, scoped: bool) -> str:
-    """Plain strings are the HTTP contract. A scoped call may send `{string: ...}`."""
+def graphql_call(call: OperationCall) -> bool:
+    """`{string: ...}` is the GraphQL transport, not every scoped call."""
+    scope = call.scope
+    return (
+        scope is not None
+        and scope.api_digest is not None
+        and scope.consistency == "request-snapshot-1"
+    )
+
+
+def literal(value: object, graphql: bool) -> str:
+    """Plain strings are the HTTP contract. GraphQL may send `{string: ...}`."""
     if isinstance(value, str):
         return value
     if (
-        scoped
+        graphql
         and isinstance(value, Mapping)
         and set(value) == {"string"}
         and isinstance(value["string"], str)
@@ -77,15 +85,15 @@ def literal(value: object, scoped: bool) -> str:
 def read_inputs(call: OperationCall) -> tuple[dict[str, str], bool]:
     if call.operation not in REQUIRED or set(call.inputs) != REQUIRED[call.operation]:
         raise ValueError("undeclared operation or inputs")
-    scoped = call.scope is not None
+    graphql = graphql_call(call)
     wrapped = bool(call.inputs) and all(
         not isinstance(value, str) for value in call.inputs.values()
     )
-    if wrapped and not scoped:
+    if wrapped and not graphql:
         raise ValueError("invalid input")
     data: dict[str, str] = {}
     for name, value in call.inputs.items():
-        text = literal(value, scoped).strip()
+        text = literal(value, graphql).strip()
         if not text or len(text) > (240 if name == "title" else 64):
             raise ValueError("invalid input")
         data[name] = text
@@ -112,9 +120,7 @@ def parameters(call: OperationCall) -> tuple[dict[str, object], dict[str, str], 
             uuid.NAMESPACE_URL, "batten.approval.request/" + str(call.key)
         ).hex
     if call.operation in {"edit", "decide"}:
-        data["expected_revision"] = literal(
-            call.inputs["revision"], call.scope is not None
-        )
+        data["expected_revision"] = literal(call.inputs["revision"], graphql_call(call))
     if call.operation == "decide":
         data["state"] = data.pop("decision")
     return {name: {"string": value} for name, value in data.items()}, data, wrapped
@@ -123,8 +129,6 @@ def parameters(call: OperationCall) -> tuple[dict[str, object], dict[str, str], 
 class ApprovalOperations:
     def __init__(self, tables: TablePort, subjects: Mapping[str, str]):
         self.tables, self.subjects = tables, subjects
-        self._locks: dict[str, asyncio.Lock] = {}
-        self._views: dict[str, list[dict[str, str]]] = {}
 
     def capabilities(self) -> Mapping[str, str]:
         return {"read.consistency": "request-snapshot-1"}
@@ -133,15 +137,7 @@ class ApprovalOperations:
     async def open_request(self, scope: ExecutionScope) -> AsyncGenerator[None]:
         if scope.consistency not in {None, "request-snapshot-1"}:
             raise ValueError("unsupported request consistency")
-        if scope.consistency != "request-snapshot-1":
-            yield
-            return
-        self._locks[scope.lease_id] = asyncio.Lock()
-        try:
-            yield
-        finally:
-            self._locks.pop(scope.lease_id, None)
-            self._views.pop(scope.lease_id, None)
+        yield
 
     async def prepare(self) -> None:
         await self.tables.prepare()
@@ -149,23 +145,14 @@ class ApprovalOperations:
     async def aclose(self) -> None:
         await self.tables.aclose()
 
-    async def invoke(self, call: OperationCall) -> OperationOutcome:
+    async def invoke(
+        self, call: OperationCall, page_size: int | None = None
+    ) -> OperationOutcome:
         invocation = call.key or ""
         try:
             inputs, data, wrapped = parameters(call)
         except ValueError:
             return OperationOutcome("invalid", invocation, {}, "invalid")
-        if call.operation in {"list", "get"}:
-            view = await self._snapshot(call)
-            if view is not None:
-                shown = view
-                if call.operation == "get":
-                    shown = [row for row in view if row["id"] == data["id"]]
-                return OperationOutcome(
-                    "succeeded",
-                    invocation,
-                    {"rows": [dict(row) for row in shown], "cursor": None},
-                )
         native = await self.tables.execute(
             call.actor,
             OPERATIONS[call.operation],
@@ -173,6 +160,8 @@ class ApprovalOperations:
             key=call.key,
             phase=call.phase,
             mutation=call.operation not in {"list", "get"},
+            cursor=call.cursor if call.operation == "list" else None,
+            size=page_size if call.operation == "list" else None,
         )
         if "error" in native:
             code = object_value(native["error"]).get("code")
@@ -200,34 +189,6 @@ class ApprovalOperations:
                 },
             )
         return self._mutation(table, invocation, data, wrapped)
-
-    async def _snapshot(self, call: OperationCall) -> list[dict[str, str]] | None:
-        scope = call.scope
-        if scope is None:
-            return None
-        lock = self._locks.get(scope.lease_id)
-        if lock is None:
-            return None
-        async with lock:
-            cached = self._views.get(scope.lease_id)
-            if cached is None:
-                cached = await self._load_rows(call.actor)
-                self._views[scope.lease_id] = cached
-            return cached
-
-    async def _load_rows(self, actor: Actor) -> list[dict[str, str]]:
-        native = await self.tables.execute(
-            actor,
-            OPERATIONS["list"],
-            {},
-            key=None,
-            phase="invoke",
-            mutation=False,
-        )
-        if "error" in native:
-            raise ValueError("snapshot unavailable")
-        table = object_value(native["table"])
-        return rows(table["rows"], self.subjects)
 
     async def invoke_selected(
         self, call: OperationCall, selection: Selection
@@ -259,19 +220,21 @@ class ApprovalOperations:
     async def _connection(
         self, call: OperationCall, selection: Selection
     ) -> OperationOutcome:
-        outcome = await self.invoke(call)
+        first = selection.first if type(selection.first) is int else 0
+        outcome = await self.invoke(
+            replace(call, cursor=selection.after), min(max(first, 0), 50)
+        )
         if outcome.status != "succeeded":
             return outcome
         listed = cast(list[dict[str, str]], outcome.result["rows"])
-        start = _start(listed, selection.after)
-        if start is None:
-            return OperationOutcome("invalid", call.key or "", {}, "invalid")
-        first = selection.first if type(selection.first) is int else 0
-        page = listed[start : start + first]
-        edges = [
+        page = listed[:first]
+        edges: list[dict[str, object]] = [
             {"cursor": row["id"], "node": selected_node(selection.fields, row)}
             for row in page
         ]
+        token = outcome.result.get("cursor")
+        if isinstance(token, str) and token and edges:
+            edges[-1]["cursor"] = token
         return OperationOutcome(
             "succeeded",
             call.key or "",
@@ -279,7 +242,7 @@ class ApprovalOperations:
                 "version": "batten.selected-result/1",
                 "kind": "connection",
                 "edges": edges,
-                "hasNextPage": start + first < len(listed),
+                "hasNextPage": isinstance(token, str) and bool(token),
                 "hasPreviousPage": False,
             },
         )
@@ -343,15 +306,6 @@ def selected_node(
             for module, element in fields
         ],
     }
-
-
-def _start(rows: list[dict[str, str]], after: str | None) -> int | None:
-    if not after:
-        return 0
-    ids = [row["id"] for row in rows]
-    if after not in ids:
-        return None
-    return ids.index(after) + 1
 
 
 def command_body(status: object, invocation: str, request_id: str) -> dict[str, object]:

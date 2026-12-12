@@ -78,6 +78,8 @@ class UmfTableProvider:
         key: str | None,
         phase: str,
         mutation: bool,
+        cursor: str | None = None,
+        size: int | None = None,
     ) -> Mapping[str, object]:
         if not await self._authority.check(actor, "tables." + operation):
             return {"error": {"code": "DENIED"}}
@@ -86,13 +88,18 @@ class UmfTableProvider:
             raise RuntimeError("provider is not prepared")
         from umf_access.unified import SessionIdentity
 
+        call: dict[str, object] = {"kind": "single", "inputs": dict(inputs)}
+        if cursor is not None:
+            call["cursor"] = cursor
+        if size is not None:
+            call["size"] = size
         request: dict[str, object] = {
             "contract": "umf.access/1",
             "schema": native.schema,
             "kind": "table",
             "module": native.module,
             "operation": operation,
-            "call": {"kind": "single", "inputs": dict(inputs)},
+            "call": call,
             "phase": phase,
             "mutation": mutation,
             "idempotency_key": key,

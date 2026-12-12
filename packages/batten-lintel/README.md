@@ -7,7 +7,8 @@ composition: set `LocalApplication.graphql` and, when this extra imports, the
 local host serves `/apps/approval-desk/graphql`. That route is a desk SDL over
 `LintelExecution`, not a prepared API from `create_router`. Its body uses the
 host's byte cap. A query past depth 7, 8 aliases, or 32 fields is refused.
-Reads in one request share one list result; that is not a database transaction.
+The desk does not freeze a page: `get` calls `get_request`, and `list` returns
+at most 50 rows plus the table cursor. That is not a database transaction.
 
 Install `novirhyza-batten-local[lintel]` for the PostgreSQL host. For D1,
 install `novirhyza-batten-lintel[d1]` and compose a D1 execution provider.

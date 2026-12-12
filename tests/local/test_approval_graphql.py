@@ -13,6 +13,7 @@ from typing import cast
 from approval_desk.cli import application
 from approval_desk.exposure import API_DIGEST
 from approval_desk.operations import ApprovalOperations
+from batten.capabilities import Hook
 from batten.contracts import Actor, OperationCall
 from batten.hosting.local import LocalRuntime, LocalSettings
 from starlette.testclient import TestClient
@@ -69,6 +70,8 @@ class Memory:
         key: str | None,
         phase: str,
         mutation: bool,
+        cursor: str | None = None,
+        size: int | None = None,
     ) -> Mapping[str, object]:
         self.calls.append(operation)
         if operation == "list_requests":
@@ -106,18 +109,26 @@ def _applied() -> dict[str, object]:
     }
 
 
-def desk(tmp_path: Path, memory: Memory | None = None) -> tuple[LocalRuntime, Memory]:
+def desk(
+    tmp_path: Path,
+    memory: Memory | None = None,
+    hooks: Mapping[str, Hook] | None = None,
+) -> tuple[LocalRuntime, Memory]:
     memory = memory or Memory()
-    definition = application(MODEL, ASSETS)
+    definition = replace(application(MODEL, ASSETS), execution=_execution(memory))
+    if hooks:
+        definition = replace(definition, hooks=hooks)
+    runtime = LocalRuntime(
+        definition, LocalSettings(tmp_path, 8820, 4, 30, 65536, 8, 60)
+    )
+    return runtime, memory
 
+
+def _execution(memory: Memory):
     def execution(_tables: object, subjects: Mapping[str, str]) -> ApprovalOperations:
         return ApprovalOperations(memory, subjects)
 
-    runtime = LocalRuntime(
-        replace(definition, execution=execution),
-        LocalSettings(tmp_path, 8820, 4, 30, 65536, 8, 60),
-    )
-    return runtime, memory
+    return execution
 
 
 def post(
@@ -170,7 +181,8 @@ def test_allowed_read_and_submit(tmp_path: Path) -> None:
         "invocationKey": KEY,
         "durability": "committed",
     }
-    assert memory.calls == ["list_requests", "submit_request"]
+    assert memory.calls[-1] == "submit_request"
+    assert sorted(memory.calls[:-1]) == ["get_request", "list_requests"]
 
 
 def test_decide_without_permission_never_reaches_the_table(tmp_path: Path) -> None:
@@ -365,39 +377,6 @@ def test_body_and_query_shape_are_bounded(tmp_path: Path) -> None:
     assert [item.status_code for item in refused] == [400, 400, 400]
     assert [codes(item.json()) for item in refused] == [{"LIMIT"}, {"LIMIT"}, {"LIMIT"}]
     assert memory.calls == []
-
-
-class Moving(Memory):
-    async def execute(
-        self,
-        actor: Actor,
-        operation: str,
-        inputs: Mapping[str, object],
-        *,
-        key: str | None,
-        phase: str,
-        mutation: bool,
-    ) -> Mapping[str, object]:
-        if operation != "list_requests":
-            return await super().execute(
-                actor, operation, inputs, key=key, phase=phase, mutation=mutation
-            )
-        self.calls.append(operation)
-        copied = [dict(row) for row in self.rows]
-        self.rows[0]["title"] = "Changed"
-        return {"table": {"rows": copied, "cursor": None}}
-
-
-def test_one_request_shares_one_list(tmp_path: Path) -> None:
-    runtime, memory = desk(tmp_path, Moving())
-    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
-        cookie = runtime.identities.login("alex")
-        first = post(http, cookie, READ, {"id": SEED["id"]}).json()
-        second = post(http, cookie, READ, {"id": SEED["id"]}).json()
-    assert first["data"]["request"]["title"] == "Lunch"
-    assert first["data"]["requests"]["edges"][0]["node"]["title"] == "Lunch"
-    assert second["data"]["request"]["title"] == "Changed"
-    assert memory.calls == ["list_requests", "list_requests"]
 
 
 def test_each_permission_check_stops_the_table(tmp_path: Path) -> None:

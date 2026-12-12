@@ -94,6 +94,28 @@ async def test_execute_sends_the_original_access_request_as_the_person() -> None
     ]
 
 
+async def test_list_forwards_cursor_and_size() -> None:
+    binding = Binding()
+    provider = create_umf_provider(lambda: binding, Authority(True))
+    await provider.prepare()
+    await provider.execute(
+        Actor("alex"),
+        "list_requests",
+        {},
+        key=None,
+        phase="invoke",
+        mutation=False,
+        cursor="50",
+        size=50,
+    )
+    assert binding.sent[0]["call"] == {
+        "kind": "single",
+        "inputs": {},
+        "cursor": "50",
+        "size": 50,
+    }
+
+
 async def test_denied_actor_never_reaches_the_native_binding() -> None:
     binding = Binding()
     provider = create_umf_provider(lambda: binding, Authority(False))
