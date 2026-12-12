@@ -18,6 +18,7 @@ from batten.contracts import (
 from batten.tables import TablePort
 
 RECORD = ("approval", "Request")
+_CURSOR = "batten.approval.cursor/1|"
 OPERATIONS = {
     "list": "list_requests",
     "get": "get_request",
@@ -164,20 +165,8 @@ class ApprovalOperations:
             size=page_size if call.operation == "list" else None,
         )
         if "error" in native:
-            code = object_value(native["error"]).get("code")
-            statuses = {
-                "DENIED": "denied",
-                "INVALID": "invalid",
-                "PRECONDITION_FAILED": "precondition_failed",
-                "WRITE_OUTCOME_UNKNOWN": "uncertain",
-                "CONFLICT": "precondition_failed",
-            }
-            return OperationOutcome(
-                statuses.get(str(code), "unavailable"),
-                invocation,
-                {},
-                str(code) if code in statuses else "provider_unavailable",
-            )
+            status, public = native_status(object_value(native["error"]).get("code"))
+            return OperationOutcome(status, invocation, {}, public)
         table = object_value(native["table"])
         if call.operation in {"list", "get"}:
             return OperationOutcome(
@@ -220,32 +209,80 @@ class ApprovalOperations:
     async def _connection(
         self, call: OperationCall, selection: Selection
     ) -> OperationOutcome:
-        first = selection.first if type(selection.first) is int else 0
-        outcome = await self.invoke(
-            replace(call, cursor=selection.after), min(max(first, 0), 50)
+        limit = _limit(selection.first)
+        parsed = _cursor_parts(selection.after) if selection.after else None
+        if selection.after and parsed is None:
+            return await self._native_page(call, selection, selection.after, limit)
+        if parsed is None:
+            return await self._native_page(call, selection, None, limit)
+        origin, page_size, index, row_id = parsed
+        loaded = await self._load(call, origin, page_size)
+        if isinstance(loaded, OperationOutcome):
+            return loaded
+        rows, token = loaded
+        if index >= len(rows) or rows[index]["id"] != row_id:
+            return OperationOutcome("invalid", call.key or "", {}, "invalid")
+        taken = await self._take(
+            call, origin, index + 1, page_size, rows[index + 1 :], token, limit
         )
+        if isinstance(taken, OperationOutcome):
+            return taken
+        return _page(call, selection, taken)
+
+    async def _native_page(
+        self,
+        call: OperationCall,
+        selection: Selection,
+        cursor: str | None,
+        limit: int,
+    ) -> OperationOutcome:
+        loaded = await self._load(call, cursor, limit)
+        if isinstance(loaded, OperationOutcome):
+            return loaded
+        rows, token = loaded
+        taken = await self._take(call, cursor, 0, limit, rows, token, limit)
+        if isinstance(taken, OperationOutcome):
+            return taken
+        return _page(call, selection, taken)
+
+    async def _load(
+        self, call: OperationCall, cursor: str | None, size: int
+    ) -> OperationOutcome | tuple[list[dict[str, str]], str | None]:
+        outcome = await self.invoke(replace(call, cursor=cursor), size)
         if outcome.status != "succeeded":
             return outcome
         listed = cast(list[dict[str, str]], outcome.result["rows"])
-        page = listed[:first]
-        edges: list[dict[str, object]] = [
-            {"cursor": row["id"], "node": selected_node(selection.fields, row)}
-            for row in page
-        ]
-        token = outcome.result.get("cursor")
-        if isinstance(token, str) and token and edges:
-            edges[-1]["cursor"] = token
-        return OperationOutcome(
-            "succeeded",
-            call.key or "",
-            {
-                "version": "batten.selected-result/1",
-                "kind": "connection",
-                "edges": edges,
-                "hasNextPage": isinstance(token, str) and bool(token),
-                "hasPreviousPage": False,
-            },
-        )
+        return listed, _token(outcome.result.get("cursor"))
+
+    async def _take(
+        self,
+        call: OperationCall,
+        origin: str | None,
+        start: int,
+        page_size: int,
+        rows: list[dict[str, str]],
+        token: str | None,
+        count: int,
+    ) -> OperationOutcome | tuple[list[tuple[dict[str, str], str]], bool]:
+        taken: list[tuple[dict[str, str], str]] = []
+        while len(taken) < count:
+            for offset, row in enumerate(rows):
+                taken.append((
+                    row,
+                    _cursor(origin, page_size, start + offset, row["id"]),
+                ))
+                if len(taken) == count:
+                    more = offset + 1 < len(rows) or token is not None
+                    return taken, more
+            if token is None:
+                return taken, False
+            loaded = await self._load(call, token, page_size)
+            if isinstance(loaded, OperationOutcome):
+                return loaded
+            origin, start, rows, token = token, 0, loaded[0], loaded[1]
+            if not rows:
+                return taken, False
+        return taken, False
 
     def _mutation(
         self,
@@ -306,6 +343,88 @@ def selected_node(
             for module, element in fields
         ],
     }
+
+
+def native_status(code: object) -> tuple[str, str]:
+    statuses = {
+        "DENIED": "denied",
+        "INVALID": "invalid",
+        "INVALID_CURSOR": "invalid",
+        "PRECONDITION_FAILED": "precondition_failed",
+        "WRITE_OUTCOME_UNKNOWN": "uncertain",
+        "CONFLICT": "precondition_failed",
+    }
+    name = str(code)
+    if name not in statuses:
+        return "unavailable", "provider_unavailable"
+    public = "invalid" if name == "INVALID_CURSOR" else name
+    return statuses[name], public
+
+
+def _limit(first: object) -> int:
+    if type(first) is not int:
+        return 0
+    return min(max(first, 0), 50)
+
+
+def _token(value: object) -> str | None:
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
+def _cursor(origin: str | None, size: int, index: int, row_id: str) -> str:
+    return f"{_CURSOR}{size}|{index}|{len(row_id)}|{row_id}|{origin or ''}"
+
+
+def _cursor_parts(value: str) -> tuple[str | None, int, int, str] | None:
+    body = value.removeprefix(_CURSOR)
+    size_text, mark, rest = body.partition("|")
+    index_text, mark_index, rest = rest.partition("|")
+    length_text, mark_length, rest = rest.partition("|")
+    numbers = _cursor_numbers(size_text, index_text, length_text)
+    if body == value or not (mark and mark_index and mark_length) or numbers is None:
+        return None
+    size, index, length = numbers
+    if len(rest) <= length or rest[length] != "|":
+        return None
+    origin = rest[length + 1 :]
+    return (origin or None, size, index, rest[:length])
+
+
+def _cursor_numbers(
+    size_text: str, index_text: str, length_text: str
+) -> tuple[int, int, int] | None:
+    texts = (size_text, index_text, length_text)
+    if any(not item.isdigit() or len(item) > 2 for item in texts):
+        return None
+    size, index, length = int(size_text), int(index_text), int(length_text)
+    if not 1 <= size <= 50 or not 0 <= index < size:
+        return None
+    return size, index, length
+
+
+def _page(
+    call: OperationCall,
+    selection: Selection,
+    taken: tuple[list[tuple[dict[str, str], str]], bool],
+) -> OperationOutcome:
+    rows, more = taken
+    edges = [
+        {"cursor": cursor, "node": selected_node(selection.fields, row)}
+        for row, cursor in rows
+    ]
+    return OperationOutcome(
+        "succeeded",
+        call.key or "",
+        {
+            "version": "batten.selected-result/1",
+            "kind": "connection",
+            "edges": edges,
+            "hasNextPage": more,
+            "hasPreviousPage": False,
+        },
+    )
 
 
 def command_body(status: object, invocation: str, request_id: str) -> dict[str, object]:

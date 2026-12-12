@@ -122,6 +122,17 @@ def _name(node: object) -> str:
     return str(getattr(getattr(node, "name"), "value"))
 
 
+def query_errors(errors: object, refusal: object) -> list[dict[str, object]]:
+    """A host refusal is the only error. The null-field follow-on is not a second code."""
+    if refusal is not None:
+        code = getattr(refusal, "code", "BUSY")
+        text = code if isinstance(code, str) and code else "BUSY"
+        return [{"message": text, "extensions": {"code": text}}]
+    if not isinstance(errors, list):
+        return []
+    return [client_error(error) for error in errors]
+
+
 def client_error(error: object) -> dict[str, object]:
     """A resolver exception stays in the server log. The client gets a fixed code."""
     original = getattr(error, "original_error", None)

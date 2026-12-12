@@ -41,8 +41,8 @@ What to know before using it:
   The GraphQL body uses the host's `max_body_bytes`. A query is refused past depth
   7, 8 aliases, or 32 fields. The route still opens a selected session at
   `request-snapshot-1` because the ingress requires that pin. The desk does not
-  freeze a page: `get` calls `get_request`, and `list` returns at most 50 rows
-  plus the table cursor. HTTP operations stay plain strings in,
+  freeze a page: `get` calls `get_request`, and `list` returns at most 50 rows.
+  Every edge cursor resumes after that row. HTTP operations stay plain strings in,
   `{recovered, durability}` out. `{string: ...}` is accepted only on a GraphQL
   scope.
   A prepared API document and a TypeScript Relay client are not built (see the

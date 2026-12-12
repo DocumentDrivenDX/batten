@@ -14,7 +14,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Mount
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from ._graphql_guard import QueryLimit, client_error, enforce, read_body
+from ._graphql_guard import QueryLimit, enforce, query_errors, read_body
 
 SDL = """
 type Query {
@@ -446,10 +446,7 @@ async def _query(
     except ExecutionError as error:
         return _error(error.code, 403)
     payload: dict[str, object] = {"data": result.data}
-    errors = [client_error(error) for error in (result.errors or ())]
-    if context.refusal is not None:
-        code = getattr(context.refusal, "code", "BUSY")
-        errors.append({"message": code, "extensions": {"code": code}})
+    errors = query_errors(result.errors, context.refusal)
     if errors:
         payload["errors"] = errors
     return JSONResponse(payload)

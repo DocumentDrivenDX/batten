@@ -90,8 +90,10 @@ The exposure lists no record roots, so the route opens a host selected session
 at `request-snapshot-1` around each query, because the ingress requires that
 pin. The desk does not freeze a page. `get` calls `get_request`. `list` calls
 `list_requests` with the requested page size, capped at the native maximum of
-50, and with the table cursor. When another page exists, the last edge cursor
-is that token, and the next page sends the same cursor and the same page size.
+50. Every edge cursor resumes after that row. It is
+not a row id. A cursor inside a page re-reads that page and continues. An
+unusable cursor is INVALID. A denied list is DENIED and does not also return
+BUSY.
 This is not a database transaction. Mutations do not share those reads. A
 later request sees later commits. `HostConfig.selected_capabilities` carries
 the pin only when an exposure is set. The GraphQL body stops at the host

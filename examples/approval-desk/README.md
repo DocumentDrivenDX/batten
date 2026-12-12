@@ -43,8 +43,8 @@ the header `x-lintel-api` equal to the SHA-256 of
 `max_body_bytes`. A query deeper than 7, with more than 8 aliases, or with
 more than 32 fields is refused. The route opens a selected session at
 `request-snapshot-1` because the ingress requires that pin. The desk does not
-freeze a page: `get` calls `get_request`, and `list` returns at most 50 rows
-plus the table cursor. The next request sees later commits. HTTP operations
+freeze a page: `get` calls `get_request`, and `list` returns at most 50 rows.
+Every edge cursor resumes after that row. The next request sees later commits. HTTP operations
 still take plain strings only, including on a host that has hooks.
 `{string: ...}` is accepted only on a GraphQL scope. A prepared Relay client
 is not built.
