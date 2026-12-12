@@ -7,7 +7,6 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-import graphql
 import pytest
 import test_approval_graphql_install as installed
 from approval_desk.exposure import API_DIGEST
@@ -88,6 +87,8 @@ def _uses(steps: int) -> str:
 
 
 def _kind(query: str) -> str:
+    import graphql  # Optional: the native job collects this file without it.
+
     return route._kind(graphql, query, None)
 
 
@@ -189,6 +190,8 @@ def test_introspection(client: Client) -> None:
 def test_wrong_digest_skips_parse(
     client: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import graphql
+
     parsed: list[str] = []
     real = graphql.parse
 
