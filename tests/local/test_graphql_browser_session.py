@@ -3,14 +3,41 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import cast
 
 from approval_desk.exposure import API_DIGEST
+from batten.hosting.local._exact_route import route_path
 from starlette.testclient import TestClient
+from starlette.types import Scope
 from test_approval_graphql import ORIGIN, READ, SEED, desk
 
 ADDRESS = "/apps/approval-desk/api/graphql"
 LOGIN = "/apps/approval-desk/api/local-session"
 OLD = ("/apps/approval-desk/graphql", "/apps/approval-desk/graphql/")
+
+
+def test_route_path_respects_root_path_boundaries() -> None:
+    assert (
+        route_path(
+            cast(
+                Scope,
+                {
+                    "path": "/apps/approval-deskx/api/graphql",
+                    "root_path": "/apps/approval-desk",
+                },
+            )
+        )
+        == "/apps/approval-deskx/api/graphql"
+    )
+    assert (
+        route_path(
+            cast(
+                Scope,
+                {"path": "/apps/approval-desk", "root_path": "/apps/approval-desk"},
+            )
+        )
+        == ""
+    )
 
 
 def _login(http: TestClient) -> None:

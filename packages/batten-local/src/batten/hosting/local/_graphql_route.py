@@ -11,10 +11,10 @@ from batten.hosting.local.graphql import GraphqlExposure, GraphqlOperation
 from batten.runtime import Host
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.routing import BaseRoute, get_route_path
+from starlette.routing import BaseRoute
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from ._exact_route import _ExactRoute
+from ._exact_route import _ExactRoute, route_path
 from ._graphql_guard import QueryLimit, enforce, parse, query_errors, read_body
 
 SDL = """
@@ -349,7 +349,7 @@ def _endpoint(
         if scope.get("type") != "http":
             await _error("INVALID", 404)(scope, receive, send)
             return
-        path = get_route_path(scope)
+        path = route_path(scope)
         if scope.get("method") != "POST" or path not in {"", "/"}:
             status = 404 if path not in {"", "/"} else 405
             await _error("INVALID", status)(scope, receive, send)
