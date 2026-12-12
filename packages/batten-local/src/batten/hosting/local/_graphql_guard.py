@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from starlette.requests import Request
 
 _LOGGER = logging.getLogger("batten.hosting.local.graphql")
 
+MAX_TOKENS = 500
+MAX_FIELD_ARGUMENTS = 8
+MAX_ARGUMENTS = 16
+MAX_VARIABLES = 16
 MAX_DEPTH = 7
 MAX_ALIASES = 8
 MAX_ALIAS_LENGTH = 64
-MAX_COST = 32
+# A step is one field, fragment use or inline fragment.
+MAX_STEPS = 32
 # A passing mutation fits under this floor. A lower limit stores the change, then reports RESPONSE_TOO_LARGE.
 MIN_RESPONSE_BYTES = 4096
 
@@ -23,7 +29,7 @@ class QueryLimit(ValueError):
 class _Count:
     def __init__(self) -> None:
         self.aliases = 0
-        self.cost = 0
+        self.steps = 0
 
 
 async def read_body(request: Request, maximum: int) -> bytes:
@@ -35,8 +41,42 @@ async def read_body(request: Request, maximum: int) -> bytes:
     return bytes(chunks)
 
 
+def parse(graphql: object, query: str) -> Any:
+    """Parse `query`, reading no more than the token limit."""
+    try:
+        return getattr(graphql, "parse")(query, max_tokens=MAX_TOKENS)
+    except getattr(graphql, "GraphQLError") as error:
+        # The parser reports its token and nesting limits as syntax errors.
+        if "Parsing aborted" in str(getattr(error, "message", "")):
+            raise QueryLimit("parse") from error
+        raise
+
+
+def _flat(document: object) -> None:
+    """Count arguments and variables, and refuse introspection, in one pass."""
+    arguments = variables = 0
+    pending = [document]
+    while pending:
+        node = pending.pop()
+        kind = type(node).__name__
+        if kind == "FieldNode":
+            if len(getattr(node, "arguments") or ()) > MAX_FIELD_ARGUMENTS:
+                raise QueryLimit("arguments")
+            if _name(node) in {"__schema", "__type"}:
+                raise ValueError("introspection is off")
+        arguments += kind == "ArgumentNode"
+        variables += kind == "VariableDefinitionNode"
+        if arguments > MAX_ARGUMENTS or variables > MAX_VARIABLES:
+            raise QueryLimit("arguments")
+        for key in getattr(node, "keys"):
+            child = getattr(node, key)
+            items = child if isinstance(child, (list, tuple)) else (child,)
+            pending.extend(item for item in items if hasattr(item, "keys"))
+
+
 def enforce(document: object) -> None:
     """Refuse a document past the caps, a long alias, or a mutation that repeats work."""
+    _flat(document)
     count = _Count()
     fragments = {
         _name(node): node
@@ -52,14 +92,14 @@ def enforce(document: object) -> None:
 
 
 def _charge(count: _Count, selection: object) -> None:
-    count.cost += 1
+    count.steps += 1
     alias = getattr(selection, "alias", None)
     if alias is not None:
         if len(getattr(alias, "value")) > MAX_ALIAS_LENGTH:
             raise ValueError("invalid query")
         count.aliases += 1
-    if count.cost > MAX_COST or count.aliases > MAX_ALIASES:
-        raise QueryLimit("cost")
+    if count.steps > MAX_STEPS or count.aliases > MAX_ALIASES:
+        raise QueryLimit("steps")
 
 
 def _bound_mutation(node: object, fragments: dict[str, object]) -> None:
@@ -91,7 +131,7 @@ def _entry(
     if kind == "InlineFragmentNode":
         return _names(getattr(selection, "selection_set", None), fragments, stack)
     if kind != "FragmentSpreadNode":
-        raise QueryLimit("cost")
+        raise QueryLimit("steps")
     spread = _name(selection)
     if spread in stack:
         raise QueryLimit("depth")
@@ -155,9 +195,9 @@ def _one(
     count: _Count,
     fragments: dict[str, object],
 ) -> None:
+    _charge(count, selection)
     kind = type(selection).__name__
     if kind == "FieldNode":
-        _charge(count, selection)
         _walk(
             getattr(selection, "selection_set", None),
             depth + 1,
@@ -172,7 +212,7 @@ def _one(
     if kind == "FragmentSpreadNode":
         _follow(selection, depth, stack, count, fragments)
         return
-    raise QueryLimit("cost")
+    raise QueryLimit("steps")
 
 
 def _follow(
