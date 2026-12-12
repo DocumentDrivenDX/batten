@@ -116,11 +116,14 @@ only error. A refusal means the same as on the HTTP API
 ([names](../solution-designs/SD-009-browser-graphql-client.md#4-what-an-answer-may-contain)).
 If the session ends before a read's answer is sent, the answer is 401 `DENIED`
 with no data. A change that may be saved skips that last check, so it is still reported.
-A change with no definite outcome, such as a timeout, is neither an error nor
-`applied`. It answers HTTP 200 with `{"status": "unknown", "invocationKey": <the
-key sent>, "durability": "unknown"}`. To look it up, POST the same inputs and key
-with `"phase": "observe"` to `/api/operations/{operation}`, which never runs it:
-200 `succeeded` means saved, 202 `uncertain` means not confirmed yet.
+A change with no definite outcome, such as a timeout, normally answers HTTP 200
+with `{"status": "unknown", "invocationKey": <the key sent>, "durability":
+"unknown"}`, but it can also end in an error or a lost answer. After any error, lost
+answer, or unknown result for a change, look it up before sending it again: post the
+original inputs and invocation key with `"phase": "observe"` to
+`/api/operations/{operation}`. If you retry, reuse the same inputs and key. The
+lookup never runs the change: 200 `succeeded` means saved, 202 `uncertain` means not
+confirmed yet.
 This is not a database transaction. Mutations do not share those reads. A
 later request sees later commits. `HostConfig.selected_capabilities` carries
 the pin only when an exposure is set. The GraphQL body stops at the host
