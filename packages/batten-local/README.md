@@ -13,6 +13,12 @@ admits:
 pip install "novirhyza-batten-local[lintel]"
 ```
 
+From a checkout, `uv run python scripts/prepare_approval.py --lintel` always
+builds `lintel-api` and `umf-access-generated-executor` from the two commits CI
+pins and installs those wheel files, so the package index cannot supply either
+one. Without `--lintel`, the approval install is unchanged and does not mount
+GraphQL.
+
 The extra pins `novirhyza-batten-lintel==0.1.0a3`, `lintel-api==0.1.0a8` and
 `umf-access[generated]==0.10.18`. It adds two import paths and nothing loads them unless you do:
 

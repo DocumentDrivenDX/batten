@@ -50,7 +50,21 @@ batten-approval serve
 `init` creates a fabricated local PostgreSQL 18 cluster in `.local/approval`;
 `call` runs one operation as Alex; `serve` starts the app. Open
 <http://127.0.0.1:8820/> and choose **Approval desk**. CI runs these exact commands
-against the built wheels before every release.
+against the built wheels before every release. The quickstart does not install
+Lintel, so this install has no GraphQL route. From a checkout,
+`uv run python scripts/prepare_approval.py --lintel` installs the `lintel` extra
+into `.cache/approval-runtime`. The script always builds `lintel-api` and
+`umf-access-generated-executor` from the two commits CI pins and installs those
+wheel files, so the package index cannot supply either one. That command
+needs git and a network. The pinned projects build as Python wheels, so Rust
+is not required. A fresh checkout needs `just approval-init`, then `just approval`.
+Prerequisites are Python 3.13, uv, Bun, and Just, listed in
+[the approval desk guide](examples/approval-desk/README.md). If `.cache/quality-lintel`
+or `.cache/quality-umf` is left behind and is not a git checkout, delete that
+directory and run the command again. A checkout that stopped during fetch
+continues when you run it again. Running the script without `--lintel` leaves
+Lintel in an existing `.cache/approval-runtime`. Delete that directory and run
+the script again to install without it.
 
 ## Packages
 

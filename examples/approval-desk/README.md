@@ -34,6 +34,22 @@ No application environment variables or cloud credentials are needed.
 `just approval-prepare` bundles the TypeScript app, builds the Batten wheels from
 this checkout and installs them with their dependencies into
 `.cache/approval-runtime`. Serving and calling the app do not install anything.
+That install leaves Lintel out, so `/graphql` is not mounted. Opt in with
+`uv run python scripts/prepare_approval.py --lintel`. It installs
+`novirhyza-batten-local[lintel]` into the same runtime. The script always
+builds `lintel-api` and `umf-access-generated-executor` from the two commits
+CI pins and installs those wheel files, so the package index cannot supply
+either one.
+
+That command needs git and a network. The pinned projects build as Python
+wheels, so Rust is not required. A fresh checkout needs `just approval-init`,
+then `just approval`. If
+`.cache/quality-lintel` or `.cache/quality-umf` is left behind and is not a
+git checkout, delete that directory and run the command again. A checkout
+that stopped during fetch continues when you run it again. Running the
+script without `--lintel` leaves Lintel in an existing
+`.cache/approval-runtime`. Delete that directory and run the script again
+to install without it.
 
 With the `lintel` extra installed, the same host serves GraphQL at
 `/apps/approval-desk/graphql` for list, get, submit, edit and decide. Send the

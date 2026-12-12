@@ -10,6 +10,9 @@ from pathlib import Path
 
 PACKAGES = ("batten-storage", "batten", "batten-local")
 FIND_LINKS = "https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2"
+# The same commits the CI check job checks out. Do not move them here alone.
+LINTEL_COMMIT = "b4af3474e2f8c89bc4892d6587366a3fb013fefe"
+UMF_COMMIT = "e435ded28a1a9ffb430af896daa1bee40824bebf"
 
 
 def run(args: list[str], cwd: Path) -> None:
@@ -66,15 +69,90 @@ def constraints(root: Path, path: Path) -> None:
     )
 
 
+def arguments(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--app-only", action="store_true", help="rebuild only the example app"
+    )
+    parser.add_argument(
+        "--assets-only", action="store_true", help="only bundle the web assets"
+    )
+    parser.add_argument(
+        "--lintel",
+        action="store_true",
+        help="also install the lintel extra from the pinned local wheels",
+    )
+    return parser.parse_args(argv)
+
+
+def at_commit(dest: Path, commit: str) -> bool:
+    """True when dest is that commit and the worktree has no local source changes."""
+    if not (dest / ".git").is_dir():
+        return False
+    found = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=dest,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if found.returncode != 0 or found.stdout.strip() != commit:
+        return False
+    # Ignored build output is not source. A dirty tree must not be built.
+    status = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=dest,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if status.returncode != 0 or status.stdout.strip():
+        raise SystemExit(
+            f"{dest} is at the pinned commit with local changes; "
+            "delete that directory and run again"
+        )
+    return True
+
+
+def checkout(url: str, commit: str, dest: Path) -> None:
+    if at_commit(dest, commit):
+        return
+    if not (dest / ".git").is_dir():
+        if dest.exists():
+            raise SystemExit(f"{dest} exists and is not the pinned checkout")
+        dest.mkdir(parents=True)
+        run(["git", "init"], dest)
+        run(["git", "remote", "add", "origin", url], dest)
+    run(["git", "fetch", "--depth", "1", "origin", commit], dest)
+    run(["git", "checkout", "--detach", "FETCH_HEAD"], dest)
+
+
+def qualified(root: Path, wheels: Path) -> tuple[Path, Path]:
+    """Build both pinned wheels. A published name must not satisfy this install."""
+    lintel = root / ".cache/quality-lintel"
+    checkout("https://github.com/DocumentDrivenDX/lintel", LINTEL_COMMIT, lintel)
+    umf = root / ".cache/quality-umf"
+    checkout("https://github.com/DocumentDrivenDX/umf", UMF_COMMIT, umf)
+    executor = umf / "python/umf_access_generated_executor"
+    return build(root, lintel, wheels), build(root, executor, wheels)
+
+
 def install(
-    root: Path, runtime: Path, wheels: Path, pins: Path, built: list[str]
+    root: Path,
+    runtime: Path,
+    wheels: Path,
+    pins: Path,
+    built: list[str],
+    pinned: tuple[Path, ...] = (),
+    extra: tuple[str, ...] = (),
 ) -> None:
     if not (runtime / "bin/python").exists():
         run(["uv", "venv", "--python", sys.executable, str(runtime)], root)
+    requirements = [*built, *[str(path) for path in pinned]]
     reinstall = [
         arg
-        for wheel in built
-        for arg in ("--reinstall-package", Path(wheel).name.split("-")[0])
+        for item in requirements
+        for arg in ("--reinstall-package", Path(item).name.split("-")[0])
     ]
     run(
         [
@@ -91,7 +169,8 @@ def install(
             "--find-links",
             FIND_LINKS,
             *reinstall,
-            *built,
+            *requirements,
+            *extra,
         ],
         root,
     )
@@ -99,14 +178,9 @@ def install(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--app-only", action="store_true", help="rebuild only the example app"
-    )
-    parser.add_argument(
-        "--assets-only", action="store_true", help="only bundle the web assets"
-    )
-    args = parser.parse_args()
+    args = arguments()
+    if args.lintel and (args.app_only or args.assets_only):
+        raise SystemExit("--lintel installs the host and is not a partial rebuild")
     root = Path(__file__).resolve().parents[1]
     cache = root / ".cache"
     wheels = cache / "approval-wheels"
@@ -121,7 +195,14 @@ def main() -> None:
         install(root, cache / "approval-runtime", wheels, pins, [app])
         return
     host = [str(build(root, root / "packages" / name, wheels)) for name in PACKAGES]
-    install(root, cache / "approval-runtime", wheels, pins, [*host, app])
+    pinned: tuple[Path, ...] = ()
+    extra: tuple[str, ...] = ()
+    if args.lintel:
+        lintel_wheel, executor_wheel = qualified(root, wheels)
+        adapter = build(root, root / "packages/batten-lintel", wheels)
+        pinned = (lintel_wheel, executor_wheel, adapter)
+        extra = ("novirhyza-batten-local[lintel]==0.1.0a3",)
+    install(root, cache / "approval-runtime", wheels, pins, [*host, app], pinned, extra)
     install(root, cache / "prepared-runtime", wheels, pins, host)
 
 

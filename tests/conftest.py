@@ -35,6 +35,16 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=None,
         help="JSON file written by scripts/workspace_stores.py for the workspace probes",
     )
+    parser.addoption(
+        "--require-lintel",
+        action="store_true",
+        help="Fail the approval install test when Lintel is missing",
+    )
+    parser.addoption(
+        "--approval-runtime",
+        default=None,
+        help="Python for the installed approval desk, when not .cache/approval-runtime",
+    )
 
 
 @pytest.fixture(scope="session")
