@@ -92,6 +92,7 @@ class Api:
     def __init__(self) -> None:
         self.tokens: list[str] = []
         self.statements: list[str] = []
+        self.warehouses: list[str] = []
 
     def for_token(self, token: str) -> object:
         self.tokens.append(token)
@@ -99,6 +100,7 @@ class Api:
 
     def execute_statement(self, **call: object) -> object:
         self.statements.append(str(call["statement"]))
+        self.warehouses.append(str(call["warehouse_id"]))
         column = SimpleNamespace(name="id", type_name="STRING")
         return SimpleNamespace(
             status=SimpleNamespace(state="SUCCEEDED", error=None),

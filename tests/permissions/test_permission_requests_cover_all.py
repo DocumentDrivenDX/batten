@@ -81,6 +81,22 @@ async def test_guard_maps_each_operation_to_its_own_key():
     ]
 
 
+async def test_choosing_a_warehouse_asks_for_no_grant():
+    live = Live(set())
+    guard = PermissionGuard(cast(LiveGrants, live), frozenset())
+    assert await guard.allowed("governed:choose:warehouse")
+    assert await guard.allowed("governed:warehouses")
+    assert not await guard.allowed("governed:read:warehouse")
+    assert not await guard.allowed("governed:write:warehouse")
+    assert live.asked == []
+    named = PermissionGuard(
+        cast(LiveGrants, Live({"governed/table/warehouse"})),
+        frozenset({"governed/table/warehouse"}),
+    )
+    assert await named.allowed("governed:read:warehouse")
+    assert await named.allowed("governed:choose:warehouse")
+
+
 async def test_an_undeclared_name_is_refused_not_passed_through():
     guard = PermissionGuard(cast(LiveGrants, Live(set())), frozenset(), names={})
     assert not await guard.allowed("graph:apply")

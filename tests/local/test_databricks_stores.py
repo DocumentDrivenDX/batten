@@ -346,3 +346,72 @@ async def test_the_host_builds_the_messaging_store_from_the_family(
         assert built is not None and isinstance(built.store, PostgresMessageStore)
         assert built.reason_codes == {"bad-input"}
         assert await _messaging(deployment, mine, opened) is not None  # idempotent
+
+
+def test_several_warehouses_need_the_settings_store(tmp_path: Path) -> None:
+    from batten.governed.databricks import DatabricksSql
+    from batten.hosting.databricks._stores import with_settings
+
+    sql = DatabricksSql(
+        lambda _token: None,
+        "wh-1",
+        lambda _name, _value: None,
+        offered=("wh-1", "wh-2"),
+    )
+    plain = deploy(tmp_path, declared())
+    with pytest.raises(ValueError, match="settings"):
+        with_settings(DatabricksBindings(governed=sql), plain, family())
+
+
+def test_the_host_keeps_a_choice_in_the_family(tmp_path: Path) -> None:
+    from batten.governed.databricks import DatabricksSql
+    from batten.hosting.databricks._stores import with_settings
+    from batten.postgres.permissions import LedgerKeys
+    from batten.postgres.settings import PostgresSettings
+
+    sql = DatabricksSql(
+        lambda _token: None,
+        "wh-1",
+        lambda _name, _value: None,
+        offered=("wh-1", "wh-2"),
+    )
+    listed_dir = tmp_path / "listed"
+    listed_dir.mkdir()
+    listed = deploy(listed_dir, declared(components=["permissions", "settings"]))
+    assert [c.name for c in components_of(listed)] == ["permissions", "settings"]
+    given = with_ledger(
+        DatabricksBindings(governed=sql), family(), LedgerKeys(b"k" * 32)
+    )
+    assert given is not None and given.host_ledger
+    built = with_settings(given, listed, family())
+    assert built is not None and built.host_ledger
+    assert built.governed is not sql
+    assert isinstance(getattr(built.governed, "choices", None), PostgresSettings)
+
+
+def test_without_the_settings_store_one_warehouse_is_unchanged(tmp_path: Path) -> None:
+    from batten.governed.databricks import DatabricksSql
+    from batten.hosting.databricks._stores import with_settings
+
+    one = DatabricksSql(lambda _token: None, "wh-1", lambda _name, _value: None)
+    none_dir = tmp_path / "none"
+    none_dir.mkdir()
+    deployment = deploy(none_dir, CAPABILITIES)
+    assert deployment.stores is None
+    kept = with_settings(DatabricksBindings(governed=one), deployment, None)
+    assert kept is not None and kept.governed is one
+    assert getattr(kept.governed, "choices", None) is None
+    assert getattr(kept.governed, "offered", ()) == ("wh-1",)
+
+
+def test_one_warehouse_does_not_attach_settings_when_listed(tmp_path: Path) -> None:
+    from batten.governed.databricks import DatabricksSql
+    from batten.hosting.databricks._stores import with_settings
+
+    one = DatabricksSql(lambda _token: None, "wh-1", lambda _name, _value: None)
+    listed = tmp_path / "one-listed"
+    listed.mkdir()
+    deployment = deploy(listed, declared(components=["permissions", "settings"]))
+    kept = with_settings(DatabricksBindings(governed=one), deployment, family())
+    assert kept is not None and kept.governed is one
+    assert getattr(kept.governed, "choices", None) is None

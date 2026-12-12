@@ -439,16 +439,19 @@
       "imports": [
         "batten.governed",
         "batten.governed.sqlite",
-        "batten.governed.databricks"
+        "batten.governed.databricks",
+        "batten.settings",
+        "batten.settings.sqlite"
       ],
-      "summary": "Declared tables read and changed as the signed-in person: parameterized operations over declared columns, refused for service identities, with a Databricks SQL executor and a local SQLite catalog with emulated grants.",
+      "summary": "Declared tables read and changed as the signed-in person: parameterized operations over declared columns, refused for service identities, with a Databricks SQL executor and a local SQLite catalog with emulated grants. A person may choose among warehouses the operator offers; the choice is kept for that person and grants nothing.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-017-governed-data.md",
       "guide": "docs/helix/guide/developer/governed-data.md",
       "tests": [
         "tests/governed"
       ],
       "gaps": [
-        "Run on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`) through a serverless SQL warehouse with a person's token: typed insert, select by equality and IS NULL, update and delete on a scratch table; a missing table surfaces as `unavailable`. The permission-denied mapping and a cold warehouse past the 30 s wait were not exercised"
+        "Run on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`) through a serverless SQL warehouse with a person's token: typed insert, select by equality and IS NULL, update and delete on a scratch table; a missing table surfaces as `unavailable`. The permission-denied mapping and a cold warehouse past the 30 s wait were not exercised",
+        "Warehouse choice is tested with fakes, the SQLite twin of person_settings, and native PostgreSQL 18. It has not run on a workspace"
       ]
     },
     {
@@ -846,7 +849,8 @@
         "The host must supply each person's own platform token; Batten does not obtain or refresh it",
         "Version 1 reads and writes by declared columns and equality filters only; no free-form SQL, joins or aggregates",
         "The local provider emulates platform grants in a SQLite file; it is not Unity Catalog",
-        "Lineage, table creation, grants administration and bulk export are outside version 1"
+        "Lineage, table creation, grants administration and bulk export are outside version 1",
+        "A person chooses among operator-offered warehouses. The choice is a row in the stores family's person_settings and is not a grant. Tested with fakes, the SQLite twin, and native PostgreSQL 18. Not run on a workspace or on Lakebase"
       ],
       "interface": {
         "id": "batten.data.catalog",
@@ -1374,9 +1378,10 @@
         "batten.postgres.platform",
         "batten.postgres.realtime",
         "batten.postgres.services",
+        "batten.postgres.settings",
         "batten.postgres.vector"
       ],
-      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, the notification send ledger, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
+      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, a person's settings (the warehouse choice), the notification send ledger, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
       "guide": "docs/helix/guide/developer/postgres-services.md",

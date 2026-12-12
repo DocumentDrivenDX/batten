@@ -8,8 +8,11 @@ import base64
 import binascii
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
+from batten.governed import Executor
 from batten.postgres import (
     Component,
     ConnectionSource,
@@ -23,9 +26,14 @@ from batten.postgres.permissions import COMPONENT as PERMISSIONS
 from batten.postgres.platform import COMPONENT as PLATFORM
 from batten.postgres.realtime import COMPONENT as REALTIME
 from batten.postgres.services import COMPONENT as SERVICES
+from batten.postgres.settings import COMPONENT as SETTINGS
+from batten.postgres.settings import PostgresSettings
 from batten.postgres.vector import COMPONENT as VECTOR
 
 from ._deployment import Deployment
+
+if TYPE_CHECKING:
+    from ._capabilities import DatabricksBindings
 
 # Each provider adds its component here as it is built; a component the admission grammar
 # names but this table lacks is refused before serving.
@@ -37,6 +45,7 @@ COMPONENTS: Mapping[str, Component] = {
     "vector": VECTOR,
     "messaging": MESSAGING,
     "platform": PLATFORM,
+    "settings": SETTINGS,
 }
 MIN_KEY_BYTES = 32
 
@@ -45,6 +54,40 @@ def needs_key(deployment: Deployment) -> bool:
     """Whether the host builds the permission ledger, which needs `BATTEN_LEDGER_KEY`."""
     plan = deployment.stores
     return plan is not None and "permissions" in plan.components
+
+
+def with_settings(
+    bindings: DatabricksBindings | None,
+    deployment: Deployment,
+    family: StoreFamily | None,
+) -> DatabricksBindings | None:
+    """Attach person_settings only when more than one warehouse is offered.
+
+    One warehouse stays the configured id even if `settings` is listed, so a settings
+    outage or an old row cannot block that app. Offering more than one warehouse
+    without the component is refused: there is nowhere to keep a choice.
+    """
+    if bindings is None:
+        return None
+    plan = deployment.stores
+    listed = family is not None and plan is not None and "settings" in plan.components
+    governed = bindings.governed
+    offered = tuple(getattr(governed, "offered", ()) or ())
+    if len(offered) > 1 and not listed:
+        raise ValueError("warehouse choice needs the stores binding to list settings")
+    if (
+        len(offered) < 2
+        or not listed
+        or family is None
+        or not hasattr(governed, "with_choices")
+    ):
+        return bindings
+    store = PostgresSettings(family.source, family.scope)
+    attached = cast("Any", governed).with_choices(store)
+    built = replace(bindings, governed=cast("Executor", attached))
+    object.__setattr__(built, "host_ledger", bindings.host_ledger)
+    object.__setattr__(built, "host_realtime", bindings.host_realtime)
+    return built
 
 
 def ledger_key(raw: str) -> bytes:

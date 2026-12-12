@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from typing import Protocol, TypeVar
+from typing import Any, Protocol, TypeVar, cast
 
 from batten.contracts import Actor
 
@@ -26,7 +26,11 @@ T = TypeVar("T")
 
 
 class Executor(Protocol):
-    """Runs one operation with the caller's own credential. It caches nothing."""
+    """Runs one operation with the caller's own credential. It caches nothing.
+
+    An executor that keeps a warehouse choice also accepts `person` on `execute`
+    and implements `choose`. The catalog passes the signed-in subject only then.
+    """
 
     async def execute(self, credential: str, operation: Operation) -> Result: ...
 
@@ -161,6 +165,10 @@ class Catalog:
             if credential is None:
                 raise GovernedError("permission_denied", spec.id)
             try:
+                if callable(getattr(self._executor, "choose", None)):
+                    return await cast(Any, self._executor).execute(
+                        credential, operation, person=self._actor.subject
+                    )
                 return await self._executor.execute(credential, operation)
             except GovernedError:
                 raise
@@ -168,6 +176,43 @@ class Catalog:
                 raise GovernedError("unavailable", spec.id) from None
 
         return await self._run(name, write, call)
+
+    async def choose_warehouse(self, warehouse: str) -> None:
+        """Keep `warehouse` for this person. The choice grants nothing."""
+
+        async def call() -> None:
+            if self._actor.kind != "person":
+                raise GovernedError("permission_denied", "warehouse")
+            if await self._credentials.credential(self._actor) is None:
+                raise GovernedError("permission_denied", "warehouse")
+            choose = getattr(self._executor, "choose", None)
+            if not callable(choose):
+                raise GovernedError(
+                    "capability_unavailable",
+                    "this host keeps one warehouse and does not store a choice",
+                )
+            await choose(self._actor.subject, warehouse)
+
+        await self._run("governed:choose:warehouse", True, call)
+
+    async def warehouses(self) -> tuple[tuple[str, ...], str | None]:
+        """The offered warehouse ids and this person's stored choice.
+
+        The stored id is returned when it is no longer offered, so a picker can
+        recover. No statement is sent. An executor that does not keep a choice
+        returns an empty offer and no choice.
+        """
+
+        async def call() -> tuple[tuple[str, ...], str | None]:
+            if self._actor.kind != "person":
+                raise GovernedError("permission_denied", "warehouse")
+            read = getattr(self._executor, "warehouse_choice", None)
+            if not callable(read):
+                return (), None
+            found = await read(self._actor.subject)
+            return cast(tuple[tuple[str, ...], str | None], found)
+
+        return await self._run("governed:warehouses", False, call)
 
     async def _run(
         self, name: str, mutation: bool, call: Callable[[], Awaitable[T]]

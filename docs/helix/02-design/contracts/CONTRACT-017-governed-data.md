@@ -33,7 +33,7 @@ Let an application read or change organisation tables, such as Unity Catalog tab
 
 ## Scope and Boundaries
 
-Version 1 is table reads and, where declared, writes through the platform's SQL interface. Lineage, table creation, grants administration and bulk export are outside version 1. A service identity is never used for reads: a call without a person's credential is refused.
+Version 1 is table reads and, where declared, writes through the platform's SQL interface. A person may choose among warehouses the operator offers. The choice is kept for that person and does not grant access. Lineage, table creation, grants administration and bulk export are outside version 1. A service identity is never used for reads: a call without a person's credential is refused.
 
 Built in `batten.governed`; see [the guide](../../guide/developer/governed-data.md). Differences from the first design: the host settings key is `governed_data` (its value holds `sources`); the client does not take a SQL statement. `Source.query(columns, where=, order_by=, limit=)` builds a parameterized `SELECT` over the declared table, and `insert`, `update` and `delete` build parameterized writes, so a statement cannot name an undeclared table by construction and `columns` is enforced, not only checked. Filters are equality joined by AND; `update` and `delete` refuse an empty filter.
 
@@ -50,7 +50,13 @@ address or credential.
 
 ### Client
 
-`batten.data.catalog.source(context, id)` returns a `Source` without I/O. `Source.query(statement, params, *, limit)` runs a read statement; `Source.apply(change)` applies a declared write. Context is host-authenticated invocation context; a client cannot supply an actor.
+`batten.data.catalog.source(context, id)` returns a `Source` without I/O. Context is host-authenticated invocation context; a client cannot supply an actor or a person.
+
+`Source.query(columns, where=, order_by=, limit=)` runs a parameterized read of the declared table. `Source.insert(values)`, `Source.update(values, where=)` and `Source.delete(where=)` apply a declared write. There is no statement argument and no `apply`. Filters are equality joined by AND; `update` and `delete` refuse an empty filter.
+
+`Catalog.choose_warehouse(warehouse)` stores that warehouse id for the signed-in person. Only that person's session can set it, and only when that session holds the person's token. That person's later statements use it. The choice grants nothing. A malformed warehouse id is `invalid_request`. An id that is not in the operator's current list is `warehouse_refused`.
+
+`Catalog.warehouses()` returns the warehouse ids the operator offers and the signed-in person's stored choice. The stored id is included when it is no longer offered, and no statement is sent. It shows only that person's own choice, so it does not need the person's token. With one configured warehouse it returns that id and no choice. An executor without warehouses returns an empty offer and no choice.
 
 ### Rules
 
@@ -58,18 +64,23 @@ address or credential.
 2. Only declared tables are reachable; a statement naming another table is refused before it is sent.
 3. Reads state the platform and the time they were served, so staleness is visible.
 4. `write` is never implied by `read`; a write needs its own declaration and the platform's own grant.
+5. The operator offers one warehouse, or a list that includes that warehouse as the default. One configured `warehouse_id` uses that warehouse for every statement and refuses a choice, including when the stores binding lists `settings`. The host attaches the settings store only when more than one warehouse is offered. A deployment that does not keep the settings store does the same.
+6. A choice is one row in the store family's `person_settings` table, keyed by the application, the person and the setting name `warehouse`. The value is the warehouse id. The row is not a grant. Another person's session cannot read or replace it.
+7. A statement is sent only when the warehouse is in the operator's current list. No stored choice uses the default. An id that was never offered, or is no longer offered, sends nothing.
 
 ## Error Semantics
 
 | Condition | Error | Retry |
 |-----------|-------|-------|
 | Source not declared | `unknown_source` | No |
-| Person lacks the platform grant | `permission_denied` | No |
+| Person lacks the platform grant, or is not a person | `permission_denied` | No |
 | Statement touches an undeclared table or column | `source_refused` | No |
-| Platform unreachable | `unavailable` | Yes |
-| Malformed column, value, limit or declaration | `invalid_request` | No |
+| Platform unreachable, or the settings store cannot be read | `unavailable` | Yes |
+| Malformed column, value, limit, declaration or warehouse id | `invalid_request` | No |
 | Write to a `read` source | `source_refused` | No |
 | No binding for declared sources | `capability_unavailable` | No |
+| This host keeps one warehouse and does not store a choice | `capability_unavailable` | No |
+| Warehouse is not in the operator's current list | `warehouse_refused` | No |
 
 ## Open Questions
 

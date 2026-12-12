@@ -8,7 +8,7 @@ builds an SDK `StatementParameterListItem`. Platform grants decide what each per
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from typing import cast
 
@@ -20,6 +20,7 @@ from batten.governed import (
     Select,
     render,
 )
+from batten.settings import WAREHOUSE, SettingsError, Store
 
 __all__ = ["DatabricksSql"]
 _DENIED = ("PERMISSION_DENIED", "INSUFFICIENT_PERMISSIONS", "UNAUTHORIZED")
@@ -48,6 +49,27 @@ def _cell(value: object, kind: str) -> Scalar:
     return text
 
 
+def _bad_warehouse(name: object) -> bool:
+    return (
+        not isinstance(name, str)
+        or not 1 <= len(name) <= 128
+        or any(c.isspace() or ord(c) < 32 for c in name)
+    )
+
+
+def _offered(default: str, offered: Sequence[str] | None) -> tuple[str, ...]:
+    names = tuple(offered) if offered is not None else (default,)
+    if (
+        _bad_warehouse(default)
+        or not names
+        or default not in names
+        or len(set(names)) != len(names)
+        or any(_bad_warehouse(name) for name in names)
+    ):
+        raise GovernedError("invalid_request", "warehouse")
+    return names
+
+
 class DatabricksSql:
     def __init__(
         self,
@@ -55,16 +77,88 @@ class DatabricksSql:
         warehouse_id: str,
         parameter: Callable[[str, Scalar], object],
         wait_timeout: str = "30s",
+        *,
+        offered: Sequence[str] | None = None,
+        choices: Store | None = None,
     ) -> None:
-        self._api_for, self._warehouse = api_for, warehouse_id
-        self._parameter, self._wait = parameter, wait_timeout
+        self._api_for, self._parameter, self._wait = api_for, parameter, wait_timeout
+        self._default = warehouse_id
+        self._offered = _offered(warehouse_id, offered)
+        self._choices = choices
 
-    def _call(self, credential: str, operation: Operation) -> Result:
+    @property
+    def offered(self) -> tuple[str, ...]:
+        """Warehouses the operator offers. The constructor's id is the default."""
+        return self._offered
+
+    @property
+    def choices(self) -> Store | None:
+        """The person's settings, or None when this host keeps one warehouse."""
+        return self._choices
+
+    def with_choices(self, choices: Store) -> DatabricksSql:
+        """The same offer, reading and writing choices in `choices`."""
+        return DatabricksSql(
+            self._api_for,
+            self._default,
+            self._parameter,
+            self._wait,
+            offered=self._offered,
+            choices=choices,
+        )
+
+    async def choose(self, person: str, warehouse: str) -> None:
+        """Store `warehouse` for `person`. The host passes the session's subject."""
+        if self._choices is None:
+            raise GovernedError(
+                "capability_unavailable",
+                "this host keeps one warehouse and does not store a choice",
+            )
+        if _bad_warehouse(warehouse):
+            raise GovernedError("invalid_request", "warehouse")
+        if warehouse not in self._offered:
+            raise GovernedError(
+                "warehouse_refused",
+                "choose a warehouse the operator offers",
+            )
+        try:
+            await self._choices.put(person, WAREHOUSE, warehouse)
+        except SettingsError as error:
+            code = "unavailable" if error.code == "unavailable" else "invalid_request"
+            raise GovernedError(code, "warehouse") from None
+
+    async def warehouse_choice(self, person: str) -> tuple[tuple[str, ...], str | None]:
+        """The offer, and the stored id even when it is no longer offered."""
+        if self._choices is None:
+            return self._offered, None
+        try:
+            found = await self._choices.get(person, WAREHOUSE)
+        except SettingsError:
+            raise GovernedError("unavailable", "warehouse") from None
+        return self._offered, found
+
+    async def _resolve(self, person: str | None) -> str:
+        if self._choices is None or not person:
+            return self._default
+        try:
+            found = await self._choices.get(person, WAREHOUSE)
+        except SettingsError:
+            raise GovernedError("unavailable", "warehouse") from None
+        if found is None:
+            return self._default
+        if found not in self._offered:
+            raise GovernedError(
+                "warehouse_refused",
+                "choose a warehouse the operator offers",
+            )
+        return found
+
+    def _call(self, credential: str, operation: Operation, warehouse: str) -> Result:
         sql, params = render(operation, _quote)
         api = self._api_for(credential)
         response = getattr(api, "execute_statement")(
             statement=sql,
-            warehouse_id=self._warehouse,
+            warehouse_id=warehouse,
             parameters=[self._parameter(n, v) for n, v in params.items()] or None,
             wait_timeout=self._wait,
         )
@@ -105,5 +199,8 @@ class DatabricksSql:
         )
         return Result("databricks", served, names, typed)
 
-    async def execute(self, credential: str, operation: Operation) -> Result:
-        return await asyncio.to_thread(self._call, credential, operation)
+    async def execute(
+        self, credential: str, operation: Operation, *, person: str | None = None
+    ) -> Result:
+        warehouse = await self._resolve(person)
+        return await asyncio.to_thread(self._call, credential, operation, warehouse)

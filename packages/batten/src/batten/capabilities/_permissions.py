@@ -67,8 +67,14 @@ class PermissionGuard:
             return self._single(parts)
         if parts[:2] == ["messaging", "stage"] and len(parts) == 3:
             return f"messaging/stage/{parts[2]}"  # staging in an action, apart from publish
+        # A choice and the picker read grant nothing. A source named `warehouse`
+        # stays `governed/table/warehouse` and is not this operation.
+        ungranted = parts in (
+            ["governed", "choose", "warehouse"],
+            ["governed", "warehouses"],
+        )
         prefix = GUARDED.get(parts[0])
-        if prefix is None:
+        if ungranted or prefix is None:
             return ""
         if len(parts) > 2:
             return f"{prefix}/{parts[2]}"
