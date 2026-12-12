@@ -149,7 +149,7 @@ def post(
     if variables is not None:
         body["variables"] = variables
     return http.post(
-        "/apps/approval-desk/graphql",
+        "/apps/approval-desk/api/graphql",
         json=body,
         headers={"origin": ORIGIN, "x-lintel-api": digest},
     )
@@ -226,7 +226,7 @@ def test_malformed_unauthenticated_and_wrong_pin(tmp_path: Path) -> None:
         anonymous = post(http, None, READ, {"id": SEED["id"]})
         http.cookies.set("batten_local", str(cookie), path="/")
         broken = http.post(
-            "/apps/approval-desk/graphql",
+            "/apps/approval-desk/api/graphql",
             content=b"{",
             headers={
                 "origin": ORIGIN,
@@ -303,7 +303,7 @@ def test_host_starts_when_the_lintel_extra_is_missing(tmp_path: Path) -> None:
         app = runtime.asgi()
         with TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
             missing = http.post(
-                "/apps/approval-desk/graphql",
+                "/apps/approval-desk/api/graphql",
                 json={"query": READ},
                 headers={"origin": ORIGIN},
             )
@@ -410,7 +410,7 @@ def test_body_and_query_shape_are_bounded(tmp_path: Path) -> None:
         cookie = runtime.identities.login("alex")
         http.cookies.set("batten_local", str(cookie), path="/")
         huge = http.post(
-            "/apps/approval-desk/graphql",
+            "/apps/approval-desk/api/graphql",
             content=wide,
             headers={
                 "origin": ORIGIN,

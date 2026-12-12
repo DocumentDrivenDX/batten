@@ -78,13 +78,14 @@ breaking change here.
 ## Approval desk
 
 `examples/approval-desk` sets `LocalApplication.graphql`. When the extra imports,
-the local host mounts `/apps/approval-desk/graphql` for the five host operations
+the local host mounts `/apps/approval-desk/api/graphql` for the five host operations
 the desk already admits: `list`, `get`, `submit`, `edit` and `decide` (native
 `list_requests`, `get_request`, `submit_request`, `edit_request`,
 `decide_request`). Resolvers call `LintelExecution.session`, which calls
 `host.invoke`. They do not call a table provider. The session cookie stays on
-`/apps/approval-desk/api`; a GraphQL client sends `batten_local` and
-`x-lintel-api` itself. The document is the desk SDL. It is not Lintel's
+`/apps/approval-desk/api`, which now covers the GraphQL address, so a standard
+cookie jar carries `batten_local` and the client still sends `x-lintel-api`.
+The document is the desk SDL. It is not Lintel's
 `create_router` output and it is not a `lintel.prepared-api/5` document. The
 native table passed to `LintelExecution` is an admitted inventory pin (`SELECT 1`
 programs for the two reads); the route does not execute that SQL. Its digests,
@@ -108,18 +109,29 @@ also return BUSY.
 This is not a database transaction. Mutations do not share those reads. A
 later request sees later commits. `HostConfig.selected_capabilities` carries
 the pin only when an exposure is set. The GraphQL body stops at the host
-`max_body_bytes` (a larger body is HTTP 400 `INVALID`). A query deeper than 7,
-with more than 8 aliases, or with more than 32 fields is HTTP 400 `LIMIT`.
+`max_body_bytes` (a larger body is HTTP 400 `INVALID`). A different
+`x-lintel-api` is HTTP 412 `API_MISMATCH`, before the body is read. A query with
+more than 500 tokens, 8 arguments on a field, 16 arguments in all, 16
+variables, depth 7, 8 aliases, or 32 steps is HTTP 400 `LIMIT`; each field,
+fragment use and inline fragment is one step. Introspection is off: `__schema`
+and `__type` are HTTP 400 `INVALID`, and `__typename` is served.
 HTTP operation calls have no scope. They still accept only plain strings and
 still return `{recovered, durability}`. A `{string: ...}` input is invalid on
 that route. It is accepted only on a GraphQL scope (an API digest and
 `request-snapshot-1`). A hook opens a scope without those pins, so HTTP on a
 host that has hooks still rejects the wrapped form. An unexpected resolver
-exception is logged on the server and returned as `BUSY`.
+exception is logged on the server and returned as `BUSY`. A query or variables
+the schema does not accept are one `INVALID` error without the library's text.
 
 ## Open Questions
 
-1. Resolved for this mount: `/apps/approval-desk/graphql` exposes `list`, `get`,
+1. Resolved for this mount: `/apps/approval-desk/api/graphql` exposes `list`, `get`,
    `submit`, `edit` and `decide`. A prepared API 5 document, Relay global IDs
    and a TypeScript Relay client are not part of it.
-2. Whether exposure becomes a capability applications can require, with an interface ID.
+2. Proposed in [SD-009](../solution-designs/SD-009-browser-graphql-client.md), not built: serve
+   this route at `/apps/approval-desk/api/graphql` so the login cookie reaches it, turn off
+   introspection, make `api_digest` the SHA-256 of the schema, and answer a read whole or not at
+   all. Known faults until then: repeated fragments are not counted, so a small query from a
+   signed-in caller can hold the host; one answer can hold rows and a refusal; and a stale edit
+   or decision (`precondition_failed`, `stale_or_denied`) is reported as `BUSY`.
+3. Whether exposure becomes a capability applications can require, with an interface ID.

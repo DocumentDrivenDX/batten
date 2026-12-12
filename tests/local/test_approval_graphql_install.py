@@ -307,7 +307,7 @@ def _graphql(
     origin: str, cookie: str, query: str, variables: dict[str, object]
 ) -> tuple[int, dict[str, object]]:
     status, raw, _cookie = _request(
-        origin + "/apps/approval-desk/graphql/",
+        origin + "/apps/approval-desk/api/graphql",
         {"query": query, "variables": variables},
         {
             "content-type": "application/json",

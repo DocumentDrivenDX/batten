@@ -11,10 +11,11 @@ from batten.hosting.local.graphql import GraphqlExposure, GraphqlOperation
 from batten.runtime import Host
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.routing import BaseRoute, Mount
+from starlette.routing import BaseRoute
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from ._graphql_guard import QueryLimit, enforce, query_errors, read_body
+from ._exact_route import _ExactRoute, route_path
+from ._graphql_guard import QueryLimit, enforce, parse, query_errors, read_body
 
 SDL = """
 type Query {
@@ -53,14 +54,6 @@ class QueryContext:
         self.session: object = None
         self.by_host, self.record, self.key_id = by_host, record, key_id
         self.refusal: object = None
-
-
-def _route_path(scope: Scope) -> str:
-    path = str(scope.get("path", ""))
-    root = str(scope.get("root_path", ""))
-    if root and path.startswith(root):
-        path = path[len(root) :] or "/"
-    return path
 
 
 def _error(code: str, status: int) -> JSONResponse:
@@ -195,7 +188,7 @@ def _schema(graphql: object) -> object:
 
 
 def _kind(graphql: object, query: str, name: object) -> str:
-    document = getattr(graphql, "parse")(query)
+    document = parse(graphql, query)
     nodes = getattr(graphql, "language").ast
     operations = [
         node
@@ -245,7 +238,7 @@ async def _document(
         body = json.loads(raw)
     except QueryLimit:
         return None, _error("INVALID", 400)
-    except (UnicodeError, json.JSONDecodeError, ValueError):
+    except (ValueError, RecursionError):
         return None, _error("INVALID", 400)
     if (
         not isinstance(body, dict)
@@ -356,7 +349,7 @@ def _endpoint(
         if scope.get("type") != "http":
             await _error("INVALID", 404)(scope, receive, send)
             return
-        path = _route_path(scope)
+        path = route_path(scope)
         if scope.get("method") != "POST" or path not in {"", "/"}:
             status = 404 if path not in {"", "/"} else 405
             await _error("INVALID", status)(scope, receive, send)
@@ -391,6 +384,8 @@ async def _answer(
     by_host: Mapping[str, object],
     maximum: int,
 ) -> JSONResponse:
+    if request.headers.get("x-lintel-api") != exposure.api_digest:
+        return _error("API_MISMATCH", 412)
     body, problem = await _document(request, maximum)
     variables, name = _variables(body) if body is not None else (None, None)
     if problem is not None or body is None or variables is None:
@@ -404,8 +399,6 @@ async def _answer(
         return _error(getattr(error, "code", "BUSY"), 403)
     except (ValueError, StopIteration, getattr(graphql, "GraphQLError")):
         return _error("INVALID", 400)
-    if request.headers.get("x-lintel-api") != exposure.api_digest:
-        return _error("API_MISMATCH", 412)
     return await _execute(
         getattr(ingress, "host"),
         execution,
@@ -486,7 +479,7 @@ def graphql_routes(
     exposure: GraphqlExposure | None,
     max_response_bytes: int,
 ) -> tuple[BaseRoute, ...]:
-    """GraphQL mount for `exposure`, or nothing when the extra is not installed."""
+    """GraphQL route for `exposure`, or nothing when the extra is not installed."""
     if exposure is None:
         return ()
     try:
@@ -494,4 +487,4 @@ def graphql_routes(
     except ImportError:
         return ()
     mounted = _endpoint(host, identities, exposure, max_response_bytes, symbols)
-    return (Mount("/graphql", app=mounted),)
+    return (_ExactRoute("/api/graphql", app=mounted),)
