@@ -36,9 +36,10 @@ this checkout and installs them with their dependencies into
 `.cache/approval-runtime`. Serving and calling the app do not install anything.
 That install leaves Lintel out, so `/graphql` is not mounted. Opt in with
 `uv run python scripts/prepare_approval.py --lintel`. It installs
-`novirhyza-batten-local[lintel]` into the same runtime. `lintel-api` 0.1.0a8 is
-not on PyPI, so the script builds that wheel from the Lintel commit CI pins and
-installs it from the wheel.
+`novirhyza-batten-local[lintel]` into the same runtime. The script always
+builds `lintel-api` and `umf-access-generated-executor` from the two commits
+CI pins and installs those wheel files, so the package index cannot supply
+either one.
 
 With the `lintel` extra installed, the same host serves GraphQL at
 `/apps/approval-desk/graphql` for list, get, submit, edit and decide. Send the

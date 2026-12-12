@@ -6,8 +6,6 @@ import argparse
 import subprocess
 import sys
 import tomllib
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 PACKAGES = ("batten-storage", "batten", "batten-local")
@@ -15,8 +13,6 @@ FIND_LINKS = "https://github.com/DocumentDrivenDX/pgserver/releases/expanded_ass
 # The same commits the CI check job checks out. Do not move them here alone.
 LINTEL_COMMIT = "b4af3474e2f8c89bc4892d6587366a3fb013fefe"
 UMF_COMMIT = "e435ded28a1a9ffb430af896daa1bee40824bebf"
-LINTEL_VERSION = "0.1.0a8"
-EXECUTOR_VERSION = "0.1.0a11"
 
 
 def run(args: list[str], cwd: Path) -> None:
@@ -84,23 +80,9 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--lintel",
         action="store_true",
-        help="also install the lintel extra and the qualified lintel-api wheel",
+        help="also install the lintel extra from the pinned local wheels",
     )
     return parser.parse_args(argv)
-
-
-def published(project: str, version: str) -> bool:
-    request = urllib.request.Request(
-        f"https://pypi.org/pypi/{project}/{version}/json",
-        headers={"User-Agent": "batten-prepare-approval"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return response.status == 200
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return False
-        raise
 
 
 def at_commit(dest: Path, commit: str) -> bool:
@@ -129,16 +111,14 @@ def checkout(url: str, commit: str, dest: Path) -> None:
     run(["git", "checkout", "--detach", "FETCH_HEAD"], dest)
 
 
-def qualified(root: Path, wheels: Path) -> None:
-    """Install lintel-api from PyPI when that version exists, else from CI's pins."""
-    if not published("lintel-api", LINTEL_VERSION):
-        dest = root / ".cache/quality-lintel"
-        checkout("https://github.com/DocumentDrivenDX/lintel", LINTEL_COMMIT, dest)
-        build(root, dest, wheels)
-    if not published("umf-access-generated-executor", EXECUTOR_VERSION):
-        dest = root / ".cache/quality-umf"
-        checkout("https://github.com/DocumentDrivenDX/umf", UMF_COMMIT, dest)
-        build(root, dest / "python/umf_access_generated_executor", wheels)
+def qualified(root: Path, wheels: Path) -> tuple[Path, Path]:
+    """Build both pinned wheels. A published name must not satisfy this install."""
+    lintel = root / ".cache/quality-lintel"
+    checkout("https://github.com/DocumentDrivenDX/lintel", LINTEL_COMMIT, lintel)
+    umf = root / ".cache/quality-umf"
+    checkout("https://github.com/DocumentDrivenDX/umf", UMF_COMMIT, umf)
+    executor = umf / "python/umf_access_generated_executor"
+    return build(root, lintel, wheels), build(root, executor, wheels)
 
 
 def install(
@@ -147,14 +127,16 @@ def install(
     wheels: Path,
     pins: Path,
     built: list[str],
+    pinned: tuple[Path, ...] = (),
     extra: tuple[str, ...] = (),
 ) -> None:
     if not (runtime / "bin/python").exists():
         run(["uv", "venv", "--python", sys.executable, str(runtime)], root)
+    requirements = [*built, *[str(path) for path in pinned]]
     reinstall = [
         arg
-        for wheel in built
-        for arg in ("--reinstall-package", Path(wheel).name.split("-")[0])
+        for item in requirements
+        for arg in ("--reinstall-package", Path(item).name.split("-")[0])
     ]
     run(
         [
@@ -171,7 +153,7 @@ def install(
             "--find-links",
             FIND_LINKS,
             *reinstall,
-            *built,
+            *requirements,
             *extra,
         ],
         root,
@@ -197,12 +179,14 @@ def main() -> None:
         install(root, cache / "approval-runtime", wheels, pins, [app])
         return
     host = [str(build(root, root / "packages" / name, wheels)) for name in PACKAGES]
+    pinned: tuple[Path, ...] = ()
     extra: tuple[str, ...] = ()
     if args.lintel:
-        qualified(root, wheels)
-        build(root, root / "packages/batten-lintel", wheels)
+        lintel_wheel, executor_wheel = qualified(root, wheels)
+        adapter = build(root, root / "packages/batten-lintel", wheels)
+        pinned = (lintel_wheel, executor_wheel, adapter)
         extra = ("novirhyza-batten-local[lintel]==0.1.0a3",)
-    install(root, cache / "approval-runtime", wheels, pins, [*host, app], extra)
+    install(root, cache / "approval-runtime", wheels, pins, [*host, app], pinned, extra)
     install(root, cache / "prepared-runtime", wheels, pins, host)
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -33,6 +34,67 @@ def test_the_default_install_leaves_lintel_out() -> None:
     assert "batten-lintel" not in PACKAGES
     assert arguments([]).lintel is False
     assert arguments(["--lintel"]).lintel is True
+
+
+def test_lintel_packages_come_from_the_local_wheels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import prepare_approval
+
+    source = Path(prepare_approval.__file__).read_text()
+    assert "pypi.org" not in source
+    assert "def published" not in source
+    assert "urllib" not in source
+    checkouts: list[tuple[str, str]] = []
+    commands: list[list[str]] = []
+    names = {
+        "quality-lintel": "lintel_api-0.1.0a8-py3-none-any.whl",
+        "umf_access_generated_executor": (
+            "umf_access_generated_executor-0.1.0a11-py3-none-any.whl"
+        ),
+    }
+
+    def checkout(url: str, commit: str, dest: Path) -> None:
+        checkouts.append((url, commit))
+
+    def build(root: Path, project: Path, wheels: Path) -> Path:
+        filename = names.get(project.name, f"{project.name}-0-py3-none-any.whl")
+        return wheels / filename
+
+    def run(args: list[str], cwd: Path) -> None:
+        commands.append(args)
+
+    monkeypatch.setattr(prepare_approval, "assets", lambda root: None)
+    monkeypatch.setattr(prepare_approval, "constraints", lambda root, path: None)
+    monkeypatch.setattr(prepare_approval, "checkout", checkout)
+    monkeypatch.setattr(prepare_approval, "build", build)
+    monkeypatch.setattr(prepare_approval, "run", run)
+    monkeypatch.setattr(sys, "argv", ["prepare_approval.py", "--lintel"])
+    prepare_approval.main()
+    assert checkouts == [
+        ("https://github.com/DocumentDrivenDX/lintel", prepare_approval.LINTEL_COMMIT),
+        ("https://github.com/DocumentDrivenDX/umf", prepare_approval.UMF_COMMIT),
+    ]
+    installs = [cmd for cmd in commands if cmd[:3] == ["uv", "pip", "install"]]
+    approval = next(
+        cmd for cmd in installs if "approval-runtime" in cmd[cmd.index("--python") + 1]
+    )
+    prepared = next(
+        cmd for cmd in installs if "prepared-runtime" in cmd[cmd.index("--python") + 1]
+    )
+    lintel = "lintel_api-0.1.0a8-py3-none-any.whl"
+    executor = "umf_access_generated_executor-0.1.0a11-py3-none-any.whl"
+    assert any(item.endswith(lintel) for item in approval)
+    assert any(item.endswith(executor) for item in approval)
+    assert not any(
+        item.endswith(lintel) or item.endswith(executor) for item in prepared
+    )
+    text = " ".join(approval)
+    assert "lintel-api==" not in text
+    assert "umf-access-generated-executor==" not in text
+    assert "pypi.org" not in text
+    assert "novirhyza-batten-local[lintel]==0.1.0a3" in approval
+    assert "novirhyza-batten-local[lintel]==0.1.0a3" not in prepared
 
 
 def _lintel_installed() -> bool:

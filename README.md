@@ -53,8 +53,9 @@ batten-approval serve
 against the built wheels before every release. The quickstart does not install
 Lintel, so this install has no GraphQL route. From a checkout,
 `uv run python scripts/prepare_approval.py --lintel` installs the `lintel` extra
-into `.cache/approval-runtime`. While `lintel-api` 0.1.0a8 is unpublished, that
-command builds the wheel from the Lintel commit CI pins.
+into `.cache/approval-runtime`. The script always builds `lintel-api` and
+`umf-access-generated-executor` from the two commits CI pins and installs those
+wheel files, so the package index cannot supply either one.
 
 ## Packages
 

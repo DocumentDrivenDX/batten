@@ -18,7 +18,7 @@ ddx:
 
 **Contract ID**: CONTRACT-016
 **Type**: optional transport adapter
-**Version**: 0.1.0. The `batten.lintel` module is distributed as `novirhyza-batten-lintel`. Install `novirhyza-batten-local[lintel]` for the PostgreSQL composition or `novirhyza-batten-lintel[d1]` for the prepared D1 composition. None of the `novirhyza-batten*` packages is published to PyPI yet, and PyPI carries `lintel-api` 0.1.0a1, 0.1.0a6 and 0.1.0a7 only. Both compositions pin `lintel-api==0.1.0a8`. Until that version is published, `scripts/prepare_approval.py --lintel` installs the qualified wheel CI builds from the `DocumentDrivenDX/lintel` ref in `.github/workflows/ci.yml`, and the generated executor wheel from the pinned UMF ref. Without `--lintel`, the approval install does not include GraphQL.
+**Version**: 0.1.0. The `batten.lintel` module is distributed as `novirhyza-batten-lintel`. Install `novirhyza-batten-local[lintel]` for the PostgreSQL composition or `novirhyza-batten-lintel[d1]` for the prepared D1 composition. None of the `novirhyza-batten*` packages is published to PyPI yet, and PyPI carries `lintel-api` 0.1.0a1, 0.1.0a6 and 0.1.0a7 only. Both compositions pin `lintel-api==0.1.0a8`. `scripts/prepare_approval.py --lintel` always builds both wheels from the commits pinned in `.github/workflows/ci.yml` and installs those wheel files, so the package index cannot supply either package. Without `--lintel`, the approval install does not include GraphQL.
 **Related**: CONTRACT-001/012; `packages/batten-local/README.md`
 
 ## Purpose
