@@ -135,6 +135,7 @@ ROOTS = {
         "storage.local",
         "chromium",
         "nodehook",
+        "lintel",
     ),
     "app.approval": ("contracts", "runtime", "tables", "asgi", "hosting.local"),
     "mcp": ("contracts",),
@@ -226,7 +227,14 @@ VENDORS = {
         "opentelemetry",
     },
     "hosting.databricks": {"uvicorn", "starlette", "psycopg"},
-    "hosting.local": {"opentelemetry", "uvicorn", "starlette"},
+    "hosting.local": {
+        "opentelemetry",
+        "uvicorn",
+        "starlette",
+        "lintel",
+        "graphql",
+        "umf_access_generated_executor",
+    },
     "mcp": {"mcp"},
     "realtime.sse": {"starlette"},
 }

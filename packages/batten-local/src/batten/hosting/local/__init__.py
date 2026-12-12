@@ -50,12 +50,14 @@ from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initial
 from starlette.applications import Starlette
 from starlette.routing import BaseRoute
 
+from ._graphql_route import graphql_routes
 from ._jobs import LocalJobs
 from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
 from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
 from ._server import ReadyServer
+from .graphql import GraphqlExposure, GraphqlOperation
 
 AUDIENCES_FILE = "realtime-audiences.json"
 
@@ -118,6 +120,7 @@ class LocalApplication:
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     job_subject: str | None = None
     job_interval_seconds: float = 15.0
+    graphql: GraphqlExposure | None = None
 
 
 @dataclass(frozen=True)
@@ -215,12 +218,18 @@ class LocalRuntime:
             {operation.id for operation in application.operations},
         )
         self.capabilities, execution = composed.capabilities, composed.execution
+        pins = (
+            {"read.consistency": "request-snapshot-1"}
+            if application.graphql is not None
+            else {}
+        )
         self.host = create_host(
             HostConfig(
                 application.artifact,
                 application.operations,
                 settings.max_concurrency,
                 settings.timeout_seconds,
+                pins,
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
         )
@@ -340,8 +349,19 @@ class LocalRuntime:
             self.application.assets,
             origin=f"http://127.0.0.1:{self.settings.port}",
             max_body_bytes=self.settings.max_body_bytes,
-            additional_routes=self._realtime_routes(),
+            additional_routes=self._app_routes(),
             scoped=bool(self.application.hooks),
+        )
+
+    def _app_routes(self) -> tuple[BaseRoute, ...]:
+        return (
+            *self._realtime_routes(),
+            *graphql_routes(
+                self.host,
+                self.identities,
+                self.application.graphql,
+                self.settings.max_body_bytes,
+            ),
         )
 
     def _realtime_routes(self) -> tuple[BaseRoute, ...]:
@@ -395,6 +415,8 @@ class LocalRuntime:
 __all__ = [
     "BuiltNotify",
     "CapabilityProfile",
+    "GraphqlExposure",
+    "GraphqlOperation",
     "LocalApplication",
     "LocalRuntime",
     "LocalSettings",

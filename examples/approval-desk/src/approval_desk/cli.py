@@ -17,12 +17,14 @@ from batten.contracts import ArtifactRef, Operation, OperationCall
 from batten.hosting.local import LocalApplication, LocalRuntime, LocalSettings
 
 from .deployment import load_deployment
+from .exposure import graphql_exposure
 from .operations import ApprovalOperations
 
 
 def application(model: Path, assets: Path) -> LocalApplication:
+    selection = {"list": ("connection",), "get": ("get_many",)}
     operations = tuple(
-        Operation(name, name not in {"list", "get"})
+        Operation(name, name not in {"list", "get"}, selection.get(name, ()))
         for name in ("list", "get", "submit", "edit", "decide")
     )
     ordinary = [
@@ -73,6 +75,7 @@ def application(model: Path, assets: Path) -> LocalApplication:
             "groupRoles": {"reviewers": "approval_reviewers"},
         },
         ApprovalOperations,
+        graphql=graphql_exposure(),
     )
 
 

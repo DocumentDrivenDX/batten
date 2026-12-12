@@ -38,7 +38,8 @@ choose which are public. Both compositions pin `lintel-api==0.1.0a8`, the versio
 Public names are in `scripts/public-api.json`: `ExposureConfig`, `ExposureOperation`,
 `ExposureRecordRoot`, `ConnectionAdmission`, `LintelExecution`,
 `prepare_connection_admission` in `batten.lintel`, and `HostScopeIngress` in
-`batten.lintel.asgi`.
+`batten.lintel.asgi`. Host composition adds `GraphqlExposure` and
+`GraphqlOperation` on `batten.hosting.local` and `batten.hosting.local.graphql`.
 
 1. **Same gates.** `LintelExecution(host, config, native, ...)` wraps an existing
    `batten.runtime.Host`. Every request goes through the host's admission, permission
@@ -53,7 +54,9 @@ Public names are in `scripts/public-api.json`: `ExposureConfig`, `ExposureOperat
    host owns. It refuses an empty API digest or a response bound below one byte. The
    actor comes from `resolve_actor`, never from the request body.
 5. **Import isolation.** Generic core and ASGI code import neither Lintel nor GraphQL.
-   Nothing loads the adapter unless the application imports it.
+   Host composition imports the adapter only inside the GraphQL route, and only
+   when `LocalApplication.graphql` is set and the extra imports. A missing extra
+   leaves the host without that route.
 
 For a D1 Record root, `D1ExposureRecordRoot` pins the source, artifact, binding,
 Record key and Field wrappers. The host's application digest is the source
@@ -68,8 +71,27 @@ The adapter follows the major version of `batten.data.relational/1`: it requires
 whose table provider supports that major. A change of the pinned Lintel major is a
 breaking change here.
 
+## Approval desk
+
+`examples/approval-desk` sets `LocalApplication.graphql`. When the extra imports,
+the local host mounts `/apps/approval-desk/graphql` for the five host operations
+the desk already admits: `list`, `get`, `submit`, `edit` and `decide` (native
+`list_requests`, `get_request`, `submit_request`, `edit_request`,
+`decide_request`). Resolvers call `LintelExecution.session`, which calls
+`host.invoke`. They do not call a table provider. The session cookie stays on
+`/apps/approval-desk/api`; a GraphQL client sends `batten_local` and
+`x-lintel-api` itself. The document is the desk SDL. It is not Lintel's
+`create_router` output and it is not a `lintel.prepared-api/5` document. The
+native table passed to `LintelExecution` is an admitted inventory pin (`SELECT 1`
+programs for the two reads); the route does not execute that SQL. The exposure
+lists no record roots, so the route opens a host selected session at
+`request-snapshot-1` around each query. `HostConfig.selected_capabilities`
+carries that pin only when an exposure is set. HTTP operation calls, which have
+no scope, are unchanged.
+
 ## Open Questions
 
-1. Mounting on the approval desk at `/apps/approval-desk/graphql`, and which operations
-   it would expose.
+1. Resolved for this mount: `/apps/approval-desk/graphql` exposes `list`, `get`,
+   `submit`, `edit` and `decide`. A prepared API 5 document, Relay global IDs
+   and a TypeScript Relay client are not part of it.
 2. Whether exposure becomes a capability applications can require, with an interface ID.

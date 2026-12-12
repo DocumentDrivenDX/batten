@@ -33,8 +33,14 @@ What to know before using it:
 - `HostScopeIngress(host, api_digest=..., resolve_actor=..., max_response_bytes=...)` gives
   an independently mounted Lintel router a host-owned request scope. It refuses an empty
   API digest or a response bound below one byte.
-- The approval desk does not mount this endpoint yet (see the [roadmap](../../ROADMAP.md)).
-  The tests under `tests/runtime/` exercise it against fixtures.
+- The approval desk sets `LocalApplication.graphql` (`GraphqlExposure` and
+  `GraphqlOperation`, public on `batten.hosting.local`). With the extra installed,
+  the host mounts `/apps/approval-desk/graphql` for `list`, `get`, `submit`,
+  `edit` and `decide`. The session cookie stays on `/apps/approval-desk/api`.
+  A prepared API document and a TypeScript Relay client are not built (see the
+  [roadmap](../../ROADMAP.md)). The tests under `tests/runtime/` exercise the
+  adapter against fixtures; `tests/local/test_approval_graphql.py` exercises the
+  mounted route against an in-memory table.
 
 The adapter's promises are in
 [CONTRACT-016](../../docs/helix/02-design/contracts/CONTRACT-016-lintel-exposure.md). Its status is tracked in

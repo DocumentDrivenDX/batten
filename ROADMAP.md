@@ -5,13 +5,15 @@ designed but not built. Nothing here is a claim about the current release.
 
 ## Not built yet
 
-- **Lintel GraphQL on the approval desk.** The optional adapter ships
-  (`batten.lintel`, the `lintel` extra of `novirhyza-batten-local`, pinned to
-  `lintel-api==0.1.0a8`), but the approval desk does not mount it. Still to build:
-  a read API over the approval desk under `/apps/approval-desk/graphql`, with host
-  composition constructing the adapter. Generic core and ASGI code stay free of
-  Lintel and GraphQL imports, and resolvers never call providers around
-  admission, permissions or audit. Its promises are in CONTRACT-016.
+- **Prepared Lintel API and a TypeScript Relay client.** With the `lintel` extra
+  installed, the approval desk serves `list`, `get`, `submit`, `edit` and `decide`
+  at `/apps/approval-desk/graphql` through `LintelExecution` (CONTRACT-016). Host
+  composition builds that route; generic core and ASGI code do not import Lintel
+  or GraphQL, and resolvers do not call a table provider. Not built: a
+  `lintel.prepared-api/5` document (prepare v1 rejects this UMF; v5 needs a
+  generated read algebra this table deployment does not bind), Relay global IDs
+  from that document, and the TypeScript Relay client. The session cookie path
+  stays `/apps/approval-desk/api`.
 - **Arras against a running service.** Two ontology adapters ship: `batten.ontology.arras`
   (in-process) and `batten.ontology.arras_http` (an Arras host's operator surface, for the
   Databricks host). Both are tested against stand-ins or a fake Arras host, not a running Arras.

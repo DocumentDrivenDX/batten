@@ -35,6 +35,12 @@ No application environment variables or cloud credentials are needed.
 this checkout and installs them with their dependencies into
 `.cache/approval-runtime`. Serving and calling the app do not install anything.
 
+With the `lintel` extra installed, the same host serves GraphQL at
+`/apps/approval-desk/graphql` for list, get, submit, edit and decide. Send the
+`batten_local` cookie explicitly (its path is `/apps/approval-desk/api`) and
+the header `x-lintel-api` equal to the SHA-256 of
+`batten.approval-desk.graphql/1`. A prepared Relay client is not built.
+
 The installed CLI uses the same host, identity, business operations and native
 tables as the browser:
 

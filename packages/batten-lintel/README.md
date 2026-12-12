@@ -2,7 +2,10 @@
 
 `batten.lintel` exposes prepared GraphQL APIs through Batten's Host. The
 application configures its actor resolver and mounts the Lintel router with
-`batten.lintel.asgi.HostScopeIngress`.
+`batten.lintel.asgi.HostScopeIngress`. The approval desk does that through host
+composition: set `LocalApplication.graphql` and, when this extra imports, the
+local host serves `/apps/approval-desk/graphql`. That route is a desk SDL over
+`LintelExecution`, not a prepared API from `create_router`.
 
 Install `novirhyza-batten-local[lintel]` for the PostgreSQL host. For D1,
 install `novirhyza-batten-lintel[d1]` and compose a D1 execution provider.

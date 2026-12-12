@@ -103,9 +103,15 @@
     "inspect_prepared_d1",
     "install_prepared_d1"
   ],
+  "batten.hosting.local.graphql": [
+    "GraphqlExposure",
+    "GraphqlOperation"
+  ],
   "batten.hosting.local": [
     "BuiltNotify",
     "CapabilityProfile",
+    "GraphqlExposure",
+    "GraphqlOperation",
     "LocalApplication",
     "LocalRuntime",
     "LocalSettings",

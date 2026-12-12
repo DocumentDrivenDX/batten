@@ -1,0 +1,310 @@
+"""Mounted approval-desk GraphQL. A skipped permission check would let decide succeed."""
+
+from __future__ import annotations
+
+import builtins
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from pathlib import Path
+from types import ModuleType
+from typing import cast
+
+from approval_desk.cli import application
+from approval_desk.exposure import API_DIGEST
+from approval_desk.operations import ApprovalOperations
+from batten.contracts import Actor, OperationCall
+from batten.hosting.local import LocalRuntime, LocalSettings
+from starlette.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[2]
+MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
+ASSETS = ROOT / "examples/approval-desk/web"
+ORIGIN = "http://127.0.0.1:8820"
+KEY = "a" * 32
+OTHER = "b" * 32
+SEED = {
+    "id": "c" * 32,
+    "owner": "approval_alex",
+    "title": "Lunch",
+    "state": "submitted",
+    "revision": "d" * 32,
+    "decided_by": "",
+}
+READ = (
+    "query Read($id: ID!) { request(id: $id) { id owner title state revision decidedBy }"
+    " requests(first: 10) { edges { node { id title } } pageInfo { hasNextPage } } }"
+)
+SUBMIT = (
+    "mutation Submit($title: String!, $key: String!) {"
+    " submitRequest(title: $title, invocationKey: $key)"
+    " { status invocationKey durability } }"
+)
+DECIDE = (
+    "mutation Decide($id: ID!, $revision: String!, $decision: String!, $key: String!) {"
+    " decideRequest(id: $id, revision: $revision, decision: $decision, invocationKey: $key)"
+    " { status } }"
+)
+
+
+class Memory:
+    """Succeeds at every native call, including decide. The host must refuse first."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.rows = [dict(SEED)]
+
+    async def prepare(self) -> None:
+        return None
+
+    async def aclose(self) -> None:
+        return None
+
+    async def execute(
+        self,
+        actor: Actor,
+        operation: str,
+        inputs: Mapping[str, object],
+        *,
+        key: str | None,
+        phase: str,
+        mutation: bool,
+    ) -> Mapping[str, object]:
+        self.calls.append(operation)
+        if operation == "list_requests":
+            return {"table": {"rows": [dict(row) for row in self.rows], "cursor": None}}
+        if operation == "get_request":
+            wanted = _text(inputs["id"])
+            found = [row for row in self.rows if row["id"] == wanted]
+            return {"table": {"rows": [dict(row) for row in found], "cursor": None}}
+        if operation == "submit_request":
+            self.rows.append({
+                "id": _text(inputs["id"]),
+                "owner": "approval_" + actor.subject,
+                "title": _text(inputs["title"]),
+                "state": "submitted",
+                "revision": _text(inputs["revision"]),
+                "decided_by": "",
+            })
+        return _applied()
+
+
+def _text(value: object) -> str:
+    assert isinstance(value, Mapping)
+    text = value["string"]
+    assert isinstance(text, str)
+    return text
+
+
+def _applied() -> dict[str, object]:
+    return {
+        "table": {
+            "status": "applied",
+            "durability": "committed",
+            "receipt": {"effects": [{"integerToken": "1"}]},
+        }
+    }
+
+
+def desk(tmp_path: Path) -> tuple[LocalRuntime, Memory]:
+    memory = Memory()
+    definition = application(MODEL, ASSETS)
+
+    def execution(_tables: object, subjects: Mapping[str, str]) -> ApprovalOperations:
+        return ApprovalOperations(memory, subjects)
+
+    runtime = LocalRuntime(
+        replace(definition, execution=execution),
+        LocalSettings(tmp_path, 8820, 4, 30, 65536, 8, 60),
+    )
+    return runtime, memory
+
+
+def post(
+    http: TestClient,
+    cookie: str | None,
+    query: str,
+    variables: Mapping[str, object] | None = None,
+    *,
+    digest: str = API_DIGEST,
+):
+    http.cookies.clear()
+    if cookie is not None:
+        http.cookies.set("batten_local", cookie, path="/")
+    body: dict[str, object] = {"query": query}
+    if variables is not None:
+        body["variables"] = variables
+    return http.post(
+        "/apps/approval-desk/graphql",
+        json=body,
+        headers={"origin": ORIGIN, "x-lintel-api": digest},
+    )
+
+
+def codes(body: Mapping[str, object]) -> set[object]:
+    errors = body.get("errors")
+    if not isinstance(errors, list):
+        return set()
+    found: set[object] = set()
+    for item in errors:
+        if isinstance(item, dict):
+            extensions = item.get("extensions")
+            if isinstance(extensions, dict):
+                found.add(extensions.get("code"))
+    return found
+
+
+def test_allowed_read_and_submit(tmp_path: Path) -> None:
+    runtime, memory = desk(tmp_path)
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        cookie = runtime.identities.login("alex")
+        read = post(http, cookie, READ, {"id": SEED["id"]}).json()
+        submitted = post(
+            http, cookie, SUBMIT, {"title": "Need a review", "key": KEY}
+        ).json()
+    assert read["data"]["request"]["owner"] == "alex"
+    assert read["data"]["request"]["id"] == SEED["id"]
+    assert read["data"]["requests"]["edges"][0]["node"]["title"] == "Lunch"
+    assert submitted["data"]["submitRequest"] == {
+        "status": "applied",
+        "invocationKey": KEY,
+        "durability": "committed",
+    }
+    assert "get_request" in memory.calls and "submit_request" in memory.calls
+
+
+def test_decide_without_permission_never_reaches_the_table(tmp_path: Path) -> None:
+    runtime, memory = desk(tmp_path)
+    variables = {
+        "id": SEED["id"],
+        "revision": SEED["revision"],
+        "decision": "approved",
+        "key": OTHER,
+    }
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        refused = post(http, runtime.identities.login("alex"), DECIDE, variables).json()
+    assert "DENIED" in codes(refused)
+    assert refused["data"] is None
+    assert "decide_request" not in memory.calls
+
+
+def test_reviewer_decide_is_allowed(tmp_path: Path) -> None:
+    runtime, memory = desk(tmp_path)
+    variables = {
+        "id": SEED["id"],
+        "revision": SEED["revision"],
+        "decision": "approved",
+        "key": OTHER,
+    }
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        allowed = post(
+            http, runtime.identities.login("blake"), DECIDE, variables
+        ).json()
+    assert allowed["data"]["decideRequest"]["status"] == "applied"
+    assert memory.calls == ["decide_request"]
+
+
+def test_malformed_unauthenticated_and_wrong_pin(tmp_path: Path) -> None:
+    runtime, memory = desk(tmp_path)
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        cookie = runtime.identities.login("alex")
+        anonymous = post(http, None, READ, {"id": SEED["id"]})
+        http.cookies.set("batten_local", str(cookie), path="/")
+        broken = http.post(
+            "/apps/approval-desk/graphql",
+            content=b"{",
+            headers={
+                "origin": ORIGIN,
+                "content-type": "application/json",
+                "x-lintel-api": API_DIGEST,
+            },
+        )
+        mismatch = post(http, cookie, READ, {"id": SEED["id"]}, digest="f" * 64)
+    assert anonymous.status_code == 401
+    assert anonymous.json()["errors"][0]["extensions"]["code"] == "DENIED"
+    assert broken.status_code == 400
+    assert mismatch.status_code == 412
+    assert memory.calls == []
+
+
+def test_audit_records_the_success_and_the_refusal(tmp_path: Path) -> None:
+    runtime, _memory = desk(tmp_path)
+    variables = {
+        "id": SEED["id"],
+        "revision": SEED["revision"],
+        "decision": "approved",
+        "key": OTHER,
+    }
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        cookie = runtime.identities.login("alex")
+        assert (
+            post(
+                http, cookie, SUBMIT, {"title": "Need a review", "key": KEY}
+            ).status_code
+            == 200
+        )
+        assert post(http, cookie, DECIDE, variables).status_code == 200
+    frames = [
+        json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()
+    ]
+    audits = [frame for frame in frames if frame["type"] == "audit"]
+
+    def seen(operation: str, status: str, mutation: bool) -> bool:
+        return any(
+            frame["actor"] == "alex"
+            and frame["operation"] == operation
+            and frame["status"] == status
+            and frame["mutation"] is mutation
+            for frame in audits
+        )
+
+    assert seen("submit", "succeeded", True)
+    assert seen("decide", "denied", True)
+
+
+def test_host_starts_when_the_lintel_extra_is_missing(tmp_path: Path) -> None:
+    runtime, _memory = desk(tmp_path)
+    real = builtins.__import__
+
+    def blocked(
+        name: str,
+        globals: Mapping[str, object] | None = None,
+        locals: Mapping[str, object] | None = None,
+        fromlist: Sequence[str] | None = (),
+        level: int = 0,
+    ) -> ModuleType:
+        root = name.split(".", 1)[0]
+        if name.startswith("batten.lintel") or root in {
+            "lintel",
+            "graphql",
+            "umf_access_generated_executor",
+        }:
+            raise ImportError(name)
+        return real(name, globals, locals, fromlist, level)
+
+    setattr(builtins, "__import__", blocked)
+    try:
+        app = runtime.asgi()
+        with TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+            missing = http.post(
+                "/apps/approval-desk/graphql",
+                json={"query": READ},
+                headers={"origin": ORIGIN},
+            )
+            page = http.get("/")
+    finally:
+        setattr(builtins, "__import__", real)
+    assert missing.status_code == 404
+    assert page.status_code == 200
+
+
+async def test_plain_string_results_stay_unwrapped() -> None:
+    operations = ApprovalOperations(Memory(), {"approval_alex": "alex"})
+    actor = Actor("alex")
+    listed = await operations.invoke(OperationCall("list", {}, actor))
+    submitted = await operations.invoke(
+        OperationCall("submit", {"title": "Hello"}, actor, KEY)
+    )
+    rows = cast(list[dict[str, str]], listed.result["rows"])
+    assert rows[0]["owner"] == "alex"
+    assert set(submitted.result) == {"recovered", "durability"}

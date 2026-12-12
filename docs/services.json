@@ -263,7 +263,8 @@
       "package": "novirhyza-batten-local",
       "imports": [
         "batten.hosting.local",
-        "batten.hosting.local.artifacts"
+        "batten.hosting.local.artifacts",
+        "batten.hosting.local.graphql"
       ],
       "summary": "LocalApplication, LocalSettings and LocalRuntime: compose host, tables, ASGI app and a local PostgreSQL cluster. Also loads layered JSON capability profiles (`load_profile`) runs application hooks, and runs declared jobs and schedules under a batch service identity.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md",
@@ -586,11 +587,12 @@
       "guide": "packages/batten-lintel/README.md",
       "tests": [
         "tests/runtime/test_lintel_host.py",
-        "tests/d1/test_d1_lintel.py"
+        "tests/d1/test_d1_lintel.py",
+        "tests/local/test_approval_graphql.py"
       ],
       "gaps": [
         "Both the PostgreSQL and D1 paths pin and are tested against `lintel-api==0.1.0a8` (the D1 path requires it); 0.1.0a6 is no longer tested.",
-        "Approval Desk GraphQL mounting is open (see ROADMAP)"
+        "The approval desk mounts list, get, submit, edit and decide at /apps/approval-desk/graphql through LintelExecution when the extra imports. A lintel.prepared-api/5 document and the TypeScript Relay client are not built (see ROADMAP). The mount tests use an in-memory table, not PostgreSQL."
       ]
     },
     {
