@@ -61,6 +61,12 @@ Public names are in `scripts/public-api.json`: `ExposureConfig`, `ExposureOperat
    Host composition imports the adapter only inside the GraphQL route, and only
    when `LocalApplication.graphql` is set and the extra imports. A missing extra
    leaves the host without that route.
+6. **The schema is the version.** `GraphqlExposure.schema` is the bytes of the schema
+   file; their SHA-256 is the API digest. Any changed byte gives a client of the old
+   file HTTP 412 `API_MISMATCH` before anything runs. The promise covers the schema,
+   not limits or row rules. The host refuses to start if the schema built from the
+   file differs from what its resolvers serve in anything but order and descriptions.
+   The route, and so the check, exists only with the extra.
 
 For a D1 Record root, `D1ExposureRecordRoot` pins the source, artifact, binding,
 Record key and Field wrappers. The host's application digest is the source
@@ -85,7 +91,7 @@ the desk already admits: `list`, `get`, `submit`, `edit` and `decide` (native
 `host.invoke`. They do not call a table provider. The session cookie stays on
 `/apps/approval-desk/api`, which now covers the GraphQL address, so a standard
 cookie jar carries `batten_local` and the client still sends `x-lintel-api`.
-The document is the desk SDL. It is not Lintel's
+The schema is the desk's own `schema.graphql`. It is not Lintel's
 `create_router` output and it is not a `lintel.prepared-api/5` document. The
 native table passed to `LintelExecution` is an admitted inventory pin (`SELECT 1`
 programs for the two reads); the route does not execute that SQL. Its digests,
@@ -128,10 +134,7 @@ the schema does not accept are one `INVALID` error without the library's text.
 1. Resolved for this mount: `/apps/approval-desk/api/graphql` exposes `list`, `get`,
    `submit`, `edit` and `decide`. A prepared API 5 document, Relay global IDs
    and a TypeScript Relay client are not part of it.
-2. Proposed in [SD-009](../solution-designs/SD-009-browser-graphql-client.md), not built: serve
-   this route at `/apps/approval-desk/api/graphql` so the login cookie reaches it, turn off
-   introspection, make `api_digest` the SHA-256 of the schema, and answer a read whole or not at
-   all. Known faults until then: repeated fragments are not counted, so a small query from a
-   signed-in caller can hold the host; one answer can hold rows and a refusal; and a stale edit
-   or decision (`precondition_failed`, `stale_or_denied`) is reported as `BUSY`.
+2. Proposed in [SD-009](../solution-designs/SD-009-browser-graphql-client.md), not built: answer
+   a read whole or not at all. Known faults until then: one answer can hold rows and a refusal,
+   and a stale edit or decision (`precondition_failed`, `stale_or_denied`) is reported as `BUSY`.
 3. Whether exposure becomes a capability applications can require, with an interface ID.

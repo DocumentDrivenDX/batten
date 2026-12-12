@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+from importlib.resources import files
 
 from batten.hosting.local import GraphqlExposure, GraphqlOperation
 
-API_DIGEST = hashlib.sha256(b"batten.approval-desk.graphql/1").hexdigest()
+SCHEMA = files("approval_desk").joinpath("schema.graphql").read_bytes()
+API_DIGEST = hashlib.sha256(SCHEMA).hexdigest()
 FIELDS = ("id", "owner", "title", "state", "revision", "decided_by")
 OPERATIONS = (
     ("approval", "list_requests", "list", False, ("connection",)),
@@ -36,7 +38,7 @@ def graphql_exposure() -> GraphqlExposure:
     )
     return GraphqlExposure(
         source_digest(),
-        API_DIGEST,
+        SCHEMA,
         "approval",
         "Request",
         FIELDS,

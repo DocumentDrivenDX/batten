@@ -56,7 +56,16 @@ With the `lintel` extra installed, the same host serves GraphQL at
 session cookie path is `/apps/approval-desk/api`, which now covers that address,
 so a normal cookie jar carries `batten_local` after login and there is no need
 to hand-copy the cookie. Send the header `x-lintel-api` equal to the SHA-256 of
-`batten.approval-desk.graphql/1`. The body stops at the host's
+[schema.graphql](src/approval_desk/schema.graphql):
+
+```text
+4cb4c7e34293ef0c0988adec8fafd7c7658d5ec7eec6e7d3bedbf747b19d62f0
+```
+
+A client takes that file from the release the host runs and hashes its raw bytes.
+On 412, load the new file or rebuild the client. See
+[the promise](../../docs/helix/02-design/contracts/CONTRACT-016-lintel-exposure.md#normative-surface).
+The body stops at the host's
 `max_body_bytes`. A query is refused past 500 tokens, 8 arguments on a
 field, 16 arguments in all, 16 variables, depth 7, 8 aliases, or 32 steps;
 each field, fragment use and inline fragment is one step. `__schema` and
