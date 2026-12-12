@@ -123,7 +123,8 @@ acceptance slices. UI-13 is partly built: the adapter ships, and the approval de
 hand-written operations through it
 ([CONTRACT-016](../../02-design/contracts/CONTRACT-016-lintel-exposure.md)). A browser
 cannot use that route after login yet, and relationships, a prepared API document and the
-TypeScript client are not built. SD-009 designs the browser route and the first typed client.
+TypeScript client are not built. SD-009 designs typed reads from the
+browser first, then says how changes and relationships follow.
 
 ## User Stories
 
