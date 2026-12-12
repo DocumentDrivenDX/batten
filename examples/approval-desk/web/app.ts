@@ -1,5 +1,5 @@
 import {invoke, login, session, type Actor, type Call, type Outcome, type RequestRecord} from './api';
-import {element, facts, fail, message, notice, person, row} from './view';
+import {element, facts, fail, message, notice, person, recheck, row, settled} from './view';
 
 const actorSelect = element<HTMLSelectElement>('#actor');
 const requests = element<HTMLUListElement>('#requests');
@@ -23,11 +23,22 @@ function savePending(call: Call): void {
   if (actor) localStorage.setItem(PENDING + actor.id, JSON.stringify(call));
 }
 
-// The answer to `call` is definite. Tabs share the stored record, so it may by now hold another change.
+// Tabs share the stored record, so it may by now hold another change.
+function stored(owner: string, call: Call): boolean {
+  return !!localStorage.getItem(PENDING + owner)?.includes(`"key":"${call.key}"`);
+}
+
+// The answer to `call` is definite. Its sender still has to hear it.
+function keep(owner: string, call: Call, saved: boolean): void {
+  if (stored(owner, call)) localStorage.setItem(PENDING + owner, JSON.stringify({...call, saved}));
+}
+
 function forget(owner: string, call: Call): void {
   if (pending?.key === call.key) {pending = null; render();}
-  if (localStorage.getItem(PENDING + owner)?.includes(`"key":"${call.key}"`)) localStorage.removeItem(PENDING + owner);
+  if (stored(owner, call)) localStorage.removeItem(PENDING + owner);
 }
+
+const became = (saved: boolean): string => `Your earlier change was ${saved ? '' : 'not '}saved.`;
 
 function action(label: string, operation: string, inputs: Record<string,string>, className = ''): HTMLButtonElement {
   const button = document.createElement('button');
@@ -95,6 +106,7 @@ async function follow(outcome: Outcome, note: string): Promise<boolean> {
 async function list(person: Actor, note?: string): Promise<void> {
   const current = epoch;
   const outcome = await invoke({operation: 'list', inputs: {}}, person.id);
+  await settled();
   if (current !== epoch) return;
   if (outcome.status === 'succeeded') {
     records = outcome.result?.rows || [];
@@ -114,7 +126,7 @@ async function load(note?: string): Promise<void> {
   const current = epoch;
   requests.setAttribute('aria-busy', 'true');
   try {await list(actor, note);}
-  catch {if (current === epoch) fail('The host is unavailable. Your records have not been changed.', note === undefined);}
+  catch {await settled(); if (current === epoch) fail('The host is unavailable. Your records have not been changed.', note === undefined);}
   finally {if (current === epoch) requests.setAttribute('aria-busy', 'false');}
 }
 
@@ -170,26 +182,35 @@ async function check(): Promise<void> {
   await load('');
 }
 
+// An answer that came while the page asked who is signed in, or after it moved on, waits in the sender's record.
+async function conclude(call: Call, outcome: Outcome, first: boolean, owner: string, current: number): Promise<void> {
+  const known = definite(outcome, first);
+  if (known) keep(owner, call, outcome.status === 'succeeded');
+  await settled();
+  const here = known && actor?.id === owner;
+  if (here) forget(owner, call);
+  if (current === epoch) await settle(call, outcome, first, owner);
+  else if (here) {message(became(outcome.status === 'succeeded')); await load('');}
+}
+
 async function mutate(call: Call, phase = 'invoke'): Promise<void> {
   const first = phase === 'invoke';
   if (!actor || busy || !claim(call, first)) return;
   const current = epoch; const owner = actor.id;
   busy = true; render();
-  try {
-    const outcome = await invoke(call, owner, phase);
-    if (definite(outcome, first)) forget(owner, call);
-    if (current === epoch) await settle(call, outcome, first, owner);
-  } catch {if (current === epoch) message('The response was lost. Check the original outcome; do not submit a new command.', true);}
+  try {await conclude(call, await invoke(call, owner, phase), first, owner, current);}
+  catch {await settled(); if (current === epoch) message('The response was lost. Check the original outcome; do not submit a new command.', true);}
   finally {if (current === epoch) {busy = false; ready();}}
 }
 
 function restorePending(): void {
   if (!actor) return;
-  const stored = localStorage.getItem(PENDING + actor.id);
-  if (!stored) return;
+  const text = localStorage.getItem(PENDING + actor.id);
+  if (!text) return;
   try {
-    const value = JSON.parse(stored);
+    const value = JSON.parse(text);
     if (!['submit', 'edit', 'decide'].includes(value.operation) || typeof value.key !== 'string' || !value.inputs || typeof value.inputs !== 'object') throw new Error('Invalid recovery identity');
+    if (typeof value.saved === 'boolean') {forget(actor.id, value); fail(became(value.saved)); return;}
     savePending(value);
     fail('An earlier operation needs its original outcome checked.');
   } catch {fail('The saved recovery record is unreadable. Inspect records before making another change.'); needsRefresh = true;}
@@ -227,20 +248,25 @@ function left(): string | undefined {
   return pending ? unconfirmed(actor.id) : '';
 }
 
+function entering(): boolean {
+  return !actor && actorSelect.disabled;
+}
+
 function ready(): void {
   render();
   if (lookAgain) void look();
 }
 
-// Another tab may have signed in or out. While this page is busy, the question waits.
-async function look(): Promise<void> {
-  lookAgain = busy || actorSelect.disabled;
-  if (document.hidden || lookAgain) return;
-  const current = epoch;
-  const value = await session().catch(() => actor); // The next request reports a host that is down.
-  if (current !== epoch || value?.id === actor?.id) return;
-  if (busy) lookAgain = true;
+async function leave(): Promise<void> {
+  if (entering()) lookAgain = true;
   else await enter('', left());
+}
+
+// While someone is being signed in the question waits, so that `enter` keeps its note.
+async function look(): Promise<void> {
+  if (document.hidden) return;
+  lookAgain = entering();
+  if (!lookAgain) await recheck(() => actor, leave);
 }
 
 actorSelect.addEventListener('change', () => void enter(actorSelect.value));

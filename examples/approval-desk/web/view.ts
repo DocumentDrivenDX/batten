@@ -1,5 +1,5 @@
 // What the desk and the read-only page both show.
-import type {RequestRecord} from './api';
+import {session, type Actor, type RequestRecord} from './api';
 
 export function element<T extends HTMLElement>(selector: string): T {
   const value = document.querySelector<T>(selector);
@@ -69,4 +69,39 @@ export function facts(record: RequestRecord): HTMLElement[] {
   if (record.decided_by) info('Decided by', person(record.decided_by), list);
   info('Revision', record.revision.slice(0, 12), list);
   return [badge(record.state), heading, list];
+}
+
+const main = element('#main');
+const status = document.createElement('p');
+status.id = 'checking'; status.role = 'status'; status.hidden = true;
+document.body.append(status);
+let checking: Promise<unknown> | null = null;
+let focused: Element | null = null;
+
+async function signedIn(): Promise<Actor | null> {
+  status.textContent = 'Checking who is signed in…';
+  const value = await session().catch(() => undefined);
+  if (value !== undefined) return value;
+  status.textContent = 'The host does not answer. Trying again…';
+  await new Promise(done => {setTimeout(done, 2000);});
+  return signedIn();
+}
+
+/** Another tab may have signed in or out. Until the host says who is signed in, the page is inert and the
+ * style sheet hides what belongs to a person. Nothing is drawn again, so a form being filled in survives. */
+export async function recheck(shown: () => Actor | null, changed: () => Promise<void>): Promise<void> {
+  if (!checking) focused = document.activeElement;
+  main.inert = true; status.hidden = false;
+  const answer = signedIn();
+  checking = answer;
+  const value = await answer;
+  if (checking !== answer) return; // A newer check decides.
+  checking = null; main.inert = false; status.hidden = true;
+  if (value?.id !== shown()?.id) await changed();
+  else if (focused instanceof HTMLElement) focused.focus({preventScroll: true});
+}
+
+/** Wait until no check is open. No answer may be drawn before that. */
+export async function settled(): Promise<void> {
+  while (checking) await checking;
 }

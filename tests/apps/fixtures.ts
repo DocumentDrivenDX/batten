@@ -1,4 +1,4 @@
-import {test as base, type Browser, type Page, type Route} from '@playwright/test';
+import {expect, test as base, type Browser, type Page, type Route} from '@playwright/test';
 import {AppHost} from './host.js';
 
 export const test = base.extend<object, {app: AppHost}>({
@@ -7,7 +7,7 @@ export const test = base.extend<object, {app: AppHost}>({
     try {await use(app);} finally {await app.stop();}
   }, {scope: 'worker', timeout: 300_000}],
 });
-export {expect} from '@playwright/test';
+export {expect};
 
 export interface RequestRow {
   id: string; owner: string; state: string; decided_by: string | null;
@@ -45,6 +45,35 @@ export const front = (page: Page): Promise<boolean> => page.evaluate(() => docum
 export async function twoTabs(browser: Browser): Promise<[Page, Page]> {
   const context = await browser.newContext();
   return [await context.newPage(), await context.newPage()];
+}
+/** Keep the host's next answer from the page. `sent` resolves once the host gave it; `release` delivers it. */
+export async function hold(page: Page, url: string): Promise<{sent: Promise<void>; release: () => Promise<void>}> {
+  let [taken, give, open] = [false, (): void => {}, (): void => {}];
+  const sent = new Promise<void>(done => {give = done;});
+  const opened = new Promise<void>(done => {open = done;});
+  // Not `times: 1`: when the last such route is done, Playwright lets other held requests go.
+  await page.route(url, async route => {
+    if (taken) return route.fallback();
+    taken = true;
+    const response = await route.fetch();
+    give();
+    await opened;
+    await route.fulfill({response});
+  });
+  return {sent, release: async () => {
+    const arrived = page.waitForResponse(url);
+    open();
+    await (await arrived).finished();
+    await page.waitForTimeout(300);
+  }};
+}
+/** The page shows nothing of a person while it asks who is signed in. */
+export async function hidden(page: Page): Promise<void> {
+  for (const part of ['#requests', '#detail', '#count', '#notice']) await expect(page.locator(part)).toBeHidden();
+  await expect(page.locator(':is(#who, #actor, #next, #title, #edit-title, #observe, #requests strong):visible')).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText(/alex/i, {useInnerText: true});
+  await expect(page.locator('#checking')).toHaveText('Checking who is signed in…');
+  await expect(page.locator('#checking')).toBeVisible();
 }
 /** The API answers a page gets: the query or endpoint, the actor sent and the status. */
 export function trace(page: Page): string[] {

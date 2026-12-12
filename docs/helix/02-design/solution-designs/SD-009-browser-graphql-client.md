@@ -59,8 +59,13 @@ a page sends `x-batten-actor` with the identity it is showing, on GraphQL and on
 runs. An empty or repeated header is refused the same way. The header can only refuse, never grant;
 callers that omit it see no change. On 409 or 401 (403 `denied` from the API, if the person did change)
 the page drops its rows, asks `/api/session` who is signed in, and discards late answers. A first send that got
-409 was not saved, so the page forgets it; a refused check of an unconfirmed change keeps it. The page
-asks again when the tab becomes visible, or once a change in flight has settled. An idle tab may show old rows until then.
+409 was not saved, so the page forgets it; a refused check of an unconfirmed change keeps it.
+
+Both pages ask again as soon as the tab becomes visible, also while a change is in flight. Until the host
+answers they hide the rows, the detail, the name and the forms, and draw no answer. If it is the same person,
+everything comes back, half-written forms included, and held answers are drawn. If not, the page clears and drops them.
+The definite answer to a change that was sent is then kept with its key in the sender's stored record, and shown when
+they return; nobody else is shown it. A tab that stays visible may show old rows until its next request.
 
 **Two apps.** Each app has its own cookie and its own sessions, so logging in or out of one does not affect
 the other. They are not isolated: apps in one registry share an origin, so a script in
@@ -172,7 +177,7 @@ tracked bytes added.
 
 The page is `/apps/approval-desk/assets/requests.html`. It links to the desk for login and changes.
 The two pages share `web/api.ts` and `web/view.ts`. On 412 the page asks the person to reload once; it never
-reloads itself. While it asks who is signed in, it hides its rows and holds back any answer. No job
+reloads itself. No job
 edits a workflow. Each fresh `bun install` grows by 118 MB, because the compiler ships for every platform.
 
 ## 7. Owner decisions

@@ -2,7 +2,7 @@ import {session, type Actor, type RequestRecord} from './api';
 import listQuery, {type documentsRequestsQuery} from './generated/documentsRequestsQuery.graphql';
 import oneQuery, {type documentsRequestQuery} from './generated/documentsRequestQuery.graphql';
 import {Refused, read} from './graphql';
-import {element, facts, fail, message, notice, row} from './view';
+import {element, facts, fail, message, notice, recheck, row, settled} from './view';
 
 type Row = NonNullable<documentsRequestQuery['response']['request']>;
 const PAGE = 10;
@@ -24,28 +24,25 @@ let cursor: string | null = null;
 let chosen = '';
 let loading = false;
 let known = false; // The list was answered.
-let checking: Promise<unknown> | null = null; // The open question who is signed in.
 let epoch = 0; // Each question raises it. An answer to an older one is dropped.
 
 const record = ({decidedBy, ...rest}: Row): RequestRecord => ({...rest, decided_by: decidedBy});
 
 function caption(): string {
   if (!actor) return 'Sign in at the approval desk to see requests.';
-  if (checking) return 'Checking who is signed in…';
   if (loading) return 'Loading…';
   if (!known) return 'Requests could not be read.';
   return rows.length ? `Requests ${start + 1} to ${start + rows.length}` : 'No requests to show.';
 }
 
 function render(): void {
-  list.replaceChildren(...(checking ? [] : rows).map(item => row(record(item), item.id === chosen, () => void open(item.id))));
+  list.replaceChildren(...rows.map(item => row(record(item), item.id === chosen, () => void open(item.id))));
   list.setAttribute('aria-busy', String(loading));
-  detail.hidden = !!checking;
-  element('#who').textContent = checking ? '…' : actor?.name || 'Nobody';
+  element('#who').textContent = actor?.name || 'Nobody';
   element('#count').textContent = caption();
-  refresh.disabled = !actor || loading || !!checking;
+  refresh.disabled = !actor || loading;
   next.disabled = loading;
-  next.hidden = !cursor || !!checking;
+  next.hidden = !cursor;
 }
 
 function describe(text: string): void {
@@ -118,24 +115,7 @@ async function enter(): Promise<void> {
   await load(null, false);
 }
 
-/** Another tab may have signed in or out. Until the host says who is signed in, nothing is shown or drawn. */
-async function look(): Promise<void> {
-  if (document.hidden) return;
-  const answer = session().catch(() => undefined);
-  checking = answer;
-  render();
-  const value = await answer;
-  if (checking !== answer) return; // A newer look decides.
-  checking = null;
-  if (value === undefined || value?.id !== actor?.id) await enter();
-  else render();
-}
-
-async function settled(): Promise<void> {
-  while (checking) await checking;
-}
-
 refresh.addEventListener('click', () => void load(null));
 next.addEventListener('click', () => void load(cursor));
-document.addEventListener('visibilitychange', () => void look());
+document.addEventListener('visibilitychange', () => {if (!document.hidden) void recheck(() => actor, enter);});
 void enter();

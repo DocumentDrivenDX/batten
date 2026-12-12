@@ -1,6 +1,6 @@
 import {test, expect, type Browser, type Page} from '@playwright/test';
 import {AppHost} from './host.js';
-import {choose, front, loseResponse, trace, twoTabs} from './fixtures.js';
+import {choose, front, hidden, hold, loseResponse, trace, twoTabs} from './fixtures.js';
 
 const SUBMIT = '**/api/operations/submit';
 const CHANGED = 'Another person signed in, in this browser.';
@@ -141,4 +141,51 @@ test('two tabs of one person keep each other\'s unconfirmed change', async ({bro
   await shows(first, 'alex', 'The current record has been saved.');
   await expect(rows(first).filter({hasText: 'in the first tab'})).toHaveCount(1);
   expect(await pending(first)).toBe(kept);
+});
+
+test('the desk shows and draws nothing until the host says who is signed in', async ({browser}) => {
+  const {first, second} = await tabs(browser);
+  await choose(first, 'alex');
+  await submit(first, 'Fabricated and kept');
+  await shows(first, 'alex', 'The current record has been saved.');
+  for (const draft of ['#title', '#edit-title']) await first.locator(draft).fill('Fabricated draft of Alex');
+  // The same person: the rows and both drafts come back as they were.
+  let who = await hold(first, '**/api/session');
+  await front(first);
+  await hidden(first);
+  await who.release();
+  await expect(rows(first).first()).toBeVisible();
+  for (const draft of ['#title', '#edit-title']) await expect(first.locator(draft)).toHaveValue('Fabricated draft of Alex');
+  // The same person, with a change on its way: its answer waits and is then shown.
+  let [sent, read] = [await hold(first, SUBMIT), await hold(first, '**/api/session')];
+  await first.locator('#submit').click();
+  await sent.sent;
+  await front(first);
+  await sent.release();
+  await hidden(first);
+  await read.release();
+  await shows(first, 'alex', 'The current record has been saved.');
+  expect(await pending(first)).toBeNull();
+  // Another person: a late list is never drawn, and the late answer to a change waits for its sender.
+  for (const [url, button] of [['**/api/operations/list', '#refresh'], [SUBMIT, '#submit']]) {
+    await first.locator('#title').fill('Fabricated late change');
+    [sent, who] = [await hold(first, url), await hold(first, '**/api/session')];
+    await first.locator(button).click();
+    await sent.sent;
+    await choose(second, 'casey');
+    await front(first);
+    await hidden(first);
+    await sent.release();
+    await hidden(first);
+    await who.release();
+    await shows(first, 'casey', CHANGED + (url === SUBMIT ? KEPT : ''));
+    await expect(first.locator('#title')).toHaveValue('');
+    await expect(first.locator('main')).not.toContainText('late change');
+    await expect(first.locator('#observe')).toBeHidden();
+    if (url === SUBMIT) expect(await pending(first)).toContain('Fabricated late change');
+    await choose(first, 'alex');
+  }
+  await shows(first, 'alex', 'Your earlier change was saved.');
+  await expect(rows(first).filter({hasText: 'Fabricated late change'})).toHaveCount(1);
+  expect(await pending(first)).toBeNull();
 });
