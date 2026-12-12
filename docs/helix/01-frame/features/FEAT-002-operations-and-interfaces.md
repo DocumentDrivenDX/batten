@@ -116,11 +116,14 @@ Batten owns the optional adapter implementing Lintel's neutral public execution
 ports; Lintel must not import Batten, and generic Batten core must not import
 Lintel/GraphQL. Host composition supplies the binding and router explicitly.
 REST/OpenAPI product API generation is outside this slice. See
-SD-002 and Lintel's
+[SD-009](../../02-design/solution-designs/SD-009-browser-graphql-client.md) and Lintel's
 [US-004 client](https://github.com/DocumentDrivenDX/lintel/blob/main/docs/helix/01-frame/user-stories/US-004-typescript-clients.md)
 and [US-005 embedding](https://github.com/DocumentDrivenDX/lintel/blob/main/docs/helix/01-frame/user-stories/US-005-batten-embedding.md)
-acceptance slices. Batten-specific Technical Designs and contract amendments
-remain required before source implementation; this requirement is not a support claim.
+acceptance slices. UI-13 is partly built: the adapter ships, and the approval desk serves five
+hand-written operations through it
+([CONTRACT-016](../../02-design/contracts/CONTRACT-016-lintel-exposure.md)). A browser
+cannot use that route after login yet, and relationships, a prepared API document and the
+TypeScript client are not built. SD-009 designs the browser route and the first typed client.
 
 ## User Stories
 

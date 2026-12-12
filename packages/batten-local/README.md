@@ -55,7 +55,8 @@ What to know before using it:
   A prepared API document and a TypeScript Relay client are not built (see the
   [roadmap](../../ROADMAP.md)). The tests under `tests/runtime/` exercise the
   adapter against fixtures; `tests/local/test_approval_graphql.py` exercises the
-  mounted route against an in-memory table.
+  mounted route against an in-memory table, and
+  `tests/local/test_approval_graphql_install.py` runs the installed route on PostgreSQL.
 
 The adapter's promises are in
 [CONTRACT-016](../../docs/helix/02-design/contracts/CONTRACT-016-lintel-exposure.md). Its status is tracked in
