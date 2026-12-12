@@ -28,6 +28,27 @@ ONE = "query One($id: ID!) { request(id: $id) { id } }"
 MISSING = "f" * 32
 
 
+def _checkout_refs(workflow: str) -> dict[str, str]:
+    refs: dict[str, str] = {}
+    repository = ""
+    for line in workflow.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("repository:"):
+            repository = stripped.removeprefix("repository:").strip()
+        elif repository and stripped.startswith("ref:"):
+            refs[repository] = stripped.removeprefix("ref:").strip()
+            repository = ""
+    return refs
+
+
+def test_the_pinned_commits_match_ci() -> None:
+    from prepare_approval import LINTEL_COMMIT, UMF_COMMIT
+
+    refs = _checkout_refs((ROOT / ".github/workflows/ci.yml").read_text())
+    assert refs.get("DocumentDrivenDX/lintel") == LINTEL_COMMIT
+    assert refs.get("DocumentDrivenDX/umf") == UMF_COMMIT
+
+
 def test_the_default_install_leaves_lintel_out() -> None:
     from prepare_approval import PACKAGES, arguments
 
@@ -106,6 +127,17 @@ def _lintel_installed() -> bool:
         capture_output=True,
     )
     return probe.returncode == 0
+
+
+def _require_lintel() -> None:
+    if not _lintel_installed():
+        pytest.fail("prepare_approval.py --lintel has not been run")
+
+
+def test_a_missing_lintel_install_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(f"{__name__}._lintel_installed", lambda: False)
+    with pytest.raises(pytest.fail.Exception, match="--lintel"):
+        _require_lintel()
 
 
 def _port() -> int:
@@ -285,8 +317,7 @@ def _same_null(origin: str, cookie: str, hidden: str) -> None:
 
 @pytest.mark.integration
 def test_installed_graphql_reads_two_pages_on_a_unix_socket(tmp_path: Path) -> None:
-    if not _lintel_installed():
-        pytest.skip("prepare_approval.py --lintel has not been run")
+    _require_lintel()
     data = tmp_path / "approval"
     config = tmp_path / "local.toml"
     port = _port()
