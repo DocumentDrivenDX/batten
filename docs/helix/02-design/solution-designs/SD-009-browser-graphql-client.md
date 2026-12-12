@@ -62,7 +62,8 @@ the page drops its rows, asks `/api/session` who is signed in, and discards late
 409 was not saved, so the page forgets it; a refused check of an unconfirmed change keeps it.
 
 Both pages ask again as soon as the tab becomes visible, also while a change is in flight. Until the host
-answers they hide the rows, the detail, the name and the forms, and draw no answer. If it is the same person,
+answers they hide the rows, the detail, the name and the forms, and draw no answer; they ask again every two
+seconds if it does not. If it is the same person,
 everything comes back, half-written forms included, and held answers are drawn. If not, the page clears and drops them.
 The definite answer to a change that was sent is then kept with its key in the sender's stored record, and shown when
 they return; nobody else is shown it. A tab that stays visible may show old rows until its next request.

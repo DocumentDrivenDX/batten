@@ -220,10 +220,10 @@ function announce(note = ''): void {
   fail((actor ? 'Another person signed in, in this browser. ' : 'You are signed out in this browser. ') + note);
 }
 
-async function arrive(chosen: string, note?: string): Promise<void> {
+async function arrive(chosen: string, note?: string, confirmed?: Actor | null): Promise<void> {
   const current = epoch;
   if (chosen) await login(chosen);
-  const value = await session();
+  const value = confirmed === undefined ? await session() : confirmed;
   if (current !== epoch) return;
   summary.value = ''; actor = value; actorSelect.value = value?.id || '';
   if (note !== undefined || (chosen && value?.id !== chosen)) announce(note);
@@ -231,13 +231,13 @@ async function arrive(chosen: string, note?: string): Promise<void> {
   await load();
 }
 
-// Clear the page, log in as `chosen` if given, then show whoever the session says is signed in.
-async function enter(chosen = '', note?: string): Promise<void> {
+// Clear the page, log in as `chosen` if given, then show `confirmed`, or else whoever the session says is signed in.
+async function enter(chosen = '', note?: string, confirmed?: Actor | null): Promise<void> {
   const current = ++epoch;
   busy = false; actor = null; records = []; selected = null; pending = null; needsRefresh = false; lookAgain = false;
   summary.value = ''; // An edit draft goes with the detail.
   actorSelect.disabled = true; notice.hidden = true; requests.setAttribute('aria-busy', 'false'); render();
-  try {await arrive(chosen, note);}
+  try {await arrive(chosen, note, confirmed);}
   catch {if (current === epoch) fail((chosen ? 'This local identity is unavailable. ' : 'Start the local host to use this app. ') + (note || ''));}
   finally {if (current === epoch) {actorSelect.disabled = false; ready();}}
 }
@@ -257,9 +257,9 @@ function ready(): void {
   if (lookAgain) void look();
 }
 
-async function leave(): Promise<void> {
+async function leave(value: Actor | null): Promise<void> {
   if (entering()) lookAgain = true;
-  else await enter('', left());
+  else await enter('', left(), value);
 }
 
 // While someone is being signed in the question waits, so that `enter` keeps its note.

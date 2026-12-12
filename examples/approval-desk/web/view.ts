@@ -75,29 +75,30 @@ const main = element('#main');
 const status = document.createElement('p');
 status.id = 'checking'; status.role = 'status'; status.hidden = true;
 document.body.append(status);
-let checking: Promise<unknown> | null = null;
+let checking: Promise<void> | null = null; // Open until a check is answered, however often it is asked again.
+let close = (): void => {};
+let asked = 0;
+let timer: number | undefined;
 let focused: Element | null = null;
 
-async function signedIn(): Promise<Actor | null> {
-  status.textContent = 'Checking who is signed in…';
-  const value = await session().catch(() => undefined);
-  if (value !== undefined) return value;
-  status.textContent = 'The host does not answer. Trying again…';
-  await new Promise(done => {setTimeout(done, 2000);});
-  return signedIn();
-}
-
 /** Another tab may have signed in or out. Until the host says who is signed in, the page is inert and the
- * style sheet hides what belongs to a person. Nothing is drawn again, so a form being filled in survives. */
-export async function recheck(shown: () => Actor | null, changed: () => Promise<void>): Promise<void> {
-  if (!checking) focused = document.activeElement;
-  main.inert = true; status.hidden = false;
-  const answer = signedIn();
-  checking = answer;
-  const value = await answer;
-  if (checking !== answer) return; // A newer check decides.
+ * style sheet hides what belongs to a person. Nothing is drawn again, so a form being filled in survives.
+ * A new call replaces the question and the retry before it. `changed` gets the person just confirmed. */
+export async function recheck(shown: () => Actor | null, changed: (value: Actor | null) => Promise<void>): Promise<void> {
+  if (!checking) {focused = document.activeElement; checking = new Promise(done => {close = done;});}
+  clearTimeout(timer);
+  main.inert = true; status.hidden = false; status.textContent = 'Checking who is signed in…';
+  const current = ++asked;
+  const value = await session().catch(() => undefined);
+  if (current !== asked) return;
+  if (value === undefined) {
+    status.textContent = 'The host does not answer. Trying again…';
+    timer = window.setTimeout(() => void recheck(shown, changed), 2000);
+    return;
+  }
   checking = null; main.inert = false; status.hidden = true;
-  if (value?.id !== shown()?.id) await changed();
+  close(); // Those who wait go on after the lines below, so they see that the person changed.
+  if (value?.id !== shown()?.id) await changed(value);
   else if (focused instanceof HTMLElement) focused.focus({preventScroll: true});
 }
 

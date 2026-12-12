@@ -103,11 +103,11 @@ async function open(id: string): Promise<void> {
   }, true);
 }
 
-/** Drop every row, then show whoever the session says is signed in. */
-async function enter(): Promise<void> {
+/** Drop every row, then show `confirmed`, or else whoever the session says is signed in. */
+async function enter(confirmed?: Actor | null): Promise<void> {
   const current = ++epoch;
   actor = null; loading = false; notice.hidden = true; clear(); render();
-  const value = await session().catch(() => undefined);
+  const value = confirmed === undefined ? await session().catch(() => undefined) : confirmed;
   if (current !== epoch) return;
   if (value === undefined) {message('The host did not answer. Reload the page to try again.', true); return;}
   if (last && last !== value?.id) message(value ? 'Another person signed in, in this browser.' : 'You are signed out in this browser.', true);

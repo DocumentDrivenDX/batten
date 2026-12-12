@@ -63,7 +63,7 @@ test('a change or read for the person before is refused and the tab follows', as
   await expect(first.locator('#title')).toHaveValue('');
   await expect(first.locator('#edit-title')).toHaveValue('Fabricated by Casey');
   await expect(rows(first)).toHaveText('Fabricated by Casey');
-  expect(calls).toEqual(['session undefined 200', 'session undefined 200', 'list casey 200']);
+  expect(calls).toEqual(['session undefined 200', 'list casey 200']);
 });
 
 test('an unconfirmed change survives a check refused for another person', async ({browser}) => {
@@ -188,4 +188,31 @@ test('the desk shows and draws nothing until the host says who is signed in', as
   await shows(first, 'alex', 'Your earlier change was saved.');
   await expect(rows(first).filter({hasText: 'Fabricated late change'})).toHaveCount(1);
   expect(await pending(first)).toBeNull();
+});
+
+test('both pages ask one question at a time, again until the host answers, and then no more', async ({browser}) => {
+  const {first, second} = await tabs(browser);
+  for (const path of ['', 'assets/requests.html']) {
+    await choose(second, 'alex');
+    await first.goto(app.url + '/apps/approval-desk/' + path);
+    await first.locator('#refresh:enabled').waitFor();
+    const asked: string[] = [];
+    let down = true;
+    await first.route('**/api/session', route => {asked.push(down ? 'lost' : 'answered'); return down ? route.abort('failed') : route.continue();});
+    const status = first.locator('#checking');
+    await front(first);
+    await expect(status).toHaveText('The host does not answer. Trying again…');
+    await first.waitForTimeout(700); // Two chains would ask at different times.
+    await front(first);
+    await expect.poll(() => asked.length, {timeout: 10_000}).toBe(3); // Two focuses and one retry, not two.
+    await expect(status).toHaveText('The host does not answer. Trying again…');
+    await expect(first.locator('#requests')).toBeHidden();
+    await choose(second, 'casey');
+    down = false;
+    await expect(status).toBeHidden();
+    await expect(first.locator('#notice')).toHaveText(CHANGED);
+    await first.waitForTimeout(2500);
+    expect(asked).toEqual(['lost', 'lost', 'lost', 'answered']);
+    await first.unroute('**/api/session');
+  }
 });
