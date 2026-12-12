@@ -33,7 +33,7 @@ type RequestConnection {
   edges: [RequestEdge!]!
   pageInfo: PageInfo!
 }
-type RequestEdge { cursor: String!  node: Request! }
+type RequestEdge { node: Request! }
 type PageInfo { hasNextPage: Boolean!  endCursor: String }
 type Mutation {
   submitRequest(title: String!, invocationKey: String!): CommandResult!
@@ -116,8 +116,8 @@ async def resolve_requests(
     except ExecutionError as error:
         _fail(info, error)
         return None
-    edges = [{"cursor": edge.cursor, "node": project(edge.node)} for edge in page.edges]
-    end = edges[-1]["cursor"] if edges else None
+    edges = [{"node": project(edge.node)} for edge in page.edges]
+    end = page.edges[-1].cursor if page.has_next_page and page.edges else None
     return {
         "edges": edges,
         "pageInfo": {"hasNextPage": page.has_next_page, "endCursor": end},

@@ -7,6 +7,7 @@ import logging
 from collections.abc import Mapping
 from pathlib import Path
 
+from approval_desk.operations import PAGE_SIZE
 from batten.contracts import Actor
 from batten.hosting.local import _graphql_route as route
 from starlette.testclient import TestClient
@@ -22,9 +23,11 @@ from test_approval_graphql import (
 )
 
 PAGE = (
-    "query Page($after: String) { requests(first: 50, after: $after) {"
-    " edges { cursor node { id } } pageInfo { hasNextPage endCursor } } }"
+    "query Page($after: String) { requests(first: "
+    f"{PAGE_SIZE}, after: $after) {{"
+    " edges { node { id } } pageInfo { hasNextPage endCursor } } }"
 )
+TOKEN_SIZE = 1205
 ONE = "query One($id: ID!) { request(id: $id) { id } }"
 SUBMIT = (
     "mutation Submit($title: String!, $key: String!) {"
@@ -43,11 +46,17 @@ def _row(index: int) -> dict[str, str]:
     }
 
 
+def _continuation(start: int) -> str:
+    mark = f"p{start:04d}"
+    return mark + ("x" * (TOKEN_SIZE - len(mark)))
+
+
 class Pages(Memory):
     def __init__(self) -> None:
         super().__init__()
         self.rows = [_row(index) for index in range(51)]
         self.pages: list[tuple[str | None, int | None]] = []
+        self._resume: dict[str, int] = {}
 
     async def execute(
         self,
@@ -73,13 +82,16 @@ class Pages(Memory):
                 size=size,
             )
         self.calls.append(operation)
-        if cursor is not None and (not cursor.isdigit() or len(cursor) > 2):
+        if cursor is not None and cursor not in self._resume:
             return {"error": {"code": "INVALID_CURSOR"}}
         self.pages.append((cursor, size))
-        start = int(cursor) if cursor else 0
+        start = 0 if cursor is None else self._resume[cursor]
         limit = 50 if size is None else size
         chunk = self.rows[start : start + limit]
-        nxt = None if start + limit >= len(self.rows) else str(start + limit)
+        nxt = None
+        if start + limit < len(self.rows):
+            nxt = _continuation(start + limit)
+            self._resume[nxt] = start + limit
         return {"table": {"rows": [dict(row) for row in chunk], "cursor": nxt}}
 
 
@@ -122,48 +134,68 @@ def test_get_finds_a_row_past_the_first_page(tmp_path: Path) -> None:
         second = post(http, cookie, PAGE, {"after": token}).json()
         found = post(http, cookie, ONE, {"id": last}).json()
     edges = first["data"]["requests"]["edges"]
-    assert len(edges) == 50
+    assert len(edges) == PAGE_SIZE
+    assert len(token) == TOKEN_SIZE
     assert first["data"]["requests"]["pageInfo"]["hasNextPage"] is True
-    assert token != edges[0]["node"]["id"]
-    assert second["data"]["requests"]["edges"][0]["node"]["id"] == last
-    assert second["data"]["requests"]["pageInfo"]["hasNextPage"] is False
+    assert token not in json.dumps(edges)
+    assert second["data"]["requests"]["edges"][0]["node"]["id"] == f"{PAGE_SIZE:032x}"
     assert found["data"]["request"]["id"] == last
-    assert memory.pages == [(None, 50), (None, 50), ("50", 50)]
+    assert memory.pages == [(None, PAGE_SIZE), (token, PAGE_SIZE)]
     assert "get_request" in memory.calls
 
 
-def test_every_returned_cursor_resumes(tmp_path: Path) -> None:
-    memory = Pages()
-    ids = [row["id"] for row in memory.rows]
-    query = (
-        "query Page($after: String) { requests(first: 10, after: $after) {"
-        " edges { cursor node { id } } pageInfo { hasNextPage } } }"
+def _shipped_bytes(body: bytes) -> int:
+    return (
+        len(body)
+        + len(b"content-length")
+        + len(str(len(body)).encode())
+        + len(b"content-type")
+        + len(b"application/json")
     )
-    runtime, _held = desk(tmp_path, memory)
+
+
+def test_largest_page_fits_the_shipped_limit(tmp_path: Path) -> None:
+    memory = Pages()
+    memory.rows = [
+        {
+            "id": f"{index:032x}",
+            "owner": "approval_casey",
+            "title": "\U0001f600" * 240,
+            "state": "rejected",
+            "revision": "d" * 32,
+            "decided_by": "approval_casey",
+        }
+        for index in range(PAGE_SIZE * 2 + 1)
+    ]
+    query = (
+        f"query Page($after: String) {{ requests(first: {PAGE_SIZE}, after: $after) {{"
+        " edges { node { id owner title state revision decidedBy } }"
+        " pageInfo { hasNextPage endCursor } } }"
+    )
+    runtime, _held = desk(tmp_path, memory, body_bytes=16384)
     with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
         cookie = runtime.identities.login("alex")
-        seen: list[str] = []
-        after: str | None = None
-        while True:
-            variables = {"after": after} if after else None
-            body = post(http, cookie, query, variables).json()
-            edges = body["data"]["requests"]["edges"]
-            start = len(seen)
-            seen.extend(edge["node"]["id"] for edge in edges)
-            for offset, edge in enumerate(edges):
-                resumed = post(http, cookie, query, {"after": edge["cursor"]}).json()
-                got = [
-                    item["node"]["id"] for item in resumed["data"]["requests"]["edges"]
-                ]
-                assert got == ids[start + offset + 1 :][:10]
-                assert "errors" not in resumed
-            if not body["data"]["requests"]["pageInfo"]["hasNextPage"]:
-                break
-            after = edges[-1]["cursor"]
-        refused = post(http, cookie, query, {"after": ids[0]}).json()
-    assert seen == ids
-    assert codes(refused) == {"INVALID"}
-    assert "BUSY" not in json.dumps(refused)
+        first = post(http, cookie, query)
+        token = first.json()["data"]["requests"]["pageInfo"]["endCursor"]
+        second = post(http, cookie, query, {"after": token})
+        empty = post(http, cookie, query, {"after": ""}).json()
+        digits = post(http, cookie, query, {"after": "٥"}).json()
+    opened = first.json()["data"]["requests"]
+    followed = second.json()["data"]["requests"]
+    sizes = (_shipped_bytes(first.content), _shipped_bytes(second.content))
+    node = opened["edges"][0]["node"]
+    assert node["owner"] == node["decidedBy"] == "casey"
+    assert len(node["title"]) == 240
+    assert first.status_code == 200 and second.status_code == 200
+    assert len(opened["edges"]) == len(followed["edges"]) == PAGE_SIZE
+    assert opened["pageInfo"]["hasNextPage"] is True
+    assert followed["pageInfo"]["hasNextPage"] is True
+    assert len(token) == len(followed["pageInfo"]["endCursor"]) == TOKEN_SIZE
+    assert first.text.count(token) == 1
+    assert followed["edges"][0]["node"]["id"] == f"{PAGE_SIZE:032x}"
+    assert max(sizes) <= 16384
+    assert codes(empty) == codes(digits) == {"INVALID"}
+    assert "BUSY" not in json.dumps({"empty": empty, "digits": digits})
 
 
 def test_denied_list_and_resolver_text_stay_off_the_client(tmp_path: Path, caplog):

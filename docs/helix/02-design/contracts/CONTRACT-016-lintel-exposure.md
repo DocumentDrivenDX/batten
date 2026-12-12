@@ -87,13 +87,17 @@ programs for the two reads); the route does not execute that SQL. Its digests,
 including the exposure `source_digest`, are SHA-256 hashes of the values this
 inventory declares. They are not a UMF source tree, a Weft build, or a receipt.
 The exposure lists no record roots, so the route opens a host selected session
-at `request-snapshot-1` around each query, because the ingress requires that
-pin. The desk does not freeze a page. `get` calls `get_request`. `list` calls
-`list_requests` with the requested page size, capped at the native maximum of
-50. Every edge cursor resumes after that row. It is
-not a row id. A cursor inside a page re-reads that page and continues. An
-unusable cursor is INVALID. A denied list is DENIED and does not also return
-BUSY.
+with the ingress pin `request-snapshot-1` around each query. That pin is not a
+database snapshot. The desk does not freeze a page. `get` calls `get_request`.
+`list` calls `list_requests` for at most 13 rows, below the table maximum of
+50, so a page of 240-character titles at four UTF-8 bytes each, plus one
+continuation cursor, fits in the shipped 16384-byte response. Edges have no
+cursor. `pageInfo.endCursor` is the table continuation after the last row's
+primary key, sent once. The next page sends that cursor with the same page
+size. A different size is INVALID. If that row is gone, the next page still
+starts after that key. An empty cursor, a cursor with a non-ASCII digit, or
+any other unusable cursor is INVALID. A denied list is DENIED and does not
+also return BUSY.
 This is not a database transaction. Mutations do not share those reads. A
 later request sees later commits. `HostConfig.selected_capabilities` carries
 the pin only when an exposure is set. The GraphQL body stops at the host

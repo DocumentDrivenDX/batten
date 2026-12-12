@@ -113,13 +113,15 @@ def desk(
     tmp_path: Path,
     memory: Memory | None = None,
     hooks: Mapping[str, Hook] | None = None,
+    *,
+    body_bytes: int = 65536,
 ) -> tuple[LocalRuntime, Memory]:
     memory = memory or Memory()
     definition = replace(application(MODEL, ASSETS), execution=_execution(memory))
     if hooks:
         definition = replace(definition, hooks=hooks)
     runtime = LocalRuntime(
-        definition, LocalSettings(tmp_path, 8820, 4, 30, 65536, 8, 60)
+        definition, LocalSettings(tmp_path, 8820, 4, 30, body_bytes, 8, 60)
     )
     return runtime, memory
 
