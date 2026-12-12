@@ -12,7 +12,7 @@ from batten.contracts import Actor, ExecutionScope, ShutdownReport
 from batten.runtime import Host
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from lintel.ports import ExecutionError, RequestScope
 
@@ -122,9 +122,15 @@ class _ScopedApp:
                 **scope.get("state", {}),
                 self._state_key: authority,
             }
-            remaining = authority.deadline_monotonic - owner.host.services.monotonic()
-            async with asyncio.timeout(remaining):
-                await self.app(request_scope, receive, response.capture)
+            ends = authority.deadline_monotonic
+
+            async def receive_in_time() -> Message:
+                async with asyncio.timeout(ends - owner.host.services.monotonic()):
+                    return await receive()
+
+            # The host ends each operation at the deadline and says how it ended, so
+            # only waiting for the client needs a timer here.
+            await self.app(request_scope, receive_in_time, response.capture)
         except Exception as error:
             failure = _ingress_failure(error)
         finally:

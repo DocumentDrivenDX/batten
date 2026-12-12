@@ -349,12 +349,16 @@ def _pages(origin: str, cookie: str, api: bool) -> list[str]:
             page = _object(body["result"])
             rows, cursor = page["rows"], page["cursor"]
         else:
-            _status, body = _graphql(origin, cookie, PAGE, {"after": cursor})
+            status, body = _graphql(origin, cookie, PAGE, {"after": cursor})
+            assert status == 200
             page = _object(_object(body["data"])["requests"])
             rows, info = page["edges"], _object(page["pageInfo"])
             cursor = info["endCursor"]
             assert info["hasNextPage"] is (cursor is not None)
         assert isinstance(rows, list)
+        if cursor is not None:
+            assert cursor and isinstance(cursor, str)
+            assert len(rows) == (50 if api else PAGE_SIZE)
         found += [str(_object(row if api else row["node"])["id"]) for row in rows]
         if not cursor:
             return found
@@ -394,7 +398,7 @@ def _same_rows(origin: str, alex: str) -> None:
         rows = _pages(origin, cookie, True)
         assert rows == _pages(origin, cookie, False)
         assert (len(rows), set(rows)) == (len(ids), ids)
-    hidden = min(created[0])
+    hidden = _pages(origin, alex, False)[PAGE_SIZE]  # on the second page
     for row in (hidden, MISSING):
         ask: dict[str, object] = {"inputs": {"id": row}}
         status, body = _send(origin, casey, "operations/get", ask)
@@ -402,10 +406,17 @@ def _same_rows(origin: str, alex: str) -> None:
     _same_null(origin, casey, hidden)
     both = PAGE.replace("{ requests", "{ kept: request(id: $id) { id } requests")
     both = both.replace("($after", "($id: ID!, $after")
-    _status, body = _graphql(origin, alex, both, {"id": hidden})
-    assert _object(body["data"])["kept"] == {"id": hidden}
+    status, body = _graphql(origin, alex, both, {"id": hidden})
+    assert (status, _object(body["data"])["kept"]) == (200, {"id": hidden})
     _status, body = _graphql(origin, alex, both, {"id": hidden, "after": "x"})
     assert body["data"] is None and str(body["errors"]).count("message") == 1
+    for key, known in ((f"{0:032x}", 200), (MISSING, 202)):
+        look: dict[str, object] = {
+            "inputs": {"title": "row 0"},
+            "key": key,
+            "phase": "observe",
+        }
+        assert _send(origin, alex, "operations/submit", look)[0] == known
 
 
 @pytest.mark.integration

@@ -208,7 +208,7 @@ class SelectedSession:
 
     async def _serve(self) -> None:
         try:
-            async with asyncio.timeout(self._timeout):
+            async with asyncio.timeout(self._timeout) as opening:
                 context = (
                     cast(
                         PreparedSelectedExecution, self._execution
@@ -217,6 +217,9 @@ class SelectedSession:
                     else self._execution.open_request(self._scope)
                 )
                 async with context:
+                    # Each call ends itself at the scope's deadline. A second timer
+                    # here would cancel the task that reports how it ended.
+                    opening.reschedule(None)
                     self._ready.set()
                     try:
                         await self._stop.wait()

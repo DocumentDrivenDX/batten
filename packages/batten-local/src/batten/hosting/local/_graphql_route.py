@@ -22,7 +22,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from ._exact_route import _ExactRoute, route_path
 from ._graphql_guard import QueryLimit, enforce, parse, query_errors, read_body
 
-_CHANGES = "batten.graphql.changes"  # noted on the request that runs one
+_CHANGES = "batten.graphql.changes"  # keys of changes that may be saved
 
 
 class SessionResolver(Protocol):
@@ -32,6 +32,7 @@ class SessionResolver(Protocol):
 class QueryContext:
     def __init__(self, by_host: Mapping[str, object], record: object, key_id: str):
         self.session: object = None
+        self.changes: list[str] = []
         self.by_host, self.record, self.key_id = by_host, record, key_id
         self.refusal: object = None
 
@@ -106,9 +107,12 @@ async def _command(
     if context.refusal is not None:
         return None
     spec = context.by_host[host_operation]
+    context.changes.append(key)
     try:
         result = await context.session.invoke(spec.ref, arguments, key, None)
     except ExecutionError as error:
+        if error.code != "BUSY":  # a definite refusal: nothing was saved
+            context.changes.clear()
         _fail(info, error)
         return None
     return {
@@ -379,8 +383,6 @@ async def _answer(
         return _error(getattr(error, "code", "BUSY"), 403)
     except (ValueError, StopIteration, getattr(graphql, "GraphQLError")):
         return _error("INVALID", 400)
-    if kind == "mutation":
-        request.scope[_CHANGES].append(kind)
     return await _execute(
         getattr(ingress, "host"),
         execution,
@@ -393,6 +395,7 @@ async def _answer(
         record,
         by_host,
         exposure.key_id,
+        request.scope[_CHANGES],
     )
 
 
@@ -438,8 +441,10 @@ async def _execute(
     record: object,
     by_host: Mapping[str, object],
     key_id: str,
+    changes: list[str],
 ) -> JSONResponse:
     context = QueryContext(by_host, record, key_id)
+    context.changes = changes
     response: JSONResponse | None = None
     try:
         async with host.open_selected_session(

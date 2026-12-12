@@ -24,11 +24,14 @@ STALE = {"table": {"status": "applied", "durability": "committed", "receipt": CO
 
 class Desk(Memory):
     answer: Mapping[str, object] | None = None
+    stall = 0
     http: TestClient
     runtime: Any
 
     async def execute(self, *args: Any, **kwargs: Any) -> Mapping[str, object]:
-        return self.answer or await super().execute(*args, **kwargs)
+        result = self.answer or await super().execute(*args, **kwargs)
+        await asyncio.sleep(self.stall)
+        return result
 
     def post(self, path: str, body: object) -> Any:
         headers = {"origin": ORIGIN, "x-lintel-api": API_DIGEST}
@@ -148,3 +151,37 @@ def test_the_first_refusal_is_the_only_error_and_no_row_leaves(app: Desk) -> Non
         app.answer = answer
         refused = app.ask(READ, id="x" * 65).json()
         assert refused == {"data": None, **_error("INVALID")}
+
+
+@pytest.mark.parametrize("query", ["mutation { missing }", SUBMIT])
+def test_a_change_that_saved_nothing_gets_the_last_check(app: Desk, query: str) -> None:
+    close = app.runtime.host.close_scope
+
+    async def closed(scope: Any) -> Any:
+        app.runtime.identities.sessions.clear()
+        return await close(scope)
+
+    app.runtime.host.close_scope = closed
+    app.answer = {"error": {"code": "DENIED"}}
+    values = {"title": "Saved", "key": KEY} if query == SUBMIT else {}
+    answer = app.ask(query, **values)
+    assert (answer.status_code, answer.json()) == (401, _error("DENIED"))
+
+
+def test_a_stalled_table_is_busy_or_uncertain(app: Desk) -> None:
+    host, app.stall = app.runtime.host, 5
+    host.config = replace(host.config, timeout_seconds=0.1)
+    api = app.post("operations/get", {"inputs": {"id": SEED["id"]}})
+    assert (api.status_code, api.json()["code"]) == (503, "timeout")
+    read = app.ask(READ, id=SEED["id"]).json()
+    assert read == {"data": None, **_error("BUSY")}
+    body = {"inputs": {"title": "Saved"}, "key": KEY}
+    api = app.post("operations/submit", body)
+    assert (api.status_code, api.json()["status"]) == (202, "uncertain")
+    saved = app.ask(SUBMIT, title="Saved", key=KEY)
+    unknown = {"status": "unknown", "invocationKey": KEY, "durability": "unknown"}
+    assert (saved.status_code, saved.json()) == (
+        200,
+        {"data": {"submitRequest": unknown}},
+    )
+    assert len(app.rows) == 3  # both were saved before the stall
