@@ -1,57 +1,354 @@
-"""Re-admitting a new prepared release on an existing local store (`batten run --readmit`)."""
+"""Exercise re-admission through the bundled CLI and its real local PostgreSQL store."""
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
-from batten.umf_postgres.local.prepared import readmit, tables_digest
+from batten.umf_postgres.local.install_plan import write_install_plan
+from batten.umf_postgres.local.prepared import PreparedCommand
+from pgserver.postgres_server import POSTGRES_BIN_PATH
 
-TABLES = ["CREATE TABLE app_data.entry (id text PRIMARY KEY)"]
+NODE = shutil.which("node")
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(NODE is None, reason="requires Node for the local worker"),
+]
+
+CLI = "from batten.hosting.local._cli import main; main()"
+ROOT = Path(__file__).resolve().parents[2]
+FIELDS = "id text PRIMARY KEY, version integer NOT NULL"
+ROW: dict[str, object] = {"id": "example", "version": 7}
+WORKER = """
+import { readFileSync } from 'node:fs';
+const {operation, records, inputs} = JSON.parse(readFileSync(0, 'utf8'));
+const rows = records[0].rows;
+const effects = {
+  remove: [{kind: 'delete', record: 'sharing', key: 'example'}],
+  add: [{kind: 'insert', record: 'sharing', values: {id: 'added', version: 1}}],
+  change: rows[0].version === inputs.expected
+    ? [{kind: 'update', record: 'sharing', key: 'example', values: {version: inputs.expected + 1}}]
+    : [],
+}[operation] ?? [];
+console.log(JSON.stringify({outcome: {ok: true, rows}, effects}));
+"""
 
 
-def store(tmp_path: Path, *, tables: list[str] | None = TABLES) -> Path:
-    data = tmp_path / "store"
-    data.mkdir()
-    (data / "prepared.sha256").write_text("old-digest")
-    if tables is not None:
-        (data / "tables.sha256").write_text(tables_digest(tables))
-    return data
+def release(
+    root: Path,
+    name: str,
+    fields: str,
+    *extra: str,
+    record_fields: tuple[str, ...] = ("id", "version"),
+    rows: Sequence[Mapping[str, object]] | None = None,
+) -> tuple[list[str], list[str]]:
+    document = json.dumps({
+        "id": "example.sharing",
+        "umf": "0.10.0",
+        "title": name,
+        "modules": [
+            {
+                "extensions": {
+                    "umf.actions": {
+                        "actions": [{"id": op} for op in ("remove", "add", "change")]
+                    }
+                }
+            }
+        ],
+    }).encode()
+    value = {
+        "format": "umf.app.local-postgres/1",
+        "sourceSha256": digest(document),
+        "actors": [{"id": "alex", "name": "Alex", "roles": []}],
+        "operations": ["remove", "add", "change"],
+        "records": [{"id": "sharing", "key": "id", "fields": record_fields}],
+        "seed": [
+            {"record": {"element": "sharing"}, "rows": [ROW] if rows is None else rows}
+        ],
+    }
+    members = {
+        "prepared.json": json.dumps(value).encode(),
+        "worker.mjs": WORKER.encode(),
+    }
+    manifest = json.dumps({
+        "format": "batten.bundle/2",
+        "application": {
+            "id": "example.sharing",
+            "sha256": digest(document),
+            "path": "application.umf.json",
+        },
+        "prepared": {path: digest(body) for path, body in members.items()},
+    }).encode()
+    archive = root / f"{name}.bab"
+    with ZipFile(archive, "w") as bundle:
+        for path, body in {
+            "manifest.json": manifest,
+            "application.umf.json": document,
+            **members,
+        }.items():
+            bundle.writestr(path, body)
+    ddl = (
+        f"CREATE TABLE app_data.sharing ({fields})",
+        "GRANT USAGE ON SCHEMA app_data TO batten_guard_runner",
+        "GRANT SELECT ON app_data.sharing TO batten_guard_runner",
+        *extra,
+    )
+    plan = root / f"{name}.json"
+    raw = write_install_plan(PreparedCommand(digest(manifest), value), ddl)
+    plan.write_bytes(raw)
+    return (
+        [
+            "run",
+            str(archive),
+            "--data",
+            str(root / "store"),
+            "--operation",
+            "snapshot",
+            "--actor",
+            "alex",
+        ],
+        [
+            "--prepared-sha256",
+            digest(manifest),
+            "--postgres-install",
+            str(plan),
+            "--postgres-install-sha256",
+            digest(raw),
+        ],
+    )
 
 
-def test_a_release_with_the_same_tables_is_admitted_and_keeps_the_store(
+def digest(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def command(args: list[str], script: str = CLI) -> list[str]:
+    return [sys.executable, "-c", script, *args]
+
+
+def environment() -> dict[str, str]:
+    assert NODE is not None
+    return {
+        "PATH": os.pathsep.join((str(Path(NODE).parent), os.defpath)),
+        "PYTHONPATH": os.pathsep.join(
+            str(ROOT / path)
+            for path in (
+                "packages/batten-local/src",
+                "packages/batten/src",
+                "packages/batten-storage/src",
+            )
+        ),
+    }
+
+
+def run(args: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        command(args), env=environment(), capture_output=True, text=True, timeout=30
+    )
+
+
+def snapshot(args: list[str]) -> list[dict[str, object]]:
+    result = run(args)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return json.loads(result.stdout.splitlines()[-1])["result"]["rows"]
+
+
+@pytest.fixture
+def old(tmp_path: Path) -> list[str]:
+    args, pins = release(tmp_path, "old", FIELDS)
+    assert snapshot([*args, "--init", *pins]) == [ROW]
+    return args
+
+
+def test_optional_field_and_new_table_keep_sharing_identity_and_version(
     tmp_path: Path,
+    old: list[str],
 ) -> None:
-    data = store(tmp_path)
-    (data / "pgdata").mkdir()
-    readmit(data, "new-digest", list(TABLES))
-    assert (data / "prepared.sha256").read_text() == "new-digest"
-    assert (data / "pgdata").is_dir()
-    assert not (data / "prepared.sha256.new").exists()
+    new, pins = release(
+        tmp_path,
+        "new",
+        FIELDS + ", note text",
+        "CREATE TABLE app_data.team (id text PRIMARY KEY, sharing_id text REFERENCES app_data.sharing(id))",
+        "GRANT UPDATE (note) ON app_data.sharing TO batten_guard_runner",
+        record_fields=("id", "version", "note"),
+    )
+    refused = run([*new, "--readmit", *pins[:-1], "0" * 64])
+    assert "trusted PostgreSQL install plan digest differs" in refused.stderr
+    refused = run([*new, "--readmit", pins[0], "0" * 64, *pins[2:]])
+    assert "supply its manifest digest" in refused.stderr
+    assert snapshot(old) == [ROW]
+    migrated = run([*new, "--readmit", *pins])
+    assert migrated.returncode == 0, migrated.stdout + migrated.stderr
+    assert (
+        f"Readmit {pins[1]}: add table team, add field sharing.note" in migrated.stdout
+    )
+    assert snapshot(new) == [{**ROW, "note": None}]
+    assert "installed release digest differs" in run(old).stderr
+    _, old_pins = release(tmp_path, "old", FIELDS)
+    downgrade = run([*old, "--readmit", *old_pins])
+    assert downgrade.returncode == 1
+    assert "sharing.note: field was removed or renamed" in downgrade.stderr
+    assert snapshot(new) == [{**ROW, "note": None}]
+    pending = operation(new, "change", '{"expected":7}')
+    assert run(pending).returncode == 0
+    assert snapshot(new) == [{**ROW, "version": 8, "note": None}]
 
 
-def test_a_release_that_changes_the_tables_is_refused(tmp_path: Path) -> None:
-    data = store(tmp_path)
-    with pytest.raises(ValueError, match="changes the tables"):
-        readmit(data, "new-digest", [*TABLES, "CREATE TABLE app_data.other ()"])
-    assert (data / "prepared.sha256").read_text() == "old-digest"
+def test_default_and_unchanged_tables(tmp_path: Path, old: list[str]) -> None:
+    new, pins = release(
+        tmp_path, "default", FIELDS + ", visibility text DEFAULT 'private' NOT NULL"
+    )
+    expected = [{**ROW, "visibility": "private"}]
+    assert snapshot([*new, "--readmit", *pins]) == expected
+    same, pins = release(
+        tmp_path, "same", FIELDS + ", visibility text DEFAULT 'private' NOT NULL"
+    )
+    assert snapshot([*same, "--readmit", *pins]) == expected
 
 
-def test_a_store_without_a_table_digest_is_refused(tmp_path: Path) -> None:
-    data = store(tmp_path, tables=None)
-    with pytest.raises(ValueError, match="records no table digest"):
-        readmit(data, "new-digest", list(TABLES))
-    assert (data / "prepared.sha256").read_text() == "old-digest"
+@pytest.mark.parametrize(
+    ("fields", "diagnostic"),
+    [
+        ("id text PRIMARY KEY", "sharing.version: field was removed or renamed"),
+        (
+            "id text PRIMARY KEY, revision integer NOT NULL",
+            "sharing.version: field was removed or renamed",
+        ),
+        ("id text PRIMARY KEY, version text NOT NULL", "sharing.version: field type"),
+        (
+            FIELDS + ", note text NOT NULL",
+            "sharing.note: new required field has no default",
+        ),
+        (
+            FIELDS + ", CHECK (version > 7)",
+            "sharing.version: key or constraint changed",
+        ),
+        (
+            "id text NOT NULL, version integer NOT NULL PRIMARY KEY",
+            "sharing.id: key or constraint changed",
+        ),
+        (
+            FIELDS + ", rank integer DEFAULT 0 NOT NULL CHECK (rank > 0)",
+            "sharing.rank: existing rows violate",
+        ),
+    ],
+)
+def test_refused_changes_leave_the_old_build_usable(
+    tmp_path: Path,
+    old: list[str],
+    fields: str,
+    diagnostic: str,
+) -> None:
+    new, pins = release(tmp_path, "refused", fields)
+    result = run([*new, "--readmit", *pins])
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert diagnostic in result.stderr
+    assert snapshot(old) == [ROW]
 
 
-def test_an_uninitialized_store_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="initialization required"):
-        readmit(tmp_path, "new-digest", list(TABLES))
-    assert not (tmp_path / "prepared.sha256").exists()
+KILL_SCRIPT = """
+import time
+from pathlib import Path
+from batten.umf_postgres.local import app_worker
+
+def pause():
+    print("kill here", flush=True)
+    time.sleep(60)
+
+if sys.argv.pop(1) == "before":
+    replace = Path.replace
+    def interrupted(self, target):
+        result = replace(self, target)
+        if self.name == "prepared.sha256.new":
+            pause()
+        return result
+    Path.replace = interrupted
+else:
+    readmit = app_worker.AppWorkerPostgres._readmit
+    def interrupted(self, ddl):
+        readmit(self, ddl)
+        pause()
+    app_worker.AppWorkerPostgres._readmit = interrupted
+"""
 
 
-def test_the_table_digest_depends_on_every_statement_and_its_order() -> None:
-    a, b = "CREATE TABLE a ()", "CREATE TABLE b ()"
-    assert tables_digest([a, b]) == tables_digest([a, b])
-    assert tables_digest([a, b]) != tables_digest([b, a])
-    assert tables_digest([a]) != tables_digest([a, b])
+@pytest.fixture
+def crash_store(tmp_path: Path, old: list[str]) -> Iterator[tuple[Path, list[str]]]:
+    yield tmp_path, old
+    # SIGKILL leaves a stale client PID in pgserver's handle registry. Stop this
+    # fixture's server explicitly if the recovery client did not stop it.
+    pgdata = tmp_path / "store" / "pgdata"
+    if (pgdata / "postmaster.pid").exists():
+        subprocess.run(
+            [str(POSTGRES_BIN_PATH / "pg_ctl"), "-w", "stop", "-D", str(pgdata)],
+            check=True,
+            timeout=30,
+            capture_output=True,
+        )
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_killed_process_leaves_one_complete_release(
+    crash_store: tuple[Path, list[str]], when: str
+) -> None:
+    tmp_path, old = crash_store
+    new, pins = release(tmp_path, "new", FIELDS + ", note text")
+    child = subprocess.Popen(
+        command([when, *new, "--readmit", *pins], "import sys\n" + KILL_SCRIPT + CLI),
+        env=environment(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    assert child.stdout is not None
+    try:
+        assert child.stdout.readline().startswith("Readmit ")
+        assert child.stdout.readline().strip() == "kill here"
+    finally:
+        child.kill()
+        child.communicate(timeout=30)
+    if when == "before":
+        assert snapshot(old) == [ROW]
+        assert "installed release digest differs" in run(new).stderr
+        assert snapshot([*new, "--readmit", *pins]) == [{**ROW, "note": None}]
+    else:
+        assert snapshot(new) == [{**ROW, "note": None}]
+        assert "installed release digest differs" in run(old).stderr
+
+
+def operation(args: list[str], name: str, inputs: str = "{}") -> list[str]:
+    call = [*args]
+    call[call.index("snapshot")] = name
+    return [*call, "--key", "a" * 32, "--inputs", inputs]
+
+
+def test_snapshot_cap_also_blocks_a_fresh_delete(tmp_path: Path) -> None:
+    args, pins = release(
+        tmp_path,
+        "full",
+        FIELDS,
+        rows=[ROW, *({"id": str(i), "version": 1} for i in range(999))],
+    )
+    assert len(snapshot([*args, "--init", *pins])) == 1000
+    adding = operation(args, "add")
+    added = run(adding)
+    assert added.returncode == 0, added.stdout + added.stderr
+    full = run(args)
+    assert full.returncode == 1
+    assert json.loads(full.stdout)["status"] == "unavailable"
+    delete = operation(args, "remove")
+    delete[delete.index("--key") + 1] = "b" * 32
+    outcome = run(delete)
+    assert outcome.returncode == 1
+    assert json.loads(outcome.stdout)["status"] == "uncertain"
+    replay = run(adding)
+    assert replay.returncode == 0
+    assert json.loads(replay.stdout)["result"]["status"] == "recovered"

@@ -21,13 +21,14 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from . import _effects, _emit, _sets, settled
+from ._admission import AdmittedPostgres
 from ._effects import Reply, parse_reply
 from ._gate import refused_staging
 from ._instant import parse_instant
 from ._outcome import FAILURES, refused, replayed, result
 from ._receipts import admit_issued, capabilities, prune_sync
 from ._rowwrite import write_row
-from .prepared import GuardedPostgres, PreparedCommand
+from .prepared import PreparedCommand
 
 _MAX_MESSAGE = 4 * 1024 * 1024
 MULTI_FORMAT = "umf.app.local-postgres/2"
@@ -45,7 +46,7 @@ class _Rejected(Exception):
         self.code, self.index, self.phase, self.effect = code, index, phase, effect
 
 
-class AppWorkerPostgres(GuardedPostgres):
+class AppWorkerPostgres(AdmittedPostgres):
     installs_outbox = True  # a hosted worker links the outbox the store migrations made
     target = _emit.TARGET
 
@@ -119,11 +120,13 @@ class AppWorkerPostgres(GuardedPostgres):
         if self.channels and self.installs_outbox:
             _emit.install(connection, self.channels)
 
-    def _prepare(self) -> None:
-        super()._prepare()
+    def _verify_profile(self, db: psycopg.Connection[Any]) -> None:
+        if db.execute(
+            "SELECT to_regclass('batten_guard.receipt_horizon') IS NOT NULL"
+        ).fetchone() != (self.multi,):
+            raise ValueError("installed worker receipt profile differs")
         if self.channels:
-            with psycopg.connect(self._uri) as connection:
-                _emit.verify(connection, self.target)
+            _emit.verify(db, self.target)
 
     def _grant_mutations(self, connection: psycopg.Connection[Any]) -> None:
         # The local worker operates only on its dedicated application schema.

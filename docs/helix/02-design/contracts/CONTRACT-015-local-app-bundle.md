@@ -161,7 +161,8 @@ requires both. The local host compares the approved SQL's PostgreSQL catalog
 with the installed catalog and uses the same forward-only transactional approach
 as deployed stores. DDL and the new release pin commit in the same PostgreSQL
 transaction. Older stores adopt their current file pin before their first
-re-admission. After an additive upgrade, a plain start with the old bundle
+re-admission. Batten versions that only understand the file pin refuse a
+database-managed store. After an additive upgrade, a plain start with the old bundle
 refuses on its release pin and re-admitting it refuses on the missing table or
 field. To return to the earlier schema, restore a pre-upgrade backup.
 

@@ -77,24 +77,6 @@ def tables_digest(steps: Sequence[str]) -> str:
     return hashlib.sha256(json.dumps(steps).encode()).hexdigest()
 
 
-def readmit(data: Path, digest: str, steps: Sequence[str]) -> None:
-    """Admit a new prepared release on an initialized store whose tables it leaves as they
-    are: the store keeps its rows, and later starts compare against `digest`. A release
-    that changes the tables is refused, since a local store has no migrations."""
-    installed, tables = data / "prepared.sha256", data / "tables.sha256"
-    if not installed.is_file():
-        raise ValueError("explicit prepared initialization required; use --init")
-    if not tables.is_file():
-        raise ValueError("this store records no table digest; initialize a fresh store")
-    if tables.read_text() != tables_digest(steps):
-        raise ValueError(
-            "the new release changes the tables; a local store cannot migrate yet"
-        )
-    pending = data / "prepared.sha256.new"
-    pending.write_text(digest)
-    pending.replace(installed)
-
-
 def _seed(connection: psycopg.Connection[Any], command: PreparedCommand) -> None:
     for record in command.value["seed"]:
         table = sql.Identifier("app_data", record["record"]["element"])
@@ -117,12 +99,6 @@ class GuardedPostgres:
         if not ddl:
             raise ValueError("an approved PostgreSQL installation plan is required")
         await settled(lambda: self._initialize(ddl))
-
-    async def readmit(self, *, ddl: Sequence[str]) -> None:
-        """Admit this release on the existing store when its tables are unchanged."""
-        if not ddl:
-            raise ValueError("an approved PostgreSQL installation plan is required")
-        await settled(lambda: readmit(self.data, self.command.digest, ddl))
 
     def _initialize(self, ddl: Sequence[str]) -> None:
         self.data.mkdir(parents=True, mode=0o700)
