@@ -122,7 +122,7 @@ and [US-005 embedding](https://github.com/DocumentDrivenDX/lintel/blob/main/docs
 acceptance slices. UI-13 is partly built: the adapter ships, and the approval desk serves five
 hand-written operations through it
 ([CONTRACT-016](../../02-design/contracts/CONTRACT-016-lintel-exposure.md)). A browser
-cannot use that route after login yet, and relationships, a prepared API document and the
+can use that route after login, but a page for it, relationships, a prepared API document and the
 TypeScript client are not built. SD-009 designs typed reads from the
 browser first, then says how changes and relationships follow.
 
