@@ -146,12 +146,25 @@ For first use, pass --init, the independently reviewed SHA-256 of
 manifest.json via --prepared-sha256, and the approved install plan via
 --postgres-install with its digest in --postgres-install-sha256. The local store records that admission.
 Afterward, batten run FILE starts the app on loopback using the installed
-admission. A changed manifest requires a separate local initialization, or
-re-admission: `--readmit` with the new manifest's reviewed digest admits it on the
-existing store when its table deployment is unchanged. Initialization records the
-deployment's SHA-256 beside the store (`tables.sha256`); re-admission compares the new
-release's deployment with it and refuses any change, since a local store has no
-migrations. The store keeps its rows, and later starts use the new digest.
+admission. Stop the running host before re-admission. Use `--readmit` with the
+new manifest's reviewed digest and the approved PostgreSQL install plan and its
+digest. The host prints the proposed additions and the release digest before
+applying them. A build may leave the tables unchanged, add a table, or add a
+nullable field or a required field with a storage default. Existing tables,
+fields, types, keys and rules must be preserved. Refusals identify the affected
+table and, where applicable, field. New tables start empty. Existing rows keep
+their keys and version fields, with null or the declared default for added fields.
+
+The local worker's install plan contains SQL for `app_data` and has no UMF
+migration history or installation reference. The deployed UMF migration runner
+requires both. The local host compares the approved SQL's PostgreSQL catalog
+with the installed catalog and uses the same forward-only transactional approach
+as deployed stores. DDL and the new release pin commit in the same PostgreSQL
+transaction. Older stores adopt their current file pin before their first
+re-admission. After an additive upgrade, a plain start with the old bundle
+refuses on its release pin and re-admitting it refuses on the missing table or
+field. To return to the earlier schema, restore a pre-upgrade backup.
+
 Bundled worker execution is limited to this explicitly trusted local profile.
 
 ### Hooks and capabilities in a bundled app
@@ -176,7 +189,7 @@ case; both are checked before any directory is named. Any other declared capabil
 refuses start.
 
 Everything that can refuse the release (storage names, profile, hooks, composition) runs
-before the store is admitted to it: a refused release leaves `prepared.sha256` as it was,
+before the store is admitted to it: a refused release preserves the admitted digest,
 and a `--init` that cannot finish removes the store it made. Storage directories are made
 only by `--init` and `--readmit`; an ordinary start refuses a missing one rather than
 opening an empty store. `--profile` and `--allow-ungated-network` are refused on a plain
