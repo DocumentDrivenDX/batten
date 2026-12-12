@@ -122,4 +122,10 @@ exception is logged on the server and returned as `BUSY`.
 1. Resolved for this mount: `/apps/approval-desk/graphql` exposes `list`, `get`,
    `submit`, `edit` and `decide`. A prepared API 5 document, Relay global IDs
    and a TypeScript Relay client are not part of it.
-2. Whether exposure becomes a capability applications can require, with an interface ID.
+2. Proposed in [SD-009](../solution-designs/SD-009-browser-graphql-client.md), not built: serve
+   this route at `/apps/approval-desk/api/graphql` so the login cookie reaches it, turn off
+   introspection, make `api_digest` the SHA-256 of the schema, and answer a read whole or not at
+   all. Known faults until then: repeated fragments are not counted, so a small query from a
+   signed-in caller can hold the host; one answer can hold rows and a refusal; and a stale edit
+   or decision (`precondition_failed`, `stale_or_denied`) is reported as `BUSY`.
+3. Whether exposure becomes a capability applications can require, with an interface ID.

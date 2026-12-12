@@ -591,11 +591,12 @@
       "tests": [
         "tests/runtime/test_lintel_host.py",
         "tests/d1/test_d1_lintel.py",
-        "tests/local/test_approval_graphql.py"
+        "tests/local/test_approval_graphql.py",
+        "tests/local/test_approval_graphql_install.py"
       ],
       "gaps": [
         "Both the PostgreSQL and D1 paths pin and are tested against `lintel-api==0.1.0a8` (the D1 path requires it); 0.1.0a6 is no longer tested.",
-        "The approval desk mounts list, get, submit, edit and decide at /apps/approval-desk/graphql through LintelExecution when the extra imports. A lintel.prepared-api/5 document and the TypeScript Relay client are not built (see ROADMAP). The mount tests use an in-memory table, not PostgreSQL."
+        "The approval desk mounts list, get, submit, edit and decide at /apps/approval-desk/graphql through LintelExecution when the extra imports. A lintel.prepared-api/5 document and the TypeScript Relay client are not built (see ROADMAP). A page cannot use the route after login (SD-009 proposes how), and a stale edit or decision is reported as `BUSY`. Most mount tests use an in-memory table; one integration test reads, pages and submits on PostgreSQL through an installed wheel."
       ]
     },
     {
