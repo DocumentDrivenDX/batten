@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Generator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -375,3 +375,64 @@ def test_job_command_refuses_without_the_approved_environment(
     ])
     assert code == 2
     assert "environment approval digest differs" in capsys.readouterr().err
+
+
+def test_job_command_runs_the_function_as_the_batch_identity_with_a_stable_key(
+    admitted: tuple[Deployment, Path, Path, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _, archive, directory, approval = admitted
+    provider = Provider()
+
+    class FabricatedConnection:
+        conninfo = ""
+        async_password = None
+
+    @contextmanager
+    def fabricated_stage(
+        _deployment: Deployment, _database: object
+    ) -> Generator[tuple[Provider, Path], None, None]:
+        yield provider, tmp_path
+
+    monkeypatch.setattr("batten.hosting.databricks.__main__.stage", fabricated_stage)
+    monkeypatch.setattr(
+        "batten.hosting.databricks.__main__.connection_for",
+        lambda _binding: FabricatedConnection(),
+    )
+    monkeypatch.setenv("BATTEN_ENVIRONMENT_SHA256", approval)
+    monkeypatch.setenv("BATTEN_POSTGRES_RESOURCE", "postgres:example/app")
+    monkeypatch.setenv("BATTEN_AUDIT_DIRECTORY", str(tmp_path / "audit"))
+    argv = [
+        str(archive),
+        str(directory),
+        "--function",
+        "submit",
+        "--inputs",
+        '{"n": 1}',
+        "--run-key",
+        "run-42",
+    ]
+    # A succeeded job exits 0 and prints its one bounded summary line.
+    assert job_command(argv) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "succeeded",
+        "code": "nope",
+    }
+    assert job_command(argv) == 0
+    capsys.readouterr()
+    (first, second) = provider.calls
+    # The job runs as the bound service principal, as a batch actor, never as a person.
+    assert first.actor == Actor(SP, session=SP_ID, kind="batch")
+    assert second.actor == first.actor
+    # Two runs of one request replay one receipt: the same invocation key both times.
+    assert first.key == second.key
+    assert first.key == invocation_key(
+        request_from("submit", '{"n": 1}', "run-42", "", "")
+    )
+    assert len(first.key or "") == 32
+    # A failed job exits 1: `execute_job` returns 0 only for a succeeded outcome.
+    provider.status = "failed"
+    assert job_command(argv) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "failed"
