@@ -18,7 +18,7 @@ ddx:
 
 # SD-009: Reading through GraphQL in the browser, with a generated TypeScript client
 
-**Status**: Design for approval. Jobs 1 to 5 in section 6 are built; 6 and 7 are not. "Today"
+**Status**: Design for approval. Jobs 1 to 6 in section 6 are built. Job 7 remains. "Today"
 means behaviour run on 2026-12-12, before job 1, with the desk's in-memory table.
 
 ## 1. Scope
@@ -136,7 +136,8 @@ does not cover limits or row rules.
 **Compiler.** Relay's, pinned at 21.0.1 and used only when building, because UI-13 names Relay and slice 3
 can keep the same documents; no Relay code reaches the page.
 
-It reads `web/documents.ts` and writes one typed file per query to `web/generated/`, which is committed.
+It reads `web/documents.ts` and writes one typed file per query to `web/generated/`, which is committed. After editing the schema or documents, run `uv run python scripts/graphql_client.py`
+to regenerate the queries and schema digest.
 A small `fetch` function in `web/graphql.ts` sends the text. This was tried on today's
 schema: both reads compile, `tsc` and `oxlint` pass, and the bundle holds no `relay-runtime`.
 Relay's own paging is refused because the schema has no edge cursors, so paging passes `after`.
