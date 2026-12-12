@@ -32,6 +32,7 @@ async function shows(page: Page, actor: string, text: string): Promise<void> {
   await expect(page.locator('#notice')).toHaveText(text);
   await expect(page.locator('#actor')).toHaveValue(actor);
 }
+const front = (page: Page): Promise<boolean> => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 const rows = (page: Page) => page.locator('#requests strong');
 const pending = (page: Page): Promise<string | null> => page.evaluate(() => localStorage.getItem('batten.approval.pending.alex'));
 
@@ -61,9 +62,12 @@ test('a change or read for the person before is refused and the tab follows', as
   await shows(second, 'alex', CHANGED);
   // A tab that comes to the front asks who is signed in.
   await choose(second, 'casey');
+  for (const draft of ['#title', '#edit-title']) await first.locator(draft).fill('Fabricated draft');
   calls.length = 0;
-  await first.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await front(first);
   await shows(first, 'casey', CHANGED);
+  await expect(first.locator('#title')).toHaveValue('');
+  await expect(first.locator('#edit-title')).toHaveValue('Fabricated by Casey');
   await expect(rows(first)).toHaveText('Fabricated by Casey');
   expect(calls).toEqual(['session undefined 200', 'session undefined 200', 'list casey 200']);
 });
@@ -91,5 +95,30 @@ test('an unconfirmed change survives a check refused for another person', async 
   await first.locator('#observe').click();
   await shows(first, 'alex', 'The original outcome is confirmed.');
   await expect(rows(first).filter({hasText: 'Fabricated lost answer'})).toHaveCount(1);
+  expect(await pending(first)).toBeNull();
+});
+
+test('a lost answer still lets the tab follow, and a refused check keeps the change', async ({browser}) => {
+  const {first, second} = await tabs(browser);
+  await choose(first, 'alex');
+  await first.route(SUBMIT, async route => {
+    await route.fetch();
+    await choose(second, 'casey');
+    await front(first);
+    await route.abort('failed');
+  }, {times: 1});
+  await submit(first, 'Fabricated during a switch');
+  await shows(first, 'casey', CHANGED + KEPT);
+  await expect(first.locator('#requests')).not.toContainText('Alex');
+  const kept = await pending(first);
+  expect(kept).toContain('Fabricated during a switch');
+  // The same person, but the check is refused.
+  await choose(first, 'alex');
+  await first.route(SUBMIT, route => route.fulfill({status: 403, json: {status: 'denied', code: 'DENIED'}}), {times: 1});
+  await first.locator('#observe').click();
+  await shows(first, 'alex', 'The original outcome is still not confirmed. Check it again before doing anything else.');
+  expect(await pending(first)).toBe(kept);
+  await first.locator('#observe').click();
+  await shows(first, 'alex', 'The original outcome is confirmed.');
   expect(await pending(first)).toBeNull();
 });

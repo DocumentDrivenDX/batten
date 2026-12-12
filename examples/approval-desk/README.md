@@ -22,7 +22,10 @@ thumbnail, with separate API and cookie paths. Use separate browser
 profiles to inspect a request as Blake and then edit it as Alex. Blake's stale
 decision is refused; refresh and inspect before deciding again. A lost mutation
 response retains its original key; **Check original outcome** queries the native
-receipt rather than silently creating another command.
+receipt rather than silently creating another command. Until that is settled the
+change, with its text, stays in the browser's `localStorage`. The page shows it only
+to the person who sent it, but anyone using the same browser profile can read it.
+This is a local demo: nothing isolates that storage.
 
 `approval-init` explicitly creates a new dedicated PostgreSQL 18 pgserver cluster
 under `.local/approval`. It refuses an existing data directory. Ordinary startup

@@ -20,6 +20,7 @@ let pending: Call | null = null;
 let epoch = 0;
 let busy = false;
 let needsRefresh = false;
+let lookAgain = false;
 const PENDING = 'batten.approval.pending.';
 
 function message(text: string, error = false): void {
@@ -200,6 +201,10 @@ function refused(outcome: Outcome): void {
   explain(outcome);
 }
 
+function unconfirmed(owner: string): string {
+  return `The earlier change is still not confirmed. Sign in as ${person(owner)} to check it.`;
+}
+
 async function settle(call: Call, outcome: Outcome, first: boolean, owner: string): Promise<void> {
   if (outcome.status === 'succeeded') {
     savePending(null); message(first ? 'The current record has been saved.' : 'The original outcome is confirmed.');
@@ -207,8 +212,10 @@ async function settle(call: Call, outcome: Outcome, first: boolean, owner: strin
     await load('Your change was saved.');
     return;
   }
-  const note = first ? 'The change was not saved.' : `The earlier change is still not confirmed. Sign in as ${person(owner)} to check it.`;
-  if (!await follow(outcome, note)) refused(outcome);
+  if (await follow(outcome, first ? 'The change was not saved.' : unconfirmed(owner))) return;
+  // A refused check says nothing about the change. Only its receipt, which shows no effect, does.
+  if (first || outcome.code === 'stale_or_denied') refused(outcome);
+  else message('The original outcome is still not confirmed. Check it again before doing anything else.', true);
 }
 
 async function mutate(call: Call, phase = 'invoke'): Promise<void> {
@@ -220,7 +227,7 @@ async function mutate(call: Call, phase = 'invoke'): Promise<void> {
     if (first && REFUSED.includes(outcome.status)) forget(owner, call);
     if (current === epoch) await settle(call, outcome, first, owner);
   } catch {if (current === epoch) message('The response was lost. Check the original outcome; do not submit a new command.', true);}
-  finally {if (current === epoch) {busy = false; render();}}
+  finally {if (current === epoch) {busy = false; ready();}}
 }
 
 function restorePending(): void {
@@ -253,19 +260,34 @@ async function arrive(chosen: string, note?: string): Promise<void> {
 // Clear the page, log in as `chosen` if given, then show whoever the session says is signed in.
 async function enter(chosen = '', note?: string): Promise<void> {
   const current = ++epoch;
-  busy = false; actor = null; records = []; selected = null; pending = null; needsRefresh = false;
+  busy = false; actor = null; records = []; selected = null; pending = null; needsRefresh = false; lookAgain = false;
+  element<HTMLTextAreaElement>('#title').value = ''; // An edit draft goes with the detail.
   actorSelect.disabled = true; notice.hidden = true; requests.setAttribute('aria-busy', 'false'); render();
   try {await arrive(chosen, note);}
   catch {if (current === epoch) fail((chosen ? 'This local identity is unavailable. ' : 'Start the local host to use this app. ') + (note || ''));}
-  finally {if (current === epoch) {actorSelect.disabled = false; render();}}
+  finally {if (current === epoch) {actorSelect.disabled = false; ready();}}
 }
 
-// Another tab may have signed in or out. A change in flight gets its own answer.
+// What to tell a person whose view is replaced; nothing if nobody was signed in.
+function left(): string | undefined {
+  if (!actor) return undefined;
+  return pending ? unconfirmed(actor.id) : '';
+}
+
+function ready(): void {
+  render();
+  if (lookAgain) void look();
+}
+
+// Another tab may have signed in or out. While this page is busy, the question waits.
 async function look(): Promise<void> {
-  if (document.hidden || actorSelect.disabled || busy) return;
+  lookAgain = busy || actorSelect.disabled;
+  if (document.hidden || lookAgain) return;
   const current = epoch;
   const value = await session().catch(() => actor); // The next request reports a host that is down.
-  if (current === epoch && !busy && value?.id !== actor?.id) await enter('', actor ? '' : undefined);
+  if (current !== epoch || value?.id === actor?.id) return;
+  if (busy) lookAgain = true;
+  else await enter('', left());
 }
 
 actorSelect.addEventListener('change', () => void enter(actorSelect.value));
