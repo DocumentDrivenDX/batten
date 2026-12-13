@@ -110,8 +110,20 @@ cursor. `pageInfo.endCursor` is the table continuation after the last row's
 primary key, sent once. The next page sends that cursor with the same page
 size. A different size is INVALID. If that row is gone, the next page still
 starts after that key. An empty cursor, a cursor with a non-ASCII digit, or
-any other unusable cursor is INVALID. A denied list is DENIED and does not
-also return BUSY.
+any other unusable cursor is INVALID. A read is whole or
+refused: after any refusal or failure `data` is null and the first refusal is the
+only error. A refusal means the same as on the HTTP API
+([names](../solution-designs/SD-009-browser-graphql-client.md#4-what-an-answer-may-contain)).
+If the session ends before a read's answer is sent, the answer is 401 `DENIED`
+with no data. A change that may be saved skips that last check, so it is still reported.
+A change with no definite outcome, such as a timeout, normally answers HTTP 200
+with `{"status": "unknown", "invocationKey": <the key sent>, "durability":
+"unknown"}`, but it can also end in an error or a lost answer. After any error, lost
+answer, or unknown result for a change, look it up before sending it again: post the
+original inputs and invocation key with `"phase": "observe"` to
+`/api/operations/{operation}`. If you retry, reuse the same inputs and key. The
+lookup never runs the change: 200 `succeeded` means saved, 202 `uncertain` means not
+confirmed yet.
 This is not a database transaction. Mutations do not share those reads. A
 later request sees later commits. `HostConfig.selected_capabilities` carries
 the pin only when an exposure is set. The GraphQL body stops at the host
@@ -134,7 +146,4 @@ the schema does not accept are one `INVALID` error without the library's text.
 1. Resolved for this mount: `/apps/approval-desk/api/graphql` exposes `list`, `get`,
    `submit`, `edit` and `decide`. A prepared API 5 document, Relay global IDs
    and a TypeScript Relay client are not part of it.
-2. Proposed in [SD-009](../solution-designs/SD-009-browser-graphql-client.md), not built: answer
-   a read whole or not at all. Known faults until then: one answer can hold rows and a refusal,
-   and a stale edit or decision (`precondition_failed`, `stale_or_denied`) is reported as `BUSY`.
-3. Whether exposure becomes a capability applications can require, with an interface ID.
+2. Whether exposure becomes a capability applications can require, with an interface ID.

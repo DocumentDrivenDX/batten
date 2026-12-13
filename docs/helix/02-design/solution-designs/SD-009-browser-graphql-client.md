@@ -18,7 +18,7 @@ ddx:
 
 # SD-009: Reading through GraphQL in the browser, with a generated TypeScript client
 
-**Status**: Design for approval. Jobs 1 to 3 in section 6 are built; 4 to 7 are not. "Today"
+**Status**: Design for approval. Jobs 1 to 4 in section 6 are built; 5 to 7 are not. "Today"
 means behaviour run on 2026-12-12, before job 1, with the desk's in-memory table.
 
 ## 1. Scope
@@ -88,12 +88,10 @@ the digest is checked after the walk. Job 1 fixes this and should not wait for t
 ## 4. What an answer may contain
 
 **A read is whole or refused.** If any part of a query is refused or fails, `data` is null and the first
-refusal is the only error. Today two reads in one query can return 200 with the first row
-and `DENIED` for the second.
+refusal is the only error.
 
 **Last session check.** After a query finishes and before its answer is sent, the host resolves the cookie
-again. If it no longer gives the same person, the answer is 401 `DENIED` with no data. Today rows are
-sent even if the session ended after the last read. A session that ends after this check cannot recall
+again. If it no longer gives the same person, the answer is 401 `DENIED` with no data. A session that ends after this check cannot recall
 the answer. Changes skip it: a 401 after a saved change would look like "nothing
 happened", and the host already reports `unknown` for a session that ends during one.
 
@@ -113,8 +111,8 @@ fixed keys and so fixed IDs.
 | --- | --- | --- |
 | `denied` | `denied`, `DENIED`, `authority_revoked` | `DENIED` |
 | `denied` | `not_admitted` (the host is stopping) | `API_MISMATCH` |
-| `invalid` | `invalid`, `INVALID`, `invalid_inputs` (today `BUSY`) | `INVALID` |
-| `precondition_failed` | `stale_or_denied` (today `BUSY`), `PRECONDITION_FAILED` | `PRECONDITION_FAILED` |
+| `invalid` | `invalid`, `INVALID`, `invalid_inputs` | `INVALID` |
+| `precondition_failed` | `stale_or_denied`, `PRECONDITION_FAILED` | `PRECONDITION_FAILED` |
 | `precondition_failed` | `CONFLICT` | `CONFLICT`, same meaning |
 | `unavailable` | `limit_exceeded`, `deadline_exceeded` | `LIMIT_EXCEEDED` |
 | `unavailable` | any other | `BUSY` |

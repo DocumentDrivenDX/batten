@@ -21,6 +21,7 @@ from batten.contracts import (
 from batten.runtime._selection import selection_failure
 
 _MAX_PREPARED_CALLS = 256
+GRACE = 10.0
 
 
 class _SelectedSessionHost(Protocol):
@@ -208,7 +209,7 @@ class SelectedSession:
 
     async def _serve(self) -> None:
         try:
-            async with asyncio.timeout(self._timeout):
+            async with asyncio.timeout(self._timeout) as opening:
                 context = (
                     cast(
                         PreparedSelectedExecution, self._execution
@@ -217,6 +218,8 @@ class SelectedSession:
                     else self._execution.open_request(self._scope)
                 )
                 async with context:
+                    # Calls end first, then the ingress, so both can answer.
+                    opening.reschedule((opening.when() or 0) + GRACE)
                     self._ready.set()
                     try:
                         await self._stop.wait()

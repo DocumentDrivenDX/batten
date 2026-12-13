@@ -219,7 +219,7 @@ def _port() -> int:
 def _config(path: Path, port: int) -> None:
     path.write_text(
         f"port = {port}\nmax_concurrency = 4\ntimeout_seconds = 30.0\n"
-        "max_body_bytes = 16384\nmax_sessions = 8\nsession_ttl_seconds = 60.0\n"
+        "max_body_bytes = 16384\nmax_sessions = 8\nsession_ttl_seconds = 600.0\n"
     )
 
 
@@ -306,9 +306,15 @@ def _login(origin: str, actor: str) -> str:
 def _graphql(
     origin: str, cookie: str, query: str, variables: dict[str, object]
 ) -> tuple[int, dict[str, object]]:
+    return _send(origin, cookie, "graphql", {"query": query, "variables": variables})
+
+
+def _send(
+    origin: str, cookie: str, path: str, payload: dict[str, object]
+) -> tuple[int, dict[str, object]]:
     status, raw, _cookie = _request(
-        origin + "/apps/approval-desk/api/graphql",
-        {"query": query, "variables": variables},
+        origin + "/apps/approval-desk/api/" + path,
+        payload,
         {
             "content-type": "application/json",
             "origin": origin,
@@ -320,7 +326,7 @@ def _graphql(
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError as error:
-        raise AssertionError(f"graphql {status} {raw[:240]!r}") from error
+        raise AssertionError(f"{path} {status} {raw[:240]!r}") from error
     assert isinstance(parsed, dict)
     body = parsed
     return status, body
@@ -332,22 +338,35 @@ def _object(value: object) -> dict[str, object]:
     return value
 
 
-def _ids(page: dict[str, object]) -> set[str]:
-    edges = page["edges"]
-    if not isinstance(edges, list):
-        raise AssertionError(type(edges).__name__)
-    found: set[str] = set()
-    for edge in edges:
-        row_id = _object(_object(edge)["node"])["id"]
-        if not isinstance(row_id, str):
-            raise AssertionError(type(row_id).__name__)
-        found.add(row_id)
-    return found
+def _pages(origin: str, cookie: str, api: bool) -> list[str]:
+    """Every request ID in order, through the API or GraphQL."""
+    found: list[str] = []
+    cursor: object = None
+    while True:
+        if api:
+            ask: dict[str, object] = {"inputs": {}, "cursor": cursor}
+            _status, body = _send(origin, cookie, "operations/list", ask)
+            page = _object(body["result"])
+            rows, cursor = page["rows"], page["cursor"]
+        else:
+            status, body = _graphql(origin, cookie, PAGE, {"after": cursor})
+            assert status == 200
+            page = _object(_object(body["data"])["requests"])
+            rows, info = page["edges"], _object(page["pageInfo"])
+            cursor = info["endCursor"]
+            assert info["hasNextPage"] is (cursor is not None)
+        assert isinstance(rows, list)
+        if cursor is not None:
+            assert cursor and isinstance(cursor, str)
+            assert len(rows) == (50 if api else PAGE_SIZE)
+        found += [str(_object(row if api else row["node"])["id"]) for row in rows]
+        if not cursor:
+            return found
 
 
-def _seed(origin: str, cookie: str) -> set[str]:
+def _seed(origin: str, cookie: str, keys: range) -> set[str]:
     created: set[str] = set()
-    for index in range(PAGE_SIZE + 1):
+    for index in keys:
         key = f"{index:032x}"
         status, body = _graphql(
             origin, cookie, SUBMIT, {"title": f"row {index}", "key": key}
@@ -362,24 +381,6 @@ def _seed(origin: str, cookie: str) -> set[str]:
     return created
 
 
-def _past(origin: str, cookie: str, created: set[str]) -> str:
-    status, first = _graphql(origin, cookie, PAGE, {"after": None})
-    page = _object(_object(first["data"])["requests"])
-    seen = _ids(page)
-    info = _object(page["pageInfo"])
-    token = info["endCursor"]
-    if status != 200 or len(seen) != PAGE_SIZE or info["hasNextPage"] is not True:
-        raise AssertionError((status, len(seen), info))
-    if not isinstance(token, str) or not token or not seen <= created:
-        raise AssertionError(token)
-    status, second = _graphql(origin, cookie, PAGE, {"after": token})
-    later = _object(_object(second["data"])["requests"])
-    past = _ids(later) - seen
-    if status != 200 or len(past) != 1 or not past <= created:
-        raise AssertionError((status, past))
-    return next(iter(past))
-
-
 def _same_null(origin: str, cookie: str, hidden: str) -> None:
     status, concealed = _graphql(origin, cookie, ONE, {"id": hidden})
     missing_status, missing = _graphql(origin, cookie, ONE, {"id": MISSING})
@@ -387,6 +388,35 @@ def _same_null(origin: str, cookie: str, hidden: str) -> None:
         raise AssertionError((status, missing_status))
     if _object(concealed["data"])["request"] is not None:
         raise AssertionError(concealed)
+
+
+def _same_rows(origin: str, alex: str) -> None:
+    casey = _login(origin, "casey")
+    created = _seed(origin, alex, range(53)), _seed(origin, casey, range(53, 55))
+    everyone = _login(origin, "blake"), created[0] | created[1]
+    for cookie, ids in ((alex, created[0]), (casey, created[1]), everyone):
+        rows = _pages(origin, cookie, True)
+        assert rows == _pages(origin, cookie, False)
+        assert (len(rows), set(rows)) == (len(ids), ids)
+    hidden = _pages(origin, alex, False)[PAGE_SIZE]  # on the second page
+    for row in (hidden, MISSING):
+        ask: dict[str, object] = {"inputs": {"id": row}}
+        status, body = _send(origin, casey, "operations/get", ask)
+        assert (status, _object(body["result"])["rows"]) == (200, [])
+    _same_null(origin, casey, hidden)
+    both = PAGE.replace("{ requests", "{ kept: request(id: $id) { id } requests")
+    both = both.replace("($after", "($id: ID!, $after")
+    status, body = _graphql(origin, alex, both, {"id": hidden})
+    assert (status, _object(body["data"])["kept"]) == (200, {"id": hidden})
+    _status, body = _graphql(origin, alex, both, {"id": hidden, "after": "x"})
+    assert body["data"] is None and str(body["errors"]).count("message") == 1
+    for key, known in ((f"{0:032x}", 200), (MISSING, 202)):
+        look: dict[str, object] = {
+            "inputs": {"title": "row 0"},
+            "key": key,
+            "phase": "observe",
+        }
+        assert _send(origin, alex, "operations/submit", look)[0] == known
 
 
 @pytest.mark.integration
@@ -411,15 +441,7 @@ def test_installed_graphql_reads_two_pages_on_a_unix_socket(
     )
     try:
         _wait(origin, log)
-        alex = _login(origin, "alex")
-        created = _seed(origin, alex)
-        assert MISSING not in created
-        past = _past(origin, alex, created)
-        status, found = _graphql(origin, alex, ONE, {"id": past})
-        row_id = _object(_object(found["data"])["request"])["id"]
-        if status != 200 or row_id != past:
-            raise AssertionError((status, row_id))
-        _same_null(origin, _login(origin, "casey"), past)
+        _same_rows(origin, _login(origin, "alex"))
     finally:
         process.terminate()
         process.wait(timeout=60)
