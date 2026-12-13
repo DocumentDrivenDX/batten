@@ -18,7 +18,7 @@ ddx:
 
 # SD-009: Reading through GraphQL in the browser, with a generated TypeScript client
 
-**Status**: Design for approval. Jobs 1 to 4 in section 6 are built; 5 to 7 are not. "Today"
+**Status**: Slice 1 is built: all seven jobs in section 6. Slices 2 and 3 are not. "Today"
 means behaviour run on 2026-12-12, before job 1, with the desk's in-memory table.
 
 ## 1. Scope
@@ -56,9 +56,17 @@ with no change to login. Widening the cookie would send it with every page and a
 ends it with no replacement. Today the first tab then acts as the new person without knowing. The rule:
 a page sends `x-batten-actor` with the identity it is showing, on GraphQL and on
 `/api/operations`. If the session belongs to someone else, the answer is 409 `ACTOR_CHANGED` and nothing
-runs. The header can only refuse, never grant; callers that omit it see no change. On 409 or 401
-the page drops its rows, asks `/api/session` who is signed in, and discards late answers. It
-asks again when the tab becomes visible. An idle tab may show old rows until then.
+runs. An empty or repeated header is refused the same way. The header can only refuse, never grant;
+callers that omit it see no change. On 409 or 401 (403 `denied` from the API, if the person did change)
+the page drops its rows, asks `/api/session` who is signed in, and discards late answers. A first send that got
+409 was not saved, so the page forgets it; a refused check of an unconfirmed change keeps it.
+
+Both pages ask again as soon as the tab becomes visible, also while a change is in flight. Until the host
+answers they hide the rows, the detail, the name and the forms, and draw no answer; they ask again every two
+seconds if it does not. If it is the same person,
+everything comes back, half-written forms included, and held answers are drawn. If not, the page clears and drops them.
+The definite answer to a change that was sent is then kept with its key in the sender's stored record, and shown when
+they return; nobody else is shown it. A tab that stays visible may show old rows until its next request.
 
 **Two apps.** Each app has its own cookie and its own sessions, so logging in or out of one does not affect
 the other. They are not isolated: apps in one registry share an origin, so a script in
@@ -73,6 +81,7 @@ Checked in this order, each before the next costs anything:
 
 | Step | Limit | Refusal |
 | --- | --- | --- |
+| `Origin`, then session, then `x-batten-actor` | Exact; signed in; that person, if sent | 403; 401 `DENIED`; 409 `ACTOR_CHANGED` |
 | Digest, then body | `x-lintel-api` matches; body within `max_body_bytes` | 412 `API_MISMATCH`; 400 `INVALID` |
 | Parse | 500 tokens, through the parser's own `max_tokens` | 400 `LIMIT` |
 | One flat pass over the parsed document | 8 arguments on a field, 16 in all, 16 variables | 400 `LIMIT` |
@@ -110,6 +119,7 @@ fixed keys and so fixed IDs.
 | API status | API codes | GraphQL code |
 | --- | --- | --- |
 | `denied` | `denied`, `DENIED`, `authority_revoked` | `DENIED` |
+| `actor_changed` | none | `ACTOR_CHANGED` |
 | `denied` | `not_admitted` (the host is stopping) | `API_MISMATCH` |
 | `invalid` | `invalid`, `INVALID`, `invalid_inputs` | `INVALID` |
 | `precondition_failed` | `stale_or_denied`, `PRECONDITION_FAILED` | `PRECONDITION_FAILED` |
@@ -132,7 +142,8 @@ does not cover limits or row rules.
 **Compiler.** Relay's, pinned at 21.0.1 and used only when building, because UI-13 names Relay and slice 3
 can keep the same documents; no Relay code reaches the page.
 
-It reads `web/documents.ts` and writes one typed file per query to `web/generated/`, which is committed.
+It reads `web/documents.ts` and writes one typed file per query to `web/generated/`, which is committed. After editing the schema or documents, run `uv run python scripts/graphql_client.py`
+to regenerate the queries and schema digest.
 A small `fetch` function in `web/graphql.ts` sends the text. This was tried on today's
 schema: both reads compile, `tsc` and `oxlint` pass, and the bundle holds no `relay-runtime`.
 Relay's own paging is refused because the schema has no edge cursors, so paging passes `after`.
@@ -154,8 +165,7 @@ browser client on the [roadmap](../../../../ROADMAP.md) when a second app needs 
 
 One pull request each, in order; each corrects the documents it makes false. Sizes are estimates of
 tracked bytes added. Keep large generated files out of git: `scripts/check_tree_size.py` caps each
-tracked file at 250,000 bytes and all tracked data files together at 1,500,000 bytes. Check it before
-jobs 6 and 7.
+tracked file at 250,000 bytes and all tracked data files together at 1,500,000 bytes.
 
 | # | Job | Files | Tests that prove it | Size | Small model, one step |
 | --- | --- | --- | --- | --- | --- |
@@ -167,7 +177,9 @@ jobs 6 and 7.
 | 6 | Generator and its check | `package.json`, `bun.lock`, `scripts/graphql_client.py`, `scripts/check.py`; the example's `relay.config.json`, `web/documents.ts`, `web/schema-digest.ts`, `web/generated/` | `tests/boundaries/test_graphql_client.py`: the tree is current; in a copy, each failure listed under *Current* fails | 11,000, of which 7,700 generated | Yes |
 | 7 | Read-only page | `web/graphql.ts`, `web/requests.html`, `web/requests.ts`; `scripts/prepare_approval.py` | `tests/apps/graphql.spec.ts`: list, next page and one request for two people; expiry and a login in another tab clear the rows; a late answer is discarded; without Lintel the page says so. Also the *Installed* test | 9,000 | No: late answers and identity changes interact |
 
-The page is `/apps/approval-desk/assets/requests.html`. It links to the desk for login and changes. No job
+The page is `/apps/approval-desk/assets/requests.html`. It links to the desk for login and changes.
+The two pages share `web/api.ts` and `web/view.ts`. On 412 the page asks the person to reload once; it never
+reloads itself. No job
 edits a workflow. Each fresh `bun install` grows by 118 MB, because the compiler ships for every platform.
 
 ## 7. Owner decisions

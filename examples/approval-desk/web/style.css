@@ -4,3 +4,6 @@
 li button[aria-pressed=true]{box-shadow:inset 3px 0 #315e45}.detail:focus-visible{outline:3px solid #a9681e;outline-offset:-4px}
 
 .topbar{justify-content:flex-start;gap:20px}.topbar .workspace{margin-left:auto}.app-name{font-size:14px}.app-name .separator{margin:0 12px 0 0}
+
+.identity-panel a{color:#315e45}#next{margin:14px 19px}
+main[inert] :is(#who,#actor,#notice,#observe,#title,#count,#empty,#requests,#next,#detail){visibility:hidden}#checking{position:fixed;top:12px;left:50%;transform:translateX(-50%);margin:0;padding:8px 14px;border-radius:7px;background:#26392e;color:#fff;font-size:12px}

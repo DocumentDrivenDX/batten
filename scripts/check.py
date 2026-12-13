@@ -15,6 +15,7 @@ def main() -> None:
         [sys.executable, "scripts/check_boundaries.py"],
         [sys.executable, "scripts/check_services.py"],
         [sys.executable, "scripts/check_docs.py"],
+        [sys.executable, "scripts/graphql_client.py", "--check"],
         ["ruff", "check", "."],
         ["ruff", "format", "--check", "."],
         ["ty", "check"],

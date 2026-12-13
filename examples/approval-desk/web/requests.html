@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Read requests · Approval desk · Batten</title><link rel="stylesheet" href="./style.css"><script type="module" src="./requests.js"></script></head>
+<body><header class="topbar"><a class="brand" href="/" aria-label="Batten application registry"><span class="mark" aria-hidden="true">▥</span> batten </a><span class="app-name"><span class="separator">/</span> Approval desk</span><span class="workspace"><span aria-hidden="true">●</span> Local workspace</span></header>
+<main id="main"><section class="intro"><div><h1>Read the requests.</h1><p class="lede">Read only: the same records as the approval desk, through GraphQL.</p></div><div class="identity-panel"><p>Signed in as</p><strong id="who">…</strong><p><a href="../">Sign in or make a change at the approval desk</a></p></div></section>
+<div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+<section class="queue card" aria-labelledby="queue-heading"><div class="queue-heading"><h2 id="queue-heading">Requests</h2><button id="refresh" class="secondary" disabled>Refresh</button></div><div class="queue-grid"><div class="list-column"><p id="count" class="list-caption" role="status">Loading…</p><ul id="requests" aria-label="Requests"></ul><button id="next" class="secondary" hidden>Next page</button></div><section id="detail" tabindex="-1" class="detail" aria-label="Selected request"></section></div></section>
+</main></body></html>

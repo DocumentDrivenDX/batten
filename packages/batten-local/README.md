@@ -55,7 +55,7 @@ What to know before using it:
   the one table continuation. HTTP operations stay plain strings in,
   `{recovered, durability}` out. `{string: ...}` is accepted only on a GraphQL
   scope.
-  A prepared API document and a TypeScript Relay client are not built (see the
+  A prepared API document and a client for changes are not built (see the
   [roadmap](../../ROADMAP.md)). The tests under `tests/runtime/` exercise the
   adapter against fixtures; `tests/local/test_approval_graphql.py` exercises the
   mounted route against an in-memory table, and

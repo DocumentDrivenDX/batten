@@ -22,7 +22,10 @@ thumbnail, with separate API and cookie paths. Use separate browser
 profiles to inspect a request as Blake and then edit it as Alex. Blake's stale
 decision is refused; refresh and inspect before deciding again. A lost mutation
 response retains its original key; **Check original outcome** queries the native
-receipt rather than silently creating another command.
+receipt rather than silently creating another command. Until that is settled the
+change, with its text, stays in the browser's `localStorage`. The page shows it only
+to the person who sent it, but anyone using the same browser profile can read it.
+This is a local demo: nothing isolates that storage.
 
 `approval-init` explicitly creates a new dedicated PostgreSQL 18 pgserver cluster
 under `.local/approval`. It refuses an existing data directory. Ordinary startup
@@ -51,6 +54,12 @@ script without `--lintel` leaves Lintel in an existing
 `.cache/approval-runtime`. Delete that directory and run the script again
 to install without it.
 
+With Lintel installed, <http://127.0.0.1:8820/apps/approval-desk/assets/requests.html> lists
+the requests you may see and reads one at a time, through GraphQL. It changes nothing;
+sign in and make changes at the desk. Without Lintel it says so. Its queries are in
+[documents.ts](web/documents.ts); after editing them or the schema, run
+`uv run python scripts/graphql_client.py`.
+
 With the `lintel` extra installed, the same host serves GraphQL at
 `/apps/approval-desk/api/graphql` for list, get, submit, edit and decide. The
 session cookie path is `/apps/approval-desk/api`, which now covers that address,
@@ -61,6 +70,10 @@ to hand-copy the cookie. Send the header `x-lintel-api` equal to the SHA-256 of
 ```text
 4cb4c7e34293ef0c0988adec8fafd7c7658d5ec7eec6e7d3bedbf747b19d62f0
 ```
+
+A browser page also sends `x-batten-actor`, the identity it shows (`alex`), here and on
+`/api/operations`. If another tab has signed in as someone else, the answer is 409
+and nothing is saved. Scripts can leave it out.
 
 A client takes that file from the release the host runs and hashes its raw bytes.
 On 412, load the new file or rebuild the client. See
@@ -77,7 +90,7 @@ table continuation, and the next page sends it with the same page size. If the
 row at that key is gone, the next page still starts after the key. The next
 request sees later commits. HTTP operations
 still take plain strings only, including on a host that has hooks.
-`{string: ...}` is accepted only on a GraphQL scope. A prepared Relay client
+`{string: ...}` is accepted only on a GraphQL scope. A client for changes
 is not built.
 
 The installed CLI uses the same host, identity, business operations and native

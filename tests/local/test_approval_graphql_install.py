@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -419,6 +420,36 @@ def _same_rows(origin: str, alex: str) -> None:
         assert _send(origin, alex, "operations/submit", look)[0] == known
 
 
+def _page_queries(origin: str, cookie: str) -> None:
+    """Send exactly the query texts and digest found in the page's installed script."""
+    found: list[str] = []
+    for name in ("requests.html", "requests.js"):
+        url = f"{origin}/apps/approval-desk/assets/{name}"
+        with urllib.request.urlopen(url, timeout=30) as served:
+            found.append(served.read().decode())
+    page, script = found
+    assert 'src="./requests.js"' in page
+    assert "relay-runtime" not in script and "mutation" not in script
+    assert re.findall(r'schemaDigest = "([0-9a-f]+)"', script) == [API_DIGEST]
+    texts = re.findall(r"text: `(query [^`]+)`", script)
+    queries = {text.split("(")[0]: text for text in texts}
+    assert set(queries) == {
+        "query documentsRequestsQuery",
+        "query documentsRequestQuery",
+    }
+    many, one = (
+        queries[f"query documents{name}Query"] for name in ("Requests", "Request")
+    )
+    status, body = _graphql(origin, cookie, many, {"first": 10, "after": None})
+    edges = _object(_object(body["data"])["requests"])["edges"]
+    assert status == 200 and isinstance(edges, list) and len(edges) == 10
+    row = _object(edges[0]["node"])
+    assert set(row) == {"id", "owner", "title", "state", "revision", "decidedBy"}
+    assert _graphql(origin, cookie, one, {"id": row["id"]})[1] == {
+        "data": {"request": row}
+    }
+
+
 @pytest.mark.integration
 def test_installed_graphql_reads_two_pages_on_a_unix_socket(
     tmp_path: Path, request: pytest.FixtureRequest
@@ -441,7 +472,9 @@ def test_installed_graphql_reads_two_pages_on_a_unix_socket(
     )
     try:
         _wait(origin, log)
-        _same_rows(origin, _login(origin, "alex"))
+        alex = _login(origin, "alex")
+        _same_rows(origin, alex)
+        _page_queries(origin, alex)
     finally:
         process.terminate()
         process.wait(timeout=60)

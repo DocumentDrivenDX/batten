@@ -1,0 +1,8 @@
+{
+  "src": "./web",
+  "schema": "./src/approval_desk/schema.graphql",
+  "artifactDirectory": "./web/generated",
+  "language": "typescript",
+  "eagerEsModules": true,
+  "useImportTypeSyntax": true
+}

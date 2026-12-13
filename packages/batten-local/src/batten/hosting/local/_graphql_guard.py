@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 _LOGGER = logging.getLogger("batten.hosting.local.graphql")
 
@@ -26,6 +29,13 @@ class QueryLimit(ValueError):
     """A request exceeded a fixed GraphQL bound."""
 
 
+def _error(code: str, status: int) -> JSONResponse:
+    return JSONResponse(
+        {"errors": [{"message": code, "extensions": {"code": code}}]},
+        status_code=status,
+    )
+
+
 class _Count:
     def __init__(self) -> None:
         self.aliases = 0
@@ -39,6 +49,43 @@ async def read_body(request: Request, maximum: int) -> bytes:
             raise QueryLimit("request too large")
         chunks.extend(chunk)
     return bytes(chunks)
+
+
+async def _document(
+    request: Request, maximum: int
+) -> tuple[Mapping[str, object] | None, JSONResponse | None]:
+    media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media != "application/json":
+        return None, _error("INVALID", 415)
+    try:
+        raw = await read_body(request, maximum)
+        body = json.loads(raw)
+    except QueryLimit:
+        return None, _error("INVALID", 400)
+    except (ValueError, RecursionError):
+        return None, _error("INVALID", 400)
+    if (
+        not isinstance(body, dict)
+        or not isinstance(body.get("query"), str)
+        or not body["query"].strip()
+        or set(body) - {"query", "operationName", "variables"}
+    ):
+        return None, _error("INVALID", 400)
+    return body, None
+
+
+def _variables(
+    body: Mapping[str, object],
+) -> tuple[dict[str, object] | None, str | None]:
+    variables = body.get("variables", {})
+    name = body.get("operationName")
+    if variables is None:
+        variables = {}
+    if not isinstance(variables, dict) or (
+        name is not None and not isinstance(name, str)
+    ):
+        return None, None
+    return variables, name if isinstance(name, str) else None
 
 
 def parse(graphql: object, query: str) -> Any:
