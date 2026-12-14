@@ -158,7 +158,9 @@ check and before the provider runs:
 3. If the call carries a **held scope**, compare the resolved parent chain with it. A resource
    outside the held scope refuses `outside_scope`.
    - A held scope is a `{kind: [ids]}` map that the host, never the caller, attaches to a call.
-     `batten.tether` sets it from the agent session's held scope.
+     It goes in a new optional field `held` on `ExecutionScope`
+     (`packages/batten/src/batten/contracts/__init__.py:146`), which only the host builds.
+     `batten.tether` sets it from the agent session's held scope (open question 5).
    - The model never supplies it, and a tool argument cannot name it.
 4. Call `decide`. A refusal goes through the host's refusal path, so it is audited with its code
    and the provider never sees the call.
@@ -259,3 +261,17 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
    profile version? Deployments that rely on empty grants would stop working.
 3. Should the entitlement rows live in each application's schema (this contract) or in the host's
    store schema (ADR-021), shared by every application on the host?
+
+The next three questions record choices this draft makes on its own. They are still to be confirmed
+against the `batten.tether` binding as it is built.
+
+4. **Policy order.** This draft checks, in order: the ledger, the agent's roles, entitlements on
+   `AuthzRequest.held`, the application's hook, then deny (CONTRACT-033). Is that the order the
+   binding implements?
+5. **Where the held scope travels.** This draft adds an optional host-only `held` field to
+   `ExecutionScope`, rather than a new `OperationCall` attribute, so a caller cannot forge it. Does
+   the tool call path attach it there?
+6. **Reason mapping.** This draft maps `not_entitled`, `excluded` and `outside_scope` to Tether's
+   `policy_denied`, `resource_required` and a missing held scope to `scope_required`, and
+   `entitlement_unavailable` to `policy_unavailable`. It keeps the batten reason in audit and in
+   the operation outcome. Should Tether instead accept application-registered reasons?
