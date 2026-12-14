@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, ClassVar, Literal, Protocol
 
 from batten.agent import AgentDeclaration, AgentError, ToolEntry
@@ -144,7 +144,8 @@ def operation_tools(
     application: str,
 ) -> tuple[OperationTool, ...]:
     """Tether keeps one tool registry per client, so a tool name means one entry across
-    every agent of an application; admission refuses two different entries under one name."""
+    every agent of an application; admission refuses two different entries under one name,
+    including one an agent declared `manual` makes ask and another does not."""
     by_id = {op.id: op for op in operations}
     found: dict[str, OperationTool] = {}
     for agent in agents:
@@ -152,6 +153,11 @@ def operation_tools(
             operation = by_id.get(entry.operation)
             if operation is None:
                 raise AgentError("invalid_declaration", "operation")
+            # An agent declared `manual` asks before every change (CONTRACT-033 approval).
+            asks = entry.always_ask or (
+                operation.mutation and agent.approval == "manual"
+            )
+            entry = replace(entry, always_ask=asks)
             existing = found.get(entry.name)
             if existing is not None and existing.entry != entry:
                 raise AgentError("invalid_declaration", "tools")

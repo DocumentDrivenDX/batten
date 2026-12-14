@@ -150,3 +150,11 @@ the app wheel against the prepared platform cohort. Model changes still require
 an explicitly initialized matching database; startup does not migrate existing
 data. The registry is composed from explicit `AppListing`/ASGI app entries using
 `batten.asgi.create_registry`; configured entries supply their own app bindings.
+
+## Assistant (Tether)
+
+`approval_desk/agent.py` declares the desk's assistant (SD-010 section 3): it lists and reads
+requests, and offers `decide` only while a request from someone else awaits the signed-in
+reviewer (the `awaiting_me` fact), with `decide` behind the reviewer's approval. The module is
+plain settings and imports no Tether. `batten.tether.AgentRuntime` serves it, and
+`tests/agent` runs it against Tether's scripted model. No live model is bound by default.

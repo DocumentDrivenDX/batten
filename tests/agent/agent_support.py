@@ -7,11 +7,16 @@ The native tests run the real desk on PostgreSQL.
 
 from __future__ import annotations
 
+import json
 import uuid
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
+from typing import Any
 
+from approval_desk.agent import FACTS
+from batten.capabilities import ModelBindingConfig
 from batten.contracts import (
     Actor,
     ArtifactRef,
@@ -21,8 +26,18 @@ from batten.contracts import (
     OperationCall,
     OperationOutcome,
 )
+from batten.model import AliasBinding, Budget
 from batten.runtime import Host, create_host
-from batten.tether import BattenProvider
+from batten.tether import (
+    AgentBindingConfig,
+    AgentRequest,
+    AgentRuntime,
+    BattenProvider,
+    Fact,
+    TetherBackend,
+)
+from psycopg_pool import AsyncConnectionPool
+from tether.client import Actor as TetherActor
 from tether.client import (
     AgentSpec,
     AuthzRequest,
@@ -34,11 +49,15 @@ from tether.client import (
     ModelExecutionLimits,
     ModelPort,
     Policy,
+    ProvidedStorage,
     Provider,
     Tool,
 )
+from tether.client.postgres import PostgresResources, StorageLimits
+from tether.client.postgres import migrate as migrate_store
 from tether.client.testing import fabricated_model_context, fabricated_storage
 
+Authorize = Callable[[AgentRequest], Awaitable[bool]]
 ARTIFACT = ArtifactRef("approval-desk", "0" * 64)
 OPERATIONS = (
     Operation("list", False, ("connection",)),
@@ -281,3 +300,109 @@ async def client_host(
             yield host
         finally:
             await host.aclose()
+
+
+def binding() -> AgentBindingConfig:
+    client_limits, model_limits = limits()
+    context = fabricated_model_context()
+    config = context["context_config"]
+    fabricated = next(iter(config.limits.values()))
+    return AgentBindingConfig(
+        context=config.model_copy(update={"limits": {"assistant": fabricated}}),
+        estimator=context["estimator"],
+        client_limits=client_limits,
+        model_limits=model_limits,
+    )
+
+
+@asynccontextmanager
+async def agent_runtime(
+    host: Host,
+    frames: Frames,
+    model: ModelPort,
+    settings: Mapping[str, object],
+    *,
+    guard: Callable[[str], Awaitable[bool]] | None = None,
+    authorize: Authorize | None = None,
+    facts: Mapping[str, Fact] | None = None,
+    storage: ProvidedStorage | None = None,
+) -> AsyncGenerator[AgentRuntime]:
+    config = binding()
+    if storage is not None:
+        config = replace(config, storage=storage)
+    runtime = await AgentRuntime.open(
+        host=host,
+        application=ARTIFACT.id,
+        operations=OPERATIONS,
+        settings=settings,
+        model=ModelBindingConfig({
+            "assistant": AliasBinding(
+                "fabricated-model", TetherBackend(model), Budget(10**6)
+            )
+        }),
+        capture=frames,
+        binding=config,
+        guard=guard,
+        facts=facts if facts is not None else FACTS,
+        authorize=authorize,
+    )
+    try:
+        yield runtime
+    finally:
+        await runtime.aclose()
+
+
+class FileDesk(Desk):
+    """The desk double with its rows, recorded outcomes and change count in a JSON file, so
+    it survives the killed process in the restart test."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__()
+        self.path = path
+        if path.exists():
+            data = json.loads(path.read_text())
+            self.rows, self.changes = data["rows"], data["changes"]
+            self.recorded = {
+                key: (inputs, OperationOutcome(**outcome))
+                for key, (inputs, outcome) in data["recorded"].items()
+            }
+
+    def save(self) -> None:
+        recorded = {k: [dict(i), asdict(o)] for k, (i, o) in self.recorded.items()}
+        data = {"rows": self.rows, "changes": self.changes, "recorded": recorded}
+        self.path.write_text(json.dumps(data))
+
+    async def invoke(self, call: OperationCall) -> OperationOutcome:
+        outcome = await super().invoke(call)
+        self.save()
+        return outcome
+
+
+@asynccontextmanager
+async def postgres_storage(
+    conninfo: str, schema: str, *, migrate: bool, lease_seconds: float = 1.0
+) -> AsyncGenerator[PostgresResources]:
+    """Tether's PostgreSQL store on the test cluster. The test migrates with the same login;
+    a deployment migrates with a provisioning identity (ADR-021)."""
+    pool = AsyncConnectionPool(conninfo, min_size=0, max_size=8, open=False, timeout=5)
+    await pool.open()
+    owner = TetherActor(id="batten-agent-store")
+
+    @asynccontextmanager
+    async def source(actor: TetherActor, session_id: str | None) -> AsyncGenerator[Any]:
+        async with pool.connection() as connection:
+            yield connection
+
+    limits = StorageLimits(lease_seconds=lease_seconds)
+    try:
+        if migrate:
+            await migrate_store(source, actor=owner, schema=schema, limits=limits)
+        resources = await PostgresResources.open(
+            source, actor=owner, schema=schema, limits=limits
+        )
+        try:
+            yield resources
+        finally:
+            await resources.aclose()
+    finally:
+        await pool.close()

@@ -1,8 +1,14 @@
-"""The batten Tether provider (the public `Provider` protocol, no engine import)."""
+"""The batten Tether provider (the public `Provider` protocol, no engine import).
+
+It supplies each tool its session reference, checks the agent and tool grants and the
+agent's roles, enforces workflow states, and runs the application's record-level hook before
+every dispatch. Tether namespaces its refusals as `x.batten.<reason>`."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+
+from batten.agent import AgentDeclaration, ToolEntry
 
 from tether.client import (
     Actor,
@@ -14,17 +20,38 @@ from tether.client import (
     ToolCall,
 )
 
+from ._identity import HostCredential
+from ._model import Capture
+from ._policy import AgentRequest, Authorize, Guard, SessionActors
+from ._states import Entered, States, StateUnavailable
 from ._tools import SessionRef
 
 
+class Refused(Exception):
+    """A step refused before the model is called; Tether ends the turn with
+    `x.batten.provider_error` and the batten reason is in the audit frame."""
+
+
 class BattenProvider:
-    """Provider id `batten`; Tether namespaces its refusals as `x.batten.<reason>`.
-
-    It supplies each tool its session reference; the workflow-state hooks are added by
-    the state provider (CONTRACT-033)."""
-
     id = "batten"
     contract = 1
+
+    def __init__(
+        self,
+        agents: Sequence[AgentDeclaration] = (),
+        *,
+        actors: SessionActors | None = None,
+        states: States | None = None,
+        capture: Capture | None = None,
+        guard: Guard | None = None,
+        authorize: Authorize | None = None,
+    ) -> None:
+        self._agents = {a.id: a for a in agents}
+        self._actors = actors or SessionActors()
+        self._states, self._capture = states, capture
+        self._guard, self._authorize = guard, authorize
+        self._entered = Entered()
+        self._step: dict[str, frozenset[str]] = {}
 
     def tools(self) -> Sequence[Tool]:
         return ()
@@ -34,15 +61,81 @@ class BattenProvider:
     ) -> Mapping[type, object]:
         return {SessionRef: SessionRef(session.id)}
 
+    async def _audit(
+        self, credential: HostCredential, operation: str, session: str, status: str
+    ) -> None:
+        if self._capture is not None:
+            await self._capture.capture(
+                credential.actor, operation, session, status, False
+            )
+
+    def _bound(
+        self, session: SessionState, spec: AgentSpec
+    ) -> tuple[AgentDeclaration, HostCredential] | None:
+        agent = self._agents.get(spec.id)
+        if agent is None:
+            return None
+        credential = self._actors.get(session.id)
+        if credential is None or credential.actor.subject != session.owner:
+            raise Refused("session_actor_unknown")
+        return agent, credential
+
+    async def _admitted(
+        self, agent: AgentDeclaration, credential: HostCredential
+    ) -> str | None:
+        if self._guard is not None and not await self._guard(
+            f"agent:session:{agent.id}"
+        ):
+            return "permission_unbound"
+        if agent.roles and not set(agent.roles) & credential.roles:
+            return "role_denied"
+        return None
+
     async def prompt_section(
         self, session: SessionState, spec: AgentSpec
     ) -> str | None:
-        return None
+        bound = self._bound(session, spec)
+        if bound is None:
+            return None
+        agent, credential = bound
+        refused = await self._admitted(agent, credential)
+        if refused is not None:
+            await self._audit(
+                credential, f"agent:refusal:{agent.id}", session.id, refused
+            )
+            raise Refused(refused)
+        if not agent.states or self._states is None:
+            return None
+        try:
+            state = await self._states.resolve(
+                agent, credential.actor, session.id, session.held
+            )
+        except StateUnavailable:
+            self._step[session.id] = frozenset(t.name for t in agent.tools)
+            await self._audit(
+                credential, f"agent:refusal:{agent.id}", session.id, "state_unavailable"
+            )
+            raise
+        self._step[session.id] = frozenset(t.name for t in agent.tools) - set(
+            state.tools
+        )
+        if self._entered.changed(session.id, state.id):
+            await self._audit(
+                credential,
+                f"agent:state:{agent.id}",
+                session.id,
+                f"state_entered state={state.id}",
+            )
+        return f"Current stage: {state.title}" + (
+            f"\n\n{state.prompt}" if state.prompt else ""
+        )
 
     async def hidden_tools(
         self, session: SessionState, spec: AgentSpec
     ) -> frozenset[str]:
-        return frozenset()
+        """The tools the state computed for this step does not offer (set by
+        `prompt_section`, which Tether calls first for the same step)."""
+        return self._step.pop(session.id, frozenset())
 
     async def before_request(
         self, session: SessionState, spec: AgentSpec, messages: tuple[Message, ...]
@@ -52,7 +145,72 @@ class BattenProvider:
     async def before_call(
         self, session: SessionState, spec: AgentSpec, call: ToolCall
     ) -> Refusal | None:
+        bound = self._bound(session, spec)
+        if bound is None:
+            return None
+        agent, credential = bound
+        entry = agent.tool(call.name)
+        reason = await self._call_refusal(agent, credential, session, call, entry)
+        if reason is not None:
+            await self._audit(
+                credential,
+                f"agent:refusal:{agent.id}",
+                session.id,
+                f"{reason} tool={call.name}",
+            )
+            return Refusal(reason=f"x.batten.{reason}")
         return None
+
+    async def _call_refusal(
+        self,
+        agent: AgentDeclaration,
+        credential: HostCredential,
+        session: SessionState,
+        call: ToolCall,
+        entry: ToolEntry | None,
+    ) -> str | None:
+        if entry is None:
+            return "state_tool_not_offered"
+        operation = entry.operation
+        if self._guard is not None and not await self._guard(
+            f"agent:tool:{agent.id}:{operation}"
+        ):
+            return "permission_unbound"
+        if agent.states and self._states is not None:
+            try:
+                state = await self._states.resolve(
+                    agent, credential.actor, session.id, session.held
+                )
+            except StateUnavailable:
+                return "state_unavailable"
+            if call.name not in state.tools:
+                return "state_tool_not_offered"
+        return await self._application(agent, credential, session, call, operation)
+
+    async def _application(
+        self,
+        agent: AgentDeclaration,
+        credential: HostCredential,
+        session: SessionState,
+        call: ToolCall,
+        operation: str,
+    ) -> str | None:
+        if self._authorize is None:
+            return None
+        request = AgentRequest(
+            credential.actor,
+            "dispatch",
+            call.name,
+            dict(session.held),
+            agent.id,
+            operation,
+            dict(call.arguments),
+        )
+        try:
+            allowed = await self._authorize(request)
+        except Exception:
+            return "policy_unavailable"
+        return None if allowed is True else "denied"
 
     async def after_call(
         self, session: SessionState, spec: AgentSpec, call: ToolCall, message: Message

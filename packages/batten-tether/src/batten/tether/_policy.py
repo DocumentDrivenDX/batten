@@ -1,0 +1,110 @@
+"""Tether's one policy decision point, composed by batten (CONTRACT-033, ADR-022).
+
+The first refusal wins: the request carries no host actor; the ledger refuses; the
+application's `authorize` hook refuses or raises. Tether's allow-all default is never
+installed. Batten keeps no entitlement table: resource rules are the application's hook and
+its operations' own row policies.
+"""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+
+from batten.contracts import Actor as HostActor
+
+from tether.client import AuthzRequest, Decision
+
+from ._identity import HostCredential, host_credential
+
+Guard = Callable[[str], Awaitable[bool]]
+
+
+@dataclass(frozen=True)
+class AgentRequest:
+    """What the application's hook sees: the host actor, Tether's action and resource, the
+    session's held scope, and for a tool dispatch (`action == "dispatch"`) the agent, the
+    operation and the validated arguments, so a record-level rule can read the record as the
+    actor and compare it with the scope on every call (SD-010 section 4)."""
+
+    actor: HostActor
+    action: str
+    resource: str
+    held: Mapping[str, tuple[str, ...]] = field(
+        default_factory=lambda: dict[str, tuple[str, ...]]()
+    )
+    agent: str | None = None
+    operation: str | None = None
+    arguments: Mapping[str, object] | None = None
+
+
+Authorize = Callable[[AgentRequest], Awaitable[bool]]
+
+
+class SessionActors:
+    """The host credential last seen for each session on an allowed policy request.
+
+    Tether's provider hooks receive the session but not the actor; Tether asks the policy
+    `read_session` for the session (with the turn's actor) when a turn starts and when it
+    reads the session's messages before each model step, so the state facts and the role
+    check act as the turn's actor. Bounded and in memory."""
+
+    def __init__(self, capacity: int = 4096) -> None:
+        self._seen: OrderedDict[str, HostCredential] = OrderedDict()
+        self._capacity = capacity
+
+    def remember(self, session_id: str, credential: HostCredential) -> None:
+        self._seen.pop(session_id, None)
+        self._seen[session_id] = credential
+        while len(self._seen) > self._capacity:
+            self._seen.popitem(last=False)
+
+    def get(self, session_id: str) -> HostCredential | None:
+        return self._seen.get(session_id)
+
+
+class BattenPolicy:
+    """`tether.client.Policy` for a batten host."""
+
+    def __init__(
+        self,
+        actors: SessionActors,
+        guard: Guard | None = None,
+        authorize: Authorize | None = None,
+    ) -> None:
+        self._actors, self._guard, self._authorize = actors, guard, authorize
+
+    async def authorize(self, request: AuthzRequest) -> Decision:
+        credential = host_credential(request.actor)
+        if credential is None:
+            return Decision(allowed=False, reason="denied")
+        if not await self._ledger(request):
+            return Decision(allowed=False, reason="policy_denied")
+        if self._authorize is not None:
+            try:
+                allowed = await self._authorize(
+                    AgentRequest(
+                        credential.actor,
+                        request.action,
+                        request.resource,
+                        dict(request.held),
+                    )
+                )
+            except Exception:
+                return Decision(allowed=False, reason="policy_unavailable")
+            if allowed is not True:
+                return Decision(allowed=False, reason="policy_denied")
+        if request.action == "read_session" and not request.resource.startswith(
+            "owner:"
+        ):
+            self._actors.remember(request.resource, credential)
+        return Decision(allowed=True, reason="allowed")
+
+    async def _ledger(self, request: AuthzRequest) -> bool:
+        """`call_model` needs `model/alias/<alias>`. The agent and tool grants are checked by
+        the batten provider, which knows the agent; Tether's request does not name it."""
+        if self._guard is None or request.action != "call_model":
+            return True
+        alias = request.resource.removeprefix("model:")
+        return await self._guard(f"model:stream:{alias}")
