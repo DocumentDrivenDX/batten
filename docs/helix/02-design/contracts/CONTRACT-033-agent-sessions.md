@@ -81,7 +81,7 @@ and do not share a declaration.
   - MCP tools;
   - skills and context-scope registries (an application uses Tether provider hooks directly until
     a state needs them);
-  - the evaluation runner, beyond naming the case file;
+  - a live-model evaluation; the runner replays fabricated cassettes (below);
   - multi-replica streaming.
 
 ## Normative Surface
@@ -102,7 +102,7 @@ Interface `{id: batten.agent, version: '1'}`. Settings hold a list of agents:
 | `approval` | `auto` or `manual` | `manual` makes every effectful tool of the agent ask first |
 | `roles` | roles allowed to start a session; empty means every admitted person | policy |
 | `states` | ordered list (below); optional | the batten state provider |
-| `evals` | a JSON Lines file of cases in the artifact; optional | the evaluation runner |
+| `evals` | a JSON Lines file of cases in the artifact; optional | the evaluation runner (`batten.tether.run_cases`) |
 | `ext` | free JSON for the application's own provider hooks | `AgentSpec.ext` |
 
 `AgentSpec.ext["batten.states"]` carries the digest of the normalized state table. Tether pins the
@@ -176,6 +176,17 @@ also rejects a model response that names a tool the request did not offer (the t
 dispatch check is batten's, and it holds when the state changes between the step and the call,
 for example because another person decided the request. An agent with no `states` gets none of
 the state hooks. With states, a call rerun on resume is gated by the state at that time.
+
+### Evaluation cases
+
+The `evals` file holds one JSON object per line: `id`, `prompt`, optional `agent`, optional
+`setup` (the name of an application fixture run first), `model` (`replay`, the default, or
+`live`) and `expect` with `stop_reason` (default `final`), `offered` (the tools of the turn's first
+step), `called` (in order), `not_called` and `reply_contains`. `run_cases` runs the replay cases
+in order, each in a new session, on Tether's `replay_model` over a fabricated cassette, and skips
+the live ones. A replay matches each recorded request exactly, so a change to the declaration,
+a description, a state prompt or the fixture data fails the case until the cassette is
+re-recorded.
 
 ### Store
 

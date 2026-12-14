@@ -22,8 +22,8 @@ ddx:
 
 # SD-010: Tether agent execution in batten
 
-**Status**: Accepted. Slices 1 to 3 are built, and slice 4 without the desk page and its browser
-test (the API is tested over HTTP natively); slice 5 is not. It is the build plan for
+**Status**: Accepted. Slices 1, 2, 3 and 5 are built, and slice 4 without the desk page and its
+browser test (the API is tested over HTTP natively). It is the build plan for
 ADR-022, CONTRACT-032, CONTRACT-033 and the amendment to CONTRACT-024.
 
 ## 1. Scope

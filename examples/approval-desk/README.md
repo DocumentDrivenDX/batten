@@ -158,3 +158,7 @@ requests, and offers `decide` only while a request from someone else awaits the 
 reviewer (the `awaiting_me` fact), with `decide` behind the reviewer's approval. The module is
 plain settings and imports no Tether. `batten.tether.AgentRuntime` serves it, and
 `tests/agent` runs it against Tether's scripted model. No live model is bound by default.
+
+`agent-evals.jsonl` holds the assistant's evaluation cases; `batten.tether.run_cases` replays
+them on `agent-evals.cassette.jsonl`, a Tether cassette recorded once from fabricated desk data
+by `tests/agent/desk_evals.py`, and skips the case that needs a live model.
