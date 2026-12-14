@@ -28,6 +28,8 @@ ddx:
       kind: informed_by
     - id: SD-010
       kind: informed_by
+    - id: CONTRACT-035
+      kind: informed_by
 ---
 
 # CONTRACT-033: Agent sessions and agent workflows
@@ -193,11 +195,13 @@ anyway. An agent with no `states` gets none of these hooks.
 Tether's `Policy.authorize` is one batten function. The first refusal wins:
 1. the permission ledger: `agent/session`, `agent/tool` and `model/alias`;
 2. the agent's `roles`, for starting a session;
-3. the application's `authorize(request) -> Decision` hook, when supplied;
-4. deny.
+3. resource entitlements on the session's held scope (CONTRACT-035, proposed);
+4. the application's `authorize(request) -> Decision` hook, when supplied;
+5. deny.
 
-A policy that raises is a denial. Resource rules, such as "this person may read only these
-records", belong to the application's hook and to its row policies, not to batten.
+A policy that raises is a denial. Record-level entitlement checks run at `Host.invoke` when a tool
+calls an operation that declares a resource (CONTRACT-035), because Tether's `call_tool` request
+carries the tool name, not its arguments.
 
 ### Audit
 
