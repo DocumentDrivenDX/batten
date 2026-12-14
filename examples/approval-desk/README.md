@@ -159,6 +159,11 @@ reviewer (the `awaiting_me` fact), with `decide` behind the reviewer's approval.
 plain settings and imports no Tether. `batten.tether.AgentRuntime` serves it, and
 `tests/agent` runs it against Tether's scripted model. No live model is bound by default.
 
+`web/assistant.html` (served at `/apps/approval-desk/assets/assistant.html`) is the assistant's
+page. It needs a host that mounts the agent API (`batten.tether.mount_api`) and binds the
+`assistant` alias, as `tests/apps/agent_host.py` does with a fabricated model for the browser
+scenarios; `batten-approval serve` binds none, so the desk does not link to it.
+
 `agent-evals.jsonl` holds the assistant's evaluation cases; `batten.tether.run_cases` replays
 them on `agent-evals.cassette.jsonl`, a Tether cassette recorded once from fabricated desk data
 by `tests/agent/desk_evals.py`, and skips the case that needs a live model.
