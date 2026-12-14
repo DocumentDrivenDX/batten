@@ -63,3 +63,25 @@ binding in the local host. Any object with `async complete(request) -> Reply` is
 - The providers have been tested against fakes of the wire formats, not live services.
 - Spend is in memory and forgotten on restart.
 - Text completion only: no streaming, tool use or images.
+
+## Agent aliases (Tether)
+
+An agent (`batten.tether`, ADR-022) reaches its alias through the same binding. Wrap Tether's
+own model adapter, and bind it like any backend:
+
+```python
+from batten.tether import AliasModel, TetherBackend
+
+binding = ModelBindingConfig({
+    "assistant": AliasBinding("<model id>", TetherBackend(port), Budget(500_000), identity="caller"),
+})
+model = AliasModel(binding, observations, guard)   # the ModelPort the host gives Tether
+```
+
+- Each agent model call is checked against `model/alias/<alias>` (operation name
+  `model:stream:<alias>`), refused before the request when the budget is exhausted, charged on
+  the final usage and audited with token counts only.
+- `identity` is the host's choice: `application` (default) never forwards the person's
+  credential; `caller` sends the signed-in person's and is refused without one.
+- `complete` and structured output keep working for an alias bound to a `TetherBackend`.
+

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from batten.agent import AgentDeclaration, parse_agents
 from batten.browser import Declaration as BrowserDeclaration
 from batten.browser import parse_declaration as parse_browser
 from batten.governed import SourceSpec
@@ -47,6 +48,7 @@ class Declared:
     ontology: OntologySpec | None = None
     consumer: str = ""
     storage: tuple[StorageRequirement, ...] = ()
+    agents: tuple[AgentDeclaration, ...] = ()
 
 
 def _consumer(settings: Mapping[str, object]) -> str:
@@ -91,6 +93,7 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         parse_ontology(settings["ontology"]) if "ontology" in settings else None,
         _consumer(settings),
         parse_storage(settings["storage"]) if "storage" in settings else (),
+        parse_agents(settings["agents"]) if "agents" in settings else (),
     )
 
 
@@ -146,9 +149,28 @@ def _storage(requirement: StorageRequirement) -> Draft:
     )
 
 
+def _agents(declared: Declared) -> list[Draft]:
+    """Each agent is asked for with its alias and step limit, and each of its tools apart
+    (CONTRACT-033): a reviewer can approve the assistant and still refuse one operation."""
+    found: list[Draft] = []
+    for agent in declared.agents:
+        params: dict[str, object] = {"alias": agent.alias, "max_steps": agent.max_steps}
+        found.append(Draft(f"agent/session/{agent.id}", params, True, "data"))
+        found += [
+            Draft(
+                f"agent/tool/{agent.id}/{entry.operation}",
+                {"name": entry.name, "always_ask": entry.always_ask},
+                True,
+                "data",
+            )
+            for entry in agent.tools
+        ]
+    return found
+
+
 def drafts_from(declared: Declared) -> tuple[Draft, ...]:
     """The permissions a manifest asks for, by capability. Deterministic and pure."""
-    found = _egress(declared) + _jobs(declared)
+    found = _egress(declared) + _jobs(declared) + _agents(declared)
     found += [
         Draft(f"secrets/use/{s.purpose}", {}, s.required, "credential")
         for s in declared.secrets

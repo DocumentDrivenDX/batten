@@ -24,7 +24,12 @@ designed but not built. Nothing here is a claim about the current release.
   a workspace run of the forwarded person token reaching it. Arras has no adapter over Batten's
   tables, so relational and ontology data stay separate stores.
 - **Truss graph storage.** The Truss store (`batten.truss.graph`) and the Databricks host binding are built against Truss's graph interface (DocumentDrivenDX/truss#69). The `truss` extra of `novirhyza-batten-local` declares `umf-truss==0.0.58` with `umf-weft==0.4.59` (0.4.57 is refused by Truss); the dev group pins the pair and the native CI job runs the Truss graph tests. On Lakebase (PostgreSQL 18.7) Truss's install is refused with `third_party_grant` for the platform roles Lakebase's event triggers grant to; `provision_graph(tolerate_lakebase_platform_grantees=True)` (off by default; accepts exactly the four platform roles; trade-off in the graph guide) installs it, and `scripts/workspace_graph.py` (2026-12-10) ran provisioning, graph operations and the Databricks binding as a non-owner role there. Not built or shown: a deployed host serving a graph, an App service principal as the runtime role, an idempotent re-provision (a second call is refused with `already_installed`).
-- **Tether agent execution** and scoped retrieval (a proposed `batten.tether`: agent session integration and operation-to-tool binding through Tether; depends on Tether's public API and the operation contracts).
+- **Tether agent execution, remaining work.** `batten.tether` (wheel `novirhyza-batten-tether`,
+  Tether 0.3.2) ships SD-010 slices 1 and 2: agent model calls through a declared alias and
+  declared operations as Tether tools, run against Tether's scripted model, with the tools also
+  run natively on the approval desk. Not built: sessions and the agent declaration's workflow
+  states, policy composition, the mounted web API and page, the evaluation runner (slices 3 to
+  5), and scoped retrieval.
 - **Arras discovery and validation module.** A proposed `batten.arras`: ontology validation plus the graph discovery that CONTRACT-009, CONTRACT-004 and ADR-013 expect a host to select. The ontology adapters ship (above); this module does not, and service-binding discovery through Arras is not built. Depends on Arras and the service catalog.
 - **MCP tools.** A proposed `batten.mcp`: operation-derived tools and resources with a local stdio transport. Depends on the operation contracts and the MCP SDK; the model gap on model-started writes depends on it.
 - **UMF validation.** A proposed `batten.umf`: native validation of application, module and UI UMF documents and projection of their metadata (CONTRACT-003). Service binding and platform assets check digests only.
@@ -69,9 +74,9 @@ designed but not built. Nothing here is a claim about the current release.
   digest, access attestation, service handoff); those specifications were
   removed from the tree and remain in git history before the 0.1.0a3 reset.
 
-## Proposed records for agent applications
+## Records for agent applications
 
-Proposed and design only; nothing here is built.
+Accepted in #78. Slices 1 and 2 of SD-010 are built (above); the rest is design.
 
 - [ADR-022](docs/helix/02-design/adr/ADR-022-the-agent-loop-is-tethers.md): Tether is the agent
   loop. `batten.tether` binds its model, policy, tools, audit and store to host capabilities, and
@@ -83,16 +88,16 @@ Proposed and design only; nothing here is built.
   tools offered and the prompt section. They are separate from UMF record workflows (ADR-020).
 - [SD-010](docs/helix/02-design/solution-designs/SD-010-tether-agent-execution.md): the build plan,
   proved first in the approval desk.
-- A proposed amendment to
+- An amendment to
   [CONTRACT-024](docs/helix/02-design/contracts/CONTRACT-024-ai-model.md) routes agent tool and
-  stream calls through an alias, with a per-alias identity mode.
+  stream calls through an alias, with a per-alias identity mode (built).
 - [CONTRACT-035](docs/helix/02-design/contracts/CONTRACT-035-resource-entitlements.md): resource
   entitlements. A person or group may perform an action on a resource kind and id; everything else
   is denied, and deny rows are exclusions. The host enforces them at `Host.invoke` and in the agent
   policy. This includes deny by default for operations on the Databricks host, which today allows
   every operation when a deployment declares no grants.
 
-These records replace "Tether agent execution" above once accepted. Small items found in the same
+Small items found in the same
 review, each its own change:
 
 - **Readiness and observations (CONTRACT-001).** `Host.readiness()` returns the lifecycle state

@@ -12,6 +12,8 @@ from ._client import (
     alias,
     create_models,
 )
+from ._schema import supported as schema_supported
+from ._schema import valid as schema_valid
 from ._values import (
     AliasSpec,
     Completion,
@@ -42,4 +44,6 @@ __all__ = [
     "alias",
     "create_models",
     "parse_aliases",
+    "schema_supported",
+    "schema_valid",
 ]

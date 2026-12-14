@@ -1,0 +1,201 @@
+"""Tether's model port served through a declared `batten.model` alias (CONTRACT-024 amendment).
+
+Every agent model call passes the alias's ledger grant, its budget and the host's audit, and
+sends the identity the alias binding names. The wire adapter is Tether's own (or a scripted
+double), wrapped; batten adds no model client of its own.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from typing import Protocol
+
+from batten.capabilities import ModelBindingConfig
+from batten.contracts import Actor as HostActor
+from batten.model import (
+    AliasBinding,
+    ModelError,
+    Reply,
+    Request,
+    Spend,
+)
+
+from tether.client import (
+    Message,
+    ModelAttemptDenied,
+    ModelPort,
+    ModelRequest,
+    ModelResponse,
+    RequestTags,
+    StreamItem,
+)
+
+from ._identity import HostCredential
+
+Guard = Callable[[str], Awaitable[bool]]
+JSON_ONLY = "Reply with only a JSON value that matches this JSON Schema: "
+
+
+class Capture(Protocol):
+    async def capture(
+        self,
+        actor: HostActor,
+        operation: str,
+        invocation: str,
+        status: str,
+        mutation: bool,
+    ) -> None: ...
+
+
+class TetherBackend:
+    """A `batten.model.Backend` served by a Tether `ModelPort`.
+
+    Bind it as an alias's backend in `ModelBindingConfig`: agents stream through the port,
+    and `Alias.complete` (including structured output) keeps working for the same alias."""
+
+    def __init__(self, port: ModelPort) -> None:
+        self.port = port
+
+    async def complete(self, request: Request) -> Reply:
+        system = [m.content for m in request.messages if m.role == "system"]
+        if request.schema is not None:
+            system.append(JSON_ONLY + json.dumps(request.schema))
+        call = uuid.uuid4().hex
+        wire = ModelRequest(
+            model=request.model,
+            tags=RequestTags(
+                session_id="batten-complete",
+                principal="application",
+                spec_id="batten.model",
+                spec_version="1",
+                turn_id=call,
+                model_call_id=call,
+            ),
+            system="\n\n".join(system),
+            messages=tuple(
+                Message(
+                    role="assistant" if m.role == "assistant" else "user",
+                    content=m.content,
+                )
+                for m in request.messages
+                if m.role != "system"
+            ),
+            identity_mode="application",
+            max_output_tokens=request.max_output_tokens,
+        )
+        final: ModelResponse | None = None
+        async for item in self.port.stream(wire):
+            if isinstance(item, ModelResponse):
+                final = item
+        if final is None:
+            raise ModelError("unavailable")
+        usage = final.usage
+        return Reply(
+            final.content,
+            usage.input_tokens if usage else 0,
+            usage.output_tokens if usage else 0,
+        )
+
+
+def _estimate(request: ModelRequest, cap: int) -> int:
+    text = len(request.system) + sum(len(m.content) for m in request.messages)
+    return text // 4 + 1 + cap
+
+
+class AliasModel:
+    """The one `ModelPort` a batten host gives Tether. `request.model` is the agent's alias.
+
+    Order: the alias is bound to a Tether backend; the request carries a host actor; the
+    ledger allows `model/alias/<alias>`; a `caller` alias has a live credential; the budget
+    holds. Any refusal happens before a request is sent and is audited without text."""
+
+    provider = "batten"
+
+    def __init__(
+        self,
+        binding: ModelBindingConfig,
+        capture: Capture,
+        guard: Guard | None = None,
+        caps: Mapping[str, int] | None = None,
+    ) -> None:
+        self._aliases, self._spend = binding.aliases, binding.spend
+        self._capture, self._guard = capture, guard
+        self._caps = dict(caps or {})
+
+    @property
+    def spend(self) -> Spend:
+        return self._spend
+
+    def stream(self, request: ModelRequest) -> AsyncIterator[StreamItem]:
+        return self._stream(request)
+
+    async def _stream(self, request: ModelRequest) -> AsyncIterator[StreamItem]:
+        alias = request.model
+        credential = host_credential_of(request)
+        actor = credential.actor if credential is not None else HostActor("unknown")
+        operation = f"model:stream:{alias}"
+        invocation = request.tags.model_call_id
+        outcome = "ok"
+        try:
+            binding, port = self._bound(alias)
+            sent = await self._admit(request, binding, credential)
+            async for item in port.stream(sent):
+                if isinstance(item, ModelResponse) and item.usage is not None:
+                    used = item.usage.input_tokens + item.usage.output_tokens
+                    self._spend.charge(alias, used)
+                    outcome = f"ok in={item.usage.input_tokens} out={item.usage.output_tokens}"
+                yield item
+        except ModelAttemptDenied as error:
+            outcome = error.reason
+            raise
+        except BaseException:
+            outcome = "unavailable"
+            raise
+        finally:
+            await self._capture.capture(actor, operation, invocation, outcome, False)
+
+    def _bound(self, alias: str) -> tuple[AliasBinding, ModelPort]:
+        binding = self._aliases.get(alias)
+        if binding is None or not isinstance(binding.backend, TetherBackend):
+            raise ModelAttemptDenied("unknown_alias")
+        return binding, binding.backend.port
+
+    async def _admit(
+        self,
+        request: ModelRequest,
+        binding: AliasBinding,
+        credential: HostCredential | None,
+    ) -> ModelRequest:
+        alias = request.model
+        if credential is None:
+            raise ModelAttemptDenied("permission_denied")
+        if self._guard is not None and not await self._guard(f"model:stream:{alias}"):
+            raise ModelAttemptDenied("permission_denied")
+        update: dict[str, object] = {"model": binding.model}
+        if binding.identity == "caller":
+            if not await credential.authorization():
+                raise ModelAttemptDenied("permission_denied")
+            update["identity_mode"] = "caller"
+        else:
+            update |= {"identity_mode": "application", "credential": None}
+        cap = min(
+            request.max_output_tokens, self._caps.get(alias, request.max_output_tokens)
+        )
+        update["max_output_tokens"] = cap
+        budget = binding.budget
+        used = self._spend.used(alias, budget.window_seconds)
+        if used + _estimate(request, cap) > budget.tokens:
+            raise ModelAttemptDenied("budget_exhausted")
+        return request.model_copy(update=update)
+
+
+def host_credential_of(request: ModelRequest) -> HostCredential | None:
+    """The host credential on a model request, checked against the session principal."""
+    credential = request.credential
+    if isinstance(credential, HostCredential):
+        return (
+            credential if credential.actor.subject == request.tags.principal else None
+        )
+    return None

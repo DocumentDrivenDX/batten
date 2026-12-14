@@ -1,0 +1,174 @@
+"""SD-010 slice 1: agent model calls through a declared alias (CONTRACT-024 amendment)."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+import pytest
+from agent_support import Frames
+from batten.capabilities import ModelBindingConfig
+from batten.contracts import Actor
+from batten.model import AliasBinding, AliasSpec, Budget, Spend, create_models
+from batten.tether import AliasModel, TetherBackend, tether_actor
+from tether.client import (
+    Message,
+    ModelAttemptDenied,
+    ModelRequest,
+    ModelResponse,
+    RequestTags,
+    TokenUsage,
+)
+from tether.models.testing import ScriptedModel
+
+SECRET = "fabricated private prompt marker"
+
+
+def reply(text: str = "Fabricated answer.") -> ModelResponse:
+    return ModelResponse(
+        content=text,
+        finish_reason="stop",
+        usage=TokenUsage(input_tokens=11, output_tokens=7),
+    )
+
+
+def request(
+    subject: str = "alex", *, token: str | None = None, **changes: object
+) -> ModelRequest:
+    async def bearer() -> str | None:
+        return token
+
+    actor = tether_actor(Actor(subject, "cookie"), token=bearer)
+    values: dict[str, object] = {
+        "model": "assistant",
+        "tags": RequestTags(
+            session_id="s1",
+            principal=subject,
+            spec_id="desk-assistant",
+            spec_version="0.1.0",
+            turn_id="t1",
+            model_call_id="m1",
+        ),
+        "system": SECRET,
+        "messages": (Message(role="user", content=SECRET),),
+        "max_output_tokens": 64,
+        "credential": actor.credential,
+    }
+    values.update(changes)
+    return ModelRequest.model_validate(values)
+
+
+def alias_model(
+    *script: ModelResponse,
+    allowed: bool = True,
+    tokens: int = 10_000,
+    identity: Literal["application", "caller"] = "application",
+) -> tuple[AliasModel, Frames, ScriptedModel]:
+    port = ScriptedModel(list(script))
+    binding = ModelBindingConfig(
+        {
+            "assistant": AliasBinding(
+                "fabricated-model",
+                TetherBackend(port),
+                Budget(tokens),
+                identity,
+            )
+        },
+        Spend(),
+    )
+    frames = Frames()
+
+    async def guard(operation: str) -> bool:
+        assert operation == "model:stream:assistant"
+        return allowed
+
+    return AliasModel(binding, frames, guard), frames, port
+
+
+async def drain(model: AliasModel, value: ModelRequest) -> list[object]:
+    return [item async for item in model.stream(value)]
+
+
+async def test_refused_without_a_model_alias_grant_before_any_request() -> None:
+    model, frames, port = alias_model(reply(), allowed=False)
+    with pytest.raises(ModelAttemptDenied, match="permission_denied"):
+        await drain(model, request())
+    assert port.requests == []
+    assert frames.items == [
+        ("alex", "model:stream:assistant", "m1", "permission_denied", False)
+    ]
+
+
+async def test_charged_to_the_alias_budget_and_audited_without_text() -> None:
+    model, frames, port = alias_model(reply())
+    items = await drain(model, request())
+    assert isinstance(items[-1], ModelResponse)
+    assert model.spend.used("assistant", 86_400.0) == 18
+    assert frames.items == [
+        ("alex", "model:stream:assistant", "m1", "ok in=11 out=7", False)
+    ]
+    assert SECRET not in repr(frames.items)
+    sent = port.requests[0]
+    assert sent.model == "fabricated-model"
+    assert sent.identity_mode == "application"
+
+
+async def test_exhausted_budget_is_refused_before_the_request() -> None:
+    model, frames, port = alias_model(reply(), tokens=20)
+    with pytest.raises(ModelAttemptDenied, match="budget_exhausted"):
+        await drain(model, request())
+    assert port.requests == []
+    assert frames.items[-1][3] == "budget_exhausted"
+
+
+async def test_a_request_without_a_host_actor_is_refused() -> None:
+    model, frames, _ = alias_model(reply())
+    with pytest.raises(ModelAttemptDenied, match="permission_denied"):
+        await drain(model, request(credential=None))
+    forged = request()
+    forged = forged.model_copy(
+        update={"tags": forged.tags.model_copy(update={"principal": "sam"})}
+    )
+    with pytest.raises(ModelAttemptDenied, match="permission_denied"):
+        await drain(model, forged)
+
+
+async def test_caller_alias_needs_a_live_credential() -> None:
+    model, _, port = alias_model(reply(), reply(), identity="caller")
+    with pytest.raises(ModelAttemptDenied, match="permission_denied"):
+        await drain(model, request(token=None))
+    await drain(model, request(token="fabricated-token"))
+    sent = port.requests[0]
+    assert sent.identity_mode == "caller"
+
+
+async def test_unknown_alias_is_refused() -> None:
+    model, _, _ = alias_model(reply())
+    with pytest.raises(ModelAttemptDenied, match="unknown_alias"):
+        await drain(model, request(model="other"))
+
+
+async def test_complete_and_structured_output_are_unchanged_on_a_tether_backend() -> (
+    None
+):
+    port = ScriptedModel([reply("plain"), reply('{"ok": true}')])
+    spend = Spend()
+    models = create_models(
+        (AliasSpec("assistant", structured=True),),
+        {
+            "assistant": AliasBinding(
+                "fabricated-model", TetherBackend(port), Budget(10_000)
+            )
+        },
+        spend,
+        Actor("alex"),
+    )
+    plain = await models.alias("assistant").complete([
+        {"role": "user", "content": "hi"}
+    ])
+    assert plain.text == "plain"
+    assert (plain.usage.input_tokens, plain.usage.output_tokens) == (11, 7)
+    structured = await models.alias("assistant").complete(
+        [{"role": "user", "content": "hi"}],
+        schema={"type": "object", "properties": {"ok": {"type": "boolean"}}},
+    )
+    assert structured.value == {"ok": True}
