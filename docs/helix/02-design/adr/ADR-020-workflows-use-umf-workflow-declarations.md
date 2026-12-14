@@ -14,13 +14,21 @@ ddx:
       kind: informed_by
     - id: SD-004
       kind: informed_by
+    - id: CONTRACT-033
+      kind: informed_by
 ---
 
 # ADR-020: Workflows use UMF's workflow declarations; Batten is the consumer
 
 **Status**: Proposed. Design only. This replaces an earlier draft of the same number that
 proposed a Batten-invented state-machine vocabulary. That draft was written against UMF 0.10.8,
-the version this repository pins, which has no workflow language. UMF 0.10.13 added one.
+which has no workflow language. UMF 0.10.13 added one. The repository now pins UMF 0.10.18
+(`pyproject.toml`), and `umf.workflow` imports from Python (see "Python access, checked at
+0.10.18"), so adoption is no longer blocked.
+
+**Scope.** A workflow here is a UMF record workflow: an enrolled record moving through effects,
+guards and pauses. An agent workflow (a declared agent whose states decide its tools and prompt) is
+a different thing, specified in CONTRACT-033. The two share no declaration.
 
 ## Problem
 
@@ -30,8 +38,7 @@ state, and the vocabulary should come from UMF.
 
 ## What UMF provides
 
-`umf.workflow` 0.1.0 (UMF 0.10.13 and later; 0.10.15 is current on PyPI, this repository pins
-0.10.8, and the `lintel` extra already pins codegen 0.10.10). From UMF's own contract
+`umf.workflow` 0.1.0 (UMF 0.10.13 and later; this repository pins 0.10.18). From UMF's own contract
 (CONTRACT-910) and guide:
 
 - A workflow describes how an **enrolled record** moves through typed **effects, guards, pauses
@@ -60,9 +67,8 @@ That is Batten's position exactly: UMF declares, Batten runs it under the operat
 3. **Effects follow UMF's model.** CONTRACT-030 must be reconciled with UMF's typed external
    effects (action identity, revision pin, durable intent, outcomes) rather than invent a second
    effect language. Each bound effect is a permission request in the ledger, as in CONTRACT-030.
-4. **Pin UMF 0.10.13 or later.** Nothing here can be built on 0.10.8. The jump also moves
-   `umf-access` from `0.1.0.dev8` to the unified `0.10.x` line, which is a migration to plan
-   separately; it is not part of this decision.
+4. **Pin UMF 0.10.13 or later.** Done: `umf-core`, `umf-codegen` and `umf-access` are pinned at
+   0.10.18.
 
 ## Fit with the reference application, and what is unverified
 
@@ -88,9 +94,20 @@ describes, and what Batten adds there is the open question below.
 - The reference application's workflow section needs rewriting around enrollments and events.
 - Nothing is qualified: UMF says "host execution requires independent qualification".
 
-## Python access, checked at 0.10.15
+## Python access, checked at 0.10.18
 
-Adoption is blocked on how Batten reaches UMF's workflow compiler. Checked against the
+At 0.10.18 `import umf.workflow` works. It exposes `inspect_workflow`, `compile_workflow`,
+`admit_workflow`, `create_workflow_engine` and the pure decision functions
+(`match_workflow_guard`, `select_workflow_branch`, `prepare_workflow_effect`,
+`register_workflow_wait`, `resolve_workflow_wait` and others).
+[DocumentDrivenDX/umf#190](https://github.com/DocumentDrivenDX/umf/issues/190) was closed on
+2026-12-04. Option 1 below is therefore met. Batten can validate, compile and decide workflows
+with UMF's own code. What remains is the consumer work in Decision 2. The record of the earlier
+check follows.
+
+### Earlier check, at 0.10.15
+
+Adoption was blocked on how Batten reaches UMF's workflow compiler. Checked against the
 installed `umf-core` 0.10.15 wheel and UMF's source at tag `umf-v0.10.15`:
 
 - `umf.workflow` does not exist in the Python package, and the native extension exposes no
@@ -100,9 +117,8 @@ installed `umf-core` 0.10.15 wheel and UMF's source at tag `umf-v0.10.15`:
   Doing it in Batten would be a second implementation of UMF's semantics (closed predicates,
   elapsed durations, correlated waits, effect outcomes), which this decision exists to avoid.
 
-Chosen: ask UMF for a Python binding (option 1), filed as
-[DocumentDrivenDX/umf#190](https://github.com/DocumentDrivenDX/umf/issues/190). Workflow adoption
-waits on it; nothing is built meanwhile. The options considered:
+Chosen: ask UMF for a Python binding (option 1), filed as umf#190 and since delivered. The
+options considered:
 
 1. Ask UMF for a Python binding of `inspect_source`, `compile_source` and the pure decision
    functions, and wait for it.
@@ -118,4 +134,3 @@ waits on it; nothing is built meanwhile. The options considered:
   human steps (a question for UMF's owners).
 - Whether an acyclic workflow with re-enrollment is enough for rejection and reopen.
 - Whether a workflow can be started by a declared record change, or only by explicit enrollment.
-- The migration to UMF 0.10.13 or later across `umf-core`, `umf-codegen` and `umf-access`.

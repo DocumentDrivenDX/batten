@@ -12,6 +12,8 @@ ddx:
       kind: informed_by
     - id: CONTRACT-004
       kind: informed_by
+    - id: ADR-022
+      kind: informed_by
   schemas:
     - id: batten.model.settings
       version: "0.1.0"
@@ -58,6 +60,35 @@ address or credential.
 2. Calls are bounded by the alias's output cap and the host's budget; exhaustion is a refusal, not a charge.
 3. Model-started writes need the approval rules of the operation they invoke; this capability itself writes nothing.
 4. Audit records alias, actor, token counts and outcome, not prompt text.
+
+### Proposed amendment: tool and stream calls for agents
+
+**Status**: Proposed with ADR-022 and CONTRACT-033. Design only. Version 1 above is unchanged until
+this amendment is accepted.
+
+1. **Agents only.** Tool calling and streaming are reached only through `batten.tether`. The
+   binding serves Tether's `ModelPort` from a declared alias. `Alias` gains no public `stream` or
+   tool method for application code; there is no non-agent caller yet.
+2. **One alias path.** A Tether model call through the binding is checked against
+   `model/alias/<alias>` in the ledger, charged to the alias's `Budget`, and audited with alias,
+   actor, token counts and outcome, never text. The call is refused before any request when the
+   budget is exhausted. It is charged on the terminal usage.
+3. **Reuse, not a new wire path.** The provider for an agent alias is Tether's own model adapter
+   (OpenAI-compatible or Databricks), wrapped by the binding. It is configured through the existing
+   `ModelBindingConfig` and `AliasBinding` (`packages/batten/src/batten/capabilities/_bindings.py`,
+   `packages/batten/src/batten/model/_client.py`). `complete` and its structured output
+   (`schema`, an alias declared `structured`) stay as they are, for non-agent use.
+4. **Identity mode per alias.** An alias binding names `application` (the default: the host's
+   credential) or `caller`:
+   - `caller` sends the signed-in person's credential, which the host supplies. On Databricks that
+     is the forwarded token the gate holds.
+   - A `caller` alias with no live credential is refused (`permission_denied`) and never sent as
+     the application. This is Tether's `identity_mode`, set by the host and never by the
+     application.
+5. **Trace.** The turn's trace context is propagated to the provider request.
+
+Open question 2 below is answered by CONTRACT-032 once accepted: model-started writes reach
+operations as tools through `Host.invoke`.
 
 ## Error Semantics
 
