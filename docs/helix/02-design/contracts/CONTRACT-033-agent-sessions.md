@@ -315,7 +315,8 @@ cases.
 3. **The turn's actor for facts and roles.** Tether's provider hooks receive the session, not
    the actor. The policy remembers the host credential of the turn's actor when Tether asks it
    `read_session` for the session, which it does when a turn starts or resumes and before each
-   step; a hook with no remembered actor fails closed.
+   step. It keys them by session and subject, because Tether asks the policy before its own owner
+   check, and a hook reads only the session owner's entry; a hook with none fails closed.
 4. **Session start is checked at each model step.** Tether's `create` names no agent, so the
    agent grant and the roles are checked when the agent first runs, and at every step after.
 5. **`manual` approval through the tools.** Tether's session approval mode is set by the
