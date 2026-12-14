@@ -52,7 +52,7 @@ designed but not built. Nothing here is a claim about the current release.
 - **Permission requests, remaining work.** `batten.permissions` ships the ledger, extraction, admission and a use-time check for every capability that carries a permission key. The PostgreSQL store's concurrent-submission test ran on Lakebase (2026-12-09; an empty-ledger read under the workspace key ran in the job only); its ledger integrity tests need a superuser and did not. The operator CLI (`batten-databricks permissions`) and a minimal approval app with a static role table ran against the host's Lakebase ledger as Apps on the dev workspace (2026-12-09; `orphans`, `prune` and a credential that needs two approvers were not run, and the approval app held one one-hour Lakebase credential because the stock app takes a static DSN). Not built: approver notifications, workspace-group roles, a history view and the grant ID in audit frames. Platform plan approval and service `may_bind` are operator actions with their own records.
 - **Databricks providers for every capability** ([inventory](docs/helix/02-design/solution-designs/SD-002-databricks-provider-inventory.md)). The deployed Databricks host now builds capabilities and runs operator-supplied hooks behind the permission ledger (tested with fakes, and run as an App on the dev workspace on 2026-12-09 with a stand-in for the Studio worker), and the stock command line can start a release whose only operator input is the PostgreSQL ledger (the `batten.postgres.stores` binding, tested on a local PostgreSQL and run on Lakebase by the stock entry point in that App); most other state is SQLite or in memory. The services must run on Databricks. Every risky request must go through the approval ledger: local default-allow with a log, and on Databricks an operator CLI and a minimal approval app (run on the dev workspace against Lakebase, 2026-12-09, with one static one-hour credential; no requests table or dashboard). Today governed data, scheduled jobs, background runs, secrets, the AI model, object storage (Files API 2.0, read_range only) and the platform bundle provider have a Databricks provider, and so do the PostgreSQL stores (messaging, vector search, service binding, notifications, realtime, permission requests and the platform ledger) for the store: their store tests ran on Lakebase (2026-12-09); the deployed host served realtime, permission requests and the send ledger from an App that day (`scripts/workspace_host.py`) and the others are unserved. Relational data on Lakebase is built (`batten.lakebase`, `HostedConnection`, `HostedTables`, `tables-migrate`); the credential and connection code ran from a serverless job on the dev workspace, while `HostedTables` has not installed there. Graph data on Truss is built (`batten.truss.graph`, `graph_binding`) and ran on Lakebase on 2026-12-10 with `tolerate_lakebase_platform_grantees` set. Without one: ontology, network egress and the headless browser.
 - **Headless browser, remaining work.** `batten.browser` ships the client, admission rules, limits, throttle, uniform refusals, output checks and the conformance catalogue. The local host has a provider (`batten.chromium`) and the Databricks host builds it from an operator binding. Not built: a host serving a render in a Databricks App (the provider's binding and conformance catalogue passed in an App on 2026-12-10, but no host process rendered there), a way to supply the browser and its libraries without a start-up download from the archive, reaping of killed browser processes in a container whose PID 1 does not, pins for linux-arm64 and macOS, scripted interaction, login flows, application-supplied HTML, and attestation of a third-party rendering service.
-- **Declarative coverage.** An application should declare records, CRUD, forms, workflows, a chat assistant and a graph with no code; capabilities are reachable today only from procedural hooks. See [SD-003](docs/helix/02-design/solution-designs/SD-003-declarative-coverage.md) and the proposed effects contract (CONTRACT-030). Workflows should use UMF's workflow declarations (0.10.13 and later; this repository pins 0.10.8) with Batten as the consumer (ADR-020); conversations and graph projection are not designed. The reference application, a case tracker, is scoped in [SD-004](docs/helix/02-design/solution-designs/SD-004-reference-application.md).
+- **Declarative coverage.** An application should declare records, CRUD, forms, workflows, a chat assistant and a graph with no code; capabilities are reachable today only from procedural hooks. See [SD-003](docs/helix/02-design/solution-designs/SD-003-declarative-coverage.md) and the proposed effects contract (CONTRACT-030). Workflows should use UMF's workflow declarations with Batten as the consumer (ADR-020); the repository pins UMF 0.10.18, `umf.workflow` imports from Python, and umf#190 is closed, so the consumer can be built; conversations and graph projection are not designed. The reference application, a case tracker, is scoped in [SD-004](docs/helix/02-design/solution-designs/SD-004-reference-application.md).
 - **TypeScript hooks.** CONTRACT-003 allows Python or TypeScript application-local hooks. Slice 1 of [SD-007](docs/helix/02-design/solution-designs/SD-007-typescript-hooks.md) is built on the local host: `batten.nodehook.node_hook` runs a digest-admitted ES module in a Node process per call, with egress, storage and jobs in the capability table (tested on Node 22.22.0 on macOS only; on Node 22 the permission model does not deny network access). Not built: models, browser, notify, realtime and assets in the table, the `.d.ts` package, and admission on the Databricks host.
 - **Object storage on Databricks, remaining work.** The Unity Catalog Volumes adapter and its Files API transport ran on the dev workspace on Files API 2.0 with a person's token (read_range only; Files API 3.0 is switched off there), and Databricks is recorded as a provider; it has not run inside an app. Conditional writes (`create_only`, `conditional_replace`, `conditional_delete`) are refused until probes P1 and P2 show the service enforces them at commit; atomic publication, resumable uploads and sealed cursors are not built; the host does not yet construct the provider from an operator document at startup. Other remote object stores do not exist.
 - **Production identity.** The local host uses loopback development identities;
@@ -68,6 +68,43 @@ designed but not built. Nothing here is a claim about the current release.
   directory, knowledge assistant, inbox triage, data reconciliation, scheduled
   digest, access attestation, service handoff); those specifications were
   removed from the tree and remain in git history before the 0.1.0a3 reset.
+
+## Proposed records for agent applications
+
+Proposed and design only; nothing here is built.
+
+- [ADR-022](docs/helix/02-design/adr/ADR-022-the-agent-loop-is-tethers.md): Tether is the agent
+  loop. `batten.tether` binds its model, policy, tools, audit and store to host capabilities, and
+  mounts Tether's web API behind the host's gate.
+- [CONTRACT-032](docs/helix/02-design/contracts/CONTRACT-032-operations-as-model-tools.md):
+  declared operations as model tools through `Host.invoke`.
+- [CONTRACT-033](docs/helix/02-design/contracts/CONTRACT-033-agent-sessions.md): agent sessions and
+  agent workflows. These are a declared agent and its states, where the current state decides the
+  tools offered and the prompt section. They are separate from UMF record workflows (ADR-020).
+- [SD-010](docs/helix/02-design/solution-designs/SD-010-tether-agent-execution.md): the build plan,
+  proved first in the approval desk.
+- A proposed amendment to
+  [CONTRACT-024](docs/helix/02-design/contracts/CONTRACT-024-ai-model.md) routes agent tool and
+  stream calls through an alias, with a per-alias identity mode.
+
+These records replace "Tether agent execution" above once accepted. Small items found in the same
+review, each its own change:
+
+- **Default-allow grants on the Databricks host.** `DatabricksIdentities._granted` allows every
+  operation when the deployment declares no grants
+  (`packages/batten-local/src/batten/hosting/databricks/identity.py:431-436`). An action whose
+  authorization is a policy rather than roles maps to "not narrowed"
+  (`packages/batten-local/src/batten/hosting/databricks/_deployment.py:369-391`). That is a
+  different case from no grants at all, and the two should not share one rule. Fix it with group
+  admission under "Production identity".
+- **Readiness and observations (CONTRACT-001).** `Host.readiness()` returns the lifecycle state
+  only (`packages/batten/src/batten/runtime/__init__.py:86`), not the `ReadinessReport`
+  CONTRACT-001 describes. Observations have no exporter beyond local files. Both are gaps in
+  building an existing contract.
+- **Credential hold (CONTRACT-017).** The Databricks token vault holds a person's token for 30
+  seconds (`packages/batten-local/src/batten/hosting/databricks/identity.py:69`). A streamed agent
+  turn on Databricks needs the hold to last for the request that started it. Settle this when the
+  agent work reaches Databricks.
 
 ## Design records kept
 
