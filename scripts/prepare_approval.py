@@ -12,7 +12,7 @@ PACKAGES = ("batten-storage", "batten", "batten-local")
 FIND_LINKS = "https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2"
 # The same commits the CI check job checks out. Do not move them here alone.
 LINTEL_COMMIT = "b4af3474e2f8c89bc4892d6587366a3fb013fefe"
-UMF_COMMIT = "e435ded28a1a9ffb430af896daa1bee40824bebf"
+UMF_COMMIT = "63a45f6d9fe5847a0f9fe575ce28a87b1619e71a"
 
 
 def run(args: list[str], cwd: Path) -> None:

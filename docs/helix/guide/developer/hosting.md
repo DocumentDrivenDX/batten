@@ -24,7 +24,8 @@ Starting or reloading an application preserves records. Migration and reset are 
 Fabricated identity is restricted to local hosting. A local configuration is not evidence of deployed identity or service behavior.
 
 For a compiler-free local PostgreSQL install, use `batten tables-install BUNDLE`
-with the pinned `umf-migration-runtime` wheel. Supply `--data DIRECTORY`,
+with the pinned `umf-migration-runtime` wheel (attached to the UMF GitHub release; it
+applies only `umf.prepared-table-migrations/2` plans, so prepare a `/1` plan again). Supply `--data DIRECTORY`,
 `--prepared-migration FILE --artifact-sha256 A --binding FILE --binding-sha256 B
 --approve-digest D`, and `--config FILE --config-sha256 C`. The config contains
 `configuration`, `people`, and `memberships`. The command checks the bundle's
