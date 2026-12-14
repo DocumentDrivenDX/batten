@@ -30,6 +30,7 @@ def assets(root: Path) -> None:
             "build",
             str(source / "app.ts"),
             str(source / "requests.ts"),
+            str(source / "assistant.ts"),
             "--target=browser",
             "--format=esm",
             "--outdir",
@@ -40,6 +41,7 @@ def assets(root: Path) -> None:
     for name in (
         "index.html",
         "requests.html",
+        "assistant.html",
         "style.css",
         "tokens.css",
         "thumbnail.svg",

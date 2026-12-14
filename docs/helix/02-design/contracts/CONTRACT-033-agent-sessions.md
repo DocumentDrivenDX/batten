@@ -42,7 +42,7 @@ ddx:
 [CONTRACT-027](CONTRACT-027-permission-requests.md) (ledger),
 [ADR-021](../adr/ADR-021-capability-state-in-a-schema-of-its-own.md) (store schema)
 **Status**: Accepted. Built in `batten.agent` (the declaration) and `batten.tether` (the binding)
-through SD-010 slice 4, except the desk page; decisions taken while building are under
+through SD-010 slice 5; decisions taken while building are under
 [Decisions](#decisions).
 
 ## Purpose
@@ -316,6 +316,8 @@ Where they run: `tests/agent/test_agent_sessions.py` (1 to 6 and 8, unit, in-mem
 conformance 4: the resumed call sends the same key and the row changes once) and
 `tests/agent/test_agent_api_native.py` (the HTTP surface on the real desk: a turn, the `/events`
 replay, another person's session not found, an actor change and an unauthenticated request
+refused) and `tests/apps/assistant.spec.ts` (the desk's assistant page in a browser: an answer
+appears, a reload reads the conversation back, an actor change and another person's session are
 refused).
 
 ## Who needs it
