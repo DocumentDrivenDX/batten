@@ -155,39 +155,47 @@ check and before the provider runs:
 2. Resolve the resource **from data**, through the kind's `resolve` operation run as the caller.
    An id the caller cannot read and an id that does not exist both refuse `not_entitled`, so the
    answer does not reveal which records exist.
-3. If the call carries a **held scope**, compare the resolved parent chain with it. A resource
-   outside the held scope refuses `outside_scope`.
-   - A held scope is a `{kind: [ids]}` map that the host, never the caller, attaches to a call.
-     It goes in a new optional field `held` on `ExecutionScope`
-     (`packages/batten/src/batten/contracts/__init__.py:146`), which only the host builds.
-     `batten.tether` sets it from the agent session's held scope (open question 5).
-   - The model never supplies it, and a tool argument cannot name it.
-4. Call `decide`. A refusal goes through the host's refusal path, so it is audited with its code
+3. Call `decide`. A refusal goes through the host's refusal path, so it is audited with its code
    and the provider never sees the call.
 
-This is the rule SD-010 section 4 states: a tool that names a record by id is scoped by the record
-it reads, checked again on every call.
+This covers every surface that calls the operation: the browser, GraphQL, scripts and agent tools.
+A plain call carries no held scope. The held-scope comparison is the agent binding's (below).
 
 ### Binding to Tether (CONTRACT-033)
 
-Tether asks `Policy.authorize(AuthzRequest(actor, action, resource, held, ...))`. For `call_tool`,
-`resource` is the tool's name and the request carries no arguments. So:
-- **Session-level checks run in the policy.** For every action, `batten.tether`'s policy checks
-  that the actor is still entitled to each resource in `held` (for example the workspace a session
-  is pinned to). An action that needs a held scope it lacks is refused.
-- **Record-level checks run at `Host.invoke`.** The tool call reaches the operation with the
-  session's held scope attached, and the operation's declared resource is checked there.
+`batten.tether` composes Tether's `Policy` as follows: the ledger, then the agent's roles for
+starting a session, then the application's `authorize` hook, then deny (CONTRACT-033). Entitlements
+add no step of their own. When an application declares `batten.entitlements`, the binding installs
+an entitlement check in the application-hook position, ahead of any hook the application also
+supplies.
 
-Tether accepts only its own reason codes. The binding maps batten reasons to them:
+There are two places to check, because Tether's `call_tool` `AuthzRequest` carries the tool name
+and not its arguments:
 
-| Batten reason | Tether reason |
-| --- | --- |
-| `not_entitled`, `excluded`, `outside_scope` | `policy_denied` |
-| `resource_required`, a missing held scope | `scope_required` |
-| `entitlement_unavailable` | `policy_unavailable` |
+- **In the policy (session level).** For every action, the check confirms that the actor is still
+  entitled to each resource in `AuthzRequest.held`, for example the workspace a session is pinned
+  to. Refusals use Tether's own reason codes, because Tether turns any other reason into
+  `policy_reason_invalid`:
 
-The batten reason is kept in the host's audit frame and in the operation outcome the model sees
-(`denied: not_entitled`, CONTRACT-032).
+  | Batten reason | Tether reason |
+  | --- | --- |
+  | `not_entitled`, `excluded` | `policy_denied` |
+  | a missing held scope | `scope_required` |
+  | `entitlement_unavailable` | `policy_unavailable` |
+
+- **In `before_call` (record level).** The batten provider's `before_call` hook sees the validated
+  tool arguments and the session's held scope. For a tool whose operation declares `resource`, it:
+  1. reads the id from the arguments;
+  2. resolves the record as the actor through the kind's `resolve`;
+  3. compares the resolved parent chain with the held scope;
+  4. calls `decide`.
+
+  This runs on every call, so a revocation between two calls takes effect at the second (SD-010
+  section 4). A refusal is Tether `Refusal` `x.batten.<reason>` (`outside_scope`, `not_entitled`,
+  `excluded`, `resource_required`, `entitlement_unavailable`), and nothing is invoked.
+  `Host.invoke` would check the same resource again if the call went ahead.
+
+The batten reason is always kept in the host's `Observations` frame.
 
 ### Rules
 
@@ -233,14 +241,16 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
    request only.
 4. **Unavailable.** A failing row read refuses `entitlement_unavailable`, and nothing runs.
 5. **Missing input.** A missing id input refuses `resource_required`.
-6. **Scope from data, on a test kind with a parent.** `item` in `workspace`:
-   - a call holding scope `workspace:A` on an item whose record says workspace `B` refuses
-     `outside_scope`, even when the inputs claim `A`;
-   - after the allow row on `A` is removed, the next call refuses `not_entitled`.
+6. **Scope from data, on a test kind with a parent.** `item` in `workspace`, in an agent session
+   holding `workspace:A`:
+   - a tool call on an item whose record says workspace `B` is refused in `before_call` with
+     `x.batten.outside_scope`, even when the arguments claim `A`, and nothing is invoked;
+   - after the allow row on `A` is removed, the next tool call is refused
+     `x.batten.not_entitled`.
 7. **Tether binding.** A session whose held workspace loses its allow row is refused
    `policy_denied` at the next action, and the audit frame carries `not_entitled`.
-8. **Agent tool.** An agent tool call on a record outside the session's held scope returns
-   `denied: outside_scope` to the model.
+8. **Plain call.** The same operation called from the browser, with no held scope, is decided by
+   entitlements alone. A refusal is `not_entitled` in the operation outcome.
 9. **Empty grants.** A Databricks deployment with no grants refuses every operation except the
    snapshot.
 10. **Backstop.** A direct table read through `TablePort` returns only rows the access record
@@ -261,17 +271,3 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
    profile version? Deployments that rely on empty grants would stop working.
 3. Should the entitlement rows live in each application's schema (this contract) or in the host's
    store schema (ADR-021), shared by every application on the host?
-
-The next three questions record choices this draft makes on its own. They are still to be confirmed
-against the `batten.tether` binding as it is built.
-
-4. **Policy order.** This draft checks, in order: the ledger, the agent's roles, entitlements on
-   `AuthzRequest.held`, the application's hook, then deny (CONTRACT-033). Is that the order the
-   binding implements?
-5. **Where the held scope travels.** This draft adds an optional host-only `held` field to
-   `ExecutionScope`, rather than a new `OperationCall` attribute, so a caller cannot forge it. Does
-   the tool call path attach it there?
-6. **Reason mapping.** This draft maps `not_entitled`, `excluded` and `outside_scope` to Tether's
-   `policy_denied`, `resource_required` and a missing held scope to `scope_required`, and
-   `entitlement_unavailable` to `policy_unavailable`. It keeps the batten reason in audit and in
-   the operation outcome. Should Tether instead accept application-registered reasons?

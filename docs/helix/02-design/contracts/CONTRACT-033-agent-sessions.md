@@ -195,13 +195,14 @@ anyway. An agent with no `states` gets none of these hooks.
 Tether's `Policy.authorize` is one batten function. The first refusal wins:
 1. the permission ledger: `agent/session`, `agent/tool` and `model/alias`;
 2. the agent's `roles`, for starting a session;
-3. resource entitlements on the session's held scope (CONTRACT-035, proposed);
-4. the application's `authorize(request) -> Decision` hook, when supplied;
-5. deny.
+3. the application's `authorize(request) -> Decision` hook, when supplied. When the application
+   declares resource entitlements (CONTRACT-035, proposed), their check is installed here, ahead of
+   the application's own hook;
+4. deny.
 
-A policy that raises is a denial. Record-level entitlement checks run at `Host.invoke` when a tool
-calls an operation that declares a resource (CONTRACT-035), because Tether's `call_tool` request
-carries the tool name, not its arguments.
+A policy that raises is a denial. Record-level entitlement checks run in the batten provider's
+`before_call` hook, which sees the tool arguments and the held scope, because Tether's `call_tool`
+request carries only the tool name (CONTRACT-035).
 
 ### Audit
 
