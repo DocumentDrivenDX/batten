@@ -43,25 +43,28 @@ Authorize = Callable[[AgentRequest], Awaitable[bool]]
 
 
 class SessionActors:
-    """The host credential last seen for each session on an allowed policy request.
+    """The host credential last seen for each session and subject on an allowed policy request.
 
     Tether's provider hooks receive the session but not the actor; Tether asks the policy
     `read_session` for the session (with the turn's actor) when a turn starts and when it
     reads the session's messages before each model step, so the state facts and the role
-    check act as the turn's actor. Bounded and in memory."""
+    check act as the turn's actor. Tether asks the policy before its own owner check, so the
+    map is keyed by subject too, and a hook reads only the session owner's entry: another
+    person asking about the session id cannot stand in for the owner. Bounded and in memory."""
 
     def __init__(self, capacity: int = 4096) -> None:
-        self._seen: OrderedDict[str, HostCredential] = OrderedDict()
+        self._seen: OrderedDict[tuple[str, str], HostCredential] = OrderedDict()
         self._capacity = capacity
 
     def remember(self, session_id: str, credential: HostCredential) -> None:
-        self._seen.pop(session_id, None)
-        self._seen[session_id] = credential
+        key = (session_id, credential.actor.subject)
+        self._seen.pop(key, None)
+        self._seen[key] = credential
         while len(self._seen) > self._capacity:
             self._seen.popitem(last=False)
 
-    def get(self, session_id: str) -> HostCredential | None:
-        return self._seen.get(session_id)
+    def get(self, session_id: str, owner: str) -> HostCredential | None:
+        return self._seen.get((session_id, owner))
 
 
 class BattenPolicy:

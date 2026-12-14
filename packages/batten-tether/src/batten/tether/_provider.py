@@ -75,8 +75,8 @@ class BattenProvider:
         agent = self._agents.get(spec.id)
         if agent is None:
             return None
-        credential = self._actors.get(session.id)
-        if credential is None or credential.actor.subject != session.owner:
+        credential = self._actors.get(session.id, session.owner)
+        if credential is None:
             raise Refused("session_actor_unknown")
         return agent, credential
 

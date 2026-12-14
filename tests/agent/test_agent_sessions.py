@@ -336,3 +336,21 @@ async def test_audit_frames_carry_no_message_argument_or_result_text() -> None:
         row["id"],
     ):
         assert marker not in text
+
+
+async def test_another_person_asking_about_a_session_does_not_stand_in_for_its_owner() -> (
+    None
+):
+    desk, frames = Desk(), Frames()
+    model = ScriptedModel([final(), final("Still mine.")])
+    host = await desk_host(desk, frames, ["alex", "sam"])
+    async with agent_runtime(host, frames, model, SETTINGS) as runtime:
+        owner = runtime.client(ALEX)
+        session = await owner.create(spec="desk-assistant")
+        await (await owner.send(session.id, "hello")).result()
+        with pytest.raises(Exception):  # Tether: not found for anyone but the owner
+            await runtime.client(SAM).get(session.id)
+        again = await (await owner.send(session.id, "again")).result()
+    assert again.stop_reason == "final"
+    lists = [c for c in desk.calls if c.operation == "list"]
+    assert lists and all(c.actor == ALEX for c in lists)
