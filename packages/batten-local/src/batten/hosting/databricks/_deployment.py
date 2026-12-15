@@ -8,20 +8,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from batten.contracts import ArtifactRef, Operation
-from batten.hosting.local.artifacts import (
-    parse_json,
-    prepare_release,
-    release_operations,
-)
+from batten.hosting.local.artifacts import parse_json
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
-from batten.umf_postgres.local.install_plan import INSTALL_PLAN, read_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._channels import PROFILE as PROFILE
-from ._channels import declared_settings, profile_of
+from ._channels import declared_settings
 from ._documents import (
     SERVICE,
     bounded,
@@ -32,6 +27,8 @@ from ._documents import (
     principals,
 )
 from ._relational import DataBinding, binding_settings, data_binding
+from ._release import MAX_ARCHIVE as MAX_ARCHIVE
+from ._release import read_release
 from ._stores_binding import StoresPlan, check_declared, stores_plan
 
 MODULE = {"id": "batten.databricks.apps", "version": "0.1.0"}
@@ -69,7 +66,6 @@ CAPABILITY_REQUIREMENTS = {
     "browser": "batten.browser",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
-MAX_ARCHIVE = 4 * 1024 * 1024
 # Who owns the HTTP app (CONTRACT-004): Batten, or an application that embeds the host.
 STANDALONE, EMBEDDED = "standalone", "embedded"
 RENDERER = {STANDALONE: ("app.js", "app.css"), EMBEDDED: ()}
@@ -103,9 +99,9 @@ def descriptor(root: Path, kind: str) -> tuple[bytes, dict[str, Any]]:
     return raw, ext
 
 
-def installed_cohort(lakebase: bool = False) -> dict[str, str]:
+def installed_cohort(lakebase: bool = False, tables: bool = False) -> dict[str, str]:
     """The pinned set of installed packages; a Lakebase deployment adds the SDK that mints
-    its database credential."""
+    its database credential, and one that serves UMF tables adds UMF's table access."""
     packages = (
         "novirhyza-batten",
         "novirhyza-batten-local",
@@ -117,17 +113,15 @@ def installed_cohort(lakebase: bool = False) -> dict[str, str]:
         "uvicorn",
         "opentelemetry-sdk",
     )
-    installed = {
-        name: version(name)
-        for name in (*packages, *(("databricks-sdk",) if lakebase else ()))
-    }
+    extra = (*(("databricks-sdk",) if lakebase else ()), *(("umf-access",) * tables))
+    installed = {name: version(name) for name in (*packages, *extra)}
     return pin(
         "batten.databricks.apps/0.1.0", json.dumps(installed, sort_keys=True).encode()
     )
 
 
 def check_cohort(cohort: object, data: DataBinding) -> None:
-    if cohort != installed_cohort(data.pin is not None):
+    if cohort != installed_cohort(data.pin is not None, data.tables):
         raise ValueError("unsupported Databricks host profile")
 
 
@@ -151,7 +145,7 @@ def app_data(
             "consumer": consumer,
             "requirement": "app-data",
             "provider": data.provider,
-            "placement": "child-process",
+            "placement": data.placement,
             "ownership": "borrowed",
             "resource": resource,
             "settings": binding_settings(data),
@@ -166,8 +160,11 @@ def app_data(
 
 @dataclass(frozen=True)
 class Deployment:
+    """An admitted deployment. `command`, `worker` and `ddl` belong to a prepared worker; a
+    deployment that serves installed UMF tables has none."""
+
     artifact: ArtifactRef
-    command: PreparedCommand
+    command: PreparedCommand | None
     operation_names: tuple[str, ...]
     identities: dict[str, dict[str, Any]]
     source: bytes
@@ -327,23 +324,23 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     count = 1 + len(jobs_extras)
     _declared_bindings(host["bindings"], count, composed or host["mode"] == EMBEDDED)
     resource, data = app_data(host, consumer, env)
-    # Verify and parse the same bytes. Never extract or execute local archive members.
-    archived = bounded(archive, MAX_ARCHIVE)
-    artifact, command, title, source, grants, slots = prepare_release(archived)
-    release = pin(artifact.id, source)
-    worker = bounded(directory / "worker.mjs", MAX_ARCHIVE)
+    if data.tables and jobs_extras:
+        raise ValueError(
+            "a deployment that serves UMF tables takes no jobs: the host cannot write as "
+            "the batch role yet"
+        )
     renderer = {
         name: bounded(directory / name, MAX_ARCHIVE) for name in RENDERER[host["mode"]]
     }
-    installation = bounded(directory / INSTALL_PLAN, MAX_ARCHIVE)
-    pins = [release, pin("bundle", archived), pin(profile_of(command), worker)]
-    pins += [pin(name, raw) for name, raw in renderer.items()]
-    pins.append(pin(INSTALL_PLAN, installation))
-    if env["release"] != release or app["artifacts"] != pins:
-        raise ValueError("release or hosted artifact pins differ")
-    doc = cast(dict[str, Any], parse_json(source.decode()))
-    people = principals(env, doc["extensions"]["umf.app"])
-    operations = tuple(command.value["operations"])
+    release = read_release(
+        bounded(archive, MAX_ARCHIVE),
+        directory,
+        renderer,
+        (env["release"], app["artifacts"]),
+        tables=data.tables,
+    )
+    people = principals(env, release.roles)
+    operations = release.names
     bindings = host["bindings"]
     plan = _jobs_plan(bindings[1:count], jobs_extras, consumer, operations, people)
     stores = check_declared(
@@ -351,29 +348,27 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         stores_plan(bindings[count:], consumer, resource),
         embedded=host["mode"] == EMBEDDED,
     )
-    settings = declared_settings(extras, command, stores)
+    settings = declared_settings(extras, release.command, stores)
     return Deployment(
-        artifact,
-        command,
+        release.artifact,
+        release.command,
         operations,
         people,
-        source,
-        worker,
+        release.source,
+        release.worker,
         renderer,
-        title,
+        release.title,
         resource,
-        read_install_plan(command, installation),
+        release.ddl,
         plan,
         settings,
         declared_hooks(app["hooks"], operations),
-        grants,
+        release.grants,
         stores,
         data,
-        group_roles(
-            env, {role["id"] for role in doc["extensions"]["umf.app"]["roles"]}
-        ),
+        group_roles(env, release.roles),
         host["mode"],
-        release_operations(operations, slots),
+        release.operations,
     )
 
 

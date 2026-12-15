@@ -42,6 +42,14 @@ def _roles(authorization: object) -> frozenset[str] | None:
     return frozenset(roles)
 
 
+def role_grant(authorization: object) -> frozenset[str]:
+    """The roles a table operation declares. A policy needs a worker, and tables have none."""
+    roles = _roles(authorization)
+    if not roles:
+        raise ValueError("a table operation's authorization must name roles")
+    return roles
+
+
 def may_call(
     grants: Mapping[str, frozenset[str] | None], operation: str, roles: Iterable[object]
 ) -> bool:
@@ -80,4 +88,11 @@ def warn_refused(operations: Sequence[str], grants: Mapping[str, object]) -> Non
         LOG.warning("%s", notice)
 
 
-__all__ = ["Grants", "action_grants", "may_call", "refusal_notice", "warn_refused"]
+__all__ = [
+    "Grants",
+    "action_grants",
+    "may_call",
+    "refusal_notice",
+    "role_grant",
+    "warn_refused",
+]
