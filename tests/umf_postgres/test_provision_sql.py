@@ -31,5 +31,5 @@ def test_the_runtime_membership_does_not_inherit() -> None:
     db = Recorder()
     grant_runtime(cast(Connection[Any], db), "client-1")
     assert db.statements == [
-        'GRANT batten_guard_runner TO "client-1" WITH INHERIT FALSE, SET TRUE'
+        'GRANT batten_guard_runner, batten_guard_batch TO "client-1" WITH INHERIT FALSE, SET TRUE'
     ]

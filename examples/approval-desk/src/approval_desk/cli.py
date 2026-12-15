@@ -18,13 +18,14 @@ from batten.hosting.local import LocalApplication, LocalRuntime, LocalSettings
 
 from .deployment import load_deployment
 from .exposure import graphql_exposure
-from .operations import DECLARED, ApprovalOperations
+from .operations import DECLARED, ENTITLEMENTS, ApprovalOperations
 
 
 def application(model: Path, assets: Path) -> LocalApplication:
     ordinary = [
         "list",
         "get",
+        "locate",
         "submit",
         "edit",
         "tables.list_requests",
@@ -71,6 +72,7 @@ def application(model: Path, assets: Path) -> LocalApplication:
         },
         ApprovalOperations,
         graphql=graphql_exposure(),
+        entitlements=ENTITLEMENTS,
     )
 
 

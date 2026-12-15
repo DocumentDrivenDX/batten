@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from batten.contracts import ArtifactRef, Operation
+from batten.entitlements import EntitlementSettings
 from batten.hosting.local.artifacts import parse_json
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.umf_postgres.local.prepared import PreparedCommand
@@ -184,6 +185,7 @@ class Deployment:
     mode: str = STANDALONE
     operations: tuple[Operation, ...] = ()
     own_operations: bool = False
+    entitlements: EntitlementSettings | None = None
 
     @property
     def composed(self) -> bool:
@@ -374,6 +376,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         host["mode"],
         release.operations,
         release.own_operations,
+        release.entitlements,
     )
 
 

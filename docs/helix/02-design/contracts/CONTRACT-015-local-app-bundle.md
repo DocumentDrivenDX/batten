@@ -221,9 +221,10 @@ case; both are checked before any directory is named. Any other declared capabil
 refuses start.
 
 `capabilities.json` may also hold `audit`, the attribute slots of each action (CONTRACT-001).
-It is not a capability and needs no binding. A deployed Databricks host refuses a release that
+It may also hold `entitlements` and `resources`, who may act on which record (CONTRACT-035). None
+of these is a capability or needs a binding. A deployed Databricks host refuses a release that
 carries hooks or capability settings, but it admits one whose `capabilities.json` holds only
-`audit`.
+these.
 
 Everything that can refuse the release (storage names, profile, hooks, composition) runs
 before the store is admitted to it: a refused release preserves the admitted digest,

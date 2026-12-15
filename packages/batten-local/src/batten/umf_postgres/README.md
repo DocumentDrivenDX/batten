@@ -56,6 +56,9 @@ application's execution, which gets `provider`. An application reaches it from a
 `context.batch_tables()`; see the
 [hosting guide](../../../../../docs/helix/guide/developer/hosting.md). `local.tables.grant_batch`
 (`tables-migrate --grant-batch`) lets a hosted login act as the batch role.
+Both also read an application's entitlement rows (`entitlement_rows(table, subjects, ids)`,
+CONTRACT-035) as its batch role, never as the person. `local.worker_entitlements` does it for a
+prepared release.
 
 ### Hosted connections
 
@@ -71,7 +74,7 @@ session was established.
 
 `local.provision` creates the three `NOLOGIN` guard roles (`create_guard_roles`, or
 `adopt` roles made another way and verify their attributes), grants the runtime login
-`SET ROLE` to the runner without inheriting it (`grant_runtime`), creates a Lakebase
+`SET ROLE` to the runner and the batch role without inheriting either (`grant_runtime`), creates a Lakebase
 service-principal login (`create_login_role`) and reports what provisioning needs
 without creating anything (`preflight`). `local.tables` installs (`install_tables`) and
 upgrades (`plan_upgrade`, then `apply_upgrade` with the digest the operator saw).
