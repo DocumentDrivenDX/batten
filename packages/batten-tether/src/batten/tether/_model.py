@@ -27,6 +27,7 @@ from batten.model import (
 )
 
 from tether.client import (
+    AttemptIdentity,
     Message,
     ModelAttemptDenied,
     ModelPort,
@@ -89,6 +90,7 @@ class TetherBackend:
             ),
             identity_mode="application",
             max_output_tokens=request.max_output_tokens,
+            attempts=_Attempts(call),
         )
         final: ModelResponse | None = None
         async for item in self.port.stream(wire):
@@ -115,6 +117,31 @@ def _stands(ended: BaseException | None) -> bool:
     return isinstance(ended, ModelAttemptDenied) or (
         ended is not None and not isinstance(ended, Exception)
     )
+
+
+class _Attempts:
+    """Tether's adapters send nothing without an attempt recorder, which a session's journal
+    is. `complete` has no session: the alias's own frame is its record."""
+
+    def __init__(self, call: str) -> None:
+        self._call = call
+
+    async def reserve(self) -> AttemptIdentity:
+        return AttemptIdentity(
+            session_id="batten-complete",
+            turn_id=self._call,
+            model_call_id=self._call,
+            attempt_id=uuid.uuid4().hex,
+            purpose="answer",
+        )
+
+    async def start(self, identity: AttemptIdentity, **_: object) -> None:
+        return None
+
+    async def observe(
+        self, identity: AttemptIdentity, receipt: object, **_: object
+    ) -> None:
+        return None
 
 
 def _estimate(request: ModelRequest, cap: int) -> int:

@@ -225,6 +225,11 @@ re-recorded.
   which can only refuse (SD-009 section 2). A request the gate refused never reaches the API.
   `batten.tether.HostAuthenticator` answers 401 `unauthenticated` without a session and 409
   `actor_changed` when `x-batten-actor` names another subject.
+- The Databricks host serves the same API at `/api/agent`, behind its request gate, when a release
+  declares agents (`batten.hosting.databricks`). It refuses to start unless the operator binds
+  them, every agent's alias is bound to a Tether backend with identity `caller`, and the stores binding names an agent
+  schema. A turn acts with the token of the request that started it (CONTRACT-017, the hold). The
+  host asks the store for the person's expired turns at most every 30 seconds while they use it.
 - `ApiSettings.allowed_origins` is the host's own origin. The prefix and the limits come from
   operator settings.
 - Tether's client enforces owner-only reads. A foreign session reads as not found.

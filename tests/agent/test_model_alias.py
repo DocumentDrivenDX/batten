@@ -197,7 +197,7 @@ async def test_a_caller_alias_sends_the_token_the_databricks_gate_holds() -> Non
 
         async def stream(self, request: ModelRequest) -> AsyncGenerator[Any, None]:
             assert request.credential is not None
-            self.sent.append(f"Bearer {await request.credential.authorization()}")
+            self.sent.append(str(await request.credential.authorization()))
             async for item in super().stream(request):
                 yield item
 

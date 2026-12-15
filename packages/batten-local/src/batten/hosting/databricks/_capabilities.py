@@ -61,6 +61,7 @@ from batten.realtime import AudienceAccess, Broker
 from batten.storage import StorageProvider
 from batten.vector import Limits as VectorLimits
 
+from ._agent_operator import AgentOperator
 from ._browser import BrowserOperator, browser_binding, check_browser
 from ._deployment import Deployment
 from ._egress import PersonExchange, with_person
@@ -139,7 +140,11 @@ class DatabricksBindings:
 
     `egress` should come from `egress_binding()` in `_egress.py`; `check_bindings` refuses a
     transport that does not report the public-address policy (`address_policy`).
-    `person_exchange` lets a declared connection carry the signed-in person's own token."""
+    `person_exchange` lets a declared connection carry the signed-in person's own token.
+
+    `agents` (`_agent_operator.py`) is needed when the release declares agents, with a `model` whose
+    aliases agents can use (`_model_serving.serving_alias`) and an agent schema in the stores
+    binding. Only a host that serves people runs agents; a job does not."""
 
     ledger: Store | None = None
     host_ledger: bool = field(
@@ -153,6 +158,7 @@ class DatabricksBindings:
     person_exchange: PersonExchange | None = None
     ontology: OntologyBindingConfig | None = None
     model: ModelBindingConfig | None = None
+    agents: AgentOperator | None = None
     governed: Executor | None = None
     realtime: RealtimeBindingConfig | None = None
     host_realtime: bool = field(
@@ -333,7 +339,7 @@ async def compose_capabilities(
             secrets=bindings.secrets,
             egress=with_person(bindings.egress, bindings.person_exchange, credentials),
             ontology=bindings.ontology,
-            model=_model(deployment, bindings, family),
+            model=model_binding(deployment, bindings, family),
             realtime=bindings.realtime,
             notify=await notifications(deployment, bindings, family),
             governed=None
@@ -360,7 +366,7 @@ def _component(deployment: Deployment, name: str, family: StoreFamily | None) ->
     return family is not None and plan is not None and name in plan.components
 
 
-def _model(
+def model_binding(
     deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
 ) -> ModelBindingConfig | None:
     """The operator's model binding, counting in the stores schema when the binding lists

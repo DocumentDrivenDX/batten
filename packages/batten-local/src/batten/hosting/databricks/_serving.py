@@ -17,8 +17,10 @@ from batten.postgres import StoreFamily
 from batten.postgres.permissions import LedgerKeys
 from batten.runtime import Host, create_host
 from batten.umf_postgres.hosted import HostedConnection, connected
+from starlette.routing import BaseRoute
 
 from ._agent_store import opened_agent_store
+from ._agents import agent_route, check_agents, opened_agents
 from ._capabilities import (
     DatabricksBindings,
     check_bindings,
@@ -35,6 +37,7 @@ from ._stores import durable_audit, store_family, with_settings
 from .identity import DatabricksIdentities
 
 if TYPE_CHECKING:
+    from batten.tether import AgentRuntime
     from tether.client.postgres import PostgresResources
 
 
@@ -97,7 +100,8 @@ class Limits:
 @dataclass(frozen=True)
 class Running:
     """A started host. `live` is the operator's bindings with what the host built itself;
-    `purposes` is what it uses a person's own token for."""
+    `purposes` is what it uses a person's own token for. `runtime` serves the declared
+    agents, with their sessions in `agents`."""
 
     host: Host
     log: LocalObservations
@@ -105,8 +109,26 @@ class Running:
     live: DatabricksBindings | None
     family: StoreFamily | None
     agents: PostgresResources | None
+    runtime: AgentRuntime | None
     capabilities: HostCapabilities | None
     purposes: frozenset[str]
+
+
+def agent_routes(
+    started: Running, identities: DatabricksIdentities, origin: str, path: str
+) -> list[BaseRoute]:
+    """The agent API under `path`, when the release declares agents."""
+    if started.runtime is None or started.agents is None:
+        return []
+    return [
+        agent_route(
+            started.runtime,
+            started.agents,
+            identities,
+            origin,
+            path=path,
+        )
+    ]
 
 
 class Serving:
@@ -126,6 +148,7 @@ class Serving:
         self.deployment, self.identities, self.limits = deployment, identities, limits
         self.bindings = effective_bindings(deployment, bindings, authors)
         check_bindings(deployment, self.bindings)
+        check_agents(deployment, self.bindings)
         self._database, self._audit = database, audit
         self._keys = None if ledger_key is None else LedgerKeys(ledger_key)
         warn_refused(deployment.operation_names, deployment.grants)
@@ -191,7 +214,19 @@ class Serving:
                     async with storage_lifecycle(live), host:
                         if not await host.admit(deployment.artifact):
                             raise RuntimeError("hosted release admission refused")
-                        async with draining(live):
+                        async with (
+                            draining(live),
+                            opened_agents(
+                                deployment,
+                                live,
+                                host,
+                                self._operations,
+                                log,
+                                agents,
+                                family,
+                                capabilities,
+                            ) as runtime,
+                        ):
                             yield Running(
                                 host,
                                 log,
@@ -199,6 +234,7 @@ class Serving:
                                 live,
                                 family,
                                 agents,
+                                runtime,
                                 capabilities,
                                 person_purposes(deployment, live),
                             )

@@ -81,6 +81,7 @@ ROOTS = {
         "umf_postgres.local",
         "lakebase",
         "capabilities",
+        "agent",
         "model",
         "governed",
         "jobs",
@@ -250,7 +251,7 @@ VENDORS = {
         "pgserver",
         "opentelemetry",
     },
-    "hosting.databricks": {"uvicorn", "starlette", "psycopg", "tether"},
+    "hosting.databricks": {"uvicorn", "starlette", "psycopg", "tether", "databricks"},
     "hosting.local": {
         "opentelemetry",
         "uvicorn",

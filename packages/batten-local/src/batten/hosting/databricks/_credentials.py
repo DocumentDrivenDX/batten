@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import math
 import time
 from collections.abc import Awaitable, Callable, Generator, Iterable
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import Context, ContextVar
 from dataclasses import dataclass
 from typing import cast
 
@@ -72,8 +73,8 @@ def covers(scopes: frozenset[str] | None, needed: str) -> str:
 
 
 class _Hold:
-    """One request's token. Ending it empties it, so a task that outlives the request and
-    still has the request's context finds nothing."""
+    """One request's token, or one turn's. Ending it empties it, so a task that outlives the
+    request and still has the request's context finds nothing."""
 
     __slots__ = ("actor", "clock", "ends", "scopes", "token")
 
@@ -81,16 +82,23 @@ class _Hold:
         self,
         actor: Actor,
         token: str,
-        lasts: float,
+        ends: float,
         scopes: frozenset[str] | None,
         clock: Callable[[], float],
     ) -> None:
         self.actor, self.scopes, self.clock = actor, scopes, clock
-        self.ends = clock() + lasts
+        self.ends = ends
         self.token: str | None = token
+
+    def end(self) -> None:
+        self.token = None
 
     def __repr__(self) -> str:
         return "_Hold()"
+
+
+def _nothing() -> None:
+    return None
 
 
 _HELD: ContextVar[_Hold | None] = ContextVar("batten_forwarded_token", default=None)
@@ -102,8 +110,8 @@ class TokenVault:
     The hold lives in the request's context, whichever vault made it, so concurrent requests,
     including two from the same person, never see each other's token. It ends at the earliest
     of: the end of the response, 30 seconds before the token says it expires, and
-    `ceiling_seconds`. There is no table to
-    bound and no reference to leak: the token is never placed on an `Actor`, an operation
+    `ceiling_seconds`. An agent turn the request starts has a hold of its own past the
+    response (`lend`), within the other two bounds. The token is never placed on an `Actor`, an operation
     input, an audit frame or a log line, and the repr shows nothing."""
 
     def __init__(
@@ -121,11 +129,7 @@ class TokenVault:
         """Hold `token` for `actor` until the block ends, or until the yielded function is
         called. No token, no hold."""
         held = None if token is None else self._new(actor, token)
-
-        def end() -> None:
-            if held is not None:
-                held.token = None
-
+        end = _nothing if held is None else held.end
         marker = _HELD.set(held)
         try:
             yield end
@@ -133,12 +137,41 @@ class TokenVault:
             end()
             _HELD.reset(marker)
 
+    @contextmanager
+    def lend(self) -> Generator[Callable[[], None]]:
+        """For the agent turn started inside the block, which runs after the response in a copy
+        of this context: a hold of its own on the request's token. Anything else the request
+        started keeps the request's hold and loses the token with it. The turn's hold ends when
+        the yielded function is called or the block fails, and never later than the request's
+        own could have: the token's expiry and the ceiling still count from the request."""
+        held = _HELD.get()
+        if held is None or held.token is None:
+            yield _nothing
+            return
+        turn = _Hold(held.actor, held.token, held.ends, held.scopes, held.clock)
+        timer = asyncio.get_running_loop().call_later(
+            max(0.0, turn.ends - turn.clock()), turn.end, context=Context()
+        )
+
+        def give_back() -> None:
+            timer.cancel()
+            turn.end()
+
+        marker = _HELD.set(turn)
+        try:
+            yield give_back
+        except BaseException:
+            give_back()
+            raise
+        finally:
+            _HELD.reset(marker)
+
     def _new(self, actor: Actor, token: str) -> _Hold:
         claims, lasts = read_claims(token), self._ceiling
         if claims.expires is not None:
             left = claims.expires - self._wall() - EXPIRY_MARGIN_SECONDS
             lasts = min(lasts, left)
-        return _Hold(actor, token, lasts, claims.scopes, self._clock)
+        return _Hold(actor, token, self._clock() + lasts, claims.scopes, self._clock)
 
     def _live(self, actor: Actor) -> _Hold | None:
         """The hold, for the person it is for. An actor that names no session, as a storage

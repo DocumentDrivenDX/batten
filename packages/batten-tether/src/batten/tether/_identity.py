@@ -17,8 +17,10 @@ Token = Callable[[], Awaitable[str | None]]
 
 
 class HostCredential:
-    """A Tether `Credential` holding the host's actor and, for `caller` aliases, the
-    person's own token source. Never serialized: Tether excludes credentials."""
+    """A Tether `Credential` holding the host's actor and, for `caller` aliases, a source of
+    the person's own token. `authorization` is the header's value, as Tether's adapters send it
+    (`Bearer <token>`), so the source gives the bare token. Never serialized: Tether excludes
+    credentials."""
 
     __slots__ = ("actor", "roles", "_token")
 
@@ -32,7 +34,8 @@ class HostCredential:
         self.actor, self.roles, self._token = actor, roles, token
 
     async def authorization(self) -> str | None:
-        return None if self._token is None else await self._token()
+        token = None if self._token is None else await self._token()
+        return f"Bearer {token}" if token else None
 
     def __repr__(self) -> str:
         return "HostCredential()"

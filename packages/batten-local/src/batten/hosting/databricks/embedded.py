@@ -59,7 +59,7 @@ from ._routes import (
     session_reply,
 )
 from ._server import DrainingServer
-from ._serving import Limits, Running, Serving, end_streams, hostname_of
+from ._serving import Limits, Running, Serving, agent_routes, end_streams, hostname_of
 from .identity import DatabricksIdentities, TokenVerifier
 
 if TYPE_CHECKING:
@@ -234,11 +234,14 @@ class EmbeddedHost:
                     "/realtime/{channel}",
                 )
             )
+        # Last: it matches every path.
+        routes.extend(agent_routes(started, self._identities, self._origin, ""))
         return Router(routes)
 
     async def api(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Batten's own routes, to mount: `session`, `credentials`, `readiness`,
-        `operations/<operation>` and, with declared channels, `realtime/<channel>`."""
+        `operations/<operation>` and, when the release declares them, `realtime/<channel>` and
+        the agent API at `agent/...`."""
         router = self._router
         if router is None or "actor" not in scope.get("state", {}):
             await JSONResponse(UNAVAILABLE, status_code=503)(scope, receive, send)
@@ -326,11 +329,13 @@ class EmbeddedHost:
         )
 
     async def drain(self) -> None:
-        """Take no new requests and end every realtime stream. Calls that are running go on
-        until the host closes."""
+        """Take no new requests, end every event stream and close the agents. Calls that are
+        running go on until the host closes; an agent turn is cancelled."""
         self._draining = True
         if self._started is not None:
             await end_streams(self._started.live)
+            if self._started.runtime is not None:
+                await self._started.runtime.aclose()
 
     def serve(self, app: ASGIApp) -> None:
         """Serve the application on the port Databricks gives it, and drain on SIGTERM."""

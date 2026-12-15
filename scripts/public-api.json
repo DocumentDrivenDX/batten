@@ -969,6 +969,7 @@
     "AgentRequest",
     "AgentRuntime",
     "AliasModel",
+    "Authorize",
     "BATTEN_TOOL_NAMESPACE",
     "BattenPolicy",
     "BattenProvider",
