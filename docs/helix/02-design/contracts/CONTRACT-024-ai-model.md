@@ -61,31 +61,43 @@ address or credential.
 3. Model-started writes need the approval rules of the operation they invoke; this capability itself writes nothing.
 4. Audit records alias, actor, token counts and outcome, not prompt text.
 
-### Proposed amendment: tool and stream calls for agents
+### Amendment: tool and stream calls for agents
 
-**Status**: Proposed with ADR-022 and CONTRACT-033. Design only. Version 1 above is unchanged until
-this amendment is accepted.
+**Status**: Accepted with ADR-022 and CONTRACT-033, and built in `batten.tether` (SD-010 slice 1).
+Version 1 above is unchanged for `complete`.
 
 1. **Agents only.** Tool calling and streaming are reached only through `batten.tether`. The
-   binding serves Tether's `ModelPort` from a declared alias. `Alias` gains no public `stream` or
-   tool method for application code; there is no non-agent caller yet.
+   binding serves Tether's `ModelPort` from a declared alias (`batten.tether.AliasModel`, one
+   port per host; Tether's `request.model` is the agent's alias). `Alias` gains no public
+   `stream` or tool method for application code; there is no non-agent caller yet.
 2. **One alias path.** A Tether model call through the binding is checked against
-   `model/alias/<alias>` in the ledger, charged to the alias's `Budget`, and audited with alias,
-   actor, token counts and outcome, never text. The call is refused before any request when the
-   budget is exhausted. It is charged on the terminal usage.
+   `model/alias/<alias>` in the ledger (operation name `model:stream:<alias>`), charged to the
+   alias's `Budget`, and audited with alias, actor, token counts and outcome, never text. The
+   call is refused before any request when the budget is exhausted. The ledger check is
+   required: a host without a ledger passes explicit grants (`batten.tether.declared_grants`,
+   exactly the declared agents, tools and aliases), never none. An alias the application did not
+   declare is `unknown_alias`, and a request never asks for more output than the declared
+   alias's `max_output_tokens` (default 1,024), whatever Tether's request says. It is charged on the
+   terminal usage. A refusal is Tether's `ModelAttemptDenied` with reason `permission_denied`,
+   `budget_exhausted` or `unknown_alias`, so Tether ends the turn rather than retrying.
 3. **Reuse, not a new wire path.** The provider for an agent alias is Tether's own model adapter
-   (OpenAI-compatible or Databricks), wrapped by the binding. It is configured through the existing
-   `ModelBindingConfig` and `AliasBinding` (`packages/batten/src/batten/capabilities/_bindings.py`,
-   `packages/batten/src/batten/model/_client.py`). `complete` and its structured output
-   (`schema`, an alias declared `structured`) stay as they are, for non-agent use.
-4. **Identity mode per alias.** An alias binding names `application` (the default: the host's
-   credential) or `caller`:
-   - `caller` sends the signed-in person's credential, which the host supplies. On Databricks that
-     is the forwarded token the gate holds.
+   (OpenAI-compatible or Databricks), or a scripted double, wrapped as
+   `batten.tether.TetherBackend(port)` and bound as the alias's `backend` in the existing
+   `ModelBindingConfig` and `AliasBinding`. `TetherBackend` is also a version-1 `Backend`, so
+   `complete` and its structured output (`schema`, an alias declared `structured`) stay as they
+   are for the same alias. The agent request carries the binding's model id.
+4. **Identity mode per alias.** `AliasBinding.identity` is `application` (the default: the
+   host's credential) or `caller`:
+   - `caller` sends the signed-in person's credential, which the host supplies on the Tether
+     actor (`batten.tether.tether_actor(actor, token=...)`). On Databricks that is the
+     forwarded token the gate holds.
    - A `caller` alias with no live credential is refused (`permission_denied`) and never sent as
-     the application. This is Tether's `identity_mode`, set by the host and never by the
-     application.
-5. **Trace.** The turn's trace context is propagated to the provider request.
+     the application. An `application` alias never forwards the person's credential. The host
+     sets the mode; the application never does.
+   - A model request whose credential is not a host credential for the session's principal is
+     refused (`permission_denied`).
+5. **Trace.** The turn's trace context (`ModelRequest.traceparent`) passes to the provider
+   unchanged.
 
 Open question 2 below is answered by CONTRACT-032 once accepted: model-started writes reach
 operations as tools through `Host.invoke`.

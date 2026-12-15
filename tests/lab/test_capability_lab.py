@@ -28,7 +28,7 @@ LAB = ROOT / "examples/capability-lab/capability-lab.settings.json"
 SETTINGS = json.loads(LAB.read_text())["settings"]
 SHA = "a" * 64
 # Declarations that name another declaration need it present to parse.
-NEEDS = {"connections": ["secrets"]}
+NEEDS = {"connections": ["secrets"], "agents": ["model"]}
 FAMILIES = {
     "egress/host",
     "secrets/send",
@@ -48,6 +48,8 @@ FAMILIES = {
     "services/consumer",
     "browser/source",
     "platform/requirement",
+    "agent/session",
+    "agent/tool/lab-assistant",
 }
 
 
@@ -72,7 +74,7 @@ def test_every_declaration_parses_into_something():
     assert declared.jobs and declared.schedules and declared.messages
     assert declared.collections and declared.consumer
     assert declared.graph and declared.platform and declared.browser
-    assert declared.ontology and declared.storage
+    assert declared.ontology and declared.storage and declared.agents
 
 
 def test_it_asks_for_every_kind_of_permission_and_every_risk_class():

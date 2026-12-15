@@ -7,7 +7,7 @@ from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Protocol, TypeVar
+from typing import Literal, Protocol, TypeVar
 
 from batten.contracts import Actor
 
@@ -51,11 +51,16 @@ class Budget:
 
 @dataclass(frozen=True)
 class AliasBinding:
-    """Host choice: which model serves the alias, through which provider, within what budget."""
+    """Host choice: which model serves the alias, through which provider, within what budget.
+
+    `identity` is the credential an agent model call sends (CONTRACT-024 amendment):
+    `application`, the host's own, or `caller`, the signed-in person's, refused when the
+    host holds none. The application never sets it."""
 
     model: str
     backend: Backend
     budget: Budget
+    identity: Literal["application", "caller"] = "application"
 
 
 class Spend:
