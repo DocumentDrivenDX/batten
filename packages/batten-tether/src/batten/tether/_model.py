@@ -199,8 +199,8 @@ class AliasModel:
             except Exception:
                 await self._settle(alias, held, 0)
                 raise ModelAttemptDenied("audit_unavailable") from None
-            if span.traceparent is not None:
-                sent = sent.model_copy(update={"traceparent": span.traceparent})
+            # Always: without a span of its own the call names none, never the one it was given.
+            sent = sent.model_copy(update={"traceparent": span.traceparent})
             async for item in self._answer(port, sent, alias, held):
                 if not isinstance(item, ModelResponse):
                     yield item

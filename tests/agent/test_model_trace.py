@@ -105,6 +105,39 @@ async def test_a_stream_closed_from_another_task_still_ends_its_span(
     assert len(lines(tmp_path / "audit.jsonl")) == 2
 
 
+async def test_a_call_sends_its_own_span_in_place_of_the_one_it_was_given(
+    tmp_path: Path,
+) -> None:
+    log, port = (
+        LocalObservations(tmp_path, "desk", timeout_ms=1000),
+        ScriptedModel([reply()]),
+    )
+    given = request(traceparent=f"00-{TRACE}-{CALLER}-01")
+    _ = [item async for item in alias(log, port).stream(given)]
+    await log.aclose()
+    (span,) = lines(tmp_path / "spans.jsonl")
+    assert port.requests[0].traceparent == f"00-{span['trace_id']}-{span['span_id']}-01"
+    assert CALLER not in str(port.requests[0].traceparent)
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_a_span_that_cannot_close_never_hides_a_refusal(allowed: bool) -> None:
+    class Broken(Frames):
+        @asynccontextmanager
+        async def scope(self, *_: object) -> AsyncGenerator[None]:
+            yield
+            raise OSError("fabricated")
+
+    frames = Broken()
+    with pytest.raises(ModelAttemptDenied) as refused:
+        model = alias(frames, ScriptedModel([reply()]), allowed=allowed)
+        _ = [item async for item in model.stream(request())]
+    reason = "audit_unavailable" if allowed else "permission_denied"
+    assert refused.value.reason == reason
+    last = "ok in=11 out=7" if allowed else "permission_denied"
+    assert frames.items[-1][3] == last
+
+
 async def test_a_span_that_cannot_open_refuses_the_call() -> None:
     class Broken(Frames):
         @asynccontextmanager
@@ -124,9 +157,12 @@ async def test_a_provider_without_spans_sends_no_trace() -> None:
         async def capture(self, *_: object) -> None:
             return None
 
-    port = ScriptedModel([reply()])
-    _ = [item async for item in alias(Plain(), port).stream(request())]
-    assert port.requests[0].traceparent is None
+    port = ScriptedModel([reply(), reply()])
+    incoming = f"00-{TRACE}-{CALLER}-01"
+    for given in (request(), request(traceparent=incoming)):
+        with correlated([incoming]):
+            _ = [item async for item in alias(Plain(), port).stream(given)]
+    assert [r.traceparent for r in port.requests] == [None, None]
     await TetherBackend(second := ScriptedModel([reply()])).complete(
         Request("m", (PlainMessage("user", "hi"),), 8, None)
     )
