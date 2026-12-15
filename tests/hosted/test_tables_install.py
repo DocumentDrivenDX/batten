@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
 import pytest
 from approval_desk.cli import application
 from batten.asgi import LocalIdentities
+from batten.entitlements import EntitlementRow
+from batten.hosting.databricks import _data_commands
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables, host_material
 from batten.umf_postgres.local.tables import apply_upgrade, install_tables, plan_upgrade
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
+from umf_access.unified import SessionError
 
 pytestmark = pytest.mark.integration
 
@@ -53,14 +58,71 @@ def test_install_records_the_reference_and_the_runtime_opens_it(
             credentials.invalidate,
         )
         tables = HostedTables(hosted, MODEL, identities, os.urandom(64))
-        import asyncio
-
         asyncio.run(tables.open())
         assert (
             tables.metadata["reference"]["headDigest"]
             == done["reference"]["headDigest"]
         )
         asyncio.run(tables.aclose())
+
+
+def test_entitlements_need_the_operators_grant(
+    lakebase_fake: LakebaseFake,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The install does not let the runtime login act as the batch role (CONTRACT-035). A host
+    that declares entitlements does not open until an operator does."""
+    app, identities = setup(tmp_path)
+    with lakebase_fake.database() as name:
+        admin_dsn = lakebase_fake.provisioning_dsn(name)
+        with psycopg.connect(admin_dsn, autocommit=True) as admin:
+            install_tables(
+                admin, MODEL, app.database, app.native_people, app.memberships, APP
+            )
+        credentials = lakebase_fake.credentials()
+        hosted = HostedConnection(
+            lakebase_fake.conninfo(name, APP),
+            credentials.password_sync,
+            credentials.invalidate,
+        )
+
+        async def rows(declared: bool) -> list[EntitlementRow]:
+            tables = HostedTables(
+                hosted, MODEL, identities, os.urandom(64), entitlements=declared
+            )
+            await tables.open()
+            try:
+                return await tables.entitlement_rows(
+                    "entitlements", {"reviewers"}, {"*"}
+                )
+            finally:
+                await tables.aclose()
+
+        with pytest.raises(ValueError, match="run tables-migrate --grant-batch"):
+            asyncio.run(rows(True))
+
+        monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda data: admin_dsn)
+        admitted: Any = SimpleNamespace(data=SimpleNamespace(tables=True))
+
+        def grant(login: str, *more: str) -> int:
+            argv = ["bundle", "deployment", "--login", login, "--grant-batch", *more]
+            return _data_commands.tables_command(argv, lambda *_: admitted)
+
+        assert grant(APP, "--install") == 2
+        assert "--grant-batch runs alone" in capsys.readouterr().out
+        assert grant("absent_login") == 2  # the server's own text would name the roles
+        assert "".join(capsys.readouterr()) == (
+            "tables-migrate refused: batch_grant_refused (SQLSTATE 42704)\n"
+        )
+        assert [grant(APP), grant(APP)] == [0, 0]
+        assert asyncio.run(rows(True)) == [
+            EntitlementRow("group", "reviewers", "decide", "request", "*", "allow")
+        ]
+        # Without the declaration the host has no batch identity, whatever the login may do.
+        with pytest.raises(SessionError):
+            asyncio.run(rows(False))
 
 
 def test_the_login_cannot_inherit_person_privileges(
