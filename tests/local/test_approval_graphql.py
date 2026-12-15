@@ -16,6 +16,7 @@ from approval_desk.exposure import API_DIGEST
 from approval_desk.operations import ApprovalOperations
 from batten.capabilities import Hook
 from batten.contracts import Actor, OperationCall
+from batten.entitlements import EntitlementRow
 from batten.hosting.local import LocalRuntime, LocalSettings
 from starlette.testclient import TestClient
 
@@ -124,7 +125,12 @@ def desk(
     runtime = LocalRuntime(
         definition, LocalSettings(tmp_path, 8820, 4, 30, body_bytes, 8, 60)
     )
+    setattr(runtime.tables, "entitlement_rows", _seeded_rows)  # no database is open
     return runtime, memory
+
+
+async def _seeded_rows(*_: object) -> list[EntitlementRow]:
+    return [EntitlementRow("group", "reviewers", "decide", "request", "*", "allow")]
 
 
 def _execution(memory: Memory):
@@ -216,7 +222,7 @@ def test_reviewer_decide_is_allowed(tmp_path: Path) -> None:
             http, runtime.identities.login("blake"), DECIDE, variables
         ).json()
     assert allowed["data"]["decideRequest"]["status"] == "applied"
-    assert memory.calls == ["decide_request"]
+    assert memory.calls == ["get_request", "decide_request"]
 
 
 def test_malformed_unauthenticated_and_wrong_pin(tmp_path: Path) -> None:

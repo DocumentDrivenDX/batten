@@ -196,7 +196,7 @@ class Observations(Protocol):
 
 ### `Operation`
 
-*frozen dataclass.* A declared operation: its `id`, whether it is a `mutation`, the selection kinds it accepts, its audit `attributes` (at most 8 `(slot, input field)` pairs copied to every audit frame of a call) and, optionally, how long one call may take (`timeout_seconds`, capped by `HostConfig.max_operation_seconds`).
+*frozen dataclass.* A declared operation: its `id`, whether it is a `mutation`, the selection kinds it accepts, its audit `attributes` (at most 8 `(slot, input field)` pairs copied to every audit frame of a call) and, optionally, how long one call may take (`timeout_seconds`, capped by `HostConfig.max_operation_seconds`) and the `resource` the caller must be entitled to, which rules out selection kinds.
 
 ```python
 class Operation:
@@ -205,6 +205,7 @@ class Operation:
     selection_kinds: tuple[str, ...] = ()
     attributes: tuple[tuple[str, str], ...] = ()
     timeout_seconds: float | None = None
+    resource: Resource | None = None
 ```
 
 
@@ -289,6 +290,27 @@ class RequestScopedSelectedExecution(SelectedExecution, Protocol):
 ```
 
 
+### `Resource`
+
+*frozen dataclass.* The resource an operation acts on: its `kind`, the `input` field that holds the id, and the `action` the caller must be entitled to (CONTRACT-035).
+
+```python
+class Resource:
+    kind: str
+    input: str
+    action: str
+```
+
+
+### `resource_id`
+
+*function.* The id a call's inputs hold for a `Resource`, as text or GraphQL's `{"string": ...}`; `None` when it is missing.
+
+```python
+def resource_id(resource: Resource, inputs: object) -> str | None
+```
+
+
 ### `SelectedCallSpec`
 
 *frozen dataclass.* An owned, immutable pairing of one `OperationCall` and one `Selection`. Construction validates both and raises `ValueError` for anything but contract values, more than 1024 selected fields or more than 4096 keys and parents together.
@@ -368,7 +390,7 @@ class ShutdownReport:
 *function.* Builds a `Host` from a `HostConfig` and `HostServices`. It is the same as calling `Host(config, services)`.
 
 ```python
-def create_host(config: HostConfig, services: HostServices) -> Host
+def create_host(config: HostConfig, services: HostServices, entitlements: EntitlementSource | None=None) -> Host
 ```
 
 
@@ -378,7 +400,7 @@ def create_host(config: HostConfig, services: HostServices) -> Host
 
 ```python
 class Host:
-    def __init__(self, config: HostConfig, services: HostServices)
+    def __init__(self, config: HostConfig, services: HostServices, entitlements: EntitlementSource | None=None)
 ```
 
 
