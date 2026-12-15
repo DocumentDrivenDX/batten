@@ -96,9 +96,9 @@ class Desk:
                 APP,
             )
 
-    def install_prepared(self, named: list[str] | None) -> None:
+    def install_prepared(self, model: Path, named: list[str] | None) -> None:
         """What `tables-migrate --install` does with the artifact an operator approved."""
-        bundle, plan = compile_model(MODEL, self.configuration(named))
+        bundle, plan = compile_model(model, self.configuration(named))
         artifact = json.dumps({
             "version": "umf.prepared-table-migrations/2",
             "issuer": "umf-access-build",
@@ -234,11 +234,16 @@ def test_a_name_without_a_function_refuses_the_install(desk: Desk) -> None:
 
 
 @pytest.mark.usefixtures("migration_runtime")
-async def test_a_prepared_install_carries_the_names(desk: Desk) -> None:
+async def test_a_prepared_install_carries_the_names(desk: Desk, tmp_path: Path) -> None:
+    # UMF's prepared path refuses a model with seed rows, and the desk's has one.
+    document = json.loads(MODEL.read_text())
+    document["modules"][0]["extensions"]["umf.tables"]["seedSets"] = []
+    model = tmp_path / "unseeded.umf.json"
+    model.write_text(json.dumps(document))
     with pytest.raises(ValueError, match="external-authority-present"):
-        desk.install_prepared(None)
-    desk.install_prepared(NAMES)
-    tables = desk.tables()
+        desk.install_prepared(model, None)
+    desk.install_prepared(model, NAMES)
+    tables = desk.tables(model)
     await tables.open()
     assert await desk.titles(tables) == []
     await tables.aclose()
