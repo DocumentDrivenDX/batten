@@ -14,10 +14,10 @@ from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._capabilities import (
     DatabricksBindings,
     NoCredentials,
-    _model,
     check_bindings,
     compose_capabilities,
     effective_bindings,
+    model_binding,
     with_ledger,
 )
 from batten.hosting.databricks._deployment import installed_cohort
@@ -450,11 +450,11 @@ def test_a_model_budget_is_counted_in_the_store_when_the_binding_lists_model(
     given = DatabricksBindings(model=ModelBindingConfig(aliases))
     assert given.model is not None
     release = deploy(tmp_path, declared(components=["permissions", "model"]))
-    kept = _model(release, given, family())
+    kept = model_binding(release, given, family())
     assert kept is not None and kept.aliases == aliases
     assert isinstance(kept.spend, PostgresSpend)
     other = tmp_path / "other"
     other.mkdir()
-    assert _model(deploy(other, declared()), given, family()) is given.model
-    assert _model(release, given, None) is given.model
-    assert _model(release, DatabricksBindings(), family()) is None
+    assert model_binding(deploy(other, declared()), given, family()) is given.model
+    assert model_binding(release, given, None) is given.model
+    assert model_binding(release, DatabricksBindings(), family()) is None

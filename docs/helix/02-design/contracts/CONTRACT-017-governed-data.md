@@ -104,7 +104,7 @@ Rule 1 uses the signed-in person's own platform token. Two more uses need the pe
 - 30 seconds before the token says it expires. The host reads the `exp` claim without verifying it, and only to shorten the hold;
 - the operator's ceiling: `BATTEN_PERSON_TOKEN_SECONDS`, 900 by default and 3600 at most.
 
-Work that outlives the request loses the token even when it started inside the request. A batch actor never has one. The same hold serves governed data, files under the `person` authority, an ontology host and a `caller` model alias (CONTRACT-024).
+Work that outlives the request loses the token even when it started inside the request, with one exception. An **agent turn** (CONTRACT-033) runs after the request that starts, confirms or resumes it has been answered, so that request lends its hold to the turn. The loan ends when the turn ends. The token's expiry and the ceiling still count from the request, and at that moment the token is cleared. Only that turn can read it: it stays in the turn's own context, never in the session or a table, and another request never lends to it. A batch actor never has one. The same hold serves governed data, files under the `person` authority, an ontology host and a `caller` model alias (CONTRACT-024).
 
 **Scopes.** A Databricks App gets a person's token only for the scopes it declares. The host tells the signed-in person which scope each use needs and whether their token has it: `granted`, `missing`, or `unknown` when the token does not say. Databricks does not document the claim, so the report changes nothing: the platform still decides each call. A refusal there is `permission_denied`.
 

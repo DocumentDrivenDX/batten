@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 postgres = ["novirhiza-tether[postgres]==0.3.2"]
+openai = ["novirhiza-tether[openai]==0.3.2"]
 
 [project.urls]
 Repository = "https://github.com/DocumentDrivenDX/batten"

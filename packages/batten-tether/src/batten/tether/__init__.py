@@ -17,7 +17,7 @@ from ._evals import (
 from ._grants import declared_grants
 from ._identity import HostCredential, host_credential, tether_actor
 from ._model import AliasModel, TetherBackend
-from ._policy import AgentRequest, BattenPolicy, SessionActors
+from ._policy import AgentRequest, Authorize, BattenPolicy, SessionActors
 from ._provider import BattenProvider
 from ._runtime import AgentBindingConfig, AgentRuntime, agent_spec
 from ._states import Fact, FactContext, StateUnavailable, state_digest
@@ -41,6 +41,7 @@ __all__ = [
     "AgentRequest",
     "AgentRuntime",
     "AliasModel",
+    "Authorize",
     "BattenPolicy",
     "BattenProvider",
     "declared_grants",

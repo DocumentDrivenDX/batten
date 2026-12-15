@@ -98,5 +98,9 @@ model = AliasModel(binding, specs, observations, guard)   # the ModelPort the ho
   host with no ledger passes `declared_grants(agents, specs)`.
 - `identity` is the host's choice: `application` (default) never forwards the person's
   credential; `caller` sends the signed-in person's and is refused without one.
-- `complete` and structured output keep working for an alias bound to a `TetherBackend`.
+- `complete` and structured output keep working for an `application` alias bound to a
+  `TetherBackend`.
+- On Databricks, `serving_alias` binds a model serving endpoint
+  ([Run agents on Databricks](hosting.md#run-agents-on-databricks)). Its request tags name the
+  person and the session to the workspace.
 

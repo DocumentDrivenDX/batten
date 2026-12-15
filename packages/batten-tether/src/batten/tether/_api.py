@@ -10,12 +10,13 @@ from collections.abc import Callable
 from batten.contracts import Actor as HostActor
 from starlette.requests import Request
 from starlette.routing import Mount
-from tether_web_api import ApiFailure, ApiSettings, create_api
+from tether_web_api import ApiFailure, ApiSettings, Authenticator, create_api
 
 from tether.client import Actor
 
 from ._identity import Token, tether_actor
 from ._runtime import AgentRuntime
+from ._turns import Lend, lending
 
 Resolve = Callable[[Request], HostActor | None]
 Roles = Callable[[HostActor], frozenset[str]]
@@ -50,16 +51,18 @@ class HostAuthenticator:
 
 def mount_api(
     runtime: AgentRuntime,
-    authenticator: HostAuthenticator,
+    authenticator: Authenticator,
     *,
     origin: str,
     path: str = "/api",
     prefix: str = "/agent",
+    lend: Lend | None = None,
 ) -> Mount:
     """A route for the application's app: Tether's API at `<path><prefix>`, by default
-    `/apps/<slug>/api/agent` once the registry mounts the application."""
+    `/apps/<slug>/api/agent` once the registry mounts the application. `lend` is called as a
+    request starts a turn, and what it returns is called when the turn has ended."""
     api = create_api(
-        clients=runtime.clients,
+        clients=runtime.clients if lend is None else lending(runtime.clients, lend),
         authenticator=authenticator,
         settings=ApiSettings(api_prefix=prefix, allowed_origins=(origin,)),
     )

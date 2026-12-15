@@ -147,15 +147,15 @@ batten.serve(app)
   use a declared capability with `async with batten.capabilities(request) as context:`. Both act as
   the person who sent the request and are recorded. A capability context lasts at most the host's
   time limit, 30 seconds by default.
-- **`batten.api`** serves `session`, `credentials`, `readiness`, `operations/<operation>` and, when channels are
-  declared, `realtime/<channel>`, under the path you mount it at.
+- **`batten.api`** serves `session`, `credentials`, `readiness`, `operations/<operation>` and, when the release
+  declares them, `realtime/<channel>` and the agent API at `agent/...`, under the path you mount it at.
 - **Health.** `/healthz` answers without a person and says only `ok`. `readiness` tells a signed-in
   person whether the host can record the next call, and answers 503 when it cannot.
 - **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`. It needs no
   renderer files. The stores binding must list `audit`, or the host refuses the deployment.
 - **Provision** with the standalone host's `--provision` command before you deploy. The embedded
   host reads the same environment variables and never migrates.
-- **Stopping.** `batten.serve` ends Batten's realtime streams and refuses new requests on SIGTERM.
+- **Stopping.** `batten.serve` ends Batten's event streams, cancels running agent turns and refuses new requests on SIGTERM.
   A stream of your own must end within 10 seconds. If you run the server yourself, call
   `await batten.drain()` before it waits for open connections.
 
@@ -166,9 +166,9 @@ headers. It has not run as an App.
 ### Act as the signed-in person on Databricks
 
 The host holds the person's forwarded token until it sends the last part of the response or sees
-that the client has left, and for at most 15 minutes. It stops 30 seconds before the token says it expires. Set `BATTEN_PERSON_TOKEN_SECONDS`
-(1 to 3600) to change the limit. A background task, which runs
-after the response, cannot use the token.
+that the client has left, and for at most 15 minutes. It stops 30 seconds before the token says
+it expires. Set `BATTEN_PERSON_TOKEN_SECONDS` (1 to 3600) to change the limit. A background task,
+which runs after the response, cannot use the token. An agent turn can (below).
 
 Databricks gives an App a person's token only for the user API scopes the App declares:
 
@@ -186,6 +186,45 @@ and the report blocks nothing.
 The host passes the token to governed data itself. A files or ontology binding that you build in
 operator code takes `ForwardedCredentials()` from `batten.hosting.databricks.identity`. None of
 this has run in an App with user scopes.
+
+### Run agents on Databricks
+
+A release that declares `agents` and `model` gets Tether's web API at `/api/agent`, behind the
+request gate. The operator binds it in code:
+
+```python
+bindings = DatabricksBindings(
+    model=ModelBindingConfig({
+        "assistant": serving_alias(
+            "<endpoint>", Budget(500_000), model_limits,
+            workspace="<workspace host name>", identity="caller",
+        ),
+    }),
+    agents=AgentOperator(agent_binding, facts=FACTS),
+)
+```
+
+`serving_alias` is in `batten.hosting.databricks._model_serving` and `AgentOperator` in
+`_agent_operator`. Install the `serving` extra of `novirhyza-batten-local`.
+
+- **Sessions** need an agent schema in the stores binding, `"agent": {"schema": "batten_agent"}`.
+  `stores-migrate` creates it. List `model` in `components` too, so every instance shares one budget.
+- **Who calls the model.** With `identity="caller"` each call carries the token of the person who
+  started the turn. Without a live token the call is refused; the app's identity is never used
+  instead. With `application` the app's identity is sent and the person's token never is.
+- **How long a turn has the token.** A turn runs after the request that started it has been
+  answered, so it keeps that request's token until the turn ends. The same limits apply, counted from
+  the request: 30 seconds before the token expires, or `BATTEN_PERSON_TOKEN_SECONDS`. A later model
+  call or tool is then refused, and the person sends another message to go on.
+- **Two instances.** A person can read and follow a session from any instance. Only the
+  instance that runs the turn streams the answer as it is written; the others show each step once
+  it is saved.
+- **Stopping.** SIGTERM cancels a running turn. If an instance dies, its turns become `interrupted`
+  within about 30 seconds of their lease ending, the next time the person uses the app, and can be
+  resumed.
+
+This is tested on local PostgreSQL with a fabricated endpoint. It has not called a real endpoint or
+run in an App.
 
 ### In general
 

@@ -91,7 +91,8 @@ Version 1 above is unchanged for `complete`.
    - `caller` sends the signed-in person's credential, which the host supplies on the Tether
      actor (`batten.tether.tether_actor(actor, token=...)`). On Databricks that is the
      forwarded token the gate holds (`ForwardedCredentials.source(actor)`, CONTRACT-017), asked
-     for at each call, so a call after the request has ended is refused.
+     for at each call. The turn keeps the hold of the request that started it, so a call after
+     that hold has ended is refused.
    - A `caller` alias with no live credential is refused (`permission_denied`) and never sent as
      the application. An `application` alias never forwards the person's credential. The host
      sets the mode; the application never does. `complete` has no person's credential to send, so

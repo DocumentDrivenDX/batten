@@ -53,6 +53,7 @@ CAPABILITY_REQUIREMENTS = {
     "ontology": "batten.ontology",
     "governed_data": "batten.data.catalog",
     "model": "batten.model",
+    "agents": "batten.agent",
     "storage": "batten.storage.objects",
     "realtime": "batten.realtime.channels",
     "graph_data": "batten.data.graph",
