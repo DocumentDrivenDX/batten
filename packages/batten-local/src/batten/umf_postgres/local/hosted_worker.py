@@ -70,9 +70,7 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         pass  # The connection source is borrowed and each invocation closes its connection.
 
     @contextmanager
-    def _session(
-        self, **options: Any
-    ) -> Generator[psycopg.Connection[Any], None, None]:
+    def session(self, **options: Any) -> Generator[psycopg.Connection[Any], None, None]:
         with self._runtime().session(**options) as connection:
             yield connection
 
