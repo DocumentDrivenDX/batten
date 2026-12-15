@@ -9,6 +9,8 @@ Design records for the Batten application SDK. For what ships today read the
 - [Architecture](02-design/architecture.md), [ADRs](02-design/adr/),
   [contracts](02-design/contracts/), [schemas](02-design/schemas/) and
   [technical designs](02-design/technical-designs/).
+- [Lakebase and Databricks gap analysis](02-design/gap-analysis-lakebase-databricks.md): what is
+  built, what is missing and the proposed slices.
 - [Developer guide](guide/developer/index.md) (source of the microsite) and the
   [microsite build](site/README.md).
 - [Services](../SERVICES.md): every capability and module, its status and its gaps,
