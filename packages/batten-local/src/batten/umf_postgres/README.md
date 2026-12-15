@@ -48,14 +48,23 @@ carry, such as `json`.
 ### The application's batch actor
 
 UMF keeps one registry of native roles for people and one for batches. Both classes leave the
-batch registry empty unless they are opened with `batch=` (`batten.tables.batch.BatchDeclaration`),
-the table commands the application runs as itself. Then `provider` refuses those commands to
+batch registry empty unless they are opened with one of two declarations, and both use its one entry.
+
+`batch=` (`batten.tables.batch.BatchDeclaration`) lists the table commands the application runs as
+itself. Then `provider` refuses those commands to
 every actor, and `tables.batch` runs them as the installed batch role. `tables.batch` checks no
 caller, live call or grant: a host binds it (`BatchTablesBindingConfig`) and never hands it to an
 application's execution, which gets `provider`. An application reaches it from a hook, with
 `context.batch_tables()`; see the
-[hosting guide](../../../../../docs/helix/guide/developer/hosting.md). `local.tables.grant_batch`
-(`tables-migrate --grant-batch`) lets a hosted login act as the batch role.
+[hosting guide](../../../../../docs/helix/guide/developer/hosting.md).
+
+`entitlements=True` lets them read the application's entitlement rows
+(`entitlement_rows(table, subjects, ids)`, CONTRACT-035) as that role, never as the person. Neither declaration gives what the other does. `local.worker_entitlements`
+reads them for a prepared release.
+
+With either declaration a hosted login must be allowed to act as the batch role. No install grants
+that: an operator runs `tables-migrate --grant-batch` (`local.tables.grant_batch`) once, and
+`HostedTables` does not open without it.
 
 ### Hosted connections
 
@@ -71,7 +80,7 @@ session was established.
 
 `local.provision` creates the three `NOLOGIN` guard roles (`create_guard_roles`, or
 `adopt` roles made another way and verify their attributes), grants the runtime login
-`SET ROLE` to the runner without inheriting it (`grant_runtime`), creates a Lakebase
+`SET ROLE` to the runner and the batch role without inheriting either (`grant_runtime`), creates a Lakebase
 service-principal login (`create_login_role`) and reports what provisioning needs
 without creating anything (`preflight`). `local.tables` installs (`install_tables`) and
 upgrades (`plan_upgrade`, then `apply_upgrade` with the digest the operator saw).

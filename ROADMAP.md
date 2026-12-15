@@ -99,11 +99,10 @@ Accepted in #78. SD-010 slices 1 to 5 are built (above).
   [CONTRACT-024](docs/helix/02-design/contracts/CONTRACT-024-ai-model.md) routes agent tool and
   stream calls through an alias, with a per-alias identity mode (built).
 - [CONTRACT-035](docs/helix/02-design/contracts/CONTRACT-035-resource-entitlements.md): resource
-  entitlements. A person or group may perform an action on a resource kind and id; everything else
-  is denied, and deny rows are exclusions. The host will enforce them at `Host.invoke` and in the
-  agent policy. Built so far: deny by default for operations on every host, and row rules on an
-  access record that the application writes while it runs (`batch_tables`, on `LocalTables` and
-  `HostedTables`; no Databricks host serves `HostedTables` yet).
+  entitlements. `Host.invoke` enforces them today, and a session has a held scope; the check at
+  every policy gate (`outside_scope`) is not built. Row rules on an access record that the
+  application writes while it runs (`batch_tables`) are built on `LocalTables` and `HostedTables`;
+  no Databricks host serves `HostedTables` yet.
 
 Small items found in the same
 review, each its own change:

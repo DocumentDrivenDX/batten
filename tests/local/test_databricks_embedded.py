@@ -239,6 +239,16 @@ def test_an_action_without_an_authorization_is_refused(place: Place) -> None:
     assert [c.operation for c in place.worker.calls] == ["roled", "judged", "snapshot"]
 
 
+def test_a_deployment_with_no_grants_serves_only_the_snapshot(place: Place) -> None:
+    app = example().create_app(place.host(actions=({"id": "submit"},)))
+    with client(app) as signed_in:
+        found = [
+            signed_in.post(f"/api/operations/{name}", json=CHANGE).json()["status"]
+            for name in ("submit", "snapshot")
+        ]
+    assert found == ["denied", "succeeded"]
+
+
 def test_a_forged_header_without_the_persons_token_is_refused(place: Place) -> None:
     app = example().create_app(place.host(verifier=workspace_says))
     with client(app) as signed_in:
