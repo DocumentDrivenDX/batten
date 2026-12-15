@@ -93,7 +93,8 @@ class UmfTableProvider:
     """The `TablePort` an application's execution holds: it only ever acts as a person.
     The commands in `reserved`, the writes of the application's batch actor, are refused here
     for every actor. `LocalTables.batch` and `HostedTables.batch` run them, for the host to
-    bind. A read the batch actor also uses is not reserved: here it runs as the person."""
+    bind. A read the batch actor also uses is not reserved: here it runs as the
+    person. An actor of kind `batch` is refused every command."""
 
     def __init__(
         self,
@@ -121,8 +122,10 @@ class UmfTableProvider:
         cursor: str | None = None,
         size: int | None = None,
     ) -> Mapping[str, object]:
-        if operation in self._reserved or not await self._authority.check(
-            actor, "tables." + operation
+        if (
+            operation in self._reserved
+            or actor.kind == "batch"  # it acts through a hook, never here
+            or not await self._authority.check(actor, "tables." + operation)
         ):
             return {"error": {"code": "DENIED"}}
         native = self._native

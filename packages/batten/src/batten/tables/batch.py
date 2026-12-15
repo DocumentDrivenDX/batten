@@ -98,11 +98,14 @@ class BatchTables:
     async def write(
         self, operation: str, inputs: Mapping[str, object], *, key: str
     ) -> int:
-        """Run one declared write and return how many rows it changed, which may be 0."""
+        """Run one declared write and return how many rows it changed, which may be 0.
+        An empty key is `invalid`: the write could not be asked for again safely."""
         if operation not in self._declared.writes:
             raise await self._undeclared(operation, True)
 
         async def run() -> int:
+            if not key:
+                raise BatchTablesError("invalid", operation)
             return _affected(operation, await self._call(operation, inputs, key, None))
 
         return await recorded(

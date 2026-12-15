@@ -411,6 +411,7 @@ async def exclude_reader(call, context, proceed):
 - **`write`** returns the number of rows changed, which may be 0. It raises `BatchTablesError`.
   `uncertain` means the change may have been made; the same key asks again safely. Give each
   write of one command in a call its own key, for example one derived from `call.key` and the row.
+  An empty key is `invalid`.
 - **`read`** returns `rows` and a `cursor`. It sees what the batch role sees, which may be more than
   the caller sees, so compute with it and do not return it as it is.
 - **Order.** Each batch write commits by itself. Remove access first and record a grant first, so a

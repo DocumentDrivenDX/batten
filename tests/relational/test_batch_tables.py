@@ -62,7 +62,6 @@ from row_rule_library import (
     open_library,
 )
 from row_rule_model import CONFIGURATION, model
-from umf_access.unified import SessionError
 
 pytestmark = pytest.mark.integration
 
@@ -243,16 +242,16 @@ async def test_a_person_and_the_batch_actor_share_a_listed_read(desk: Desk) -> N
     # Recorded as the person's own read, not as a use of the batch actor.
     assert not [frame for frame in desk.audit.frames if ":batch:" in frame[1]]
 
-    # The person-only port looks every actor up as a person, so naming the batch actor fails.
-    with pytest.raises(SessionError, match="no grant for this session kind"):
-        await desk.library.tables.provider.execute(
-            Actor("application", kind="batch"),
+    # The person-only port refuses an actor of kind `batch`, also one with a person's name.
+    for subject in ("application", "alex"):
+        assert await desk.library.tables.provider.execute(
+            Actor(subject, kind="batch"),
             "list_all_access",
             {},
             key=None,
             phase="query",
             mutation=False,
-        )
+        ) == {"error": {"code": "DENIED"}}
 
     # The same command from a hook, for a person who has no row, sees every record.
     done = await desk.ask("casey", "exclude_reader", document="none", reader="casey")
