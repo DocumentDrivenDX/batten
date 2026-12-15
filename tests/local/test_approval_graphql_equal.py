@@ -64,15 +64,15 @@ def app(tmp_path: Path) -> Iterator[Desk]:
         yield app
 
 
-def _hurry(app: Desk, seconds: float = 0.05) -> Any:
-    host = app.runtime.host
-    host.config = replace(host.config, timeout_seconds=seconds)
-    return host
-
-
-# Long enough for everything before the table on a loaded runner; the table never answers,
-# so the outcome does not depend on how long that work takes.
+# Long enough for everything before the stall on a loaded runner. What stalls never answers, so
+# the outcome does not depend on how long that work takes.
 STALLED_DEADLINE = 2.0
+
+
+def _hurry(app: Desk) -> Any:
+    host = app.runtime.host
+    host.config = replace(host.config, timeout_seconds=STALLED_DEADLINE)
+    return host
 
 
 def _error(code: str) -> dict[str, object]:
@@ -83,7 +83,8 @@ def _break(app: Desk, cause: str) -> None:
     host, seen = app.runtime.host, []
 
     async def check(_actor: object, _operation: str) -> bool:
-        await asyncio.sleep(5 if cause == "slow" else 0)
+        if cause == "slow":
+            await asyncio.Event().wait()  # never answers: only the deadline ends it
         seen.append(cause)
         return cause == "revoked" and len(seen) % 2 == 1
 
@@ -189,7 +190,7 @@ def test_a_change_that_saved_nothing_gets_the_last_check(app: Desk, query: str) 
 
 
 def test_a_stalled_table_is_busy_or_uncertain(app: Desk) -> None:
-    _hurry(app, STALLED_DEADLINE)
+    _hurry(app)
     app.stall = True
     api = app.post("operations/get", {"inputs": {"id": SEED["id"]}})
     assert (api.status_code, api.json()["code"]) == (503, "timeout")
@@ -228,7 +229,7 @@ def test_an_app_that_waits_on_itself_is_ended(
 async def test_a_stalled_record_root_change_stays_uncertain(app: Desk) -> None:
     from lintel.ports import RequestScope
 
-    host, exposure = _hurry(app, STALLED_DEADLINE), app.runtime.application.graphql
+    host, exposure = _hurry(app), app.runtime.application.graphql
     app.stall = True
     execution, _record, specs = route._adapter(host, exposure, route._load())
     roots: Any = {"record_roots": ("pretend",)}  # opens its own session
