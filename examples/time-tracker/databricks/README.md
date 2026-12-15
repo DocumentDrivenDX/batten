@@ -85,10 +85,10 @@ To run declared functions in Databricks jobs, pass `--jobs FILE` to the preparat
 script. The file holds `jobs`, `schedules`, `prefix` and `resource`. Add exactly one
 `service-principal:<id>` entry, with its roles, to the identities file; it is not a user and
 is excluded from App access. Print job definitions with
-`python -m batten.hosting.databricks job-definitions`, create them with
-`databricks jobs create --json`, and give each job `BATTEN_DATABASE_URL`,
-`BATTEN_ENVIRONMENT_SHA256`, `BATTEN_POSTGRES_RESOURCE` and `BATTEN_AUDIT_DIRECTORY`. This
-path has not been run against a workspace. See `docs/helix/guide/developer/jobs.md`.
+`python -m batten.hosting.databricks job-definitions` and create them with
+`databricks jobs create --json`. The definitions carry the approved settings; the compute must
+set `BATTEN_DATABASE_URL`, which is a secret, unless the deployment is pinned to a Lakebase
+endpoint. See `docs/helix/guide/developer/jobs.md`.
 
 ## Identity verification
 

@@ -109,7 +109,7 @@ async def test_declare_creates_then_resets_and_maps_the_schedule_to_quartz():
     ids = await db.declare()
     assert set(ids) == {"batten-app.job.import", "batten-app.schedule.nightly"}
     job = api.jobs[ids["batten-app.job.import"]].settings
-    assert (job.max_concurrent_runs, job.timeout_seconds) == (2, 91)
+    assert (job.max_concurrent_runs, job.timeout_seconds) == (2, 691)
     assert job.parameters == {
         "function": "run-import",
         "inputs": "{}",

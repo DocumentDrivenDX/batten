@@ -286,7 +286,8 @@ class EmbeddedHost:
         key: str | None = None,
     ) -> OperationOutcome:
         """Invoke an operation from one of the application's own routes, as the person who
-        sent `request`. The same checks and the same record apply as on Batten's route."""
+        sent `request`. The same checks and the same record apply as on Batten's route.
+        `key` is the idempotency key, which an operation that changes data needs."""
         call = OperationCall(operation, inputs, _person(request), key)
         return await call_in_scope(
             self._open().host, call, self._serving.deployment.composed

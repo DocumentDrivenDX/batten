@@ -82,7 +82,7 @@ here still get the message and the publish is audited `relay_lost`. The PostgreS
   receive a message. A Databricks app on one instance may bind an operator broker
   (`compute_max_instances = 1`; the app cannot read the instance count); on several it needs
   the stores binding's relay. `publish` counts the viewers on the publishing instance only.
-- The PostgreSQL relay's store tests ran on a Databricks Lakebase (2026-12-09), but the event stream has not run on a workspace; whether its proxy buffers or times out a
-  long-lived event stream is not measured.
+- The PostgreSQL relay's store tests ran on a Databricks Lakebase (2026-12-09), but a declared channel has not run on a workspace. The Apps proxy ended an agent's
+  event stream after 301 seconds (2026-12-15), so expect a channel's stream to end then too.
 - The browser client does not subscribe yet.
 - Payload types are not checked against UMF types.

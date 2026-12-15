@@ -1,5 +1,4 @@
-"""Agents on the Databricks host, on local PostgreSQL 18 with a fabricated serving endpoint.
-Nothing here ran on a workspace."""
+"""Agents on the Databricks host, on local PostgreSQL 18 with a fabricated endpoint."""
 
 from __future__ import annotations
 
@@ -125,6 +124,8 @@ class Endpoint(httpx.AsyncBaseTransport):
         body = json.loads(request.content)
         self.bodies.append(body)
         self.urls.add(str(request.url))
+        if "parallel_tool_calls" in body:  # as a Claude endpoint on Databricks does
+            return httpx.Response(400, json={"error_code": "BAD_REQUEST"})
         await self.gate.wait()
         if body["messages"][-1]["role"] == "tool":
             deltas: list[dict[str, Any]] = [{"content": "Noted"}, {"content": " it."}]

@@ -254,6 +254,8 @@ VENDORS = {
     "hosting.databricks": {"uvicorn", "starlette", "psycopg", "tether", "databricks"},
     "hosting.local": {
         "opentelemetry",
+        "grpc",
+        "google",
         "uvicorn",
         "starlette",
         "lintel",

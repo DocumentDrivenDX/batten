@@ -8,14 +8,17 @@ import json
 import os
 import sys
 from collections.abc import AsyncGenerator, Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
+from typing import TypeVar
 
 import uvicorn
 from batten.contracts import Observations
 from batten.hosting.local.artifacts import LocalObservations
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
+from batten.lakebase import LakebaseError
 from batten.permissions import PermissionsError
 from batten.postgres.permissions import LedgerKeys
 from batten.umf_postgres.hosted import HostedConnection, connected
@@ -45,6 +48,7 @@ from ._environment import (
 from ._gate import RequestGate
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
 from ._job_principal import application_id, check_principal, workspace_user
+from ._job_settings import apply, for_definition
 from ._permissions_cli import permissions_command
 from ._platform_cli import platform_command
 from ._realtime import host_built_route, realtime_route
@@ -62,6 +66,7 @@ from ._stores import (
 )
 from .identity import DatabricksIdentities, TokenVerifier
 
+T = TypeVar("T")
 _HEADERS = {
     "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     "cache-control": "no-store",
@@ -254,8 +259,10 @@ def job_command(argv: list[str]) -> int:
     parser.add_argument("--run-id", default="")
     parser.add_argument("--started-by", default="")
     parser.add_argument("--issued-at", default="")
+    parser.add_argument("--setting", action="append", default=[], metavar="NAME=VALUE")
     args = parser.parse_args(argv)
     try:
+        apply(args.setting)
         admitted = admit(args.bundle, args.deployment)
         request = request_from(
             args.function,
@@ -313,13 +320,16 @@ def definitions_command(argv: list[str]) -> int:
     parser.add_argument("--task-template", type=Path, required=True)
     parser.add_argument("--bundle-path", required=True)
     parser.add_argument("--deployment-path", required=True)
+    parser.add_argument("--setting", action="append", default=[], metavar="NAME=VALUE")
     args = parser.parse_args(argv)
     try:
-        plan = admit(args.bundle, args.deployment).jobs
+        admitted = admit(args.bundle, args.deployment)
+        plan = admitted.jobs
         if plan is None:
             raise ValueError("deployment declares no jobs")
         template = json.loads(args.task_template.read_text())
-        task = wheel_task(template, args.bundle_path, args.deployment_path)
+        settings = for_definition(admitted, args.setting)
+        task = wheel_task(template, args.bundle_path, args.deployment_path, settings)
         backend = DatabricksJobs(
             None,
             JsonFactories(task),
@@ -336,6 +346,13 @@ def definitions_command(argv: list[str]) -> int:
         return 2
 
 
+def apart(command: Callable[..., T], *given: object) -> T:
+    """Run an operator command on a thread of its own. Databricks runs a job's entry point in a
+    process whose main thread already has an event loop, where `asyncio.run` is refused."""
+    with ThreadPoolExecutor(1) as thread:
+        return thread.submit(command, *given).result()
+
+
 def main() -> None:
     commands = {
         "job": job_command,
@@ -347,7 +364,14 @@ def main() -> None:
         "receipts-prune": lambda argv: receipts_prune_command(argv, admit),
     }
     if len(sys.argv) > 1 and sys.argv[1] in commands:
-        raise SystemExit(commands[sys.argv[1]](sys.argv[2:]))
+        try:
+            code = apart(commands[sys.argv[1]], sys.argv[2:])
+        except LakebaseError as error:
+            print(f"{sys.argv[1]} refused: {error}", file=sys.stderr)
+            code = 2
+        if code:  # a Databricks job counts any SystemExit as a failed run, 0 included
+            raise SystemExit(code)
+        return
     parser = argparse.ArgumentParser(prog="python -m batten.hosting.databricks")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
@@ -356,7 +380,7 @@ def main() -> None:
     try:
         admitted = admit(args.bundle, args.deployment)
         if args.provision:
-            provision_command(admitted, args)
+            apart(provision_command, admitted, args)
         elif args.seed_fixtures:
             raise ValueError("fixture seeding requires explicit provisioning")
         else:
@@ -383,7 +407,7 @@ def main() -> None:
                 proxy_headers=False,
                 access_log=False,
             )
-    except (KeyError, OSError, ValueError) as error:
+    except (KeyError, OSError, ValueError, LakebaseError) as error:
         parser.exit(1, f"deployment refused: {error}\n")
 
 

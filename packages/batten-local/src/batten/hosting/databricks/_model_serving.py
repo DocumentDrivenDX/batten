@@ -74,6 +74,8 @@ def serving_alias(
         tiers={endpoint: endpoint},
         limits=limits,
         output_limit_field="max_tokens",
+        # Claude endpoints answer 400 to a request with tools that has `parallel_tool_calls`.
+        supports_parallel_tool_calls=False,
         application_credential=ApplicationCredential(authorization)
         if identity == "application"
         else None,

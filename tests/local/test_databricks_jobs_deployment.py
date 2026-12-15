@@ -364,7 +364,7 @@ def test_definitions_command_prints_one_job_per_declaration(
     assert {p["name"]: p["default"] for p in nightly["parameters"]}[
         "started_by"
     ] == "schedule"
-    assert printed["batten-example.job.import"]["timeout_seconds"] == 5
+    assert printed["batten-example.job.import"]["timeout_seconds"] == 605
 
 
 def test_job_command_refuses_without_the_approved_environment(
