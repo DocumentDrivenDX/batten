@@ -16,6 +16,19 @@ from umf_codegen import compile_table_deployment, compile_table_migration
 from .provision import provision_table_roles
 
 JSON = dict[str, Any]
+# What the pinned UMF and Weft table operations can carry. One field outside this set makes
+# every command of the module fail, so the install refuses it before creating anything.
+CARRIERS = frozenset({
+    "integer",
+    "decimal",
+    "string",
+    "boolean",
+    "uuid",
+    "bits128",
+    "date",
+    "timestamp",
+    "localTimestamp",
+})
 
 
 def compile_model(model: Path, configuration: Any) -> tuple[JSON, JSON]:
@@ -32,38 +45,20 @@ def compile_model(model: Path, configuration: Any) -> tuple[JSON, JSON]:
 
 
 def raw_binding(bundle: JSON) -> JSON:
+    """The read binding UMF expects beside the bundle, one entry per declared table."""
     model = json.loads(bundle["source"]["utf8"])
     if len(model["modules"]) != 1:
         raise ValueError("local installation slice requires one declared module")
     module = model["modules"][0]
-    table = module["extensions"]["umf.tables"]["tables"][0]
-    record_id = table["record"]["element"]
-    record = next(e for e in module["elements"] if e["id"] == record_id)
-    fields = {e["id"]: e for e in module["elements"] if e["kind"] == "field"}
-    primary = next(key for key in record["keys"] if key.get("primary"))
-    if len(module["extensions"]["umf.tables"]["tables"]) != 1:
-        raise ValueError("local installation slice requires one declared table")
+    elements = {e["id"]: e for e in module["elements"]}
     return {
         "version": "umf.raw-read-binding/0.1",
         "schema": bundle["configuration"]["schema"],
         "modelJson": bundle["source"]["utf8"],
         "modelSha256": bundle["sourceDigest"],
         "tables": [
-            {
-                "logical": [module["namespace"], record["name"]],
-                "native": table["name"],
-                "key": [fields[ref["element"]]["name"] for ref in primary["fields"]],
-                "columns": [
-                    {
-                        "logical": fields[c["field"]["element"]]["name"],
-                        "native": c["name"],
-                        "carrier": fields[c["field"]["element"]]["scalarType"],
-                        "nullable": fields[c["field"]["element"]]["nullability"]
-                        != "required",
-                    }
-                    for c in table["columns"]
-                ],
-            }
+            _table_binding(module["namespace"], elements, table)
+            for table in module["extensions"]["umf.tables"]["tables"]
         ],
         "relationships": [],
         "nativeLifecycle": {
@@ -72,6 +67,31 @@ def raw_binding(bundle: JSON) -> JSON:
             "configurationDigest": bundle["configurationDigest"],
             "deploymentDigest": bundle["bundleDigest"],
         },
+    }
+
+
+def _table_binding(namespace: str, elements: JSON, table: JSON) -> JSON:
+    record = elements[table["record"]["element"]]
+    primary = next(key for key in record["keys"] if key.get("primary"))
+    columns = [(elements[c["field"]["element"]], c["name"]) for c in table["columns"]]
+    for field, _ in columns:
+        if field["scalarType"] not in CARRIERS:
+            raise ValueError(
+                f"table operations cannot carry {field['scalarType']} field {field['id']}"
+            )
+    return {
+        "logical": [namespace, record["name"]],
+        "native": table["name"],
+        "key": [elements[ref["element"]]["name"] for ref in primary["fields"]],
+        "columns": [
+            {
+                "logical": field["name"],
+                "native": native,
+                "carrier": field["scalarType"],
+                "nullable": field["nullability"] != "required",
+            }
+            for field, native in columns
+        ],
     }
 
 
