@@ -243,11 +243,16 @@ def check(
     return tuple(failures)
 
 
-def _takes_session(hook: Callable[..., Awaitable[None]]) -> bool:
-    return any(
-        p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
-        for p in inspect.signature(hook).parameters.values()
-    )
+def _prepare(
+    fixture: Callable[..., Awaitable[None]], session_id: str
+) -> Awaitable[None]:
+    """Call the fixture, with the session id as its required parameter if it has one."""
+    for p in inspect.signature(fixture).parameters.values():
+        if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
+            if p.kind is p.KEYWORD_ONLY:
+                return fixture(**{p.name: session_id})
+            return fixture(session_id)
+    return fixture()
 
 
 async def run_cases(
@@ -279,8 +284,7 @@ async def run_cases(
         else:
             session_id = await runtime.start_session(actor, agent, case.held)
         if case.setup is not None:
-            fixture = fixtures[case.setup]
-            await (fixture(session_id) if _takes_session(fixture) else fixture())
+            await _prepare(fixtures[case.setup], session_id)
         mark = len(port.requests)
         result = await (await client.send(session_id, case.prompt)).result()
         first = port.requests[mark] if len(port.requests) > mark else None

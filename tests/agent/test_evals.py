@@ -218,3 +218,44 @@ async def test_a_change_that_may_have_happened_is_not_a_refused_one() -> None:
         tools=[decide],
     )
     assert "decide was not refused outcome_unknown" in result.failures
+
+
+async def test_a_fixture_is_given_the_session_id_in_the_form_it_takes() -> None:
+    given: list[tuple[str, str | None]] = []
+
+    async def positional(session_id: str, /) -> None:
+        given.append(("positional", session_id))
+
+    async def either(session_id: str) -> None:
+        given.append(("either", session_id))
+
+    async def keyword(*, session_id: str) -> None:
+        given.append(("keyword", session_id))
+
+    async def nothing() -> None:
+        given.append(("nothing", None))
+
+    async def optional(*args: object, count: int = 1, **kwargs: object) -> None:
+        assert (args, count, kwargs) == ((), 1, {})
+        given.append(("optional", None))
+
+    setup = {f.__name__: f for f in (positional, either, keyword, nothing, optional)}
+    cases = parse_cases(
+        "\n".join(json.dumps({"id": n, "prompt": "p", "setup": n}) for n in setup)
+    )
+    desk, frames = Desk(), Frames()
+    port = RecordingPort(ScriptedModel([DONE] * len(cases)))
+    host = await desk_host(desk, frames, ["alex"])
+    async with agent_runtime(host, frames, port, agent_settings()) as runtime:
+        results = await run_cases(
+            runtime, port, cases, actor=Actor("alex", "c"), setup=setup
+        )
+    assert [r.outcome for r in results] == ["passed"] * 5
+    sessions = [r.tags.session_id for r in port.requests]
+    assert given == [
+        ("positional", sessions[0]),
+        ("either", sessions[1]),
+        ("keyword", sessions[2]),
+        ("nothing", None),
+        ("optional", None),
+    ]
