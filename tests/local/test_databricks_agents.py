@@ -9,7 +9,7 @@ from collections.abc import AsyncGenerator, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from tempfile import mkdtemp
-from typing import Any, Literal
+from typing import Any
 
 import httpx2 as httpx
 import psycopg
@@ -17,13 +17,15 @@ import pytest
 from _stream import eventually, free_port, serving
 from agent_support import binding, limits
 from batten.capabilities import ModelBindingConfig
+from batten.contracts import Actor as HostActor
 from batten.contracts import OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._agent_operator import AgentOperator
 from batten.hosting.databricks._agent_store import provision_agent_schema
+from batten.hosting.databricks._agents import _Recovering
 from batten.hosting.databricks._capabilities import DatabricksBindings
-from batten.hosting.databricks._credentials import _HELD, ForwardedCredentials
+from batten.hosting.databricks._credentials import ForwardedCredentials
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._model_serving import serving_alias
 from batten.hosting.databricks.embedded import EmbeddedHost
@@ -34,6 +36,7 @@ from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from batten.umf_postgres.hosted import HostedConnection
 from pgsupport import LOGIN, PgServer
 from starlette.applications import Starlette
+from starlette.requests import Request
 from starlette.routing import Mount
 from test_databricks_capabilities import Provider, approve
 from test_databricks_embedded import KEY, SUBMIT
@@ -182,9 +185,7 @@ class Place:
         )
         return load(directory, archive, pin)
 
-    def bindings(
-        self, identity: Literal["application", "caller"] = "caller"
-    ) -> DatabricksBindings:
+    def bindings(self) -> DatabricksBindings:
         async def application() -> str:
             return "Bearer app-token"
 
@@ -193,7 +194,7 @@ class Place:
             Budget(100_000),
             limits()[1],
             workspace="workspace.example.org",
-            identity=identity,
+            identity="caller",
             authorization=application,
             transport=self.endpoint,
         )
@@ -407,17 +408,35 @@ async def test_a_turn_keeps_the_token_no_longer_than_the_ceiling(
     assert place.worker.held == [None]
 
 
-async def test_an_application_alias_never_sends_the_persons_token(
-    place: Place, http: httpx.AsyncClient
+async def test_a_sibling_of_the_turn_loses_the_token_with_the_request(
+    place: Place, http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The host's own route starts a task beside the turn. The turn is still waiting for the
+    model, and so still has the token, when that task looks."""
+    place.endpoint.gate.clear()
+    look = asyncio.Event()
+    siblings: list[asyncio.Task[str | None]] = []
+    real = _Recovering.actor_for
+
+    async def beside(person: HostActor) -> str | None:
+        await look.wait()
+        return await ForwardedCredentials().credential(person)
+
+    async def actor_for(self: _Recovering, request: Request) -> Any:
+        siblings.append(asyncio.create_task(beside(request.state.actor)))
+        return await real(self, request)
+
+    monkeypatch.setattr(_Recovering, "actor_for", actor_for)
     ana = Person(http, "ana")
-    async with place.instance(place.bindings("application")) as one:
-        assert await ana.json("GET", f"{one}/credentials") == {"purposes": {}}
+    async with place.instance() as one:
         session, turn = await ana.start(one)
+        await eventually(lambda: len(place.endpoint.bodies) == 1)
+        look.set()
+        assert set(await asyncio.gather(*siblings)) == {None} and len(siblings) == 2
+        place.endpoint.gate.set()
         assert (await ana.result(one, session, turn))["stop_reason"] == "final"
-    assert set(place.endpoint.authorization) == {"Bearer app-token"}
-    assert place.worker.held == [None]
-    assert _HELD.get() is None
+    assert set(place.endpoint.authorization) == {"Bearer tok-ana"}
+    assert place.worker.held == ["tok-ana"]
 
 
 async def test_the_standalone_host_serves_the_same_api(

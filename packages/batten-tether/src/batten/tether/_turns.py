@@ -10,15 +10,17 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager
 from typing import Any, cast
 
 from tether.client import Actor, Answer, ClientProtocol, ClientProvider, TurnHandle
 
 LOG = logging.getLogger("batten.tether")
 
-Lend = Callable[[], Callable[[], None]]
-"""Called as a request starts a turn. What it returns is called once, when the turn has ended
-or did not start."""
+Lend = Callable[[], AbstractContextManager[Callable[[], None]]]
+"""Entered as a request starts a turn and left once it has started, so what it sets in the
+context reaches the turn and nothing else of the request. What it yields is called when the
+turn has ended or did not start."""
 
 
 class LendingClient:
@@ -46,12 +48,12 @@ class LendingClient:
         return cast(TurnHandle, await self._lent(self._client.resume(session_id)))
 
     async def _lent(self, starting: Awaitable[TurnHandle | None]) -> TurnHandle | None:
-        give_back = self._lend()
-        try:
-            handle = await starting
-        except BaseException:
-            give_back()
-            raise
+        with self._lend() as give_back:
+            try:
+                handle = await starting
+            except BaseException:
+                give_back()
+                raise
         if handle is None:
             give_back()
             return None

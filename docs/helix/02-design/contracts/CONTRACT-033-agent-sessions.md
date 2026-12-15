@@ -227,7 +227,7 @@ re-recorded.
   `actor_changed` when `x-batten-actor` names another subject.
 - The Databricks host serves the same API at `/api/agent`, behind its request gate, when a release
   declares agents (`batten.hosting.databricks`). It refuses to start unless the operator binds
-  them, every agent's alias is bound to a Tether backend and the stores binding names an agent
+  them, every agent's alias is bound to a Tether backend with identity `caller`, and the stores binding names an agent
   schema. A turn acts with the token of the request that started it (CONTRACT-017, the hold). The
   host asks the store for the person's expired turns at most every 30 seconds while they use it.
 - `ApiSettings.allowed_origins` is the host's own origin. The prefix and the limits come from

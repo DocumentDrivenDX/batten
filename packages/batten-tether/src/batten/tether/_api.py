@@ -59,8 +59,8 @@ def mount_api(
     lend: Lend | None = None,
 ) -> Mount:
     """A route for the application's app: Tether's API at `<path><prefix>`, by default
-    `/apps/<slug>/api/agent` once the registry mounts the application. `lend` is called as a
-    request starts a turn, and what it returns is called when the turn has ended."""
+    `/apps/<slug>/api/agent` once the registry mounts the application. `lend` is entered
+    as a request starts a turn, and what it yields is called when the turn has ended."""
     api = create_api(
         clients=runtime.clients if lend is None else lending(runtime.clients, lend),
         authenticator=authenticator,

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
@@ -20,7 +21,6 @@ from batten.hosting.databricks._agents import (
     RECOVERY_SECONDS,
     _Recovering,
     check_agents,
-    models_as_person,
 )
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._credentials import (
@@ -59,50 +59,70 @@ class Clock:
         return self.now
 
 
-async def test_a_lent_token_outlives_the_request_until_it_is_given_back() -> None:
-    vault = TokenVault()
+async def test_a_turn_keeps_its_own_hold_and_its_siblings_lose_the_token() -> None:
+    """The turn, a task the request started before it and one after it, all still running when
+    the request has ended."""
+    vault, ended = TokenVault(), asyncio.Event()
+
+    async def later() -> list[str | None]:
+        await ended.wait()
+        return [vault.token_for(ANA), vault.token_for(Actor("user:ben", "2"))]
+
     with vault.hold(ANA, "tok-ana"):
-        give_back = vault.lend()
-        ended = asyncio.Event()
-
-        async def turn() -> list[str | None]:
-            found = [vault.token_for(ANA), vault.token_for(Actor("user:ben", "2"))]
-            give_back()
-            give_back()
-            return [*found, vault.token_for(ANA)]
-
-        async def later() -> list[str | None]:
-            await ended.wait()
-            return await turn()
-
-        running = asyncio.create_task(later())
+        before = asyncio.create_task(later())
+        with vault.lend() as give_back:
+            turn = asyncio.create_task(later())
+            last = asyncio.create_task(later())
+        after = asyncio.create_task(later())
+        assert vault.token_for(ANA) == "tok-ana"
     assert vault.token_for(ANA) is None  # the request's own context holds nothing now
     ended.set()
-    assert await running == ["tok-ana", None, None]
+    assert await turn == ["tok-ana", None]
+    assert await before == await after == [None, None]
+    give_back()
+    give_back()
+    assert await last == ["tok-ana", None]
 
 
-async def test_a_second_loan_keeps_the_token_when_the_first_ends() -> None:
-    vault = TokenVault()
+async def test_a_turn_that_ended_has_no_token_while_the_request_still_runs() -> None:
+    vault, ended = TokenVault(), asyncio.Event()
+
+    async def later() -> str | None:
+        await ended.wait()
+        return vault.token_for(ANA)
+
     with vault.hold(ANA, "tok-ana"):
-        first, second = vault.lend(), vault.lend()
+        with vault.lend() as first:
+            one = asyncio.create_task(later())
+        with vault.lend():
+            two = asyncio.create_task(later())
         first()
-        first()
+        ended.set()
+        assert (await one, await two) == (None, "tok-ana")
         assert vault.token_for(ANA) == "tok-ana"
-        second()
-        assert vault.token_for(ANA) == "tok-ana"  # the request is still running
+
+
+async def test_a_turn_that_did_not_start_keeps_nothing() -> None:
+    vault, held = TokenVault(), []
+    with vault.hold(ANA, "tok-ana"):
+        with pytest.raises(OSError), vault.lend():
+            held.append(_HELD.get())
+            raise OSError("fabricated")
+        assert vault.token_for(ANA) == "tok-ana"
+    assert held[0] is not None and held[0].token is None
 
 
 async def test_a_loan_ends_at_the_requests_own_ceiling() -> None:
     clock = Clock()
     vault = TokenVault(60, clock)
     with vault.hold(ANA, "tok-ana"):
-        vault.lend()
-        read = asyncio.create_task(ForwardedCredentials(vault).credential(ANA))
+        clock.now = 30
+        with vault.lend():
+            read = asyncio.create_task(ForwardedCredentials(vault).credential(ANA))
         clock.now = 60
     assert await read is None
     emptied = TokenVault(0.01)
-    with emptied.hold(ANA, "tok-ana"):
-        emptied.lend()
+    with emptied.hold(ANA, "tok-ana"), emptied.lend():
         held = _HELD.get()
     assert held is not None and held.token == "tok-ana"
     await asyncio.sleep(0.05)
@@ -110,9 +130,15 @@ async def test_a_loan_ends_at_the_requests_own_ceiling() -> None:
 
 
 async def test_nothing_is_lent_without_a_token() -> None:
-    TokenVault().lend()()
-    with TokenVault().hold(ANA, None):
-        TokenVault().lend()()
+    vault = TokenVault()
+    with vault.lend() as give_back:
+        give_back()
+    with vault.hold(ANA, None), vault.lend() as give_back:
+        give_back()
+    with vault.hold(ANA, "tok-ana") as end:
+        end()  # the response has been sent
+        with vault.lend():
+            assert vault.token_for(ANA) is None
 
 
 class Turns:
@@ -141,9 +167,10 @@ async def test_a_turn_borrows_once_and_gives_back_when_it_ends_or_never_starts()
 ):
     log: list[str] = []
 
-    def lend() -> Callable[[], None]:
+    @contextmanager
+    def lend() -> Generator[Callable[[], None]]:
         log.append("lent")
-        return lambda: log.append("back")
+        yield lambda: log.append("back")
 
     turns = Turns()
     client = lending(cast(Any, lambda _actor: turns), lend)(cast(Any, None))
@@ -191,6 +218,7 @@ def test_a_host_refuses_agents_it_could_not_run() -> None:
     given = DatabricksBindings(model=model, agents=operator)
     check_agents(release(), given)
     check_agents(cast(Any, SimpleNamespace(settings={})), None)
+    as_app = ModelBindingConfig({"assistant": alias("application")})
     plain = ModelBindingConfig({"assistant": AliasBinding("m", Echo(), Budget(10))})
     stored = replace(operator.binding, storage=cast(Any, object()))
     for deployment, bindings, message in (
@@ -199,6 +227,7 @@ def test_a_host_refuses_agents_it_could_not_run() -> None:
         (release(None), given, "need an agent schema"),
         (release(), replace(given, model=None), "needs a model alias"),
         (release(), replace(given, model=plain), "needs a model alias"),
+        (release(), replace(given, model=as_app), "identity 'caller'"),
         (release(alias="other"), given, "needs a model alias"),
         (release(), replace(given, agents=AgentOperator(stored)), "agent schema"),
     ):
@@ -206,15 +235,6 @@ def test_a_host_refuses_agents_it_could_not_run() -> None:
             check_agents(deployment, bindings)
     with pytest.raises(AgentError):
         check_agents(release(max_steps=0), given)
-
-
-def test_the_model_is_called_as_the_person_only_when_the_operator_says_so() -> None:
-    def uses(identity: str) -> bool:
-        model = ModelBindingConfig({"assistant": alias(identity)})
-        return models_as_person(release(), DatabricksBindings(model=model))
-
-    assert uses("caller") and not uses("application")
-    assert not models_as_person(release(), None)
 
 
 async def test_turns_left_by_a_dead_instance_are_looked_for_now_and_then() -> None:

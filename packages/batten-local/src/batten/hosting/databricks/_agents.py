@@ -45,19 +45,6 @@ def declared_agents(deployment: Deployment) -> tuple[AgentDeclaration, ...]:
     return parse_agents(settings["agents"]) if "agents" in settings else ()
 
 
-def models_as_person(
-    deployment: Deployment, bindings: DatabricksBindings | None
-) -> bool:
-    """Whether an agent's model calls are sent with the person's own token."""
-    if bindings is None or bindings.model is None:
-        return False
-    bound = bindings.model.aliases
-    return any(
-        agent.alias in bound and bound[agent.alias].identity == "caller"
-        for agent in declared_agents(deployment)
-    )
-
-
 def check_agents(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     """Refuse, before the app serves, agents that could not run or would lose their sessions."""
     agents = declared_agents(deployment)
@@ -78,6 +65,9 @@ def check_agents(deployment: Deployment, bindings: DatabricksBindings | None) ->
         alias = bound.get(agent.alias)
         if alias is None or not isinstance(alias.backend, TetherBackend):
             raise ValueError(f"agent {agent.id} needs a model alias bound for agents")
+        if alias.identity != "caller":
+            # A turn acts as a person, so its model calls never use the App's own identity.
+            raise ValueError(f"agent {agent.id} needs an alias with identity 'caller'")
 
 
 @asynccontextmanager
@@ -161,11 +151,10 @@ def agent_route(
     origin: str,
     *,
     path: str,
-    person_token: bool,
 ) -> BaseRoute:
     """Tether's web API at `<path>/agent`, as the person `RequestGate` admitted. It matches
-    everything under `path`, so it goes after every other route. With `person_token`, the
-    request that starts a turn lends that turn its hold of the person's own token."""
+    everything under `path`, so it goes after every other route. The request
+    that starts a turn lends that turn the person's own token."""
     from batten.tether import HostAuthenticator, mount_api
 
     def person(request: Request) -> Actor | None:
@@ -185,5 +174,5 @@ def agent_route(
         _Recovering(authenticator, store),
         origin=origin,
         path=path,
-        lend=identities.vault.lend if person_token else None,
+        lend=identities.vault.lend,
     )

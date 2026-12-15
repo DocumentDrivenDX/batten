@@ -120,7 +120,6 @@ def agent_routes(
     """The agent API under `path`, when the release declares agents."""
     if started.runtime is None or started.agents is None:
         return []
-    exchange = None if started.live is None else started.live.person_exchange
     return [
         agent_route(
             started.runtime,
@@ -128,7 +127,6 @@ def agent_routes(
             identities,
             origin,
             path=path,
-            person_token=bool(started.purposes) or exchange is not None,
         )
     ]
 

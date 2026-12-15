@@ -209,11 +209,12 @@ bindings = DatabricksBindings(
 
 - **Sessions** need an agent schema in the stores binding, `"agent": {"schema": "batten_agent"}`.
   `stores-migrate` creates it. List `model` in `components` too, so every instance shares one budget.
-- **Who calls the model.** With `identity="caller"` each call carries the token of the person who
-  started the turn. Without a live token the call is refused; the app's identity is never used
-  instead. With `application` the app's identity is sent and the person's token never is.
+- **Who calls the model.** Each call carries the token of the person who started the turn, so an
+  agent's alias must be bound with `identity="caller"`; the host does not start otherwise. Without
+  a live token the call is refused; the app's identity is never used instead.
 - **How long a turn has the token.** A turn runs after the request that started it has been
-  answered, so it keeps that request's token until the turn ends. The same limits apply, counted from
+  answered, so it keeps that request's token until the turn ends.
+  Nothing else that the request started keeps it. The same limits apply, counted from
   the request: 30 seconds before the token expires, or `BATTEN_PERSON_TOKEN_SECONDS`. A later model
   call or tool is then refused, and the person sends another message to go on.
 - **Two instances.** A person can read and follow a session from any instance. Only the
