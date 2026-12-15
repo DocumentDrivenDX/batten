@@ -344,6 +344,7 @@ async def agent_runtime(
     cap: int = 1024,
     attributes: Attributes | None = None,
     config: AgentBindingConfig | None = None,
+    operations: Sequence[Operation] = OPERATIONS,
 ) -> AsyncGenerator[AgentRuntime]:
     config = config or binding()
     if storage is not None:
@@ -352,7 +353,7 @@ async def agent_runtime(
     runtime = await AgentRuntime.open(
         host=host,
         application=ARTIFACT.id,
-        operations=OPERATIONS,
+        operations=operations,
         settings=settings,
         model=ModelBindingConfig({
             "assistant": AliasBinding(
