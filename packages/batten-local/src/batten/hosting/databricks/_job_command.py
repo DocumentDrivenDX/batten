@@ -109,6 +109,8 @@ def job_command(
         # Before the database is opened or anything is recorded.
         asyncio.run(check_principal(admitted.jobs, workspace_user))
         given = None if bindings is None else bindings()
+        if given is not None and None in (given.jobs_api, given.jobs_task):
+            raise ValueError("the bindings need jobs_api and jobs_task")
         return asyncio.run(
             execute_job(
                 admitted,

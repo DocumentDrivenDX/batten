@@ -158,7 +158,12 @@ def main() -> None:  # [project.scripts] my-job = "my_app.job:main"
 - `bindings` takes nothing and is called after the `--setting` values are in the environment and the
   workspace has said that the process is the bound service principal. The same function can serve
   your App.
-- A release that declares jobs needs `jobs_api` and `jobs_task` in its bindings here too, as in the App.
+- A release that declares jobs needs `jobs_api` and `jobs_task` in its bindings here too, as in the
+  App; a run without them is refused. With them a job function may start another declared job, as in
+  [a hook](#use-it-from-a-hook). An id that is not a declared job is refused with `unknown_job`. The
+  second run is started by the application's batch actor and runs as it. Derive its `run_key` from
+  the first run's (`call.key`), so that a retry starts it once. In Databricks the service principal
+  needs `CAN_MANAGE_RUN` on the job it starts.
 - The rules of the stock command hold: one declared function, as the application's batch actor and
   never as a person, recorded before each effect and within the job's time limit. An embedded
   deployment must have the durable audit record.

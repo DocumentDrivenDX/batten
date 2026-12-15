@@ -12,6 +12,7 @@ from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace as NS
 from typing import Any, cast
 
 import pytest
@@ -22,6 +23,7 @@ from batten.hosting.databricks.__main__ import definitions_command, job_command
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._egress import egress_binding
 from batten.hosting.databricks.embedded import DatabricksBindings, job_main
+from batten.jobs import JobsError, job
 from batten.network.egress import RawResponse
 from batten.network.egress.address import PUBLIC_ONLY
 from batten.postgres import ConnectionSource, SourceSettings
@@ -36,8 +38,9 @@ __all__ = ["cohort"]  # the fixture pins the installed versions here too
 pytestmark = pytest.mark.integration
 OTHER = "ffffffff-1111-2222-3333-444455556666"
 BARE: dict[str, object] = {"id": "bare"}  # declares no authorization
+ACTIONS = (SUBMIT, BARE, *({**SUBMIT, "id": i} for i in ("other", "parent", "follow")))
 CAPABILITIES = {
-    "hooks": ["submit", "bare"],
+    "hooks": ["submit", "bare", "parent"],
     "connections": [
         {
             "id": "feed",
@@ -48,14 +51,38 @@ CAPABILITIES = {
     ],
     "stores": {**AUDIT, "components": ["audit", "permissions"]},
 }
-DECLARED = {
+DECLARED: dict[str, Any] = {
     **JOBS,
     "jobs": [
         {"id": "import", "function": "submit", "timeout_ms": 120_000},
         {"id": "bare", "function": "bare"},
+        {"id": "parent", "function": "parent"},
+        {"id": "follow-up", "function": "follow"},
     ],
     "max_seconds": 600,
 }
+
+
+class JobsApi:
+    """Shaped like `WorkspaceClient().jobs`, holding the release's jobs."""
+
+    def __init__(self) -> None:
+        self.started: list[tuple[int, dict[str, str]]] = []
+        names = [f"{JOBS['prefix']}.job.{spec['id']}" for spec in DECLARED["jobs"]]
+        self.ids = {name: number for number, name in enumerate(names, 1)}
+
+    def list(self, name: str) -> Any:
+        found = self.ids.get(name)
+        return [] if found is None else [NS(job_id=found, settings=NS(name=name))]
+
+    def run_now(
+        self, job_id: int, idempotency_token: str, job_parameters: dict[str, str]
+    ) -> Any:
+        self.started.append((job_id, job_parameters))
+        return NS(run_id=7)
+
+    def get_run(self, run_id: int) -> Any:
+        return NS(run_id=run_id, state=NS(life_cycle_state="PENDING"))
 
 
 class JobPlace(Place):
@@ -69,12 +96,14 @@ class JobPlace(Place):
         self.seconds: list[float] = []
         self.recorded: list[list[tuple[Any, ...]]] = []  # when each request left
         self.asked = 0
+        self.jobs_api: JobsApi | None = JobsApi()
+        self.refused: list[str] = []
         self.archive, self.directory, self.approval = build(
             self.path,
             DECLARED,
             identities(),
             CAPABILITIES,
-            (SUBMIT, BARE, {**SUBMIT, "id": "other"}),
+            ACTIONS,
             "embedded",
         )
 
@@ -107,11 +136,23 @@ class JobPlace(Place):
             await context.egress().connection("feed").request("GET", "/items")
             return await proceed()
 
+        async def parent(
+            call: OperationCall, context: Context, proceed: Proceed
+        ) -> OperationOutcome:
+            place.actors.append(call.actor)
+            try:
+                wanted = job(context, str(call.inputs["job"]))
+                await wanted.start({"item": "one"}, run_key="parent-1")
+            except JobsError as error:
+                place.refused.append(error.code)
+                raise
+            return await proceed()
+
         return DatabricksBindings(
-            hooks={"submit": hook, "bare": hook},
+            hooks={"submit": hook, "bare": hook, "parent": parent},
             egress=replace(egress_binding(), transport=Transport()),
             storage=StorageBindingConfig({"files": cast(Any, Files())}),
-            jobs_api=object(),
+            jobs_api=self.jobs_api,
             jobs_task=lambda _name, _function: {},
         )
 
@@ -230,6 +271,64 @@ def test_only_a_declared_and_authorized_function_runs(
     assert place.rows() == [("bare", "denied")]
 
 
+def test_a_job_function_starts_another_declared_job_function(
+    place: JobPlace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    place.approve()
+    capsys.readouterr()
+    job_main(place.bindings, [*place.argv("parent"), '--inputs={"job": "follow-up"}'])
+    assert json.loads(capsys.readouterr().out)["status"] == "succeeded"
+    assert place.actors == [Actor(SP, session=SP_ID, kind="batch")]
+    assert place.jobs_api is not None
+    [(number, sent)] = place.jobs_api.started
+    assert number == place.jobs_api.ids["batten-example.job.follow-up"]
+    assert (sent["function"], sent["started_by"]) == ("follow", SP)
+    assert place.rows() == [
+        ("parent", "started"),
+        ("jobs:start:follow-up", "started"),
+        ("jobs:start:follow-up", "ok"),
+        ("parent", "succeeded"),
+    ]
+    # What Databricks then passes to the second run is a run this process admits.
+    argv = [a for a in place.argv("follow") if not a.startswith("--run-key")]
+    argv += [f"--{n.replace('_', '-')}={sent[n]}" for n in ("inputs", "run_key")]
+    job_main(place.bindings, [*argv, f"--started-by={sent['started_by']}"])
+    assert [c.operation for c in place.worker.calls] == ["parent", "follow"]
+    assert place.worker.calls[1].inputs == {"item": "one"}
+    assert place.worker.calls[1].actor == Actor(SP, session=SP_ID, kind="batch")
+
+
+@pytest.mark.parametrize("wanted", ["other", "follow", "nightly"])
+def test_a_job_function_cannot_start_what_is_not_a_declared_job(
+    place: JobPlace, wanted: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An operation that is no job, a job's function in place of its id, and a schedule."""
+    place.approve()
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as failed:
+        job_main(
+            place.bindings, [*place.argv("parent"), f'--inputs={{"job": "{wanted}"}}']
+        )
+    assert failed.value.code == 1
+    assert json.loads(capsys.readouterr().out)["status"] != "succeeded"
+    assert place.refused == ["unknown_job"]
+    assert place.jobs_api is not None and place.jobs_api.started == []
+    assert place.worker.calls == []
+
+
+def test_a_release_that_declares_jobs_needs_the_jobs_api(
+    place: JobPlace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    place.approve()
+    capsys.readouterr()
+    place.jobs_api = None
+    with pytest.raises(SystemExit) as refused:
+        job_main(place.bindings, place.argv("parent"))
+    assert refused.value.code == 2
+    assert "need jobs_api and jobs_task" in capsys.readouterr().err
+    assert place.actors == [] and place.worker.calls == []
+
+
 def test_a_secret_is_not_taken_as_a_setting(
     place: JobPlace, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -284,7 +383,7 @@ def test_a_release_prepared_for_the_standalone_host_is_refused(
 ) -> None:
     """Only an embedded deployment always has the durable audit record."""
     place.archive, place.directory, place.approval = build(
-        place.path, DECLARED, identities(), CAPABILITIES, (SUBMIT, BARE)
+        place.path, DECLARED, identities(), CAPABILITIES, ACTIONS
     )
     with pytest.raises(SystemExit) as refused:
         job_main(place.bindings, place.argv())
