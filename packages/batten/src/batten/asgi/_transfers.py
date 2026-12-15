@@ -208,10 +208,10 @@ class _Endpoint:
             return JSONResponse({"status": "actor_changed"}, status_code=409)
         ticket = self._transfers.take(request.headers.get(TOKEN_HEADER, ""))
         if ticket is None or not await self._permitted(actor, ticket, request):
-            return await self._denied(actor, ticket)
+            return await self._refused(actor, ticket, "denied", 403, "transfer_refused")
         sent_type = request.headers.get("content-type", "").split(";")[0].strip()
         if ticket.upload and sent_type.lower() != ticket.media_type:
-            return _refusal("invalid", 400, "media_type")
+            return await self._refused(actor, ticket, "invalid", 400, "media_type")
         return await self._transfer(actor, ticket, request, send)
 
     async def _permitted(self, actor: Actor, ticket: _Ticket, request: Request) -> bool:
@@ -230,7 +230,9 @@ class _Endpoint:
                 actor, ticket.request_id, operation=ticket.operation
             )
         except (RuntimeError, ValueError):
-            return _refusal("unavailable", 503, "limit_exceeded")
+            return await self._refused(
+                actor, ticket, "unavailable", 503, "limit_exceeded"
+            )
         try:
             remaining = lease.deadline_monotonic - self._host.services.monotonic()
             async with asyncio.timeout(remaining):
@@ -266,10 +268,12 @@ class _Endpoint:
             response = StreamingResponse(read, headers=headers)
             await response(request.scope, request.receive, send)
 
-    async def _denied(self, actor: Actor, ticket: _Ticket | None) -> Response:
-        if not await self._audit(actor, ticket, "denied"):
+    async def _refused(
+        self, actor: Actor, ticket: _Ticket | None, status: str, http: int, code: str
+    ) -> Response:
+        if not await self._audit(actor, ticket, status):
             return _refusal("unavailable", 503, "capture_unavailable")
-        return _refusal("denied", 403, "transfer_refused")
+        return _refusal(status, http, code)
 
     async def _audit(self, actor: Actor, ticket: _Ticket | None, status: str) -> bool:
         """The admission frame; the storage frames of the same request id say how it ended."""

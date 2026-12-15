@@ -104,9 +104,11 @@ Rules:
    total. A restart drops them, and the person repeats the operation. A host with several
    instances needs sticky routing or a shared store; neither is built.
 8. A transfer runs under its issuing operation's time limit and holds one of the host's scopes.
-9. Audit records `transfer:<operation>` as `started` or `denied`, then the storage frames of the
-   same request id. No frame carries a token, key or filename. If the first frame cannot be
-   written, nothing moves.
+9. Audit records `transfer:<operation>` once for each attempt: `started`, or the status of a
+   refusal before any byte moves (`denied`, `invalid` for a media type, `unavailable` when no scope
+   is free). After `started`, the storage frames of the same request id say how it ended. No frame
+   carries a token, key or filename. If the `transfer` frame cannot be written, nothing moves and
+   the answer is `unavailable` with code `capture_unavailable`.
 
 | Transfer outcome | HTTP | Status |
 | --- | --- | --- |

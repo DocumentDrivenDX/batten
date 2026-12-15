@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from batten.asgi import Transfers
 from batten.contracts import Actor, ExecutionScope, OperationCall
-from transfer_lab import ARTIFACT, BODY, Lab, running, send
+from transfer_lab import ARTIFACT, BODY, Lab, Reply, running, send
 
 
 @pytest.fixture
@@ -98,6 +98,40 @@ async def test_another_media_type_is_refused(lab: Lab) -> None:
     alex = lab.login("alex")
     token = await lab.token(alex, "attach", size=len(BODY))
     assert (await lab.put(alex, token, BODY, media="image/png")).status == 400
+    assert lab.blobs() == 0
+
+
+async def test_a_refused_attempt_is_audited_with_the_status_it_answers(
+    lab: Lab,
+) -> None:
+    alex = lab.login("alex")
+
+    async def wrong_type() -> Reply:
+        token = await lab.token(alex, "attach", size=len(BODY))
+        return await lab.put(alex, token, BODY, media="image/png")
+
+    async def no_scope() -> Reply:
+        token = await lab.token(alex, "attach", size=len(BODY))
+        held = [await lab.host.open_scope(Actor("alex"), f"held-{n}") for n in range(4)]
+        try:
+            return await lab.put(alex, token, BODY)
+        finally:
+            for scope in held:
+                await lab.host.close_scope(scope)
+
+    for attempt, http, status, code in (
+        (wrong_type, 400, "invalid", "media_type"),
+        (no_scope, 503, "unavailable", "limit_exceeded"),
+    ):
+        lab.log.frames.clear()
+        reply = await attempt()
+        assert (reply.status, reply.json()) == (http, {"status": status, "code": code})
+        frames = [f[3] for f in lab.log.frames if f[1] == "transfer:attach"]
+        assert frames == [status]
+        lab.log.failing = "transfer:"
+        reply = await attempt()
+        assert (reply.status, reply.json()["code"]) == (503, "capture_unavailable")
+        lab.log.failing = ""
     assert lab.blobs() == 0
 
 
