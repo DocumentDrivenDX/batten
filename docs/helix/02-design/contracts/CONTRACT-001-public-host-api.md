@@ -232,7 +232,8 @@ frame. What the host knows beyond those arguments travels in a context variable
   cannot be recorded, the caller gets no result: a change is `uncertain`, anything else
   `audit_unavailable`. Contracts with a closed code list use their own: messaging
   `unavailable` with effect `none` or `unknown`, storage the same, and service binding
-  `store_unavailable`. A refused call stays refused whether or not that is recorded. A
+  `store_unavailable`. An agent's model call streams its text as it comes and holds the complete
+  response until the ending is recorded. A refused call stays refused whether or not that is recorded. A
   `started` frame with no ending means the host stopped, or lost its record, during the call.
 - *The durable record.* On Databricks an App's disk does not outlive it. When the stores
   binding lists `audit`, each audit frame is first committed to `audit_events` in the stores

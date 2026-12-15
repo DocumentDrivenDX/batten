@@ -155,6 +155,7 @@ class AliasModel:
         invocation = request.tags.model_call_id
         outcome = "ok"
         ended: BaseException | None = None
+        final: ModelResponse | None = None
         try:
             binding, port = self._bound(alias)
             sent = await self._admit(request, binding, credential)
@@ -165,11 +166,14 @@ class AliasModel:
             except Exception:
                 raise ModelAttemptDenied("audit_unavailable") from None
             async for item in port.stream(sent):
-                if isinstance(item, ModelResponse) and item.usage is not None:
+                if not isinstance(item, ModelResponse):
+                    yield item
+                    continue
+                final = item  # held until the ending is recorded
+                if item.usage is not None:
                     used = item.usage.input_tokens + item.usage.output_tokens
                     self._spend.charge(alias, used)
                     outcome = f"ok in={item.usage.input_tokens} out={item.usage.output_tokens}"
-                yield item
         except ModelAttemptDenied as error:
             outcome, ended = error.reason, error
             raise
@@ -177,13 +181,21 @@ class AliasModel:
             outcome, ended = "unavailable", error
             raise
         finally:
-            try:
-                await self._capture.capture(
-                    actor, operation, invocation, outcome, False
-                )
-            except Exception:
-                if not _stands(ended):
-                    raise ModelAttemptDenied("audit_unavailable") from None
+            await self._ending(
+                self._capture.capture(actor, operation, invocation, outcome, False),
+                ended,
+            )
+        if final is not None:
+            yield final
+
+    @staticmethod
+    async def _ending(recording: Awaitable[None], ended: BaseException | None) -> None:
+        """Record how the call ended, or refuse it, unless it has an ending of its own."""
+        try:
+            await recording
+        except Exception:
+            if not _stands(ended):
+                raise ModelAttemptDenied("audit_unavailable") from None
 
     def _bound(self, alias: str) -> tuple[AliasBinding, ModelPort]:
         binding = self._aliases.get(alias)
