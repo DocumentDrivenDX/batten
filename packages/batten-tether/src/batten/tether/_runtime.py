@@ -39,6 +39,7 @@ from tether.client import (
 )
 
 from ._audit import ObservationsAudit
+from ._entitlements import EntitledHost, SessionEntitlements
 from ._identity import Token, tether_actor
 from ._model import AliasModel, Capture
 from ._policy import Authorize, BattenPolicy, Guard, SessionActors
@@ -47,7 +48,7 @@ from ._session import Held, HeldScopes, SessionClient, checked
 from ._span import Attributes
 from ._states import Fact, States, state_digest
 from ._store import STORE_ACTOR, TURN_ENTRIES, turn_entries
-from ._tools import InvokingHost, operation_tools
+from ._tools import operation_tools
 
 LOOKUP_ENTRIES = (100, 10_000)
 """The first fits a turn with one tool call. The second is as many changes as Tether keeps
@@ -140,7 +141,7 @@ class AgentRuntime:
     async def open(
         cls,
         *,
-        host: InvokingHost,
+        host: EntitledHost,
         application: str,
         operations: Sequence[Operation],
         settings: object,
@@ -159,7 +160,10 @@ class AgentRuntime:
         facts = dict(facts or {})
         declared = {a.id for a in aliases} & set(model.aliases)
         check_agents(agents, tuple(operations), declared, set(facts))
-        actors = SessionActors()
+        actors, declared = SessionActors(), host.entitlements
+        entitlements = (
+            None if declared is None else SessionEntitlements(declared, operations)
+        )
         states = States(host, tuple(operations), facts, binding.fact_timeout_seconds)
         provider = BattenProvider(
             agents,
@@ -168,9 +172,10 @@ class AgentRuntime:
             capture=capture,
             guard=guard,
             authorize=authorize,
+            entitlements=entitlements,
         )
         scopes = HeldScopes()
-        policy = BattenPolicy(actors, guard, authorize, scopes)
+        policy = BattenPolicy(actors, guard, authorize, scopes, entitlements, capture)
         storage = binding.storage if binding.storage is not None else VolatileSettings()
         default = VOLATILE_ENTRIES if binding.storage is None else TURN_ENTRIES
         entries = turn_entries(binding.client_limits, default)
