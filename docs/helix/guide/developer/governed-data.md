@@ -32,12 +32,59 @@ await invoices.update({"status": "paid"}, where={"id": "inv-9"})
 await invoices.delete(where={"id": "inv-9"})
 ```
 
-There is no free-form SQL. Each call builds one parameterized statement over the declared
+A `Source` takes no SQL. Each call builds one parameterized statement over the declared
 table, so a statement cannot reach an undeclared table, and values are bound, never
 interpolated. Filters are equality joined by AND; `update` and `delete` refuse an empty
 filter. A service or batch identity is refused (`permission_denied`): only a person's own
 credential is used. Calls are audited as `governed:read:<source>` or `governed:write:<source>`
 with the outcome, never rows or values.
+
+## Named statements
+
+A join or a total needs more than one table's filters. Declare the query, have it reviewed,
+and run it by id:
+
+```python
+settings["governed_data"]["statements"] = [{
+    "id": "open-by-region",
+    "text": "SELECT c.region, SUM(i.total) AS total FROM {invoices} AS i "
+            "JOIN {customers} AS c ON c.invoice = i.id "
+            "WHERE i.total >= :least GROUP BY c.region",
+    "parameters": {"least": "number"},
+    "limit": 200,
+}]
+
+from batten.governed import statement
+
+result = await statement(context, "open-by-region").run({"least": 100})
+result.rows, result.truncated       # truncated: there were more rows than `limit`
+```
+
+Write each table as `{source-id}` and give it an alias, and write each value as `:name`. The
+statement runs as the signed-in person. A source's `columns` still hold: the name stands for
+only those columns.
+
+The text must be one `SELECT` with no comments, quoted identifiers, backslashes or semicolons.
+`FROM` and `JOIN` must be followed by `{source-id}` or a subquery, so `WITH` and
+`EXTRACT(YEAR FROM x)` are refused; use a subquery and `year(x)`. This check finds mistakes. It
+is not a SQL parser, and a table named after a comma passes it. What keeps a statement to its
+tables is the approval of its exact text (`governed/statement/<id>` in the
+[permission ledger](permission-requests.md); any change to the text is a new request) and the
+person's own grants. The local catalog refuses any other table when the statement runs, so run
+every statement against it in tests.
+
+## Grants report
+
+```python
+report = await context.catalog().grants()
+report.sources       # {"invoices": "write", "customers": "none"}
+report.statements    # {"open-by-region": "none"}
+```
+
+Each value is `none`, `read`, `write` or `unknown`, as the platform answered for this person at
+`report.served_at`. Use it to explain an empty page, not to decide access: the platform still
+decides each call. The local catalog reports its own grants. The Databricks executor does not
+report yet, so there every value is `unknown`.
 
 ## Bind (host)
 
@@ -88,5 +135,7 @@ when the host starts.
 
 - The Databricks executor is tested against a fake of the statement execution API, not a
   workspace. The host must obtain and refresh each person's token.
-- Reads and writes only by declared columns and equality filters; no joins or aggregates.
+- A `Source` reads and writes by declared columns and equality filters. Joins and aggregates need
+  a named statement. Named statements are tested on the local catalog and a fake of the Databricks
+  API; they have not run on a workspace.
 - The local catalog is not Unity Catalog.

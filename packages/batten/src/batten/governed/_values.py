@@ -15,8 +15,8 @@ Scalar = str | int | float | bool | None
 
 class GovernedError(Exception):
     """A refusal with a stable code: `unknown_source`, `permission_denied`,
-    `source_refused`, `unavailable`, `invalid_request`, `capability_unavailable`
-    or `warehouse_refused`. A detail that is a sentence is part of the message,
+    `source_refused`, `unavailable`, `invalid_request`, `capability_unavailable`,
+    `warehouse_refused` or `unknown_statement`. A detail that is a sentence is part of the message,
     so the caller can read what to do. It never carries a row or a credential."""
 
     def __init__(self, code: str, detail: str = "") -> None:
@@ -60,9 +60,6 @@ class Delete:
     where: Mapping[str, Scalar]
 
 
-Operation = Select | Insert | Update | Delete
-
-
 @dataclass(frozen=True)
 class Result:
     """What the platform returned and when: staleness is visible (rule 3)."""
@@ -72,6 +69,27 @@ class Result:
     columns: tuple[str, ...] = ()
     rows: tuple[tuple[Scalar, ...], ...] = ()
     affected: int = 0
+    truncated: bool = False  # a named statement had more rows than its limit
+
+
+@dataclass(frozen=True)
+class TableGrants:
+    """What an executor's platform says one person may do: `none`, `read` or `write` for
+    each table it could answer for. A table it leaves out is unknown."""
+
+    platform: str
+    served_at: datetime
+    tables: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class GrantsReport:
+    """`none`, `read`, `write` or `unknown` for each declared source and statement."""
+
+    platform: str
+    served_at: datetime
+    sources: Mapping[str, str]
+    statements: Mapping[str, str]
 
 
 def _items(value: object) -> Sequence[object]:
@@ -113,7 +131,11 @@ def parse_sources(settings: object) -> tuple[SourceSpec, ...]:
 
 
 def parse_settings(settings: object) -> tuple[SourceSpec, ...]:
-    """Validate the requirement settings object, `{"sources": [...]}`."""
-    if not isinstance(settings, Mapping) or set(settings) != {"sources"}:
+    """Validate the requirement settings object and return its sources. `parse_statements`
+    reads the optional `statements` of the same object."""
+    if not isinstance(settings, Mapping) or not {"sources"} <= set(settings) <= {
+        "sources",
+        "statements",
+    }:
         raise GovernedError("invalid_request", "settings")
     return parse_sources(settings["sources"])

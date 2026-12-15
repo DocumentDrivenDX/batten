@@ -67,13 +67,16 @@ class PermissionGuard:
             return self._single(parts)
         if parts[:2] == ["messaging", "stage"] and len(parts) == 3:
             return f"messaging/stage/{parts[2]}"  # staging in an action, apart from publish
-        # A choice and the picker read grant nothing. A source named `warehouse`
-        # stays `governed/table/warehouse` and is not this operation.
+        # A choice, the picker read and the grants report grant nothing. A source named
+        # `warehouse` stays `governed/table/warehouse` and is not this operation.
         ungranted = parts in (
             ["governed", "choose", "warehouse"],
             ["governed", "warehouses"],
+            ["governed", "grants"],
         )
         prefix = GUARDED.get(parts[0])
+        if parts[:2] == ["governed", "statement"]:
+            prefix = "governed/statement"  # the text is approved apart from its tables
         if ungranted or prefix is None:
             return ""
         if len(parts) > 2:

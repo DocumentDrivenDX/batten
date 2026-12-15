@@ -5,7 +5,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from batten.contracts import ExecutionScope
-from batten.governed import Catalog, GovernedError, SourceSpec, create_catalog
+from batten.governed import (
+    Catalog,
+    GovernedError,
+    SourceSpec,
+    StatementSpec,
+    create_catalog,
+)
 from batten.graph import Graph, GraphError, GraphSpec, create_graph
 from batten.messaging import Messaging, MessagingError, Requirement, create_messaging
 from batten.model import AliasSpec, ModelError, Models, create_models
@@ -60,6 +66,7 @@ def models(
 
 def catalog(
     specs: Sequence[SourceSpec],
+    statements: Sequence[StatementSpec],
     binding: GovernedBindingConfig | None,
     scope: ExecutionScope,
     gate: ScopeGate,
@@ -69,7 +76,12 @@ def catalog(
         raise GovernedError(UNAVAILABLE)
     authority = ScopeAuthority(gate, scope, capture, GovernedError)
     return create_catalog(
-        specs, binding.executor, binding.credentials, scope.principal, authority
+        specs,
+        binding.executor,
+        binding.credentials,
+        scope.principal,
+        authority,
+        statements,
     )
 
 

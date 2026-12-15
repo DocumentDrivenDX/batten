@@ -14,6 +14,7 @@ from typing import cast
 
 from batten.governed import (
     GovernedError,
+    NamedRead,
     Operation,
     Result,
     Scalar,
@@ -156,11 +157,15 @@ class DatabricksSql:
     def _call(self, credential: str, operation: Operation, warehouse: str) -> Result:
         sql, params = render(operation, _quote)
         api = self._api_for(credential)
+        extra: dict[str, object] = {}
+        if isinstance(operation, NamedRead):
+            extra["row_limit"] = operation.limit  # reports truncation, unlike LIMIT
         response = getattr(api, "execute_statement")(
             statement=sql,
             warehouse_id=warehouse,
             parameters=[self._parameter(n, v) for n, v in params.items()] or None,
             wait_timeout=self._wait,
+            **extra,
         )
         status = getattr(response, "status", None)
         state = _text(getattr(status, "state", ""))
@@ -181,7 +186,7 @@ class DatabricksSql:
             Iterable[Iterable[object]], getattr(result, "data_array", None) or []
         )
         rows = [list(row) for row in data]
-        if not isinstance(operation, Select):
+        if not isinstance(operation, (Select, NamedRead)):
             affected = int(str(rows[0][0])) if rows and rows[0] else 0
             return Result("databricks", served, affected=affected)
         manifest = getattr(response, "manifest", None)
@@ -197,7 +202,8 @@ class DatabricksSql:
             tuple(_cell(v, kinds[i] if i < len(kinds) else "") for i, v in enumerate(r))
             for r in rows
         )
-        return Result("databricks", served, names, typed)
+        truncated = getattr(manifest, "truncated", None) is True
+        return Result("databricks", served, names, typed, truncated=truncated)
 
     async def execute(
         self, credential: str, operation: Operation, *, person: str | None = None

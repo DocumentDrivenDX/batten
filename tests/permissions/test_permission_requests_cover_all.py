@@ -86,6 +86,7 @@ async def test_choosing_a_warehouse_asks_for_no_grant():
     guard = PermissionGuard(cast(LiveGrants, live), frozenset())
     assert await guard.allowed("governed:choose:warehouse")
     assert await guard.allowed("governed:warehouses")
+    assert await guard.allowed("governed:grants")
     assert not await guard.allowed("governed:read:warehouse")
     assert not await guard.allowed("governed:write:warehouse")
     assert live.asked == []
@@ -95,6 +96,7 @@ async def test_choosing_a_warehouse_asks_for_no_grant():
     )
     assert await named.allowed("governed:read:warehouse")
     assert await named.allowed("governed:choose:warehouse")
+    assert not await named.allowed("governed:statement:warehouse")
 
 
 async def test_an_undeclared_name_is_refused_not_passed_through():
