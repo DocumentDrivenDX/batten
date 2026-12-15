@@ -275,3 +275,25 @@ async def test_an_alias_without_a_declaration_is_unknown() -> None:
     with pytest.raises(ModelAttemptDenied, match="unknown_alias"):
         await drain(model, request())
     assert port.requests == []
+
+
+@pytest.mark.parametrize("usage", [None, TokenUsage(input_tokens=0, output_tokens=0)])
+async def test_a_call_whose_usage_is_not_reported_keeps_its_estimate(
+    usage: TokenUsage | None,
+) -> None:
+    silent = reply().model_copy(update={"usage": usage})
+    model, frames, _ = alias_model(silent)
+    await drain(model, request())
+    estimate = 2 * len(SECRET) // 4 + 1 + 64
+    assert isinstance(model.spend, Spend)
+    assert model.spend.used("assistant", 86_400.0) == estimate
+    assert frames.items[-1][3] == "ok"
+    port = ScriptedModel([silent])
+    binding = AliasBinding("m", TetherBackend(port), Budget(10_000))
+    spend = Spend()
+    models = create_models(
+        (AliasSpec("assistant"),), {"assistant": binding}, spend, Actor("alex")
+    )
+    done = await models.alias("assistant").complete([{"role": "user", "content": "hi"}])
+    assert not done.usage.input_tokens and not done.usage.output_tokens
+    assert spend.used("assistant", 86_400.0) == 1 + 1024

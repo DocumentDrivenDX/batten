@@ -31,8 +31,8 @@ def _turns(messages: tuple[Message, ...]) -> list[dict[str, str]]:
     ]
 
 
-def _count(value: object) -> int:
-    return value if type(value) is int and value >= 0 else 0
+def _count(value: object) -> int | None:
+    return value if type(value) is int and value >= 0 else None
 
 
 async def _post(

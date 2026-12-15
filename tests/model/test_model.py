@@ -61,14 +61,15 @@ class Capture:
 
 
 class Scripted:
-    def __init__(self, *texts, fail=False):
+    def __init__(self, *texts, fail=False, usage=(30, 12)):
         self.texts, self.requests, self.fail = list(texts), [], fail
+        self.usage = usage
 
     async def complete(self, request):
         self.requests.append(request)
         if self.fail:
             raise OSError("down")
-        return Reply(self.texts.pop(0), 30, 12)
+        return Reply(self.texts.pop(0), *self.usage)
 
 
 class Clock:
@@ -147,6 +148,32 @@ async def test_budget_exhaustion_is_a_refusal_and_resets_with_the_window():
     assert len(backend.requests) == 2
     assert (await model.complete(USER, max_tokens=50)).text == "c"
     assert backend.requests[-1].max_output_tokens == 50
+
+
+@pytest.mark.parametrize(
+    ("usage", "spent", "outcome"),
+    [
+        ((30, 12), 42, "ok in=30 out=12"),
+        ((None, None), 208, "ok"),
+        ((0, 0), 208, "ok"),
+        ((30, None), 208, "ok in=30"),
+        ((None, 900), 900, "ok out=900"),
+    ],
+)
+async def test_a_call_whose_usage_is_not_reported_keeps_its_estimate(
+    usage, spent, outcome
+):
+    """The estimate is 7 tokens of input, one more, and the output cap of 200."""
+    ctx, _, capture, _ = build(Scripted("a", "b", usage=usage), tokens=spent + 207)
+    model = alias(ctx, "summarize")
+    done = await model.complete(USER)
+    assert (done.usage.input_tokens, done.usage.output_tokens) == usage
+    assert capture.frames[-1][2] == outcome
+    with pytest.raises(ModelError, match="budget_exhausted"):  # one token short
+        await model.complete(USER)
+    ctx, *_ = build(Scripted("a", "b", usage=usage), tokens=spent + 208)
+    await alias(ctx, "summarize").complete(USER)
+    await alias(ctx, "summarize").complete(USER)
 
 
 async def test_refusals_carry_stable_codes():
@@ -330,3 +357,19 @@ async def test_an_alias_that_acts_as_the_person_is_for_agents_only():
     with pytest.raises(ModelError, match="permission_denied"):
         await models.alias("chat").complete(USER)
     assert backend.requests == []
+
+
+@pytest.mark.parametrize("usage", [{}, {"usage": None}, {"usage": {"total_tokens": 9}}])
+async def test_an_https_reply_without_usage_says_so(usage):
+    from batten.model import Message, Request
+
+    request = Request("m", (Message("user", "hi"),), 10)
+    body = {"content": [{"type": "text", "text": "hi"}], **usage}
+    anthropic = AnthropicBackend(Transport(body=json.dumps(body).encode()), key)
+    body = {"choices": [{"message": {"content": "hi"}}], **usage}
+    chat = ChatCompletionsBackend(
+        Transport(body=json.dumps(body).encode()), "models.example.com", key
+    )
+    for backend in (anthropic, chat):
+        out = await backend.complete(request)
+        assert (out.text, out.input_tokens, out.output_tokens) == ("hi", None, None)

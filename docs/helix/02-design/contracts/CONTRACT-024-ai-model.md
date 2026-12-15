@@ -57,7 +57,7 @@ address or credential.
 ### Rules
 
 1. The host chooses the model; the application sees alias, usage and result only.
-2. Calls are bounded by the alias's output cap and the host's budget; exhaustion is a refusal, not a charge. A call reserves its estimate before it is sent and settles what it used, so concurrent calls cannot pass the budget together. A call that fails before the provider answers is not charged; one cut short after that keeps its estimate. The host chooses where spend is counted (`SpendStore`): in memory, or in the PostgreSQL stores schema, where one budget covers every instance and survives a restart. When that store cannot answer, the call is refused (`unavailable`; `budget_unavailable` for an agent) and nothing is sent.
+2. Calls are bounded by the alias's output cap and the host's budget; exhaustion is a refusal, not a charge. A call reserves its estimate before it is sent and settles what it used, so concurrent calls cannot pass the budget together. A call that fails before the provider answers is not charged; one cut short after that, or answered without a token count, keeps its estimate. The host chooses where spend is counted (`SpendStore`): in memory, or in the PostgreSQL stores schema, where one budget covers every instance and survives a restart. When that store cannot answer, the call is refused (`unavailable`; `budget_unavailable` for an agent) and nothing is sent.
 3. Model-started writes need the approval rules of the operation they invoke; this capability itself writes nothing.
 4. Audit records alias, actor, token counts and outcome, not prompt text.
 

@@ -22,6 +22,7 @@ from batten.model import (
     Reply,
     Request,
     SpendStore,
+    Usage,
     settle_spend,
 )
 
@@ -33,6 +34,7 @@ from tether.client import (
     ModelResponse,
     RequestTags,
     StreamItem,
+    TokenUsage,
 )
 
 from ._identity import HostCredential
@@ -97,9 +99,13 @@ class TetherBackend:
         usage = final.usage
         return Reply(
             final.content,
-            usage.input_tokens if usage else 0,
-            usage.output_tokens if usage else 0,
+            usage.input_tokens if usage else None,
+            usage.output_tokens if usage else None,
         )
+
+
+def _usage(reported: TokenUsage) -> Usage:
+    return Usage(reported.input_tokens, reported.output_tokens)
 
 
 def _stands(ended: BaseException | None) -> bool:
@@ -174,7 +180,7 @@ class AliasModel:
                     continue
                 final = item  # held until the ending is recorded
                 if item.usage is not None:
-                    outcome = f"ok in={item.usage.input_tokens} out={item.usage.output_tokens}"
+                    outcome = "ok" + _usage(item.usage).audited()
         except ModelAttemptDenied as error:
             outcome, ended = error.reason, error
             raise
@@ -243,14 +249,15 @@ class AliasModel:
         self, port: ModelPort, sent: ModelRequest, alias: str, held: str
     ) -> AsyncIterator[StreamItem]:
         """Stream the provider's answer and settle what it cost. A call that failed before it
-        answered costs nothing. One cut short after that keeps its estimate, because the
-        provider did work and did not say how much."""
+        answered costs nothing. One cut short after that, or whose usage the provider does not
+        report, keeps its estimate, because the provider did work and did not say how much."""
         answered = False
         try:
             async for item in port.stream(sent):
                 answered = True
                 if isinstance(item, ModelResponse) and item.usage is not None:
-                    used = item.usage.input_tokens + item.usage.output_tokens
+                    estimate = _estimate(sent, sent.max_output_tokens)
+                    used = _usage(item.usage).cost(estimate)
                     await self._settle(alias, held, used)
                 yield item
         except Exception:

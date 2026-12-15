@@ -49,15 +49,33 @@ class Request:
 
 @dataclass(frozen=True)
 class Reply:
+    """What a backend answers. A count the provider did not report is None, never zero."""
+
     text: str
-    input_tokens: int
-    output_tokens: int
+    input_tokens: int | None
+    output_tokens: int | None
 
 
 @dataclass(frozen=True)
 class Usage:
-    input_tokens: int
-    output_tokens: int
+    """Tokens the provider reported; None for a count it did not report."""
+
+    input_tokens: int | None
+    output_tokens: int | None
+
+    def cost(self, estimate: int) -> int:
+        """What the call counts for against a budget. No real call uses zero tokens, so a
+        missing or zero count means the provider did not say: the estimate then stands, or
+        what it did report when that is more."""
+        known = (self.input_tokens or 0) + (self.output_tokens or 0)
+        if self.input_tokens and self.output_tokens:
+            return known
+        return max(estimate, known)
+
+    def audited(self) -> str:
+        """The reported counts as the audit records them, ` in=30 out=12`."""
+        counts = (("in", self.input_tokens), ("out", self.output_tokens))
+        return "".join(f" {name}={count}" for name, count in counts if count)
 
 
 @dataclass(frozen=True)

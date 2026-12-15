@@ -13,10 +13,10 @@ from typing import Any, cast
 
 import pytest
 from batten.contracts import Actor
-from batten.hosting.databricks._capabilities import person_purposes
 from batten.hosting.databricks._credentials import covers, read_claims
 from batten.hosting.databricks._environment import token_seconds_from_environment
 from batten.hosting.databricks._gate import RequestGate
+from batten.hosting.databricks._serving import person_purposes
 from batten.hosting.databricks.identity import (
     DatabricksPersonIdentities,
     ForwardedCredentials,

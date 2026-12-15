@@ -148,9 +148,7 @@ class Models:
         # Audit: alias, actor, token counts and outcome; never prompt or output text.
         def outcome(error: BaseException | None) -> str:
             found = outcome_of(error)
-            if not tokens:
-                return found
-            return f"{found} in={tokens[0].input_tokens} out={tokens[0].output_tokens}"
+            return f"{found}{tokens[0].audited()}" if tokens else found
 
         return await recorded(
             self._authority,
@@ -191,9 +189,7 @@ class Models:
             raise ModelError("unavailable", spec.id) from None
         usage = Usage(reply.input_tokens, reply.output_tokens)
         tokens.append(usage)
-        await settle_spend(
-            self._spend, spec.id, held, usage.input_tokens + usage.output_tokens
-        )
+        await settle_spend(self._spend, spec.id, held, usage.cost(estimate))
         if schema is None:
             return Completion(reply.text, usage)
         value = _json(reply.text)

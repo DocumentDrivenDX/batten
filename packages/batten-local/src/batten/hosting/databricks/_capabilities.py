@@ -47,7 +47,6 @@ from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.messaging import Limits as MessagingLimits
 from batten.messaging import PayloadCodec
 from batten.messaging import parse_requirements as parse_messaging
-from batten.model import parse_aliases
 from batten.network.egress.address import PUBLIC_ONLY
 from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
 from batten.postgres import StoreFamily
@@ -251,27 +250,6 @@ async def notifications(
         transport=bindings.egress.transport,
         roster=deployment.identities,
     )
-
-
-def person_purposes(
-    deployment: Deployment, bindings: DatabricksBindings | None
-) -> frozenset[str]:
-    """What the release uses a signed-in person's own token for (`_credentials.SCOPES`)."""
-    if bindings is None:
-        return frozenset()
-    found: set[str] = set()
-    if "governed_data" in deployment.settings and bindings.governed is not None:
-        found.add("governed")
-    stores = {} if bindings.storage is None else bindings.storage.resources
-    if any(getattr(s, "credential_mode", None) == "person" for s in stores.values()):
-        found.add("files")
-    bound = {} if bindings.model is None else bindings.model.aliases
-    if any(
-        alias.id in bound and bound[alias.id].identity == "caller"
-        for alias in parse_aliases(deployment.settings.get("model", {"aliases": []}))
-    ):
-        found.add("model")
-    return frozenset(found)
 
 
 def one_broker(deployment: Deployment, bindings: DatabricksBindings) -> None:
