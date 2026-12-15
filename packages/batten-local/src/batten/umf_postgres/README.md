@@ -45,6 +45,10 @@ A model is one module with any number of tables. Row rules that cross tables (`r
 them to exclude a person. The install refuses a field the pinned table operations cannot
 carry, such as `json`.
 
+Both also read an application's entitlement rows (`entitlement_rows(table, subjects, ids)`,
+CONTRACT-035) as its batch role, never as the person. `local.worker_entitlements` does it for a
+prepared release.
+
 ### Hosted connections
 
 `hosted.HostedConnection` is the one place a deployed host reaches PostgreSQL: it checks
@@ -59,7 +63,7 @@ session was established.
 
 `local.provision` creates the three `NOLOGIN` guard roles (`create_guard_roles`, or
 `adopt` roles made another way and verify their attributes), grants the runtime login
-`SET ROLE` to the runner without inheriting it (`grant_runtime`), creates a Lakebase
+`SET ROLE` to the runner and the batch role without inheriting either (`grant_runtime`), creates a Lakebase
 service-principal login (`create_login_role`) and reports what provisioning needs
 without creating anything (`preflight`). `local.tables` installs (`install_tables`) and
 upgrades (`plan_upgrade`, then `apply_upgrade` with the digest the operator saw).

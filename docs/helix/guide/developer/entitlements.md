@@ -42,9 +42,32 @@ The application keeps one record of rows, `entitlements` unless `grants` names a
 `resource_id`, `effect` (`allow` or `deny`) and `expires_at`. `*` stands for every action or
 every id. A `deny` row anywhere between the record and its top container wins.
 
+The host reads the rows as the application's batch role, so the record's UMF policy must allow
+`select` to `batch`, and should deny it to people.
+
 Put check constraints on the columns with fixed values. A row that names an undeclared kind,
 action or effect refuses every call it might apply to, because it may be an exclusion with a
 misspelled name.
+
+## Give it to a host
+
+| Host | Settings | Resources | Groups |
+| --- | --- | --- | --- |
+| `LocalRuntime` | `LocalApplication(entitlements=...)` | `Operation(resource=...)` | `memberships` |
+| A prepared release, with `batten run` | `entitlements` in `capabilities.json` | `resources` in `capabilities.json` | each fixture actor's `groups` |
+| The same release on Databricks, standalone or embedded | the same | the same | the workspace's group ids, read with the person's token |
+
+```json
+{
+  "entitlements": {"kinds": [{"id": "item", "resolve": "locate_item"}], "actions": ["change"]},
+  "resources": {"change_item": {"kind": "item", "input": "id", "action": "change"}}
+}
+```
+
+In a prepared release `locate_item` is an ordinary action of the worker that answers
+`{"ok": true, "id": ..., "parent_id": ...}` with no effects, or the code `NOT_FOUND`. It becomes a
+read, so it takes no key. A Databricks host needs token verification (`BATTEN_IDENTITY_VERIFICATION`)
+for this, because the groups come with it. The approval desk is a worked example.
 
 ## What a caller sees
 

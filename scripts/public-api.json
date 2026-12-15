@@ -12,6 +12,15 @@
     "HostedWorkerPostgres",
     "require_tls_dsn"
   ],
+  "batten.umf_postgres.entitlement_rows": [
+    "batch_subjects",
+    "entitlement_rows",
+    "read_as_batch",
+    "statement"
+  ],
+  "batten.umf_postgres.local.worker_entitlements": [
+    "worker_entitlements"
+  ],
   "batten.umf_postgres.local.app_worker": [
     "AppWorkerPostgres"
   ],

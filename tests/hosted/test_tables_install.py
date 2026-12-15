@@ -11,6 +11,7 @@ import psycopg
 import pytest
 from approval_desk.cli import application
 from batten.asgi import LocalIdentities
+from batten.entitlements import EntitlementRow
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables, host_material
 from batten.umf_postgres.local.tables import apply_upgrade, install_tables, plan_upgrade
@@ -55,7 +56,14 @@ def test_install_records_the_reference_and_the_runtime_opens_it(
         tables = HostedTables(hosted, MODEL, identities, os.urandom(64))
         import asyncio
 
+        async def rows() -> list[EntitlementRow]:
+            """The runtime login reads them as the batch role."""
+            return await tables.entitlement_rows("entitlements", {"reviewers"}, {"*"})
+
         asyncio.run(tables.open())
+        assert asyncio.run(rows()) == [
+            EntitlementRow("group", "reviewers", "decide", "request", "*", "allow")
+        ]
         assert (
             tables.metadata["reference"]["headDigest"]
             == done["reference"]["headDigest"]

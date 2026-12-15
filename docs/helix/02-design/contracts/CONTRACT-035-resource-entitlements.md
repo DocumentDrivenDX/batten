@@ -36,11 +36,12 @@ ddx:
 [CONTRACT-032](CONTRACT-032-operations-as-model-tools.md) (tools),
 [CONTRACT-033](CONTRACT-033-agent-sessions.md) (agent sessions and policy),
 [SD-010](../solution-designs/SD-010-tether-agent-execution.md) section 4 (scope resolved from data)
-**Status**: Proposed. Three parts are built: rule 7 (operations deny by default); the row-level
-backstop of rule 6, which an application can declare in its UMF model today; and the held scope of
-an agent session, which the host sets and the application's hook receives at every gate
-([CONTRACT-033](CONTRACT-033-agent-sessions.md#session-scope)). The entitlement check itself is not
-installed on that hook yet.
+**Status**: Built, except the check at an agent session's gates. The declaration, the rows, `decide`,
+the check in `Host.invoke` and conformance cases 1 to 5 and 8 to 11 are tested on local PostgreSQL 18,
+on the local hosts and on the standalone and embedded Databricks hosts. The held scope of an agent
+session is built too: the host sets it and the application's hook receives it at every gate
+([CONTRACT-033](CONTRACT-033-agent-sessions.md#session-scope)). None of the entitlement check has run
+on a workspace. Not built: the entitlement check on that hook, `outside_scope`, and cases 6 and 7.
 
 ## Purpose
 
@@ -92,10 +93,10 @@ Interface `{id: batten.entitlements, version: '1'}`. The settings are:
 
 | Key | Rule |
 | --- | --- |
-| `kinds` | Resource kinds: `{id, parent?, resolve}` |
+| `kinds` | Resource kinds: `{id, parent?, resolve?}` |
 | `kinds[].id` | `[a-z][a-z0-9_]{0,62}` |
 | `kinds[].parent` | Optional parent kind, so a resource can belong to a container, for example `document` in `workspace`. Depth is at most 4 |
-| `kinds[].resolve` | A declared query operation that, given an id, returns `{id, parent_id?}` read from the record. Required when the kind has a parent |
+| `kinds[].resolve` | A declared query operation that, given an id, returns `{id, parent_id?}` read from the record. Required when the kind has a parent, and when an operation's `resource` names the kind |
 | `actions` | The action names the application uses, `[a-z][a-z0-9_]{0,62}` |
 | `grants` | The UMF record holding entitlement rows (below), default `entitlements` |
 | `held_action` | The action required on every held resource at every agent gate, default `read` |
@@ -107,6 +108,27 @@ resource: {kind: <kind>, input: <input field holding the id>, action: <action>}
 ```
 
 An operation that declares none is not checked by this contract. Rule 7 still applies.
+
+An operation with a `resource` takes no GraphQL selection, because a selection names records
+outside the inputs. A lookup of an earlier outcome (`observe`) that carries no inputs is refused
+`resource_required`; retry with the same key instead.
+
+**What `resolve` answers.** The host calls it as the caller, with `{id}`, and it is recorded as a
+call of its own.
+
+| Answer | Meaning |
+| --- | --- |
+| `succeeded` with `id`, and `parent_id` when the kind has a parent | The record. `parent_id` is null for a record with no parent; leaving it out refuses `entitlement_unavailable`, because an exclusion on the parent would be missed. An `id` that differs from the one asked for refuses `not_entitled` |
+| `not_found` or `denied` | `not_entitled`. This also holds for a parent the caller cannot read |
+| Anything else | `entitlement_unavailable` |
+
+**Where it is declared.**
+- A local application passes the settings as `LocalApplication.entitlements`, and `resource` on
+  each `Operation`.
+- A prepared release puts both in `capabilities.json`: `entitlements` (the settings) and
+  `resources` (`{<action>: {kind, input, action}}`). The actions its kinds name as `resolve` run in
+  the worker as reads: in a read-only transaction, with no key and no receipt, and an answer that
+  asks for a write is refused. `grants` names one of the release's records.
 
 ### Entitlement rows (UMF records)
 
@@ -122,7 +144,16 @@ batch actor; people never read it directly.
 | `resource_kind` | text | A declared kind |
 | `resource_id` | text | An id, or `*` for every resource of the kind |
 | `effect` | `allow` or `deny` | A deny row is an exclusion |
-| `expires_at` | timestamp, optional | Ignored after this instant |
+| `expires_at` | timestamp with time zone, optional | Ignored after this instant |
+
+The columns have these names. The record's policy must let the batch role `select`, and the login
+of a hosted database may `SET ROLE` to that role; provisioning and `tables-migrate` grant it. In a
+prepared release the worker reads every record as one role, so its own code must not return these
+rows to a person.
+
+A row that names an undeclared kind, action or effect refuses each call it might apply to with
+`entitlement_unavailable`, because it may be an exclusion with a misspelled name. Check constraints
+on the record keep such rows out.
 
 The application writes rows through its own operations. That is how a workspace owner adds a
 member, or an administrator excludes someone.
@@ -136,7 +167,11 @@ decide(actor, action, kind, id) -> Decision(allowed, reason)
 1. **Subjects.** A set of typed pairs: `(person, <actor's subject>)`, plus `(group, <id>)` for
    each group the host's identity provider reports for the actor:
    - verified workspace groups on Databricks (`hosting/databricks/identity.py`, `effective`);
-   - the roster's groups locally.
+   - the roster's groups locally (`memberships`, or a fixture actor's `groups`). Roles are not groups.
+
+   Groups that were never read, could not be read, or are older than two verification windows are
+   unknown, which is a failure (rule 5), not an empty set. A Databricks host that does not verify
+   tokens cannot read them, so it refuses to start a release that declares entitlements.
 
    A batch actor is decided by its declared job grants, not by this table.
 2. **Matching.** A row matches when the pair `(subject_kind, subject)` is in that set. Both parts
@@ -263,7 +298,8 @@ check the same record again if the call went ahead.
 | Resource outside the held scope | `outside_scope` |
 | Declared resource input missing | `resource_required` |
 | Resolve or row read failed | `entitlement_unavailable` |
-| Unknown kind or action in a declaration or a row | admission `invalid_declaration` |
+| Unknown kind or action in a declaration | construction `invalid_declaration` |
+| Unknown kind, action or effect in a row | `entitlement_unavailable` |
 
 ## Conformance
 
