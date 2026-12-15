@@ -50,6 +50,7 @@ Owner is the repository that changes. "Path" says whether the goal waits for it.
 | R1 | **Resource entitlements.** Entitlement rows, `decide`, an operation's `resource` declaration, the check in `Host.invoke`, and the refusals `not_entitled`, `excluded`, `resource_required` and `entitlement_unavailable` | batten | Not built. Only rule 7 (deny by default) and the row-rule backstop of CONTRACT-035 exist. No package contains `decide` or any of the refusal codes |
 | R2 | **A session's scope.** `AgentRequest` carries no session id, `batten.tether` has no call that sets a session's held scope, and Tether refuses `held` in settings from every client (`managed_setting`). So the held-scope check and the `authorize` hook cannot tell what a session is about. Today a person entitled to two resources can read the second in a session about the first | batten; Tether only if it has no server-side way to set `held` | Not built |
 | R3 | **Access records written at run time.** `LocalTables` and `HostedTables` open with an empty batch registry, so only a direct database connection can write as the batch role. A change to a team or an exclusion must take effect while the application runs | batten | Not built |
+| R16 | **Attributes on every agent frame.** The application's attributes hook describes model-call frames only. A refused tool call is recorded with its session but not with what the application says it belongs to, such as its resource and workflow version. Tool, refusal and state frames need the same hook | batten | Not built; CONTRACT-001 lists it as not built |
 | R4 | **`toleratedFunctions`** (umf PR 207), then a UMF release | UMF | Open, CI green on 2026-12-12, no review, conflicts with main in `CHANGELOG.md` and two generated files |
 | R5 | **UMF tables on Lakebase** (slice 7). Move the UMF pin, pass the named functions, serve `HostedTables` from the standalone and the embedded host, then prove UMF tables, `batten_store` and `batten_agent` in one Lakebase database | batten | Waits for R4. The binding parses, but no host serves `HostedTables` |
 | R6 | **PR #105** (fixes from the workspace runs) | batten | In review, with another lead |
@@ -82,6 +83,7 @@ Owner is the repository that changes. "Path" says whether the goal waits for it.
 | A graph served by a deployed host; `umf-weft` 0.4.59 to 0.4.62 and `umf-truss` 0.0.58 to 0.1.1 | batten | Not shown; pins lag |
 | `umf-migration-runtime` is attached to the UMF GitHub release, not on PyPI | UMF | Works; an operator downloads it |
 | MCP tool sources | Tether | Deferred |
+| `pgserver-pg18` is pinned at 18.6.1 from a GitHub release; 18.7.0 is on PyPI and the consumer pins it | batten | Moved with R16 if the native suite passes |
 | `receipts-prune` on a schedule; approver notifications; a requests table | batten | Not built |
 | One recorded access check for each event delivered to a follower | Tether | Kept by owner decision |
 
@@ -94,7 +96,7 @@ Owner is the repository that changes. "Path" says whether the goal waits for it.
 | Stores | `batten_store`, `batten_agent`, fresh credentials past one hour | R3, R4, R5 |
 | Agents | A streamed turn with a tool call as the person; follow past 301 seconds | R2, R9, R13, R14 |
 | Jobs | A job and a platform schedule as the service principal | None on the path |
-| Observability | Audit rows that survive a restart; spans and audit frames in Unity Catalog tables | `traceparent` beyond model and egress calls |
+| Observability | Audit rows that survive a restart; spans and audit frames in Unity Catalog tables | R16; `traceparent` beyond model and egress calls |
 | Embedded consumer | The example application | R1, R2, R3, R5, R7, R12 |
 
 ## 2. Dependency graph
@@ -107,6 +109,8 @@ graph LR
   R1 --> QA[Quoin: first workflow, local PostgreSQL]
   R2 --> QA
   R3[R3 access records at run time] --> QA
+  R2 --> R16[R16 attributes on agent frames]
+  R16 --> QA
   K13[Quoin: imports and CI] --> QA
   GIT[batten pinned by git commit] --> K13
   R4[R4 umf PR 207 and release] --> R5[R5 UMF tables on Lakebase]
@@ -141,12 +145,12 @@ umf#129, which reported them missing, can be closed.
 
 ### Critical path
 
-R1 → R2 → Quoin's first workflow → Quoin as an App → company research → topic watch.
+R1 → R2 → R16 → Quoin's first workflow → Quoin as an App → company research → topic watch.
 
 | Step | Estimate, working days | Ends on day |
 | --- | --- | --- |
 | R1, with R3 and the batten half of R2 beside it | 2 | 2 |
-| R2 finished on R1 (one more day if Tether must change and release) | 1 | 3 |
+| R2 finished on R1 (one more day if Tether must change and release). R16 starts now and needs about two days; it takes only the session id from R2 | 1 | 3 |
 | Quoin's first workflow on local PostgreSQL; its wiring starts now on a git pin | 2 after R2 | 5 |
 | Quoin as an App on Lakebase | 2 | 7 |
 | Company research, then topic watch | 2 each | 11 |
@@ -166,6 +170,7 @@ One PR each, in the repository named, with CI tests on fabricated data.
 | R3 | batten | A declared operation changes an access record as the batch role; a person's call cannot; the change is visible to the next read, on local PostgreSQL |
 | R4 | umf PR 207, then a release PR | Already in the PR |
 | R5 | batten | Local PostgreSQL 18 with the three Lakebase functions recreated and a real UMF install beside both batten schemas |
+| R16 | batten | A tool call, a refusal at a gate, a refusal at dispatch and a state change each carry the attributes; a hook that fails leaves the frame written without them |
 | R11 | batten | A person in an admitting group and off the roster is admitted in `token` mode only; a failed group read refuses |
 
 R12 to R15 start when a worker is free.
