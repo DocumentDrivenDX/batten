@@ -93,7 +93,11 @@ address or credential.
    - A grant narrowed to no columns refuses the source. No columns means every column only when the declaration listed none.
    - A run uses the declaration held under the statement's id. A `Statement` built from anything else is refused.
 10. The grants report repeats the platform and is never inferred from Batten's own settings, ledger or past calls. What the platform did not answer is `unknown`. A statement is `none` if any of its sources is `none`, else `unknown` if any is unknown, else `read`. The report is kept nowhere and grants nothing.
-11. Unity Catalog reporting waits for the Databricks slice. Until then `DatabricksSql` reports every source as `unknown`.
+11. A statement has a time limit. When it passes, or the caller leaves, the host asks the platform to cancel the statement and then looks at how it ended.
+   - A read is `unavailable`.
+   - A write is `uncertain` unless the platform says that it succeeded or that it failed. This also holds when the host lost the platform's answer, and when the platform only says that the write was cancelled. It may have happened, so a caller looks at the table before repeating it. Batten never repeats a write.
+   - A read result that comes in several parts is returned whole, up to the limit, or not at all.
+12. Unity Catalog reporting waits for the Databricks slice. Until then `DatabricksSql` reports every source as `unknown`.
 
 ### Delegated person credentials (database roles are designed, not built)
 
@@ -129,6 +133,8 @@ Work that outlives the request loses the token even when it started inside the r
 | Person lacks the platform grant, or is not a person | `permission_denied` | No |
 | Statement touches an undeclared table or column | `source_refused` | No |
 | Platform unreachable, or the settings store cannot be read | `unavailable` | Yes |
+| A write whose ending is not known | `uncertain` | Look at the table first |
+| A statement past its time limit (a read) | `unavailable` | Yes |
 | Malformed column, value, limit, parameter, statement text, declaration or warehouse id | `invalid_request` | No |
 | Write to a `read` source | `source_refused` | No |
 | No binding for declared sources | `capability_unavailable` | No |

@@ -37,6 +37,7 @@ from probes.data_plane import (
     jobs_probe,
     run_as_probe,
     secrets_probe,
+    slow_sql_probe,
     sql_probe,
 )
 from probes.platform_probe import build_world, platform_probe
@@ -308,6 +309,7 @@ def probe(profile: str, names: Names, user: str, stage: Path) -> None:
     files_probe(w, names.volume_root, report)
     asyncio.run(secrets_probe(w, names.scope, report))
     sql_probe(w, str(warehouse), names.table, report)
+    slow_sql_probe(w, str(warehouse), names.table, report)
     entry = names.folders(user)[0]
     asyncio.run(jobs_probe(w, names.jobs, entry, report))
     run_as_probe(w, names.app, names.jobs, report)

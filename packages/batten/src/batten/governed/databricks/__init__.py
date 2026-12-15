@@ -7,7 +7,6 @@ builds an SDK `StatementParameterListItem`. Platform grants decide what each per
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from typing import cast
@@ -23,18 +22,15 @@ from batten.governed import (
 )
 from batten.settings import WAREHOUSE, SettingsError, Store
 
+from ._run import StatementRun, text
+
 __all__ = ["DatabricksSql"]
-_DENIED = ("PERMISSION_DENIED", "INSUFFICIENT_PERMISSIONS", "UNAUTHORIZED")
 _INTEGERS = {"BYTE", "SHORT", "INT", "LONG"}
 _FLOATS = {"FLOAT", "DOUBLE", "DECIMAL"}
 
 
 def _quote(name: str) -> str:
     return "`" + name + "`"
-
-
-def _text(value: object) -> str:
-    return str(getattr(value, "value", value) or "")
 
 
 def _cell(value: object, kind: str) -> Scalar:
@@ -77,11 +73,19 @@ class DatabricksSql:
         api_for: Callable[[str], object],
         warehouse_id: str,
         parameter: Callable[[str, Scalar], object],
-        wait_timeout: str = "30s",
+        wait_timeout: str = "5s",
         *,
         offered: Sequence[str] | None = None,
         choices: Store | None = None,
+        timeout_seconds: float = 25.0,
     ) -> None:
+        """`timeout_seconds` is the longest one statement may take before it is cancelled. Keep
+        it below the host's own time limit for a call, which ends a write with nothing known.
+        `wait_timeout` is only how long the first request stays open: the statement API takes
+        `0s`, or `5s` to `50s`."""
+        if not 0 < timeout_seconds < float("inf"):
+            raise GovernedError("invalid_request", "timeout_seconds")
+        self._seconds = timeout_seconds
         self._api_for, self._parameter, self._wait = api_for, parameter, wait_timeout
         self._default = warehouse_id
         self._offered = _offered(warehouse_id, offered)
@@ -106,6 +110,7 @@ class DatabricksSql:
             self._wait,
             offered=self._offered,
             choices=choices,
+            timeout_seconds=self._seconds,
         )
 
     async def choose(self, person: str, warehouse: str) -> None:
@@ -154,41 +159,45 @@ class DatabricksSql:
             )
         return found
 
-    def _call(self, credential: str, operation: Operation, warehouse: str) -> Result:
+    async def execute(
+        self, credential: str, operation: Operation, *, person: str | None = None
+    ) -> Result:
+        """Run the operation as the person, within `timeout_seconds`.
+
+        A write whose ending is not known is `uncertain`: it may have happened, so look at the
+        table before you repeat it."""
+        warehouse = await self._resolve(person)
         sql, params = render(operation, _quote)
-        api = self._api_for(credential)
         extra: dict[str, object] = {}
         if isinstance(operation, NamedRead):
             extra["row_limit"] = operation.limit  # reports truncation, unlike LIMIT
-        response = getattr(api, "execute_statement")(
+        reading = isinstance(operation, (Select, NamedRead))
+        run = StatementRun(self._api_for(credential), not reading, self._seconds)
+        response = await run.finished(
             statement=sql,
             warehouse_id=warehouse,
             parameters=[self._parameter(n, v) for n, v in params.items()] or None,
             wait_timeout=self._wait,
             **extra,
         )
-        status = getattr(response, "status", None)
-        state = _text(getattr(status, "state", ""))
-        if state != "SUCCEEDED":
-            error = getattr(status, "error", None)
-            code = _text(getattr(error, "error_code", "")) + _text(
-                getattr(error, "message", "")
-            )
-            if any(marker in code.upper() for marker in _DENIED):
-                raise GovernedError("permission_denied", "platform")
-            raise GovernedError("unavailable", state)
-        return self._result(response, operation)
-
-    def _result(self, response: object, operation: Operation) -> Result:
         served = datetime.now(UTC)
-        result = getattr(response, "result", None)
-        data = cast(
-            Iterable[Iterable[object]], getattr(result, "data_array", None) or []
-        )
-        rows = [list(row) for row in data]
         if not isinstance(operation, (Select, NamedRead)):
-            affected = int(str(rows[0][0])) if rows and rows[0] else 0
-            return Result("databricks", served, affected=affected)
+            return Result(
+                "databricks", served, affected=await self._affected(run, response)
+            )
+        rows = await run.rows(response, operation.limit)
+        return self._read(response, rows, served)
+
+    @staticmethod
+    async def _affected(run: StatementRun, response: object) -> int:
+        rows = await run.rows(response, 1)
+        try:
+            return int(str(rows[0][0])) if rows and rows[0] else 0
+        except ValueError:
+            raise GovernedError("uncertain", "affected") from None
+
+    @staticmethod
+    def _read(response: object, rows: list[list[object]], served: datetime) -> Result:
         manifest = getattr(response, "manifest", None)
         columns = list(
             cast(
@@ -196,17 +205,11 @@ class DatabricksSql:
                 getattr(getattr(manifest, "schema", None), "columns", None) or [],
             )
         )
-        names = tuple(_text(getattr(c, "name", "")) for c in columns)
-        kinds = [_text(getattr(c, "type_name", "")) for c in columns]
+        names = tuple(text(getattr(c, "name", "")) for c in columns)
+        kinds = [text(getattr(c, "type_name", "")) for c in columns]
         typed = tuple(
             tuple(_cell(v, kinds[i] if i < len(kinds) else "") for i, v in enumerate(r))
             for r in rows
         )
         truncated = getattr(manifest, "truncated", None) is True
         return Result("databricks", served, names, typed, truncated=truncated)
-
-    async def execute(
-        self, credential: str, operation: Operation, *, person: str | None = None
-    ) -> Result:
-        warehouse = await self._resolve(person)
-        return await asyncio.to_thread(self._call, credential, operation, warehouse)

@@ -16,8 +16,9 @@ Scalar = str | int | float | bool | None
 class GovernedError(Exception):
     """A refusal with a stable code: `unknown_source`, `permission_denied`,
     `source_refused`, `unavailable`, `invalid_request`, `capability_unavailable`,
-    `warehouse_refused` or `unknown_statement`. A detail that is a sentence is part of the message,
-    so the caller can read what to do. It never carries a row or a credential."""
+    `warehouse_refused`, `unknown_statement` or `uncertain` (a write that may have happened: look
+    before repeating it). A detail that is a sentence is part of the message, so the caller can
+    read what to do. It never carries a row or a credential."""
 
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(f"{code}: {detail}" if " " in detail else code)

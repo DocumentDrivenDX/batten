@@ -14,8 +14,9 @@ import urllib.request
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
-from batten.governed import Delete, GovernedError, Insert, Select, Update
+from batten.governed import Delete, GovernedError, Insert, NamedRead, Select, Update
 from batten.governed.databricks import DatabricksSql
+from batten.governed.databricks._run import StatementRun
 from batten.jobs import JobSpec, ScheduleSpec
 from batten.jobs.databricks import DatabricksJobs, SdkFactories
 from batten.secrets.databricks import DatabricksScopeSource
@@ -129,6 +130,107 @@ def sql_probe(w: WorkspaceClient, warehouse: str, table: str, report: Report) ->
     ddl(
         f"CREATE TABLE {table} (id STRING, qty BIGINT, price DOUBLE, active BOOLEAN, note STRING)"
     )
+    asyncio.run(steps())
+
+
+class Watched:
+    """The statement API, remembering what was asked of it."""
+
+    def __init__(self, api: object) -> None:
+        self._api, self.calls, self.ids = api, [], []
+
+    def __getattr__(self, name: str) -> Callable[..., object]:
+        real = getattr(self._api, name)
+
+        def call(*args: object, **given: object) -> object:
+            self.calls.append(name)
+            found = real(*args, **given)
+            if name == "execute_statement":
+                self.ids.append(found.statement_id)
+            return found
+
+        return call
+
+
+def slow_sql_probe(
+    w: WorkspaceClient, warehouse: str, table: str, report: Report
+) -> None:
+    """Statements that outlast the first request, the time limit, and one result chunk.
+    Fabricated rows from `range`; `table` has the columns `sql_probe` gave it."""
+    api = Watched(w.statement_execution)
+    work = "sha2(repeat(cast(r.id AS STRING), 200), 512)"
+
+    def sql(seconds: float) -> DatabricksSql:
+        return DatabricksSql(
+            lambda _token: api,
+            warehouse,
+            lambda n, v: StatementParameterListItem(name=n, value=str(v)),
+            timeout_seconds=seconds,
+        )
+
+    def read(text: str, limit: int = 1) -> NamedRead:
+        return NamedRead(text, (), {}, limit)
+
+    def rows() -> int:
+        found = w.statement_execution.execute_statement(
+            statement=f"SELECT count(*) FROM {table}",
+            warehouse_id=warehouse,
+            wait_timeout="50s",
+        )
+        data = found.result.data_array if found.result else None
+        return int((data or [["-1"]])[0][0])
+
+    def ended() -> str:
+        for _ in range(20):
+            status = w.statement_execution.get_statement(api.ids[-1]).status
+            state = str(status.state.value) if status and status.state else ""
+            if state not in {"PENDING", "RUNNING"}:
+                return state
+            time.sleep(1)
+        return "RUNNING"
+
+    async def steps() -> None:
+        slow = f"SELECT max({work}) AS m FROM range(0, 60000000) AS r"
+        got = await sql(120).execute("ignored", read(slow))
+        polls = api.calls.count("get_statement")
+        report("slow sql: polled to its end", polls > 0 and len(got.rows) == 1, polls)
+
+        endless = f"SELECT max({work}) AS m FROM range(0, 600000000000) AS r"
+        try:
+            await sql(7).execute("ignored", read(endless))
+            report("slow sql: a read past its time", False, "no error")
+        except GovernedError as error:
+            report(
+                "slow sql: a read past its time is cancelled and `unavailable`",
+                error.code == "unavailable" and ended() == "CANCELED",
+                error.code,
+            )
+
+        before = rows()
+        run = StatementRun(api, True, 7)
+        try:
+            await run.finished(
+                statement=f"INSERT INTO {table} SELECT {work}, r.id, 0.0, true, null"
+                " FROM range(0, 600000000000) AS r",
+                warehouse_id=warehouse,
+                wait_timeout="5s",
+            )
+            report("slow sql: a write past its time", False, "no error")
+        except GovernedError as error:
+            report(
+                "slow sql: a write past its time is cancelled and `uncertain`",
+                error.code == "uncertain" and ended() == "CANCELED",
+                error.code,
+            )
+        report("slow sql: that write changed nothing", rows() == before, rows())
+
+        api.calls.clear()
+        wide = "SELECT r.id AS id, repeat('x', 20000) AS note FROM range(0, 1000) AS r"
+        big = await sql(120).execute("ignored", read(wide, 1000))
+        chunks = api.calls.count("get_statement_result_chunk_n")
+        whole = len(big.rows) == 1000 and {r[0] for r in big.rows} == set(range(1000))
+        report("slow sql: every chunk is read", whole and chunks > 0, chunks)
+
     asyncio.run(steps())
 
 
