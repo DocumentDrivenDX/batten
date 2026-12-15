@@ -200,6 +200,47 @@ It is not a capability and needs no binding. A deployed Databricks host refuses 
 carries hooks or capability settings, but it admits one whose `capabilities.json` holds only
 `audit`.
 
+#### Reads a hook answers
+
+`capabilities.json` may also hold `reads`: operations with no worker action that the
+release's own hook answers. Each read is keyed by its operation id and declares only who
+may call it:
+
+```json
+{
+  "storage": [{"interface": "batten.storage.objects/1", "resource": "definitions",
+               "operations": ["read", "stat", "list", "write"], "features": ["create_only"],
+               "concurrency_domain": "adapter_managed"}],
+  "reads": {
+    "open_app": {"authorization": {"kind": "roles", "roles": ["owner", "editor", "viewer"]}}
+  }
+}
+```
+
+The release then carries `hooks/open_app.mjs`. The declaration lives here, not in
+`prepared.json`: the prepared inventory is the compiler's record of the UMF actions, and a
+read has none. `audit` may name a read as it names an action.
+
+- A read is `Operation(id, mutation=False)`. It needs no idempotency key, a deadline is
+  `unavailable`, never `uncertain`, and audit records it as a read.
+- A read must declare `authorization` with `roles`, and at least one role. A read with no
+  `authorization`, with a `policy` (only the worker can decide one, and a read never
+  reaches the worker), or with an empty role list refuses start. A fixture identity may call
+  a read only when it holds one of its roles; anyone else is `denied` before the hook runs.
+- A read with no `hooks/<id>.mjs`, or whose id is `snapshot` or a worker action's id,
+  refuses start.
+- In a read, `proceed()` runs nothing. It answers `invalid` with code `no_action`, and
+  the hook decides what to return.
+- A read's stores only read: `read`, `stat` and `list` work as in any hook; `write`,
+  `delete` and uploads are refused with `denied` before the provider is reached. `jobs` is
+  refused with `permission_denied`. Egress is not refused by method, since a query may be
+  a `POST`; the connection's own allowlist still applies.
+- A read is never `uncertain`. A hook failure, before or after a `proceed`, is
+  `unavailable` (`hook_failed`), and an `uncertain` outcome the hook returns is reported
+  as `unavailable`.
+
+A deployed Databricks host refuses a release that declares reads.
+
 Everything that can refuse the release (storage names, profile, hooks, composition) runs
 before the store is admitted to it: a refused release preserves the admitted digest,
 and a `--init` that cannot finish removes the store it made. Storage directories are made

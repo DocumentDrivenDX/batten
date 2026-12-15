@@ -7,6 +7,7 @@ import asyncio
 import hashlib
 import json
 import shutil
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from html import escape
 from pathlib import Path
@@ -64,6 +65,24 @@ def bundled_host(
     )
 
 
+def fixture_people(
+    actors: Mapping[str, Mapping[str, Any]], names: Sequence[str], grants: Grants
+) -> dict[str, dict[str, Any]]:
+    """The fixture identities and the operations each may call: the snapshot, and the
+    actions and reads its roles allow, so a hook never runs for anyone else. The worker
+    checks an action again, and decides a policy."""
+    return {
+        actor_id: {
+            "profile": actor,
+            "operations": [
+                "snapshot",
+                *(n for n in names if may_call(grants, n, actor["roles"])),
+            ],
+        }
+        for actor_id, actor in actors.items()
+    }
+
+
 def _digest(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
@@ -113,7 +132,9 @@ def _prepared(
         raise ValueError("invalid app title")
     command = PreparedCommand(_digest(files["manifest.json"]), value)
     extras = BundleCapabilities.read(files, pins)
-    return artifact, command, title, extras, action_grants(doc)
+    extras.check_reads(operations)
+    # A read names the roles that may call it, as an action does; ids never collide.
+    return artifact, command, title, extras, {**action_grants(doc), **extras.reads}
 
 
 async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> int:
@@ -274,21 +295,12 @@ async def _run(
 ) -> int:
     if not 1024 <= args.port <= 65535:
         raise ValueError("unprivileged loopback port required")
-    operations = release_operations(command.value["operations"], extras.slots)
+    operations = release_operations(
+        command.value["operations"], extras.slots, tuple(extras.reads)
+    )
     names = [operation.id for operation in operations]
-    # A fixture actor may call the snapshot and the actions its roles allow, so a hook never
-    # runs for anyone else. The worker checks again, and decides a policy.
     warn_refused(command.value["operations"], grants)
-    people = {
-        actor_id: {
-            "profile": actor,
-            "operations": [
-                "snapshot",
-                *(n for n in names if may_call(grants, n, actor["roles"])),
-            ],
-        }
-        for actor_id, actor in command.actors.items()
-    }
+    people = fixture_people(command.actors, names, grants)
     if args.operation is not None and (
         args.operation not in names or args.actor not in people
     ):
