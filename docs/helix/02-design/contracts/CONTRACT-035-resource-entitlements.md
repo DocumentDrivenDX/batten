@@ -40,8 +40,9 @@ ddx:
 the check in `Host.invoke` and conformance cases 1 to 5 and 8 to 11 are tested on local PostgreSQL 18,
 on the local hosts and on the standalone and embedded Databricks hosts. The held scope of an agent
 session is built too: the host sets it and the application's hook receives it at every gate
-([CONTRACT-033](CONTRACT-033-agent-sessions.md#session-scope)). None of the entitlement check has run
-on a workspace. Not built: the entitlement check on that hook, `outside_scope`, and cases 6 and 7; and
+([CONTRACT-033](CONTRACT-033-agent-sessions.md#session-scope)). An application can declare the
+row-level backstop of rule 6 in its UMF model and keep it current while it runs (`batch_tables`).
+None of the entitlement check has run on a workspace. Not built: the entitlement check on that hook, `outside_scope`, and cases 6 and 7; and
 the check for a release of an application's own operations
 ([SD-012](../solution-designs/SD-012-application-operations-on-databricks.md)), which refuses a
 `resource`.
