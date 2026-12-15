@@ -1,9 +1,9 @@
 """Tether's one policy decision point, composed by batten (CONTRACT-033, ADR-022).
 
-The first refusal wins: the request carries no host actor; the ledger refuses; the
-application's `authorize` hook refuses or raises. Tether's allow-all default is never
-installed. Batten keeps no entitlement table: resource rules are the application's hook and
-its operations' own row policies.
+The first refusal wins: the request carries no host actor; the ledger refuses; the person no
+longer holds a resource the session is about, when the host declares entitlements (CONTRACT-035);
+the application's `authorize` hook refuses or raises. Tether's allow-all default is never
+installed.
 """
 
 from __future__ import annotations
@@ -13,10 +13,13 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
 from batten.contracts import Actor as HostActor
+from batten.contracts import audited
 
 from tether.client import AuthzRequest, Decision
 
+from ._entitlements import SessionEntitlements
 from ._identity import HostCredential, host_credential
+from ._model import Capture
 from ._session import HeldScopes, session_of
 
 Guard = Callable[[str], Awaitable[bool]]
@@ -75,7 +78,7 @@ class SessionActors:
 
 class BattenPolicy:
     """`tether.client.Policy` for a batten host. `AgentRuntime` composes it; without `scopes`
-    a hook has no held scope to read outside a turn, so those gates refuse."""
+    there is no held scope to read outside a turn, so a gate that needs one refuses."""
 
     def __init__(
         self,
@@ -83,9 +86,12 @@ class BattenPolicy:
         guard: Guard,
         authorize: Authorize | None = None,
         scopes: HeldScopes | None = None,
+        entitlements: SessionEntitlements | None = None,
+        capture: Capture | None = None,
     ) -> None:
         self._actors, self._guard, self._authorize = actors, guard, authorize
         self._scopes = scopes or HeldScopes()
+        self._entitlements, self._capture = entitlements, capture
 
     async def authorize(self, request: AuthzRequest) -> Decision:
         credential = host_credential(request.actor)
@@ -93,31 +99,51 @@ class BattenPolicy:
             return Decision(allowed=False, reason="denied")
         if not await self._ledger(request):
             return Decision(allowed=False, reason="policy_denied")
-        if self._authorize is not None:
-            session_id = session_of(request)
-            try:
-                held = dict(request.held)
-                if not held and session_id is not None:
-                    # Tether sends the scope only while a turn runs.
-                    held = await self._scopes.of(session_id, request.actor)
-                allowed = await self._authorize(
-                    AgentRequest(
-                        credential.actor,
-                        request.action,
-                        request.resource,
-                        held,
-                        session_id=session_id,
-                    )
-                )
-            except Exception:
-                return Decision(allowed=False, reason="policy_unavailable")
-            if allowed is not True:
-                return Decision(allowed=False, reason="policy_denied")
+        try:
+            refused = await self._resources(request, credential.actor)
+        except Exception:
+            refused = "policy_unavailable"
+        if refused is not None:
+            return Decision(allowed=False, reason=refused)
         if request.action == "read_session" and not request.resource.startswith(
             "owner:"
         ):
             self._actors.remember(request.resource, credential)
         return Decision(allowed=True, reason="allowed")
+
+    async def _resources(self, request: AuthzRequest, actor: HostActor) -> str | None:
+        """The entitlement check on the held scope, then the application's hook."""
+        if self._entitlements is None and self._authorize is None:
+            return None
+        session_id, held = session_of(request), dict(request.held)
+        if not held and session_id is not None:
+            # Tether sends the scope only while a turn runs.
+            held = await self._scopes.of(session_id, request.actor)
+        if self._entitlements is not None:
+            refused = await self._entitlements.held(actor, held)
+            if refused is not None:
+                if self._capture is not None:
+                    with audited(refused.facts):
+                        await self._capture.capture(
+                            actor,
+                            "agent:refusal:unknown",  # the request names no agent
+                            session_id or request.resource,
+                            f"{refused.reason} gate={request.action}",
+                            False,
+                        )
+                return "policy_unavailable" if refused.unavailable else "policy_denied"
+        if self._authorize is None:
+            return None
+        allowed = await self._authorize(
+            AgentRequest(
+                actor,
+                request.action,
+                request.resource,
+                held,
+                session_id=session_id,
+            )
+        )
+        return None if allowed is True else "policy_denied"
 
     async def _ledger(self, request: AuthzRequest) -> bool:
         """`call_model` needs `model/alias/<alias>`. The agent and tool grants are checked by
