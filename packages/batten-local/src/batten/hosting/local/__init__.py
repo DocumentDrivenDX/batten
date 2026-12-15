@@ -364,15 +364,14 @@ class LocalRuntime:
             )
             async with self.observations.scope(Actor("system"), "startup", incident):
                 await self.tables.open()
+                if self._entitled is not None:
+                    # A record that cannot be read stops the start.
+                    await self.tables.entitlement_rows(self._entitled.grants, (), ())
             if self.tables.subjects != {
                 role: subject
                 for subject, role in self.application.native_people.items()
             }:
                 raise ValueError("installed native identity profile changed")
-            if (
-                self._entitled is not None
-            ):  # a record that cannot be read stops the start
-                await self.tables.entitlement_rows(self._entitled.grants, (), ())
             await self.observations.capture(
                 Actor("system"), "startup", incident, "succeeded", False
             )

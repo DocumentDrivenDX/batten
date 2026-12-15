@@ -290,7 +290,9 @@ class Host:
             )
         return OperationOutcome(status, invocation, {}, code)
 
-    async def _admission_failure(self, call: OperationCall) -> tuple[str, str] | None:
+    async def _admission_failure(
+        self, call: OperationCall, invocation: str
+    ) -> tuple[str, str] | None:
         if (
             self.state != "running"
             or not self.admitted
@@ -304,7 +306,10 @@ class Host:
             # A full host says so before it reads anything. It is asked again below,
             # because other calls may start while this one reads.
             failure = self._full() or await entitlement_failure(
-                self.entitlements, operation, call
+                self.entitlements,
+                operation,
+                call,
+                self.services.observations.scope(call.actor, operation.id, invocation),
             )
             if failure is not None:
                 return failure
@@ -323,9 +328,9 @@ class Host:
         return scope_limits(self, call, self._limit(call.operation))
 
     async def _call_limits(
-        self, call: OperationCall, selection: Selection | None
+        self, call: OperationCall, selection: Selection | None, invocation: str
     ) -> tuple[float, tuple[str, str] | None]:
-        failure = await self._admission_failure(call)
+        failure = await self._admission_failure(call, invocation)
         timeout = self._limit(call.operation)
         if failure is None:
             timeout, failure = self._scope_limits(call)
@@ -370,7 +375,9 @@ class Host:
         if failure is None:
             try:
                 async with asyncio.timeout(timeout):
-                    timeout, failure = await self._call_limits(call, selection)
+                    timeout, failure = await self._call_limits(
+                        call, selection, invocation
+                    )
             except TimeoutError:
                 failure = ("unavailable", "deadline_exceeded")
         if failure is None:

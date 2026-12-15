@@ -174,6 +174,26 @@ async def test_a_failing_row_read_refuses_and_stops_the_start(desk: Desk) -> Non
     assert refused and all(str(request["id"]) in json.dumps(f) for f in refused)
 
 
+async def test_every_read_of_the_check_belongs_to_a_span(desk: Desk) -> None:
+    assert await desk.decide("blake", await desk.submitted("alex")) is None
+    data = desk.local.settings.data
+    spans, frames = (
+        [json.loads(line) for line in (data / name).read_text().splitlines()]
+        for name in ("spans.jsonl", "audit.jsonl")
+    )
+    known = {span["span_id"]: span["name"] for span in spans}
+    reads = [span for span in spans if span["name"] == "database"]
+    assert reads and {known.get(s["parent_id"]) for s in reads} <= {
+        "operation",
+        "startup",
+    }
+    # The last frame names the decision's own span; the first is captured before there is one.
+    (decided,) = {
+        f["trace_id"] for f in frames if f["operation"] == "decide" and "trace_id" in f
+    }
+    assert any(s["trace_id"] == decided for s in reads)
+
+
 async def test_a_browser_call_is_decided_by_the_rows_alone(desk: Desk) -> None:
     """Case 9."""
     own = await desk.submitted("drew")
