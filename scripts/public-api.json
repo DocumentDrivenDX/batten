@@ -195,7 +195,8 @@
   ],
   "batten.runtime": [
     "Host",
-    "create_host"
+    "create_host",
+    "job_limit"
   ],
   "batten.contracts": [
     "Actor",

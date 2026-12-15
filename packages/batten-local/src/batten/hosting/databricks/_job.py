@@ -18,7 +18,6 @@ from datetime import UTC, datetime, timedelta
 
 from batten.contracts import (
     Execution,
-    HostConfig,
     HostServices,
     Observations,
     OperationCall,
@@ -30,13 +29,12 @@ from batten.runtime import create_host
 
 from ._capabilities import DatabricksBindings
 from ._composition import hosted_execution
-from ._deployment import Deployment, JobsPlan
+from ._deployment import Deployment
 from .identity import DatabricksIdentities
 
 PACKAGE = "novirhyza-batten-local"
 ENTRY_POINT = "batten-databricks"
 MAX_INPUT_BYTES = 8192
-HOST_TIMEOUT_SECONDS = 30.0
 MILLISECONDS = re.compile(r"[0-9]{12,14}")  # longer than any date written in digits
 
 
@@ -98,13 +96,6 @@ def invocation_key(request: JobRequest) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:32]
 
 
-def timeout_for(plan: JobsPlan, function: str) -> float:
-    limits = [
-        j.timeout_ms for j in plan.jobs if j.function == function and j.timeout_ms
-    ]
-    return min([HOST_TIMEOUT_SECONDS, *(ms / 1000 for ms in limits)])
-
-
 async def run_job(
     deployment: Deployment,
     provider: Execution,
@@ -125,17 +116,11 @@ async def run_job(
     # No verifier runs as a batch service principal: group roles need one to be read, and
     # JobIdentity never consults them, so they would only ever refuse construction here.
     identity = DatabricksIdentities(replace(deployment, group_roles={}))
-    operations = deployment.operations
     execution, gate = await hosted_execution(
         deployment, bindings, identity.credentials, observations, provider, family
     )
     host = create_host(
-        HostConfig(
-            deployment.artifact,
-            operations,
-            1,
-            timeout_for(plan, request.function),
-        ),
+        deployment.job_config,
         HostServices(identity, observations, execution, "owned"),
     )
     gate.bind(host)
@@ -143,7 +128,13 @@ async def run_job(
         if not await host.admit(deployment.artifact):
             raise RuntimeError("hosted release admission refused")
         actor = identity.batch_actor()
-        scope = await host.open_scope(actor, invocation_key(request))
+        scope = await host.open_scope(
+            actor,
+            invocation_key(request),
+            deadline_monotonic=host.services.monotonic()
+            + deployment.job_seconds(request.function),
+            operation=request.function,
+        )
         try:
             return await host.invoke(
                 OperationCall(

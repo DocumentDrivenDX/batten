@@ -257,6 +257,7 @@ class HostConfig:
         default_factory=lambda: dict[str, str]()
     )
     max_operation_seconds: float | None = None  # None: timeout_seconds is the ceiling
+    max_job_seconds: float | None = None  # None: a job gets what an ordinary call gets
 
     def __post_init__(self) -> None:
         values = dict(self.selected_capabilities)
