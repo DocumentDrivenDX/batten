@@ -47,6 +47,10 @@ key of the application's identity record. Assign only roles declared by the
 portable application. The worker receives the mapped principal, key, roles,
 and a host clock from the adapter.
 
+Every action in the release must declare an `authorization`, or every call to it is refused. The
+preparation script names any that do not. For an action with `roles`, give at least one person one
+of those roles here; nobody else may call it.
+
 Run the preparation script from the Batten checkout. The build environment
 uses the same runtime cohort as the deployed service plus the authoring extra.
 

@@ -105,6 +105,10 @@ Use Bun to bundle `packages/app-definition/src/local-postgres-worker.mjs`
 for Node and `packages/app-runtime/src/local-postgres.tsx` for the browser
 with the Studio workspace dependencies built.
 
+Every action in the exported document must declare an `authorization`. The bundled runner and the
+Databricks host refuse every call to one that does not, and name it in their log. This repository
+does not hold the Studio export, so check yours.
+
 Use ZIP with this inventory:
 
 | Member | Source |

@@ -10,6 +10,9 @@ import pytest
 from batten.hosting.databricks import _deployment
 from prepare_databricks_app import prepare
 
+# The worker decides who may call it; an action that declares nothing is refused.
+POLICY = {"kind": "policy", "profile": "p", "resources": []}
+
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / ".cache/prepared-runtime/bin/python"
 PHYSICAL = ROOT / "examples/time-tracker/time-tracker.umf.json"
@@ -92,7 +95,15 @@ def _release(directory: Path) -> str:
     document = {
         "id": "fixture.hosted",
         "umf": "0.10.0",
-        "modules": [{"extensions": {"umf.actions": {"actions": [{"id": "submit"}]}}}],
+        "modules": [
+            {
+                "extensions": {
+                    "umf.actions": {
+                        "actions": [{"id": "submit", "authorization": POLICY}]
+                    }
+                }
+            }
+        ],
         "extensions": {"umf.app": {"roles": [{"id": "member"}]}},
     }
     source = json.dumps(document).encode()

@@ -25,6 +25,9 @@ from batten.hosting.databricks._job import (
 from batten.hosting.databricks.identity import DatabricksIdentities, JobIdentity
 from prepare_databricks_app import prepare
 
+# The worker decides who may call it; an action that declares nothing is refused.
+POLICY = {"kind": "policy", "profile": "p", "resources": []}
+
 SP = "service-principal:0a1b2c3d-1111-2222-3333-444455556666"
 SP_ID = "0a1b2c3d-1111-2222-3333-444455556666"
 USER = "user:person@example.org"
@@ -62,17 +65,20 @@ def build(
     jobs: object,
     people: object,
     capabilities: object | None = None,
+    actions: tuple[dict[str, object], ...] = (
+        {"id": "submit", "authorization": POLICY},
+    ),
 ) -> tuple[Path, Path, str]:
     source = json.dumps({
         "id": "example.app",
         "umf": "0.10.0",
-        "modules": [{"extensions": {"umf.actions": {"actions": [{"id": "submit"}]}}}],
+        "modules": [{"extensions": {"umf.actions": {"actions": list(actions)}}}],
         "extensions": {"umf.app": {"roles": [{"id": "member"}, {"id": "worker"}]}},
     }).encode()
     prepared = json.dumps({
         "format": "umf.app.local-postgres/1",
         "sourceSha256": pin("example.app", source)["sha256"],
-        "operations": ["submit"],
+        "operations": [action["id"] for action in actions],
     }).encode()
     worker = b"original worker"
     manifest = json.dumps({

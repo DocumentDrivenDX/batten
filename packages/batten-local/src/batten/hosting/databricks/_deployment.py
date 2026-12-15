@@ -319,7 +319,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     resource, data = app_data(host, consumer, env)
     # Verify and parse the same bytes. Never extract or execute local archive members.
     archived = bounded(archive, MAX_ARCHIVE)
-    artifact, command, title, source = prepare_release(archived)
+    artifact, command, title, source, grants = prepare_release(archived)
     release = pin(artifact.id, source)
     worker = bounded(directory / "worker.mjs", MAX_ARCHIVE)
     renderer = {
@@ -359,36 +359,11 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         plan,
         settings,
         hooks,
-        action_grants(doc),
+        grants,
         stores,
         data,
         groups,
     )
-
-
-def action_grants(doc: Mapping[str, Any]) -> dict[str, frozenset[str] | None]:
-    """The roles the application declares for each action, by operation id.
-
-    An action whose authorization is `roles` maps to that set. Any other authorization (a
-    `policy`, which the host cannot evaluate without the worker's data) maps to None: the host
-    does not narrow it, and the hosted worker's own check stays the authority."""
-    grants: dict[str, frozenset[str] | None] = {}
-    for module in doc.get("modules", []):
-        actions = module.get("extensions", {}).get("umf.actions", {}).get("actions", [])
-        for action in actions:
-            authorization = action.get("authorization")
-            roles = (
-                authorization.get("roles")
-                if isinstance(authorization, dict)
-                and authorization.get("kind") == "roles"
-                else None
-            )
-            if roles is not None and not (
-                isinstance(roles, list) and all(isinstance(r, str) for r in roles)
-            ):
-                raise ValueError("invalid action authorization roles")
-            grants[action["id"]] = None if roles is None else frozenset(roles)
-    return grants
 
 
 def _jobs_plan(

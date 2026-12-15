@@ -26,7 +26,7 @@ from batten.contracts import (
     OperationCall,
     OperationOutcome,
 )
-from batten.hosting.local.artifacts import LocalObservations
+from batten.hosting.local.artifacts import LocalObservations, warn_refused
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.permissions import PermissionsError
 from batten.postgres.permissions import LedgerKeys
@@ -212,6 +212,7 @@ def create_app(
     check_bindings(deployment, bindings)
     keys = None if ledger_key is None else LedgerKeys(ledger_key)
     identities = DatabricksIdentities(deployment, verifier)
+    warn_refused(deployment.operation_names, deployment.grants)
     operations = (Operation("snapshot", False),) + tuple(
         Operation(id, True) for id in deployment.operation_names
     )

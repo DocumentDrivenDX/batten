@@ -1,8 +1,11 @@
 {
   "batten.hosting.local.artifacts": [
     "LocalObservations",
+    "may_call",
     "parse_json",
-    "prepare_release"
+    "prepare_release",
+    "refusal_notice",
+    "warn_refused"
   ],
   "batten.umf_postgres.local.hosted_worker": [
     "HostedWorkerPostgres",

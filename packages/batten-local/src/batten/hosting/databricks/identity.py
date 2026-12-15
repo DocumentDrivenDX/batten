@@ -29,6 +29,7 @@ from urllib.request import HTTPRedirectHandler, build_opener
 from urllib.request import Request as HttpRequest
 
 from batten.contracts import Actor
+from batten.hosting.local.artifacts import may_call
 from starlette.requests import Request
 
 from ._deployment import IDENTITY, Deployment, JobsPlan
@@ -43,17 +44,27 @@ UNVERIFIED = "unverified"
 
 
 class JobIdentity:
-    """Admits the service principal, as a batch actor, for the plan's functions only."""
+    """Admits the service principal, as a batch actor, for the plan's functions only. It
+    needs the roles a person would: a function whose action names roles the principal does not
+    hold, or declares no authorization, is refused before a hook runs."""
 
     def __init__(self, deployment: Deployment, plan: JobsPlan) -> None:
         self._entry = deployment.identities[plan.run_as]
         self._subject, self._functions = plan.run_as, plan.functions
+        roles = cast(list[str], self._entry["roles"])
+        self._granted = frozenset(
+            f for f in plan.functions if may_call(deployment.grants, f, roles)
+        )
 
     def actor(self) -> Actor:
         return Actor(self._subject, session=self._entry["id"], kind="batch")
 
     async def check(self, actor: Actor, operation: str) -> bool:
-        return actor == self.actor() and operation in self._functions
+        return (
+            actor == self.actor()
+            and operation in self._functions
+            and operation in self._granted
+        )
 
 
 class TokenVault:
@@ -318,12 +329,9 @@ class DatabricksPersonIdentities:
         return {**entry, "roles": sorted(roles)}
 
     def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
-        """Roles the application declares for an operation narrow it; an operation with no
-        role list (a policy authorization, or none) is left to the worker's own check."""
-        if operation not in self._grants:
-            return False
-        roles = self._grants[operation]
-        return roles is None or bool(roles & set(cast(list[str], entry["roles"])))
+        """Roles the application declares for an operation narrow it, and a declared policy is
+        left to the worker's own check. An operation that declares neither is refused."""
+        return may_call(self._grants, operation, cast(list[str], entry["roles"]))
 
     async def verified(self, actor: Actor, token: str | None) -> bool:
         """With a verifier: the token must belong to the forwarded person. Without one, true.
@@ -429,11 +437,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
         return await super().check(actor, operation)
 
     def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
-        return (
-            operation == SNAPSHOT
-            or not self._grants
-            or super()._granted(entry, operation)
-        )
+        return operation == SNAPSHOT or super()._granted(entry, operation)
 
 
 __all__ = [

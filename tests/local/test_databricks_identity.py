@@ -15,7 +15,7 @@ import pytest
 from batten.contracts import Actor
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import verification_from
-from batten.hosting.databricks._deployment import Deployment, action_grants, load
+from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._gate import RequestGate
 from batten.hosting.databricks.identity import (
     DatabricksIdentities,
@@ -24,6 +24,7 @@ from batten.hosting.databricks.identity import (
     TokenVerifier,
     WorkspaceMe,
 )
+from batten.hosting.local._grants import action_grants
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -71,10 +72,27 @@ def test_grants_come_from_the_roles_each_action_declares() -> None:
     assert action_grants(doc) == {
         "submit": frozenset({"member"}),
         "audit": None,
-        "bare": None,
     }
     with pytest.raises(ValueError, match="invalid action authorization"):
         action_grants(document(action("x", {"kind": "roles", "roles": "member"})))
+
+
+@pytest.mark.parametrize(
+    "authorization", [None, {}, "roles", {"kind": "anyone"}, {"kind": "roles"}]
+)
+def test_an_authorization_umf_does_not_define_refuses_the_release(
+    authorization: object,
+) -> None:
+    with pytest.raises(ValueError, match="invalid action authorization"):
+        action_grants(document(action("x", authorization)))
+
+
+async def test_an_empty_grant_map_allows_only_the_snapshot(
+    deployment: Deployment,
+) -> None:
+    identity = DatabricksIdentities(with_grants(deployment, {}))
+    assert await identity.check(PERSON, "snapshot")
+    assert not await identity.check(PERSON, "submit")
 
 
 async def test_a_person_is_allowed_only_the_operations_their_roles_grant(

@@ -36,7 +36,8 @@ ddx:
 [CONTRACT-032](CONTRACT-032-operations-as-model-tools.md) (tools),
 [CONTRACT-033](CONTRACT-033-agent-sessions.md) (agent sessions and policy),
 [SD-010](../solution-designs/SD-010-tether-agent-execution.md) section 4 (scope resolved from data)
-**Status**: Proposed. Nothing is built except the row-level backstop of rule 6, which an application
+**Status**: Proposed. Two parts are built: rule 7 (operations deny by default), except on the
+embedded host, which does not exist yet, and the row-level backstop of rule 6, which an application
 can declare in its UMF model today.
 
 ## Purpose
@@ -236,17 +237,18 @@ check the same record again if the call went ahead.
      install refuses one; keep the document in a text field until they can.
 7. **Operations deny by default on every host.** The owner decided this on 2026-12-14: it applies
    now, to the standalone and embedded Databricks hosts and the local hosts, with no grace release.
-   It is not built yet. Today `DatabricksIdentities._granted` allows every operation when the grant
-   map is empty (`packages/batten-local/src/batten/hosting/databricks/identity.py:431-436`). Under
-   this contract an empty map allows nothing except the session snapshot. A release with no actions
-   has only the snapshot already, so the change that matters is the action with no `authorization`.
-   - An action whose authorization is a policy rather than roles remains "not narrowed by role"
-     (`_deployment.py:369-391`). That is a different case, and entitlements may still narrow it.
-   - By the same rule, an action that declares no `authorization` is refused before dispatch, also
-     as a job function. Today it maps to the same "not narrowed" value as a policy.
-   - The local prepared runner is not exempt. Today it grants every declared action to every fixture
-     actor (`packages/batten-local/src/batten/hosting/local/_app_cli.py:273-280`).
-   - An action with an explicit `policy` still reaches the worker, on every host.
+   - Every host that serves a prepared release reads one grant map, built when the release is
+     prepared (`packages/batten-local/src/batten/hosting/local/_grants.py`). An operation absent
+     from the map is refused before dispatch, also as a job function. An empty map allows nothing
+     except the session snapshot.
+   - An action that names roles is refused, before any hook or worker runs, for a caller who holds
+     none of them: a person, a local fixture actor, or the service principal of a job.
+   - An action that declares no `authorization` is absent from the map. An `authorization` of a
+     kind UMF does not define refuses the whole release.
+   - An action whose authorization is a policy rather than roles is "not narrowed by role" and
+     still reaches the worker, on every host. Entitlements may still narrow it.
+   - The local prepared runner is not exempt.
+   - The preparation script and each host's log name every action that will be refused.
    - Existing deployments may need a new release that declares grants. The
      [gap analysis](../gap-analysis-lakebase-databricks.md) lists what changes.
 

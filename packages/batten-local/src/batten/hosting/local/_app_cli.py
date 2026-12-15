@@ -38,6 +38,7 @@ from ._bundle_capabilities import (
     bindings,
     bundle_storage,
 )
+from ._grants import Grants, action_grants, may_call, warn_refused
 from ._observations import LocalObservations
 from ._prepared_cli import installation_sql
 from ._server import ReadyServer
@@ -68,7 +69,7 @@ def _digest(content: bytes) -> str:
 
 def _prepared(
     files: dict[str, bytes],
-) -> tuple[ArtifactRef, PreparedCommand, str, BundleCapabilities]:
+) -> tuple[ArtifactRef, PreparedCommand, str, BundleCapabilities, Grants]:
     manifest = cast(dict[str, Any], parse_json(files["manifest.json"].decode("utf-8")))
     if (
         set(manifest) != {"format", "application", "prepared"}
@@ -110,13 +111,14 @@ def _prepared(
     if not isinstance(title, str):
         raise ValueError("invalid app title")
     command = PreparedCommand(_digest(files["manifest.json"]), value)
-    return artifact, command, title, BundleCapabilities.read(files, pins)
+    extras = BundleCapabilities.read(files, pins)
+    return artifact, command, title, extras, action_grants(doc)
 
 
 async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> int:
     if "worker.mjs" not in files:
         raise ValueError("--readmit applies only to a bundle with a prepared worker")
-    artifact, command, title, extras = _prepared(files)
+    artifact, command, title, extras, grants = _prepared(files)
     data = (args.data or Path(".local/bundles") / artifact.digest).resolve()
     if args.init and args.readmit:
         raise ValueError(
@@ -138,7 +140,7 @@ async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> 
             root,
             allow_ungated_network=args.allow_ungated_network,
         )
-        return await _run(args, artifact, command, data, root, extras, hooks)
+        return await _run(args, artifact, command, data, root, extras, hooks, grants)
 
 
 def _renderer(
@@ -267,6 +269,7 @@ async def _run(
     root: Path,
     extras: BundleCapabilities,
     hooks: dict[str, Hook],
+    grants: Grants,
 ) -> int:
     if not 1024 <= args.port <= 65535:
         raise ValueError("unprivileged loopback port required")
@@ -274,8 +277,17 @@ async def _run(
         Operation(name, True) for name in command.value["operations"]
     )
     names = [operation.id for operation in operations]
+    # A fixture actor may call the snapshot and the actions its roles allow, so a hook never
+    # runs for anyone else. The worker checks again, and decides a policy.
+    warn_refused(command.value["operations"], grants)
     people = {
-        actor_id: {"profile": actor, "operations": names}
+        actor_id: {
+            "profile": actor,
+            "operations": [
+                "snapshot",
+                *(n for n in names if may_call(grants, n, actor["roles"])),
+            ],
+        }
         for actor_id, actor in command.actors.items()
     }
     if args.operation is not None and (

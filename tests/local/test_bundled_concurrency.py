@@ -28,6 +28,9 @@ from batten.hosting.local._app_cli import (
 from batten.hosting.local._bundle_capabilities import BundleCapabilities
 from batten.umf_postgres.local.prepared import PreparedCommand
 
+# The worker decides who may call it; an action that declares nothing is refused.
+POLICY = {"kind": "policy", "profile": "p", "resources": []}
+
 ARTIFACT = ArtifactRef("app-1", "digest-1")
 ALEX = Actor("alex", "session-1")
 OPERATIONS = (Operation("snapshot", False), Operation("note", True))
@@ -92,7 +95,15 @@ def bundle_files(profile: str) -> dict[str, bytes]:
     source = json.dumps({
         "id": "example.app",
         "umf": "0.10.0",
-        "modules": [{"extensions": {"umf.actions": {"actions": [{"id": "note"}]}}}],
+        "modules": [
+            {
+                "extensions": {
+                    "umf.actions": {
+                        "actions": [{"id": "note", "authorization": POLICY}]
+                    }
+                }
+            }
+        ],
     }).encode()
     prepared = json.dumps({
         "format": profile,
@@ -161,7 +172,14 @@ async def test_operation_passes_issued_at_and_cursor_to_the_worker(
         profile=None,
     )
     status = await _run(
-        args, ARTIFACT, command, tmp_path, tmp_path, BundleCapabilities({}, {}), {}
+        args,
+        ARTIFACT,
+        command,
+        tmp_path,
+        tmp_path,
+        BundleCapabilities({}, {}),
+        {},
+        {"note": None},
     )
     assert status == 0
     assert worker.seen[0].issued_at == "2026-01-17T12:00:00Z"
