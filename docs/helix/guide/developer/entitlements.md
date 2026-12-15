@@ -106,5 +106,12 @@ resources ([Run agents on Databricks](hosting.md#run-agents-on-databricks)). At 
 person must still be allowed `held_action` (`read` unless declared) on each of them. A tool call on
 a record is refused as `outside_scope` unless the record, or one of its parents, is one of those
 resources, and as above when the person may not act on it. The model sees only `x.batten.denied`;
-the audit frame has the reason. A person who is following the session may go on seeing it for up to
+the audit frame has the reason.
+
+A tool whose operation declares no `resource` is not compared with the session's resources: batten
+cannot tell which record the call is about. It can therefore reach records outside them. Declare
+`resource` on every operation that acts on a record, or refuse the call in the application's
+`authorize` hook.
+
+A person who is following the session may go on seeing it for up to
 one second after a row is revoked; the turn and its tool calls stop at once.
