@@ -113,6 +113,7 @@ class Endpoint(httpx.AsyncBaseTransport):
 
     def __init__(self) -> None:
         self.authorization: list[str | None] = []
+        self.traces: set[str | None] = set()
         self.bodies: list[dict[str, Any]] = []
         self.urls: set[str] = set()
         self.gate = asyncio.Event()
@@ -120,6 +121,7 @@ class Endpoint(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         self.authorization.append(request.headers.get("authorization"))
+        self.traces.add(request.headers.get("traceparent"))
         body = json.loads(request.content)
         self.bodies.append(body)
         self.urls.add(str(request.url))
@@ -437,6 +439,8 @@ async def test_a_sibling_of_the_turn_loses_the_token_with_the_request(
         assert (await ana.result(one, session, turn))["stop_reason"] == "final"
     assert set(place.endpoint.authorization) == {"Bearer tok-ana"}
     assert place.worker.held == ["tok-ana"]
+    # Each of the two model calls names a span of its own.
+    assert len(place.endpoint.traces) == 2 and None not in place.endpoint.traces
 
 
 async def test_the_standalone_host_serves_the_same_api(

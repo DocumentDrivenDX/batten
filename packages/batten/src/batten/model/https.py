@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable, Mapping
 
+from batten.contracts import outgoing_traceparent
 from batten.model import Message, ModelError, Reply, Request
 from batten.network.egress import EgressError, Transport
 
@@ -43,12 +44,14 @@ async def _post(
     body: object,
     timeout_ms: int,
 ) -> Mapping[str, object]:
+    trace = outgoing_traceparent()
+    traced = {} if trace is None else {"traceparent": trace}
     try:
         raw = await transport.send(
             host=host,
             method="POST",
             target=target,
-            headers={"Content-Type": "application/json", **headers},
+            headers={"Content-Type": "application/json", **traced, **headers},
             body=json.dumps(body).encode(),
             timeout_ms=timeout_ms,
             max_bytes=MAX_REPLY_BYTES,

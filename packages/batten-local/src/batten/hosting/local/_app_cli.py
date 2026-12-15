@@ -40,6 +40,7 @@ from ._bundle_capabilities import (
 )
 from ._grants import Grants, action_grants, may_call, warn_refused
 from ._observations import LocalObservations
+from ._operations import release_operations
 from ._prepared_cli import installation_sql
 from ._server import ReadyServer
 
@@ -273,9 +274,7 @@ async def _run(
 ) -> int:
     if not 1024 <= args.port <= 65535:
         raise ValueError("unprivileged loopback port required")
-    operations = (Operation("snapshot", False),) + tuple(
-        Operation(name, True) for name in command.value["operations"]
-    )
+    operations = release_operations(command.value["operations"], extras.slots)
     names = [operation.id for operation in operations]
     # A fixture actor may call the snapshot and the actions its roles allow, so a hook never
     # runs for anyone else. The worker checks again, and decides a policy.

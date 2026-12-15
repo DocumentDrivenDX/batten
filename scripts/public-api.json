@@ -5,6 +5,7 @@
     "parse_json",
     "prepare_release",
     "refusal_notice",
+    "release_operations",
     "warn_refused"
   ],
   "batten.umf_postgres.local.hosted_worker": [
@@ -218,11 +219,14 @@
     "SelectedRequestError",
     "Selection",
     "ShutdownReport",
+    "attribute_slots",
     "audit_facts",
     "audited",
     "connection_routes_digest",
+    "call_facts",
     "correlated",
     "outcome_of",
+    "outgoing_traceparent",
     "recorded"
   ],
   "batten.lintel": [
@@ -966,9 +970,11 @@
   ],
   "batten.tether": [
     "AgentBindingConfig",
+    "AgentCall",
     "AgentRequest",
     "AgentRuntime",
     "AliasModel",
+    "Attributes",
     "Authorize",
     "BATTEN_TOOL_NAMESPACE",
     "BattenPolicy",

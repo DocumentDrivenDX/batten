@@ -285,6 +285,13 @@ codes and ids (`source_turn_id`, `phase_turn_id`, `model_call_id`, `invocation_i
 call's token counts (`in=`, `out=`), so it correlates with the `model:stream:<alias>` frame of
 the same `model_call_id`.
 
+The `model:stream:<alias>` frames and the span of a model call also carry the attributes that the
+operator's function returns for it (`Attributes`). The function gets the actor, agent, session and
+turn, and returns up to 8 slots under the rules of CONTRACT-001. The binding has no session field
+for an engagement or a case, so the application keeps that relation and the function reads it. It
+describes a call and never decides it: if it fails, takes longer than `fact_timeout_seconds` or
+returns an invalid slot, the call goes on and the frame lists `attributes` in `omitted`.
+
 ## Error Semantics
 
 | Condition | Where | Code |

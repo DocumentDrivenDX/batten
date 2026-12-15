@@ -20,6 +20,7 @@ from ._model import AliasModel, TetherBackend
 from ._policy import AgentRequest, Authorize, BattenPolicy, SessionActors
 from ._provider import BattenProvider
 from ._runtime import AgentBindingConfig, AgentRuntime, agent_spec
+from ._span import AgentCall, Attributes
 from ._states import Fact, FactContext, StateUnavailable, state_digest
 from ._store import DEFAULT_SCHEMA, agent_store, provision_agent_store
 from ._tools import (
@@ -38,9 +39,11 @@ __all__ = [
     "agent_spec",
     "agent_store",
     "AgentBindingConfig",
+    "AgentCall",
     "AgentRequest",
     "AgentRuntime",
     "AliasModel",
+    "Attributes",
     "Authorize",
     "BattenPolicy",
     "BattenProvider",

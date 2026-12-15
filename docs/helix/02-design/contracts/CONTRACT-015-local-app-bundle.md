@@ -195,6 +195,11 @@ must be a valid storage resource name (never a path) and names may not differ on
 case; both are checked before any directory is named. Any other declared capability
 refuses start.
 
+`capabilities.json` may also hold `audit`, the attribute slots of each action (CONTRACT-001).
+It is not a capability and needs no binding. A deployed Databricks host refuses a release that
+carries hooks or capability settings, but it admits one whose `capabilities.json` holds only
+`audit`.
+
 Everything that can refuse the release (storage names, profile, hooks, composition) runs
 before the store is admitted to it: a refused release preserves the admitted digest,
 and a `--init` that cannot finish removes the store it made. Storage directories are made

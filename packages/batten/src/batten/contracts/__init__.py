@@ -11,10 +11,13 @@ from typing import Literal, Protocol, runtime_checkable
 
 from batten.contracts._audit import (
     AuditFacts,
+    attribute_slots,
     audit_facts,
     audited,
+    call_facts,
     check_slots,
     correlated,
+    outgoing_traceparent,
 )
 from batten.contracts._connection_routes import connection_routes_digest
 from batten.contracts._effects import EffectAuthority, outcome_of, recorded
@@ -301,11 +304,14 @@ __all__ = [
     "SelectedKey",
     "SelectedCallSpec",
     "SelectedRequestError",
+    "attribute_slots",
     "audit_facts",
     "audited",
+    "call_facts",
     "connection_routes_digest",
     "correlated",
     "outcome_of",
+    "outgoing_traceparent",
     "recorded",
     "Selection",
     "ShutdownReport",

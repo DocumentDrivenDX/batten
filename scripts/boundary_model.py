@@ -201,7 +201,7 @@ ROOTS = {
     "secrets.file": ("secrets",),
     "secrets.databricks": (),
     "secrets.cloudflare": (),
-    "network.egress": ("secrets",),
+    "network.egress": ("contracts", "secrets"),
     "network.egress.address": ("network.egress",),
     "network.egress.https": ("network.egress", "network.egress.address"),
 }

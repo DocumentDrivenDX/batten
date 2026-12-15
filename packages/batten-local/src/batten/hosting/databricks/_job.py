@@ -20,7 +20,6 @@ from batten.contracts import (
     HostConfig,
     HostServices,
     Observations,
-    Operation,
     OperationCall,
     OperationOutcome,
 )
@@ -119,9 +118,7 @@ async def run_job(
     # No verifier runs as a batch service principal: group roles need one to be read, and
     # JobIdentity never consults them, so they would only ever refuse construction here.
     identity = DatabricksIdentities(replace(deployment, group_roles={}))
-    operations = (Operation("snapshot", False),) + tuple(
-        Operation(name, True) for name in deployment.operation_names
-    )
+    operations = deployment.operations
     execution, gate = await hosted_execution(
         deployment, bindings, identity.credentials, observations, provider, family
     )

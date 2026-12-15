@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import urlencode, urlsplit
 
+from batten.contracts import outgoing_traceparent
 from batten.secrets import Secrets, SecretsError
 
 from ._values import (
@@ -202,6 +203,9 @@ class Connection:
             sent[key] = value
         if has_body:
             sent.setdefault("Content-Type", "application/json")
+        trace = outgoing_traceparent()
+        if trace is not None and "traceparent" not in {key.lower() for key in sent}:
+            sent["traceparent"] = trace
         purpose = self._spec.secret_purpose
         if purpose is not None:
             sent["Authorization"] = "Bearer " + await self._credential(purpose)

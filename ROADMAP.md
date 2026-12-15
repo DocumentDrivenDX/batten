@@ -107,9 +107,8 @@ review, each its own change:
 
 - **Readiness and observations (CONTRACT-001).** `Host.readiness()` returns the lifecycle state
   only (`packages/batten/src/batten/runtime/__init__.py:86`), not the `ReadinessReport`
-  CONTRACT-001 describes. Observations export to an OTLP collector when the operator sets one;
-  `traceparent` on outgoing calls and audit slots for packaged bundles are not built. These are
-  gaps in building an existing contract.
+  CONTRACT-001 describes. Outgoing `traceparent` covers declared connections and model
+  providers, not SQL, storage or messages. These are gaps in building an existing contract.
 
 ## Design records kept
 

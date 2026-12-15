@@ -10,7 +10,7 @@ under the store) and takes secrets and connections from the operator's profile f
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import cast
 
@@ -21,6 +21,7 @@ from batten.storage import Limits, StorageError, StorageProvider, parse_requirem
 from batten.storage.local import create_store, initialize
 
 from ._bundle import HOOK, SETTINGS, parse_json
+from ._operations import Slots, parse_slots
 from ._profile import load_profile
 
 # What a bundled app may declare on the local host: storage is bound here; secrets and
@@ -54,10 +55,12 @@ STORAGE_LIMITS = Limits(**{f.name: _STORAGE[f.name] for f in fields(Limits)})
 
 @dataclass(frozen=True)
 class BundleCapabilities:
-    """What a release carries beyond the worker: hook modules and declared settings."""
+    """What a release carries beyond the worker: hook modules, declared settings and audit
+    attributes, which need no binding."""
 
     hooks: Mapping[str, tuple[bytes, str]]
     settings: Mapping[str, object]
+    slots: Slots = field(default_factory=dict)
 
     @classmethod
     def read(
@@ -69,17 +72,19 @@ class BundleCapabilities:
             if found is not None:
                 hooks[found.group(1)] = (content, pins[name])
         settings: Mapping[str, object] = {}
+        slots: Slots = {}
         if SETTINGS in files:
             parsed = parse_json(files[SETTINGS].decode("utf-8"))
             if not isinstance(parsed, dict):
                 raise ValueError("capabilities.json must be a JSON object")
-            settings = cast(dict[str, object], parsed)
+            settings = dict(cast(dict[str, object], parsed))
+            slots = parse_slots(settings.pop("audit", {}))
             unbound = sorted(set(settings) - BINDABLE)
             if unbound:
                 raise ValueError(
                     f"the bundled host cannot bind declared capabilities yet: {', '.join(unbound)}"
                 )
-        return cls(hooks, settings)
+        return cls(hooks, settings, slots)
 
     def write_hooks(
         self, root: Path, *, allow_ungated_network: bool = False
