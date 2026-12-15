@@ -27,9 +27,11 @@ from batten.contracts import (
     Operation,
     OperationCall,
 )
+from batten.entitlements import EntitlementSource
 from batten.runtime import Host, create_host
 from batten.umf_postgres.local.app_worker import AppWorkerPostgres
 from batten.umf_postgres.local.prepared import PreparedCommand
+from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 
 from ._bundle import check_application, parse_json
 from ._bundle_capabilities import (
@@ -42,6 +44,7 @@ from ._grants import Grants, action_grants, may_call, warn_refused
 from ._observations import LocalObservations
 from ._operations import release_operations
 from ._prepared_cli import installation_sql
+from ._release_entitlements import fixture_groups
 from ._server import ReadyServer
 
 # Calls a bundled app serves at once, as the plain local host does. The worker
@@ -57,10 +60,12 @@ def bundled_host(
     identities: Identity,
     observations: Observations,
     provider: Execution,
+    entitlements: EntitlementSource | None = None,
 ) -> Host:
     return create_host(
         HostConfig(artifact, operations, BUNDLED_CONCURRENCY, 30.0),
         HostServices(identities, observations, provider, "owned"),
+        entitlements,
     )
 
 
@@ -185,6 +190,7 @@ def _hooked_host(
     extras: BundleCapabilities,
     hooks: dict[str, Hook],
     bound: CapabilityBindings,
+    entitlements: EntitlementSource | None = None,
 ) -> Host:
     """The host, with the release's hooks around the worker and its declared capabilities.
 
@@ -201,7 +207,12 @@ def _hooked_host(
         [operation.id for operation in operations],
     )
     host = bundled_host(
-        artifact, operations, identities, observations, composed.execution
+        artifact,
+        operations,
+        identities,
+        observations,
+        composed.execution,
+        entitlements,
     )
     gate.bind(host)
     return host
@@ -274,7 +285,9 @@ async def _run(
 ) -> int:
     if not 1024 <= args.port <= 65535:
         raise ValueError("unprivileged loopback port required")
-    operations = release_operations(command.value["operations"], extras.slots)
+    operations = extras.entitled.apply(
+        release_operations(command.value["operations"], extras.slots)
+    )
     names = [operation.id for operation in operations]
     # A fixture actor may call the snapshot and the actions its roles allow, so a hook never
     # runs for anyone else. The worker checks again, and decides a policy.
@@ -296,6 +309,11 @@ async def _run(
     provider = AppWorkerPostgres(
         data, command, root / "worker.mjs", root / "application.umf.json"
     )
+    entitlements = worker_entitlements(
+        extras.entitled.settings,
+        provider,
+        lambda actor: fixture_groups(command.actors, actor),
+    )
     # Everything that can refuse the release is built before the store is admitted to it
     # (`provider.initialize` / `readmit` record the release pin): the declared storage names,
     # the profile, the hooks and the composition. A refused release leaves the store alone.
@@ -305,7 +323,15 @@ async def _run(
     identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
     observations = LocalObservations(data, artifact.id, timeout_ms=30_000)
     host = _hooked_host(
-        artifact, operations, identities, observations, provider, extras, hooks, bound
+        artifact,
+        operations,
+        identities,
+        observations,
+        provider,
+        extras,
+        hooks,
+        bound,
+        entitlements,
     )
     try:
         await _admit(args, provider, data, stores, ddl)

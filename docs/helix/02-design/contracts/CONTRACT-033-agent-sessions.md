@@ -286,8 +286,8 @@ Tether keeps only its fixed policy reasons, so a policy refusal reads `policy_de
 `policy_unavailable` there. A provider refusal keeps the batten reason as `x.batten.<reason>`. The
 audit frame carries the batten reason either way.
 
-When the application declares resource entitlements (CONTRACT-035, proposed), batten installs their
-check as this hook, ahead of the application's own. Otherwise resource rules belong to the
+When the application declares resource entitlements (CONTRACT-035), batten is to install their
+check as this hook, ahead of the application's own (not built; `Host.invoke` already checks them). Otherwise resource rules belong to the
 application's hook and to its row policies.
 
 ### Audit

@@ -37,13 +37,13 @@ def test_approval_model_compiles_to_a_bundle_and_an_initial_plan(
     assert plan["digest"]
 
 
-def test_raw_binding_describes_the_single_request_table(tmp_path: Path) -> None:
+def test_raw_binding_describes_the_desk_tables(tmp_path: Path) -> None:
     bundle, _plan = compile_model(MODEL, configuration(tmp_path))
     binding = raw_binding(bundle)
     assert binding["schema"] == "approval_app"
     assert binding["modelSha256"] == bundle["sourceDigest"]
-    (table,) = binding["tables"]
-    assert table["key"] and table["columns"]
+    assert [t["native"] for t in binding["tables"]] == ["requests", "entitlements"]
+    assert all(table["key"] and table["columns"] for table in binding["tables"])
 
 
 def test_an_invalid_model_is_refused(tmp_path: Path) -> None:

@@ -12,6 +12,15 @@
     "HostedWorkerPostgres",
     "require_tls_dsn"
   ],
+  "batten.umf_postgres.entitlement_rows": [
+    "batch_subjects",
+    "entitlement_rows",
+    "read_as_batch",
+    "statement"
+  ],
+  "batten.umf_postgres.local.worker_entitlements": [
+    "worker_entitlements"
+  ],
   "batten.umf_postgres.local.app_worker": [
     "AppWorkerPostgres"
   ],
@@ -227,7 +236,9 @@
     "correlated",
     "outcome_of",
     "outgoing_traceparent",
-    "recorded"
+    "recorded",
+    "Resource",
+    "resource_id"
   ],
   "batten.lintel": [
     "D1Admission",
@@ -956,6 +967,7 @@
   "batten.umf_postgres.local.tables": [
     "apply_prepared_upgrade",
     "apply_upgrade",
+    "grant_batch",
     "install_prepared_tables",
     "install_tables",
     "plan_upgrade"
@@ -1015,5 +1027,15 @@
     "state_digest",
     "tether_actor",
     "tool_key"
+  ],
+  "batten.entitlements": [
+    "Decision",
+    "EntitlementRow",
+    "EntitlementRows",
+    "EntitlementSettings",
+    "EntitlementSource",
+    "Entitlements",
+    "Kind",
+    "parse_entitlements"
   ]
 }
