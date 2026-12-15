@@ -27,6 +27,7 @@ from batten.contracts import (
     ShutdownReport,
 )
 from batten.runtime._audit import audit_call, outcome_code
+from batten.runtime._limits import call_limit, check_limits
 from batten.runtime._scope_close import close_scope, release_when_ended
 from batten.runtime._scoped import invoke_scoped
 from batten.runtime._selected_session import SelectedSession, open_selected_session
@@ -39,14 +40,7 @@ class _MutationAuthorityRevoked(Exception):
 
 class Host:
     def __init__(self, config: HostConfig, services: HostServices):
-        if (
-            type(config.max_concurrency) is not int
-            or config.max_concurrency < 1
-            or type(config.timeout_seconds) not in {int, float}
-            or not math.isfinite(config.timeout_seconds)
-            or config.timeout_seconds <= 0
-        ):
-            raise ValueError("positive host limits required")
+        check_limits(config)
         operations = {op.id: op for op in config.operations}
         if len(operations) != len(config.operations) or services.ownership not in {
             "owned",
@@ -87,6 +81,9 @@ class Host:
     async def readiness(self) -> str:
         return self.state
 
+    def _limit(self, operation: str | None) -> float:
+        return call_limit(self.config, self.operations.get(operation or ""))
+
     async def open_scope(
         self,
         actor: Actor,
@@ -95,11 +92,12 @@ class Host:
         deadline_monotonic: float | None = None,
         api_digest: str | None = None,
         consistency: str | None = None,
+        operation: str | None = None,
     ) -> ExecutionScope:
         if self.state != "running" or not self.admitted:
             raise RuntimeError("host is not admitted")
         now = self.services.monotonic()
-        deadline = now + self.config.timeout_seconds
+        deadline = now + self._limit(operation)
         if deadline_monotonic is not None:
             if not math.isfinite(deadline_monotonic):
                 raise ValueError("invalid scope request")
@@ -299,7 +297,7 @@ class Host:
     def _scope_limits(
         self, call: OperationCall
     ) -> tuple[float, tuple[str, str] | None]:
-        timeout = self.config.timeout_seconds
+        timeout = self._limit(call.operation)
         scope = call.scope
         if self.state != "running" or not self.admitted:
             return timeout, ("denied", "not_admitted")
@@ -336,7 +334,7 @@ class Host:
         self, call: OperationCall, selection: Selection | None
     ) -> tuple[float, tuple[str, str] | None]:
         failure = await self._admission_failure(call)
-        timeout = self.config.timeout_seconds
+        timeout = self._limit(call.operation)
         if failure is None:
             timeout, failure = self._scope_limits(call)
         if failure is None and selection is not None:

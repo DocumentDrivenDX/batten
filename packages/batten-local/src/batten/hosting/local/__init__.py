@@ -9,7 +9,14 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from batten.asgi import AppListing, LocalIdentities, create_app, create_registry
+from batten.asgi import (
+    AppListing,
+    LocalIdentities,
+    Transfers,
+    create_app,
+    create_registry,
+    transfer_route,
+)
 from batten.capabilities import (
     BrowserBindingConfig,
     EgressBinding,
@@ -122,6 +129,7 @@ class LocalApplication:
     job_subject: str | None = None
     job_interval_seconds: float = 15.0
     graphql: GraphqlExposure | None = None
+    transfers: Transfers | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +141,7 @@ class LocalSettings:
     max_body_bytes: int
     max_sessions: int
     session_ttl_seconds: float
+    max_operation_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if any(
@@ -238,6 +247,7 @@ class LocalRuntime:
                 settings.max_concurrency,
                 settings.timeout_seconds,
                 pins,
+                settings.max_operation_seconds,
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
         )
@@ -370,6 +380,7 @@ class LocalRuntime:
     def _app_routes(self) -> tuple[BaseRoute, ...]:
         return (
             *self._realtime_routes(),
+            *self._transfer_routes(),
             *graphql_routes(
                 self.host,
                 self.identities,
@@ -378,6 +389,13 @@ class LocalRuntime:
             ),
             *self._mounted,  # last: a mount under /api must not shadow the routes above
         )
+
+    def _transfer_routes(self) -> tuple[BaseRoute, ...]:
+        given = self.application.transfers
+        if given is None:
+            return ()
+        stores = self.capabilities.context
+        return (transfer_route(given, self.host, self.identities, stores),)
 
     def _realtime_routes(self) -> tuple[BaseRoute, ...]:
         if self._broker is None:

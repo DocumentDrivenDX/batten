@@ -10,6 +10,8 @@ ddx:
       kind: informed_by
     - id: CONTRACT-005
       kind: informed_by
+    - id: CONTRACT-006
+      kind: informed_by
     - id: ADR-016
       kind: informed_by
 ---
@@ -49,6 +51,8 @@ validators preserve original model identity and outcomes rather than recompile S
 | `POST /api/logout` | Empty JSON | Revokes the current session |
 | `POST /api/operations/{operation}` | `{inputs: object, key?: string, phase?: string}` | Exact declared operation; phase invoke/observe; unknown fields refuse |
 | Outcome | Safe status, result and original invocation identity | Distinguishes denied, invalid, precondition, success, pending/uncertain and capture loss |
+| `PUT /api/transfers` | Object bytes; `x-batten-transfer` token; the token's media type | Creates one object of exactly the issued size |
+| `POST /api/transfers` | Empty body; `x-batten-transfer` token | Returns one object as an attachment |
 | Query | Declared read-only operation | No business mutation or command replay |
 | Mutation | Stable original caller key | Input-preserving native receipt/observation; no automatic new-key retry |
 
@@ -66,6 +70,86 @@ Safe durable audit and OpenTelemetry instrumentation are required host services.
 Capture failure cannot silently report success. After a possible mutation it
 retains uncertainty and the original key. Local captured spans do not establish
 an OTLP receiver, production telemetry or native attribution beyond observed facts.
+
+### File transfers
+
+The host moves file bytes over HTTP without putting them in an operation's JSON.
+[CONTRACT-006](CONTRACT-006-object-storage.md) object storage holds the bytes and owns their
+limits and publication. This section adds only the transport and who may use it.
+
+**An operation issues the token.** The application gives one `Transfers` value to its hook and to
+the host. While the hook handles a signed-in person's admitted call, it calls `upload` (storage
+resource, key, exact size, media type) or `download` (storage resource, key, media type,
+filename), and returns the token in its result. The ordinary gate and audit for that operation
+therefore decide who gets one. The browser never sends or sees the object key.
+
+Rules:
+
+1. A token is bound to the person, their session, the application, the issuing operation, the
+   direction and the object. An upload token is also bound to the exact size and media type.
+2. It is valid for 60 seconds by default (at most one hour) and for one attempt. Presenting it
+   with a live session spends it, even if the attempt is refused or fails. A transfer that started
+   in time may finish after the token expires.
+3. At redemption the host resolves the session again, checks the issuing operation again and opens
+   a scope. Storage then checks the application's declaration and the permission ledger for each
+   read or write. A record rule that changed after the token was issued is not evaluated again; the
+   short lifetime bounds that gap.
+4. The token travels in a request header, never a URL, so it stays out of access logs, history and
+   referrers. Both methods need the exact `Origin`.
+5. An upload creates the object and never replaces one. One byte too many or too few stores
+   nothing. The host does not inspect content, so the declared media type is the uploader's claim.
+6. A download is always an attachment with `nosniff` and `no-store`, so stored markup cannot run
+   as a page of the application.
+7. Tokens live in the host's memory, with a limit on how many are pending for each person and in
+   total. A restart drops them, and the person repeats the operation. A host with several
+   instances needs sticky routing or a shared store; neither is built.
+8. A transfer runs under its issuing operation's time limit and holds one of the host's scopes.
+9. Audit records `transfer:<operation>` once for each attempt: `started`, or the status of a
+   refusal before any byte moves (`denied`, `invalid` for a media type, `unavailable` when no scope
+   is free) with its code. After `started`, the storage frames of the same request id say how it ended. No frame
+   carries a token, key or filename. If the `transfer` frame cannot be written, nothing moves and
+   the answer is `unavailable` with code `capture_unavailable`. A missing session or
+   a changed actor is recorded as `identity:refused`, as for operations (CONTRACT-001).
+
+| Transfer outcome | HTTP | Status |
+| --- | --- | --- |
+| Unknown, spent or expired token; wrong person, session or direction; access revoked | 403 | `denied` |
+| Size or media type differs | 400 | `invalid` |
+| No such object | 404 | `not_found` |
+| The object already exists | 409 | `precondition_failed` |
+| No scope or storage capacity, storage or audit failed, or a download timed out | 503 | `unavailable` |
+| An upload timed out or its publication is unknown | 202 | `uncertain` |
+
+After `uncertain` or a lost response, the application's own operation checks whether the object
+exists. A failure after a download has started closes the connection short of `content-length`.
+
+### Operation time limits
+
+An operation may declare `timeout_seconds`. It replaces the host's default for that operation's
+calls and for the scope opened for them. The operator's `max_operation_seconds` caps it; without
+that setting the host's default is the cap, so an application alone can only ask for less. A scope
+opened with an earlier deadline still wins. A mutation that times out stays `uncertain`. Agent turns
+keep their own limits (CONTRACT-033).
+
+### Streamed outcomes (specified, not built)
+
+A non-agent operation that reports progress will use the same `POST /api/operations/{operation}`
+with `accept: application/x-ndjson`. Agent streaming stays Tether's (CONTRACT-033).
+
+- Each line is one JSON object. `{"type": "progress", "data": {...}}` may repeat;
+  `{"type": "outcome", "outcome": {...}}` comes exactly once, last, and holds the ordinary
+  `OperationOutcome`.
+- A call refused before it starts gets the ordinary JSON response and status. Once the stream has
+  started the HTTP status is 200 and the outcome line carries the real one.
+- Progress is never audited and never a result. The call's `started` and final audit frames are
+  unchanged, and the outcome line is sent only after the final frame is written.
+- A disconnect cancels the call: a query ends `cancelled` and a mutation `uncertain`, as today. A
+  stream that ends without an outcome line is `uncertain` for a mutation, and the client observes
+  the original key.
+- The operation's time limit covers the whole stream. The host bounds line size and line count.
+
+It needs an execution interface that can emit progress. It waits for a first application that
+needs it.
 
 ## Precedence and Compatibility
 

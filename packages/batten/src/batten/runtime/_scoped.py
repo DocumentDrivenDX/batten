@@ -16,7 +16,9 @@ class ScopedHost(Protocol):
     state: str
     admitted: bool
 
-    async def open_scope(self, actor: Actor, request_id: str) -> ExecutionScope: ...
+    async def open_scope(
+        self, actor: Actor, request_id: str, *, operation: str | None = None
+    ) -> ExecutionScope: ...
     async def close_scope(self, scope: ExecutionScope) -> object: ...
     async def invoke(self, call: OperationCall) -> OperationOutcome: ...
 
@@ -30,7 +32,9 @@ async def invoke_scoped(
     if call.scope is not None or host.state != "running" or not host.admitted:
         return await host.invoke(call)
     try:
-        scope = await host.open_scope(call.actor, uuid.uuid4().hex)
+        scope = await host.open_scope(
+            call.actor, uuid.uuid4().hex, operation=call.operation
+        )
     except RuntimeError:
         invocation = call.key or uuid.uuid4().hex
         return await refuse(call, invocation, "unavailable", "limit_exceeded")

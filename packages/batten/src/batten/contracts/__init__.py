@@ -41,6 +41,7 @@ class Operation:
     selection_kinds: tuple[str, ...] = ()
     # (slot, input field) pairs copied to every audit frame and span of a call
     attributes: tuple[tuple[str, str], ...] = ()
+    timeout_seconds: float | None = None  # capped by HostConfig.max_operation_seconds
 
     def __post_init__(self) -> None:
         check_slots(self.attributes)
@@ -251,6 +252,7 @@ class HostConfig:
     selected_capabilities: Mapping[str, str] = field(
         default_factory=lambda: dict[str, str]()
     )
+    max_operation_seconds: float | None = None  # None: timeout_seconds is the ceiling
 
     def __post_init__(self) -> None:
         values = dict(self.selected_capabilities)

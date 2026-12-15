@@ -20,6 +20,7 @@ from ._operations import OperationIngress
 from ._ports import LocalSessions
 from ._registry import AppListing, registry_app
 from ._routes import Routes
+from ._transfers import Transfers, transfer_route
 
 
 def create_app(
@@ -94,6 +95,8 @@ __all__ = [
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",
+    "Transfers",
     "create_app",
     "create_registry",
+    "transfer_route",
 ]

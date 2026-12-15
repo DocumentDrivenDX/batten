@@ -117,7 +117,7 @@ class ExecutionScope:
 
 ### `HostConfig`
 
-*frozen dataclass.* The artifact, its declared operations, `max_concurrency` and `timeout_seconds` (both must be positive; the host refuses otherwise) and optional `selected_capabilities` pins, which are copied into a read-only mapping.
+*frozen dataclass.* The artifact, its declared operations, `max_concurrency` and `timeout_seconds` (both must be positive; the host refuses otherwise) and optional `selected_capabilities` pins, which are copied into a read-only mapping. `max_operation_seconds` is the ceiling for an operation that declares its own limit; it cannot be below `timeout_seconds`, which is the ceiling when it is unset.
 
 ```python
 class HostConfig:
@@ -126,6 +126,7 @@ class HostConfig:
     max_concurrency: int
     timeout_seconds: float
     selected_capabilities: Mapping[str, str] = field(default_factory=lambda: dict[str, str]())
+    max_operation_seconds: float | None = None
 ```
 
 
@@ -166,7 +167,7 @@ class Observations(Protocol):
 
 ### `Operation`
 
-*frozen dataclass.* A declared operation: its `id`, whether it is a `mutation`, the selection kinds it accepts and its audit `attributes`, at most 8 `(slot, input field)` pairs copied to every audit frame of a call.
+*frozen dataclass.* A declared operation: its `id`, whether it is a `mutation`, the selection kinds it accepts, its audit `attributes` (at most 8 `(slot, input field)` pairs copied to every audit frame of a call) and, optionally, how long one call may take (`timeout_seconds`, capped by `HostConfig.max_operation_seconds`).
 
 ```python
 class Operation:
@@ -174,6 +175,7 @@ class Operation:
     mutation: bool
     selection_kinds: tuple[str, ...] = ()
     attributes: tuple[tuple[str, str], ...] = ()
+    timeout_seconds: float | None = None
 ```
 
 
@@ -353,10 +355,10 @@ async def readiness(self) -> str
 
 #### `Host.open_scope`
 
-Issues an `ExecutionScope` for an actor and request id. Raises `RuntimeError` when the host is not running and admitted, or when `max_concurrency` scopes are open, and `ValueError` for an empty request id or an unusable deadline. The deadline is the configured timeout from now, or an earlier one passed in.
+Issues an `ExecutionScope` for an actor and request id. Raises `RuntimeError` when the host is not running and admitted, or when `max_concurrency` scopes are open, and `ValueError` for an empty request id or an unusable deadline. The deadline is the configured timeout from now (the limit of `operation` when it is named), or an earlier one passed in.
 
 ```python
-async def open_scope(self, actor: Actor, request_id: str, *, deadline_monotonic: float | None=None, api_digest: str | None=None, consistency: str | None=None) -> ExecutionScope
+async def open_scope(self, actor: Actor, request_id: str, *, deadline_monotonic: float | None=None, api_digest: str | None=None, consistency: str | None=None, operation: str | None=None) -> ExecutionScope
 ```
 
 

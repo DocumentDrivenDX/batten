@@ -57,7 +57,7 @@ ROOTS = {
     "arras": ("contracts",),
     "agent": ("contracts", "model"),
     "tether": ("contracts", "agent", "model", "capabilities"),
-    "asgi": ("contracts", "runtime", "permissions"),
+    "asgi": ("contracts", "runtime", "permissions", "storage"),
     "lintel": ("contracts", "d1", "runtime"),
     "umf_postgres.hosted": ("contracts", "lakebase"),
     "umf_postgres": ("contracts", "tables", "umf_postgres.hosted"),
