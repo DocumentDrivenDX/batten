@@ -30,6 +30,8 @@ from batten.secrets import Secrets
 from batten.services import Services
 from batten.vector import Vectors
 
+from ._people import Person
+
 
 class Context(Protocol):
     """What a hook may use: secrets and outbound calls bound to the call's scope."""
@@ -58,6 +60,11 @@ class Context(Protocol):
     def jobs(self) -> Jobs: ...
 
     def notify(self) -> Notifications: ...
+
+    async def person(self, subject: str) -> Person | None:
+        """Whether the host still admits `subject`, for a batch actor only. None means the
+        roster does not admit them; `PeopleError` means there is no answer."""
+        ...
 
 
 @runtime_checkable

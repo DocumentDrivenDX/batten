@@ -26,6 +26,7 @@ from batten.capabilities import (
     ModelBindingConfig,
     NotifyBindingConfig,
     OntologyBindingConfig,
+    PeopleBindingConfig,
     PermissionBindingConfig,
     PlatformBindingConfig,
     RealtimeBindingConfig,
@@ -66,6 +67,7 @@ from ._browser import BrowserOperator, browser_binding, check_browser
 from ._deployment import Deployment
 from ._egress import PersonExchange, with_person
 from ._notify import notify_binding
+from ._people import PinnedRoster
 from ._platform import PlatformOperator, platform_binding
 from ._services import ServicesBinding
 from ._stores_binding import check_stores
@@ -347,6 +349,7 @@ async def compose_capabilities(
             else GovernedBindingConfig(bindings.governed, credentials),
             jobs=_jobs(deployment, bindings),
             storage=bindings.storage,
+            people=PeopleBindingConfig(PinnedRoster(deployment)),
             graph=bindings.graph,
             vector=_vector(deployment, bindings, family),
             services=_services(deployment, bindings, family),

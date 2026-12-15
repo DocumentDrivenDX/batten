@@ -23,6 +23,7 @@ from batten.capabilities import (
     ModelBindingConfig,
     NotifyBindingConfig,
     OntologyBindingConfig,
+    PeopleBindingConfig,
     PermissionBindingConfig,
     PlatformBindingConfig,
     RealtimeBindingConfig,
@@ -73,6 +74,7 @@ class CapabilityBindings:
     permissions: PermissionBindingConfig | None = None
     browser: BrowserBindingConfig | None = None
     storage: StorageBindingConfig | None = None
+    people: PeopleBindingConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -116,6 +118,7 @@ def compose(
         permissions=bindings.permissions,
         browser=bindings.browser,
         storage=bindings.storage,
+        people=bindings.people,
     )
     wrapped = with_hooks(execution, hooks, capabilities) if hooks else execution
     return Composition(capabilities, wrapped)

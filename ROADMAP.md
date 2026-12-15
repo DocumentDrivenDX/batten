@@ -49,7 +49,8 @@ designed but not built. Nothing here is a claim about the current release.
 - **Jobs and schedules, remaining work.** `batten.jobs` ships (local SQLite and
   supervisor, Databricks Jobs backend; ADR-018). The Databricks backend ran on the dev workspace (serverless python run, a `*/5` schedule, cancel). The Databricks job entry point
   ships but is untested, and no job has run as a service principal. Not built: a cron-driven tick and owner confirmation of a
-  schedule.
+  schedule. A run can ask whether a person is still admitted (`context.person`); not built: seeing that
+  the workspace deactivated them, reading the roles their groups grant, and asking from a TypeScript hook.
 - **Notifications, remaining work.** `batten.notify` ships SMTP and generic HTTPS JSON backends, an in-memory send ledger and a PostgreSQL send ledger that the deployed Databricks host builds from the stores binding (its store tests ran on Lakebase, 2026-12-09; the host admitted channels over it in an App, 2026-12-09, where the ledger's claim, commit, replay and content-mismatch ran). Not built: groups, delivery tracking, vendor adapters, the PostgreSQL ledger on the local host, and any notification delivered through a composed host binding or run against a real relay or provider.
 - **Graph data, remaining work.** `batten.graph` ships with a SQLite store. Not built: non-scalar property types, and a shared transaction with relational data.
 - **File and stream transport, remaining work (CONTRACT-012).** The local host serves single-use upload and download tokens, and an operation may declare its own time limit. Not built: transfers on the Databricks host, tokens shared between instances, resumable or ranged transfers, and streamed outcomes (specified only).

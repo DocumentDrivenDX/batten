@@ -29,6 +29,8 @@ from batten.storage import Requirement as StorageRequirement
 from batten.storage import parse_requirements as parse_storage
 from batten.vector import CollectionSpec, parse_collections
 
+from ._people import parse_people
+
 
 @dataclass(frozen=True)
 class Declared:
@@ -50,6 +52,7 @@ class Declared:
     consumer: str = ""
     storage: tuple[StorageRequirement, ...] = ()
     agents: tuple[AgentDeclaration, ...] = ()
+    people: bool = False
 
 
 def _consumer(settings: Mapping[str, object]) -> str:
@@ -96,6 +99,7 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         _consumer(settings),
         parse_storage(settings["storage"]) if "storage" in settings else (),
         parse_agents(settings["agents"]) if "agents" in settings else (),
+        "people" in settings and parse_people(settings["people"]),
     )
 
 
@@ -280,6 +284,8 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
         for c in declared.collections
     ]
     found += [_storage(r) for r in declared.storage]
+    if declared.people:
+        found.append(Draft("people/read/roster", {}, True, "data"))
     if declared.graph is not None:
         graph = declared.graph
         params: dict[str, object] = {

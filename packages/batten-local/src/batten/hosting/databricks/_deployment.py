@@ -68,6 +68,7 @@ CAPABILITY_REQUIREMENTS = {
     "messaging": "batten.messaging.channels",
     "platform_assets": "batten.platform.assets",
     "browser": "batten.browser",
+    "people": "batten.identity",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 MAX_ARCHIVE = 4 * 1024 * 1024
