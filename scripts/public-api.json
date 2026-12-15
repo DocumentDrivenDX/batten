@@ -194,6 +194,7 @@
     "EmbeddedHost",
     "Limits",
     "Readiness",
+    "job_main",
     "serving_alias"
   ],
   "batten.hosting.databricks.identity": [
@@ -210,7 +211,8 @@
   ],
   "batten.runtime": [
     "Host",
-    "create_host"
+    "create_host",
+    "job_limit"
   ],
   "batten.contracts": [
     "Actor",

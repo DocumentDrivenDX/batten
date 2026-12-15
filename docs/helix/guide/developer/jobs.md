@@ -75,8 +75,8 @@ event-started or scheduled run can never borrow a caller's authority
 `operations` are the application's own authority. The supervisor mints a short-lived
 `batch` identity for that subject, opens a scope and invokes the function as one admitted
 operation, with the run id as the idempotency key. That is the same admission, identity
-check, audit and timeout as a request, so a run is bounded by the host's per-call timeout;
-`timeout_ms` can lower it, never raise it. If the subject is revoked or loses the
+check and audit as a request, with a time limit of its own ([below](#how-long-a-run-may-take)).
+If the subject is revoked or loses the
 operation, schedules suspend with `access_lost` and queued runs fail with
 `service_identity_unavailable`. Give the subject its own `people` entry and do not hand it
 out as a login.
@@ -133,6 +133,41 @@ service principal in the identities file as `service-principal:<id>`.
 creates them. The run key and function arrive as
 job parameters and the idempotency key is `sha256(function:run_key)[:32]`.
 
+**Jobs of a release with hooks.** `batten-databricks job` has no operator bindings, so it refuses a
+release that declares hooks, and most that declare capabilities. Prepare the release for an
+[embedded host](hosting.md#on-databricks) and start its jobs from an entry point in your own wheel:
+
+```python
+import os
+
+from batten.hosting.databricks.embedded import DatabricksBindings, job_main
+
+
+def bindings() -> DatabricksBindings:
+    os.environ["BATTEN_LEDGER_KEY"] = read_from_your_secret_scope()
+    return DatabricksBindings(hooks={"import": import_hook}, jobs_api=..., jobs_task=..., ...)
+
+
+def main() -> None:  # [project.scripts] my-job = "my_app.job:main"
+    job_main(bindings)
+```
+
+- Print the definitions with `batten-databricks job-definitions ... --entry-point my-app:my-job`
+  (the wheel's name, then the script's). List your wheel in the task template's libraries or
+  environment.
+- `bindings` takes nothing and is called after the `--setting` values are in the environment and the
+  workspace has said that the process is the bound service principal. The same function can serve
+  your App.
+- A release that declares jobs needs `jobs_api` and `jobs_task` in its bindings here too, as in the
+  App; a run without them is refused. With them a job function may start another declared job, as in
+  [a hook](#use-it-from-a-hook). An id that is not a declared job is refused with `unknown_job`. The
+  second run is started by the application's batch actor and runs as it. Derive its `run_key` from
+  the first run's (`call.key`), so that a retry starts it once. In Databricks the service principal
+  needs `CAN_MANAGE_RUN` on the job it starts.
+- The rules of the stock command hold: one declared function, as the application's batch actor and
+  never as a person, recorded before each effect and within the job's time limit. An embedded
+  deployment must have the durable audit record.
+
 **What the job's compute needs.** Serverless compute sets no environment variables, so
 `job-definitions` writes the approved values into the task's parameters as
 `--setting NAME=VALUE`: the environment SHA-256, the PostgreSQL resource, the audit directory
@@ -141,14 +176,11 @@ the service principal as the login. Add or replace one with `--setting` on `job-
 example `--setting BATTEN_LAKEBASE_CA_FILE=/etc/ssl/certs/ca-certificates.crt` on serverless.
 Anyone who can see a job can read its parameters, so a name that holds a secret is refused. A
 deployment that uses `BATTEN_DATABASE_URL` or the permission ledger's key therefore needs compute
-that sets those variables, not serverless.
+that sets those variables, not serverless, or an entry point of its own that reads them.
 
 The prepared worker also needs `node` on the path and the `pgserver-pg18` wheel. On serverless,
 list both in the job environment's `dependencies`: the PyPI package `nodejs-wheel` supplies
 `node`, and the `pgserver-pg18` wheel is given by its path.
-
-**How long a run may take.** The declared `timeout_ms` limits the function. The Databricks job's
-own limit is ten minutes longer, because it also counts the time the compute takes to start.
 
 **Who a job runs as.** The printed definitions set `run_as` to the bound service principal.
 Whoever creates the job needs `servicePrincipal.user` on it. If you create the jobs with
@@ -164,13 +196,44 @@ unless that is the bound principal. It therefore needs `databricks-sdk` (the `la
 No job acts for a person: a batch actor has no person's token, so governed data, connections with
 a person's token and `caller` model aliases refuse it.
 
+## How long a run may take
+
+A run gets the time an ordinary call gets, 30 seconds on Databricks, until two things are set:
+
+1. The application declares more: `timeout_ms` on the job, or `timeout_seconds` on the operation
+   (local applications only). When both are set, the smaller counts. A schedule has no limit of its
+   own, so declare a job with the same function; on Databricks the smallest `timeout_ms` among a
+   function's jobs counts for every run of it.
+2. The operator allows it: `LocalSettings.max_job_seconds`, or `max_seconds` in the file given to
+   `prepare_databricks_app.py --jobs` (`maxSeconds` in the host's jobs binding). It cannot be less
+   than the ordinary limit, and it changes nothing for a call that a person makes.
+
+Without the operator's ceiling a declaration can only shorten a run. With it, a job that declares
+more than the ceiling is refused when the application is prepared or started, and the message names
+the operation.
+
+- A local run holds one of the host's `max_concurrency` places until it ends, and closing the host
+  waits for it.
+- The prepared worker keeps its own limits: 20 seconds for one evaluation and for one SQL statement.
+- The Databricks job's own limit is ten minutes longer than `timeout_ms`, because it also counts the
+  time the compute takes to start.
+
+## Asking about another person
+
+A run acts as the application, and Batten has no call that answers "is this person still admitted,
+and with which roles?" on either host. `LocalIdentities.can(subject, operation)` knows it on the
+local host, but a hook's `context` does not offer it. On Databricks a hook and the prepared worker
+see the service principal's own roster entry only. A job can read what the application records about
+a person in its own tables. Do not build an `Actor` for the person to ask: that would act as them.
+
 ## Limits
 
 - **The Databricks entry point ran with a stand-in worker.** On 2026-12-15 a declared job and a
   declared schedule ran on serverless compute as their service principal, and Databricks fired the
   schedule itself. The service-principal identity carries an empty email; whether the generated
   hosted worker accepts that is unverified.
-- **Hooks on Databricks need operator bindings and the permission ledger** (see SD-002).
+- **Hooks on Databricks need operator bindings and the permission ledger** (see SD-002). A job with
+  hooks starts from the application's own entry point, which has not run on a workspace.
 - **Owner confirmation of a schedule** (`confirmation_required`) is not built.
 - **Databricks schedules do not recheck access at firing**; they run as the job's own
   `run_as` principal. Pause the schedule to stop it.

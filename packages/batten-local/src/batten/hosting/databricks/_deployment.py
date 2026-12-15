@@ -10,9 +10,10 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
-from batten.contracts import ArtifactRef, Operation
+from batten.contracts import ArtifactRef, HostConfig, Operation
 from batten.hosting.local.artifacts import parse_json
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
+from batten.runtime import job_limit
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._channels import PROFILE as PROFILE
@@ -66,6 +67,7 @@ CAPABILITY_REQUIREMENTS = {
     "browser": "batten.browser",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
+HOST_TIMEOUT_SECONDS = 30.0
 # Who owns the HTTP app (CONTRACT-004): Batten, or an application that embeds the host.
 STANDALONE, EMBEDDED = "standalone", "embedded"
 RENDERER = {STANDALONE: ("app.js", "app.css"), EMBEDDED: ()}
@@ -185,10 +187,33 @@ class Deployment:
     operations: tuple[Operation, ...] = ()
     own_operations: bool = False
 
+    def __post_init__(self) -> None:
+        for function in sorted(self.jobs.functions if self.jobs else ()):
+            self.job_seconds(function)  # refuses more than the operator allows
+
     @property
     def composed(self) -> bool:
         """Whether the host must build capabilities: hooks or declared capability settings."""
         return bool(self.hooks or set(self.settings) - set(JOBS_REQUIREMENTS))
+
+    @property
+    def job_config(self) -> HostConfig:
+        """The limits of the one-call host that a job process runs."""
+        return HostConfig(
+            self.artifact,
+            self.operations,
+            1,
+            HOST_TIMEOUT_SECONDS,
+            max_job_seconds=None if self.jobs is None else self.jobs.max_seconds,
+        )
+
+    def job_seconds(self, function: str) -> float:
+        """How long one run of `function` may take. A run knows its function and not which
+        job started it, so the smallest `timeout_ms` among the function's jobs counts."""
+        jobs = () if self.jobs is None else self.jobs.jobs
+        declared = [j.timeout_ms for j in jobs if j.function == function]
+        timeout_ms = min((ms for ms in declared if ms is not None), default=None)
+        return job_limit(self.job_config, function, timeout_ms)
 
 
 @dataclass(frozen=True)
@@ -200,6 +225,7 @@ class JobsPlan:
     prefix: str
     run_as: str
     resource: str
+    max_seconds: int | None = None  # the operator's ceiling for one run
 
     @property
     def functions(self) -> frozenset[str]:
@@ -395,19 +421,26 @@ def _jobs_plan(
         "consumer requirement provider placement ownership resource settings",
         "binding",
     )
-    settings = object_fields(first["settings"], "prefix runAs", "jobs settings")
+    limited = isinstance(first["settings"], dict) and "maxSeconds" in first["settings"]
+    settings = object_fields(
+        first["settings"],
+        "prefix runAs" + (" maxSeconds" if limited else ""),
+        "jobs settings",
+    )
+    ceiling = settings.get("maxSeconds")
     prefix, run_as, resource = settings["prefix"], settings["runAs"], first["resource"]
     if (
         not isinstance(prefix, str)
         or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", prefix)
         or run_as not in services
         or services != [run_as]
+        or (limited and (type(ceiling) is not int or ceiling < HOST_TIMEOUT_SECONDS))
         or not isinstance(resource, str)
         or not re.fullmatch(r"jobs:[\w./-]+", resource)
         or bindings != [jobs_binding(consumer, n, resource, settings) for n in extras]
     ):
         raise ValueError("unsupported jobs binding")
-    return JobsPlan(jobs, schedules, prefix, run_as, resource)
+    return JobsPlan(jobs, schedules, prefix, run_as, resource, ceiling)
 
 
 def _declared_bindings(bindings: object, count: int, stores: bool) -> None:
