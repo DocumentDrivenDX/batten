@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
@@ -34,9 +35,12 @@ from table_deployment import (
 
 DSN_SETTINGS = {"connection": "dsn"}
 DSN = "host=db.test sslmode=verify-full"
+# Such a release cannot hold a `resource` yet.
+OPERATIONS = tuple(replace(operation, resource=None) for operation in DECLARED)
 MAY_CALL: dict[str, Sequence[str]] = {
     "list": ["member"],
     "get": ["member"],
+    "locate": ["member"],
     "submit": ["member"],
     "decide": ["reviewer"],
 }
@@ -53,7 +57,7 @@ def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def deploy(folder: Path, **more: Any) -> Deployment:
-    given: dict[str, Any] = {"operations": DECLARED, "may_call": MAY_CALL, **more}
+    given: dict[str, Any] = {"operations": OPERATIONS, "may_call": MAY_CALL, **more}
     return table_deployment(folder, authorization=None, **given)[0]
 
 
@@ -87,6 +91,7 @@ async def test_the_release_declares_exactly_the_applications_operations(
     assert {o.id: o.mutation for o in deployment.operations} == {
         "list": False,
         "get": False,
+        "locate": False,
         "submit": True,
         "edit": True,
         "decide": True,
@@ -105,7 +110,7 @@ async def test_the_release_declares_exactly_the_applications_operations(
 
 
 async def test_snapshot_is_only_a_name_without_a_worker(tmp_path: Path) -> None:
-    operations = (*DECLARED, Operation("snapshot", False))
+    operations = (*OPERATIONS, Operation("snapshot", False))
     given = {**MAY_CALL, "snapshot": ["reviewer"]}
     people = DatabricksIdentities(
         deploy(tmp_path, operations=operations, may_call=given)
@@ -170,7 +175,7 @@ def test_operations_and_authorization_exclude_each_other(tmp_path: Path) -> None
         with pytest.raises(ValueError, match="never both"):
             table_release(declared(tmp_path / "a.bab", entry(), authorization=given))
     with pytest.raises(ValueError, match="never both"):
-        table_deployment(tmp_path / "b", operations=DECLARED, may_call=MAY_CALL)
+        table_deployment(tmp_path / "b", operations=OPERATIONS, may_call=MAY_CALL)
     with pytest.raises(ValueError, match="declared twice"):
         table_release(declared(tmp_path / "c.bab", entry(), entry()))
 
@@ -182,6 +187,7 @@ def test_operations_and_authorization_exclude_each_other(tmp_path: Path) -> None
         ({"may_call": {"list": "member"}}, "needs a list of roles"),
         ({"may_call": None}, "go together"),
         ({"operations": None}, "go together"),
+        ({"operations": DECLARED}, "cannot check yet: decide"),
         (
             {"stores": {"hooks": ["list_requests"], "stores": STORES}},
             "does not declare: list_requests",
@@ -284,7 +290,7 @@ def test_the_command_line_takes_the_applications_own_tuple(
         "--data-binding",
         str(tmp_path / "data.json"),
         "--operations",
-        "approval_desk.operations:DECLARED",
+        f"{__name__}:OPERATIONS",
         "--operation-roles",
         str(tmp_path / "roles.json"),
     ]

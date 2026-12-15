@@ -468,7 +468,7 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   what the provisioner may do as codes; `--create-login-role CLIENT_ID` makes the service
   principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
-  to `batten_guard_runner` but inherits nothing from it.
+  to `batten_guard_runner` and `batten_guard_batch` but inherits nothing from either.
 - **Agent sessions.** `"agent": {"schema": "batten_agent"}` in the stores binding's settings keeps
   Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
   `tether` extra. The host opens it at start, refuses one that is missing or at another revision,

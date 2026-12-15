@@ -280,6 +280,11 @@ def with_operations(
         )
     if any(isinstance(held, str) for held in roles.values()):
         raise ValueError("each operation needs a list of roles")
+    if named := [o.id for o in operations if o.resource is not None]:
+        raise ValueError(
+            "operations declare a resource, which this host cannot check yet: "
+            + ", ".join(named)
+        )
     files = _archive_contents(BytesIO(raw))
     manifest = _object(parse_json(files[_MANIFEST].decode("utf-8")))
     manifest["operations"] = [

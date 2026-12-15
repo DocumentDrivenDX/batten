@@ -22,8 +22,8 @@ ddx:
 
 **Status**: Proposed, 2026-12-15. Slice 1 is built on top of PRs #114 (batch tables) and #119 (UMF
 tables served by both Databricks hosts), and tested on local PostgreSQL 18 only. Not built:
-`resource` on an operation and the `entitlements` member, which a release cannot hold until
-CONTRACT-035's check is in the host; jobs (2.3); and `query` (2.4). `job` is read and has no effect
+`resource` on an operation and the `entitlements` member, which such a release cannot hold yet;
+jobs (2.3); and `query` (2.4). `job` is read and has no effect
 yet. When the execution raises for an operation it does not know, a read is `unavailable` and a
 change is `uncertain`, as for any provider that raises.
 

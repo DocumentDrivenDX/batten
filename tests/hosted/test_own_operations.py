@@ -5,6 +5,7 @@ nothing here ran on a workspace."""
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -31,9 +32,10 @@ from test_served_tables import STORES, Place, install, running
 
 pytestmark = pytest.mark.integration
 
-# `edit_request` is also a command of the model. The execution does not know `forgotten`.
+# `edit_request` is also a command of the model. The execution does not know `forgotten`. Such a
+# release cannot hold a `resource` yet.
 OPERATIONS = (
-    *DECLARED,
+    *(replace(operation, resource=None) for operation in DECLARED),
     Operation("edit_request", False),
     Operation("forgotten", False),
 )
