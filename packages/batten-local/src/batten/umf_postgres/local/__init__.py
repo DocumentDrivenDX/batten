@@ -14,6 +14,7 @@ import psycopg
 from batten.contracts import Identity
 from batten.tables.batch import BatchDeclaration
 from batten.umf_postgres import NativeBinding, UmfTableProvider, create_umf_provider
+from batten.umf_postgres.batch import UmfBatchTables
 from opentelemetry.trace import TracerProvider
 from pgserver.postgres_server import get_server
 
@@ -73,7 +74,10 @@ class LocalTables:
         self._uri = ""
         self._session: AsyncSession | None = None
         self.metadata: dict[str, Any] = {}
-        self.provider = create_umf_provider(self._native, authority, batch)
+        self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
+        self.provider = create_umf_provider(
+            self._native, authority, self.batch.operations
+        )
 
     async def open(self) -> None:
         from umf_access.unified import SessionIdentity, observe_table_head_async
@@ -125,7 +129,7 @@ class LocalTables:
         metadata = self.metadata
         settings = SessionPolicy(
             metadata["people"],
-            self.provider.batch.registry(metadata["bundle"]),
+            self.batch.registry(metadata["bundle"]),
             metadata["bundle"]["configuration"]["schema"],
             catalog_only=True,
         )
@@ -134,7 +138,7 @@ class LocalTables:
         material = (self.data / "host-material.bin").read_bytes()
         if len(material) != 64:
             raise ValueError("invalid local host material")
-        return cast(
+        native = cast(
             NativeBinding,
             NativeTableBinding(
                 session,
@@ -145,12 +149,15 @@ class LocalTables:
                 outcome_secret=material[32:],
             ),
         )
+        self.batch.bind(native)
+        return native
 
     @property
     def subjects(self) -> dict[str, str]:
         return {role: subject for subject, role in self.metadata["people"].items()}
 
     async def aclose(self) -> None:
+        self.batch.bind(None)
         await self.provider.aclose()
         if self.server is not None:
             await settled(self.server.cleanup)

@@ -168,13 +168,20 @@ def tables_command(argv: list[str], admit: Admit) -> int:
 
 
 def grant_batch_command(data: DataBinding, login: str) -> int:
-    """Let the runtime login act as the installed batch role. Safe to repeat."""
+    """Let the runtime login act as the installed batch role. Safe to repeat. The server's
+    text for a refused grant names roles, so only its SQLSTATE is shown."""
     from batten.umf_postgres.local.tables import grant_batch
 
-    with psycopg.connect(
-        provisioning_dsn(data), autocommit=True, connect_timeout=10
-    ) as db:
-        print(json.dumps({"granted": grant_batch(db, login)}))
+    with connect_once(provisioning_dsn(data), autocommit=True) as db:
+        try:
+            role = grant_batch(db, login)
+        except psycopg.OperationalError:
+            raise  # the command's own handler says the database was lost
+        except psycopg.Error as error:
+            raise ValueError(
+                f"batch_grant_refused (SQLSTATE {error.sqlstate})"
+            ) from None
+    print(json.dumps({"granted": role}))
     return 0
 
 

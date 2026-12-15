@@ -19,6 +19,7 @@ from batten.tables.batch import BatchDeclaration
 from psycopg import sql
 
 from . import NativeBinding, UmfTableProvider, create_umf_provider
+from .batch import UmfBatchTables
 from .hosted import HostedConnection
 
 if TYPE_CHECKING:
@@ -76,8 +77,9 @@ class HostedTables:
         self.connection, self.model, self._material = connection, model, material
         self._session: AsyncSession | None = None
         self.metadata: dict[str, Any] = {}
+        self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
         self.provider: UmfTableProvider = create_umf_provider(
-            self._native, authority, batch
+            self._native, authority, self.batch.operations
         )
 
     async def open(self) -> None:
@@ -99,7 +101,7 @@ class HostedTables:
             if db.info.server_version // 10000 != 18:
                 raise ValueError("PostgreSQL 18 required")
             self.metadata = read_installation(db)
-            for role in self.provider.batch.registry(self.metadata["bundle"]).values():
+            for role in self.batch.registry(self.metadata["bundle"]).values():
                 if db.execute(
                     "SELECT pg_has_role(current_user, %s, 'SET')", (role,)
                 ).fetchone() != (True,):
@@ -127,13 +129,13 @@ class HostedTables:
             self._connect,
             SessionPolicy(
                 metadata["people"],
-                self.provider.batch.registry(metadata["bundle"]),
+                self.batch.registry(metadata["bundle"]),
                 metadata["bundle"]["configuration"]["schema"],
                 catalog_only=True,
             ),
         )
         self._session = session
-        return cast(
+        native = cast(
             NativeBinding,
             NativeTableBinding(
                 session,
@@ -144,12 +146,15 @@ class HostedTables:
                 outcome_secret=self._material[32:],
             ),
         )
+        self.batch.bind(native)
+        return native
 
     @property
     def subjects(self) -> dict[str, str]:
         return {role: subject for subject, role in self.metadata["people"].items()}
 
     async def aclose(self) -> None:
+        self.batch.bind(None)
         await self.provider.aclose()
 
 

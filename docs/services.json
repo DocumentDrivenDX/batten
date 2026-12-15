@@ -229,6 +229,7 @@
         "batten.umf_postgres.local",
         "batten.umf_postgres.local.consumer",
         "batten.umf_postgres.generated",
+        "batten.umf_postgres.batch",
         "batten.umf_postgres.generated_batch",
         "batten.umf_postgres.generated_command",
         "batten.umf_postgres.generated_read",

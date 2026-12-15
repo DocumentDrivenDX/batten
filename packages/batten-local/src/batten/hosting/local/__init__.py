@@ -234,7 +234,7 @@ class LocalRuntime:
                 permissions=application.permissions,
                 browser=self._browser_binding(),
                 storage=application.storage,
-                batch_tables=BatchTablesBindingConfig(self.tables.provider.batch),
+                batch_tables=BatchTablesBindingConfig(self.tables.batch),
             ),
             execution,
             application.hooks,

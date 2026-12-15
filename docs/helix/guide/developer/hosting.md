@@ -412,11 +412,13 @@ async def exclude_reader(call, context, proceed):
   the caller sees, so compute with it and do not return it as it is.
 - **Order.** Each batch write commits by itself. Remove access first and record a grant first, so a
   failure between the two leaves a person with less access, not more.
-- **Audit and permission.** Each use is recorded as `tables:batch:<command>` under the caller. With a
+- **Audit and permission.** Each use, and each refusal, is recorded as
+  `tables:batch:<command>` under the caller. With a
   permission ledger, each command is a request of its own, `tables/batch/<command>`.
 - **Where.** `LocalRuntime` reads the setting from `capability_settings`. A host that builds
   `HostedTables` itself passes `batch=parse_batch_tables(settings["batch_tables"])` and binds
-  `BatchTablesBindingConfig(tables.provider.batch)`. Its login must be allowed to act as the batch
+  `BatchTablesBindingConfig(tables.batch)`. Hand an execution `tables.provider`, never
+  `tables.batch`, which checks nothing about the caller. Its login must be allowed to act as the batch
   role: an operator runs `batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE
   --grant-batch` once, and the tables do not open without it. The Databricks hosts do not serve
   `HostedTables` yet, and refuse an application that declares `batch_tables`.

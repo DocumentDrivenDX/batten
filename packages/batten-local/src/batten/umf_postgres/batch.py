@@ -7,24 +7,28 @@ application declares batch commands."""
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from batten.tables.batch import BatchDeclaration
+
+from . import NativeBinding, table_request
 
 SUBJECT = "application"
 
 
 class UmfBatchTables:
-    """`BatchTablePort` over the provider: the declared commands, as the batch role."""
+    """`BatchTablePort`: the declared commands, as the batch role. It checks no caller, live
+    call or grant, so only host composition may hold it (`BatchTablesBindingConfig`), never an
+    application's execution. The tables bind it when they open and unbind it when they close."""
 
-    def __init__(
-        self,
-        send: Callable[..., Awaitable[Mapping[str, object]]],
-        declared: BatchDeclaration | None,
-    ):
-        self._send, self._declared = send, declared
+    def __init__(self, declared: BatchDeclaration | None):
+        self._declared = declared
+        self._native: NativeBinding | None = None
         self._operations = declared.operations if declared else frozenset[str]()
+
+    def bind(self, native: NativeBinding | None) -> None:
+        self._native = native
 
     @property
     def operations(self) -> frozenset[str]:
@@ -61,12 +65,17 @@ class UmfBatchTables:
     ) -> Mapping[str, object]:
         if operation not in self._operations:
             return {"error": {"code": "DENIED"}}
-        return await self._send(
-            "batch",
-            SUBJECT,
-            operation,
-            inputs,
-            key=key,
-            mutation=mutation,
-            cursor=cursor,
+        native = self._native
+        if native is None:
+            raise RuntimeError("tables are not open")
+        from umf_access.unified import SessionIdentity
+
+        request = table_request(
+            native, operation, inputs, key=key, mutation=mutation, cursor=cursor
         )
+        return await native.for_identity(SessionIdentity("batch", SUBJECT)).execute(
+            request
+        )
+
+
+__all__ = ["UmfBatchTables"]

@@ -236,7 +236,7 @@ check the same record again if the call went ahead.
      setting `batch_tables` (`{"writes": [...], "reads": [...]}`), and a hook runs them with
      `context.batch_tables()`. A listed command is refused to every caller of the table port, so
      a person's call never reaches it. An unlisted command never runs as the batch identity.
-     Each use is recorded as `tables:batch:<command>` under the caller whose operation ran the
+     Each use and each refusal is recorded as `tables:batch:<command>` under the caller whose operation ran the
      hook. The next read sees the change.
    - The batch write commits apart from the operation's own write. To stay closed when one of
      them fails, remove access before recording an exclusion, and record a grant before adding

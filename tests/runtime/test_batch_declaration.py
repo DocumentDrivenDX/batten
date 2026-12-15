@@ -127,16 +127,40 @@ async def test_a_write_that_is_not_confirmed_is_an_error_and_recorded(answer, co
     ]
 
 
-async def test_undeclared_names_and_ended_calls_never_reach_the_provider():
-    port, gate = Port(written()), Gate()
-    batch = tables(port, gate)
+async def test_undeclared_and_wrong_kind_calls_are_refused_and_recorded():
+    """A hook that catches the error cannot hide the refusal, and text that is not a command
+    name never reaches the record."""
+    port, capture = Port(written()), Capture()
+    batch = tables(port, capture=capture)
     for refused in (
         batch.write("drop_rows", {}, key="k-1"),
         batch.write("list_rows", {}, key="k-1"),
         batch.read("put_row", {}),
+        batch.read("sam@example.com said\nso", {}),
     ):
         with pytest.raises(BatchTablesError, match="undeclared_operation"):
             await refused
+    assert port.calls == []
+    assert capture.frames == [
+        ("sam", f"tables:batch:{name}", "undeclared_operation")
+        for name in ("drop_rows", "list_rows", "put_row", "-")
+    ]
+
+
+async def test_an_undeclared_call_stays_refused_when_it_cannot_be_recorded():
+    class Broken(Capture):
+        async def capture(self, actor, operation, invocation, status, mutation):
+            raise OSError("disk full")
+
+    port = Port(written())
+    with pytest.raises(BatchTablesError, match="undeclared_operation"):
+        await tables(port, capture=Broken()).write("drop_rows", {}, key="k-1")
+    assert port.calls == []
+
+
+async def test_an_ended_call_never_reaches_the_provider():
+    port, gate = Port(written()), Gate()
+    batch = tables(port, gate)
     gate.live = False
     with pytest.raises(BatchTablesError, match="permission_denied"):
         await batch.write("put_row", {}, key="k-1")

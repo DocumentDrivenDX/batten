@@ -17,7 +17,14 @@ from typing import Any
 import psycopg
 import pytest
 from batten.asgi import AppListing
-from batten.capabilities import BatchTablesBindingConfig, Context, Hook, Proceed
+from batten.capabilities import (
+    BatchTablesBindingConfig,
+    Context,
+    Hook,
+    PermissionBindingConfig,
+    Proceed,
+    permission_drafts,
+)
 from batten.capabilities.compose import CapabilityBindings, LateGate, compose
 from batten.contracts import (
     Actor,
@@ -30,6 +37,13 @@ from batten.contracts import (
 )
 from batten.hosting.databricks import _data_commands
 from batten.hosting.local import LocalApplication, LocalRuntime, LocalSettings
+from batten.permissions import (
+    LOCAL_APPROVER,
+    LOCAL_POLICY,
+    Ledger,
+    MemoryStore,
+    default_allow,
+)
 from batten.runtime import Host, create_host
 from batten.tables.batch import BatchTablesError, parse_batch_tables
 from batten.tables.execution import TableExecution
@@ -38,7 +52,15 @@ from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local.tables import install_tables
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
-from row_rule_library import MEMBERSHIPS, PEOPLE, Everyone, Library, open_library
+from psycopg.conninfo import make_conninfo
+from row_rule_library import (
+    MEMBERSHIPS,
+    PEOPLE,
+    Everyone,
+    Library,
+    batch,
+    open_library,
+)
 from row_rule_model import CONFIGURATION, model
 
 pytestmark = pytest.mark.integration
@@ -110,7 +132,9 @@ class Desk:
             gate,
             self.audit,
             {"batch_tables": DECLARED},
-            CapabilityBindings(batch_tables=BatchTablesBindingConfig(provider.batch)),
+            CapabilityBindings(
+                batch_tables=BatchTablesBindingConfig(library.tables.batch)
+            ),
             TableExecution(provider, OPERATIONS),
             {
                 "admit_reader": changing("grant_access"),
@@ -204,14 +228,20 @@ async def test_an_undeclared_write_is_refused(desk: Desk) -> None:
     declare it, so it does not run as the batch actor."""
     outcome = await desk.ask("alex", "retitle_unlisted", document="plan", reader="alex")
     assert (outcome.status, outcome.code) == ("denied", "undeclared_operation")
-    refused = await desk.library.tables.provider.batch.execute(
+    assert [frame for frame in desk.audit.frames if ":batch:" in frame[1]] == [
+        ("alex", "tables:batch:retitle_document", "undeclared_operation", True)
+    ]
+    refused = await desk.library.tables.batch.execute(
         "retitle_document", {}, key="k-1", mutation=True
     )
     assert refused == {"error": {"code": "DENIED"}}
 
 
 async def test_a_hosted_login_needs_the_operator_to_grant_the_batch_role(
-    lakebase_fake: LakebaseFake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    lakebase_fake: LakebaseFake,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The install does not let the runtime login act as the batch role. An operator does,
     once, and a person's role still is not a member of it."""
@@ -247,14 +277,62 @@ async def test_a_hosted_login_needs_the_operator_to_grant_the_batch_role(
 
         monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda data: admin_dsn)
         admitted: Any = SimpleNamespace(data=SimpleNamespace(tables=True))
-        for _ in range(2):
-            argv = ["bundle", "deployment", "--login", APP, "--grant-batch"]
-            assert _data_commands.tables_command(argv, lambda *_: admitted) == 0
+
+        def grant(login: str) -> int:
+            argv = ["bundle", "deployment", "--login", login, "--grant-batch"]
+            return _data_commands.tables_command(argv, lambda *_: admitted)
+
+        # The server's own text would name the roles.
+        capsys.readouterr()
+        assert grant("absent_login") == 2
+        assert "".join(capsys.readouterr()) == (
+            "tables-migrate refused: batch_grant_refused (SQLSTATE 42704)\n"
+        )
+        with psycopg.connect(lakebase_fake.admin, autocommit=True) as admin:
+            admin.execute("CREATE ROLE library_clerk LOGIN PASSWORD 'fabricated'")
+            admin.execute("GRANT pg_read_all_data TO library_clerk")
+        clerk = make_conninfo(admin_dsn, user="library_clerk", password="fabricated")
+        admin_dsn, owner = clerk, admin_dsn
+        assert grant(APP) == 2  # an operator who may not grant the role
+        assert "".join(capsys.readouterr()) == (
+            "tables-migrate refused: batch_grant_refused (SQLSTATE 42501)\n"
+        )
+        admin_dsn = owner
+        assert [grant(APP), grant(APP)] == [0, 0]
         await opened(DECLARED)
 
 
-async def test_the_local_host_wires_the_declaration(tmp_path: Path) -> None:
-    """`LocalApplication.capability_settings` is the only place an application declares it."""
+class Reaching(TableExecution):
+    """An execution that tries to write the access record itself, outside any hook."""
+
+    async def invoke(self, call: OperationCall) -> OperationOutcome:
+        if call.operation != "retitle_unlisted":
+            return await super().invoke(call)
+        assert not hasattr(self.tables, "batch")
+        answers = [
+            await self.tables.execute(
+                actor,
+                "grant_access",
+                access("guide", "casey"),
+                key=call.key,
+                phase="invoke",
+                mutation=True,
+            )
+            for actor in (call.actor, Actor("application", kind="batch"))
+        ]
+        return OperationOutcome("succeeded", str(call.key), {"answers": answers})
+
+
+async def test_the_local_host_keeps_batch_writes_behind_hooks_and_the_ledger(
+    tmp_path: Path,
+) -> None:
+    """`LocalApplication.capability_settings` is the only place an application declares it.
+    Its execution has no way to the batch actor, so revoking the grant stops every write."""
+    settings = {"batch_tables": DECLARED}
+    ledger = Ledger(MemoryStore(), LOCAL_POLICY)
+    grants = await default_allow(
+        ledger, "library", "r1", "a" * 64, permission_drafts(settings)
+    )
     assets, source = tmp_path / "assets", tmp_path / "library.umf.json"
     assets.mkdir()
     (assets / "index.html").write_text("<h1>library</h1>")
@@ -275,8 +353,9 @@ async def test_the_local_host_wires_the_declaration(tmp_path: Path) -> None:
         PEOPLE,
         MEMBERSHIPS,
         CONFIGURATION,
-        lambda tables, subjects: TableExecution(tables, OPERATIONS),
-        capability_settings={"batch_tables": DECLARED},
+        lambda tables, subjects: Reaching(tables, OPERATIONS),
+        capability_settings=settings,
+        permissions=PermissionBindingConfig(ledger, "library", "r1", grants),
         hooks={"admit_reader": changing("grant_access")},
     )
     local = LocalRuntime(
@@ -299,6 +378,20 @@ async def test_the_local_host_wires_the_declaration(tmp_path: Path) -> None:
         assert done.result == {"changed": 1, "held": 1}
         refused = await ask("grant_access", access("guide", "casey"))
         assert (refused.status, refused.code) == ("denied", "DENIED")
+        denied = {"error": {"code": "DENIED"}}
+        reached = await ask("retitle_unlisted", {})
+        assert reached.result == {"answers": [denied, denied]}
+
+        for grant in list(ledger._state.grants):
+            await ledger.revoke(grant, "audit finding", LOCAL_APPROVER)
+        late = await ask("admit_reader", {"document": "guide", "reader": "casey"})
+        assert (late.status, late.code) == ("denied", "permission_denied")
+        reached = await ask("retitle_unlisted", {})
+        assert reached.result == {"answers": [denied, denied]}
+        with batch(local.tables.server.get_uri()) as db:
+            assert db.execute("SELECT * FROM library_app.access").fetchall() == [
+                ("plan", PEOPLE["casey"])
+            ]
     finally:
         await local.aclose()
 

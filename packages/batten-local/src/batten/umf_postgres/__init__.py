@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from batten.contracts import Actor, Identity
-from batten.tables.batch import BatchDeclaration
-
-from ._batch import UmfBatchTables
 
 if TYPE_CHECKING:
     from umf_access.unified import SessionIdentity
@@ -63,18 +60,48 @@ class NativeBinding(Protocol):
     def for_identity(self, identity: SessionIdentity) -> AuthenticatedTransport: ...
 
 
+def table_request(
+    native: NativeBinding,
+    operation: str,
+    inputs: Mapping[str, object],
+    *,
+    key: str | None,
+    mutation: bool,
+    phase: str = "invoke",
+    cursor: str | None = None,
+    size: int | None = None,
+) -> dict[str, object]:
+    call: dict[str, object] = {"kind": "single", "inputs": dict(inputs)}
+    if cursor is not None:
+        call["cursor"] = cursor
+    if size is not None:
+        call["size"] = size
+    return {
+        "contract": "umf.access/1",
+        "schema": native.schema,
+        "kind": "table",
+        "module": native.module,
+        "operation": operation,
+        "call": call,
+        "phase": phase,
+        "mutation": mutation,
+        "idempotency_key": key,
+    }
+
+
 class UmfTableProvider:
-    """Runs a person's commands as that person. Commands declared as batch commands are
-    refused here for every actor; `batch` is the only way to run them."""
+    """The `TablePort` an application's execution holds: it only ever acts as a person.
+    The commands in `reserved` run as the application's batch actor and are refused here for
+    every actor; `LocalTables.batch` and `HostedTables.batch` run them, for the host to bind."""
 
     def __init__(
         self,
         factory: Callable[[], NativeBinding],
         authority: Identity,
-        batch: BatchDeclaration | None = None,
+        reserved: frozenset[str] = frozenset(),
     ):
         self._factory, self._authority = factory, authority
-        self.batch = UmfBatchTables(self._send, batch)
+        self._reserved = reserved
         self._native: NativeBinding | None = None
 
     async def prepare(self) -> None:
@@ -93,13 +120,17 @@ class UmfTableProvider:
         cursor: str | None = None,
         size: int | None = None,
     ) -> Mapping[str, object]:
-        if operation in self.batch.operations or not await self._authority.check(
+        if operation in self._reserved or not await self._authority.check(
             actor, "tables." + operation
         ):
             return {"error": {"code": "DENIED"}}
-        return await self._send(
-            "person",
-            actor.subject,
+        native = self._native
+        if native is None:
+            raise RuntimeError("provider is not prepared")
+        from umf_access.unified import SessionIdentity
+
+        request = table_request(
+            native,
             operation,
             inputs,
             key=key,
@@ -108,44 +139,9 @@ class UmfTableProvider:
             cursor=cursor,
             size=size,
         )
-
-    async def _send(
-        self,
-        kind: Literal["person", "batch"],
-        subject: str,
-        operation: str,
-        inputs: Mapping[str, object],
-        *,
-        key: str | None,
-        mutation: bool,
-        phase: str = "invoke",
-        cursor: str | None = None,
-        size: int | None = None,
-    ) -> Mapping[str, object]:
-        native = self._native
-        if native is None:
-            raise RuntimeError("provider is not prepared")
-        from umf_access.unified import SessionIdentity
-
-        call: dict[str, object] = {"kind": "single", "inputs": dict(inputs)}
-        if cursor is not None:
-            call["cursor"] = cursor
-        if size is not None:
-            call["size"] = size
-        request: dict[str, object] = {
-            "contract": "umf.access/1",
-            "schema": native.schema,
-            "kind": "table",
-            "module": native.module,
-            "operation": operation,
-            "call": call,
-            "phase": phase,
-            "mutation": mutation,
-            "idempotency_key": key,
-        }
-        return await native.for_identity(SessionIdentity(kind, subject)).execute(
-            request
-        )
+        return await native.for_identity(
+            SessionIdentity("person", actor.subject)
+        ).execute(request)
 
     async def aclose(self) -> None:
         self._native = None
@@ -154,9 +150,9 @@ class UmfTableProvider:
 def create_umf_provider(
     factory: Callable[[], NativeBinding],
     authority: Identity,
-    batch: BatchDeclaration | None = None,
+    reserved: frozenset[str] = frozenset(),
 ) -> UmfTableProvider:
-    return UmfTableProvider(factory, authority, batch)
+    return UmfTableProvider(factory, authority, reserved)
 
 
 __all__ = [

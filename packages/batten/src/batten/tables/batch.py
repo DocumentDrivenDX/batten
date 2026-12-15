@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Protocol, cast
 
@@ -98,7 +99,7 @@ class BatchTables:
     ) -> int:
         """Run one declared write and return how many rows it changed, which may be 0."""
         if operation not in self._declared.writes:
-            raise BatchTablesError("undeclared_operation", operation)
+            raise await self._undeclared(operation, True)
 
         async def run() -> int:
             return _affected(operation, await self._call(operation, inputs, key, None))
@@ -112,7 +113,7 @@ class BatchTables:
     ) -> BatchRows:
         """Run one declared read. It sees what the batch actor may see, not the caller."""
         if operation not in self._declared.reads:
-            raise BatchTablesError("undeclared_operation", operation)
+            raise await self._undeclared(operation, False)
 
         async def run() -> BatchRows:
             return _rows(operation, await self._call(operation, inputs, None, cursor))
@@ -120,6 +121,19 @@ class BatchTables:
         return await recorded(
             self._authority, f"tables:batch:{operation}", False, run, BatchTablesError
         )
+
+    async def _undeclared(self, operation: str, mutation: bool) -> BatchTablesError:
+        """The refusal, recorded under the caller so a hook that catches it cannot hide it.
+        It stands whether or not it can be recorded. Text that is not a command name is
+        recorded as `-`, because it could be anything."""
+        name = operation if _NAME.fullmatch(operation) else "-"
+        error = BatchTablesError("undeclared_operation", name)
+        if self._authority is not None:
+            with suppress(Exception):
+                await self._authority.observe(
+                    f"tables:batch:{name}", error.code, mutation
+                )
+        return error
 
     async def _call(
         self,

@@ -934,6 +934,9 @@
     "PROTOCOL",
     "node_hook"
   ],
+  "batten.umf_postgres.batch": [
+    "UmfBatchTables"
+  ],
   "batten.umf_postgres.hosted": [
     "ConnectionSlots",
     "DatabaseUnreachable",
