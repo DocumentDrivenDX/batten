@@ -79,8 +79,11 @@ signed in, cannot.
 - Local runs are bounded by the host's per-call timeout.
 - The Databricks entry point exists (`batten-databricks job`) and extends admission: the
   application declares `jobs`/`schedules`, the host binds them with one service principal.
-  Hooks stay banned there, so only schedules and operator-started runs are practical. It
-  has not run against a workspace or the real worker.
+  It asks the workspace who it is signed in as and refuses, before it opens the database or
+  records anything, unless that is the bound service principal. A person who runs the command
+  or owns the job is refused, so the record never names a principal that did not act. The
+  printed job definitions set `run_as` to that principal. It has not run as a service
+  principal on a workspace.
 
 **Drift signals to watch**: a second store implementation whose tests differ from the
 shared suite; a backend that re-executes `interrupted` runs.

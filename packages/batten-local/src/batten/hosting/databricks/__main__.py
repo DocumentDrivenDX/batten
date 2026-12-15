@@ -44,6 +44,7 @@ from ._environment import (
 )
 from ._gate import RequestGate
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
+from ._job_principal import application_id, check_principal, workspace_user
 from ._permissions_cli import permissions_command
 from ._platform_cli import platform_command
 from ._realtime import host_built_route, realtime_route
@@ -265,6 +266,10 @@ def job_command(argv: list[str]) -> int:
             args.issued_at,
         )
         audit = audit_from_environment()
+        if admitted.jobs is None:
+            raise ValueError("deployment declares no jobs")
+        # Before the database is opened or anything is recorded.
+        asyncio.run(check_principal(admitted.jobs, workspace_user))
         return asyncio.run(
             execute_job(
                 admitted,
@@ -316,7 +321,13 @@ def definitions_command(argv: list[str]) -> int:
         template = json.loads(args.task_template.read_text())
         task = wheel_task(template, args.bundle_path, args.deployment_path)
         backend = DatabricksJobs(
-            None, JsonFactories(task), plan.prefix, plan.jobs, plan.schedules
+            None,
+            JsonFactories(task),
+            plan.prefix,
+            plan.jobs,
+            plan.schedules,
+            # Without it Databricks runs a job as whoever created it.
+            job_settings={"run_as": {"service_principal_name": application_id(plan)}},
         )
         print(json.dumps(backend.definitions(), indent=2, sort_keys=True))
         return 0

@@ -343,8 +343,8 @@
       ],
       "gaps": [
         "The Databricks backend ran on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): create and reset of jobs, an idempotent start (the token returns the same run), a serverless notebook-free python run with the run key and starter read back, cancel, and an unknown run answered as none. Serverless needs job-level `environments`, passed as `job_settings`. A job runs as its creator; `run_as` an app's service principal is refused (PERMISSION_DENIED) unless the creator holds `servicePrincipal.user` on it, which the app's creator does not get automatically",
-        "The Databricks job entry point (`batten-databricks job`, a wheel task) and its service-principal admission are untested against a workspace and the generated worker: no job ran as a service principal (empty service-principal email unverified)",
-        "Declared hooks are banned on Databricks, so deployed apps start runs only from schedules or operators",
+        "The Databricks job entry point (`batten-databricks job`, a wheel task) and its service-principal admission have not run on a workspace: no job ran as a service principal (empty service-principal email unverified). The entry point refuses a process that is not the bound principal",
+        "Declared hooks on Databricks need operator bindings and the permission ledger, which then starts runs from a hook; no workspace run has done it",
         "Local runs are one admitted operation, bounded by the host's per-call timeout",
         "A recurring local schedule needs a running host or a script that calls the supervisor's tick; no cron command exists",
         "Owner confirmation of a schedule (confirmation_required) is not implemented",
@@ -1195,7 +1195,7 @@
       ],
       "gaps": [
         "The providers are tested against fakes of the wire formats, not the live services",
-        "Token budgets are counted in memory unless the Databricks host's stores binding lists `model` (tested on local PostgreSQL 18, `tests/stores/test_model_spend.py`, not on Lakebase); the pre-call estimate is characters divided by four",
+        "Token budgets are counted in memory unless the Databricks host's stores binding lists `model` (tested on local PostgreSQL 18, `tests/stores/test_model_spend.py`, and on the dev workspace's Lakebase on 2026-12-15); the pre-call estimate is characters divided by four",
         "Structured output is checked against a small JSON Schema subset (type, properties, required, items, enum, additionalProperties)",
         "Text completion only: no embeddings, streaming, tool use or images",
         "The host must supply each provider key from batten.secrets"
@@ -1442,6 +1442,7 @@
       ],
       "gaps": [
         "Graph store not built",
+        "On 2026-12-15 the single-identity store tests (the audit record, model spend and the agent store included) passed on the dev workspace's Lakebase in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`). UMF still refuses to install its tables there, so the tables tests do not pass",
         "Probed on the dev workspace (2026-12-08) from a serverless job: migrate as the workspace identity, a ConnectionSource over verify-full (it needs `sslrootcert` naming the operating system bundle; `sslrootcert=system` fails with psycopg's bundled libpq), a fresh credential per connection across three connection lifetimes with no prepared statements, the first call after the endpoint suspended, and the permissions ledger round trip. The project must be created with `pg_version` 18, which Lakebase accepts. The store tests ran on the dev workspace's Lakebase (2026-12-09, serverless job, PostgreSQL 18, one identity, a database per test): messaging, notify, realtime, vector, service binding, platform ledger and the concurrency suite. Across five runs the suite passed whenever every test database was ready: 59 passed on the last run. Earlier runs lost one to six connection-heavy tests each, always while setting up a database created for that test (`StoreUnavailable`, `SSL connection has been closed unexpectedly`). The cause is the first connection to a just-created database: 2 of 50 took about 15 s, the stores' default acquire timeout is 5 s, and the server itself is not the limit (`max_connections` 225, 128 simultaneous connections accepted). The fixture now connects once, with retries, before a test starts. A store that opens a pool on a new database right after creating it should allow for that wait. Not run there: the ledger integrity tests (they forge rows as a superuser) and the provisioning, privilege and migration tests (they need a separate provisioner login). The same store tests (52 across messaging, notify, realtime, vector, service binding, platform ledger and concurrency) then passed as a Databricks App's service principal (2026-12-09; `scripts/workspace_apps.py --pytest`): the App's Python 3.11 image, a login that cannot CREATE DATABASE until the Lakebase role API grants CREATEDB, and a template database a serverless job migrates for it. Relational UMF tables are still refused on Lakebase (DocumentDrivenDX/umf#201)."
       ]
     },

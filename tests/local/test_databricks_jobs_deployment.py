@@ -353,6 +353,8 @@ def test_definitions_command_prints_one_job_per_declaration(
         "batten-example.job.import",
         "batten-example.schedule.nightly",
     }
+    for definition in printed.values():
+        assert definition["run_as"] == {"service_principal_name": SP_ID}
     nightly = printed["batten-example.schedule.nightly"]
     assert nightly["schedule"] == {
         "quartz_cron_expression": "0 0 2 * * ?",
@@ -412,6 +414,9 @@ def test_job_command_runs_the_function_as_the_batch_identity_with_a_stable_key(
     monkeypatch.setenv("BATTEN_ENVIRONMENT_SHA256", approval)
     monkeypatch.setenv("BATTEN_POSTGRES_RESOURCE", "postgres:example/app")
     monkeypatch.setenv("BATTEN_AUDIT_DIRECTORY", str(tmp_path / "audit"))
+    monkeypatch.setattr(
+        "batten.hosting.databricks.__main__.workspace_user", lambda: SP_ID
+    )
     argv = [
         str(archive),
         str(directory),
