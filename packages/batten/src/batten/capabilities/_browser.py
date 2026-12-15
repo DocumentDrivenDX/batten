@@ -42,7 +42,8 @@ class BrowserWiring:
         self._binding, self._gate, self._capture = binding, gate, capture
         self.declaration = parse_declaration(declared) if declared is not None else None
         self._links = {
-            c.id: Link(c.host, c.secret_purpose is not None) for c in connections
+            c.id: Link(c.host, (c.secret_purpose or c.person_audience) is not None)
+            for c in connections
         }
 
     def admit(self) -> None:

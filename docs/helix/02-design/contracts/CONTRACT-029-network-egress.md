@@ -84,10 +84,13 @@ Place a list at `CapabilityRequirement.settings.connections` with parent interfa
 
 - `host` is one exact DNS name. No wildcards, no IP literals, no port other than 443.
 - `methods` is a non-empty subset of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`.
-- `auth` is absent or a secret reference from `batten.secrets/1`. The host adds the
+- `auth` is absent, a person's token (below) or a secret reference from `batten.secrets/1`. The host adds the
   credential as `Authorization: Bearer <value>`; the application never sees it. A connection with `auth` requires the
-  secrets capability and admission refuses it otherwise. The signed-in person's own token in place
-  of a secret is designed in CONTRACT-017 and not built.
+  secrets capability and admission refuses it otherwise. `auth: {person: {audience}}` sends the
+  signed-in person's own token for that audience instead, under the rules in CONTRACT-017. The
+  operator approves each pair of audience and host (`Caps.person_hosts`, or
+  `egress/person/<audience>@<host>` in the ledger), and `EgressBinding.person` supplies the token.
+  Only the Databricks host has a source for it.
 - `limits` may lower, never raise, the host's timeout and response-size caps.
 
 ### Rules the host enforces
@@ -119,6 +122,7 @@ strings, headers and bodies are not captured.
 | Connection not declared | `unknown_connection` | No |
 | Method not declared | `method_not_allowed` | No |
 | Scope closed or expired | `permission_denied` | No |
+| Person's token asked for, and nobody is signed in or there is none for the audience | `permission_denied` | No |
 | Redirect off host | `egress_refused` | No |
 | Name resolves to a non-public address | `egress_refused` | No |
 | Total time over `timeout_ms`, or size cap | `egress_limit` | Caller decides |

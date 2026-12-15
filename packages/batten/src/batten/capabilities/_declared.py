@@ -100,22 +100,32 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
 
 
 def _egress(declared: Declared) -> list[Draft]:
-    found: list[Draft] = []
+    """One request for each host, and one for each credential that goes to it, however many
+    connections name them. The approver sees every method and the widest limits asked for."""
+    found: dict[str, Draft] = {}
+    by_host: dict[str, list[ConnectionSpec]] = {}
     for spec in declared.connections:
-        params: dict[str, object] = {"methods": sorted(spec.methods)}
-        if spec.timeout_ms is not None:
-            params["timeout_ms"] = spec.timeout_ms
-        if spec.response_bytes is not None:
-            params["response_bytes"] = spec.response_bytes
-        found.append(Draft(f"egress/host/{spec.host}", params, True, "external"))
-        if spec.secret_purpose is not None:
-            key = f"secrets/send/{spec.secret_purpose}@{spec.host}"
-            drawn: dict[str, object] = {
-                "purpose": spec.secret_purpose,
-                "host": spec.host,
-            }
-            found.append(Draft(key, drawn, True, "credential"))
-    return found
+        by_host.setdefault(spec.host, []).append(spec)
+    for host, specs in by_host.items():
+        params: dict[str, object] = {
+            "methods": sorted(frozenset[str]().union(*(s.methods for s in specs)))
+        }
+        for name in ("timeout_ms", "response_bytes"):
+            asked = [getattr(s, name) for s in specs]
+            if None not in asked:
+                params[name] = max(asked)
+        key = f"egress/host/{host}"
+        found[key] = Draft(key, params, True, "external")
+        for spec in specs:
+            for key, name, value in (
+                ("secrets/send", "purpose", spec.secret_purpose),
+                ("egress/person", "audience", spec.person_audience),
+            ):
+                if value is not None:
+                    pair = f"{key}/{value}@{host}"
+                    drawn: dict[str, object] = {name: value, "host": host}
+                    found[pair] = Draft(pair, drawn, True, "credential")
+    return list(found.values())
 
 
 def _jobs(declared: Declared) -> list[Draft]:

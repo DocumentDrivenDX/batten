@@ -63,6 +63,38 @@ to the hosts that may receive it. Admission refuses a host that is not approved 
 whose purpose is not paired with the connection's host, so a declaration cannot aim a bound
 secret at a server of its own choosing.
 
+### Call a service as the signed-in person
+
+A connection may carry the person's own token in place of a secret:
+
+```json
+{"id": "crm", "host": "crm.example.com", "methods": ["GET"],
+ "auth": {"person": {"audience": "crm"}}}
+```
+
+The audience is a name. On the Databricks host the operator says how to get a token for it:
+
+```python
+from batten.hosting.databricks._egress import PersonExchange, egress_binding
+
+async def crm_token(forwarded: str) -> str | None:
+    ...   # trade the person's Databricks token at your identity provider; None if it has none
+
+DatabricksBindings(
+    egress=egress_binding(),
+    person_exchange=PersonExchange({"crm": crm_token}, workspace="my-workspace.example.com"),
+)
+```
+
+The audience `databricks-workspace` needs no exchange. It sends the forwarded token itself, to the
+host named in `workspace` only. The ledger asks for `egress/person/<audience>@<host>` as well as
+the host, and a credential needs two approvers.
+
+A call with nobody signed in, such as a job's, or with no token for the audience, is refused as
+`permission_denied` and nothing is sent. It never uses a secret or the application's own identity
+instead. The local host has no source of these tokens, so it refuses a release that declares one
+unless you give `EgressBinding` a `person` of your own.
+
 ## In a host
 
 ```python

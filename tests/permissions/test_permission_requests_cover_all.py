@@ -140,3 +140,35 @@ async def test_revoking_the_graph_write_stops_writes_but_not_reads(tmp_path: Pat
         await work.apply([PutNode("person", "kim", {}, ABSENT)], request_id="k2")
     assert denied.value.code == "permission_denied"
     assert (await work.get_node("person", "sam")) is not None
+
+
+def test_connections_to_one_host_share_its_request():
+    def connection(id: str, methods: list[str], auth: object, **limits: int):
+        more = {"limits": limits} if limits else {}
+        return {"id": id, "host": "a.example.com", "methods": methods, **more} | (
+            {"auth": auth} if auth else {}
+        )
+
+    person = {"person": {"audience": "crm"}}
+    drafts = permission_drafts({
+        "connections": [
+            connection("read", ["GET"], person, timeout_ms=100, response_bytes=9),
+            connection("write", ["POST"], person, timeout_ms=200),
+            connection("app", ["GET"], {"secret": {"purpose": "crm"}}, timeout_ms=50),
+        ]
+    })
+    assert {d.key: (dict(d.params), d.risk) for d in drafts} == {
+        "egress/host/a.example.com": (
+            {"methods": ["GET", "POST"], "timeout_ms": 200},
+            "external",
+        ),
+        "egress/person/crm@a.example.com": (
+            {"audience": "crm", "host": "a.example.com"},
+            "credential",
+        ),
+        "secrets/send/crm@a.example.com": (
+            {"purpose": "crm", "host": "a.example.com"},
+            "credential",
+        ),
+    }
+    assert len(drafts) == 3

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
-from batten.contracts import ExecutionScope
+from batten.contracts import Actor, ExecutionScope
 from batten.governed import (
     Catalog,
     GovernedError,
@@ -15,13 +15,17 @@ from batten.governed import (
 from batten.graph import Graph, GraphError, GraphSpec, create_graph
 from batten.messaging import Messaging, MessagingError, Requirement, create_messaging
 from batten.model import AliasSpec, ModelError, Models, create_models
+from batten.network.egress import Authority as EgressAuthority
+from batten.network.egress import ConnectionSpec, Egress, Permit, create_egress
 from batten.notify import ChannelSpec, Notifications, NotifyError, create_notify
 from batten.realtime import ChannelSpec as RealtimeSpec
 from batten.realtime import Realtime, RealtimeError, create_realtime
+from batten.secrets import Secrets
 from batten.vector import CollectionSpec, VectorError, Vectors, create_vectors
 
 from ._authority import Capture, ScopeAuthority, ScopeGate
 from ._bindings import (
+    EgressBinding,
     GovernedBindingConfig,
     GraphBindingConfig,
     MessagingBindingConfig,
@@ -32,6 +36,37 @@ from ._bindings import (
 )
 
 UNAVAILABLE = "capability_unavailable"
+
+
+def egress(
+    specs: Sequence[ConnectionSpec],
+    binding: EgressBinding | None,
+    secrets: Secrets | None,
+    authority: EgressAuthority | None,
+    gate: Callable[[], bool],
+    permit: Permit | None,
+    actor: Actor | None,
+) -> Egress:
+    """`actor` is whose token a connection may carry; None at admission, when nobody asks."""
+    if binding is None:
+        return Egress({})
+    tokens = binding.person
+
+    async def person(audience: str, host: str) -> str | None:
+        if tokens is None or actor is None or actor.kind != "person":
+            return None
+        return await tokens.token(actor, audience, host)
+
+    return create_egress(
+        specs,
+        binding.transport,
+        binding.caps,
+        secrets,
+        authority,
+        gate,
+        permit,
+        None if tokens is None else person,
+    )
 
 
 def vectors(

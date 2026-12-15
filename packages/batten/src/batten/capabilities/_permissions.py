@@ -3,7 +3,7 @@ permissions at admission, and check the ledger at every call."""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 
 from batten.jobs import ScheduleSpec
@@ -127,12 +127,18 @@ class PermissionGuard:
         key = f"secrets/use/{purpose}"
         return key not in self._keys or await self._live.allowed(key)
 
-    async def egress(self, host: str, purpose: str | None) -> bool:
-        if not await self._live.allowed(f"egress/host/{host}"):
-            return False
-        if purpose is None:
-            return True
-        return await self._live.allowed(f"secrets/send/{purpose}@{host}")
+    async def egress(
+        self, host: str, purpose: str | None, audience: str | None
+    ) -> bool:
+        needed = [f"egress/host/{host}"]
+        if purpose is not None:
+            needed.append(f"secrets/send/{purpose}@{host}")
+        if audience is not None:
+            needed.append(f"egress/person/{audience}@{host}")
+        for key in needed:
+            if not await self._live.allowed(key):
+                return False
+        return True
 
 
 def _agent_key(parts: list[str]) -> str | None:
@@ -142,6 +148,16 @@ def _agent_key(parts: list[str]) -> str | None:
     if len(parts) == 4 and parts[1] == "tool":
         return f"agent/tool/{parts[2]}/{parts[3]}"
     return None
+
+
+def _paired(keys: Iterable[str], prefix: str) -> dict[str, frozenset[str]]:
+    """`<prefix><name>@<host>` keys as the hosts each name may go to."""
+    found: dict[str, set[str]] = {}
+    for key in keys:
+        if key.startswith(prefix):
+            name, _, host = key.removeprefix(prefix).partition("@")
+            found.setdefault(name, set()).add(host)
+    return {name: frozenset(hosts) for name, hosts in found.items()}
 
 
 class PermissionRuntime:
@@ -194,7 +210,8 @@ class PermissionRuntime:
     def egress(
         self, binding: EgressBinding | None, declared: Declared
     ) -> EgressBinding | None:
-        """Hosts and secret-to-host pairs come from approved grants, never from the binding."""
+        """Hosts, and the hosts each secret and each person's token may go to, come from
+        approved grants, never from the binding."""
         grants = self._binding.grants if self._binding else None
         if grants is None or binding is None:
             return binding
@@ -202,11 +219,6 @@ class PermissionRuntime:
         hosts = frozenset(
             k.split("/", 2)[2] for k in approved if k.startswith("egress/host/")
         )
-        paired: dict[str, set[str]] = {}
-        for key in approved:
-            if key.startswith("secrets/send/"):
-                purpose, _, host = key.split("/", 2)[2].partition("@")
-                paired.setdefault(purpose, set()).add(host)
         for spec in declared.connections:
             item = approved.get(f"egress/host/{spec.host}")
             allowed = item.params.get("methods") if item else None
@@ -215,7 +227,8 @@ class PermissionRuntime:
         caps = replace(
             binding.caps,
             approved_hosts=hosts,
-            secret_hosts={p: frozenset(h) for p, h in paired.items()},
+            secret_hosts=_paired(approved, "secrets/send/"),
+            person_hosts=_paired(approved, "egress/person/"),
         )
         return replace(binding, caps=caps)
 

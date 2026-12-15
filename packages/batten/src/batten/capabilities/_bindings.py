@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Protocol
 
+from batten.contracts import Actor
 from batten.governed import Credentials, Executor
 from batten.graph import Backend as GraphBackend
 from batten.jobs import Backend as JobsBackend
@@ -73,10 +75,23 @@ class NotifyBindingConfig:
     ledger: SendLedger = field(default_factory=MemorySendLedger)
 
 
+class PersonTokens(Protocol):
+    """The signed-in person's own token for another service (CONTRACT-017)."""
+
+    async def token(self, actor: Actor, audience: str, host: str) -> str | None:
+        """`actor`'s token for `audience`, to send to `host` only. None when the actor is not
+        a signed-in person or there is no token for that audience."""
+        ...
+
+
 @dataclass(frozen=True)
 class EgressBinding:
+    """Operator configuration. Without `person`, a connection that asks for the signed-in
+    person's token is refused at admission."""
+
     transport: Transport
     caps: Caps = Caps()
+    person: PersonTokens | None = None
 
 
 @dataclass(frozen=True)
