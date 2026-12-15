@@ -82,6 +82,7 @@ Owner is the repository that changes. "Path" says whether the goal waits for it.
 | Whether pgvector's own functions pass UMF's privilege check | batten, in R5 | Unproved |
 | A graph served by a deployed host; `umf-weft` 0.4.59 to 0.4.62 and `umf-truss` 0.0.58 to 0.1.1 | batten | Not shown; pins lag |
 | `umf-migration-runtime` is attached to the UMF GitHub release, not on PyPI | UMF | Works; an operator downloads it |
+| `umf-access[generated]` pins `umf-access-generated-executor`, which is not on PyPI, so batten's `lintel` extra cannot be installed from an index | UMF | Not published |
 | MCP tool sources | Tether | Deferred |
 | The local host never exits on Ctrl-C while a page is open | batten | In work |
 | The evaluation runner creates the session itself and its setup hook gets no session id; it has no checks for a refused tool, forbidden reply text or citations | batten | Not built; smallest step is to pass the session id to setup |
