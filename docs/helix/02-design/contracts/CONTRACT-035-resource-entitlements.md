@@ -94,7 +94,7 @@ Interface `{id: batten.entitlements, version: '1'}`. The settings are:
 | `kinds[].resolve` | A declared query operation that, given an id, returns `{id, parent_id?}` read from the record. Required when the kind has a parent |
 | `actions` | The action names the application uses, `[a-z][a-z0-9_]{0,62}` |
 | `grants` | The UMF record holding entitlement rows (below), default `entitlements` |
-| `reasons` | Optional extra refusal reasons the application may return from its own policy hook, closed set |
+| `held_action` | The action required on every held resource at every agent gate, default `read` |
 
 An operation may declare the resource it acts on in its manifest entry:
 
@@ -129,14 +129,16 @@ member, or an administrator excludes someone.
 decide(actor, action, kind, id) -> Decision(allowed, reason)
 ```
 
-1. **Subjects.** The actor's subject, plus the actor's groups as the host's identity provider
-   reports them:
+1. **Subjects.** A set of typed pairs: `(person, <actor's subject>)`, plus `(group, <id>)` for
+   each group the host's identity provider reports for the actor:
    - verified workspace groups on Databricks (`hosting/databricks/identity.py`, `effective`);
    - the roster's groups locally.
 
    A batch actor is decided by its declared job grants, not by this table.
-2. **Matching.** A row matches when its subject is one of these, its action equals the action or
-   is `*`, its kind equals the kind, its id equals the id or is `*`, and it has not expired.
+2. **Matching.** A row matches when the pair `(subject_kind, subject)` is in that set. Both parts
+   must match, so a person whose subject equals a group's id never matches that group's rows. Its
+   action must also equal the action or be `*`, its kind must equal the kind, its id must equal
+   the id or be `*`, and it must not have expired.
 3. **Containers.** The resource's parent chain, obtained through `resolve`, is checked too. A row on
    an ancestor applies to its descendants. A `deny` anywhere in the chain wins.
 4. **Outcome.**
@@ -163,39 +165,43 @@ A plain call carries no held scope. The held-scope comparison is the agent bindi
 
 ### Binding to Tether (CONTRACT-033)
 
-`batten.tether` composes Tether's `Policy` as follows: the ledger, then the agent's roles for
-starting a session, then the application's `authorize` hook, then deny (CONTRACT-033). Entitlements
-add no step of their own. When an application declares `batten.entitlements`, the binding installs
-an entitlement check in the application-hook position, ahead of any hook the application also
-supplies.
+`batten.tether` calls the application's optional `authorize(AgentRequest) -> bool` hook:
+- at every Tether gate, with Tether's action and resource and the session's held scope;
+- before every tool dispatch, with action `dispatch`, the agent, the operation and the validated
+  arguments.
 
-There are two places to check, because Tether's `call_tool` `AuthzRequest` carries the tool name
-and not its arguments:
+Without a hook, what the ledger and the agent's roles allow (checked at every model step) is
+allowed. A hook that raises is a denial, never an allow.
 
-- **In the policy (session level).** For every action, the check confirms that the actor is still
-  entitled to each resource in `AuthzRequest.held`, for example the workspace a session is pinned
-  to. Refusals use Tether's own reason codes, because Tether turns any other reason into
-  `policy_reason_invalid`:
+When an application declares `batten.entitlements`, batten installs the entitlement check as this
+hook, ahead of the application's own hook if it supplies one. Both must return true. The check
+answers in two ways.
 
-  | Batten reason | Tether reason |
-  | --- | --- |
-  | `not_entitled`, `excluded` | `policy_denied` |
-  | a missing held scope | `scope_required` |
-  | `entitlement_unavailable` | `policy_unavailable` |
+**Held scope, at every gate.** The actor must still hold an action on every resource in `held`
+(for example the workspace a session is pinned to). The action required on held resources is
+fixed:
 
-- **In `before_call` (record level).** The batten provider's `before_call` hook sees the validated
-  tool arguments and the session's held scope. For a tool whose operation declares `resource`, it:
-  1. reads the id from the arguments;
-  2. resolves the record as the actor through the kind's `resolve`;
-  3. compares the resolved parent chain with the held scope;
-  4. calls `decide`.
+| Tether action | Action checked on each held resource |
+| --- | --- |
+| `read_session`, `read_call_payload`, `call_model`, `retrieve`, `call_tool`, `approve`, `resume`, any other | `held_action` from the settings, default `read` |
+| `dispatch` | `held_action` on each held resource, then the operation's declared action on the record (below) |
 
-  This runs on every call, so a revocation between two calls takes effect at the second (SD-010
-  section 4). A refusal is Tether `Refusal` `x.batten.<reason>` (`outside_scope`, `not_entitled`,
-  `excluded`, `resource_required`, `entitlement_unavailable`), and nothing is invoked.
-  `Host.invoke` would check the same resource again if the call went ahead.
+A refusal here is a Tether policy refusal, so it reads `policy_denied`, or `policy_unavailable` when
+the check failed. **Revoking the held scope therefore always shows as `policy_denied`**, at the
+next gate, which is the next model step or tool call.
 
-The batten reason is always kept in the host's `Observations` frame.
+**The record, at dispatch only.** For a tool whose operation declares `resource`, the check:
+1. reads the id from the arguments;
+2. resolves the record as the actor through the kind's `resolve`;
+3. compares the resolved parent chain with the held scope (`outside_scope`);
+4. calls `decide` on the record (`not_entitled`, `excluded`).
+
+This refusal concerns only the record, while the held scope is still valid. The provider returns
+it as Tether `Refusal` `x.batten.denied`, because the hook is boolean. Nothing is invoked.
+
+Every refusal writes the batten reason (`outside_scope`, `not_entitled`, `excluded`,
+`resource_required`, `entitlement_unavailable`) to the `Observations` frame. `Host.invoke` would
+check the same record again if the call went ahead.
 
 ### Rules
 
@@ -243,17 +249,20 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
 5. **Missing input.** A missing id input refuses `resource_required`.
 6. **Scope from data, on a test kind with a parent.** `item` in `workspace`, in an agent session
    holding `workspace:A`:
-   - a tool call on an item whose record says workspace `B` is refused in `before_call` with
-     `x.batten.outside_scope`, even when the arguments claim `A`, and nothing is invoked;
-   - after the allow row on `A` is removed, the next tool call is refused
-     `x.batten.not_entitled`.
-7. **Tether binding.** A session whose held workspace loses its allow row is refused
-   `policy_denied` at the next action, and the audit frame carries `not_entitled`.
-8. **Plain call.** The same operation called from the browser, with no held scope, is decided by
+   - a tool call on an item whose record says workspace `B` is refused at dispatch with
+     `x.batten.denied` (audit `outside_scope`), even when the arguments claim `A`, and nothing is
+     invoked;
+   - a tool call on an item in `A` that has a deny row of its own is refused at dispatch with
+     `x.batten.denied` (audit `excluded`), while the session goes on.
+7. **Held-scope revocation.** After the allow row on `A` is removed, the next gate (a model step or
+   a tool call) is refused `policy_denied`, and the audit frame carries `not_entitled`.
+8. **Subject kinds.** A person whose subject equals the id of a group with an allow row is refused
+   `not_entitled`.
+9. **Plain call.** The same operation called from the browser, with no held scope, is decided by
    entitlements alone. A refusal is `not_entitled` in the operation outcome.
-9. **Empty grants.** A Databricks deployment with no grants refuses every operation except the
+10. **Empty grants.** A Databricks deployment with no grants refuses every operation except the
    snapshot.
-10. **Backstop.** A direct table read through `TablePort` returns only rows the access record
+11. **Backstop.** A direct table read through `TablePort` returns only rows the access record
     permits.
 
 ## Who needs it
@@ -271,3 +280,5 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
    profile version? Deployments that rely on empty grants would stop working.
 3. Should the entitlement rows live in each application's schema (this contract) or in the host's
    store schema (ADR-021), shared by every application on the host?
+4. Should the application hook return a reason as well as a boolean, so a refusal at dispatch can
+   read `x.batten.<reason>` instead of `x.batten.denied`? Today the reason is in audit only.

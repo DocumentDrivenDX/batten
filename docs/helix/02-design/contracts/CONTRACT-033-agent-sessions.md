@@ -192,17 +192,30 @@ anyway. An agent with no `states` gets none of these hooks.
 
 ### Policy composition
 
-Tether's `Policy.authorize` is one batten function. The first refusal wins:
-1. the permission ledger: `agent/session`, `agent/tool` and `model/alias`;
-2. the agent's `roles`, for starting a session;
-3. the application's `authorize(request) -> Decision` hook, when supplied. When the application
-   declares resource entitlements (CONTRACT-035, proposed), their check is installed here, ahead of
-   the application's own hook;
-4. deny.
+Tether's `Policy.authorize` is one batten function (`BattenPolicy`). The batten provider handles
+what Tether's request cannot name. The first refusal wins:
+1. a request without a host actor (`denied`);
+2. the permission ledger:
+   - `model/alias/<alias>` on every model call (policy);
+   - `agent/session/<agent>` at every model step (provider);
+   - `agent/tool/<agent>/<operation>` at every dispatch (provider);
+3. the agent's `roles`, at every model step (provider);
+4. the application's `authorize(AgentRequest) -> bool` hook, when supplied:
+   - for every Tether gate;
+   - before every dispatch, with action `dispatch`, the agent, the operation and the validated
+     arguments, so a record-level rule reads the record as the actor (SD-010 section 4);
+5. deny on anything that raises.
 
-A policy that raises is a denial. Record-level entitlement checks run in the batten provider's
-`before_call` hook, which sees the tool arguments and the held scope, because Tether's `call_tool`
-request carries only the tool name (CONTRACT-035).
+A policy that raises is a denial. Without an application hook, what the ledger and roles allow is
+allowed. The host gate and the operation's own identity check still apply at `Host.invoke`.
+
+Tether keeps only its fixed policy reasons, so a policy refusal reads `policy_denied` or
+`policy_unavailable` there. A provider refusal keeps the batten reason as `x.batten.<reason>`. The
+audit frame carries the batten reason either way.
+
+When the application declares resource entitlements (CONTRACT-035, proposed), batten installs their
+check as this hook, ahead of the application's own. Otherwise resource rules belong to the
+application's hook and to its row policies.
 
 ### Audit
 
