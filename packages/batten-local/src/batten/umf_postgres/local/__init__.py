@@ -5,14 +5,16 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import psycopg
 from batten.contracts import Identity
+from batten.entitlements import EntitlementRow
 from batten.umf_postgres import NativeBinding, UmfTableProvider, create_umf_provider
+from batten.umf_postgres.entitlement_rows import batch_subjects, read_as_batch
 from opentelemetry.trace import TracerProvider
 from pgserver.postgres_server import get_server
 
@@ -123,7 +125,7 @@ class LocalTables:
         metadata = self.metadata
         settings = SessionPolicy(
             metadata["people"],
-            {},
+            batch_subjects(metadata),
             metadata["bundle"]["configuration"]["schema"],
             catalog_only=True,
         )
@@ -143,6 +145,12 @@ class LocalTables:
                 outcome_secret=material[32:],
             ),
         )
+
+    async def entitlement_rows(
+        self, table: str, subjects: Collection[str], ids: Collection[str]
+    ) -> list[EntitlementRow]:
+        """Rows of the application's entitlement record, read as its batch role."""
+        return await read_as_batch(self._session, self.metadata, table, subjects, ids)
 
     @property
     def subjects(self) -> dict[str, str]:
