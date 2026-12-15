@@ -589,7 +589,10 @@ batten = EmbeddedHost.from_environment(
   (`selection_kinds` is left out of the bundle). The standalone command line takes no bindings, so
   such an application is embedded.
 
-#### Jobs over UMF tables
+`batten.hosting.databricks.embedded` also exports `AgentOperator` and `serving_alias`. This ran on
+local PostgreSQL 18 only.
+
+### Jobs over UMF tables
 
 Name each operation that may run as a job function with `--job-operation` when you prepare the
 release. The manifest then holds `job: true` for it. A job or schedule with any other function is
@@ -610,9 +613,6 @@ map of people:
   `BATTEN_HOST_MATERIAL`, to the App's value. Neither may be a task parameter.
 - **The login.** An installation has one runtime login, so run the jobs as the App's own service
   principal. An operator runs `tables-migrate --login ROLE --grant-batch` for it once.
-
-`batten.hosting.databricks.embedded` also exports `AgentOperator` and `serving_alias`. This ran on
-local PostgreSQL 18 only.
 
 ## Reference
 
