@@ -143,7 +143,12 @@ class FabricatedDesk:
         last = request.messages[-1]
         if last.role == "user":
             return calling("list", {})
-        rows = json.loads(last.content)["rows"]
+        read = json.loads(last.content)
+        if "rows" not in read:  # the answer to a change, after the reviewer approved it
+            return ModelResponse(
+                content="The decision is recorded.", finish_reason="stop"
+            )
+        rows = read["rows"]
         pending = [r for r in rows if r["state"] == "pending"]
         if prompt.startswith("Approve") and pending:
             row = pending[0]

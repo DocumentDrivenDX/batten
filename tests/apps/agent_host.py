@@ -8,28 +8,55 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
 
 from agent_support import Frames, binding
 from approval_desk.agent import FACTS, MODEL_SETTINGS, SETTINGS
 from approval_desk.cli import application
+from batten.agent import parse_agents
 from batten.capabilities import ModelBindingConfig
 from batten.contracts import Actor
 from batten.hosting.local import LocalRuntime, LocalSettings
-from batten.model import AliasBinding, Budget
-from batten.tether import AgentRuntime, HostAuthenticator, TetherBackend, mount_api
+from batten.model import AliasBinding, Budget, parse_aliases
+from batten.tether import (
+    AgentRuntime,
+    HostAuthenticator,
+    TetherBackend,
+    declared_grants,
+    mount_api,
+)
 from desk_evals import FabricatedDesk
 from starlette.requests import Request
+from tether.client import ModelRequest, StreamItem, TextDelta
+from tether.models.testing.scripted import observe_fixture, prepare_fixture
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+class StreamingDesk(FabricatedDesk):
+    """The fabricated desk model, streaming each answer word by word, slowly enough that the
+    page shows provisional text before the turn completes."""
+
+    async def _stream(self, request: ModelRequest) -> AsyncIterator[StreamItem]:
+        response = self.answer(request)
+        identity = await prepare_fixture(request)
+        for index, word in enumerate(response.content.split()):
+            yield TextDelta(text=word if index == 0 else " " + word, identity=identity)
+            await asyncio.sleep(0.3)
+        await observe_fixture(request, identity, response, self.provider)
+        yield response
+
+
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
 
 
 async def main(data: Path, port: int, assets: Path) -> None:
+    aliases = parse_aliases(MODEL_SETTINGS)
     models = ModelBindingConfig({
         "assistant": AliasBinding(
-            "fabricated-model", TetherBackend(FabricatedDesk()), Budget(10**6)
+            "fabricated-model", TetherBackend(StreamingDesk()), Budget(10**6)
         )
     })
     definition = replace(
@@ -48,9 +75,11 @@ async def main(data: Path, port: int, assets: Path) -> None:
         operations=local.application.operations,
         settings=SETTINGS,
         model=models,
+        aliases=aliases,
         capture=Frames(),
         binding=binding(),
-        guard=local.capabilities.permissions.operation_guard,
+        guard=local.capabilities.permissions.operation_guard
+        or declared_grants(parse_agents(SETTINGS), aliases),
         facts=FACTS,
     )
     identities, memberships = local.identities, local.application.memberships
