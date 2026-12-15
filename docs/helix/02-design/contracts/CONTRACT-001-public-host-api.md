@@ -227,7 +227,7 @@ frame. What the host knows beyond those arguments travels in a context variable
   value starts a local trace. `tracestate` and baggage are not read.
 - *Ingress denials.* The local host records a request with no session, a request sent for
   another person, and an unknown login as `identity:refused` with the reason. Each reason
-  is limited to 10 frames a minute; the tenth says `limit_reached`, and the next frame after
+  is limited to 10 frames a minute for the host, across all its routes; the tenth says `limit_reached`, and the next frame after
   the minute says how many were `suppressed`.
 - *Export.* Only the operator's environment turns on export
   (`BATTEN_OTLP_ENDPOINT`, `BATTEN_OTLP_HEADERS`); an invalid value refuses the start.
@@ -238,7 +238,9 @@ frame. What the host knows beyond those arguments travels in a context variable
   changes an outcome. Each signal has a queue of 2048 frames. Statuses 429, 502, 503 and 504
   and network failures are retried with the same frames, so a collector may see a frame
   twice; any other failure drops the batch. The local log records when export starts
-  failing, when it resumes and how many frames were lost.
+  failing, when it resumes and how many frames were lost. A batch still being sent when the
+  host stops is stated as `in_flight`; if the send ends before the process does, one more
+  line says how.
 
 Not built: `traceparent` on outgoing calls, slots declared by a packaged bundle (its
 operations carry none), slots on frames that are not operation calls, metrics, and the

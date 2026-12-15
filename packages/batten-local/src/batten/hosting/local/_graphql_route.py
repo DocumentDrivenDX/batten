@@ -283,7 +283,7 @@ def _endpoint(
     execution, record, by_host = _adapter(host, exposure, symbols)
     schema = _schema(graphql, exposure)
 
-    denials = IngressDenials(host.services.observations)
+    denials = IngressDenials.shared(host)
 
     async def resolve_actor(request: Request) -> Actor | None:
         actor = identities.resolve(request.cookies.get("batten_local"))
@@ -472,6 +472,6 @@ def graphql_routes(
     except ImportError:
         return ()
     mounted = _endpoint(host, identities, exposure, max_response_bytes, symbols)
-    denials = IngressDenials(host.services.observations)
+    denials = IngressDenials.shared(host)
     checked = _session_checks(mounted, identities, denials)
     return (_ExactRoute("/api/graphql", app=checked),)

@@ -33,7 +33,7 @@ class Routes:
             assets,
             max_body_bytes,
         )
-        self.denials = IngressDenials(host.services.observations)
+        self.denials = IngressDenials.shared(host)
         self.operations = OperationIngress(
             host, max_body_bytes, api_digest=api_digest, scoped=scoped
         )
