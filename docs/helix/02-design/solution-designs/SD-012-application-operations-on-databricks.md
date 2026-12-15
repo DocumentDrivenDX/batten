@@ -65,6 +65,12 @@ preparation script writes the member from the same `tuple[Operation, ...]` the a
 the local host, plus one application-owned map from operation to roles. It names every operation
 that nobody may call.
 
+The manifest also gains an optional `entitlements` member: the `batten.entitlements` settings
+of CONTRACT-035 (kinds with parent and `resolve`, actions, `grants`, `held_action`). A bundle
+holds only the manifest and the model, so there is no other pinned place for them. It needs
+`operations`, because `resolve` is one of them. The host reads the entitlement rows through
+`HostedTables` as the application's batch actor, since such a release has no worker.
+
 When `operations` is present:
 
 1. The host's operation list is exactly this list. Hooks, grants, capability settings, agents and
@@ -91,6 +97,11 @@ execution: Callable[[TablePort, Mapping[str, str]], Execution] | None = None
 - The host calls it once at start, with the same two arguments the local host passes. The table
   port is the person-only one of #114 over `HostedTables`: every table call runs as the person who
   made the request, under UMF's row rules, inside the host's connection limit.
+- The second argument has the meaning it has on the local host: it maps each native database
+  identity to a person's subject, so the execution can turn the owner stored in a row into a
+  person. It covers everyone on the roster, and a job process receives the same map.
+- `AgentOperator` and `serving_alias` are exported from `batten.hosting.databricks.embedded`, with
+  `DatabricksBindings`, so an application imports no private module.
 - Each call goes through `Host.invoke` as today: identity, the role grant from the manifest,
   CONTRACT-035 when the operation declares `resource`, the audit record before the effect, then the
   execution. The execution never sees a call the host refused.
@@ -109,6 +120,11 @@ actor nothing it may do. With `operations` it has:
   name.
 - It runs as the application's batch actor through the same execution. The batch actor's table
   access is #114's: only the commands listed in `batch_tables`, through a hook.
+- A read listed in `batch_tables` stays available to people through the execution, each under
+  their own row rules. A listed write stays refused to every person. This changes #114, which
+  refuses both; a page and a scheduled run may then share one read command.
+- The job process binds the jobs capability when the release declares it, so a job function may
+  start another declared job function.
 - An application with hooks starts the run from its own entry point with its bindings, `execution`
   included (the embedded job entry, in work). Everything the stock job command enforces still
   holds.
@@ -124,6 +140,10 @@ reader.
 - It runs as the person of the session, never as the application, and each query is recorded.
 - It is available on every request the runtime builds, so the functions can be written before the
   host exists and need no web request.
+- It needs neither a live request nor the person's token, because a table read as the person
+  uses the application's login. So it still works when a frame is described after the request has
+  ended. If the person is no longer admitted then, the query is refused and the frame is written
+  with its attributes omitted.
 - The existing time limits for the two functions include their queries.
 
 ## 3. Refusals
@@ -152,5 +172,8 @@ standalone host.
 ## 5. Not in this design
 
 - A prepared worker and an application's own operations in one release.
-- A table client for hooks that acts as the person.
+- A table client for hooks that acts as the person. The consumer does not need it: its hooks
+  and its execution come from one factory and share the table port the execution received.
+- Asking, from a job, whether another person is still admitted. It is a separate proposal and
+  waits for the owner.
 - A way for the host to prove that the execution implements every declared operation.
