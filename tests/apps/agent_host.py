@@ -29,15 +29,24 @@ from batten.tether import (
 )
 from desk_evals import FabricatedDesk
 from starlette.requests import Request
-from tether.client import ModelRequest, StreamItem, TextDelta
+from tether.client import ModelRequest, ModelResponse, StreamItem, TextDelta
 from tether.models.testing.scripted import observe_fixture, prepare_fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# Characters outside the basic plane before later words: Tether's offsets count code points.
+GREETING = "\U0001f44b Hello \U0001f468\u200d\U0001f4bb reviewer."
+
+
 class StreamingDesk(FabricatedDesk):
     """The fabricated desk model, streaming each answer word by word, slowly enough that the
     page shows provisional text before the turn completes."""
+
+    def answer(self, request: ModelRequest) -> ModelResponse:
+        if request.messages[-1].content == "Say hello.":
+            return ModelResponse(content=GREETING, finish_reason="stop")
+        return super().answer(request)
 
     async def _stream(self, request: ModelRequest) -> AsyncIterator[StreamItem]:
         response = self.answer(request)

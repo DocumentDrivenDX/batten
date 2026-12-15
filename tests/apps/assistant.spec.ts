@@ -65,6 +65,27 @@ test('an answer streams, a reload resumes and follows, and other people are kept
   expect(foreign).toBe(404);
 });
 
+test('text after an emoji is assembled whole, and a reset drops provisional text', async ({agent, browser}) => {
+  const blake = await assistant(browser, agent.url, 'blake');
+  const greeting = '\u{1f44b} Hello \u{1f468}\u200d\u{1f4bb} reviewer.';
+  const trace = await ask(blake, 'Say hello.');
+  streamed(trace, greeting);
+  for (const item of trace.filter(entry => entry.kind === 'delta')) {
+    expect(greeting.startsWith(item.text ?? '')).toBe(true);
+    expect(item.text).not.toMatch(/\p{Surrogate}/u);
+  }
+
+  // A stream that resets its attempt leaves no provisional text behind.
+  const event = (name: string, data: object): string => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+  await blake.route(/\/events\?/, route => route.fulfill({
+    contentType: 'text/event-stream',
+    body: 'retry: 600000\n\n' + event('reply_text', {attempt_id: 'a', offset: 0, text: 'Abandoned'}) + event('reply_reset', {attempt_id: 'a', reason: 'outage'}),
+  }));
+  await blake.reload();
+  await blake.waitForFunction(() => (window as unknown as {trace: Trace}).trace.some(item => item.text === 'Abandoned'));
+  await expect(blake.locator('#live')).toBeHidden();
+});
+
 test('the conversation is read past one page of history', async ({agent, browser}) => {
   const blake = await assistant(browser, agent.url, 'blake');
   const starts: string[] = [];

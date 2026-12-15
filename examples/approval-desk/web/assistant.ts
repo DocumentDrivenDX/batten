@@ -98,7 +98,8 @@ function show(): void {
 function delta(value: Delta): void {
   const offset = Number(value.offset);
   const before = replies.get(value.attempt_id) ?? '';
-  replies.set(value.attempt_id, before.slice(0, offset) + value.text);
+  // Offsets count code points, as Python does; a string's own slice counts UTF-16 units.
+  replies.set(value.attempt_id, Array.from(before).slice(0, offset).join('') + value.text);
   attempt = value.attempt_id;
   document.dispatchEvent(new CustomEvent('assistant-delta', {detail: replies.get(attempt)}));
   show();
