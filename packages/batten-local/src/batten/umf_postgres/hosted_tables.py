@@ -15,9 +15,11 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import psycopg
 from batten.contracts import Identity
+from batten.tables.batch import BatchDeclaration
 from psycopg import sql
 
 from . import NativeBinding, UmfTableProvider, create_umf_provider
+from .batch import UmfBatchTables
 from .hosted import HostedConnection
 
 if TYPE_CHECKING:
@@ -68,13 +70,17 @@ class HostedTables:
         model: Path,
         authority: Identity,
         material: bytes,
+        batch: BatchDeclaration | None = None,
     ):
         if len(material) != 64:
             raise ValueError("invalid host material")
         self.connection, self.model, self._material = connection, model, material
         self._session: AsyncSession | None = None
         self.metadata: dict[str, Any] = {}
-        self.provider: UmfTableProvider = create_umf_provider(self._native, authority)
+        self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
+        self.provider: UmfTableProvider = create_umf_provider(
+            self._native, authority, self.batch.operations
+        )
 
     async def open(self) -> None:
         from umf_access.unified import SessionIdentity, observe_table_head_async
@@ -95,6 +101,14 @@ class HostedTables:
             if db.info.server_version // 10000 != 18:
                 raise ValueError("PostgreSQL 18 required")
             self.metadata = read_installation(db)
+            for role in self.batch.registry(self.metadata["bundle"]).values():
+                if db.execute(
+                    "SELECT pg_has_role(current_user, %s, 'SET')", (role,)
+                ).fetchone() != (True,):
+                    raise ValueError(
+                        "the login may not act as the batch role; "
+                        "run tables-migrate --grant-batch"
+                    )
         digest = hashlib.sha256(self.model.read_bytes()).hexdigest()
         if digest != self.metadata["bundle"]["sourceDigest"]:
             raise ValueError("installed model differs; startup never migrates")
@@ -115,13 +129,13 @@ class HostedTables:
             self._connect,
             SessionPolicy(
                 metadata["people"],
-                {},
+                self.batch.registry(metadata["bundle"]),
                 metadata["bundle"]["configuration"]["schema"],
                 catalog_only=True,
             ),
         )
         self._session = session
-        return cast(
+        native = cast(
             NativeBinding,
             NativeTableBinding(
                 session,
@@ -132,12 +146,15 @@ class HostedTables:
                 outcome_secret=self._material[32:],
             ),
         )
+        self.batch.bind(native)
+        return native
 
     @property
     def subjects(self) -> dict[str, str]:
         return {role: subject for subject, role in self.metadata["people"].items()}
 
     async def aclose(self) -> None:
+        self.batch.bind(None)
         await self.provider.aclose()
 
 

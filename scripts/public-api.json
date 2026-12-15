@@ -86,6 +86,14 @@
   "batten.tables": [
     "TablePort"
   ],
+  "batten.tables.batch": [
+    "BatchDeclaration",
+    "BatchRows",
+    "BatchTablePort",
+    "BatchTables",
+    "BatchTablesError",
+    "parse_batch_tables"
+  ],
   "batten.tables.execution": [
     "TableExecution"
   ],
@@ -364,6 +372,7 @@
     "unqualified"
   ],
   "batten.capabilities": [
+    "BatchTablesBindingConfig",
     "BrowserBindingConfig",
     "Capture",
     "Context",
@@ -927,6 +936,9 @@
     "PROTOCOL",
     "node_hook"
   ],
+  "batten.umf_postgres.batch": [
+    "UmfBatchTables"
+  ],
   "batten.umf_postgres.hosted": [
     "ConnectionSlots",
     "DatabaseUnreachable",
@@ -958,6 +970,7 @@
   "batten.umf_postgres.local.tables": [
     "apply_prepared_upgrade",
     "apply_upgrade",
+    "grant_batch",
     "install_prepared_tables",
     "install_tables",
     "plan_upgrade"

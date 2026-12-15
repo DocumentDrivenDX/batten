@@ -45,6 +45,18 @@ A model is one module with any number of tables. Row rules that cross tables (`r
 them to exclude a person. The install refuses a field the pinned table operations cannot
 carry, such as `json`.
 
+### The application's batch actor
+
+UMF keeps one registry of native roles for people and one for batches. Both classes leave the
+batch registry empty unless they are opened with `batch=` (`batten.tables.batch.BatchDeclaration`),
+the table commands the application runs as itself. Then `provider` refuses those commands to
+every actor, and `tables.batch` runs them as the installed batch role. `tables.batch` checks no
+caller, live call or grant: a host binds it (`BatchTablesBindingConfig`) and never hands it to an
+application's execution, which gets `provider`. An application reaches it from a hook, with
+`context.batch_tables()`; see the
+[hosting guide](../../../../../docs/helix/guide/developer/hosting.md). `local.tables.grant_batch`
+(`tables-migrate --grant-batch`) lets a hosted login act as the batch role.
+
 ### Hosted connections
 
 `hosted.HostedConnection` is the one place a deployed host reaches PostgreSQL: it checks

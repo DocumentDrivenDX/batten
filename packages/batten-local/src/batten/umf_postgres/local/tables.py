@@ -43,6 +43,19 @@ def install_tables(
     )
 
 
+def grant_batch(admin: Any, login: str) -> str:
+    """Let the runtime login `SET ROLE` to the installed batch role, inheriting nothing.
+    Only an application that declares `batch_tables` needs it, so no install grants it.
+    Safe to repeat; returns the role."""
+    role: str = read_installation(admin)["bundle"]["configuration"]["batchRole"]
+    admin.execute(
+        sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
+            sql.Identifier(role), sql.Identifier(login)
+        )
+    )
+    return role
+
+
 def plan_upgrade(
     admin: Any, previous: Path, upgrade: Path, migration_id: str
 ) -> tuple[JSON, JSON, str]:
@@ -119,6 +132,7 @@ def apply_upgrade(
 __all__ = [
     "apply_prepared_upgrade",
     "apply_upgrade",
+    "grant_batch",
     "install_prepared_tables",
     "install_tables",
     "plan_upgrade",

@@ -199,6 +199,7 @@ ROOTS = {
         "permissions",
         "browser",
         "storage",
+        "tables",
     ),
     "secrets.file": ("secrets",),
     "secrets.databricks": (),

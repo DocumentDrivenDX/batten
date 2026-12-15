@@ -37,10 +37,11 @@ ddx:
 [CONTRACT-033](CONTRACT-033-agent-sessions.md) (agent sessions and policy),
 [SD-010](../solution-designs/SD-010-tether-agent-execution.md) section 4 (scope resolved from data)
 **Status**: Proposed. Three parts are built: rule 7 (operations deny by default); the row-level
-backstop of rule 6, which an application can declare in its UMF model today; and the held scope of
-an agent session, which the host sets and the application's hook receives at every gate
-([CONTRACT-033](CONTRACT-033-agent-sessions.md#session-scope)). The entitlement check itself is not
-installed on that hook yet.
+backstop of rule 6, which an application can declare in its UMF model today and keep current while
+it runs (`batch_tables`); and the held scope of an agent session, which the host sets and the
+application's hook receives at every gate
+([CONTRACT-033](CONTRACT-033-agent-sessions.md#session-scope)). Entitlement rows, `decide` and the
+check in `Host.invoke` are not built, and the entitlement check is not installed on that hook yet.
 
 ## Purpose
 
@@ -231,6 +232,15 @@ check the same record again if the call went ahead.
      group row would readmit a member who is excluded.
    - The person needs `select` on their own access rows, because PostgreSQL applies the access
      record's policy inside the rule. Only the batch identity writes it.
+   - The application writes it while it runs. It lists the table commands in the capability
+     setting `batch_tables` (`{"writes": [...], "reads": [...]}`), and a hook runs them with
+     `context.batch_tables()`. A listed command is refused to every caller of the table port, so
+     a person's call never reaches it. An unlisted command never runs as the batch identity.
+     Each use and each refusal is recorded as `tables:batch:<command>` under the caller whose operation ran the
+     hook. The next read sees the change.
+   - The batch write commits apart from the operation's own write. To stay closed when one of
+     them fails, remove access before recording an exclusion, and record a grant before adding
+     access.
    - An update that meets no visible row is `applied` with a count of 0. The operation must read
      the count.
    - Proved on UMF 0.10.19 for `LocalTables` and `HostedTables` (`tests/relational/test_row_rules.py`).
