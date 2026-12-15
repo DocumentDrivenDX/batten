@@ -233,7 +233,7 @@ check the same record again if the call went ahead.
      record's policy inside the rule. Only the batch identity writes it.
    - An update that meets no visible row is `applied` with a count of 0. The operation must read
      the count.
-   - Proved on UMF 0.10.19 for `LocalTables` and `HostedTables` (`tests/relational/test_row_rules.py`).
+   - Proved on UMF 0.10.20 for `LocalTables` and `HostedTables` (`tests/relational/test_row_rules.py`).
      A `jsonb` column is guarded with its row, but no rule can look inside it, so a scope key needs
      a column of its own. The pinned table operations cannot carry a `json` field at all, and the
      install refuses one; keep the document in a text field until they can.

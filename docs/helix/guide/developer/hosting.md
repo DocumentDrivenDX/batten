@@ -442,6 +442,7 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   add `--expected-head H`. Use independently reviewed hashes for the files and plan.
   Both paths commit the installation reference in the database transaction. A retry
   after losing the response requires the known committed head in `--expected-replay-head`.
+  On Lakebase the configuration must also name the platform's own functions (below).
   The host material (cursor and outcome secrets, 64 bytes) comes from
   `BATTEN_HOST_MATERIAL`, base64url.
 - **One Lakebase branch per Batten application.** The guard role names are fixed and roles are
@@ -449,6 +450,36 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
 - **No permission key.** Nothing here can be requested by an application; minting a credential
   is host plumbing and the endpoint is approved by pinning the host document.
 
+### Name the platform's functions for UMF
+
+UMF refuses to install tables (`external-authority-present`) in a database where its roles can
+execute a function outside their schema. Every role on Lakebase can execute three of Lakebase's own.
+The operator accepts them by name in the UMF deployment configuration, the same object that holds
+`schema` and `ownerRole`:
+
+```json
+"toleratedFunctions": [
+  "public.grant_all_on_new_sequences()",
+  "public.grant_select_on_new_objects()",
+  "public.grant_usage_on_new_schema()"
+]
+```
+
+- **Where it goes.** For `tables-migrate`, put it in the configuration the migration is prepared from. It
+  is then inside the artifact whose digest you approve, under `next.configuration` of the plan, so
+  read it there first. For `batten tables-install`, put it in `configuration` in the `--config` file too.
+- **Exact names only.** Write each name as PostgreSQL prints it, with its argument types, in ascending
+  order. A pattern, an empty list, or a name with no such function is refused. Batten has no default
+  list and adds no name.
+- **What can be named.** Only `plpgsql` functions that return `event_trigger`, which cannot be called
+  directly. pgvector's functions cannot be named.
+- **What you are trusting.** UMF does not check what a named function does or who changes it later. It
+  still runs when the platform's event trigger fires, also during the install.
+- **The list is fixed at install.** An upgrade uses the installed list and refuses another one. If the
+  platform later adds a function that every role can execute, the next upgrade is refused. The running
+  application is not affected: a start and a call do not repeat this check.
+
+This is tested on local PostgreSQL 18 with the three functions recreated. It has not run on Lakebase.
 
 ## Reference
 
