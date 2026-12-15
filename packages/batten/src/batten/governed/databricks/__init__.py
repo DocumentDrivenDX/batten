@@ -167,6 +167,7 @@ class DatabricksSql:
         The time limit covers every call to the platform, and a read answered after it is
         refused. A write that is cancelled gets up to three seconds more to say how it ended.
 
+        A statement that could not be sent in time is `unavailable` and is never sent later.
         A write whose ending is not known is `uncertain`: it may have happened, so look at the
         table before you repeat it."""
         warehouse = await self._resolve(person)

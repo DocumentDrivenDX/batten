@@ -8,6 +8,7 @@ past the time limit: the thread is left to finish and its answer is dropped."""
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass
@@ -38,6 +39,35 @@ _LEFT_BEHIND: set[asyncio.Task[Any]] = set()
 
 class _Late(Exception):
     """The API did not answer in time."""
+
+
+class _NotSent(Exception):
+    """The statement was given up before it was sent."""
+
+
+class _Submission:
+    """Sends a statement from a worker thread, unless it is too late when the thread starts.
+
+    The call may wait for a free thread for longer than the statement has. The caller has then
+    been told that nothing was sent and may try again, so it must not be sent after that."""
+
+    def __init__(self, send: Callable[..., object], left: Callable[[], float]) -> None:
+        self._send, self._left = send, left
+        self._lock = threading.Lock()
+        self._abandoned = self._sent = False
+
+    def __call__(self, **statement: object) -> object:
+        with self._lock:
+            if self._abandoned or not self._left():
+                raise _NotSent
+            self._sent = True
+        return self._send(**statement)
+
+    def abandon(self) -> bool:
+        """Never send it from now on. True when it was sent already."""
+        with self._lock:
+            self._abandoned = True
+            return self._sent
 
 
 def text(value: object) -> str:
@@ -141,20 +171,21 @@ class StatementRun:
         return found[:most]
 
     async def _submit(self, statement: dict[str, object]) -> object:
-        sending = asyncio.create_task(
-            asyncio.to_thread(self.api.execute_statement, **statement)
-        )
+        submission = _Submission(self.api.execute_statement, self._left)
+        sending = asyncio.create_task(asyncio.to_thread(submission, **statement))
         try:
             done, _ = await asyncio.wait({sending}, timeout=self._left())
-            if not done:
-                self._leave(self._cancel_sent(sending))
-                raise self.unknown("timeout")
-            return sending.result()
         except asyncio.CancelledError:
-            self._leave(self._cancel_sent(sending))
+            self._abandon(submission, sending)
             raise
-        except GovernedError:
-            raise
+        if not done and self._abandon(submission, sending):
+            raise self.unknown("timeout")
+        try:
+            if not done:
+                raise _NotSent
+            return sending.result()
+        except _NotSent:  # known, for a write too: it did not happen and never will
+            raise GovernedError("unavailable", "not_sent") from None
         except Exception as error:
             code = text(getattr(error, "error_code", "")).upper()
             if any(marker in code for marker in DENIED):
@@ -162,6 +193,16 @@ class StatementRun:
             if any(marker == code for marker in REFUSED):
                 raise GovernedError("unavailable", "refused") from None
             raise self.unknown("submit") from None
+
+    def _abandon(self, submission: _Submission, sending: asyncio.Task[object]) -> bool:
+        """Give up on the statement. True when it was already sent: then it is cancelled once
+        its id is known."""
+        sent = submission.abandon()
+        if sent:
+            self._leave(self._cancel_sent(sending))
+        else:
+            self._keep(sending)
+        return sent
 
     async def _poll(self, id: str) -> object:
         """The last response seen before the statement ended or the time was up."""

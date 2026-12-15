@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from collections.abc import AsyncGenerator
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
 
@@ -122,7 +124,7 @@ async def test_a_statement_past_its_time_is_cancelled(
 ) -> None:
     api = Api(reply("RUNNING"), reply("RUNNING"), cancelled=cancelled)
     with pytest.raises(GovernedError) as refused:
-        await run(api, operation, 0.02)
+        await run(api, operation, 0.2)
     assert refused.value.code == code
     await _until(lambda: "cancel" in api.calls)
     assert api.calls.count("cancel") == 1
@@ -131,7 +133,7 @@ async def test_a_statement_past_its_time_is_cancelled(
 async def test_a_write_that_finished_before_the_cancel_is_a_success() -> None:
     done = reply("SUCCEEDED", [["1"]])
     api = Api(reply("RUNNING"), reply("RUNNING"), cancelled=done)
-    assert (await run(api, WRITE, 0.02)).affected == 1
+    assert (await run(api, WRITE, 0.2)).affected == 1
 
 
 @pytest.mark.parametrize(
@@ -229,9 +231,9 @@ async def _ends_in_time(api: Api, operation: Operation, code: str) -> None:
     """`AFTER_CANCEL` is 20 ms here, and every held call would take 5 s."""
     began = time.monotonic()
     with pytest.raises(GovernedError) as refused:
-        await run(api, operation, 0.02)
+        await run(api, operation, 0.2)
     assert refused.value.code == code
-    assert time.monotonic() - began < 1
+    assert time.monotonic() - began < 2
 
 
 @pytest.mark.parametrize(
@@ -315,3 +317,66 @@ async def test_a_write_that_succeeded_but_cannot_be_counted_is_uncertain() -> No
     api.chunks = {1: SdkError("NOT_FOUND")}
     with pytest.raises(GovernedError, match="uncertain"):
         await run(api, WRITE)
+
+
+@pytest.fixture
+async def busy() -> AsyncGenerator[threading.Event]:
+    """The loop's only worker thread is taken until the event is set."""
+    free, taken = threading.Event(), threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def hold() -> None:
+        taken.set()
+        free.wait(10)
+
+    with ThreadPoolExecutor(1) as pool:
+        loop.set_default_executor(pool)
+        held = loop.run_in_executor(None, hold)
+        await _until(taken.is_set)
+        yield free
+        free.set()
+        await held
+
+
+@pytest.mark.parametrize("operation", [READ, WRITE])
+async def test_a_statement_that_waited_too_long_for_a_thread_is_never_sent(
+    busy: threading.Event, operation: Operation
+) -> None:
+    """The caller may look at the table and try again, so the first must not run later."""
+    api = Api(reply("SUCCEEDED", [["1"]]))
+    with pytest.raises(GovernedError) as refused:
+        await run(api, operation, 0.02)
+    assert (refused.value.code, refused.value.detail) == ("unavailable", "not_sent")
+    busy.set()
+    await asyncio.to_thread(lambda: None)  # queued behind the abandoned one
+    assert api.calls == []
+
+
+async def test_a_caller_who_leaves_before_the_statement_is_sent_stops_it(
+    busy: threading.Event,
+) -> None:
+    api = Api(reply("SUCCEEDED", [["1"]]))
+    task = asyncio.create_task(run(api, WRITE))
+    for _ in range(5):
+        await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    busy.set()
+    await asyncio.to_thread(lambda: None)
+    assert api.calls == []
+
+
+def test_a_thread_that_starts_after_the_time_sends_nothing() -> None:
+    """Even before the caller has given up."""
+    api, left = Api(reply("SUCCEEDED")), [1.0, 0.0]
+    for time_left in left:
+        submission = _run._Submission(api.execute_statement, lambda t=time_left: t)
+        if time_left:
+            submission()
+            assert submission.abandon()
+        else:
+            with pytest.raises(_run._NotSent):
+                submission()
+            assert not submission.abandon()
+    assert api.calls == ["execute"]
