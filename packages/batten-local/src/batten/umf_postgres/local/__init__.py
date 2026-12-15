@@ -5,16 +5,18 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import psycopg
 from batten.contracts import Identity
+from batten.entitlements import EntitlementRow
 from batten.tables.batch import BatchDeclaration
 from batten.umf_postgres import NativeBinding, UmfTableProvider, create_umf_provider
 from batten.umf_postgres.batch import UmfBatchTables
+from batten.umf_postgres.entitlement_rows import read_as_batch
 from opentelemetry.trace import TracerProvider
 from pgserver.postgres_server import get_server
 
@@ -68,11 +70,14 @@ class LocalTables:
         authority: Identity,
         tracer_provider: TracerProvider | None = None,
         batch: BatchDeclaration | None = None,
+        *,
+        entitlements: bool = False,
     ):
         self.data, self.model, self.tracer_provider = data, model, tracer_provider
         self.server: Any = None
         self._uri = ""
         self._session: AsyncSession | None = None
+        self._entitled = entitlements
         self.metadata: dict[str, Any] = {}
         self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
         self.provider = create_umf_provider(self._native, authority, self.batch.writes)
@@ -127,7 +132,7 @@ class LocalTables:
         metadata = self.metadata
         settings = SessionPolicy(
             metadata["people"],
-            self.batch.registry(metadata["bundle"]),
+            self.batch.registry(metadata, self._entitled),
             metadata["bundle"]["configuration"]["schema"],
             catalog_only=True,
         )
@@ -149,6 +154,14 @@ class LocalTables:
         )
         self.batch.bind(native)
         return native
+
+    async def entitlement_rows(
+        self, table: str, subjects: Collection[str], ids: Collection[str]
+    ) -> list[EntitlementRow]:
+        """Rows of the application's entitlement record, read as its batch role."""
+        if not self._entitled:  # the batch role may be there for `batch_tables` alone
+            raise RuntimeError("the application declares no entitlements")
+        return await read_as_batch(self._session, self.metadata, table, subjects, ids)
 
     @property
     def subjects(self) -> dict[str, str]:

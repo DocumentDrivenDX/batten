@@ -2,7 +2,7 @@
 
 UMF keeps two registries of subject to native role, one for people and one for batches, and
 leaves both for the host to fill. The batch registry holds one entry here, and only when the
-application declares batch commands."""
+application declares batch commands or entitlements."""
 
 from __future__ import annotations
 
@@ -13,8 +13,7 @@ from typing import Any
 from batten.tables.batch import BatchDeclaration
 
 from . import NativeBinding, table_request
-
-SUBJECT = "application"
+from .entitlement_rows import APPLICATION, batch_subjects
 
 
 class UmfBatchTables:
@@ -39,11 +38,16 @@ class UmfBatchTables:
         """What a person may never run. A declared read stays theirs, under their own rows."""
         return self._declared.writes if self._declared else frozenset()
 
-    def registry(self, bundle: Mapping[str, Any]) -> dict[str, str]:
-        """UMF's batch registry for the installed model; empty without a declaration.
-        Refuses a command the model does not declare, or declares as the other kind."""
-        if self._declared is None:
-            return {}
+    def registry(self, metadata: Mapping[str, Any], entitled: bool) -> dict[str, str]:
+        """The installed application's one batch registry, for these commands and for
+        entitlement rows (`entitled`); empty when it declares neither. Refuses a command the
+        model does not declare, or declares as the other kind."""
+        if self._declared is not None:
+            self._check(self._declared, metadata["bundle"])
+        return batch_subjects(metadata, entitled or self._declared is not None)
+
+    @staticmethod
+    def _check(declared: BatchDeclaration, bundle: Mapping[str, Any]) -> None:
         configuration = bundle["configuration"]
         module = next(
             m
@@ -53,11 +57,10 @@ class UmfBatchTables:
         commands = module["extensions"]["umf.tables"]["commands"]
         reads = {c["id"] for c in commands if c["body"]["kind"] in ("read", "query")}
         writes = {c["id"] for c in commands} - reads
-        if not (self._declared.reads <= reads and self._declared.writes <= writes):
+        if not (declared.reads <= reads and declared.writes <= writes):
             raise ValueError(
                 "the installed model does not declare these batch commands"
             )
-        return {SUBJECT: configuration["batchRole"]}
 
     async def execute(
         self,
@@ -78,7 +81,7 @@ class UmfBatchTables:
         request = table_request(
             native, operation, inputs, key=key, mutation=mutation, cursor=cursor
         )
-        return await native.for_identity(SessionIdentity("batch", SUBJECT)).execute(
+        return await native.for_identity(SessionIdentity("batch", APPLICATION)).execute(
             request
         )
 

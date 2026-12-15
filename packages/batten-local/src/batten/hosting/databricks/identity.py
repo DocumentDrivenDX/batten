@@ -229,7 +229,7 @@ class DatabricksPersonIdentities:
         self.vault = TokenVault(token_ceiling, clock)
         self.credentials = ForwardedCredentials(self.vault)
         self._verifier, self._ttl, self._clock = verifier, verification_ttl, clock
-        self._verified: dict[str, tuple[str, str, float, frozenset[str]]] = {}
+        self._verified: dict[str, tuple[str, str, float, frozenset[str] | None]] = {}
 
     @property
     def verifies_tokens(self) -> bool:
@@ -271,6 +271,16 @@ class DatabricksPersonIdentities:
         roles = {*cast(list[str], entry["roles"]), *extra}
         return {**entry, "roles": sorted(roles)}
 
+    def groups(self, actor: Actor) -> frozenset[str] | None:
+        """The person's workspace group ids as last read, for entitlements (CONTRACT-035).
+        None when they were never read or are too old. They outlive the verification by one
+        more window, so a call admitted at its end is still decided; a new request re-reads
+        them first."""
+        held = self._groups.get(actor.subject)
+        if held is None or held[1] + self._ttl <= self._clock():
+            return None
+        return held[0]
+
     def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
         """Roles the application declares for an operation narrow it, and a declared policy is
         left to the worker's own check. An operation that declares neither is refused."""
@@ -298,7 +308,7 @@ class DatabricksPersonIdentities:
                 return False
             if len(self._verified) >= 1024:
                 self._verified.clear()
-            groups = found[2] if len(found) > 2 else frozenset[str]()
+            groups = found[2] if len(found) > 2 else None
             cached = (found[0], found[1], now + self._ttl, groups)
             self._verified[key] = cached
         entry = self.people[actor.subject]
@@ -306,7 +316,7 @@ class DatabricksPersonIdentities:
             hmac.compare_digest(cached[1].encode(), str(entry["email"]).encode())
             and cached[0] == str(entry["id"]).split("@")[0]
         )
-        if matches:
+        if matches and cached[3] is not None:
             self._groups[actor.subject] = (cached[3], cached[2])
         else:
             self._groups.pop(actor.subject, None)
