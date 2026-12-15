@@ -177,6 +177,31 @@ dispatch check is batten's, and it holds when the state changes between the step
 for example because another person decided the request. An agent with no `states` gets none of
 the state hooks. With states, a call rerun on resume is gated by the state at that time.
 
+### Session scope
+
+A session can be about named resources, for example one workspace. The host sets this **held
+scope** when it creates the session, and nothing changes it afterwards.
+
+```text
+AgentRuntime.start_session(actor, agent, held, ref=None, title=None) -> session id
+EmbeddedHost.start_session(request, agent, held, ref=None, title=None) -> session id
+```
+
+- `held` maps a resource kind (`[a-z][a-z0-9_]{0,62}`) to one or more ids. The application calls
+  this from its own code, with ids it resolved from its data.
+- No client can set it. Tether refuses `held` in the settings of a client's create or update
+  (`managed_setting`). A session created through the HTTP API holds nothing.
+- Before the session is made, the policy is asked `read_session` on `owner:<subject>` with `held`
+  and no session id, so the application's hook can refuse it. It is asked again with the
+  session's id before that id is returned.
+- A `ref` that the person already used returns that session when it has the same agent and scope, and
+  raises `session_ref_conflict` otherwise.
+- The scope is in Tether's store, so every instance reads the same one. The session's owner can
+  read it in the session's settings.
+- The start writes an `agent:session:<agent>` audit frame, `session_started`, without the ids.
+
+The standalone Databricks host runs no application code of its own, so it has no way to call this.
+
 ### Evaluation cases
 
 The `evals` file holds one JSON object per line: `id`, `prompt`, optional `agent`, optional
@@ -246,7 +271,9 @@ what Tether's request cannot name. The first refusal wins:
    - `agent/session/<agent>` at every model step (provider);
    - `agent/tool/<agent>/<operation>` at every dispatch (provider);
 3. the agent's `roles`, at every model step (provider);
-4. the application's `authorize(AgentRequest) -> bool` hook, when supplied:
+4. the application's `authorize(AgentRequest) -> bool` hook, when supplied. The request names the
+   session and its held scope each time. The session is missing only where the resource is the
+   person's own list, `owner:<subject>`:
    - for every Tether gate;
    - before every dispatch, with action `dispatch`, the agent, the operation and the validated
      arguments, so a record-level rule reads the record as the actor (SD-010 section 4);
@@ -259,8 +286,8 @@ Tether keeps only its fixed policy reasons, so a policy refusal reads `policy_de
 `policy_unavailable` there. A provider refusal keeps the batten reason as `x.batten.<reason>`. The
 audit frame carries the batten reason either way.
 
-When the application declares resource entitlements (CONTRACT-035, proposed), batten installs their
-check as this hook, ahead of the application's own. Otherwise resource rules belong to the
+When the application declares resource entitlements (CONTRACT-035), batten is to install their
+check as this hook, ahead of the application's own (not built; `Host.invoke` already checks them). Otherwise resource rules belong to the
 application's hook and to its row policies.
 
 ### Audit

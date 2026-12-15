@@ -253,6 +253,12 @@ bindings = DatabricksBindings(
   Nothing else that the request started keeps it. The same limits apply, counted from
   the request: 30 seconds before the token expires, or `BATTEN_PERSON_TOKEN_SECONDS`. A later model
   call or tool is then refused, and the person sends another message to go on.
+- **A session about one resource.** In an embedded host, start it from your own route:
+  `await batten.start_session(request, "<agent>", {"workspace": [workspace_id]})`. Resolve the id
+  from your data first. Your `AgentOperator(authorize=...)` hook then gets `session_id` and `held`
+  at every gate, and must return true only while the person may still use what the session holds.
+  A browser cannot set this, and a session it creates itself holds nothing, so refuse an empty
+  `held` if every session must have a subject.
 - **Two instances.** A person can read and follow a session from any instance. Only the
   instance that runs the turn streams the answer as it is written; the others show each step once
   it is saved.
@@ -452,7 +458,7 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   what the provisioner may do as codes; `--create-login-role CLIENT_ID` makes the service
   principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
-  to `batten_guard_runner` but inherits nothing from it.
+  to `batten_guard_runner` and `batten_guard_batch` but inherits nothing from either.
 - **Agent sessions.** `"agent": {"schema": "batten_agent"}` in the stores binding's settings keeps
   Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
   `tether` extra. The host opens it at start, refuses one that is missing or at another revision,

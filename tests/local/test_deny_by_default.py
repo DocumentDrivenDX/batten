@@ -136,11 +136,16 @@ async def test_the_local_prepared_runner(
     assert hooks.ran == worker.ran == ([operation] if status == "succeeded" else [])
 
 
+# The second release declares no grant at all.
+@pytest.mark.parametrize("actions", [ACTIONS, ACTIONS[:1]], ids=["mixed", "none"])
 def test_the_standalone_host(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    actions: tuple[dict[str, object], ...],
 ) -> None:
     archive, directory, approval = build(
-        tmp_path, None, identities(service=False), None, ACTIONS
+        tmp_path, None, identities(service=False), None, actions
     )
     worker = Worker()
 
@@ -169,16 +174,11 @@ def test_the_standalone_host(
             name: client.post(
                 f"/api/operations/{name}", json={"inputs": {}, "key": KEY}
             ).json()["status"]
-            for name in ("bare", "roled", "chores", "judged", "snapshot")
+            for name in (*(action["id"] for action in actions), "snapshot")
         }
-    assert found == {
-        "bare": "denied",
-        "roled": "succeeded",
-        "chores": "denied",
-        "judged": "succeeded",
-        "snapshot": "succeeded",
-    }
-    assert worker.ran == ["roled", "judged", "snapshot"]
+    allowed = [n for n in ("roled", "judged", "snapshot") if n in found]
+    assert found == {n: "succeeded" if n in allowed else "denied" for n in found}
+    assert worker.ran == allowed
 
 
 async def test_a_job_function(tmp_path: Path) -> None:

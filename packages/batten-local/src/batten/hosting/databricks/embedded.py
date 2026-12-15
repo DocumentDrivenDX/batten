@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -299,6 +299,25 @@ class EmbeddedHost:
         call = OperationCall(operation, inputs, _person(request), key)
         return await call_in_scope(
             self._open().host, call, self._serving.deployment.composed
+        )
+
+    async def start_session(
+        self,
+        request: Request,
+        agent: str,
+        held: Mapping[str, Sequence[str]],
+        *,
+        ref: str | None = None,
+        title: str | None = None,
+    ) -> str:
+        """Start an agent session about the resources in `held`, from one of the application's
+        own routes, for the person who sent `request`. The application resolves the ids; a
+        browser cannot set them on Batten's agent routes. See `AgentRuntime.start_session`."""
+        runtime = self._open().runtime
+        if runtime is None:
+            raise ValueError("the release declares no agents")
+        return await runtime.start_session(
+            _person(request), agent, held, ref=ref, title=title
         )
 
     @asynccontextmanager
