@@ -28,13 +28,18 @@ STALE = {"table": {"status": "applied", "durability": "committed", "receipt": CO
 
 class Desk(Memory):
     answer: Mapping[str, object] | None = None
-    stall = 0
+    stall = (
+        False  # the table answers, then never returns: only the host's deadline ends it
+    )
+    reached = 0  # calls that reached the table and stalled
     http: TestClient
     runtime: Any
 
     async def execute(self, *args: Any, **kwargs: Any) -> Mapping[str, object]:
         result = self.answer or await super().execute(*args, **kwargs)
-        await asyncio.sleep(self.stall)
+        if self.stall:
+            self.reached += 1
+            await asyncio.Event().wait()
         return result
 
     def post(self, path: str, body: object) -> Any:
@@ -59,9 +64,14 @@ def app(tmp_path: Path) -> Iterator[Desk]:
         yield app
 
 
+# Long enough for everything before the stall on a loaded runner. What stalls never answers, so
+# the outcome does not depend on how long that work takes.
+STALLED_DEADLINE = 2.0
+
+
 def _hurry(app: Desk) -> Any:
     host = app.runtime.host
-    host.config = replace(host.config, timeout_seconds=0.05)
+    host.config = replace(host.config, timeout_seconds=STALLED_DEADLINE)
     return host
 
 
@@ -73,7 +83,8 @@ def _break(app: Desk, cause: str) -> None:
     host, seen = app.runtime.host, []
 
     async def check(_actor: object, _operation: str) -> bool:
-        await asyncio.sleep(5 if cause == "slow" else 0)
+        if cause == "slow":
+            await asyncio.Event().wait()  # never answers: only the deadline ends it
         seen.append(cause)
         return cause == "revoked" and len(seen) % 2 == 1
 
@@ -180,7 +191,7 @@ def test_a_change_that_saved_nothing_gets_the_last_check(app: Desk, query: str) 
 
 def test_a_stalled_table_is_busy_or_uncertain(app: Desk) -> None:
     _hurry(app)
-    app.stall = 5
+    app.stall = True
     api = app.post("operations/get", {"inputs": {"id": SEED["id"]}})
     assert (api.status_code, api.json()["code"]) == (503, "timeout")
     read = app.ask(READ, id=SEED["id"]).json()
@@ -195,6 +206,9 @@ def test_a_stalled_table_is_busy_or_uncertain(app: Desk) -> None:
         {"data": {"submitRequest": unknown}},
     )
     assert len(app.rows) == 3  # both were saved before the stall
+    assert (
+        app.reached == 4
+    )  # every call reached the table, so each refusal is its stall
 
 
 def test_an_app_that_waits_on_itself_is_ended(
@@ -215,7 +229,8 @@ def test_an_app_that_waits_on_itself_is_ended(
 async def test_a_stalled_record_root_change_stays_uncertain(app: Desk) -> None:
     from lintel.ports import RequestScope
 
-    host, exposure, app.stall = _hurry(app), app.runtime.application.graphql, 5
+    host, exposure = _hurry(app), app.runtime.application.graphql
+    app.stall = True
     execution, _record, specs = route._adapter(host, exposure, route._load())
     roots: Any = {"record_roots": ("pretend",)}  # opens its own session
     execution._config = replace(execution._config, **roots)
@@ -227,7 +242,7 @@ async def test_a_stalled_record_root_change_stays_uncertain(app: Desk) -> None:
     async with execution.session(scope) as session:
         result = await session.invoke(specs["submit"].ref, title, KEY, None)
     await host.close_scope(lease)
-    assert (result.status, len(app.rows)) == ("unknown", 2)
+    assert (result.status, len(app.rows), app.reached) == ("unknown", 2, 1)
 
 
 @pytest.mark.integration

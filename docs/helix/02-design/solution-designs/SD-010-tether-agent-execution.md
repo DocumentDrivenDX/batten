@@ -22,8 +22,8 @@ ddx:
 
 # SD-010: Tether agent execution in batten
 
-**Status**: Proposed. Design only; nothing is built. It is the build plan for ADR-022,
-CONTRACT-032, CONTRACT-033 and the amendment to CONTRACT-024.
+**Status**: Accepted. Slices 1 and 2 are built; slices 3 to 5 are not. It is the build plan for
+ADR-022, CONTRACT-032, CONTRACT-033 and the amendment to CONTRACT-024.
 
 ## 1. Scope
 

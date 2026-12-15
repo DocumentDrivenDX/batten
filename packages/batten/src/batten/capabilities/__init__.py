@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
+from batten.agent import check_aliases
 from batten.browser import Browser
 from batten.contracts import ExecutionScope
 from batten.governed import (
@@ -43,9 +44,7 @@ from batten.model import (
     Models,
     parse_aliases,
 )
-from batten.network.egress import (
-    Authority as EgressAuthority,
-)
+from batten.network.egress import Authority as EgressAuthority
 from batten.network.egress import (
     Egress,
     EgressError,
@@ -144,6 +143,7 @@ SETTINGS_KEYS = frozenset({
     "browser",
     "service_binding",
     "storage",
+    "agents",  # served by batten.tether, which validates it at admission
 })
 
 
@@ -264,7 +264,7 @@ class HostCapabilities:
             if "vector_search" in settings
             else ()
         )
-        self._model_binding = model
+        self._model_binding, self._agents = model, settings.get("agents")
         self._aliases: tuple[AliasSpec, ...] = (
             parse_aliases(settings["model"]) if "model" in settings else ()
         )
@@ -305,6 +305,7 @@ class HostCapabilities:
             binding.source if binding else NoSource(),
         )
         bound = self._model_binding.aliases if self._model_binding else {}
+        check_aliases(self._agents, {a.id for a in self._aliases})
         self.platform.admit()
         self.browser.admit()
         self.service_binding.admit()

@@ -11,6 +11,7 @@ PROJECTS = (
     "packages/batten-d1",
     "packages/batten-lintel",
     "packages/batten-storage",
+    "packages/batten-tether",
     "packages/batten-local",
     "examples/approval-desk",
 )
