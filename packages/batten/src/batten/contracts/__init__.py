@@ -21,6 +21,7 @@ from batten.contracts._audit import (
 )
 from batten.contracts._connection_routes import connection_routes_digest
 from batten.contracts._effects import EffectAuthority, outcome_of, recorded
+from batten.contracts._resource import RESOURCE_SLOTS, Resource, resource_id
 from batten.contracts._values import freeze_value, snapshot_transport
 
 
@@ -46,9 +47,17 @@ class Operation:
     # (slot, input field) pairs copied to every audit frame and span of a call
     attributes: tuple[tuple[str, str], ...] = ()
     timeout_seconds: float | None = None  # capped by HostConfig.max_operation_seconds
+    resource: Resource | None = None  # what the caller must be entitled to
 
     def __post_init__(self) -> None:
         check_slots(self.attributes)
+        if self.resource is not None and self.selection_kinds:
+            # A selection names records outside the inputs, where no check would see them.
+            raise ValueError("an operation with a resource takes no selection")
+        if self.resource is not None and any(
+            name in RESOURCE_SLOTS for name, _ in self.attributes
+        ):
+            raise ValueError("an audit attribute has the name of a resource fact")
 
 
 @dataclass(frozen=True)
@@ -301,6 +310,7 @@ __all__ = [
     "OperationOutcome",
     "PreparedSelectedExecution",
     "RequestScopedSelectedExecution",
+    "Resource",
     "SelectedExecution",
     "SelectedKey",
     "SelectedCallSpec",
@@ -314,6 +324,7 @@ __all__ = [
     "outcome_of",
     "outgoing_traceparent",
     "recorded",
+    "resource_id",
     "Selection",
     "ShutdownReport",
 ]

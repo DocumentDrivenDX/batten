@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from batten.contracts import ArtifactRef, HostConfig, Operation
+from batten.entitlements import EntitlementSettings
 from batten.hosting.local.artifacts import (
     parse_json,
     prepare_release,
@@ -187,6 +188,7 @@ class Deployment:
     group_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
     mode: str = STANDALONE
     operations: tuple[Operation, ...] = ()
+    entitlements: EntitlementSettings | None = None
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -355,7 +357,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     resource, data = app_data(host, consumer, env)
     # Verify and parse the same bytes. Never extract or execute local archive members.
     archived = bounded(archive, MAX_ARCHIVE)
-    artifact, command, title, source, grants, slots = prepare_release(archived)
+    artifact, command, title, source, grants, slots, entitled = prepare_release(
+        archived
+    )
     release = pin(artifact.id, source)
     worker = bounded(directory / "worker.mjs", MAX_ARCHIVE)
     renderer = {
@@ -399,7 +403,8 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
             env, {role["id"] for role in doc["extensions"]["umf.app"]["roles"]}
         ),
         host["mode"],
-        release_operations(operations, slots),
+        entitled.apply(release_operations(operations, slots)),
+        entitled.settings,
     )
 
 

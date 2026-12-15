@@ -13,23 +13,37 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from batten.asgi import AppListing
-from batten.contracts import ArtifactRef, Operation, OperationCall
+from batten.contracts import ArtifactRef, Operation, OperationCall, Resource
 from batten.hosting.local import LocalApplication, LocalRuntime, LocalSettings
 
 from .deployment import load_deployment
 from .exposure import graphql_exposure
-from .operations import ApprovalOperations
+from .operations import QUERIES, ApprovalOperations
+
+# Who may decide a request is data: rows of the `entitlements` record. The model seeds one,
+# which lets the reviewers decide every request.
+ENTITLEMENTS = {
+    "kinds": [{"id": "request", "resolve": "locate"}],
+    "actions": ["decide"],
+}
+RESOURCES = {"decide": Resource("request", "id", "decide")}
 
 
 def application(model: Path, assets: Path) -> LocalApplication:
     selection = {"list": ("connection",), "get": ("get_many",)}
     operations = tuple(
-        Operation(name, name not in {"list", "get"}, selection.get(name, ()))
-        for name in ("list", "get", "submit", "edit", "decide")
+        Operation(
+            name,
+            name not in QUERIES,
+            selection.get(name, ()),
+            resource=RESOURCES.get(name),
+        )
+        for name in ("list", "get", "locate", "submit", "edit", "decide")
     )
     ordinary = [
         "list",
         "get",
+        "locate",
         "submit",
         "edit",
         "tables.list_requests",
@@ -76,6 +90,7 @@ def application(model: Path, assets: Path) -> LocalApplication:
         },
         ApprovalOperations,
         graphql=graphql_exposure(),
+        entitlements=ENTITLEMENTS,
     )
 
 
