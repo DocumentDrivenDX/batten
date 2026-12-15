@@ -212,7 +212,7 @@ generated one, and one person signed in.
 | 2 | Passed: health, identity, stop and start. The audit rows written before the restart were unchanged and the new process added to them. SIGTERM cancelled a running agent turn and closed its stream. A turn that arrived at the instant of shutdown got a 500 and showed as `interrupted`, resumable, after the start |
 | 3 | Passed: both scopes reported as granted; a governed read and write as the person, in an App |
 | 4 | Passed after a fix: every turn had failed on a Claude endpoint (`parallel_tool_calls`). One model call and a streamed turn with a tool call, as the person; a follow that lasted past the proxy's 301-second limit with no event lost or repeated; two Apps on one database stood in for two instances |
-| 5 | Partly run: named statement, write and a refusal by Unity Catalog, with one person whose grant was then removed. **Open: two people with different grants at once**, which needs a second person to sign in |
+| 5 | Partly run: named statement, write and a refusal by Unity Catalog, with one person whose grant was then removed. **Open: two people with different grants at once**, which needs a second person to sign in; pending by the owner's decision |
 | 6 | Passed after a fix: the App's collector speaks gRPC only. Audit frames and spans arrived in scratch Unity Catalog tables and join by trace id |
 | 8 | Passed after fixes to the printed job definitions and the entry point. A job and a schedule that Databricks fired ran as the service principal, each with its audit record |
 

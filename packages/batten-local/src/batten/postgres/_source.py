@@ -11,7 +11,11 @@ from datetime import datetime
 from typing import Any, TypeVar
 
 import psycopg
-from batten.umf_postgres.hosted import connection_failure
+from batten.umf_postgres.hosted import (
+    DatabaseUnreachable,
+    connection_failure,
+    unreachable,
+)
 from psycopg import AsyncConnection, AsyncCursor, errors, sql
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
@@ -27,6 +31,7 @@ from ._model import (
 
 T = TypeVar("T")
 ATTEMPTS = 3
+UNKNOWN = StoreUnavailable().code
 RETRYABLE = (
     errors.SerializationFailure,
     errors.DeadlockDetected,
@@ -77,14 +82,16 @@ def _connection_class(
     class Fresh(AsyncConnection[Any]):
         @classmethod
         async def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:
-            if password is not None:
-                kwargs["password"] = await password()
             try:
-                return await super().connect(conninfo, **kwargs)
-            except psycopg.Error as error:
+                if password is not None:
+                    kwargs["password"] = await password()
+                made = await super().connect(conninfo, **kwargs)
+            except Exception as error:
                 code = connection_failure(error)
-            failed(code)
-            raise psycopg.OperationalError(code)
+                failed(code)
+                raise DatabaseUnreachable(code) from None
+            failed(UNKNOWN)
+            return made
 
     return Fresh
 
@@ -94,10 +101,7 @@ async def _check(connection: AsyncConnection[Any]) -> None:
     try:
         await AsyncConnectionPool.check_connection(connection)
     except psycopg.Error as error:
-        code = connection_failure(error)
-    else:
-        return
-    raise psycopg.OperationalError(code)
+        raise unreachable(error) from None
 
 
 class ConnectionSource:
@@ -111,7 +115,7 @@ class ConnectionSource:
     ) -> None:
         self.settings, self._password, self._name = settings, password, name
         self._pool: AsyncConnectionPool[Any] | None = None
-        self._failure = StoreUnavailable().code  # why the last connection was not made
+        self._failure = UNKNOWN  # why the last connection was not made
         self._setup = raw(
             "SET LOCAL ROLE {}; SET LOCAL search_path = pg_catalog; "
             "SET LOCAL statement_timeout = {}; SET LOCAL lock_timeout = {}; "
@@ -173,7 +177,7 @@ class ConnectionSource:
                 async with conn.cursor() as cur:
                     await self._check_database(cur, schema, components)
         except (PoolTimeout, psycopg.OperationalError):
-            raise StoreUnavailable from None
+            raise StoreUnavailable(code=self._failure) from None
 
     async def _check_role(self, conn: AsyncConnection[Any]) -> None:
         try:
@@ -263,7 +267,7 @@ class ConnectionSource:
                     raise StoreUnavailable(ambiguous=True) from None
                 return result
         except PoolTimeout:
-            raise StoreUnavailable from None
+            raise StoreUnavailable(code=self._failure) from None
 
 
 async def database_now(

@@ -52,18 +52,55 @@ class NotConnected(Exception):
 REJECTIONS = ("authentication failed", "authentication token", "oauth: ")
 
 
+class DatabaseUnreachable(psycopg.OperationalError):
+    """No session was made. Its text is only `code`: libpq's own text can name a host or a
+    login, and errors reach logs."""
+
+    def __init__(self, code: str, sqlstate: str | None = None) -> None:
+        super().__init__(code)
+        self.code = code
+        if sqlstate is not None:
+            self.sqlstate = sqlstate
+
+
 def _rejected(error: psycopg.Error) -> bool:
     """libpq reports a failed login without a SQLSTATE, so the message is read too."""
     text = str(error).lower()
     return error.sqlstate in AUTH_FAILURES or any(m in text for m in REJECTIONS)
 
 
-def connection_failure(error: psycopg.Error) -> str:
-    """Why the database could not be reached, as a code for a terminal or a log: the server's
-    own text can name a host or a login."""
+def connection_failure(error: Exception) -> str:
+    """Why the database could not be reached, as a code for a terminal or a log."""
+    if isinstance(error, (LakebaseError, DatabaseUnreachable)):
+        return error.code
+    if not isinstance(error, psycopg.Error):
+        return "database_unavailable"
     if _rejected(error):
         return LOGIN_REJECTED
     return f"database_unavailable ({error.sqlstate or 'no SQLSTATE'})"
+
+
+def unreachable(error: psycopg.Error) -> DatabaseUnreachable:
+    return DatabaseUnreachable(connection_failure(error), error.sqlstate)
+
+
+def connect_once(
+    dsn: str,
+    *,
+    autocommit: bool = False,
+    connect_timeout: int = 10,
+    password: str | None = None,
+) -> psycopg.Connection[Any]:
+    """One connection for one administrative step. Raises `DatabaseUnreachable`."""
+    try:
+        return psycopg.connect(
+            dsn,
+            autocommit=autocommit,
+            connect_timeout=connect_timeout,
+            password=password,
+        )
+    except psycopg.Error as error:
+        raise unreachable(error) from None
 
 
 def _retryable(error: psycopg.OperationalError) -> bool:
@@ -185,7 +222,7 @@ class HostedConnection:
         return ask
 
     def _retry_after(self, error: psycopg.OperationalError, state: _Attempts) -> float:
-        """Seconds to wait before another attempt, or re-raise `error`."""
+        """Seconds to wait before another attempt, or raise `DatabaseUnreachable`."""
         if _rejected(error) and self.invalidate is not None and not state.invalidated:
             state.invalidated = True
             self.invalidate()
@@ -196,11 +233,11 @@ class HostedConnection:
             or not _retryable(error)
             or state.attempt >= self.connect_attempts
         ):
-            raise error
+            raise unreachable(error) from None
         return DELAYS[min(state.attempt, len(DELAYS)) - 1] * random.uniform(0.8, 1.2)
 
     def connect(self, **options: Any) -> psycopg.Connection[Any]:
-        """Open a connection; raises `psycopg.OperationalError` (or `LakebaseError` when no
+        """Open a connection; raises `DatabaseUnreachable` (or `LakebaseError` when no
         credential can be minted) when no session could be made."""
         require_tls_dsn(self.conninfo)
         state = _Attempts()
@@ -296,11 +333,14 @@ def connected(database: HostedConnection | str) -> HostedConnection:
 __all__ = [
     "LOGIN_REJECTED",
     "ConnectionSlots",
+    "DatabaseUnreachable",
     "HostedConnection",
     "NotConnected",
+    "connect_once",
     "connected",
     "connection_failure",
     "dsn_connection",
     "lakebase_connection",
     "require_tls_dsn",
+    "unreachable",
 ]

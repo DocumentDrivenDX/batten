@@ -10,7 +10,12 @@ from typing import Any
 
 import psycopg
 from batten.contracts import OperationCall
-from batten.umf_postgres.hosted import HostedConnection, require_tls_dsn
+from batten.umf_postgres.hosted import (
+    DatabaseUnreachable,
+    HostedConnection,
+    connect_once,
+    require_tls_dsn,
+)
 
 from . import _emit, settled
 from .app_worker import AppWorkerPostgres
@@ -50,6 +55,17 @@ class HostedWorkerPostgres(AppWorkerPostgres):
     async def prepare(self) -> None:
         await settled(self._check_installation)
 
+    async def prune(self, dsn: str | None = None) -> int:
+        """Raises `DatabaseUnreachable` when the owner's login or the server was refused."""
+        if dsn is None:
+            raise ValueError("prune refused: a hosted store needs its owner's login")
+        try:
+            return await self._prune(dsn)
+        except DatabaseUnreachable:
+            raise  # the operator's command prints its code
+        except psycopg.Error as error:
+            raise ValueError(f"prune refused: {type(error).__name__}") from None
+
     async def aclose(self) -> None:
         pass  # The connection source is borrowed and each invocation closes its connection.
 
@@ -78,7 +94,7 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         from `provision` because the outbox belongs to the stores binding, not to this worker."""
         if not self.channels:
             return
-        with psycopg.connect(administrator, connect_timeout=10) as db:
+        with connect_once(administrator) as db:
             _emit.link(db, self.target)
 
     def provision(
@@ -91,7 +107,7 @@ class HostedWorkerPostgres(AppWorkerPostgres):
     ) -> None:
         if not self.ddl:
             raise ValueError("an approved PostgreSQL installation plan is required")
-        with psycopg.connect(require_tls_dsn(administrator), connect_timeout=10) as db:
+        with connect_once(require_tls_dsn(administrator)) as db:
             self._install(db, self.ddl, seed=seed, adopt_roles=adopt_roles)
             db.execute(
                 "CREATE TABLE batten_guard.installation (digest text PRIMARY KEY)"
@@ -107,7 +123,7 @@ class HostedWorkerPostgres(AppWorkerPostgres):
 
     def check(self, administrator: str, runtime_role: str | None) -> dict[str, Any]:
         """The provisioning preflight: codes only, nothing created."""
-        with psycopg.connect(require_tls_dsn(administrator), connect_timeout=10) as db:
+        with connect_once(require_tls_dsn(administrator)) as db:
             return preflight(db, runtime_role)
 
     def _accepts(self, call: OperationCall) -> bool:

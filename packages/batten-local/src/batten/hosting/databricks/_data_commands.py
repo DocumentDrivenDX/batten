@@ -13,6 +13,7 @@ from typing import Any
 
 import psycopg
 from batten.lakebase import LakebaseCredentials, LakebaseError
+from batten.umf_postgres.hosted import connect_once
 from batten.umf_postgres.local.provision import create_login_role
 from psycopg.conninfo import conninfo_to_dict
 
@@ -149,7 +150,7 @@ def tables_command(argv: list[str], admit: Admit) -> int:
 
         config = json.loads(args.config.read_text())
         admin = provisioning_dsn(data)
-        with psycopg.connect(admin, autocommit=True, connect_timeout=10) as db:
+        with connect_once(admin, autocommit=True) as db:
             model = Path(config["model"])
             plan, _, head = plan_upgrade(
                 db, args.previous_model, model, args.migration_id or ""
@@ -217,9 +218,7 @@ def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
         login=args.login,
         replay_head=args.expected_replay_head,
     )
-    with psycopg.connect(
-        provisioning_dsn(data), autocommit=True, connect_timeout=10
-    ) as db:
+    with connect_once(provisioning_dsn(data), autocommit=True) as db:
         if args.install:
             head = install_prepared_tables(
                 db,

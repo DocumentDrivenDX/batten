@@ -14,21 +14,12 @@ from html import escape
 from pathlib import Path
 from typing import TypeVar
 
-import psycopg
-import uvicorn
 from batten.contracts import Observations
 from batten.hosting.local.artifacts import LocalObservations
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
-from batten.lakebase import LakebaseError
 from batten.permissions import PermissionsError
-from batten.postgres import StoreUnavailable
 from batten.postgres.permissions import LedgerKeys
-from batten.umf_postgres.hosted import (
-    LOGIN_REJECTED,
-    HostedConnection,
-    connected,
-    connection_failure,
-)
+from batten.umf_postgres.hosted import HostedConnection, connected
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
@@ -62,6 +53,7 @@ from ._realtime import host_built_route, realtime_route
 from ._receipts_cli import receipts_prune_command
 from ._relational import ConnectionBudget, connection_for, provisioning_connection
 from ._routes import credentials_reply, operation_reply, session_reply
+from ._server import serve
 from ._serving import Limits, Serving, agent_routes, draining, hostname_of
 from ._stage import stage
 from ._stores import (
@@ -71,6 +63,7 @@ from ._stores import (
     store_family,
     with_settings,
 )
+from ._unreached import STATUS, UNREACHED, unreached
 from .identity import DatabricksIdentities, TokenVerifier
 
 T = TypeVar("T")
@@ -360,20 +353,6 @@ def apart(command: Callable[..., T], *given: object) -> T:
         return thread.submit(command, *given).result()
 
 
-UNREACHED = (LakebaseError, StoreUnavailable, psycopg.OperationalError)
-
-
-def unreached(
-    error: LakebaseError | StoreUnavailable | psycopg.OperationalError,
-) -> str:
-    """Why a command could not use the database. Only a missing or rejected login is a refusal;
-    after anything else the work may have begun."""
-    native = isinstance(error, psycopg.OperationalError)
-    code = connection_failure(error) if native else error.code
-    login = isinstance(error, LakebaseError) or code == LOGIN_REJECTED
-    return f"{'refused' if login else 'stopped'}: {code}"
-
-
 def main() -> None:
     commands = {
         "job": job_command,
@@ -389,7 +368,7 @@ def main() -> None:
             code = apart(commands[sys.argv[1]], sys.argv[2:])
         except UNREACHED as error:
             print(f"{sys.argv[1]} {unreached(error)}", file=sys.stderr)
-            code = 2
+            code = STATUS
         if code:  # a Databricks job counts any SystemExit as a failed run, 0 included
             raise SystemExit(code)
         return
@@ -421,15 +400,9 @@ def main() -> None:
                 agent_connections=budget.agents,
                 token_seconds=token_seconds_from_environment(),
             )
-            uvicorn.run(
-                app,
-                host="0.0.0.0",
-                port=int(os.environ["DATABRICKS_APP_PORT"]),
-                proxy_headers=False,
-                access_log=False,
-            )
+            serve(app, int(os.environ["DATABRICKS_APP_PORT"]))
     except UNREACHED as error:
-        parser.exit(2, f"deployment {unreached(error)}\n")
+        parser.exit(STATUS, f"deployment {unreached(error)}\n")
     except (KeyError, OSError, ValueError) as error:
         parser.exit(1, f"deployment refused: {error}\n")
 

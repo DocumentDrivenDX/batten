@@ -28,7 +28,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-import uvicorn
 from batten.capabilities import InvocationContext
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.postgres.audit import PostgresAudit
@@ -58,7 +57,7 @@ from ._routes import (
     operation_reply,
     session_reply,
 )
-from ._server import DrainingServer
+from ._server import serve
 from ._serving import Limits, Running, Serving, agent_routes, end_streams, hostname_of
 from .identity import DatabricksIdentities, TokenVerifier
 
@@ -340,18 +339,8 @@ class EmbeddedHost:
 
     def serve(self, app: ASGIApp) -> None:
         """Serve the application on the port Databricks gives it, and drain on SIGTERM."""
-        config = uvicorn.Config(
-            app,
-            host="0.0.0.0",
-            port=int(os.environ["DATABRICKS_APP_PORT"]),
-            proxy_headers=False,
-            access_log=False,
-            timeout_graceful_shutdown=DRAIN_SECONDS,
-        )
-        server = DrainingServer(config, self.drain)
-        server.run()
-        if not server.started:
-            raise SystemExit(3)  # uvicorn logged why the application did not start
+        port = int(os.environ["DATABRICKS_APP_PORT"])
+        serve(app, port, self.drain, timeout_graceful_shutdown=DRAIN_SECONDS)
 
 
 def _person(request: Request) -> Actor:

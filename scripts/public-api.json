@@ -926,15 +926,18 @@
     "node_hook"
   ],
   "batten.umf_postgres.hosted": [
-    "LOGIN_REJECTED",
     "ConnectionSlots",
+    "DatabaseUnreachable",
     "HostedConnection",
+    "LOGIN_REJECTED",
     "NotConnected",
+    "connect_once",
     "connected",
     "connection_failure",
     "dsn_connection",
     "lakebase_connection",
-    "require_tls_dsn"
+    "require_tls_dsn",
+    "unreachable"
   ],
   "batten.umf_postgres.hosted_tables": [
     "HostedTables",
@@ -975,6 +978,7 @@
     "AgentCall",
     "AgentRequest",
     "AgentRuntime",
+    "AgentStoreUnavailable",
     "AliasModel",
     "Attributes",
     "Authorize",
