@@ -20,6 +20,7 @@ from batten.vector import (
     Match,
     Scalar,
     VectorError,
+    words,
 )
 from psycopg import AsyncCursor, sql
 
@@ -43,6 +44,15 @@ COMPONENT = Component(
             (Grant("vector_items", ("SELECT", "INSERT", "UPDATE", "DELETE")),),
             additive=False,
         ),
+        Migration(
+            2,
+            (
+                "ALTER TABLE {schema}.vector_items ADD COLUMN words tsvector",
+                "CREATE INDEX vector_items_words ON {schema}.vector_items USING gin (words)",
+            ),
+            (),
+            additive=True,
+        ),
     ),
     extensions=("vector",),
 )
@@ -54,6 +64,25 @@ OPERATORS = {"cosine": "<=>", "dot": "<#>", "l2": "<->"}
 
 def literal(vector: Sequence[float]) -> str:
     return "[" + ",".join(repr(float(x)) for x in vector) + "]"
+
+
+def lexemes(text: str) -> str:
+    """A `tsvector` literal of `words(text)` with positions. Words hold only letters and
+    digits, so quoting needs no escapes, and no server text-search configuration (which
+    splits words differently from the other store) takes part."""
+    at: dict[str, list[int]] = {}
+    for position, word in enumerate(words(text), 1):
+        at.setdefault(word, []).append(min(position, 16_383))
+    return " ".join(f"'{w}':{','.join(map(str, p[:255]))}" for w, p in at.items())
+
+
+def _filters(fields: Mapping[str, Scalar]) -> tuple[str, list[Any]]:
+    """Type-aware equality on filter fields, and its arguments."""
+    args: list[Any] = []
+    for name, value in fields.items():
+        args += [name, json.dumps(value)]
+    clause = " AND COALESCE(filters -> %s, 'null'::jsonb) = %s::jsonb"
+    return clause * len(fields), args
 
 
 class PostgresVectorStore:
@@ -101,10 +130,12 @@ class PostgresVectorStore:
             space = await self._vector_schema(cur)
             statement = self._text(
                 "INSERT INTO {items} (scope, collection, id, embedding, fields, filters,"
-                " readers) VALUES (%s, %s, %s, %s::{vs}.vector, %s, %s::jsonb, %s)"
+                " readers, words) VALUES"
+                " (%s, %s, %s, %s::{vs}.vector, %s, %s::jsonb, %s, %s::tsvector)"
                 " ON CONFLICT (scope, collection, id) DO UPDATE SET"
                 " embedding = EXCLUDED.embedding, fields = EXCLUDED.fields,"
-                " filters = EXCLUDED.filters, readers = EXCLUDED.readers"
+                " filters = EXCLUDED.filters, readers = EXCLUDED.readers,"
+                " words = EXCLUDED.words"
                 " WHERE vector_items.readers && %s::text[] RETURNING id",
                 space,
             )
@@ -120,6 +151,7 @@ class PostgresVectorStore:
                         held,
                         held,
                         list(item.readers),
+                        None if item.text is None else lexemes(item.text),
                         subjects,
                     ),
                 )
@@ -161,6 +193,53 @@ class PostgresVectorStore:
 
         return await self._source.run(work)
 
+    async def _bound(self, cur: AsyncCursor[Any]) -> None:
+        await cur.execute(
+            sql.SQL("SET LOCAL statement_timeout = {}").format(
+                sql.Literal(self._scan_timeout_ms)
+            )
+        )
+
+    async def search(
+        self,
+        spec: CollectionSpec,
+        terms: tuple[str, ...],
+        k: int,
+        fields: Mapping[str, Scalar],
+        subject: str,
+    ) -> Sequence[Match]:
+        """Keyword matches; readers are in the ranking statement here too. `ts_rank` uses
+        only the row, never how common a word is."""
+        wanted = " & ".join(f"'{term}'" for term in terms)
+        where, filters = _filters(fields)
+
+        async def work(cur: AsyncCursor[Any]) -> list[Match]:
+            await self._bound(cur)
+            await cur.execute(
+                self._text(
+                    "SELECT id, fields, ts_rank(words, %s::tsquery, 1) AS score"
+                    " FROM {items} WHERE words @@ %s::tsquery"
+                    " AND scope = %s AND collection = %s AND readers && %s::text[]"
+                    f"{where} ORDER BY score DESC, id ASC LIMIT %s",
+                    "pg_catalog",
+                ),
+                (
+                    wanted,
+                    wanted,
+                    self._scope,
+                    spec.id,
+                    [subject, EVERYONE],
+                    *filters,
+                    k,
+                ),
+            )
+            return [
+                Match(row[0], float(row[2]), json.loads(row[1]))
+                for row in await cur.fetchall()
+            ]
+
+        return await self._source.run(work)
+
     async def query(
         self,
         spec: CollectionSpec,
@@ -171,11 +250,7 @@ class PostgresVectorStore:
     ) -> Sequence[Match]:
         async def work(cur: AsyncCursor[Any]) -> list[Match]:
             space = await self._vector_schema(cur)
-            await cur.execute(
-                sql.SQL("SET LOCAL statement_timeout = {}").format(
-                    sql.Literal(self._scan_timeout_ms)
-                )
-            )
+            await self._bound(cur)
             q = literal(vector)
             op = OPERATORS[spec.metric]
             distance = f"embedding OPERATOR({{vs}}.{op}) %s::{{vs}}.vector"
@@ -190,13 +265,7 @@ class PostgresVectorStore:
             else:
                 score = f"-({distance})"
                 args = [q]
-            where = "".join(
-                " AND COALESCE(filters -> %s, 'null'::jsonb) = %s::jsonb"
-                for _ in fields
-            )
-            filters: list[Any] = []
-            for name, value in fields.items():
-                filters += [name, json.dumps(value)]
+            where, filters = _filters(fields)
             await cur.execute(
                 self._text(
                     f"SELECT id, fields, {score} AS score FROM {{items}}"

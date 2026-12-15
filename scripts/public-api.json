@@ -602,9 +602,15 @@
     "Backend",
     "Collection",
     "CollectionSpec",
+    "ExtractLimits",
+    "Extractor",
     "Item",
+    "KeywordBackend",
     "Limits",
+    "Locator",
     "Match",
+    "Passage",
+    "PlainText",
     "Scalar",
     "VectorContext",
     "VectorError",
@@ -613,7 +619,9 @@
     "check_vector",
     "collection",
     "create_vectors",
-    "parse_collections"
+    "extract_passages",
+    "parse_collections",
+    "words"
   ],
   "batten.vector.sqlite": [
     "SqliteVectorStore"

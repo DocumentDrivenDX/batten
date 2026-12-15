@@ -6,18 +6,22 @@ from __future__ import annotations
 import asyncio
 import math
 import random
+from dataclasses import replace
 
+import psycopg
 import pytest
 from batten.postgres import (
     ConnectionSource,
     SourceSettings,
     StoreFamily,
     StoreUnavailable,
+    migrate,
 )
+from batten.postgres.vector import COMPONENT as VECTOR
 from batten.postgres.vector import PostgresVectorStore
 from batten.vector import CollectionSpec, Item, VectorError, can_read
 from batten.vector.sqlite import SqliteVectorStore
-from pgsupport import SCHEMA, TEMPLATE_COMPONENTS, q
+from pgsupport import LOGIN, PROVISIONER, SCHEMA, TEMPLATE_COMPONENTS, PgServer, q
 
 pytestmark = pytest.mark.integration
 PEOPLE = ["ana", "ben", "cy", "dee", "eli"]
@@ -182,3 +186,73 @@ async def test_a_value_below_float32_range_is_stored_or_refused_by_the_client(
     store = PostgresVectorStore(store_family.source, store_family.scope)
     await store.upsert(spec, [Item("t", [tiny, 1], ["*"])], "x")
     assert [m.id for m in await store.query(spec, (0, 1), 1, {}, "x")] == ["t"]
+
+
+async def test_both_stores_match_the_same_items_by_keyword(
+    store_family: StoreFamily, tmp_path
+):
+    spec = CollectionSpec("docs", 2, text=True)
+    sqlite = SqliteVectorStore(tmp_path / "v.sqlite3")
+    pg = PostgresVectorStore(store_family.source, store_family.scope)
+    rng = random.Random(11)
+    vocabulary = ["rent", "lease", "5kg", "1e5", "café", "你好", "the", "x"]
+    for n in range(60):
+        readers = rng.sample([*PEOPLE, "*"], rng.randint(1, 2))
+        text = rng.choice([" ", "-", "/", "@"]).join(rng.choices(vocabulary, k=5))
+        item = Item(f"i{n:02d}", [1, 0], readers, text=text)
+        for store in (sqlite, pg):
+            await store.upsert(spec, [item], readers[0])
+    for _ in range(40):
+        terms = tuple(rng.sample(vocabulary, rng.randint(1, 3)))
+        who = rng.choice([*PEOPLE, "stranger"])
+        want = {m.id for m in await sqlite.search(spec, terms, 100, {}, who)}
+        assert {m.id for m in await pg.search(spec, terms, 100, {}, who)} == want
+
+
+async def test_an_installed_vector_store_gains_keyword_search(
+    pg_server: PgServer, new_database
+):
+    """From migration 1 with rows: an old host keeps running, its items are found once they
+    are upserted with text."""
+    name = new_database(False)
+    with psycopg.connect(
+        pg_server.conninfo("postgres", name), autocommit=True
+    ) as admin:
+        admin.execute("CREATE EXTENSION vector")
+    first = replace(VECTOR, migrations=VECTOR.migrations[:1])
+    provisioner = pg_server.conninfo(PROVISIONER, name)
+
+    def source() -> ConnectionSource:
+        return ConnectionSource(SourceSettings(pg_server.conninfo(LOGIN, name), SCHEMA))
+
+    await migrate(provisioner, SCHEMA, [LOGIN], [first])
+    early = source()
+    with pytest.raises(ValueError, match="vector"):
+        await early.prepare([VECTOR])
+    await early.aclose()
+    with psycopg.connect(
+        pg_server.conninfo("postgres", name), autocommit=True
+    ) as admin:
+        admin.execute(
+            q(
+                f"INSERT INTO {SCHEMA}.vector_items VALUES"
+                " ('app','docs','a','[1,0]','{}','{}','{ana}')"
+            )
+        )
+    assert await migrate(provisioner, SCHEMA, [LOGIN], [VECTOR]) == {"vector": 2}
+    old, new = source(), source()
+    try:
+        await old.prepare([first])
+        await new.prepare([VECTOR])
+        spec = CollectionSpec("docs", 2, text=True)
+        store = PostgresVectorStore(new, "app")
+        assert [m.id for m in await store.query(spec, (1, 0), 5, {}, "ana")] == ["a"]
+        assert await store.search(spec, ("boat",), 5, {}, "ana") == []
+        await store.upsert(spec, [Item("a", [1, 0], ["ana"], {}, "Boat")], "ana")
+        assert [m.id for m in await store.search(spec, ("boat",), 5, {}, "ana")] == [
+            "a"
+        ]
+        assert await store.search(spec, ("boat",), 5, {}, "ben") == []
+    finally:
+        await old.aclose()
+        await new.aclose()

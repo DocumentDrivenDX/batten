@@ -1,10 +1,20 @@
+import sqlite3
+from contextlib import closing
+from dataclasses import replace
 from typing import Any
 
 import pytest
 from batten.capabilities import HostCapabilities, VectorBindingConfig
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.postgres.vector import PostgresVectorStore
-from batten.vector import Item, Limits, VectorError, collection, parse_collections
+from batten.vector import (
+    Collection,
+    Item,
+    Limits,
+    VectorError,
+    collection,
+    parse_collections,
+)
 from batten.vector.sqlite import SqliteVectorStore, score
 
 SETTINGS = {
@@ -252,3 +262,152 @@ async def test_filter_equality_is_type_aware_and_null_matches_missing(make_store
     assert await ids(year=1.0) == ["one"]
     assert await ids(year=True) == ["yes"]
     assert await ids(year=None) == ["gone", "none"]
+
+
+TEXT = {
+    "vector_search": {
+        "collections": [
+            {"id": "pages", "dimensions": 2, "filter_fields": ["kind"], "text": True},
+            {"id": "plain", "dimensions": 2},
+        ]
+    }
+}
+
+
+def pages(make_store, who="sam", name="pages"):
+    caps = HostCapabilities(
+        Gate(), Capture(), TEXT, vector=VectorBindingConfig(make_store(), Limits())
+    )
+    scope = ExecutionScope(ArtifactRef("a", "d"), Actor(who), "req-1", 10**9, "l")
+    return collection(caps.context(scope), name)
+
+
+async def found(col, text, **options):
+    return [m.id for m in await col.search(text, **options)]
+
+
+async def test_search_needs_every_word_and_folds_case(make_store):
+    docs = pages(make_store)
+    await docs.upsert([
+        Item("a", [1, 0], ["*"], {"kind": "x"}, "The LEASE runs to June, 2031."),
+        Item(
+            "b", [1, 0], ["*"], {"kind": "y"}, "lease_holder's notice; foo.example/x-1"
+        ),
+        Item("c", [1, 0], ["*"], {"kind": "x"}, "Straße İ café 5kg"),
+        Item("d", [1, 0], ["*"]),
+    ])
+    assert sorted(await found(docs, "lease")) == ["a", "b"]
+    assert await found(docs, "june Lease") == ["a"]
+    assert await found(docs, "lease", filter={"kind": "y"}) == ["b"]
+    assert await found(docs, "lease missing") == []
+    assert await found(docs, "leas") == []  # no prefixes or stems
+    assert await found(docs, "foo example 1 s") == ["b"]  # words, not URL tokens
+    assert await found(docs, "STRASSE café 5KG") == ["c"]
+    assert await found(docs, "a' & 'b | lease") == []  # syntax is only separators
+    await docs.upsert([Item("a", [1, 0], ["*"], {}, "now about boats")])
+    assert await found(docs, "june") == [] and await found(docs, "boats") == ["a"]
+    await docs.upsert([Item("a", [1, 0], ["*"])])
+    assert await found(docs, "boats") == []
+
+
+async def test_search_returns_k_readable_items_and_no_others(make_store):
+    kim, sam = pages(make_store, "kim"), pages(make_store, "sam")
+    for start in range(0, 150, 50):
+        await kim.upsert([
+            Item(f"hidden-{n}", [1, 0], ["kim"], {}, "rent rent rent")
+            for n in range(start, start + 50)
+        ])
+    body = "rent is due at the end of each month under the terms agreed"
+    before = [Item(f"s-{n}", [1, 0], ["sam"], {}, body) for n in range(4)]
+    await sam.upsert(before)
+    got = await sam.search("rent", k=3)
+    assert [m.id for m in got] == ["s-0", "s-1", "s-2"]
+    assert len(await sam.search("rent", k=9)) == 4
+    # What others hold does not move a score.
+    await kim.delete([f"hidden-{n}" for n in range(100)])
+    assert [m.score for m in await sam.search("rent", k=3)] == [m.score for m in got]
+
+
+async def test_search_ranks_by_occurrence_and_breaks_ties_by_id(make_store):
+    docs = pages(make_store)
+    await docs.upsert([
+        Item("z", [1, 0], ["*"], {}, "boat boat boat"),
+        Item("b", [1, 0], ["*"], {}, "boat and car"),
+        Item("a", [1, 0], ["*"], {}, "boat and car"),
+    ])
+    assert await found(docs, "boat") == ["z", "a", "b"]
+
+
+async def test_search_refusals(make_store):
+    docs, plain = pages(make_store), pages(make_store, name="plain")
+    for bad, code in (
+        ("", "invalid_value"),
+        (" -- ", "invalid_value"),
+        (wrong(3), "invalid_value"),
+        ("a\x00b", "invalid_value"),
+        ("x" * 65_537, "limit_exceeded"),
+        (" ".join(f"w{n}" for n in range(65)), "limit_exceeded"),
+    ):
+        with pytest.raises(VectorError, match=code):
+            await docs.search(bad)
+    with pytest.raises(VectorError, match="invalid_request"):
+        await plain.search("boat")
+    with pytest.raises(VectorError, match="invalid_value"):
+        await plain.upsert([Item("x", [1, 0], ["*"], {}, "boat")])
+    await docs.upsert([Item("big", [1, 0], ["*"], {}, "ΐ " * 32_768)])
+    await docs.upsert([Item("long", [1, 0], ["*"], {}, "x" * 65_536)])
+    assert await found(docs, "x" * 500) == ["long"]
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"text": True}, "invalid_request"),
+        ({"dimensions": 3}, "invalid_request"),
+        ({"filter_fields": ("kind",)}, "invalid_request"),
+        ({"id": "other", "text": True}, "unknown_collection"),
+    ],
+)
+async def test_only_the_declared_collection_of_an_id_is_used(make_store, change, code):
+    capture = Capture()
+    caps = HostCapabilities(
+        Gate(), capture, TEXT, vector=VectorBindingConfig(make_store(), Limits())
+    )
+    scope = ExecutionScope(ArtifactRef("a", "d"), Actor("sam"), "req-1", 10**9, "l")
+    vectors = caps.context(scope).vectors()
+    plain = vectors.collection("plain")
+    forged = Collection(vectors, replace(plain.spec, **change))
+    for refused in (
+        forged.upsert([Item("x", [1, 0], ["*"], {}, "boat")]),
+        forged.search("boat"),
+        forged.query([1, 0]),
+        forged.delete(["x"]),
+    ):
+        with pytest.raises(VectorError, match=code):
+            await refused
+    assert capture.frames == [] and await plain.query([1, 0]) == []
+
+
+async def test_a_backend_without_search_is_refused_as_unavailable(tmp_path):
+    class Vectorless:
+        upsert = delete = query = None
+
+    with pytest.raises(VectorError, match="capability_unavailable"):
+        await pages(lambda: wrong(Vectorless())).search("boat")
+
+
+async def test_a_sqlite_file_from_before_search_is_upgraded(tmp_path):
+    path = tmp_path / "old.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        db.execute(
+            "CREATE TABLE items (collection TEXT NOT NULL, id TEXT NOT NULL,"
+            " vector TEXT NOT NULL, fields TEXT NOT NULL, readers TEXT NOT NULL,"
+            " PRIMARY KEY (collection, id))"
+        )
+        db.execute("INSERT INTO items VALUES ('pages','a','[1, 0]','{}','[\"*\"]')")
+        db.commit()
+    docs = pages(lambda: SqliteVectorStore(path))
+    assert [m.id for m in await docs.query([1, 0])] == ["a"]
+    assert await found(docs, "boat") == []
+    await docs.upsert([Item("a", [1, 0], ["*"], {}, "boat")])
+    assert await found(pages(lambda: SqliteVectorStore(path)), "boat") == ["a"]

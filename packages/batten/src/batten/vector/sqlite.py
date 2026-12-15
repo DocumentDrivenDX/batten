@@ -11,6 +11,7 @@ import asyncio
 import json
 import math
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
@@ -23,6 +24,7 @@ from batten.vector import (
     Scalar,
     VectorError,
     can_read,
+    words,
 )
 
 __all__ = ["SqliteVectorStore"]
@@ -30,7 +32,8 @@ T = TypeVar("T")
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
   collection TEXT NOT NULL, id TEXT NOT NULL, vector TEXT NOT NULL,
-  fields TEXT NOT NULL, readers TEXT NOT NULL, PRIMARY KEY (collection, id));
+  fields TEXT NOT NULL, readers TEXT NOT NULL, words TEXT,
+  PRIMARY KEY (collection, id));
 """
 
 
@@ -53,6 +56,15 @@ def same(held: object, wanted: Scalar) -> bool:
     return bool(held == wanted)
 
 
+def keyword_score(held: Sequence[str], terms: Sequence[str]) -> float:
+    """How often the terms occur, damped by length; 0.0 unless every term is present. It
+    uses nothing about other items."""
+    counts = Counter(held)
+    if not all(counts[term] for term in terms):
+        return 0.0
+    return sum(counts[term] for term in terms) / (1 + math.log(len(held)))
+
+
 class SqliteVectorStore:
     def __init__(self, path: Path) -> None:
         self._path, self._ready = path, False
@@ -62,6 +74,12 @@ class SqliteVectorStore:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with closing(sqlite3.connect(self._path, isolation_level=None)) as first:
                 first.executescript(_SCHEMA)
+                first.execute("BEGIN IMMEDIATE")  # a file from before `words` gains it
+                if "words" not in {
+                    row[1] for row in first.execute("PRAGMA table_info(items)")
+                }:
+                    first.execute("ALTER TABLE items ADD COLUMN words TEXT")
+                first.execute("COMMIT")
             self._ready = True
         db = sqlite3.connect(self._path, timeout=5, isolation_level=None)
         db.execute("PRAGMA journal_mode=WAL")
@@ -95,16 +113,17 @@ class SqliteVectorStore:
                     raise VectorError("permission_denied", "item")
             for item in items:
                 db.execute(
-                    "INSERT INTO items (collection, id, vector, fields, readers) "
-                    "VALUES (?, ?, ?, ?, ?) ON CONFLICT (collection, id) DO UPDATE "
+                    "INSERT INTO items (collection, id, vector, fields, readers, words) "
+                    "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (collection, id) DO UPDATE "
                     "SET vector = excluded.vector, fields = excluded.fields, "
-                    "readers = excluded.readers",
+                    "readers = excluded.readers, words = excluded.words",
                     (
                         spec.id,
                         item.id,
                         json.dumps(list(item.vector)),
                         json.dumps(dict(item.fields), sort_keys=True),
                         json.dumps(list(item.readers)),
+                        None if item.text is None else " ".join(words(item.text)),
                     ),
                 )
             return len(items)
@@ -134,6 +153,28 @@ class SqliteVectorStore:
 
         return await asyncio.to_thread(self._write, work)
 
+    @staticmethod
+    def _rank(
+        rows: Sequence[tuple[str, str, str, str]],
+        k: int,
+        fields: Mapping[str, Scalar],
+        subject: str,
+        score_of: Callable[[str], float | None],
+    ) -> list[Match]:
+        """Rank `(id, scored, fields, readers)` rows the caller may read."""
+        found = []
+        for ident, scored, raw, readers in rows:
+            held = json.loads(raw)
+            if not can_read(json.loads(readers), subject):
+                continue
+            if not all(same(held.get(key), value) for key, value in fields.items()):
+                continue
+            value = score_of(scored)
+            if value is not None:
+                found.append(Match(ident, value, held))
+        found.sort(key=lambda m: (-m.score, m.id))
+        return found[:k]
+
     async def query(
         self,
         spec: CollectionSpec,
@@ -147,17 +188,36 @@ class SqliteVectorStore:
                 "SELECT id, vector, fields, readers FROM items WHERE collection = ?",
                 (spec.id,),
             ).fetchall()
-            found = []
-            for ident, stored, raw, readers in rows:
-                held = json.loads(raw)
-                if not can_read(json.loads(readers), subject):
-                    continue
-                if not all(same(held.get(key), value) for key, value in fields.items()):
-                    continue
-                found.append(
-                    Match(ident, score(spec.metric, vector, json.loads(stored)), held)
-                )
-            found.sort(key=lambda m: (-m.score, m.id))
-            return found[:k]
+            return self._rank(
+                rows,
+                k,
+                fields,
+                subject,
+                lambda held: score(spec.metric, vector, json.loads(held)),
+            )
+
+        return await asyncio.to_thread(self._read, work)
+
+    async def search(
+        self,
+        spec: CollectionSpec,
+        terms: tuple[str, ...],
+        k: int,
+        fields: Mapping[str, Scalar],
+        subject: str,
+    ) -> Sequence[Match]:
+        def work(db: sqlite3.Connection) -> list[Match]:
+            rows = db.execute(
+                "SELECT id, words, fields, readers FROM items"
+                " WHERE collection = ? AND words IS NOT NULL",
+                (spec.id,),
+            ).fetchall()
+            return self._rank(
+                rows,
+                k,
+                fields,
+                subject,
+                lambda held: keyword_score(held.split(), terms) or None,
+            )
 
         return await asyncio.to_thread(self._read, work)
