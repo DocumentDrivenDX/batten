@@ -40,6 +40,10 @@ ddx:
 cases 1 to 5 and 8 to 11 are tested on local PostgreSQL 18, on the local hosts and on the
 standalone and embedded Databricks hosts. The binding to agent sessions, with cases 6 and 7, is
 tested with rows in memory. An application can declare the row-level backstop of rule 6 in its UMF
+**Status**: Built. The declaration, the rows, `decide`, the check in `Host.invoke` and conformance
+cases 1 to 5 and 8 to 11 are tested on local PostgreSQL 18, on the local hosts and on the
+standalone and embedded Databricks hosts. The binding to agent sessions, with cases 6 and 7, is
+tested with rows in memory. An application can declare the row-level backstop of rule 6 in its UMF
 model and keep it current while it runs (`batch_tables`). None of it has run on a workspace.
 Not built: the check for a release of an application's own operations
 ([SD-012](../solution-designs/SD-012-application-operations-on-databricks.md)), which refuses a
