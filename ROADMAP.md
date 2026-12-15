@@ -99,8 +99,8 @@ Accepted in #78. SD-010 slices 1 to 5 are built (above).
   [CONTRACT-024](docs/helix/02-design/contracts/CONTRACT-024-ai-model.md) routes agent tool and
   stream calls through an alias, with a per-alias identity mode (built).
 - [CONTRACT-035](docs/helix/02-design/contracts/CONTRACT-035-resource-entitlements.md): resource
-  entitlements in the agent policy. `Host.invoke` enforces them today; an agent session's held
-  scope (`outside_scope`) and the check at every policy gate are not built.
+  entitlements in the agent policy. `Host.invoke` enforces them today, and a session has a held
+  scope; the check at every policy gate (`outside_scope`) is not built.
 
 Small items found in the same
 review, each its own change:

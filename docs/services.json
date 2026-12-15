@@ -638,7 +638,7 @@
         "tests/local/test_release_entitlements.py"
       ],
       "gaps": [
-        "The binding to agent sessions (held scope, `outside_scope`) is not built",
+        "The check at an agent session's gates (`outside_scope`) is not built",
         "Tested on local PostgreSQL 18, also for the Databricks hosts; not run on a workspace"
       ]
     },
