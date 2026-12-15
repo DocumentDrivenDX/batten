@@ -102,3 +102,13 @@ decision.chain                     # (("item", "i-1"), ("workspace", "A"))
 `host.entitlements` is `None` when the application declares none. The actor must already be
 authenticated. `decide` never raises: a failure is `entitlement_unavailable`. Nothing is kept
 between two decisions, so a changed row takes effect at the next call.
+
+## In an agent session
+
+`batten.tether` asks the same question for agents. An application can start a session about some
+resources ([Run agents on Databricks](hosting.md#run-agents-on-databricks)). At every gate the
+person must still be allowed `held_action` (`read` unless declared) on each of them. A tool call on
+a record is refused as `outside_scope` unless the record, or one of its parents, is one of those
+resources, and as above when the person may not act on it. The model sees only `x.batten.denied`;
+the audit frame has the reason. A person who is following the session may go on seeing it for up to
+one second after a row is revoked; the turn and its tool calls stop at once.
