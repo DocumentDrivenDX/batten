@@ -211,8 +211,8 @@ so it counts as admitted.
 - **Roles granted by a workspace group are not included**, because groups are read with the person's
   own token. When the environment's `groupRoles` names a group, `roles_complete` is false for
   everyone.
-- A hook needs operator bindings. `batten-databricks job` takes none, so it runs a release that
-  declares `people` but not one with a hook that asks.
+- **The stock command cannot run a hook that asks.** A hook needs operator bindings, and
+  `batten-databricks job` takes none, so it refuses the release.
 
 TypeScript hooks cannot ask yet.
 
