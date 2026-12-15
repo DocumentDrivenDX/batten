@@ -58,7 +58,9 @@ application's execution, which gets `provider`. An application reaches it from a
 [hosting guide](../../../../../docs/helix/guide/developer/hosting.md). `local.tables.grant_batch`
 (`tables-migrate --grant-batch`) lets a hosted login act as the batch role.
 Both also read an application's entitlement rows (`entitlement_rows(table, subjects, ids)`,
-CONTRACT-035) as its batch role, never as the person. `local.worker_entitlements` does it for a
+CONTRACT-035) as its batch role, never as the person. They do so only when opened with
+`entitlements=True`, and a hosted login needs `local.tables.grant_batch`
+(`tables-migrate --grant-batch`) once; `HostedTables` does not open without it. `local.worker_entitlements` does it for a
 prepared release.
 
 ### Hosted connections

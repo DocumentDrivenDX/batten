@@ -70,11 +70,14 @@ class LocalTables:
         authority: Identity,
         tracer_provider: TracerProvider | None = None,
         batch: BatchDeclaration | None = None,
+        *,
+        entitlements: bool = False,
     ):
         self.data, self.model, self.tracer_provider = data, model, tracer_provider
         self.server: Any = None
         self._uri = ""
         self._session: AsyncSession | None = None
+        self._entitled = entitlements
         self.metadata: dict[str, Any] = {}
         self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
         self.provider = create_umf_provider(self._native, authority, self.batch.writes)
@@ -123,13 +126,21 @@ class LocalTables:
         finally:
             await connection.close()
 
+    def _batch_roles(self) -> dict[str, str]:
+        """Who may run as the batch role: `batch_tables` and the entitlement reads, each
+        only when declared."""
+        return {
+            **self.batch.registry(self.metadata["bundle"]),
+            **batch_subjects(self.metadata, self._entitled),
+        }
+
     def _native(self) -> NativeBinding:
         from umf_access.unified import AsyncSession, NativeTableBinding, SessionPolicy
 
         metadata = self.metadata
         settings = SessionPolicy(
             metadata["people"],
-            {**self.batch.registry(metadata["bundle"]), **batch_subjects(metadata)},
+            self._batch_roles(),
             metadata["bundle"]["configuration"]["schema"],
             catalog_only=True,
         )

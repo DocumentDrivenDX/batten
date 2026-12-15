@@ -78,13 +78,17 @@ class HostedTables:
         material: bytes,
         batch: BatchDeclaration | None = None,
         *,
+        entitlements: bool = False,
         people: bool = True,
     ):
+        """`entitlements` is True when the application declares them (CONTRACT-035). Only
+        then may the host read their rows as the batch role."""
         if len(material) != 64:
             raise ValueError("invalid host material")
         self.connection, self.model, self._material = connection, model, material
         self._people = people
         self._session: AsyncSession | None = None
+        self._entitled = entitlements
         self.metadata: dict[str, Any] = {}
         self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
         self.provider: UmfTableProvider = create_umf_provider(
@@ -112,10 +116,7 @@ class HostedTables:
             if db.info.server_version // 10000 != 18:
                 raise ValueError("PostgreSQL 18 required")
             self.metadata = read_installation(db)
-            acting = self.batch.registry(self.metadata["bundle"])
-            if not self._people:
-                acting |= batch_subjects(self.metadata)
-            for role in set(acting.values()):
+            for role in set(self._batch_roles().values()):
                 if db.execute(
                     "SELECT pg_has_role(current_user, %s, 'SET')", (role,)
                 ).fetchone() != (True,):
@@ -135,6 +136,14 @@ class HostedTables:
         ) as connection:
             yield connection
 
+    def _batch_roles(self) -> dict[str, str]:
+        """Who may run as the batch role: `batch_tables` and the entitlement reads, each
+        only when declared, and the host itself when it knows no people."""
+        return {
+            **self.batch.registry(self.metadata["bundle"]),
+            **batch_subjects(self.metadata, self._entitled or not self._people),
+        }
+
     def _native(self) -> NativeBinding:
         from umf_access.unified import AsyncSession, NativeTableBinding, SessionPolicy
 
@@ -143,7 +152,7 @@ class HostedTables:
             self._connect,
             SessionPolicy(
                 metadata["people"] if self._people else {},
-                {**self.batch.registry(metadata["bundle"]), **batch_subjects(metadata)},
+                self._batch_roles(),
                 metadata["bundle"]["configuration"]["schema"],
                 catalog_only=True,
             ),

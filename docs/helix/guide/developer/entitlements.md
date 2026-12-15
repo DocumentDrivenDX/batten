@@ -45,6 +45,11 @@ every id. A `deny` row anywhere between the record and its top container wins.
 The host reads the rows as the application's batch role, so the record's UMF policy must allow
 `select` to `batch`, and should deny it to people.
 
+A host that opens `HostedTables` itself passes `entitlements=True`. Its login must be allowed to
+act as the batch role, and no install grants that: an operator runs `batten-databricks
+tables-migrate BUNDLE DEPLOYMENT --login ROLE --grant-batch` once. Without it the tables do not
+open. A local host needs no grant, and for a prepared release `--provision` gives it.
+
 Put check constraints on the columns with fixed values. A row that names an undeclared kind,
 action or effect refuses every call it might apply to, because it may be an exclusion with a
 misspelled name.

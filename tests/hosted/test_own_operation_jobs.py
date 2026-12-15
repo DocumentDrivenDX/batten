@@ -36,6 +36,7 @@ from hosted_fixtures import lakebase_fake
 from job_release import SP, SP_ID, JobsApi, with_jobs
 from lakebase_fake import APP, LakebaseFake
 from pgsupport import q
+from prepare_databricks_app import OWN_BUNDLE
 from row_rule_model import CONFIGURATION, model
 from table_deployment import ANA, BEN, CAM, RESOURCE, SUBJECTS
 from test_own_operations import call
@@ -119,7 +120,7 @@ def argv(
     folder = place.path / "deployment"
     approval = digest((folder / "environment.umf.json").read_bytes())
     return [
-        str(folder / "app.bab"),
+        str(folder / OWN_BUNDLE),
         str(folder),
         f"--function={function}",
         f"--run-key={run_key}",

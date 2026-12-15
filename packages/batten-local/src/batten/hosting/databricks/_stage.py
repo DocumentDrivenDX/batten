@@ -205,7 +205,13 @@ def stage_tables(
         source = root / "application.umf.json"
         source.write_bytes(deployment.source)
         tables = HostedTables(
-            database, source, authority, material, batch, people=people
+            database,
+            source,
+            authority,
+            material,
+            batch,
+            entitlements=deployment.entitlements is not None,
+            people=people,
         )
         if build is None:
             yield ServedTables(deployment, tables), root

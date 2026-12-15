@@ -148,8 +148,10 @@ batch actor; people never read it directly.
 | `expires_at` | timestamp with time zone, optional | Ignored after this instant |
 
 The columns have these names. The record's policy must let the batch role `select`, and the login
-of a hosted database may `SET ROLE` to that role; provisioning and `tables-migrate` grant it. In a
-prepared release the worker reads every record as one role, so its own code must not return these
+of a hosted database must be allowed to `SET ROLE` to that role. For UMF tables no install grants
+it: an operator runs `tables-migrate --grant-batch` once, and a host that declares entitlements does
+not start without it. Provisioning a prepared release grants it for the worker's own batch role. In
+a prepared release the worker reads every record as one role, so its own code must not return these
 rows to a person.
 
 A row that names an undeclared kind, action or effect refuses each call it might apply to with
