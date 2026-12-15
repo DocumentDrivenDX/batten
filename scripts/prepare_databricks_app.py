@@ -51,6 +51,8 @@ from batten.hosting.local.artifacts import (
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, write_install_plan
 from prepare_postgres_install import compile_install_statements
 
+OWN_BUNDLE = "application.bab"
+
 
 def write_descriptor(directory: Path, kind: str, payload: dict[str, Any]) -> bytes:
     namespace = f"batten.{kind}"
@@ -186,6 +188,23 @@ def release_artifacts(
     ]
 
 
+def write_operations(
+    bundle: Path,
+    folder: Path,
+    operations: Sequence[Operation],
+    roles: Mapping[str, Collection[str]],
+) -> Path:
+    """The bundle to deploy, with the application's operations in its manifest. It is a new
+    file beside the descriptors, so `bundle` and its digest stay as they were."""
+    written = folder / OWN_BUNDLE
+    if written.resolve() == bundle.resolve():
+        raise ValueError(f"{OWN_BUNDLE} is written here: give another bundle")
+    raw = with_operations(bounded(bundle, MAX_ARCHIVE), operations, roles)
+    written.write_bytes(raw)
+    print(f"deploy {written} (sha256 {digest(raw)})", file=sys.stderr)
+    return written
+
+
 def warn(operations: Sequence[str], grants: Mapping[str, object]) -> None:
     notice = refusal_notice(operations, grants)
     if notice is not None:
@@ -207,16 +226,15 @@ def prepare(
     """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
     `embedded` deployment has no renderer files: the application serves its own pages.
     `operations` are the ones the application gives its local host, and `roles` who may call
-    each. They are written into the bundle's manifest, which replaces `bundle`."""
+    each. They are written into a copy of the bundle, `folder / OWN_BUNDLE`, which is then the
+    one to deploy."""
     data = data or DataBinding()
     if (operations is None) != (roles is None):
         raise ValueError("operations and the roles that may call them go together")
     if operations is not None and roles is not None:
         if not data.tables:
             raise ValueError("an application's own operations need UMF tables")
-        bundle.write_bytes(
-            with_operations(bounded(bundle, MAX_ARCHIVE), operations, roles)
-        )
+        bundle = write_operations(bundle, folder, operations, roles)
     archive = bounded(bundle, MAX_ARCHIVE)
     artifact, artifacts = release_artifacts(archive, folder, mode, tables=data.tables)
     release = artifacts[0]
@@ -354,7 +372,7 @@ def main() -> None:
         "--operations",
         metavar="MODULE:NAME",
         help="the application's own tuple of Operation, in an installed module; written into "
-        "the bundle, which is replaced. Needs --operation-roles",
+        f"DIRECTORY/{OWN_BUNDLE}, the bundle to deploy. Needs --operation-roles",
     )
     parser.add_argument(
         "--operation-roles",

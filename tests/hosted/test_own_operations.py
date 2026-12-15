@@ -186,11 +186,17 @@ async def test_a_table_command_is_not_an_operation(
         assert (status, found["result"]) == (200, {"answered_by": "application"})
         refusals = [
             await call(client, BEN, name)
-            for name in ("unknown", "list_requests", "tables.list_requests")
+            for name in (
+                "unknown",
+                "list_requests",
+                "tables.list_requests",  # the grant the table port asks for
+                "tables.decide_request",
+                "tables.unknown",
+            )
         ]
         assert [(s, f["status"], f["code"]) for s, f in refusals] == [
             (403, "denied", "not_admitted")
-        ] * 3
+        ] * 5
         # A GraphQL selection and an agent's tool reach the host by this call.
         ben = Actor(BEN, session=SUBJECTS[BEN])
         for selection in (None, Selection("connection", first=1)):

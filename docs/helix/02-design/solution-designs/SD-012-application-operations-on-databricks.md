@@ -20,12 +20,8 @@ ddx:
 
 # SD-012: An application's own operations on the Databricks host
 
-**Status**: Proposed, 2026-12-15. Slice 1 is built on top of PRs #114 (batch tables) and #119 (UMF
-tables served by both Databricks hosts), and tested on local PostgreSQL 18 only. Not built:
-`resource` on an operation and the `entitlements` member, which such a release cannot hold yet;
-jobs (2.3); and `query` (2.4). `job` is read and has no effect
-yet. When the execution raises for an operation it does not know, a read is `unavailable` and a
-change is `uncertain`, as for any provider that raises.
+**Status**: Proposed, 2026-12-15. Nothing here is built. It builds on PRs #114 (batch tables) and
+#119 (UMF tables served by both Databricks hosts), which are in review.
 
 ## 1. Problem
 

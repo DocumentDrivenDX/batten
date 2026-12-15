@@ -549,14 +549,15 @@ host takes, in an installed module, and the roles file says who may call each:
 ```sh
 uv run python scripts/prepare_databricks_app.py app.bab deployment identities.json \
   postgres:example/app --embedded --data-binding data.json --capabilities capabilities.json \
-  --operations approval_desk.operations:DECLARED --operation-roles roles.json
+  --operations my_app.operations:DECLARED --operation-roles roles.json
 ```
 
 ```json
 {"list": ["member"], "get": ["member"], "submit": ["member"], "decide": ["reviewer"]}
 ```
 
-This replaces `app.bab` with one whose manifest holds `operations`; deploy that file. Preparation
+This writes `deployment/application.bab`, a copy of the bundle whose manifest holds `operations`.
+Deploy that file; `app.bab` does not change. Preparation prints the copy's path and digest, and
 names every operation that nobody may call. The deployment pins the bundle by digest, so an
 operator cannot add an operation or a role.
 
@@ -564,7 +565,7 @@ operator cannot add an operation or a role.
 from batten.hosting.databricks.embedded import DatabricksBindings, EmbeddedHost
 
 batten = EmbeddedHost.from_environment(
-    Path("app.bab"), Path("deployment"),
+    Path("deployment/application.bab"), Path("deployment"),
     bindings=DatabricksBindings(execution=ApprovalOperations),
 )
 ```

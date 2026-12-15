@@ -13,7 +13,7 @@ from zipfile import ZipFile
 from batten.contracts import Operation
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._relational import HOSTED, DataBinding
-from prepare_databricks_app import prepare
+from prepare_databricks_app import OWN_BUNDLE, prepare
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
@@ -107,6 +107,8 @@ def table_deployment(
         operations,
         may_call,
     )
+    if operations is not None:
+        archive = folder / OWN_BUNDLE
     return load(folder, archive, approval), archive, approval
 
 
