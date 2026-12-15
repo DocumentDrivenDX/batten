@@ -65,7 +65,8 @@ session was established.
 
 `local.provision` creates the three `NOLOGIN` guard roles (`create_guard_roles`, or
 `adopt` roles made another way and verify their attributes), grants the runtime login
-`SET ROLE` to the runner and the batch role without inheriting either (`grant_runtime`), creates a Lakebase
+`SET ROLE` to the runner without inheriting it, and to the batch role too when the release
+declares entitlements (`grant_runtime`), creates a Lakebase
 service-principal login (`create_login_role`) and reports what provisioning needs
 without creating anything (`preflight`). `local.tables` installs (`install_tables`) and
 upgrades (`plan_upgrade`, then `apply_upgrade` with the digest the operator saw).
