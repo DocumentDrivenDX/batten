@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from agent_support import (
@@ -92,9 +92,10 @@ async def test_every_gate_and_the_dispatch_name_the_session_and_its_scope() -> N
     script = [call("decide", decide), final()]
     async with composed(script, hook, desk=desk, approval="manual") as runtime:
         session = await runtime.start_session(ALEX, AGENT, HELD)
-        (asked,) = hook.seen
-        assert (asked.resource, asked.session_id) == ("owner:alex", None)
-        assert asked.held == HELD
+        assert [(r.resource, r.session_id, r.held) for r in hook.seen] == [
+            ("owner:alex", None, HELD),
+            (session, session, HELD),
+        ]
         hook.seen.clear()
 
         client = runtime.client(ALEX)
@@ -179,13 +180,39 @@ async def test_a_ref_returns_the_session_only_for_the_same_scope_and_person() ->
     async with composed([], hook) as runtime:
         session = await runtime.start_session(ALEX, AGENT, HELD, ref="r1")
         assert await runtime.start_session(ALEX, AGENT, HELD, ref="r1") == session
-        with pytest.raises(ValueError, match="session_scope_conflict"):
+        with pytest.raises(ValueError, match="session_ref_conflict"):
             await runtime.start_session(ALEX, AGENT, {"workspace": ["B"]}, ref="r1")
         assert await runtime.start_session(SAM, AGENT, HELD, ref="r1") != session
         # A client that takes a ref first cannot make the host hand out an unscoped session.
         await runtime.client(ALEX).create(ref="r2", spec=AGENT)
-        with pytest.raises(ValueError, match="session_scope_conflict"):
+        with pytest.raises(ValueError, match="session_ref_conflict"):
             await runtime.start_session(ALEX, AGENT, HELD, ref="r2")
+
+
+async def test_a_ref_never_returns_another_agents_session() -> None:
+    hook, frames = Hook(), Frames()
+    (first,) = cast(list[dict[str, object]], agent_settings()["agents"])
+    settings = {"agents": [first, {**first, "id": "second"}]}
+    host = await desk_host(Desk(), frames, ["alex"])
+    async with agent_runtime(
+        host, frames, ScriptedModel([]), settings, authorize=hook
+    ) as runtime:
+        session = await runtime.start_session(ALEX, AGENT, HELD, ref="r1")
+        with pytest.raises(ValueError, match="session_ref_conflict"):
+            await runtime.start_session(ALEX, "second", HELD, ref="r1")
+        assert await runtime.start_session(ALEX, AGENT, HELD, ref="r1") == session
+    assert frames.of("agent:session:second") == []
+
+
+async def test_the_hook_can_refuse_the_session_a_ref_finds() -> None:
+    hook, frames = Hook(), Frames()
+    async with composed([], hook, frames=frames) as runtime:
+        session = await runtime.start_session(ALEX, AGENT, HELD, ref="r1")
+        hook.refuse = lambda r: r.session_id == session
+        with pytest.raises(ExecutionDenied, match="policy_denied"):
+            await runtime.start_session(ALEX, AGENT, HELD, ref="r1")
+        await runtime.start_session(ALEX, AGENT, HELD, ref="r2")
+    assert [f[2] for f in frames.of(f"agent:session:{AGENT}")].count(session) == 1
 
 
 @pytest.mark.parametrize(

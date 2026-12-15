@@ -192,9 +192,10 @@ EmbeddedHost.start_session(request, agent, held, ref=None, title=None) -> sessio
 - No client can set it. Tether refuses `held` in the settings of a client's create or update
   (`managed_setting`). A session created through the HTTP API holds nothing.
 - Before the session is made, the policy is asked `read_session` on `owner:<subject>` with `held`
-  and no session id, so the application's hook can refuse it.
-- A `ref` that the person already used returns that session when it holds the same scope, and
-  raises `session_scope_conflict` otherwise.
+  and no session id, so the application's hook can refuse it. It is asked again with the
+  session's id before that id is returned.
+- A `ref` that the person already used returns that session when it has the same agent and scope, and
+  raises `session_ref_conflict` otherwise.
 - The scope is in Tether's store, so every instance reads the same one. The session's owner can
   read it in the session's settings.
 - The start writes an `agent:session:<agent>` audit frame, `session_started`, without the ids.

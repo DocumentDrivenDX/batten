@@ -140,8 +140,9 @@ class HeldScopes:
     ) -> str:
         value: dict[str, JsonValue] = {kind: list(ids) for kind, ids in held.items()}
         init = SessionInit(ref=ref, spec=agent, title=title, settings={"held": value})
-        session_id = (await self._store(actor).create(actor.id, init)).id
-        # A `ref` the person already used returns that session, whatever it is about.
-        if await self.of(session_id, actor) != held:
-            raise ValueError("session_scope_conflict")
-        return session_id
+        found = await self._store(actor).create(actor.id, init)
+        # Tether finds a `ref` by owner and ref alone, so this may be an existing session of
+        # another agent, or about something else.
+        if found.spec_id != agent or await self.of(found.id, actor) != held:
+            raise ValueError("session_ref_conflict")
+        return found.id

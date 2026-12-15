@@ -41,7 +41,7 @@ from ._identity import Token, tether_actor
 from ._model import AliasModel, Capture
 from ._policy import Authorize, BattenPolicy, Guard, SessionActors
 from ._provider import BattenProvider
-from ._session import HeldScopes, SessionClient, checked
+from ._session import Held, HeldScopes, SessionClient, checked
 from ._span import Attributes
 from ._states import Fact, States, state_digest
 from ._tools import InvokingHost, operation_tools
@@ -180,27 +180,29 @@ class AgentRuntime:
         """Start a session about the resources in `held` (ids by kind) and return its id. Only
         the host can do this, only here, and the scope never changes afterwards: an application
         calls it from its own code, with ids it resolved itself. The application's `authorize`
-        hook is asked first, with `held` and no session id. A `ref` the person already used
-        returns that session if it holds the same scope, and is refused otherwise."""
+        hook is asked first with `held` and no session id, then about the session itself. A
+        `ref` the person already used returns that session if it has the same agent and scope,
+        and is refused otherwise."""
         if agent not in {a.id for a in self.agents}:
             raise ValueError("unknown agent")
         scope, owner = checked(held), tether_actor(actor)
         async with asyncio.timeout(self._timeout):
-            decision = await self._policy.authorize(
-                AuthzRequest(
-                    actor=owner,
-                    action="read_session",
-                    resource=f"owner:{owner.id}",
-                    held=scope,
-                )
-            )
-            if not decision.allowed:
-                raise ExecutionDenied(decision.reason)
+            await self._readable(owner, f"owner:{owner.id}", scope)
             session_id = await self._scopes.create(owner, agent, scope, ref, title)
+            await self._readable(owner, session_id, scope)
             await self._capture.capture(
                 actor, f"agent:session:{agent}", session_id, "session_started", False
             )
         return session_id
+
+    async def _readable(self, actor: TetherActor, resource: str, held: Held) -> None:
+        decision = await self._policy.authorize(
+            AuthzRequest(
+                actor=actor, action="read_session", resource=resource, held=held
+            )
+        )
+        if not decision.allowed:
+            raise ExecutionDenied(decision.reason)
 
     def clients(self, actor: TetherActor) -> ClientProtocol:
         """`tether.client.ClientProvider` for the mounted web API."""
