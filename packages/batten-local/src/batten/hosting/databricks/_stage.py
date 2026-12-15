@@ -113,8 +113,8 @@ class ServedApplication:
             await self._tables.entitlement_rows(self._entitled.grants, (), ())
         except psycopg.errors.InsufficientPrivilege:
             raise ValueError(
-                "the host may not read the entitlement rows as the batch role: run "
-                "tables-migrate --grant-batch, and let `batch` select them in the model"
+                "the batch role may not read the entitlement rows: let `batch` select "
+                "them in the model"
             ) from None
         except psycopg.errors.UndefinedTable:
             raise ValueError(
@@ -187,7 +187,13 @@ def stage_tables(
         root = Path(directory)
         source = root / "application.umf.json"
         source.write_bytes(deployment.source)
-        tables = HostedTables(database, source, authority, material)
+        tables = HostedTables(
+            database,
+            source,
+            authority,
+            material,
+            entitlements=deployment.entitlements is not None,
+        )
         if build is None:
             yield ServedTables(deployment, tables), root
         else:

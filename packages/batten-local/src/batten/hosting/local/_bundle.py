@@ -290,6 +290,7 @@ def with_operations(
     raw: bytes,
     operations: Sequence[Operation],
     roles: Mapping[str, Collection[str]],
+    *,
     entitlements: Mapping[str, object] | None = None,
 ) -> bytes:
     """The table-only bundle `raw` with the manifest's `operations` written from the ones the

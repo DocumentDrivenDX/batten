@@ -3,6 +3,7 @@ and what stops the host. Fakes only; no database is reached."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from collections.abc import Mapping, Sequence
@@ -296,9 +297,10 @@ def test_an_agent_tool_for_a_table_command_stops_the_start(tmp_path: Path) -> No
 
 
 def test_the_command_line_takes_the_applications_own_tuple(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     archive = bundle(tmp_path / "app.bab", None)
+    given = archive.read_bytes()
     for name, value in {
         "identities.json": roster(),
         "roles.json": MAY_CALL,
@@ -329,9 +331,17 @@ def test_the_command_line_takes_the_applications_own_tuple(
     ]
     monkeypatch.setattr(sys, "argv", line)
     prepare_databricks_app.main()
-    written = manifest(archive)
-    roles = {o["id"]: o["roles"] for o in written["operations"]}
+    written = tmp_path / prepare_databricks_app.OWN_BUNDLE
+    release = manifest(written)
+    roles = {o["id"]: o["roles"] for o in release["operations"]}
     assert roles == {**MAY_CALL, "edit": []}
-    assert written["entitlements"] == ENTITLEMENTS
-    resources = [o["resource"] for o in written["operations"] if "resource" in o]
+    assert release["entitlements"] == ENTITLEMENTS
+    resources = [o["resource"] for o in release["operations"] if "resource" in o]
     assert resources == [{"kind": "request", "input": "id", "action": "decide"}]
+    # The bundle that was given keeps its digest; the operator is told which one to deploy.
+    assert archive.read_bytes() == given
+    digest = hashlib.sha256(written.read_bytes()).hexdigest()
+    assert f"deploy {written} (sha256 {digest})" in capsys.readouterr().err
+    line[1] = str(written)
+    with pytest.raises(ValueError, match="give another bundle"):
+        prepare_databricks_app.main()

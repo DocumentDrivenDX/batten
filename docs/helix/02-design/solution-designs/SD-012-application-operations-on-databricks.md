@@ -20,11 +20,8 @@ ddx:
 
 # SD-012: An application's own operations on the Databricks host
 
-**Status**: Proposed, 2026-12-15. Slice 1 is built on top of PRs #111 (resource entitlements), #114
-(batch tables) and #119 (UMF tables served by both Databricks hosts), and tested on local
-PostgreSQL 18 only. Not built: jobs (2.3) and `query` (2.4). `job` is read and has no effect
-yet. When the execution raises for an operation it does not know, a read is `unavailable` and a
-change is `uncertain`, as for any provider that raises.
+**Status**: Proposed, 2026-12-15. Nothing here is built. It builds on PRs #114 (batch tables) and
+#119 (UMF tables served by both Databricks hosts), which are in review.
 
 ## 1. Problem
 
@@ -108,9 +105,16 @@ execution: Callable[[TablePort, Mapping[str, str]], Execution] | None = None
 - Each call goes through `Host.invoke` as today: identity, the role grant from the manifest,
   CONTRACT-035 when the operation declares `resource`, the audit record before the effect, then the
   execution. The execution never sees a call the host refused.
-- An operation the manifest declares and the execution does not know fails that call as
-  `unavailable`. The host cannot list what code implements, so preparation and a start-up probe are
-  not attempted.
+- An operation the manifest declares and the execution does not know fails that call: a read as
+  `unavailable`, a change as `uncertain`, because the host cannot tell whether anything was
+  written. The host cannot list what code implements, so preparation and a start-up probe are not
+  attempted.
+- Behind the execution, table commands are limited by UMF's row rules and not by role. The
+  operation's roles decide who reaches the execution.
+- A person on the roster whom the table installation does not know is missing from the identity
+  map and gets `unavailable` on table calls. The roster and the installation's people must agree.
+- These hosts serve no GraphQL, so the refusal of a table command applies to the API and to agent
+  tools.
 - The embedded and the standalone host share this path. The standalone command line takes no
   bindings, so in practice an application with its own operations is embedded.
 
