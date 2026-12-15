@@ -5,7 +5,7 @@ keeps in the application's PostgreSQL 18 database. It is native only: no portabl
 imports it. The application's own records are a different thing: they go through the table
 port, which the UMF provider answers (see [hosting](hosting.md)).
 
-Eight components share one connection source, one schema and one migration runner:
+These components share one connection source, one schema and one migration runner:
 
 | Component | Class | Module | Serves |
 |---|---|---|---|
@@ -17,6 +17,7 @@ Eight components share one connection source, one schema and one migration runne
 | `services` | `PostgresBindingStore` | `batten.postgres.services` | service binding revisions ([service binding](service-binding.md)) |
 | `platform` | `PostgresLedger` | `batten.postgres.platform` | platform deployment claims, receipts and lease ([platform assets](platform-assets.md)) |
 | `model` | `PostgresSpend` | `batten.postgres.model` | the tokens each model alias has spent ([AI model](ai-model.md)) |
+| `transfers` | `PostgresTransferTokens` | `batten.postgres.transfers` | pending upload and download tokens ([hosting](hosting.md#move-files)) |
 | `audit` | `PostgresAudit` | `batten.postgres.audit` | the host's audit record, append-only ([hosting](hosting.md)) |
 | `settings` | `PostgresSettings` | `batten.postgres.settings` | a person's settings, including the warehouse choice ([governed data](governed-data.md)) |
 

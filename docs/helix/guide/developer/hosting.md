@@ -70,7 +70,8 @@ directory.
 
 ### Move files
 
-Give one `Transfers` value to your hook and to `LocalApplication.transfers`. The hook decides who
+Give one `Transfers` value to your hook and to the host: `LocalApplication.transfers`, or
+`DatabricksBindings.transfers` on Databricks. The hook decides who
 may move which object and returns a token; the host moves the bytes to or from the storage
 resource you declared.
 
@@ -81,7 +82,7 @@ transfers = Transfers()
 
 
 async def attach(call, context, proceed):
-    token = transfers.upload(
+    token = await transfers.upload(
         call,
         resource="attachments",
         key=uuid4().hex,
@@ -99,11 +100,19 @@ cannot carry the header, so read the response as a blob and save it.
 A token works once, for that person's session, for 60 seconds. If an attempt fails, invoke the
 operation again for a new one. An upload never replaces an object, so choose a fresh key, and
 record the attachment in a second operation that finds the object with `stat`. `upload` and
-`download` raise `ValueError` for an unusable value and `RuntimeError` when too many tokens are
-pending.
+`download` raise `ValueError` for an unusable value, `RuntimeError` when too many tokens are
+pending and `StorageError` when the token store cannot answer.
 
-The store's `max_chunk_bytes` must be at least 64 KiB for uploads. Only the local host serves
-transfers.
+The store's `max_chunk_bytes` must be at least 64 KiB for uploads.
+
+**On Databricks**, the standalone host serves `/api/transfers` and the embedded host serves
+`transfers` under the path where you mount `batten.api`, both behind the request gate. List
+`transfers` in the stores binding's `components` and run `stores-migrate`. Pending tokens are then
+rows in the stores schema, so any instance can serve a token that another issued, and only one
+does. The release must declare the storage resource; with the `person` authority its bytes move
+under the signed-in person's own token. A token belongs to the person, not to one browser session,
+because the Apps proxy forwards no session. This is tested on local PostgreSQL and has not run on
+a workspace.
 
 ### Give one operation more time
 
@@ -149,7 +158,8 @@ batten.serve(app)
   the person who sent the request and are recorded. A capability context lasts at most the host's
   time limit, 30 seconds by default.
 - **`batten.api`** serves `session`, `credentials`, `readiness`, `operations/<operation>` and, when the release
-  declares them, `realtime/<channel>` and the agent API at `agent/...`, under the path you mount it at.
+  declares them, `realtime/<channel>` and the agent API at `agent/...`, under the path you mount it
+  at. It serves `transfers` when the operator binds it ([move files](#move-files)).
 - **Health.** `/healthz` answers without a person and says only `ok`. Only something inside the
   App can ask it: the Databricks Apps proxy answers that path itself, 200 with no body, whatever
   state the host is in. From outside, use `readiness`. It tells a signed-in person whether the

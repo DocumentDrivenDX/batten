@@ -156,6 +156,9 @@
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",
+    "TransferLimits",
+    "TransferTicket",
+    "TransferTokens",
     "Transfers",
     "create_app",
     "create_registry",
@@ -908,6 +911,10 @@
   "batten.postgres.settings": [
     "COMPONENT",
     "PostgresSettings"
+  ],
+  "batten.postgres.transfers": [
+    "COMPONENT",
+    "PostgresTransferTokens"
   ],
   "batten.postgres.vector": [
     "COMPONENT",

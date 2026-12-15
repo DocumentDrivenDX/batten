@@ -55,6 +55,7 @@ from batten.storage import StorageProvider
 from batten.tables import TablePort
 from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initialize
 from starlette.applications import Starlette
+from starlette.requests import Request
 from starlette.routing import BaseRoute
 
 from ._graphql_guard import MIN_RESPONSE_BYTES
@@ -394,8 +395,11 @@ class LocalRuntime:
         given = self.application.transfers
         if given is None:
             return ()
-        stores = self.capabilities.context
-        return (transfer_route(given, self.host, self.identities, stores),)
+
+        def person(request: Request) -> Actor | None:
+            return self.identities.resolve(request.cookies.get("batten_local"))
+
+        return (transfer_route(given, self.host, person, self.capabilities.context),)
 
     def _realtime_routes(self) -> tuple[BaseRoute, ...]:
         if self._broker is None:

@@ -15,6 +15,7 @@ from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 
+from batten.asgi import Transfers
 from batten.capabilities import (
     BrowserBindingConfig,
     EgressBinding,
@@ -68,7 +69,7 @@ from ._egress import PersonExchange, with_person
 from ._notify import notify_binding
 from ._platform import PlatformOperator, platform_binding
 from ._services import ServicesBinding
-from ._stores_binding import check_stores
+from ._stores_binding import check_stores, check_transfers
 
 REQUESTED_BY = "databricks-host"
 
@@ -138,6 +139,9 @@ class DatabricksBindings:
     sources and, only when the Apps container cannot run the browser sandbox, the explicit
     `allow_nosandbox` approval. The child environment is scrubbed in every case.
 
+    `transfers` is the value the hooks issue upload and download tokens from. The
+    stores binding must list `transfers`, and the release must declare `storage`.
+
     `egress` should come from `egress_binding()` in `_egress.py`; `check_bindings` refuses a
     transport that does not report the public-address policy (`address_policy`).
     `person_exchange` lets a declared connection carry the signed-in person's own token.
@@ -173,6 +177,7 @@ class DatabricksBindings:
     messaging: MessagingOperator | None = None
     platform: PlatformOperator | None = None
     browser: BrowserOperator | None = None
+    transfers: Transfers | None = None
 
 
 def effective_bindings(
@@ -290,6 +295,7 @@ def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) 
     elif getattr(bindings.ledger, "durable", False) is not True:
         raise ValueError("a durable permission ledger is required")
     one_broker(deployment, bindings)
+    check_transfers(bindings.transfers, bindings.storage, deployment.settings, plan)
     check_browser("browser" in deployment.settings, bindings.browser)
     if bindings.policy == LOCAL_POLICY:
         raise ValueError("local default-allow policy refused on a deployed host")

@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from batten.asgi import Transfers
-from batten.contracts import Actor, ExecutionScope, OperationCall
-from transfer_lab import ARTIFACT, BODY, Lab, Reply, running, send
+from batten.asgi import TransferLimits, Transfers, TransferTicket
+from batten.contracts import Actor, OperationCall
+from batten.storage import StorageError
+from transfer_lab import BODY, Lab, Reply, running, send
 
 
 @pytest.fixture
@@ -128,7 +130,7 @@ async def test_a_refused_attempt_is_audited_with_the_status_it_answers(
         assert (reply.status, reply.json()) == (http, {"status": status, "code": code})
         frames = [f[3] for f in lab.log.frames if f[1] == "transfer:attach"]
         assert frames == [status] and lab.log.codes[-1] == code
-        lab.log.failing = "transfer:"
+        lab.log.failing = "transfer:attach"
         reply = await attempt()
         assert (reply.status, reply.json()["code"]) == (503, "capture_unavailable")
         lab.log.failing = ""
@@ -232,50 +234,116 @@ async def test_audit_names_the_transfer_and_never_the_token_or_key(lab: Lab) -> 
 async def test_no_audit_means_no_transfer(lab: Lab) -> None:
     alex = lab.login("alex")
     token = await lab.token(alex, "attach", size=len(BODY))
-    lab.log.failing = "transfer:"
+    lab.log.failing = "transfer:attach"
     assert (await lab.put(alex, token, BODY)).status == 503
     assert lab.blobs() == 0
 
 
-def scoped_call(subject: str = "alex") -> OperationCall:
+async def test_issuing_a_token_is_recorded_before_the_token_exists(lab: Lab) -> None:
+    alex = lab.login("alex")
+    await lab.token(alex, "attach", size=1)
+    issued = [f[3] for f in lab.log.frames if f[1] == "transfer:issue:attach"]
+    assert issued == ["started", "succeeded"]
+    lab.log.failing = "transfer:issue:"
+    reply = await send(
+        lab.app,
+        "POST",
+        "/api/operations/attach",
+        b'{"inputs": {"size": 1}}',
+        headers={"cookie": f"batten_local={alex}", "content-type": "application/json"},
+    )
+    assert reply.status == 202 and "token" not in str(reply.json())
+    assert len(lab.transfers._tokens._held) == 1  # ty: ignore[missing-attribute]
+
+
+class Down:
+    """A token store that cannot answer."""
+
+    async def add(
+        self, token: str, ticket: TransferTicket, limits: TransferLimits
+    ) -> bool:
+        raise StorageError("unavailable")
+
+    async def take(self, token: str) -> None:
+        raise StorageError("unavailable")
+
+
+async def test_a_token_store_that_is_down_moves_nothing_and_is_recorded(
+    lab: Lab,
+) -> None:
+    alex = lab.login("alex")
+    token = await lab.token(alex, "attach", size=len(BODY))
+    lab.transfers.bind(lab.host, Down())
+    reply = await lab.put(alex, token, BODY)
+    assert (reply.status, reply.json()["status"]) == (503, "unavailable")
+    async with scoped(lab, "alex") as call:
+        with pytest.raises(StorageError, match="unavailable"):
+            await issue(lab.transfers, call)
+    recorded = [f[1:] for f in lab.log.frames if f[3] == "unavailable"]
+    assert [f[0] for f in recorded] == ["transfer:unknown", "transfer:issue:attach"]
+    assert lab.blobs() == 0
+
+
+@asynccontextmanager
+async def scoped(lab: Lab, subject: str) -> AsyncGenerator[OperationCall]:
     actor = Actor(subject, "cookie")
-    scope = ExecutionScope(ARTIFACT, actor, "req", 1e12, "lease")
-    return OperationCall("attach", {}, actor, scope=scope)
+    scope = await lab.host.open_scope(actor, "req")
+    try:
+        yield OperationCall("attach", {}, actor, scope=scope)
+    finally:
+        await lab.host.close_scope(scope)
 
 
-def issue(
+async def issue(
     transfers: Transfers,
     call: OperationCall,
     size: int = 1,
     media: str = "text/plain",
 ) -> str:
-    return transfers.upload(
+    return await transfers.upload(
         call, resource="r", key="k", size_bytes=size, media_type=media
     )
 
 
-def test_tokens_are_issued_only_for_bounded_scoped_calls() -> None:
+async def test_tokens_are_issued_only_for_bounded_live_scoped_calls(
+    tmp_path: Path,
+) -> None:
     transfers = Transfers(max_pending=3, max_pending_per_person=2)
-    call = scoped_call()
-    for bad in (
-        replace(call, scope=None),
-        replace(call, actor=Actor("alex")),
-        replace(call, actor=Actor("alex", "cookie", "batch")),
-    ):
-        with pytest.raises(ValueError, match="signed-in"):
-            issue(transfers, bad)
-    for size, media in ((-1, "text/plain"), (True, "text/plain"), (1, "text")):
-        with pytest.raises(ValueError):
-            issue(transfers, call, size, media)
-    for name in ("", "a\r\nb", "x" * 256):
-        with pytest.raises(ValueError):
-            transfers.download(
-                call, resource="r", key="k", media_type="text/plain", filename=name
-            )
-    issue(transfers, call)
-    issue(transfers, call)
-    with pytest.raises(RuntimeError):
-        issue(transfers, call)
-    issue(transfers, scoped_call("blake"))
-    with pytest.raises(RuntimeError):
-        issue(transfers, scoped_call("casey"))
+    async with running(tmp_path, transfers) as lab, scoped(lab, "alex") as call:
+        scope = call.scope
+        assert scope is not None
+        for bad in (
+            replace(call, scope=None),
+            replace(call, actor=Actor("alex")),
+            replace(call, actor=Actor("alex", "cookie", "batch")),
+            replace(call, actor=Actor("blake", "cookie")),  # not the scope's person
+            replace(call, operation="undeclared"),
+            replace(call, scope=replace(scope)),  # not a lease the host gave out
+        ):
+            with pytest.raises(ValueError, match="signed-in"):
+                await issue(transfers, bad)
+        for size, media in ((-1, "text/plain"), (True, "text/plain"), (1, "text")):
+            with pytest.raises(ValueError):
+                await issue(transfers, call, size, media)
+        for name in ("", "a\r\nb", "x" * 256):
+            with pytest.raises(ValueError):
+                await transfers.download(
+                    call, resource="r", key="k", media_type="text/plain", filename=name
+                )
+        await issue(transfers, call)
+        await issue(transfers, call)
+        with pytest.raises(RuntimeError, match="too many"):
+            await issue(transfers, call)
+        async with scoped(lab, "blake") as other:
+            await issue(transfers, other)
+        async with scoped(lab, "casey") as other:
+            with pytest.raises(RuntimeError, match="too many"):
+                await issue(transfers, other)
+    with pytest.raises(ValueError, match="signed-in"):
+        await issue(transfers, call)  # its scope has closed
+
+
+async def test_transfers_that_no_host_serves_issue_nothing(lab: Lab) -> None:
+    async with scoped(lab, "alex") as call:
+        with pytest.raises(RuntimeError, match="no host"):
+            await issue(Transfers(), call)

@@ -31,6 +31,7 @@ from batten.contracts import (
 from batten.runtime import Host, create_host
 from batten.storage import Limits
 from batten.storage.local import LocalProvider, create_store, initialize
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message
 
 ORIGIN = "http://127.0.0.1:8820"
@@ -238,7 +239,7 @@ async def running(
     async def attach(
         call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
-        token = transfers.upload(
+        token = await transfers.upload(
             call,
             resource="attachments",
             key="doc",
@@ -250,7 +251,7 @@ async def running(
     async def fetch(
         call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
-        token = transfers.download(
+        token = await transfers.download(
             call,
             resource="attachments",
             key="doc",
@@ -273,6 +274,10 @@ async def running(
         HostServices(people, log, execution, "owned"),
     )
     gate.host = host
+
+    def person(request: Request) -> Actor | None:
+        return people.resolve(request.cookies.get("batten_local"))
+
     app = create_app(
         host,
         people,
@@ -280,7 +285,7 @@ async def running(
         origin=ORIGIN,
         max_body_bytes=256,
         scoped=True,
-        additional_routes=(transfer_route(transfers, host, people, caps.context),),
+        additional_routes=(transfer_route(transfers, host, person, caps.context),),
     )
     async with host:
         assert await host.admit(ARTIFACT)
