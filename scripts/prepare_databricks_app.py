@@ -159,7 +159,7 @@ def release_artifacts(
             pin("bundle", archive),
             *pages,
         ]
-    artifact, command, _, source, grants, _ = prepare_release(archive)
+    artifact, command, _, source, grants, *_ = prepare_release(archive)
     warn(command.value["operations"], grants)
     installation = write_install_plan(command, compile_install_statements(command))
     (folder / INSTALL_PLAN).write_bytes(installation)

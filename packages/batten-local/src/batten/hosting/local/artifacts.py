@@ -18,7 +18,8 @@ def prepare_release(raw: bytes):
         raise ValueError(
             "this host does not admit hook modules or capability settings from a bundle yet"
         )
-    return artifact, command, title, files["application.umf.json"], grants, extras.slots
+    source = files["application.umf.json"]
+    return artifact, command, title, source, grants, extras.slots, extras.entitled
 
 
 __all__ = [

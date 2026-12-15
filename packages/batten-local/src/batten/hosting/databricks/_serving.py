@@ -17,6 +17,7 @@ from batten.postgres import StoreFamily
 from batten.postgres.permissions import LedgerKeys
 from batten.runtime import Host, create_host
 from batten.umf_postgres.hosted import HostedConnection, connected
+from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 from starlette.routing import BaseRoute
 
 from ._agent_store import opened_agent_store
@@ -153,6 +154,8 @@ class Serving:
         self.bindings = effective_bindings(deployment, bindings, authors)
         check_bindings(deployment, self.bindings)
         check_agents(deployment, self.bindings)
+        if deployment.entitlements is not None and not identities.verifies_tokens:
+            raise ValueError("entitlements need token verification to read groups")
         self._database, self._audit = database, audit
         self._keys = None if ledger_key is None else LedgerKeys(ledger_key)
         warn_refused(deployment.operation_names, deployment.grants)
@@ -219,6 +222,9 @@ class Serving:
                             limits.timeout_seconds,
                         ),
                         HostServices(self.identities, log, execution, "owned"),
+                        worker_entitlements(
+                            deployment.entitlements, provider, self.identities.groups
+                        ),
                     )
                     gate.bind(host)
                     async with storage_lifecycle(live), host:

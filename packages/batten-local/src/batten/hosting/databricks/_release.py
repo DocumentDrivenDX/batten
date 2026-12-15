@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from batten.contracts import ArtifactRef, Operation
+from batten.entitlements import EntitlementSettings
 from batten.hosting.local.artifacts import (
     parse_json,
     prepare_release,
@@ -37,6 +38,7 @@ class Release:
     command: PreparedCommand | None = None
     worker: bytes = b""
     ddl: tuple[str, ...] = ()
+    entitlements: EntitlementSettings | None = None
 
 
 Pins = list[dict[str, str]]
@@ -60,7 +62,9 @@ def read_release(
     pages = [pin(name, raw) for name, raw in renderer.items()]
     if tables:
         return _tables(archived, pages, approved)
-    artifact, command, title, source, grants, slots = prepare_release(archived)
+    artifact, command, title, source, grants, slots, entitled = prepare_release(
+        archived
+    )
     worker = bounded(directory / "worker.mjs", MAX_ARCHIVE)
     installation = bounded(directory / INSTALL_PLAN, MAX_ARCHIVE)
     _check(
@@ -80,12 +84,13 @@ def read_release(
         title,
         source,
         names,
-        release_operations(names, slots),
+        entitled.apply(release_operations(names, slots)),
         grants,
         frozenset(role["id"] for role in doc["extensions"]["umf.app"]["roles"]),
         command,
         worker,
         read_install_plan(command, installation),
+        entitled.settings,
     )
 
 
