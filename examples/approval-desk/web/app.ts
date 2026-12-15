@@ -55,6 +55,7 @@ function editable(record: RequestRecord): void {
   label.htmlFor = 'edit-title'; label.textContent = 'Update the pending summary';
   const input = document.createElement('textarea');
   input.id = 'edit-title'; input.value = record.title; input.maxLength = 240;
+  input.disabled = busy; // The answer draws this again, and a draft typed meanwhile would be lost.
   const button = document.createElement('button');
   button.textContent = 'Save changes'; button.type = 'button';
   button.disabled = busy || !!pending || needsRefresh;

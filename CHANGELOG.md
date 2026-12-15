@@ -5,6 +5,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- Fixed: the approval desk lost what a person typed into "Update the pending summary" while a change was being saved, because the answer draws that field again. The field is now disabled until then, as its button was.
 - Fixed: every agent turn on a Databricks Claude endpoint failed with HTTP 400, because the request carried `parallel_tool_calls`. `serving_alias` no longer sends it.
 - Fixed: a Databricks job made from `job-definitions` could not start on serverless compute, which has no environment variables. The definitions now carry the approved, non-secret settings as `--setting NAME=VALUE` task parameters; `job` and `job-definitions` take `--setting`, and refuse a name that holds a secret. `--issued-at` is now the run's start in milliseconds, since Databricks gives its date-times no offset. The job's own time limit is the declared `timeout_ms` plus ten minutes for the compute to start. `batten-databricks` commands run where an event loop already runs, and end without an exit status of 0, which Databricks counts as a failure. Create or reset jobs again from new output.
 - The audit export can speak OTLP/gRPC: `BATTEN_OTLP_PROTOCOL=grpc`, with the new `otlp-grpc` extra. A Databricks App's own collector, which writes to Unity Catalog tables, accepts nothing else.
