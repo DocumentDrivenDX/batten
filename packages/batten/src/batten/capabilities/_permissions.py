@@ -63,7 +63,7 @@ class PermissionGuard:
         if parts[0] == "jobs":
             function = self._functions.get(parts[2]) if len(parts) > 2 else None
             return None if function is None else f"jobs/run-as/{function}"
-        if parts[0] in SINGLE:
+        if parts[0] in SINGLE or parts[0] == "agent":
             return self._single(parts)
         if parts[:2] == ["messaging", "stage"] and len(parts) == 3:
             return f"messaging/stage/{parts[2]}"  # staging in an action, apart from publish
@@ -85,6 +85,8 @@ class PermissionGuard:
         its reads, a consumer covers every requirement it uses, and ontology access is per
         module for reads and per action for invocations."""
         head = parts[0]
+        if head == "agent":
+            return _agent_key(parts)
         if head == "ontology":
             if len(parts) == 3 and parts[1] in ("read", "invoke"):
                 return f"ontology/{parts[1]}/{parts[2]}"
@@ -123,6 +125,15 @@ class PermissionGuard:
         if purpose is None:
             return True
         return await self._live.allowed(f"secrets/send/{purpose}@{host}")
+
+
+def _agent_key(parts: list[str]) -> str | None:
+    """`agent:session:<agent>` and `agent:tool:<agent>:<operation>` (CONTRACT-033)."""
+    if len(parts) == 3 and parts[1] == "session":
+        return f"agent/session/{parts[2]}"
+    if len(parts) == 4 and parts[1] == "tool":
+        return f"agent/tool/{parts[2]}/{parts[3]}"
+    return None
 
 
 class PermissionRuntime:

@@ -345,6 +345,29 @@
     },
     "service_binding": {
       "consumer": "queue@1"
+    },
+    "agents": {
+      "agents": [
+        {
+          "id": "lab-assistant",
+          "version": "0.1.0",
+          "title": "Fabricated lab assistant",
+          "instructions": "Summarize fabricated lab records.",
+          "alias": "summarize",
+          "tools": [
+            {
+              "operation": "list",
+              "description": "List fabricated lab records.",
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          ],
+          "max_steps": 4
+        }
+      ]
     }
   }
 }

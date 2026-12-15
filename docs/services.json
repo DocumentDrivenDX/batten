@@ -474,6 +474,45 @@
       ]
     },
     {
+      "id": "agent",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.agent"
+      ],
+      "summary": "The portable agent workflow declaration (`agents` settings): agents, their operation tools with a description and JSON Schema each, and ordered workflow states, validated at admission, plus the ledger requests each agent and tool asks for. Imports no Tether.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-033-agent-sessions.md",
+      "guide": null,
+      "tests": [
+        "tests/agent"
+      ],
+      "gaps": [
+        "No developer guide yet; CONTRACT-032 and CONTRACT-033 are the reference",
+        "Workflow states are declared and validated but not enforced until SD-010 slice 3"
+      ]
+    },
+    {
+      "id": "tether",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-tether",
+      "imports": [
+        "batten.tether"
+      ],
+      "summary": "Batten's binding of Tether (ADR-022): agent model calls through a declared alias with its ledger grant, budget, identity mode and text-free audit, and declared operations as Tether tools, each call one Host.invoke as the turn's host actor with a derived UUID key for changes.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-032-operations-as-model-tools.md",
+      "guide": null,
+      "tests": [
+        "tests/agent"
+      ],
+      "gaps": [
+        "No developer guide yet; ADR-022, CONTRACT-032 and the CONTRACT-024 amendment are the reference",
+        "Sessions, workflow-state enforcement, policy composition, the mounted web API and the evaluation runner are SD-010 slices 3 to 5 and are not built",
+        "Model calls run only against Tether's scripted model; no live provider has been run through the binding"
+      ]
+    },
+    {
       "id": "vector",
       "status": "shipped",
       "kind": "module",

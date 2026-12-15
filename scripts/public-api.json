@@ -571,6 +571,7 @@
     "Backend",
     "Budget",
     "Completion",
+    "DEFAULT_OUTPUT_TOKENS",
     "Message",
     "ModelContext",
     "ModelError",
@@ -581,7 +582,9 @@
     "Usage",
     "alias",
     "create_models",
-    "parse_aliases"
+    "parse_aliases",
+    "schema_supported",
+    "schema_valid"
   ],
   "batten.model.https": [
     "AnthropicBackend",
@@ -912,5 +915,30 @@
   "batten.postgres.platform": [
     "COMPONENT",
     "PostgresLedger"
+  ],
+  "batten.agent": [
+    "AgentDeclaration",
+    "AgentError",
+    "StateSpec",
+    "ToolEntry",
+    "check_agents",
+    "check_aliases",
+    "parse_agents"
+  ],
+  "batten.tether": [
+    "AliasModel",
+    "BATTEN_TOOL_NAMESPACE",
+    "BattenProvider",
+    "HostCredential",
+    "OperationTool",
+    "OutcomeUncertain",
+    "SessionRef",
+    "TetherBackend",
+    "declared_grants",
+    "host_credential",
+    "operation_tools",
+    "result_text",
+    "tether_actor",
+    "tool_key"
   ]
 }
