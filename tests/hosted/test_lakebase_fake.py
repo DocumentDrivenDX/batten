@@ -3,6 +3,8 @@ with its tokens and its cold starts."""
 
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import psycopg
@@ -113,6 +115,32 @@ def test_a_suspended_compute_is_ridden_out(lakebase_fake: LakebaseFake) -> None:
             assert db.execute("SELECT 1").fetchone() == (1,)
         lakebase_fake.suspend(refuse=2)
         assert select_one(hosted) == 1
+
+
+def test_a_query_in_flight_ends_when_the_compute_suspends(
+    lakebase_fake: LakebaseFake,
+) -> None:
+    """The client hears that its connection ended; it does not wait for an answer."""
+    with lakebase_fake.database() as name:
+        hosted, _ = connection(lakebase_fake, name)
+        ended = threading.Event()
+
+        def wait() -> None:
+            with hosted.session() as db:
+                started.set()
+                try:
+                    db.execute("SELECT pg_sleep(60)")
+                except psycopg.OperationalError:
+                    ended.set()
+                    raise
+
+        started = threading.Event()
+        with ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(wait)
+            assert started.wait(10)
+            lakebase_fake.suspend(refuse=0)
+            assert ended.wait(10)
+            assert waiting.exception() is not None
 
 
 def test_a_cold_start_beyond_the_budget_is_not_connected(

@@ -101,6 +101,12 @@ class TlsProxy:
         finally:
             for end in (source, sink):
                 try:
+                    # The other direction's thread may be reading `end`. On Linux a close
+                    # alone would then not reach the peer, which would wait for ever.
+                    end.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                try:
                     end.close()
                 except OSError:
                     pass
@@ -172,10 +178,11 @@ class LakebaseFake:
                 )
 
     def suspend(self, refuse: int = 2) -> None:
-        """End every application session; the next `refuse` connection attempts fail."""
+        """End every application session and wait until each is gone; the next `refuse`
+        connection attempts fail."""
         with psycopg.connect(self.admin, autocommit=True) as db:
             db.execute(
-                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity "
                 "WHERE usename <> 'postgres' AND pid <> pg_backend_pid()"
             )
         self.proxy.refuse = refuse
