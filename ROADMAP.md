@@ -27,7 +27,7 @@ designed but not built. Nothing here is a claim about the current release.
 - **Tether agent execution, remaining work.** `batten.tether` (wheel `novirhyza-batten-tether`,
   Tether 0.3.2) ships SD-010 slices 1 to 3 and the API half of slice 4: agent model calls through
   a declared alias, declared operations as Tether tools, agent sessions with workflow states,
-  policy composition, Tether's PostgreSQL store with restart recovery, and Tether's web API
+  policy composition, Tether's PostgreSQL store with restart recovery on both hosts, and Tether's web API
   mounted behind the local host's gate, the desk's assistant page, and the evaluation runner over
   replayed fabricated cassettes (slices 4 and 5). The desk assistant runs only against Tether's
   scripted and replayed models and a fabricated desk model. The

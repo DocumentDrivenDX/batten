@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import math
+import shutil
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from batten.asgi import (
     AppListing,
@@ -57,6 +58,8 @@ from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initial
 from starlette.applications import Starlette
 from starlette.routing import BaseRoute
 
+from ._agent_store import LocalAgentStore
+from ._audiences import AUDIENCES_FILE, read_audiences, write_audiences
 from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
 from ._jobs import LocalJobs
@@ -67,32 +70,8 @@ from ._profile import CapabilityProfile, PermissionsProfile, load_profile
 from ._server import ReadyServer
 from .graphql import GraphqlExposure, GraphqlOperation
 
-AUDIENCES_FILE = "realtime-audiences.json"
-
-
-def read_audiences(path: Path) -> dict[str, Audience]:
-    """`{"audiences": {"<channel>": "everyone" | ["<subject>", ...]}}`; errors name no values."""
-    document = json.loads(path.read_text(encoding="utf-8"))
-    found = document.get("audiences") if isinstance(document, dict) else None
-    if not isinstance(found, dict) or set(document) != {"audiences"}:
-        raise ValueError("realtime audiences file must hold only an audiences object")
-    audiences: dict[str, Audience] = {}
-    for channel, who in found.items():
-        if who == "everyone":
-            audiences[str(channel)] = "everyone"
-        elif isinstance(who, list) and all(isinstance(s, str) for s in who):
-            audiences[str(channel)] = frozenset(who)
-        else:
-            raise ValueError(f"realtime audience of {channel} is not valid")
-    return audiences
-
-
-def write_audiences(path: Path, audiences: Mapping[str, Audience]) -> None:
-    shown = {
-        channel: who if who == "everyone" else sorted(who)
-        for channel, who in audiences.items()
-    }
-    path.write_text(json.dumps({"audiences": shown}, indent=2) + "\n", encoding="utf-8")
+if TYPE_CHECKING:
+    from tether.client.postgres import PostgresResources
 
 
 @dataclass(frozen=True)
@@ -130,6 +109,7 @@ class LocalApplication:
     job_interval_seconds: float = 15.0
     graphql: GraphqlExposure | None = None
     transfers: Transfers | None = None
+    agent_schema: str | None = None
 
 
 @dataclass(frozen=True)
@@ -201,6 +181,13 @@ class LocalRuntime:
             application.model,
             self.identities,
             self.observations.provider,
+        )
+        self._agents = (
+            None
+            if application.agent_schema is None
+            else LocalAgentStore(
+                self.tables, application.agent_schema, application.database["schema"]
+            )
         )
         subjects = {
             role: subject for subject, role in application.native_people.items()
@@ -331,6 +318,27 @@ class LocalRuntime:
         )
         if self._broker is not None and self._audiences is not None:
             write_audiences(self.settings.data / AUDIENCES_FILE, self._audiences)
+        if self._agents is not None:
+            try:
+                await self.provision_agent_store()
+            except BaseException:
+                shutil.rmtree(self.settings.data)  # made just now; init can run again
+                raise
+
+    async def provision_agent_store(self) -> None:
+        """Create or upgrade the schema `LocalApplication.agent_schema` names. `initialize` does
+        this for a new data directory; call it, before `open`, for one that exists. Running it
+        again changes nothing."""
+        if self._agents is None:
+            raise ValueError("the application names no agent schema")
+        await self._agents.provision()
+
+    @property
+    def agent_store(self) -> PostgresResources | None:
+        """The open agent store, or None when the application names no agent schema. Pass its
+        `storage` to the agent runtime and the store itself to `batten.tether.mount_api`,
+        which then recovers the turns that a killed process left."""
+        return None if self._agents is None else self._agents.resources
 
     async def open(self) -> None:
         incident = uuid.uuid4().hex
@@ -345,6 +353,8 @@ class LocalRuntime:
                 for subject, role in self.application.native_people.items()
             }:
                 raise ValueError("installed native identity profile changed")
+            if self._agents is not None:
+                await self._agents.open()
             await self.observations.capture(
                 Actor("system"), "startup", incident, "succeeded", False
             )
@@ -354,6 +364,8 @@ class LocalRuntime:
                 await self.jobs.start()
         except BaseException:
             await self._close_storage()
+            if self._agents is not None:
+                await self._agents.aclose()
             await self.tables.aclose()
             await self.observations.aclose()
             raise
@@ -441,6 +453,8 @@ class LocalRuntime:
         if report.state != "closed":
             raise RuntimeError("local host still draining; resources retained")
         await self._close_storage()
+        if self._agents is not None:
+            await self._agents.aclose()
         await self.tables.aclose()
         await self.observations.aclose()
 

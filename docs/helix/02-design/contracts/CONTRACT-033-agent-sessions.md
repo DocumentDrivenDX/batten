@@ -225,6 +225,10 @@ re-recorded.
   whose durability settings it does not expect. A refusal is a `ValueError` with the store's
   code. Both need the wheel's `postgres` extra; the base install has
   the in-memory store and imports no PostgreSQL driver. Recovery runs as the runtime role.
+- The local host keeps the store in its own cluster when the application names a schema
+  (`LocalApplication.agent_schema`). `LocalRuntime.initialize` creates it, and
+  `LocalRuntime.provision_agent_store` creates or upgrades it in a data directory that exists.
+  `open` only opens it, as a login that owns nothing (`LocalRuntime.agent_store`).
 - A host with more than one instance must use a store with fenced leases.
 - Tether's in-memory store is for tests, and for a host that declares itself single-process and
   volatile. `AgentBindingConfig.storage` is the store (`tether.client.postgres.PostgresResources`
@@ -232,6 +236,9 @@ re-recorded.
 - Tether requires `resume="off"` for a store it does not own, so recovery is explicit: after a
   restart the host calls `PostgresResources.recover_owner(actor)`, which marks the actor's
   expired turns `interrupted`, and a client resumes them (`POST /sessions/{id}/resume`).
+  `mount_api(..., store=resources)` makes that call for each person at most every 30 seconds while
+  they use the API. The Databricks host passes its store, and a local application passes
+  `LocalRuntime.agent_store`.
 - Application records hold no session state. They may keep a session id the application wants to
   list.
 
@@ -355,7 +362,9 @@ These are CI tests with Tether's scripted model, on the approval desk (SD-010).
 
 Where they run: `tests/agent/test_agent_sessions.py` (1 to 6 and 8, unit, in-memory store),
 `tests/agent/test_agent_restart_native.py` (7, a killed child process, with CONTRACT-032
-conformance 4: the resumed call sends the same key and the row changes once) and
+conformance 4: the resumed call sends the same key and the row changes once),
+`tests/local/test_local_agent_store.py` (7 over HTTP, with the local host's own store and a
+killed host process) and
 `tests/agent/test_agent_api_native.py` (the HTTP surface on the real desk: a turn, the `/events`
 replay, another person's session not found, an actor change and an unauthenticated request
 refused) and `tests/apps/assistant.spec.ts` (the desk's assistant page in a browser: an answer

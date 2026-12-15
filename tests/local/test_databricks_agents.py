@@ -22,7 +22,6 @@ from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._agent_operator import AgentOperator
 from batten.hosting.databricks._agent_store import provision_agent_schema
-from batten.hosting.databricks._agents import _Recovering
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._credentials import ForwardedCredentials
 from batten.hosting.databricks._deployment import Deployment, load
@@ -32,6 +31,7 @@ from batten.model import Budget
 from batten.permissions import PermissionsError
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
+from batten.tether._api import _Recovering
 from batten.umf_postgres.hosted import HostedConnection
 from pgsupport import LOGIN, PgServer
 from starlette.applications import Starlette

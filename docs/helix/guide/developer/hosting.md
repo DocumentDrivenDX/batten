@@ -68,6 +68,29 @@ if the scratch server is still running, then remove that temporary directory.
 Use the scratch path here. Your application data is in the separate `--data`
 directory.
 
+### Keep agent sessions
+
+Name a schema in `LocalApplication(agent_schema="batten_agent")` and install the `tether` extra of
+`novirhyza-batten-local`. The sessions of your agents are then kept in the local PostgreSQL and
+survive a restart. Without it they live in memory.
+
+```python
+await local.initialize()                     # once: the tables and the agent schema
+await local.open()
+store = local.agent_store
+runtime = await AgentRuntime.open(..., binding=replace(binding, storage=store.storage))
+local.mount(mount_api(runtime, authenticator, origin=origin, store=store))
+```
+
+- **Creating the schema.** `LocalRuntime.initialize` creates it with the other tables. For a data
+  directory you already have, or after an upgrade of Tether, stop the host and call
+  `await local.provision_agent_store()`. Running it again changes nothing. `open` never creates or
+  migrates the schema: it refuses one that is missing or out of date. On Databricks no application
+  code creates it: an operator runs `--provision` or `stores-migrate` with an identity of their own.
+- **After a crash.** `store=` gives the local host the recovery of the Databricks host. A turn
+  whose process was killed becomes `interrupted` within about 30 seconds of its lease ending (a
+  lease lasts 30 seconds), the next time the person uses the app, and can be resumed.
+
 ### Move files
 
 Give one `Transfers` value to your hook and to `LocalApplication.transfers`. The hook decides who
