@@ -18,7 +18,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any, LiteralString, NoReturn
 
-from tether.client import Actor, CommitUnknown, StoreError
+from tether.client import Actor, ClientLimits, CommitUnknown, StoreError
 
 if TYPE_CHECKING:
     from psycopg import AsyncConnection
@@ -242,14 +242,21 @@ async def agent_store(
     *,
     schema: str = DEFAULT_SCHEMA,
     limits: StorageLimits | None = None,
+    client_limits: ClientLimits | None = None,
     pool_size: int = 8,
     password: Password | None = None,
     lakebase_endpoint: str | None = None,
     failure_code: FailureCode | None = None,
 ) -> AsyncGenerator[PostgresResources]:
     """Run as the runtime role: open the provisioned store, verifying its revision; it never
-    migrates. Pass `resources.storage` as `AgentBindingConfig.storage`."""
-    from tether.client.postgres import PostgresResources
+    migrates. Pass `resources.storage` as `AgentBindingConfig.storage`, and the same
+    `client_limits` here as there: the store's `page_limit` is raised to what they read."""
+    from tether.client.postgres import PostgresResources, StorageLimits
+
+    if client_limits is not None:
+        limits = limits or StorageLimits()
+        entries = max(limits.page_limit, client_limits.max_lookup_entries)
+        limits = limits.model_copy(update={"page_limit": entries})
 
     schema, profile = _schema(schema), _profile(lakebase_endpoint)
     attempts = _Attempts(failure_code)
