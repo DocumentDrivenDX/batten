@@ -23,13 +23,16 @@ PAGE_SIZE = 13
 OPERATIONS = {
     "list": "list_requests",
     "get": "get_request",
+    "locate": "get_request",
     "submit": "submit_request",
     "edit": "edit_request",
     "decide": "decide_request",
 }
+QUERIES = {"list", "get", "locate"}
 REQUIRED: dict[str, set[str]] = {
     "list": set(),
     "get": {"id"},
+    "locate": {"id"},
     "submit": {"title"},
     "edit": {"id", "title", "revision"},
     "decide": {"id", "revision", "decision"},
@@ -108,7 +111,7 @@ def read_inputs(call: OperationCall) -> tuple[dict[str, str], bool]:
 
 def parameters(call: OperationCall) -> tuple[dict[str, object], dict[str, str], bool]:
     data, wrapped = read_inputs(call)
-    mutation = call.operation not in {"list", "get"}
+    mutation = call.operation not in QUERIES
     if call.phase not in {"invoke", "observe"} or (
         call.phase == "observe" and not mutation
     ):
@@ -163,7 +166,7 @@ class ApprovalOperations:
             inputs,
             key=call.key,
             phase=call.phase,
-            mutation=call.operation not in {"list", "get"},
+            mutation=call.operation not in QUERIES,
             cursor=call.cursor if call.operation == "list" else None,
             size=page_size if call.operation == "list" else None,
         )
@@ -171,7 +174,9 @@ class ApprovalOperations:
             status, public = native_status(object_value(native["error"]).get("code"))
             return OperationOutcome(status, invocation, {}, public)
         table = object_value(native["table"])
-        if call.operation in {"list", "get"}:
+        if call.operation == "locate":
+            return located(rows(table["rows"], self.subjects), invocation)
+        if call.operation in QUERIES:
             return OperationOutcome(
                 "succeeded",
                 invocation,
@@ -264,6 +269,13 @@ class ApprovalOperations:
         return OperationOutcome(
             "succeeded", invocation, command_body(status, invocation, data["id"])
         )
+
+
+def located(found: list[dict[str, str]], invocation: str) -> OperationOutcome:
+    """The id of a request the caller can read, which the host asks for before `decide`."""
+    if not found:
+        return OperationOutcome("not_found", invocation, {}, "not_found")
+    return OperationOutcome("succeeded", invocation, {"id": found[0]["id"]})
 
 
 def component(key: SelectedKey) -> str:
