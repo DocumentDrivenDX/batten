@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from batten.contracts import correlated
 from batten.runtime import Host
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -13,6 +14,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from ._denials import IngressDenials
 from ._identities import LocalIdentities
 from ._operations import OperationIngress
 from ._ports import LocalSessions
@@ -70,7 +72,8 @@ def guarded(app: Starlette, origin: str) -> Starlette:
         if request.method != "GET" and request.headers.get("origin") != origin:
             return JSONResponse({"code": "denied"}, status_code=403)
         try:
-            response = await call_next(request)
+            with correlated(request.headers.getlist("traceparent")):
+                response = await call_next(request)
         except (ValueError, json.JSONDecodeError):
             response = JSONResponse({"status": "invalid"}, status_code=400)
         response.headers["content-security-policy"] = (
@@ -87,6 +90,7 @@ def guarded(app: Starlette, origin: str) -> Starlette:
 
 __all__ = [
     "AppListing",
+    "IngressDenials",
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",

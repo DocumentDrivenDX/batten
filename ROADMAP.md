@@ -97,8 +97,9 @@ review, each its own change:
 
 - **Readiness and observations (CONTRACT-001).** `Host.readiness()` returns the lifecycle state
   only (`packages/batten/src/batten/runtime/__init__.py:86`), not the `ReadinessReport`
-  CONTRACT-001 describes. Observations have no exporter beyond local files. Both are gaps in
-  building an existing contract.
+  CONTRACT-001 describes. Observations export to an OTLP collector when the operator sets one;
+  `traceparent` on outgoing calls and audit slots for packaged bundles are not built. These are
+  gaps in building an existing contract.
 - **Credential hold (CONTRACT-017).** The Databricks token vault holds a person's token for 30
   seconds (`packages/batten-local/src/batten/hosting/databricks/identity.py:69`). A streamed agent
   turn on Databricks needs the hold to last for the request that started it. Settle this when the

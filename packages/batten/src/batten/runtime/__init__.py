@@ -26,6 +26,7 @@ from batten.contracts import (
     Selection,
     ShutdownReport,
 )
+from batten.runtime._audit import audit_call, outcome_code
 from batten.runtime._scope_close import close_scope, release_when_ended
 from batten.runtime._scoped import invoke_scoped
 from batten.runtime._selected_session import SelectedSession, open_selected_session
@@ -179,11 +180,13 @@ class Host:
         invocation: str,
         status: str,
         mutation: bool,
+        code: str | None = None,
     ) -> None:
         async with asyncio.timeout(self.config.timeout_seconds):
-            await self.services.observations.capture(
-                actor, operation, invocation, status, mutation
-            )
+            with outcome_code(code):
+                await self.services.observations.capture(
+                    actor, operation, invocation, status, mutation
+                )
 
     async def _run(
         self, call: OperationCall, invocation: str, selection: Selection | None
@@ -236,7 +239,7 @@ class Host:
             )
         try:
             await self._capture(
-                call.actor, op.id, invocation, result.status, op.mutation
+                call.actor, op.id, invocation, result.status, op.mutation, result.code
             )
         except Exception:
             return OperationOutcome(
@@ -262,14 +265,13 @@ class Host:
         self, call: OperationCall, invocation: str, status: str, code: str
     ) -> OperationOutcome:
         operation = self.operations.get(call.operation)
+        name, mutation = (
+            (operation.id, operation.mutation) if operation else ("unknown", False)
+        )
         try:
-            await self._capture(
-                call.actor,
-                operation.id if operation else "unknown",
-                invocation,
-                status,
-                bool(operation and operation.mutation),
-            )
+            async with self.services.observations.scope(call.actor, name, invocation):
+                pass  # a refused call has a span too
+            await self._capture(call.actor, name, invocation, status, mutation, code)
         except Exception:
             return self._selected_result(
                 call,
@@ -346,6 +348,12 @@ class Host:
     async def invoke(
         self, call: OperationCall, *, selection: Selection | None = None
     ) -> OperationOutcome:
+        with audit_call(self.operations.get(call.operation), call.inputs):
+            return await self._invoke(call, selection)
+
+    async def _invoke(
+        self, call: OperationCall, selection: Selection | None
+    ) -> OperationOutcome:
         invocation = call.key or uuid.uuid4().hex
         if selection is not None and not valid_selection(selection):
             return await self._refuse(call, invocation, "invalid", "invalid_selection")
@@ -377,7 +385,8 @@ class Host:
 
     async def invoke_scoped(self, call: OperationCall) -> OperationOutcome:
         """Invoke one ingress call in a scope opened for its actor (hooks need one)."""
-        return await invoke_scoped(self, call, self._refuse)
+        with audit_call(self.operations.get(call.operation), call.inputs):
+            return await invoke_scoped(self, call, self._refuse)
 
     def _selected_result(
         self, call: OperationCall, result: OperationOutcome

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 
-from batten.contracts import Actor
+from batten.contracts import Actor, correlated
 from starlette.applications import Starlette
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
@@ -79,7 +79,10 @@ class RequestGate:
                 if name.lower() != TOKEN_HEADER.encode()
             ]
             try:
-                with self._identities.vault.hold(actor, token):
+                with (
+                    correlated(request.headers.getlist("traceparent")),
+                    self._identities.vault.hold(actor, token),
+                ):
                     response = await next_response(request)
             except (ValueError, RecursionError):
                 response = JSONResponse({"status": "invalid"}, status_code=400)

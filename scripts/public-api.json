@@ -148,6 +148,7 @@
   ],
   "batten.asgi": [
     "AppListing",
+    "IngressDenials",
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",
@@ -188,6 +189,7 @@
   "batten.contracts": [
     "Actor",
     "ArtifactRef",
+    "AuditFacts",
     "Execution",
     "ExecutionScope",
     "HostConfig",
@@ -203,7 +205,10 @@
     "SelectedKey",
     "SelectedCallSpec",
     "SelectedRequestError",
+    "audit_facts",
+    "audited",
     "connection_routes_digest",
+    "correlated",
     "Selection",
     "ShutdownReport"
   ],

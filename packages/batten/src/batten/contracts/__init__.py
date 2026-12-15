@@ -9,6 +9,13 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Literal, Protocol, runtime_checkable
 
+from batten.contracts._audit import (
+    AuditFacts,
+    audit_facts,
+    audited,
+    check_slots,
+    correlated,
+)
 from batten.contracts._connection_routes import connection_routes_digest
 from batten.contracts._values import freeze_value, snapshot_transport
 
@@ -32,6 +39,11 @@ class Operation:
     id: str
     mutation: bool
     selection_kinds: tuple[str, ...] = ()
+    # (slot, input field) pairs copied to every audit frame and span of a call
+    attributes: tuple[tuple[str, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        check_slots(self.attributes)
 
 
 @dataclass(frozen=True)
@@ -269,6 +281,7 @@ class ShutdownReport:
 __all__ = [
     "Actor",
     "ArtifactRef",
+    "AuditFacts",
     "Execution",
     "ExecutionScope",
     "HostConfig",
@@ -284,7 +297,10 @@ __all__ = [
     "SelectedKey",
     "SelectedCallSpec",
     "SelectedRequestError",
+    "audit_facts",
+    "audited",
     "connection_routes_digest",
+    "correlated",
     "Selection",
     "ShutdownReport",
 ]

@@ -203,7 +203,46 @@ and [sensitive-data handling](https://opentelemetry.io/docs/security/handling-se
 These are unversioned upstream guidance. Exact OTel API/SDK, semantic-convention
 and integration versions, local event mappings, capture/query schemas, bounds,
 ordering/continuation and recovery remain required focused contracts before
-source implementation; no new wire schema or exporter is selected here.
+source implementation, except for what the next section selects.
+
+### Audit frames and export (built)
+
+The `Observations` port is unchanged: `scope` opens a call's span and `capture` writes a
+frame. What the host knows beyond those arguments travels in a context variable
+(`batten.contracts.audit_facts`) that a provider may read and may ignore.
+
+- *Attribute slots.* `Operation.attributes` lists at most 8 `(slot, input field)` pairs. A
+  slot is `[a-z][a-z0-9_]{0,31}`. The host copies each declared field onto every frame and
+  the span of the call, a refused call included. A value must be a boolean, a 64-bit
+  integer, or 1 to 128 printable characters; any other value is left out and its slot is
+  named in `omitted`. Values are the caller's inputs, not verified facts, and the
+  application declares only fields that are safe to keep in an audit log.
+- *Frame fields.* An audit frame carries `at_ns`, and `code`, `attributes`, `omitted`,
+  `trace_id` and `span_id` when known. A refused call has its `code` and a span. The
+  `started` frame is written before the span opens, so it has no `span_id`; `invocation`
+  joins it to the rest.
+- *Incoming trace.* One valid version 00 W3C `traceparent` header on an admitted request
+  makes the caller's span the remote parent. It is correlation only: it sets no identity and
+  does not change sampling, which stays on. Its span is marked `parent_remote`. Any other
+  value starts a local trace. `tracestate` and baggage are not read.
+- *Ingress denials.* The local host records a request with no session, a request sent for
+  another person, and an unknown login as `identity:refused` with the reason. Each reason
+  is limited to 10 frames a minute; the tenth says `limit_reached`, and the next frame after
+  the minute says how many were `suppressed`.
+- *Export.* Only the operator's environment turns on export
+  (`BATTEN_OTLP_ENDPOINT`, `BATTEN_OTLP_HEADERS`); an invalid value refuses the start.
+  The host sends OTLP/HTTP in its JSON encoding: audit frames as log records and spans as
+  spans. It sends only frames already written to the local log, so the local redaction
+  applies to both. The endpoint is HTTPS, or HTTP on loopback, and redirects are refused.
+- *Loss policy.* The local log is the required capture. Export is best effort and never
+  changes an outcome. Each signal has a queue of 2048 frames. Statuses 429, 502, 503 and 504
+  and network failures are retried with the same frames, so a collector may see a frame
+  twice; any other failure drops the batch. The local log records when export starts
+  failing, when it resumes and how many frames were lost.
+
+Not built: `traceparent` on outgoing calls, slots declared by a packaged bundle (its
+operations carry none), slots on frames that are not operation calls, metrics, and the
+protobuf encoding.
 
 ### Replacements for development-host coupling
 

@@ -35,12 +35,55 @@ class ArtifactRef:
 ```
 
 
+### `audit_facts`
+
+*function.* The facts of the call running in this context, or `None`. An `Observations` provider may read them.
+
+```python
+def audit_facts() -> AuditFacts | None
+```
+
+
+### `audited`
+
+*function.* Context manager that sets the facts for every capture inside it.
+
+```python
+@contextmanager
+def audited(facts: AuditFacts) -> Generator[None]
+```
+
+
+### `AuditFacts`
+
+*dataclass.* What the host knows about the current call beyond the `Observations` arguments: declared `attributes`, the slots `omitted`, the outcome `code`, the caller's `traceparent` ids (untrusted) and the call's local `trace` ids, which the provider sets.
+
+```python
+class AuditFacts:
+    attributes: Mapping[str, Attribute] = field(default_factory=lambda: dict[str, Attribute]())
+    omitted: tuple[str, ...] = ()
+    code: str | None = None
+    traceparent: tuple[str, str] | None = None
+    trace: tuple[str, str] | None = None
+```
+
+
 ### `connection_routes_digest`
 
 *function.* A SHA-256 hex digest of the `batten.connection-routes/1` preimage: the application id, application digest, API digest and artifact digest, plus one `(operation, ..., ..., sha256)` row per route, sorted. Raises `ValueError` for invalid text, a malformed row, a last field that is not a 64-digit hex digest, no routes or a repeated operation.
 
 ```python
 def connection_routes_digest(application_id: str, application_digest: str, api_digest: str, artifact_digest: str, routes: Iterable[tuple[str, str, str, str]]) -> str
+```
+
+
+### `correlated`
+
+*function.* Context manager that joins the caller's trace when given exactly one valid W3C `traceparent` header value, and otherwise changes nothing.
+
+```python
+@contextmanager
+def correlated(traceparent: list[str]) -> Generator[None]
 ```
 
 
@@ -123,13 +166,14 @@ class Observations(Protocol):
 
 ### `Operation`
 
-*frozen dataclass.* A declared operation: its `id`, whether it is a `mutation`, and the selection kinds it accepts.
+*frozen dataclass.* A declared operation: its `id`, whether it is a `mutation`, the selection kinds it accepts and its audit `attributes`, at most 8 `(slot, input field)` pairs copied to every audit frame of a call.
 
 ```python
 class Operation:
     id: str
     mutation: bool
     selection_kinds: tuple[str, ...] = ()
+    attributes: tuple[tuple[str, str], ...] = ()
 ```
 
 
