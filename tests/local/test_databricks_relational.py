@@ -190,6 +190,12 @@ def test_one_number_bounds_every_connection_of_the_process() -> None:
             "BATTEN_DATABASE_CONNECTIONS": str(total)
         })
         assert budget.calls + budget.stores == total and budget.stores >= 1
+    for total in (3, 16, 41):
+        budget = ConnectionBudget.of(total, agents=True)
+        assert budget.calls + budget.stores + budget.agents == total
+        assert budget.calls >= budget.stores == budget.agents >= 1
+    with pytest.raises(ValueError, match="too small"):
+        ConnectionBudget.of(2, agents=True)
     for bad in ("1", "0", "-4", "many", ""):
         with pytest.raises(ValueError, match="BATTEN_DATABASE_CONNECTIONS"):
             ConnectionBudget.from_environment({"BATTEN_DATABASE_CONNECTIONS": bad})

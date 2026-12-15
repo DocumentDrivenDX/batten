@@ -93,6 +93,7 @@ ROOTS = {
         "postgres",
         "postgres.permissions",
         "graph",
+        "tether",
         "truss",
         "postgres.notify",
         "postgres.realtime",
@@ -241,7 +242,7 @@ VENDORS = {
         "pgserver",
         "opentelemetry",
     },
-    "hosting.databricks": {"uvicorn", "starlette", "psycopg"},
+    "hosting.databricks": {"uvicorn", "starlette", "psycopg", "tether"},
     "hosting.local": {
         "opentelemetry",
         "uvicorn",

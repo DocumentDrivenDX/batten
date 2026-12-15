@@ -78,6 +78,15 @@ def test_a_composed_release_admits_the_stores_binding(tmp_path: Path) -> None:
     assert needs_key(deployment)
 
 
+def test_the_stores_binding_may_name_a_schema_for_agent_sessions(
+    tmp_path: Path,
+) -> None:
+    deployment = deploy(tmp_path, declared(agent={"schema": "batten_agent"}))
+    assert deployment.stores == StoresPlan(
+        "batten_store", ("permissions",), agent_schema="batten_agent"
+    )
+
+
 def test_the_stores_binding_follows_the_jobs_bindings(tmp_path: Path) -> None:
     deployment = deploy(tmp_path, declared(), JOBS)
     assert deployment.jobs is not None and deployment.stores is not None
@@ -98,6 +107,12 @@ def test_the_stores_binding_follows_the_jobs_bindings(tmp_path: Path) -> None:
         {"components": ["permissions", "permissions"]},
         {"components": "permissions"},
         {"extra": 1},
+        {"agent": {}},
+        {"agent": "batten_agent"},
+        {"agent": {"schema": "batten_store"}},
+        {"agent": {"schema": "app_data"}},
+        {"agent": {"schema": "Bad-Name"}},
+        {"agent": {"schema": "batten_agent", "extra": 1}},
     ],
 )
 def test_a_stores_binding_that_is_not_exactly_approved_is_refused(

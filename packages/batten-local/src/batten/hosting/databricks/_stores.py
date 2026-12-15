@@ -31,6 +31,7 @@ from batten.postgres.settings import PostgresSettings
 from batten.postgres.vector import COMPONENT as VECTOR
 from batten.umf_postgres.hosted import HostedConnection, connected
 
+from ._agent_store import provision_agent_schema
 from ._deployment import Deployment
 
 if TYPE_CHECKING:
@@ -146,12 +147,12 @@ async def provision_stores(
 ) -> dict[str, int]:
     """Create or upgrade the schema, roles and tables the stores binding declares, as the
     provisioning identity, with a password asked for when it connects. `logins` may then
-    run store code."""
+    run store code. An agent schema, when the binding names one, comes last."""
     plan = deployment.stores
     if plan is None:
         raise ValueError("deployment declares no stores")
     admin = connected(administrator)
-    return await migrate(
+    installed = await migrate(
         admin.conninfo,
         plan.schema,
         logins,
@@ -159,6 +160,8 @@ async def provision_stores(
         password=admin.async_password,
         adopt_roles=adopt_roles,
     )
+    await provision_agent_schema(deployment, admin, logins)
+    return installed
 
 
 def migrate_arguments(argv: list[str]) -> argparse.Namespace:

@@ -39,6 +39,9 @@ SETTING_FIELDS = {"schema", "components", "sharesApplicationData"}
 # (channels, templates, limits; see `_notify.py`), `realtime` holds the per-channel
 # `audiences` ("everyone" or a list of subjects). Each needs its component listed.
 OPTIONAL_FIELDS = {"notify": "notify", "realtime": "realtime"}
+# `agent` names the schema of the agent session store (CONTRACT-033), which is Tether's and not a
+# component of the stores schema.
+AGENT = "agent"
 
 
 @dataclass(frozen=True)
@@ -49,6 +52,7 @@ class StoresPlan:
     components: tuple[str, ...]
     notify: Mapping[str, object] | None = None
     audiences: Mapping[str, Audience] | None = None
+    agent_schema: str | None = None
 
 
 def stores_plan(
@@ -67,7 +71,9 @@ def stores_plan(
         not isinstance(binding, dict)
         or not isinstance(settings, dict)
         or set(binding) != BINDING_FIELDS
-        or not SETTING_FIELDS <= set(settings) <= SETTING_FIELDS | set(OPTIONAL_FIELDS)
+        or not SETTING_FIELDS
+        <= set(settings)
+        <= SETTING_FIELDS | {*OPTIONAL_FIELDS, AGENT}
     ):
         raise ValueError("unsupported stores binding")
     schema, components = settings["schema"], settings["components"]
@@ -83,10 +89,7 @@ def stores_plan(
             "settings": settings,
         }
         or settings["sharesApplicationData"] is not True
-        or not isinstance(schema, str)
-        or not STORE_SCHEMA.fullmatch(schema)
-        or schema in RESERVED_SCHEMAS
-        or schema.startswith(("pg_", "batten_guard"))
+        or not _own_schema(schema)
         or not isinstance(components, list)
         or not components
         or any(c not in STORE_COMPONENTS for c in components)
@@ -104,7 +107,25 @@ def stores_plan(
         tuple(components),
         cast("Mapping[str, object] | None", notify),
         _audiences(settings["realtime"]) if "realtime" in settings else None,
+        _agent_schema(settings[AGENT], schema) if AGENT in settings else None,
     )
+
+
+def _own_schema(name: object) -> bool:
+    return (
+        isinstance(name, str)
+        and STORE_SCHEMA.fullmatch(name) is not None
+        and name not in RESERVED_SCHEMAS
+        and not name.startswith(("pg_", "batten_guard"))
+    )
+
+
+def _agent_schema(value: object, stores: str) -> str:
+    """`{"schema": "batten_agent"}`: a schema apart from the stores' own."""
+    found = value.get("schema") if isinstance(value, dict) else None
+    if value != {"schema": found} or not _own_schema(found) or found == stores:
+        raise ValueError("unsupported stores binding agent")
+    return cast("str", found)
 
 
 def _audiences(value: object) -> dict[str, Audience]:

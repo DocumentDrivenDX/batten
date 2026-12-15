@@ -7,6 +7,8 @@
 - Password login (SCRAM) for the application's role, whose password is replaced by every
   credential the fake mints. Expiry is enforced at login only: a new password invalidates the
   previous one for new connections and leaves open connections alone.
+- `fsync` and `full_page_writes` are off, as Lakebase reports them (its storage layer makes
+  writes durable).
 - A non-superuser provisioner that owns the database and has CREATEROLE, as the operator
   would on Lakebase (no superuser, no `databricks_superuser`).
 - `suspend()` ends every session and makes the next connects fail, which models a compute that
@@ -274,7 +276,7 @@ def start(root: Path) -> LakebaseFake:
     )
     options = (
         f"-p {port} -c listen_addresses=127.0.0.1 -c unix_socket_directories={sockets} "
-        "-c password_encryption=scram-sha-256"
+        "-c password_encryption=scram-sha-256 -c fsync=off -c full_page_writes=off"
     )
     subprocess.run(
         [

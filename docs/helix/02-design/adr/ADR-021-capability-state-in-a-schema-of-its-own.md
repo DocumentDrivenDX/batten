@@ -46,8 +46,10 @@ only one a Databricks app is known to have.
   every new function, and UMF refuses to install an application beside one. `migrate` revokes
   it on every run, which also repairs an older schema. Functions that belong to an extension
   are left alone.
-- One host process has one connection budget, split between calls on the application's data and
-  this pool.
+- One host process has one connection budget, split between calls on the application's data,
+  this pool and the agent store's.
+- Agent sessions are Tether's, in a second schema (`batten_agent`) that the same provisioning run
+  makes and the runtime login is granted directly. The stores binding names it.
 - The ledger is tamper-evident with a keyed MAC on every event and the head row, keyed from
   outside the database (`BATTEN_LEDGER_KEY`, a Databricks secret resource).
 

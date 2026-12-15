@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from typing import Any
 
 import psycopg
 import pytest
@@ -57,6 +58,23 @@ async def test_p3_p7_connections_outlive_a_token_and_prepare_nothing() -> None:
         assert await source.run(work) == 0
         await asyncio.sleep(20)
     await source.aclose()
+
+
+async def test_the_agent_store_accepts_lakebase_and_survives_its_connections() -> None:
+    """Tether checks the server's durability settings, so this is where the endpoint's profile
+    is shown to be the right one. A plain PostgreSQL profile must be refused."""
+    from batten.tether import agent_store, provision_agent_store
+    from tether.client import Actor
+
+    where: dict[str, Any] = {"schema": "batten_test_agent", "password": token}
+    with pytest.raises(ValueError, match="unsupported_database_durability"):
+        await provision_agent_store(conninfo(), runtime_role=setting("USER"), **where)
+    where["lakebase_endpoint"] = setting("ENDPOINT")
+    for _ in range(2):
+        await provision_agent_store(conninfo(), runtime_role=setting("USER"), **where)
+    async with agent_store(conninfo(), pool_size=2, **where) as agents:
+        people = [Actor(id=f"person-{n}") for n in range(8)]
+        assert await asyncio.gather(*map(agents.recover_owner, people)) == [()] * 8
 
 
 async def test_first_call_after_restart() -> None:

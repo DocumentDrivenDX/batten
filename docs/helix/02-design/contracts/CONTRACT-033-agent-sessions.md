@@ -195,7 +195,10 @@ re-recorded.
   `batten.tether.provision_agent_store(conninfo, runtime_role=...)` runs as the provisioning
   identity: it migrates Tether's schema and grants the runtime role the use of its tables,
   sequences and functions. `batten.tether.agent_store(conninfo)` runs as the runtime role and
-  only opens and verifies the store. Both need the wheel's `postgres` extra; the base install has
+  only opens and verifies the store. Both take `password`, asked for a credential on every new
+  connection, and `lakebase_endpoint`, which a Lakebase database needs: Tether refuses a server
+  whose durability settings it does not expect. A refusal is a `ValueError` with the store's
+  code. Both need the wheel's `postgres` extra; the base install has
   the in-memory store and imports no PostgreSQL driver. Recovery runs as the runtime role.
 - A host with more than one instance must use a store with fenced leases.
 - Tether's in-memory store is for tests, and for a host that declares itself single-process and

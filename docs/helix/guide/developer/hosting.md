@@ -224,19 +224,24 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   was sent. A failure after the first statement stays `uncertain`; recover by key with
   `phase="observe"`.
 - **Connections.** One host process opens at most 16: half for calls on the application's data,
-  half for the pool its capability stores share. `BATTEN_DATABASE_CONNECTIONS` changes the total
-  (2 or more). A call over the limit waits its turn. Several instances multiply the total. The
+  half for the pool its capability stores share. With an agent schema each gets a third, and the
+  agent store the last. `BATTEN_DATABASE_CONNECTIONS` changes the total (2 or more, or 3). A call over the limit waits its turn. Several instances multiply the total. The
   approval app and a job run have pools of their own and do not read this variable.
 - **Provisioning** (operator credentials, never at startup): `--provision ROLE` makes every
   schema in one order: the login role if asked, the application's schema, the stores schema,
-  then the link between them. Each step logs in with a password asked for at that moment. Set
+  the agent schema if the stores binding names one, then the link from the application to the
+  stores. Each step logs in with a password asked for at that moment. Set
   `BATTEN_PROVISION_DATABASE_URL` to a DSN, or on Lakebase set `BATTEN_PROVISION_USER` to the
   provisioning role and log in to the workspace as that identity; not both. `stores-migrate`
-  runs the stores step alone, for a later release. `--provision ROLE --check` reports
+  runs the stores and agent steps alone, for a later release. `--provision ROLE --check` reports
   what the provisioner may do as codes; `--create-login-role CLIENT_ID` makes the service
   principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
   to `batten_guard_runner` but inherits nothing from it.
+- **Agent sessions.** `"agent": {"schema": "batten_agent"}` in the stores binding's settings keeps
+  Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
+  `tether` extra. The host opens it at start, refuses one that is missing or at another revision,
+  and never migrates it. It does not serve the agent API yet.
 - **Tables (`HostedTables`).** Build the migration and its matching table binding
   in the authoring environment. Install the pinned `umf-migration-runtime` wheel in the
   operator environment. Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
