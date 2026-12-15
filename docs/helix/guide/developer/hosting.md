@@ -106,18 +106,24 @@ pending and `StorageError` when the token store cannot answer.
 The store's `max_chunk_bytes` must be at least 64 KiB for uploads.
 
 **When the store cannot refuse to replace.** Unity Catalog Volumes cannot, so an `upload` token is
-refused there when it is used. Let the host choose the key instead:
+refused there when it is used. Let the host name the object instead:
 
 ```python
-token, key = await transfers.upload_assigned(
-    call, resource="attachments", prefix="figures",
-    size_bytes=call.inputs["size"], media_type="application/pdf",
+token, object_id = await transfers.upload_assigned(
+    call, resource="attachments", size_bytes=call.inputs["size"], media_type="application/pdf",
 )
 ```
 
-The key is your prefix and a random id. Return it with the token, and record it. The upload is
-written without the create-only condition, so here an upload replaces nothing because nobody can
-aim at an existing key, not because the store checks. This is tested with a fake Files API only.
+Return the token and record the id. The id is not a storage key: pass it to
+`transfers.download_assigned(call, object_id=...)`, or in a hook to
+`context.assigned("attachments")`, which has `open_read`, `stat` and `delete` and cannot write. The
+object is in a namespace, `.batten-assigned`, that only the host's upload route writes. `upload`,
+`download` and `context.storage` refuse a key there, and a listing leaves it out.
+
+Where the store can enforce create-only, the host still uses it, so declare the `create_only`
+feature. On Volumes the write has no condition. There, that nothing is replaced rests on the
+host-assigned name and the closed namespace, not on the store. A person or program that writes to
+the volume outside Batten is not bound by it. This is tested with a fake Files API only.
 
 **On Databricks**, the standalone host serves `/api/transfers` and the embedded host serves
 `transfers` under the path where you mount `batten.api`, both behind the request gate. List

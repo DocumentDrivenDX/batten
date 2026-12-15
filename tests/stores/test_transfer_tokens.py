@@ -23,7 +23,7 @@ UPLOAD = TransferTicket(
     SAM, ArtifactRef("test.app", "d1"), "attach", "req", "files", "k", "text/csv", 5
 )
 DOWNLOAD = replace(UPLOAD, operation="fetch", size_bytes=None, disposition="attachment")
-ASSIGNED = replace(UPLOAD, key="new/0a1b", assigned_key=True)
+ASSIGNED = replace(UPLOAD, key="0a" * 16, assigned=True)
 LIMITS = TransferLimits()
 Make = Callable[..., PostgresTransferTokens]
 

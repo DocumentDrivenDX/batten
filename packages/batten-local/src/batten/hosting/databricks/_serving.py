@@ -150,7 +150,7 @@ def transfer_routes(started: Running, path: str) -> list[BaseRoute]:
             given,
             started.host,
             person,
-            started.capabilities.context,
+            started.capabilities.stores.transfer,
             path=path,
             tokens=tokens,
         )

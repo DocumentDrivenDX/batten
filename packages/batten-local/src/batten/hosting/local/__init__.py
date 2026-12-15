@@ -399,7 +399,8 @@ class LocalRuntime:
         def person(request: Request) -> Actor | None:
             return self.identities.resolve(request.cookies.get("batten_local"))
 
-        return (transfer_route(given, self.host, person, self.capabilities.context),)
+        stores = self.capabilities.stores.transfer
+        return (transfer_route(given, self.host, person, stores),)
 
     def _realtime_routes(self) -> tuple[BaseRoute, ...]:
         if self._broker is None:

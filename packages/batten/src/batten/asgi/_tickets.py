@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from batten.contracts import Actor, ArtifactRef
+from batten.storage import Absent, Any, ObjectStore
 
 
 @dataclass(frozen=True)
@@ -22,7 +23,7 @@ class TransferTicket:
     media_type: str
     size_bytes: int | None  # set for an upload
     disposition: str = ""
-    assigned_key: bool = False  # the host made `key` up, so nothing can be there yet
+    assigned: bool = False  # `key` is the id of an object the host named
 
     @property
     def upload(self) -> bool:
@@ -57,6 +58,14 @@ class TransferTokens(Protocol):
     async def take(self, token: str) -> TransferTicket | None:
         """Remove the token and return its ticket: to one caller only, and to nobody once it
         has expired."""
+        ...
+
+
+class TransferStores(Protocol):
+    """The storage of one transfer's scope (`HostCapabilities.stores.transfer`)."""
+
+    def open(self, resource: str, assigned: bool) -> tuple[ObjectStore, Absent | Any]:
+        """The store that reaches the ticket's object, and an upload's write condition."""
         ...
 
 

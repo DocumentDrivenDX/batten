@@ -253,7 +253,7 @@ async def running(
         token = await transfers.upload(
             call,
             resource="attachments",
-            key="doc",
+            key=str(call.inputs.get("key", "doc")),
             size_bytes=int(str(call.inputs["size"])),
             media_type="text/html",
         )
@@ -262,14 +262,13 @@ async def running(
     async def attach_new(
         call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
-        token, key = await transfers.upload_assigned(
+        token, object_id = await transfers.upload_assigned(
             call,
             resource="attachments",
-            prefix="new",
             size_bytes=int(str(call.inputs["size"])),
             media_type="text/html",
         )
-        return OperationOutcome("succeeded", "x", {"token": token, "key": key})
+        return OperationOutcome("succeeded", "x", {"token": token, "id": object_id})
 
     async def fetch(
         call: OperationCall, context: Context, proceed: Proceed
@@ -317,7 +316,9 @@ async def running(
         origin=ORIGIN,
         max_body_bytes=256,
         scoped=True,
-        additional_routes=(transfer_route(transfers, host, person, caps.context),),
+        additional_routes=(
+            transfer_route(transfers, host, person, caps.stores.transfer),
+        ),
     )
     async with host:
         assert await host.admit(ARTIFACT)

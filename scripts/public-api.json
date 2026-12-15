@@ -21,9 +21,11 @@
     "load_prepared"
   ],
   "batten.storage": [
+    "ASSIGNED_NAMESPACE",
     "AbortReceipt",
     "Absent",
     "Any",
+    "AssignedObjects",
     "Authority",
     "Condition",
     "DeleteReceipt",
@@ -50,7 +52,10 @@
     "UploadRef",
     "WriteCondition",
     "WriteReceipt",
+    "assigned_key",
     "for_resource",
+    "in_assigned_namespace",
+    "new_assigned_id",
     "parse_requirements"
   ],
   "batten.storage.local": [
@@ -157,6 +162,7 @@
     "LocalSessions",
     "OperationIngress",
     "TransferLimits",
+    "TransferStores",
     "TransferTicket",
     "TransferTokens",
     "Transfers",

@@ -18,15 +18,26 @@ from batten.contracts import (
     audited,
 )
 from batten.runtime import Host
-from batten.storage import Absent, ObjectStore, StorageContext, StorageError
-from batten.storage import Any as AnyVersion
+from batten.storage import (
+    Condition,
+    ObjectStore,
+    StorageError,
+    assigned_key,
+    new_assigned_id,
+)
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 from starlette.types import Message, Receive, Scope, Send
 
 from ._denials import IngressDenials
-from ._tickets import MemoryTokens, TransferLimits, TransferTicket, TransferTokens
+from ._tickets import (
+    MemoryTokens,
+    TransferLimits,
+    TransferStores,
+    TransferTicket,
+    TransferTokens,
+)
 
 TOKEN_HEADER = "x-batten-transfer"
 CHUNK_BYTES = 64 << 10
@@ -112,21 +123,18 @@ class Transfers:
         call: OperationCall,
         *,
         resource: str,
-        prefix: str,
         size_bytes: int,
         media_type: str,
     ) -> tuple[str, str]:
-        """A token to create an object under `prefix`, and the key the host chose for it.
+        """A token to create an object the host names, and the id to ask for it by.
 
-        For a store that cannot enforce create-only. The key ends in a random id that nobody
-        can guess or choose, and the token writes it once, so the write needs no condition."""
-        if not prefix or prefix.strip("/") != prefix:
-            raise ValueError("an assigned key needs a prefix without outer slashes")
-        key = f"{prefix}/{secrets.token_hex(16)}"
+        This works on a store that cannot enforce create-only. The object is in a namespace
+        that only the host writes, so knowing the id does not let anyone put one there."""
+        object_id = new_assigned_id()
         token = await self._upload(
-            call, resource, key, size_bytes, media_type, assigned=True
+            call, resource, object_id, size_bytes, media_type, assigned=True
         )
-        return token, key
+        return token, object_id
 
     async def download(
         self,
@@ -138,10 +146,39 @@ class Transfers:
         filename: str,
     ) -> str:
         """A token to read `key` once, offered to the browser as `filename`."""
+        return await self._download(call, resource, key, media_type, filename)
+
+    async def download_assigned(
+        self,
+        call: OperationCall,
+        *,
+        resource: str,
+        object_id: str,
+        media_type: str,
+        filename: str,
+    ) -> str:
+        """`download`, for the id that `upload_assigned` returned."""
+        assigned_key(object_id)  # refuses anything that is not an id
+        return await self._download(
+            call, resource, object_id, media_type, filename, assigned=True
+        )
+
+    async def _download(
+        self,
+        call: OperationCall,
+        resource: str,
+        key: str,
+        media_type: str,
+        filename: str,
+        *,
+        assigned: bool = False,
+    ) -> str:
         if not 0 < len(filename) <= 255 or not filename.isprintable():
             raise ValueError("download filename must be 1-255 printable characters")
         disposition = f"attachment; filename*=UTF-8''{quote(filename, safe='')}"
-        return await self._issue(call, resource, key, media_type, None, disposition)
+        return await self._issue(
+            call, resource, key, media_type, None, disposition, assigned
+        )
 
     async def _issue(
         self,
@@ -228,7 +265,7 @@ class _Endpoint:
         transfers: Transfers,
         host: Host,
         person: Callable[[Request], Actor | None],
-        stores: Callable[[ExecutionScope], StorageContext],
+        stores: Callable[[ExecutionScope], TransferStores],
     ) -> None:
         self._transfers, self._host = transfers, host
         self._person, self._stores = person, stores
@@ -310,9 +347,11 @@ class _Endpoint:
             async with asyncio.timeout(remaining):
                 if not await self._audit(actor, ticket, "started"):
                     return _refusal("unavailable", 503, "capture_unavailable")
-                store = self._stores(lease).storage(ticket.resource)
+                store, condition = self._stores(lease).open(
+                    ticket.resource, ticket.assigned
+                )
                 try:
-                    await self._move(ticket, store, request, send)
+                    await self._move(ticket, store, condition, request, send)
                 finally:
                     await store.aclose()
         finally:
@@ -320,19 +359,24 @@ class _Endpoint:
         return None
 
     async def _move(
-        self, ticket: TransferTicket, store: ObjectStore, request: Request, send: Send
+        self,
+        ticket: TransferTicket,
+        store: ObjectStore,
+        condition: Condition,
+        request: Request,
+        send: Send,
     ) -> None:
+        key = assigned_key(ticket.key) if ticket.assigned else ticket.key
         if ticket.size_bytes is not None:
             body = _exactly(request.stream(), ticket.size_bytes)
-            condition = AnyVersion() if ticket.assigned_key else Absent()
-            await store.write(ticket.key, body, condition=condition)
+            await store.write(key, body, condition=condition)
             done = JSONResponse({
                 "status": "succeeded",
                 "size_bytes": ticket.size_bytes,
             })
             await done(request.scope, request.receive, send)
             return
-        async with store.open_read(ticket.key) as read:
+        async with store.open_read(key) as read:
             headers = {
                 "content-type": ticket.media_type,
                 "content-length": str(read.selection.length),
@@ -382,7 +426,7 @@ def transfer_route(
     transfers: Transfers,
     host: Host,
     person: Callable[[Request], Actor | None],
-    stores: Callable[[ExecutionScope], StorageContext],
+    stores: Callable[[ExecutionScope], TransferStores],
     *,
     path: str = "/api/transfers",
     tokens: TransferTokens | None = None,

@@ -33,7 +33,7 @@ CREATE = (
     " release text NOT NULL, operation text NOT NULL, request_id text NOT NULL,"
     " resource text NOT NULL, object_key text NOT NULL, media_type text NOT NULL,"
     " size_bytes bigint CHECK (size_bytes >= 0), disposition text NOT NULL,"
-    " assigned_key boolean NOT NULL,"
+    " assigned boolean NOT NULL,"
     " expires_at timestamptz NOT NULL,"
     " PRIMARY KEY (application, token_sha256))"
 )
@@ -61,7 +61,7 @@ PENDING: LiteralString = (
 )
 COLUMNS: LiteralString = (
     "person, session, release, operation, request_id,"
-    " resource, object_key, media_type, size_bytes, disposition, assigned_key"
+    " resource, object_key, media_type, size_bytes, disposition, assigned"
 )
 ADD: LiteralString = (
     "INSERT INTO {}.transfer_tokens (application, token_sha256, expires_at, "
@@ -134,7 +134,7 @@ class PostgresTransferTokens:
                     ticket.media_type,
                     ticket.size_bytes,
                     ticket.disposition,
-                    ticket.assigned_key,
+                    ticket.assigned,
                 ),
             )
             return True

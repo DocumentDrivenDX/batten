@@ -14,9 +14,11 @@ from typing import Any
 import httpx2 as httpx
 import psycopg
 import pytest
+from _transfer_hooks import BODY, hooks
 from batten.asgi import Transfers
-from batten.capabilities import Context, Proceed, StorageBindingConfig
-from batten.contracts import OperationCall, OperationOutcome
+from batten.capabilities import (
+    StorageBindingConfig,
+)
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._capabilities import DatabricksBindings
@@ -39,7 +41,6 @@ from test_databricks_realtime import HOST, ORIGIN
 from test_local_transfers import SETTINGS, limits
 
 pytestmark = pytest.mark.integration
-BODY = b"fabricated,figures\n" * 10_000
 SAM, KIM = "user:sam@example.org", "user:kim@example.org"
 SUBJECTS = {SAM: "1@9", KIM: "2@9"}
 PEOPLE = {
@@ -54,7 +55,7 @@ STORES = {
     "components": ["audit", "permissions", "transfers"],
     "sharesApplicationData": True,
 }
-OPERATIONS = ("attach", "attach_new", "fetch")
+OPERATIONS = ("attach", "attach_new", "fetch", "fetch_new", "overwrite", "look")
 ACTIONS: tuple[dict[str, object], ...] = tuple(
     {"id": name, "authorization": POLICY} for name in OPERATIONS
 )
@@ -63,46 +64,6 @@ ACTIONS: tuple[dict[str, object], ...] = tuple(
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
-
-
-def hooks(transfers: Transfers) -> dict[str, Any]:
-    async def attach(
-        call: OperationCall, context: Context, proceed: Proceed
-    ) -> OperationOutcome:
-        token = await transfers.upload(
-            call,
-            resource="attachments",
-            key=str(call.inputs["name"]),
-            size_bytes=len(BODY),
-            media_type="text/csv",
-        )
-        return OperationOutcome("succeeded", "", {"token": token})
-
-    async def attach_new(
-        call: OperationCall, context: Context, proceed: Proceed
-    ) -> OperationOutcome:
-        token, key = await transfers.upload_assigned(
-            call,
-            resource="attachments",
-            prefix="new",
-            size_bytes=len(BODY),
-            media_type="text/csv",
-        )
-        return OperationOutcome("succeeded", "", {"token": token, "key": key})
-
-    async def fetch(
-        call: OperationCall, context: Context, proceed: Proceed
-    ) -> OperationOutcome:
-        token = await transfers.download(
-            call,
-            resource="attachments",
-            key=str(call.inputs["name"]),
-            media_type="text/csv",
-            filename="figures.csv",
-        )
-        return OperationOutcome("succeeded", "", {"token": token})
-
-    return {"attach": attach, "attach_new": attach_new, "fetch": fetch}
 
 
 class Person:
@@ -382,7 +343,7 @@ def files() -> Iterator[Served]:
     found.stop()
 
 
-async def test_on_volumes_only_a_host_assigned_key_can_be_uploaded(
+async def test_on_volumes_an_assigned_object_cannot_be_created_or_replaced_by_key(
     place: Place, files: Served
 ) -> None:
     """A fake Files API behind the real adapter, which claims no conditional writes. The
@@ -393,7 +354,12 @@ async def test_on_volumes_only_a_host_assigned_key_can_be_uploaded(
     binding["limits"] = {**LIMITS, **sizes, **bounds}
     volumes = volumes_provider(binding, files_host(files), ForwardedCredentials())
     place.storage = lambda: StorageBindingConfig({"attachments": volumes})
-    plain = {**SETTINGS["storage"][0], "features": [], "concurrency_domain": "native"}
+    plain = {
+        **SETTINGS["storage"][0],
+        "operations": ["read", "write", "stat", "list"],
+        "features": [],
+        "concurrency_domain": "native",
+    }
     deployment = place.deployment({"storage": [plain]})
     await place.approved(deployment)
     async with started(place.app(deployment, Transfers())) as client:
@@ -402,12 +368,39 @@ async def test_on_volumes_only_a_host_assigned_key_can_be_uploaded(
         assert (refused.status_code, refused.json()["status"]) == (403, "denied")
         assert files.targets == []
         new = await sam.issue("attach_new")
+        hidden = f".batten-assigned/{new['id']}"
+        assert await sam.issue("overwrite", hidden) == {"code": "denied"}
+        assert files.targets == []  # nobody creates it before the upload arrives
         assert (await sam.put(new["token"])).status_code == 200
         assert (await sam.put(new["token"])).status_code == 403
-        got = await sam.get((await sam.issue("fetch", new["key"]))["token"])
+        assert await sam.issue("overwrite", hidden) == {"code": "denied"}
+        assert await sam.issue("overwrite", new["id"]) == {"code": "written"}
+        stolen = await sam.get((await sam.issue("fetch", hidden))["token"])
+        assert stolen.status_code == 403
+        got = await sam.get((await sam.issue("fetch_new", new["id"]))["token"])
         assert (got.status_code, got.content) == (200, BODY)
+        seen = {"keys": [new["id"]], "id": new["id"], "size": len(BODY)}
+        assert await sam.issue("look", new["id"]) == seen  # the listing hides the rest
         assert set(files.authorization) == {"Bearer tok-sam"}
         sent = len(files.authorization)
         tokenless = Person(client, KIM)
         lost = await tokenless.put((await tokenless.issue("attach_new"))["token"])
         assert lost.status_code == 403 and len(files.authorization) == sent
+
+
+async def test_transfers_are_checked_for_a_release_with_no_hooks_or_settings(
+    place: Place,
+) -> None:
+    stores = {**STORES, "components": ["audit", "transfers"]}
+    embedded = (
+        place.mode == "embedded"
+    )  # only that mode may list stores for this release
+    directory, archive, approval = place._built(
+        {"stores": stores} if embedded else None
+    )
+    deployment = load(directory, archive, approval)
+    assert not deployment.composed
+    message = "declared and bound storage" if embedded else "list transfers"
+    with pytest.raises(ValueError, match=message):
+        place.app(deployment, Transfers())
+    place.app(deployment, None)  # ty: ignore[invalid-argument-type]

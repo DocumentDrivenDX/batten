@@ -170,34 +170,38 @@ async def test_an_existing_object_is_not_replaced(lab: Lab) -> None:
     assert (await lab.get(alex, await lab.token(alex, "fetch"))).body == BODY
 
 
-async def test_an_assigned_key_is_the_hosts_and_is_written_once(lab: Lab) -> None:
+async def test_an_assigned_object_cannot_be_put_there_first(lab: Lab) -> None:
+    """Knowing the id before the upload arrives lets nobody create the object."""
     alex = lab.login("alex")
-    async with scoped(lab, "alex") as call:
-        keys: set[str] = set()
-        for _ in range(3):
-            _token, key = await lab.transfers.upload_assigned(
-                call,
-                resource="attachments",
-                prefix="new/files",
-                size_bytes=1,
-                media_type="text/plain",
-            )
-            keys.add(key)
-        assert len(keys) == 3
-        assert all(re.fullmatch(r"new/files/[0-9a-f]{32}", key) for key in keys)
-        for prefix in ("", "/", "/new", "new/"):
-            with pytest.raises(ValueError, match="prefix"):
-                await lab.transfers.upload_assigned(
-                    call,
-                    resource="attachments",
-                    prefix=prefix,
-                    size_bytes=1,
-                    media_type="text/plain",
-                )
     sent = await lab.issued(alex, "attach_new", size=len(BODY))
+    object_id = str(sent["id"])
+    assert re.fullmatch(r"[0-9a-f]{32}", object_id)
+    for key in (f".batten-assigned/{object_id}", f"a/.batten-assigned/{object_id}"):
+        token = await lab.token(alex, "attach", size=3, key=key)
+        assert (await lab.put(alex, token, b"bad")).status == 403
+    token = await lab.token(alex, "attach", size=3, key=object_id)
+    assert (await lab.put(alex, token, b"bad")).status == 200  # another object
     assert (await lab.put(alex, str(sent["token"]), BODY)).status == 200
     assert (await lab.put(alex, str(sent["token"]), BODY)).status == 403
-    assert str(sent["key"]).startswith("new/") and lab.blobs() == 1
+    async with scoped(lab, "alex") as call:
+        token = await lab.transfers.download_assigned(
+            replace(call, operation="fetch"),
+            resource="attachments",
+            object_id=object_id,
+            media_type="text/html",
+            filename="a.html",
+        )
+        with pytest.raises(StorageError, match="invalid_key"):
+            await lab.transfers.download_assigned(
+                call,
+                resource="attachments",
+                object_id="../doc",
+                media_type="text/html",
+                filename="a.html",
+            )
+    # `scoped` uses a session of its own, so only its own endpoint call could spend it.
+    ticket = await lab.transfers.take(token)
+    assert ticket is not None and (ticket.key, ticket.assigned) == (object_id, True)
 
 
 async def test_a_missing_object_is_not_found(lab: Lab) -> None:

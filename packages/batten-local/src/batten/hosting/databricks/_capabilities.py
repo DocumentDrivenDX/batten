@@ -278,8 +278,17 @@ def one_broker(deployment: Deployment, bindings: DatabricksBindings) -> None:
 
 def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     """Refuse early, before the app serves, anything that would leave a gate open."""
-    if not deployment.composed:
-        return
+    if bindings is not None:  # also for a release with no hooks or settings
+        check_transfers(
+            bindings.transfers, bindings.storage, deployment.settings, deployment.stores
+        )
+    if deployment.composed:
+        _check_composed(deployment, bindings)
+
+
+def _check_composed(
+    deployment: Deployment, bindings: DatabricksBindings | None
+) -> None:
     if bindings is None:
         raise ValueError(
             "deployment declares hooks or capabilities; operator bindings required"
@@ -295,7 +304,6 @@ def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) 
     elif getattr(bindings.ledger, "durable", False) is not True:
         raise ValueError("a durable permission ledger is required")
     one_broker(deployment, bindings)
-    check_transfers(bindings.transfers, bindings.storage, deployment.settings, plan)
     check_browser("browser" in deployment.settings, bindings.browser)
     if bindings.policy == LOCAL_POLICY:
         raise ValueError("local default-allow policy refused on a deployed host")
