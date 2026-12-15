@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Any, TypeVar
 
 import psycopg
+from batten.umf_postgres.hosted import connection_failure
 from psycopg import AsyncConnection, AsyncCursor, errors, sql
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
@@ -66,19 +67,37 @@ class SourceSettings:
 Password = Callable[[], Awaitable[str]]
 
 
-def _connection_class(password: Password | None) -> type[AsyncConnection[Any]]:
+def _connection_class(
+    password: Password | None, failed: Callable[[str], None]
+) -> type[AsyncConnection[Any]]:
     """A connection class that asks `password` for a fresh credential on every new
-    connection, so a short-lived token never outlives its pool entry."""
-    if password is None:
-        return AsyncConnection
+    connection, so a short-lived token never outlives its pool entry. The pool logs the error
+    of a connection it could not make, so that error is only the code given to `failed`."""
 
     class Fresh(AsyncConnection[Any]):
         @classmethod
         async def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:
-            kwargs["password"] = await password()
-            return await super().connect(conninfo, **kwargs)
+            if password is not None:
+                kwargs["password"] = await password()
+            try:
+                return await super().connect(conninfo, **kwargs)
+            except psycopg.Error as error:
+                code = connection_failure(error)
+            failed(code)
+            raise psycopg.OperationalError(code)
 
     return Fresh
+
+
+async def _check(connection: AsyncConnection[Any]) -> None:
+    """The pool's own check, whose error it logs too."""
+    try:
+        await AsyncConnectionPool.check_connection(connection)
+    except psycopg.Error as error:
+        code = connection_failure(error)
+    else:
+        return
+    raise psycopg.OperationalError(code)
 
 
 class ConnectionSource:
@@ -92,6 +111,7 @@ class ConnectionSource:
     ) -> None:
         self.settings, self._password, self._name = settings, password, name
         self._pool: AsyncConnectionPool[Any] | None = None
+        self._failure = StoreUnavailable().code  # why the last connection was not made
         self._setup = raw(
             "SET LOCAL ROLE {}; SET LOCAL search_path = pg_catalog; "
             "SET LOCAL statement_timeout = {}; SET LOCAL lock_timeout = {}; "
@@ -114,22 +134,25 @@ class ConnectionSource:
                 timeout=s.acquire_timeout_s,
                 max_lifetime=s.max_lifetime_s,
                 max_idle=s.max_idle_s,
-                connection_class=_connection_class(self._password),
+                connection_class=_connection_class(self._password, self._failed),
                 kwargs={
                     "prepare_threshold": None,
                     "autocommit": False,
                     "application_name": self._name,
                 },
-                check=AsyncConnectionPool.check_connection,
+                check=_check,
                 name=self._name,
             )
             try:
                 await pool.open(wait=True, timeout=s.acquire_timeout_s)
             except PoolTimeout:
                 await pool.close()
-                raise StoreUnavailable from None
+                raise StoreUnavailable(code=self._failure) from None
             self._pool = pool
         return self._pool
+
+    def _failed(self, code: str) -> None:
+        self._failure = code
 
     async def aclose(self) -> None:
         pool, self._pool = self._pool, None

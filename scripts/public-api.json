@@ -926,6 +926,7 @@
     "node_hook"
   ],
   "batten.umf_postgres.hosted": [
+    "LOGIN_REJECTED",
     "ConnectionSlots",
     "HostedConnection",
     "NotConnected",

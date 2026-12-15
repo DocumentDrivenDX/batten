@@ -21,8 +21,14 @@ from batten.hosting.local.artifacts import LocalObservations
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.lakebase import LakebaseError
 from batten.permissions import PermissionsError
+from batten.postgres import StoreUnavailable
 from batten.postgres.permissions import LedgerKeys
-from batten.umf_postgres.hosted import HostedConnection, connected, connection_failure
+from batten.umf_postgres.hosted import (
+    LOGIN_REJECTED,
+    HostedConnection,
+    connected,
+    connection_failure,
+)
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
@@ -354,10 +360,18 @@ def apart(command: Callable[..., T], *given: object) -> T:
         return thread.submit(command, *given).result()
 
 
-def unreached(error: LakebaseError | psycopg.OperationalError) -> str:
-    if isinstance(error, LakebaseError):
-        return f"refused: {error.code}"
-    return connection_failure(error)
+UNREACHED = (LakebaseError, StoreUnavailable, psycopg.OperationalError)
+
+
+def unreached(
+    error: LakebaseError | StoreUnavailable | psycopg.OperationalError,
+) -> str:
+    """Why a command could not use the database. Only a missing or rejected login is a refusal;
+    after anything else the work may have begun."""
+    native = isinstance(error, psycopg.OperationalError)
+    code = connection_failure(error) if native else error.code
+    login = isinstance(error, LakebaseError) or code == LOGIN_REJECTED
+    return f"{'refused' if login else 'stopped'}: {code}"
 
 
 def main() -> None:
@@ -373,7 +387,7 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] in commands:
         try:
             code = apart(commands[sys.argv[1]], sys.argv[2:])
-        except (LakebaseError, psycopg.OperationalError) as error:
+        except UNREACHED as error:
             print(f"{sys.argv[1]} {unreached(error)}", file=sys.stderr)
             code = 2
         if code:  # a Databricks job counts any SystemExit as a failed run, 0 included
@@ -414,7 +428,7 @@ def main() -> None:
                 proxy_headers=False,
                 access_log=False,
             )
-    except (LakebaseError, psycopg.OperationalError) as error:
+    except UNREACHED as error:
         parser.exit(2, f"deployment {unreached(error)}\n")
     except (KeyError, OSError, ValueError) as error:
         parser.exit(1, f"deployment refused: {error}\n")

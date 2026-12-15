@@ -18,6 +18,7 @@ import psycopg
 from batten.lakebase import LakebaseCredentials, LakebaseEndpoint, LakebaseError
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+LOGIN_REJECTED = "database_login_rejected"
 AUTH_FAILURES = frozenset({"28P01", "28000"})
 STARTING = frozenset({"57P03", "53300"})  # cannot_connect_now, too_many_connections
 DELAYS = (0.25, 1.0)
@@ -51,18 +52,18 @@ class NotConnected(Exception):
 REJECTIONS = ("authentication failed", "authentication token", "oauth: ")
 
 
-def _rejected(error: psycopg.OperationalError) -> bool:
+def _rejected(error: psycopg.Error) -> bool:
     """libpq reports a failed login without a SQLSTATE, so the message is read too."""
     text = str(error).lower()
     return error.sqlstate in AUTH_FAILURES or any(m in text for m in REJECTIONS)
 
 
-def connection_failure(error: psycopg.OperationalError) -> str:
-    """What happened, for an operator's terminal, as a code: the server's own text can name a
-    host or a login. Only a rejected login is sure to have changed nothing."""
+def connection_failure(error: psycopg.Error) -> str:
+    """Why the database could not be reached, as a code for a terminal or a log: the server's
+    own text can name a host or a login."""
     if _rejected(error):
-        return "refused: database_login_rejected"
-    return f"stopped: database_unavailable ({error.sqlstate or 'no SQLSTATE'})"
+        return LOGIN_REJECTED
+    return f"database_unavailable ({error.sqlstate or 'no SQLSTATE'})"
 
 
 def _retryable(error: psycopg.OperationalError) -> bool:
@@ -293,6 +294,7 @@ def connected(database: HostedConnection | str) -> HostedConnection:
 
 
 __all__ = [
+    "LOGIN_REJECTED",
     "ConnectionSlots",
     "HostedConnection",
     "NotConnected",

@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
 from batten.umf_postgres.hosted import HostedConnection
+from psycopg import AsyncConnection
 
 from ._deployment import Deployment
 
@@ -39,6 +40,12 @@ async def provision_agent_schema(
         from batten.tether import provision_agent_store
     except ImportError:
         raise ValueError(MISSING) from None
+    # The agent store reports every failure as a refusal. Connect once first, so that a login
+    # the server rejects is reported as that.
+    password = admin.async_password
+    options: dict[str, Any] = {} if password is None else {"password": await password()}
+    first = await AsyncConnection.connect(admin.conninfo, connect_timeout=10, **options)
+    await first.close()
     for login in logins:
         await provision_agent_store(
             admin.conninfo,

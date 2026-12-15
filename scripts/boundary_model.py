@@ -20,7 +20,7 @@ ROOTS = {
     "tables.execution": ("contracts", "tables"),
     "d1": ("contracts",),
     "workers": ("contracts", "runtime"),
-    "postgres": ("contracts",),
+    "postgres": ("contracts", "umf_postgres.hosted"),
     "postgres.permissions": ("postgres", "permissions"),
     "postgres.notify": ("postgres", "notify"),
     "postgres.realtime": ("postgres", "realtime"),

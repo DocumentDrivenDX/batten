@@ -62,16 +62,20 @@ def _role(value: str) -> str:
 
 
 def _connection_class(password: Password | None) -> type[AsyncConnection[Any]]:
-    from psycopg import AsyncConnection
-
-    if password is None:
-        return AsyncConnection
+    """Asks for a fresh password, and drops the server's text from a failure: the pool logs
+    it, and it can name a host or a login."""
+    from psycopg import AsyncConnection, Error, OperationalError
 
     class Fresh(AsyncConnection[Any]):
         @classmethod
         async def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:
-            kwargs["password"] = await password()
-            return await super().connect(conninfo, **kwargs)
+            if password is not None:
+                kwargs["password"] = await password()
+            try:
+                return await super().connect(conninfo, **kwargs)
+            except Error as error:
+                code = error.sqlstate or "no SQLSTATE"
+            raise OperationalError(f"database_unavailable ({code})")
 
     return Fresh
 
