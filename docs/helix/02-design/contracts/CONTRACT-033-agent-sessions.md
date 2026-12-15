@@ -279,6 +279,24 @@ what Tether's request cannot name. The first refusal wins:
      arguments, so a record-level rule reads the record as the actor (SD-010 section 4);
 5. deny on anything that raises.
 
+**Queries of the application's functions.** `AgentRequest` (`authorize`) and `AgentCall`
+(`attributes`, under Audit) have the `query` method a fact has, on every request the runtime makes:
+- It runs a declared operation that does not change data. Any other raises `query_not_read_only`
+  and nothing is invoked.
+- It runs through `Host.invoke` as the actor the function is asked about, never as the application, so
+  the host's identity check and the row policies apply and the host records it like any call.
+- It needs no web request and no token of the person. The host checks the actor each time, so a query
+  made after the request ended works while the person is still admitted, and is refused after.
+- A query that raised, was cancelled or did not end `succeeded` leaves no answer, even when the function
+  ignored it: `authorize` is a denial (`policy_unavailable`) and `attributes` are omitted. A read that
+  succeeds with no rows is an answer, and the function decides what it means.
+- Its time counts in the function's own limit: Tether's `hook_timeout_seconds` for `authorize`
+  during a turn and `read_timeout_seconds` outside one, and `fact_timeout_seconds` for `attributes`.
+- The queries of `attributes` run one at a time, so describing frames takes at most one place of the
+  host's `max_concurrency`. A query of `authorize` takes a place like any call; with none free it
+  is refused and the request is denied.
+- It ends with the function. A request that is kept and queried later raises `query_after_return`.
+
 A policy that raises is a denial. Without an application hook, what the ledger and roles allow is
 allowed. The host gate and the operation's own identity check still apply at `Host.invoke`.
 

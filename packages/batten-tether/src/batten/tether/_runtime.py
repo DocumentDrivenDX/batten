@@ -41,6 +41,7 @@ from ._identity import Token, tether_actor
 from ._model import AliasModel, Capture
 from ._policy import Authorize, BattenPolicy, Guard, SessionActors
 from ._provider import BattenProvider
+from ._reads import Reader
 from ._session import Held, HeldScopes, SessionClient, checked
 from ._span import AgentCall, Attributes
 from ._states import Fact, States, state_digest
@@ -125,6 +126,10 @@ class AgentRuntime:
         facts = dict(facts or {})
         declared = {a.id for a in aliases} & set(model.aliases)
         check_agents(agents, tuple(operations), declared, set(facts))
+        reader = Reader(host, operations)
+        authorize = None if authorize is None else reader.reading(authorize)
+        if attributes is not None:
+            attributes = reader.reading(attributes, in_turn=True)
         actors = SessionActors()
         states = States(host, tuple(operations), facts, binding.fact_timeout_seconds)
         limits = binding.execution_limits or ExecutionLimits()

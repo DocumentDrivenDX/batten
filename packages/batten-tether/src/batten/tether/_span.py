@@ -18,18 +18,23 @@ from batten.contracts import (
     outgoing_traceparent,
 )
 
+from ._reads import Asked
+
 LOG = logging.getLogger("batten.tether")
 UNKNOWN = "attributes"
 
 
 @dataclass(frozen=True)
-class AgentCall:
+class AgentCall(Asked):
     """The frame that `Attributes` describes. It holds ids only, never an argument or text.
 
     `operation` is the declared operation a tool call or its refusal names. `agent` and `turn`
     are None when the frame's writer does not know them: a request about a session that Tether
     checks outside a turn names neither, and a refusal or state change names no turn. The
-    session of a refused request is the one it asked for, which may be another person's."""
+    session of a refused request is the one it asked for, which may be another person's.
+
+    `query` reads a record as `actor`, also after the request or the turn has ended. When a query
+    does not succeed, the attributes are omitted."""
 
     actor: Actor
     agent: str | None

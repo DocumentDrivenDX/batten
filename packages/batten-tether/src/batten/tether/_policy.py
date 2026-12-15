@@ -17,13 +17,14 @@ from batten.contracts import Actor as HostActor
 from tether.client import AuthzRequest, Decision
 
 from ._identity import HostCredential, host_credential
+from ._reads import Asked
 from ._session import HeldScopes, session_of
 
 Guard = Callable[[str], Awaitable[bool]]
 
 
 @dataclass(frozen=True)
-class AgentRequest:
+class AgentRequest(Asked):
     """What the application's hook sees: the host actor, Tether's action and resource, the
     session and its held scope, and for a tool dispatch (`action == "dispatch"`) the agent,
     the operation and the validated arguments, so a record-level rule can read the record as
@@ -31,7 +32,10 @@ class AgentRequest:
 
     `session_id` is None only where no session exists yet or the person's own list is read
     (the resource is `owner:<subject>`). `held` is what `AgentRuntime.start_session` set, and
-    is empty for a session a client created."""
+    is empty for a session a client created.
+
+    `query` reads a record as `actor`, at every gate. A query that does not succeed makes
+    the decision a denial."""
 
     actor: HostActor
     action: str
