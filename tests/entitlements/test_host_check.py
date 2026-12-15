@@ -15,7 +15,7 @@ from batten.contracts import (
 )
 from batten.entitlements import EntitlementRow
 from batten.runtime import Host
-from entitled import ADA, ARTIFACT, OPERATIONS, Application, change, row
+from entitled import ADA, ARTIFACT, KEY, OPERATIONS, Application, change, row
 
 
 @pytest.mark.parametrize(
@@ -104,6 +104,24 @@ async def test_the_check_reads_in_the_callers_own_scope() -> None:
         assert (await host.invoke_scoped(change())).status == "succeeded"
         assert (await host.invoke(change())).status == "succeeded"
         assert host._scopes == {}
+
+
+async def test_a_scope_that_is_not_live_is_named_as_the_reason() -> None:
+    app = Application(row("ada", "item", "*"))
+    async with app.host() as host:
+
+        async def in_scope(*, ends_in_check: bool) -> str | None:
+            scope = await host.open_scope(ADA, KEY)
+            if not ends_in_check:
+                await host.close_scope(scope)
+            else:
+                app.on_locate = lambda: host._draining_scopes.add(scope.lease_id)
+            return (await host.invoke(replace(change(), scope=scope))).code
+
+        assert await in_scope(ends_in_check=False) == "scope_invalid"
+        assert app.resolved == []
+        assert await in_scope(ends_in_check=True) == "scope_invalid"
+        assert app.ran == []
 
 
 async def test_a_job_is_decided_by_its_grants() -> None:
