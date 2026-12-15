@@ -49,8 +49,9 @@ carry, such as `json`.
 
 UMF keeps one registry of native roles for people and one for batches. Both classes leave the
 batch registry empty unless they are opened with `batch=` (`batten.tables.batch.BatchDeclaration`),
-the table commands the application runs as itself. Then `provider` refuses those commands to
-every actor, and `tables.batch` runs them as the installed batch role. `tables.batch` checks no
+the table commands the application runs as itself. Then `provider` refuses the listed
+writes to every actor, and `tables.batch` runs the listed commands as the installed batch role. A
+listed read still runs through `provider` as the person who asks, under their own row rules. `tables.batch` checks no
 caller, live call or grant: a host binds it (`BatchTablesBindingConfig`) and never hands it to an
 application's execution, which gets `provider`. An application reaches it from a hook, with
 `context.batch_tables()`; see the
