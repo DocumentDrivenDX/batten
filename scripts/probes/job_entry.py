@@ -33,6 +33,7 @@ STORE_TESTS = [
         "binding_store",
         "platform_ledger",
         "concurrency",
+        "audit_store",
     )
 ]
 

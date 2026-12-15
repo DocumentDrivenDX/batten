@@ -83,7 +83,7 @@ async def test_the_running_host_cannot_change_or_remove_a_row(
     assert len(await rows(store_family, "test-app")) == 1
 
 
-async def test_even_a_superuser_is_stopped_by_the_trigger(
+async def test_even_the_owner_or_a_superuser_is_stopped_by_the_trigger(
     store_family: StoreFamily, pg_server: PgServer, store_database: str
 ) -> None:
     await PostgresAudit(store_family.source, "test-app").append(frame("started"))
