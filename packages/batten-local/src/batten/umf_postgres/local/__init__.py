@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import psycopg
 from batten.contracts import Identity
+from batten.tables.batch import BatchDeclaration
 from batten.umf_postgres import NativeBinding, UmfTableProvider, create_umf_provider
 from opentelemetry.trace import TracerProvider
 from pgserver.postgres_server import get_server
@@ -65,13 +66,14 @@ class LocalTables:
         model: Path,
         authority: Identity,
         tracer_provider: TracerProvider | None = None,
+        batch: BatchDeclaration | None = None,
     ):
         self.data, self.model, self.tracer_provider = data, model, tracer_provider
         self.server: Any = None
         self._uri = ""
         self._session: AsyncSession | None = None
         self.metadata: dict[str, Any] = {}
-        self.provider = create_umf_provider(self._native, authority)
+        self.provider = create_umf_provider(self._native, authority, batch)
 
     async def open(self) -> None:
         from umf_access.unified import SessionIdentity, observe_table_head_async
@@ -123,7 +125,7 @@ class LocalTables:
         metadata = self.metadata
         settings = SessionPolicy(
             metadata["people"],
-            {},
+            self.provider.batch.registry(metadata["bundle"]),
             metadata["bundle"]["configuration"]["schema"],
             catalog_only=True,
         )

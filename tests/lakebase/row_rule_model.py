@@ -179,6 +179,32 @@ def commands() -> list[dict[str, object]]:
             },
             write=True,
         ),
+        # The application runs these two as its batch actor; the policy denies people both.
+        command(
+            "grant_access",
+            KEYS["Access"],
+            {
+                "kind": "insert",
+                "table": "access",
+                "values": assign(*KEYS["Access"]),
+                "returning": [],
+                "maxRows": 1,
+            },
+            write=True,
+        ),
+        command(
+            "revoke_access",
+            KEYS["Access"],
+            {
+                "kind": "delete",
+                "table": "access",
+                "where": {"op": "and", "args": [where(k, k) for k in KEYS["Access"]]},
+                "returning": [],
+                "maxRows": 1,
+            },
+            write=True,
+        ),
+        {**listing("Access"), "id": "list_all_access"},
     ]
 
 

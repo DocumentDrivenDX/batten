@@ -40,9 +40,10 @@
       "package": "novirhyza-batten",
       "imports": [
         "batten.tables",
+        "batten.tables.batch",
         "batten.tables.execution"
       ],
-      "summary": "TablePort provides prepare, execute and aclose. TableExecution dispatches declared host operations through that port.",
+      "summary": "TablePort provides prepare, execute and aclose. TableExecution dispatches declared host operations through that port. BatchTables runs the table commands an application declares as its own batch actor, from a hook.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [

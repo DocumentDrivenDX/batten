@@ -383,6 +383,44 @@ app. The effective roles (roster plus group-granted) reach the hosted worker's i
 input, its receipts and `/session`, so a `policy` authorization sees them; a receipt
 records the roles held at the call, so a retry after a group change is a different identity.
 
+## Access records an application writes while it runs
+
+A row rule can let a person read a record only when an access record names them (CONTRACT-035
+rule 6). People must not write that record, so the application writes it as its own batch actor.
+Declare the UMF table commands that may run that way, then call them from a hook:
+
+```python
+settings = {"batch_tables": {"writes": ["grant_access", "revoke_access"], "reads": ["list_grants"]}}
+
+async def exclude_reader(call, context, proceed):
+    # Check here that this caller may exclude this reader.
+    batch = context.batch_tables()
+    removed = await batch.write("revoke_access", {
+        "document": {"string": call.inputs["document"]},
+        "role": {"string": role_of(call.inputs["reader"])},
+    }, key=call.key)
+    return await proceed()   # record the exclusion as the caller
+```
+
+- **What it can do.** Only the listed commands. The model's batch policy still applies to each. A
+  listed command is refused to anyone who calls it as an operation or through `TablePort`, whatever
+  they are granted. The hook decides who may cause the write.
+- **`write`** returns the number of rows changed, which may be 0. It raises `BatchTablesError`.
+  `uncertain` means the change may have been made; the same key asks again safely. Give each
+  write of one command in a call its own key, for example one derived from `call.key` and the row.
+- **`read`** returns `rows` and a `cursor`. It sees what the batch role sees, which may be more than
+  the caller sees, so compute with it and do not return it as it is.
+- **Order.** Each batch write commits by itself. Remove access first and record a grant first, so a
+  failure between the two leaves a person with less access, not more.
+- **Audit and permission.** Each use is recorded as `tables:batch:<command>` under the caller. With a
+  permission ledger, each command is a request of its own, `tables/batch/<command>`.
+- **Where.** `LocalRuntime` reads the setting from `capability_settings`. A host that builds
+  `HostedTables` itself passes `batch=parse_batch_tables(settings["batch_tables"])` and binds
+  `BatchTablesBindingConfig(tables.provider.batch)`. Its login must be allowed to act as the batch
+  role: an operator runs `batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE
+  --grant-batch` once, and the tables do not open without it. The Databricks hosts do not serve
+  `HostedTables` yet, and refuse an application that declares `batch_tables`.
+
 ## Relational data on Lakebase
 
 The prepared worker ran on a workspace, as an App under its service principal, past one token's

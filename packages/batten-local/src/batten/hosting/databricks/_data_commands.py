@@ -122,6 +122,7 @@ def tables_command(argv: list[str], admit: Admit) -> int:
     parser.add_argument("--config", type=Path)
     parser.add_argument("--login", required=True)
     parser.add_argument("--install", action="store_true")
+    parser.add_argument("--grant-batch", action="store_true")
     parser.add_argument("--adopt-roles", action="store_true")
     parser.add_argument("--previous-model", type=Path)
     parser.add_argument("--migration-id")
@@ -134,6 +135,10 @@ def tables_command(argv: list[str], admit: Admit) -> int:
         data = admit(args.bundle, args.deployment).data
         if not data.tables:
             raise ValueError("deployment does not bind the TablePort provider")
+        if args.grant_batch:
+            if args.install or args.plan or args.prepared_migration is not None:
+                raise ValueError("--grant-batch runs alone")
+            return grant_batch_command(data, args.login)
         if args.prepared_migration is not None:
             return prepared_migration(args, data)
         if (
@@ -160,6 +165,17 @@ def tables_command(argv: list[str], admit: Admit) -> int:
     except (KeyError, OSError, ValueError, TypeError) as error:
         print(f"tables-migrate refused: {error}")
         return 2
+
+
+def grant_batch_command(data: DataBinding, login: str) -> int:
+    """Let the runtime login act as the installed batch role. Safe to repeat."""
+    from batten.umf_postgres.local.tables import grant_batch
+
+    with psycopg.connect(
+        provisioning_dsn(data), autocommit=True, connect_timeout=10
+    ) as db:
+        print(json.dumps({"granted": grant_batch(db, login)}))
+    return 0
 
 
 def prepared_arguments(parser: argparse.ArgumentParser) -> None:
