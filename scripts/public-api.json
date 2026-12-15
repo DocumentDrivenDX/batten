@@ -899,8 +899,10 @@
     "node_hook"
   ],
   "batten.umf_postgres.hosted": [
+    "ConnectionSlots",
     "HostedConnection",
     "NotConnected",
+    "connected",
     "dsn_connection",
     "lakebase_connection",
     "require_tls_dsn"

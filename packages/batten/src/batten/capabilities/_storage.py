@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Callable
 from typing import Generic, Protocol, TypeVar, cast
 
@@ -18,6 +19,7 @@ from batten.storage import Requirement as StorageRequirement
 from ._authority import Capture, ScopeGate, StorageAuthority
 from ._bindings import StorageBindingConfig
 
+LOG = logging.getLogger("batten.capabilities")
 T = TypeVar("T")
 
 
@@ -93,6 +95,7 @@ class ScopedClients(Generic[OwnerT]):
     def __init__(self, owner: OwnerT, scope: ExecutionScope) -> None:
         self._owner, self._scope = owner, scope
         self._made: dict[str, object] = {}
+        self._closed = False
 
     def _once(self, name: str, build: Callable[[ExecutionScope], T]) -> T:
         if name not in self._made:
@@ -100,7 +103,22 @@ class ScopedClients(Generic[OwnerT]):
         return cast(T, self._made[name])
 
     def storage(self, resource: str) -> ObjectStore:
+        if self._closed:
+            raise StorageError("denied")  # a task that outlived its hook
         return self._once(
             f"storage:{resource}",
             lambda scope: self._owner.stores.build(scope, resource),
         )
+
+    async def aclose(self) -> None:
+        """Close every store this scope opened. A provider allows a limited number of open
+        stores, so one that stays open takes a place until the host restarts. A store that
+        fails to close is logged and changes nothing: the caller's outcome already stands."""
+        self._closed = True
+        for name, client in self._made.items():
+            if not name.startswith("storage:"):
+                continue
+            try:
+                await cast(ObjectStore, client).aclose()
+            except Exception:
+                LOG.warning("capability.storage outcome=close_failed")

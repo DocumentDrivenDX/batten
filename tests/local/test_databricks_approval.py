@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from batten.hosting.databricks.approval import (
     create_approval_app,
+    database_of,
     forwarded_identify,
     load_approvers,
 )
@@ -111,3 +112,49 @@ def test_the_app_refuses_an_origin_that_is_not_the_canonical_https_one(
         approvers, "host=x", f"https://{HOST}", tmp_path / "audit", keys
     )
     assert app.routes
+
+
+PIN = {
+    "endpoint": "projects/p/branches/b/endpoints/e",
+    "host": "db.example.net",
+    "database": "app",
+}
+
+
+def test_the_pinned_file_may_name_the_lakebase_endpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approvers = load_approvers(*written(tmp_path, {**TABLE, "lakebase": PIN}))
+    assert approvers.pin is not None and approvers.pin.host == "db.example.net"
+    for name in ("BATTEN_DATABASE_URL", "PGPASSWORD", "PGPORT"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in {
+        "PGHOST": PIN["host"],
+        "PGDATABASE": PIN["database"],
+        "ENDPOINT_NAME": PIN["endpoint"],
+        "PGUSER": "app-client",
+        "DATABRICKS_CLIENT_ID": "app-client",
+    }.items():
+        monkeypatch.setenv(name, value)
+    hosted = database_of(approvers)
+    assert hosted.password is not None and "password" not in hosted.conninfo
+    monkeypatch.setenv("PGHOST", "elsewhere.example.net")
+    with pytest.raises(ValueError, match="PGHOST"):
+        database_of(approvers)
+
+
+def test_without_an_endpoint_the_approval_app_needs_the_database_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approvers = load_approvers(*written(tmp_path))
+    monkeypatch.delenv("BATTEN_DATABASE_URL", raising=False)
+    with pytest.raises(ValueError, match="BATTEN_DATABASE_URL"):
+        database_of(approvers)
+
+
+@pytest.mark.parametrize("pin", [{}, {**PIN, "extra": "x"}, {**PIN, "host": ""}, "x"])
+def test_a_malformed_endpoint_in_the_approvers_file_is_refused(
+    tmp_path: Path, pin: object
+) -> None:
+    with pytest.raises(ValueError):
+        load_approvers(*written(tmp_path, {**TABLE, "lakebase": pin}))

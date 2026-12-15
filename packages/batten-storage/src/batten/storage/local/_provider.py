@@ -258,8 +258,10 @@ class LocalStore:
         )
 
     async def aclose(self) -> None:
-        await self._scope.close()
-        self._provider.scopes.discard(self._scope)
+        try:
+            await self._scope.close()
+        finally:
+            self._provider.scopes.discard(self._scope)
 
 
 def create_store(root: Path, limits: Limits) -> LocalProvider:

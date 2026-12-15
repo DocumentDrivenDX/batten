@@ -29,6 +29,7 @@ from batten.postgres.services import COMPONENT as SERVICES
 from batten.postgres.settings import COMPONENT as SETTINGS
 from batten.postgres.settings import PostgresSettings
 from batten.postgres.vector import COMPONENT as VECTOR
+from batten.umf_postgres.hosted import HostedConnection, connected
 
 from ._deployment import Deployment
 
@@ -117,6 +118,7 @@ async def store_family(
     deployment: Deployment,
     dsn: str,
     password: Callable[[], Awaitable[str]] | None = None,
+    max_connections: int = 8,
 ) -> AsyncGenerator[StoreFamily | None, None]:
     """Open the family for the admitted deployment (None when it declares none). Refuses
     unless every migration is installed; never migrates."""
@@ -125,7 +127,8 @@ async def store_family(
         yield None
         return
     source = ConnectionSource(
-        SourceSettings(conninfo=dsn, schema=plan.schema), password=password
+        SourceSettings(conninfo=dsn, schema=plan.schema, max_size=max_connections),
+        password=password,
     )
     try:
         await source.prepare(components_of(deployment))
@@ -136,21 +139,24 @@ async def store_family(
 
 async def provision_stores(
     deployment: Deployment,
-    admin_dsn: str,
+    administrator: HostedConnection | str,
     logins: Sequence[str],
     *,
     adopt_roles: bool = False,
 ) -> dict[str, int]:
     """Create or upgrade the schema, roles and tables the stores binding declares, as the
-    provisioning identity. `logins` may then run store code."""
+    provisioning identity, with a password asked for when it connects. `logins` may then
+    run store code."""
     plan = deployment.stores
     if plan is None:
         raise ValueError("deployment declares no stores")
+    admin = connected(administrator)
     return await migrate(
-        admin_dsn,
+        admin.conninfo,
         plan.schema,
         logins,
         components_of(deployment),
+        password=admin.async_password,
         adopt_roles=adopt_roles,
     )
 

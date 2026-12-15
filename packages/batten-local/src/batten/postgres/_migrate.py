@@ -229,6 +229,12 @@ async def _bookkeeping(conn: AsyncConnection[Any], schema: str, runtime: str) ->
             " USING ERRCODE = 'restrict_violation'; END $body$"
         ).format(s)
     )
+    # PostgreSQL lets PUBLIC execute every new function. Triggers do not need it: the right
+    # is checked when the owner creates the trigger. `migrate` runs this every time, so it
+    # also repairs a schema an older release installed.
+    await conn.execute(
+        sql.SQL("REVOKE ALL ON FUNCTION {}.store_refuse_change() FROM PUBLIC").format(s)
+    )
     await conn.execute(
         sql.SQL("GRANT SELECT ON {}.store_migrations TO {}").format(
             s, sql.Identifier(runtime)

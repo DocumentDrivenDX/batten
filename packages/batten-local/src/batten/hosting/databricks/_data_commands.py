@@ -17,7 +17,13 @@ from batten.umf_postgres.local.provision import create_login_role
 from psycopg.conninfo import conninfo_to_dict
 
 from ._deployment import Deployment
-from ._relational import connection_for, environment, provisioning_dsn
+from ._relational import (
+    DataBinding,
+    connection_for,
+    environment,
+    provisioning_connection,
+    provisioning_dsn,
+)
 from ._stage import stage
 from ._stores import provision_stores
 
@@ -25,28 +31,41 @@ Admit = Callable[[Path, Path], Deployment]
 
 
 def provision_command(admitted: Deployment, args: argparse.Namespace) -> None:
-    """`--provision ROLE [--check] [--adopt-roles] [--create-login-role CLIENT_ID]`."""
+    """`--provision ROLE [--check] [--adopt-roles] [--create-login-role CLIENT_ID]`: every
+    schema of the deployment in one order, as the provisioning identity. First the login
+    role, then the application's schema, then the stores schema, then the link between the
+    two. It stops at the first refusal. Each step asks for a password when it connects."""
     if admitted.data.tables:
         raise ValueError(
             "this deployment installs tables with tables-migrate --install"
         )
-    admin = provisioning_dsn()
+    admin = provisioning_connection(admitted.data)
     if args.create_login_role:
         if admitted.data.pin is None:
             raise ValueError("--create-login-role applies to Lakebase only")
-        with psycopg.connect(admin, connect_timeout=10) as db:
+        with admin.connect() as db:
             create_login_role(
-                db, args.create_login_role, str(conninfo_to_dict(admin)["dbname"])
+                db,
+                args.create_login_role,
+                str(conninfo_to_dict(admin.conninfo)["dbname"]),
             )
     with stage(admitted, "") as (provider, _):
         if args.check:
-            print(json.dumps(provider.check(admin, args.provision), sort_keys=True))
+            print(
+                json.dumps(
+                    provider.check(admin.fresh_dsn(), args.provision), sort_keys=True
+                )
+            )
             return
         provider.provision(
-            admin, args.provision, seed=args.seed_fixtures, adopt_roles=args.adopt_roles
+            admin.fresh_dsn(),
+            args.provision,
+            seed=args.seed_fixtures,
+            adopt_roles=args.adopt_roles,
         )
-    if admitted.stores is not None:
-        asyncio.run(provision_stores(admitted, admin, [args.provision]))
+        if admitted.stores is not None:
+            asyncio.run(provision_stores(admitted, admin, [args.provision]))
+            provider.link_outbox(admin.fresh_dsn())
 
 
 def _probe(connection: Any) -> str:
@@ -111,10 +130,11 @@ def tables_command(argv: list[str], admit: Admit) -> int:
     prepared_arguments(parser)
     args = parser.parse_args(argv)
     try:
-        if not admit(args.bundle, args.deployment).data.tables:
+        data = admit(args.bundle, args.deployment).data
+        if not data.tables:
             raise ValueError("deployment does not bind the TablePort provider")
         if args.prepared_migration is not None:
-            return prepared_migration(args)
+            return prepared_migration(args, data)
         if (
             args.install
             or args.approve_digest is not None
@@ -128,7 +148,7 @@ def tables_command(argv: list[str], admit: Admit) -> int:
         from batten.umf_postgres.local.tables import plan_upgrade
 
         config = json.loads(args.config.read_text())
-        admin = provisioning_dsn()
+        admin = provisioning_dsn(data)
         with psycopg.connect(admin, autocommit=True, connect_timeout=10) as db:
             model = Path(config["model"])
             plan, _, head = plan_upgrade(
@@ -159,7 +179,7 @@ def read_pinned(path: Path, expected: str) -> bytes:
     return raw
 
 
-def prepared_migration(args: argparse.Namespace) -> int:
+def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
     from batten.umf_postgres.local.tables import (
         apply_prepared_upgrade,
         install_prepared_tables,
@@ -197,7 +217,9 @@ def prepared_migration(args: argparse.Namespace) -> int:
         login=args.login,
         replay_head=args.expected_replay_head,
     )
-    with psycopg.connect(provisioning_dsn(), autocommit=True, connect_timeout=10) as db:
+    with psycopg.connect(
+        provisioning_dsn(data), autocommit=True, connect_timeout=10
+    ) as db:
         if args.install:
             head = install_prepared_tables(
                 db,

@@ -60,6 +60,13 @@ class Context(Protocol):
     def notify(self) -> Notifications: ...
 
 
+@runtime_checkable
+class _Closing(Protocol):
+    """A context that holds resources for one hook run. Not part of what a hook may call."""
+
+    async def aclose(self) -> None: ...
+
+
 class ContextFactory(Protocol):
     def context(self, scope: ExecutionScope) -> Context: ...
 
@@ -129,7 +136,12 @@ class HookedExecution:
             return await proceed()
         if call.scope is None:
             return OperationOutcome("denied", call.key or "", {}, "no_scope")
-        return await hook(call, self._capabilities.context(call.scope), proceed)
+        context = self._capabilities.context(call.scope)
+        try:
+            return await hook(call, context, proceed)
+        finally:
+            if isinstance(context, _Closing):
+                await context.aclose()
 
 
 class HookedSelectedExecution(HookedExecution):

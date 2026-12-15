@@ -194,8 +194,10 @@ records the roles held at the call, so a retry after a group change is a differe
 
 ## Relational data on Lakebase
 
-Never run on a workspace; every claim below was exercised only against a PostgreSQL 18
-cluster that imitates Lakebase (TLS, password tokens, a cold start).
+The prepared worker ran on a workspace, as an App under its service principal, for less than
+one token's lifetime. `HostedTables` has not run on Lakebase: its install is refused there.
+Everything else below was exercised only against a PostgreSQL 18 cluster that imitates
+Lakebase (TLS, password tokens, a cold start).
 
 The `app-data` binding in the pinned host document names its provider:
 
@@ -220,8 +222,17 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
 - **Scale to zero.** A connection that fails before any statement is retried three times
   (about 250 ms, then 1 s) and then reported as `unavailable`, for a write too, because nothing
   was sent. A failure after the first statement stays `uncertain`; recover by key with
-  `phase="observe"`. At most eight connections per process.
-- **Provisioning** (operator credentials, never at startup): `--provision ROLE --check` reports
+  `phase="observe"`.
+- **Connections.** One host process opens at most 16: half for calls on the application's data,
+  half for the pool its capability stores share. `BATTEN_DATABASE_CONNECTIONS` changes the total
+  (2 or more). A call over the limit waits its turn. Several instances multiply the total. The
+  approval app and a job run have pools of their own and do not read this variable.
+- **Provisioning** (operator credentials, never at startup): `--provision ROLE` makes every
+  schema in one order: the login role if asked, the application's schema, the stores schema,
+  then the link between them. Each step logs in with a password asked for at that moment. Set
+  `BATTEN_PROVISION_DATABASE_URL` to a DSN, or on Lakebase set `BATTEN_PROVISION_USER` to the
+  provisioning role and log in to the workspace as that identity; not both. `stores-migrate`
+  runs the stores step alone, for a later release. `--provision ROLE --check` reports
   what the provisioner may do as codes; `--create-login-role CLIENT_ID` makes the service
   principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`

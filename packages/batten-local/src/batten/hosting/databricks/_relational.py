@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from batten.lakebase import LakebaseCredentials, LakebaseEndpoint, LakebasePin
@@ -24,6 +24,33 @@ PREPARED_LAKEBASE = "batten.lakebase.prepared-worker"
 HOSTED = "batten.umf_postgres.hosted"
 PROVIDERS = (PREPARED, PREPARED_LAKEBASE, HOSTED)
 PIN_FIELDS = {"endpoint", "host", "database"}
+CONNECTIONS = 16  # per process, unless BATTEN_DATABASE_CONNECTIONS says otherwise
+MIN_CONNECTIONS = 2
+
+
+@dataclass(frozen=True)
+class ConnectionBudget:
+    """How many database connections one host process may hold. `calls` is for the
+    application's own data, opened per call; `stores` is the pool of every capability
+    store. A host with several instances multiplies the total by their number."""
+
+    calls: int = CONNECTIONS // 2
+    stores: int = CONNECTIONS // 2
+
+    @classmethod
+    def of(cls, total: int) -> ConnectionBudget:
+        if total < MIN_CONNECTIONS:
+            raise ValueError("BATTEN_DATABASE_CONNECTIONS is too small")
+        stores = total // 2
+        return cls(total - stores, stores)
+
+    @classmethod
+    def from_environment(cls, env: Mapping[str, str] | None = None) -> ConnectionBudget:
+        env = environment() if env is None else env
+        raw = env.get("BATTEN_DATABASE_CONNECTIONS", str(CONNECTIONS))
+        if not raw.isascii() or not raw.isdecimal():
+            raise ValueError("BATTEN_DATABASE_CONNECTIONS must be a whole number")
+        return cls.of(int(raw))
 
 
 @dataclass(frozen=True)
@@ -44,7 +71,7 @@ def data_binding(provider: object, settings: object) -> DataBinding:
     if provider == PREPARED and settings == {}:
         return DataBinding()
     if provider == PREPARED_LAKEBASE:
-        return DataBinding(PREPARED_LAKEBASE, _pin(settings))
+        return DataBinding(PREPARED_LAKEBASE, lakebase_pin(settings))
     if provider == HOSTED and settings == {"connection": "dsn"}:
         return DataBinding(HOSTED)
     if (
@@ -53,11 +80,12 @@ def data_binding(provider: object, settings: object) -> DataBinding:
         and settings.get("connection") == "lakebase"
     ):
         rest = {k: v for k, v in settings.items() if k != "connection"}
-        return DataBinding(HOSTED, _pin(rest))
+        return DataBinding(HOSTED, lakebase_pin(rest))
     raise ValueError("unsupported PostgreSQL binding or environment policy")
 
 
-def _pin(settings: object) -> LakebasePin:
+def lakebase_pin(settings: object) -> LakebasePin:
+    """The endpoint, host and database an operator approved. Exact fields only."""
     if not isinstance(settings, dict) or set(settings) != PIN_FIELDS:
         raise ValueError("unsupported PostgreSQL binding or environment policy")
     values = [settings[name] for name in ("host", "database", "endpoint")]
@@ -93,6 +121,8 @@ READERS: dict[str, Callable[[], str]] = {
     "BATTEN_PROVISION_DATABASE_URL": lambda: os.environ[
         "BATTEN_PROVISION_DATABASE_URL"
     ],
+    "BATTEN_PROVISION_USER": lambda: os.environ["BATTEN_PROVISION_USER"],
+    "BATTEN_DATABASE_CONNECTIONS": lambda: os.environ["BATTEN_DATABASE_CONNECTIONS"],
 }
 
 
@@ -107,12 +137,41 @@ def environment() -> dict[str, str]:
     return values
 
 
-def provisioning_dsn() -> str:
-    """`BATTEN_PROVISION_DATABASE_URL`, which must use `verify-full`."""
-    dsn = environment().get("BATTEN_PROVISION_DATABASE_URL")
-    if dsn is None:
+def provisioning_connection(
+    binding: DataBinding,
+    env: Mapping[str, str] | None = None,
+    *,
+    credentials: LakebaseCredentials | None = None,
+) -> HostedConnection:
+    """The provisioning identity's connection. `BATTEN_PROVISION_DATABASE_URL` carries its
+    own password. On Lakebase `BATTEN_PROVISION_USER` names the role instead, and the
+    operator's workspace login mints a password for each connection."""
+    env = environment() if env is None else env
+    dsn, user = (
+        env.get("BATTEN_PROVISION_DATABASE_URL"),
+        env.get("BATTEN_PROVISION_USER"),
+    )
+    if dsn and user:
+        raise ValueError(
+            "set BATTEN_PROVISION_DATABASE_URL or BATTEN_PROVISION_USER, not both"
+        )
+    if dsn:
+        return HostedConnection(require_tls_dsn(dsn))
+    if binding.pin is None or not user:
         raise ValueError("BATTEN_PROVISION_DATABASE_URL is not set")
-    return require_tls_dsn(dsn)
+    pin, port = binding.pin, env.get("PGPORT", "5432")
+    if not port.isdecimal():
+        raise ValueError("PGPORT must be an integer")
+    return lakebase_connection(
+        LakebaseEndpoint(pin.host, int(port), pin.database, user, pin.endpoint),
+        credentials or LakebaseCredentials(pin.endpoint),
+        root_cert=env.get("BATTEN_LAKEBASE_CA_FILE") or None,
+    )
+
+
+def provisioning_dsn(binding: DataBinding | None = None) -> str:
+    """`provisioning_connection` as a connection string for a step that connects at once."""
+    return provisioning_connection(binding or DataBinding()).fresh_dsn()
 
 
 def connection_for(
@@ -120,6 +179,7 @@ def connection_for(
     env: Mapping[str, str] | None = None,
     *,
     credentials: LakebaseCredentials | None = None,
+    max_concurrent: int = 8,
 ) -> HostedConnection:
     """The runtime connection. Lakebase reads only the approved endpoint variables; a DSN
     deployment reads `BATTEN_DATABASE_URL`. Refusals name the variable."""
@@ -127,9 +187,11 @@ def connection_for(
     if binding.pin is None:
         if "BATTEN_DATABASE_URL" not in env:
             raise ValueError("BATTEN_DATABASE_URL is not set")
-        return dsn_connection(env["BATTEN_DATABASE_URL"])
+        found = dsn_connection(env["BATTEN_DATABASE_URL"])
+        return replace(found, max_concurrent=max_concurrent)
     endpoint = LakebaseEndpoint.from_environment(env, pinned=binding.pin)
     credentials = credentials or LakebaseCredentials(endpoint.endpoint)
-    return lakebase_connection(
+    found = lakebase_connection(
         endpoint, credentials, root_cert=env.get("BATTEN_LAKEBASE_CA_FILE") or None
     )
+    return replace(found, max_concurrent=max_concurrent)

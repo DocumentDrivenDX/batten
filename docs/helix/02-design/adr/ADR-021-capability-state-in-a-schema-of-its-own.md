@@ -40,6 +40,14 @@ only one a Databricks app is known to have.
 - `migrate` does roles, schema, grants and every component migration in one transaction under
   an advisory lock. Startup never migrates; it accepts a schema newer than the code only when
   the extra migrations are additive.
+- Every connection asks for its password when it opens, for the pool, the approval app and
+  provisioning, so a short-lived credential never has to outlive a process.
+- PUBLIC may execute nothing in the schema that Batten created. PostgreSQL grants that right on
+  every new function, and UMF refuses to install an application beside one. `migrate` revokes
+  it on every run, which also repairs an older schema. Functions that belong to an extension
+  are left alone.
+- One host process has one connection budget, split between calls on the application's data and
+  this pool.
 - The ledger is tamper-evident with a keyed MAC on every event and the head row, keyed from
   outside the database (`BATTEN_LEDGER_KEY`, a Databricks secret resource).
 
