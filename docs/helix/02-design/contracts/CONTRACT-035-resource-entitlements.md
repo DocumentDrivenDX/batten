@@ -36,12 +36,10 @@ ddx:
 [CONTRACT-032](CONTRACT-032-operations-as-model-tools.md) (tools),
 [CONTRACT-033](CONTRACT-033-agent-sessions.md) (agent sessions and policy),
 [SD-010](../solution-designs/SD-010-tether-agent-execution.md) section 4 (scope resolved from data)
-**Status**: Built, except the check at an agent session's gates. The declaration, the rows, `decide`,
-the check in `Host.invoke` and conformance cases 1 to 5 and 8 to 11 are tested on local PostgreSQL 18,
-on the local hosts and on the standalone and embedded Databricks hosts. The held scope of an agent
-session is built too: the host sets it and the application's hook receives it at every gate
-([CONTRACT-033](CONTRACT-033-agent-sessions.md#session-scope)). None of the entitlement check has run
-on a workspace. Not built: the entitlement check on that hook, `outside_scope`, and cases 6 and 7.
+**Status**: Built. The declaration, the rows, `decide`, the check in `Host.invoke` and conformance
+cases 1 to 5 and 8 to 11 are tested on local PostgreSQL 18, on the local hosts and on the
+standalone and embedded Databricks hosts. The binding to agent sessions, with cases 6 and 7, is
+tested with rows in memory. None of it has run on a workspace.
 
 ## Purpose
 
@@ -239,15 +237,24 @@ dispatch. Either way the audit frame carries `not_entitled`.
 **The record, at dispatch only.** For a tool whose operation declares `resource`, the check:
 1. reads the id from the arguments;
 2. resolves the record as the actor through the kind's `resolve`;
-3. compares the resolved parent chain with the held scope (`outside_scope`);
+3. compares the resolved parent chain with the held scope (`outside_scope`). The record is in
+   scope when it, or one of its parents, is one of the held resources. A session that holds
+   nothing skips this step, so `decide` alone answers, as for a plain call. `decide` allows a
+   batch actor without resolving the record, so in a session that holds something its call is
+   `outside_scope`;
 4. calls `decide` on the record (`not_entitled`, `excluded`).
 
 This refusal concerns only the record, while the held scope is still valid. The provider returns
 it as Tether `Refusal` `x.batten.denied`, because the hook is boolean. Nothing is invoked.
 
 Every refusal writes the batten reason (`outside_scope`, `not_entitled`, `excluded`,
-`resource_required`, `entitlement_unavailable`) to the `Observations` frame. `Host.invoke` would
-check the same record again if the call went ahead.
+`resource_required`, `entitlement_unavailable`) to the `Observations` frame, with the resource's
+kind and id and the action. At dispatch the frame is `agent:refusal:<agent>`. At a policy gate it
+is `agent:refusal:unknown`, because Tether's request does not name the agent. `Host.invoke` checks
+the same record again if the call goes ahead.
+
+The binding reads the entitlements from the host itself, so an application cannot leave the check
+out. Nothing is kept between two gates: each one resolves and decides every held resource again.
 
 ### Rules
 
