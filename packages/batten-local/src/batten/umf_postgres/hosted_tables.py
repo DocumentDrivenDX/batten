@@ -8,16 +8,18 @@ import asyncio
 import base64
 import binascii
 import hashlib
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import psycopg
 from batten.contracts import Identity
+from batten.entitlements import EntitlementRow
 from psycopg import sql
 
 from . import NativeBinding, UmfTableProvider, create_umf_provider
+from .entitlement_rows import batch_subjects, read_as_batch
 from .hosted import HostedConnection
 
 if TYPE_CHECKING:
@@ -68,11 +70,16 @@ class HostedTables:
         model: Path,
         authority: Identity,
         material: bytes,
+        *,
+        entitlements: bool = False,
     ):
+        """`entitlements` is True when the application declares them (CONTRACT-035). Only
+        then may the host read their rows as the batch role."""
         if len(material) != 64:
             raise ValueError("invalid host material")
         self.connection, self.model, self._material = connection, model, material
         self._session: AsyncSession | None = None
+        self._entitled = entitlements
         self.metadata: dict[str, Any] = {}
         self.provider: UmfTableProvider = create_umf_provider(self._native, authority)
 
@@ -95,6 +102,14 @@ class HostedTables:
             if db.info.server_version // 10000 != 18:
                 raise ValueError("PostgreSQL 18 required")
             self.metadata = read_installation(db)
+            for role in batch_subjects(self.metadata, self._entitled).values():
+                if db.execute(
+                    "SELECT pg_has_role(current_user, %s, 'SET')", (role,)
+                ).fetchone() != (True,):
+                    raise ValueError(
+                        "the login may not act as the batch role; "
+                        "run tables-migrate --grant-batch"
+                    )
         digest = hashlib.sha256(self.model.read_bytes()).hexdigest()
         if digest != self.metadata["bundle"]["sourceDigest"]:
             raise ValueError("installed model differs; startup never migrates")
@@ -115,7 +130,7 @@ class HostedTables:
             self._connect,
             SessionPolicy(
                 metadata["people"],
-                {},
+                batch_subjects(metadata, self._entitled),
                 metadata["bundle"]["configuration"]["schema"],
                 catalog_only=True,
             ),
@@ -132,6 +147,12 @@ class HostedTables:
                 outcome_secret=self._material[32:],
             ),
         )
+
+    async def entitlement_rows(
+        self, table: str, subjects: Collection[str], ids: Collection[str]
+    ) -> list[EntitlementRow]:
+        """Rows of the application's entitlement record, read as its batch role."""
+        return await read_as_batch(self._session, self.metadata, table, subjects, ids)
 
     @property
     def subjects(self) -> dict[str, str]:

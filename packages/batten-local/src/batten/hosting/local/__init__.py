@@ -47,6 +47,7 @@ from batten.contracts import (
     HostServices,
     Operation,
 )
+from batten.entitlements import EntitlementSource, parse_entitlements
 from batten.jobs import StoreBackend
 from batten.jobs.sqlite import SqliteStore
 from batten.realtime import Audience, AudienceAccess, Broker, parse_channels
@@ -109,6 +110,7 @@ class LocalApplication:
     job_interval_seconds: float = 15.0
     graphql: GraphqlExposure | None = None
     transfers: Transfers | None = None
+    entitlements: Mapping[str, object] | None = None
     agent_schema: str | None = None
 
 
@@ -166,6 +168,11 @@ class LocalRuntime:
         self.application, self.settings = application, settings
         self._audiences: Mapping[str, Audience] | None = None
         self._job_store: SqliteStore | None = None
+        self._entitled = (
+            None
+            if application.entitlements is None
+            else parse_entitlements(application.entitlements)
+        )
         self.identities = LocalIdentities(
             application.people,
             max_sessions=settings.max_sessions,
@@ -181,6 +188,7 @@ class LocalRuntime:
             application.model,
             self.identities,
             self.observations.provider,
+            entitlements=self._entitled is not None,
         )
         self._agents = (
             None
@@ -237,10 +245,27 @@ class LocalRuntime:
                 settings.max_operation_seconds,
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
+            self._entitlements(),
         )
         gate.bind(self.host)
         self.jobs = self._build_jobs()
         self._mounted: list[BaseRoute] = []
+
+    def _entitlements(self) -> EntitlementSource | None:
+        """The declared entitlements, with rows from the application's own tables and the
+        groups the application was given for its people (`memberships`)."""
+        settings, memberships = self._entitled, self.application.memberships
+        if settings is None:
+            return None
+        return EntitlementSource(
+            settings,
+            lambda subjects, ids: self.tables.entitlement_rows(
+                settings.grants, subjects, ids
+            ),
+            lambda actor: {
+                g for g, held in memberships.items() if actor.subject in held
+            },
+        )
 
     def mount(self, *routes: BaseRoute) -> None:
         """Add routes to the application's app before it is built, for example the agent API
@@ -326,18 +351,16 @@ class LocalRuntime:
                 raise
 
     async def provision_agent_store(self) -> None:
-        """Create or upgrade the schema `LocalApplication.agent_schema` names. `initialize` does
-        this for a new data directory; call it, before `open`, for one that exists. Running it
-        again changes nothing."""
+        """Create or upgrade the schema `LocalApplication.agent_schema` names, before `open`.
+        `initialize` does it for a new data directory. Running it again changes nothing."""
         if self._agents is None:
             raise ValueError("the application names no agent schema")
         await self._agents.provision()
 
     @property
     def agent_store(self) -> PostgresResources | None:
-        """The open agent store, or None when the application names no agent schema. Pass its
-        `storage` to the agent runtime and the store itself to `batten.tether.mount_api`,
-        which then recovers the turns that a killed process left."""
+        """The open agent store, or None without an agent schema. Pass its `storage` to the agent
+        runtime and the store to `batten.tether.mount_api`, which recovers a killed host's turns."""
         return None if self._agents is None else self._agents.resources
 
     async def open(self) -> None:
@@ -348,6 +371,9 @@ class LocalRuntime:
             )
             async with self.observations.scope(Actor("system"), "startup", incident):
                 await self.tables.open()
+                if self._entitled is not None:
+                    # A record that cannot be read stops the start.
+                    await self.tables.entitlement_rows(self._entitled.grants, (), ())
             if self.tables.subjects != {
                 role: subject
                 for subject, role in self.application.native_people.items()
