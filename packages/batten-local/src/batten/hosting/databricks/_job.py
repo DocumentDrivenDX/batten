@@ -28,7 +28,8 @@ from batten.hosting.local.artifacts import parse_json, warn_refused
 from batten.postgres import StoreFamily
 from batten.runtime import create_host
 
-from ._capabilities import DatabricksBindings, hosted_execution
+from ._capabilities import DatabricksBindings
+from ._composition import hosted_execution
 from ._deployment import Deployment, JobsPlan
 from .identity import DatabricksIdentities
 

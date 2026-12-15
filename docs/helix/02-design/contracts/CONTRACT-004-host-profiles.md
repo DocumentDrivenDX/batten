@@ -126,6 +126,26 @@ Embedded hosting accepts explicit borrowed service bindings and host-managed
 identity; it uses no private host factory, globals or import-path discovery.
 Neither standalone nor embedded permits fabricated identity.
 
+### The embedded Databricks host
+
+`batten.hosting.databricks.embedded.EmbeddedHost` is the one embedded host that is built. The
+application is the ASGI root of a Databricks App, keeps its own routes and opens the host in its
+lifespan. The host document says `"mode": "embedded"`; a standalone host refuses that document,
+and an embedded one refuses a standalone document.
+
+| Rule | Behavior |
+| --- | --- |
+| Gate | The application installs `gate` as its outermost middleware. Every request to every route, the application's own included, then needs a person whom the gate verified. A host whose gate is not installed MUST NOT open. A WebSocket is refused |
+| Not open, or draining | Every route answers 503, except liveness |
+| Liveness | One path, `/healthz` by default, answers `{"status": "ok"}` without a person. It says only that the process answers |
+| Readiness | A signed-in person may read it. It states the host's lifecycle, whether the next call can be recorded, whether an agent store is open and who vouches for identities. It is ready only when the host runs and the record can be written |
+| Durable record | The stores binding MUST list `audit` (CONTRACT-001). Admission refuses a document that does not |
+| Schemas | The provisioning identity migrates them before the deployment. The host never migrates, at startup or later |
+| Operations | The same admission, deny by default (CONTRACT-035 rule 7) and record as on the standalone host, through Batten's route or through `invoke` in the application's own code |
+| Capabilities | The application's own route opens the declared capabilities as the person who sent the request. Each call is checked against the permission ledger and recorded, as in a hook. The context ends with its block or at the host's time limit |
+| Application code | It is trusted: Batten does not record or limit what a route does without Batten |
+| Drain | The host takes no new request and ends its realtime streams. When the application's lifespan ends, running calls are cancelled and the host closes |
+
 Process placement is independent of hosting mode. An in-process application has
 permission containment, not a hostile-code boundary. Child processes require
 CONTRACT-001 and worker authority/transport qualification. Remote-worker placement

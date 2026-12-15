@@ -42,7 +42,7 @@ extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/b
 allowed-unresolved-imports = ["truss", "truss.**", "umf_migration_runtime"]
 
 [tool.ty.src]
-include = ["packages", "scripts", "tests", "docs/helix/site", "examples/approval-desk/src"]
+include = ["packages", "scripts", "tests", "docs/helix/site", "examples/approval-desk/src", "examples/embedded-host"]
 
 [tool.pytest.ini_options]
 markers = ["integration: requires actual native services and installed browser artifacts", "workspace: runs against the Databricks dev workspace; operator-run only"]

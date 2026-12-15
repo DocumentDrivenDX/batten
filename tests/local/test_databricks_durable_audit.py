@@ -13,7 +13,7 @@ import httpx2 as httpx
 import psycopg
 import pytest
 from batten.hosting.databricks import __main__ as main
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._deployment import Deployment
 from batten.permissions import PermissionsError
 from batten.postgres import ConnectionSource, SourceSettings
@@ -94,7 +94,7 @@ async def host(
     def stage(*_: object) -> Generator[tuple[Provider, Path]]:
         yield found.provider, Path(mkdtemp(dir=tmp_path))
 
-    monkeypatch.setattr(main, "stage", stage)
+    monkeypatch.setattr(_serving, "stage", stage)
     with pytest.raises(PermissionsError, match="permission_pending"):
         async with found.running():
             pass

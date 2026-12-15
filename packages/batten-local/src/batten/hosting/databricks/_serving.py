@@ -1,0 +1,172 @@
+"""What every deployed Databricks host does between start and stop, whoever owns the HTTP app."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+from batten.capabilities import HostCapabilities
+from batten.contracts import HostConfig, HostServices, Operation
+from batten.hosting.local.artifacts import LocalObservations, warn_refused
+from batten.postgres import StoreFamily
+from batten.postgres.permissions import LedgerKeys
+from batten.runtime import Host, create_host
+from batten.umf_postgres.hosted import HostedConnection, connected
+
+from ._agent_store import opened_agent_store
+from ._capabilities import (
+    DatabricksBindings,
+    check_bindings,
+    effective_bindings,
+    storage_lifecycle,
+    with_ledger,
+    with_realtime,
+)
+from ._composition import hosted_composition
+from ._deployment import Deployment
+from ._stage import stage
+from ._stores import durable_audit, store_family, with_settings
+from .identity import DatabricksIdentities
+
+if TYPE_CHECKING:
+    from tether.client.postgres import PostgresResources
+
+
+def hostname_of(origin: str) -> str:
+    """The host of the App's own origin, which must be exactly `https://<host>`."""
+    url = urlsplit(origin)
+    if url.scheme != "https" or not url.hostname or origin != f"https://{url.hostname}":
+        raise ValueError("expected canonical Databricks Apps HTTPS origin")
+    return url.hostname
+
+
+@asynccontextmanager
+async def draining(bindings: DatabricksBindings | None) -> AsyncGenerator[None, None]:
+    """Open realtime streams end when the app stops, before the host drains."""
+    try:
+        yield
+    finally:
+        await end_streams(bindings)
+
+
+async def end_streams(bindings: DatabricksBindings | None) -> None:
+    if bindings is not None and bindings.realtime is not None:
+        await bindings.realtime.broker.aclose()
+
+
+@dataclass(frozen=True)
+class Limits:
+    """How much one host process does at once. The pools are database connections: the
+    capability stores' and, when the stores binding names an agent schema, the agent store's."""
+
+    store_connections: int = 8
+    agent_connections: int = 4
+    max_concurrency: int = 4
+    timeout_seconds: float = 30.0
+
+
+@dataclass(frozen=True)
+class Running:
+    """A started host. `live` is the operator's bindings with what the host built itself."""
+
+    host: Host
+    log: LocalObservations
+    root: Path
+    live: DatabricksBindings | None
+    family: StoreFamily | None
+    agents: PostgresResources | None
+    capabilities: HostCapabilities | None
+
+
+class Serving:
+    """A checked deployment, ready to start. Construction refuses an unsound composition."""
+
+    def __init__(
+        self,
+        deployment: Deployment,
+        database: HostedConnection | str,
+        audit: Path,
+        identities: DatabricksIdentities,
+        bindings: DatabricksBindings | None,
+        ledger_key: bytes | None,
+        authors: tuple[str, ...],
+        limits: Limits,
+    ) -> None:
+        self.deployment, self.identities, self.limits = deployment, identities, limits
+        self.bindings = effective_bindings(deployment, bindings, authors)
+        check_bindings(deployment, self.bindings)
+        self._database, self._audit = database, audit
+        self._keys = None if ledger_key is None else LedgerKeys(ledger_key)
+        warn_refused(deployment.operation_names, deployment.grants)
+        self._operations = (Operation("snapshot", False),) + tuple(
+            Operation(id, True) for id in deployment.operation_names
+        )
+
+    @asynccontextmanager
+    async def running(
+        self, recording: Callable[[LocalObservations], None]
+    ) -> AsyncGenerator[Running, None]:
+        """Open the stores, build the capabilities, start the host and admit the release.
+        `recording` gets the audit log as soon as there is one. Nothing here migrates."""
+        deployment, limits = self.deployment, self.limits
+        hosted = connected(self._database)
+        people = self.identities.effective_people
+        with stage(deployment, hosted, people) as (provider, root):
+            self._audit.mkdir(parents=True, exist_ok=True, mode=0o700)
+            log = LocalObservations(
+                self._audit, deployment.artifact.id, timeout_ms=30_000
+            )
+            recording(log)
+            try:
+                async with (
+                    store_family(
+                        deployment,
+                        hosted.conninfo,
+                        hosted.async_password,
+                        limits.store_connections,
+                    ) as family,
+                    opened_agent_store(
+                        deployment, hosted, limits.agent_connections
+                    ) as agents,
+                ):
+                    log.durable = durable_audit(deployment, family)
+                    live = with_settings(
+                        with_realtime(
+                            with_ledger(self.bindings, family, self._keys),
+                            deployment,
+                            family,
+                        ),
+                        deployment,
+                        family,
+                    )
+                    execution, gate, capabilities = await hosted_composition(
+                        deployment,
+                        live,
+                        self.identities.credentials,
+                        log,
+                        provider,
+                        family,
+                    )
+                    host = create_host(
+                        HostConfig(
+                            deployment.artifact,
+                            self._operations,
+                            limits.max_concurrency,
+                            limits.timeout_seconds,
+                        ),
+                        HostServices(self.identities, log, execution, "owned"),
+                    )
+                    gate.bind(host)
+                    async with storage_lifecycle(live), host:
+                        if not await host.admit(deployment.artifact):
+                            raise RuntimeError("hosted release admission refused")
+                        async with draining(live):
+                            yield Running(
+                                host, log, root, live, family, agents, capabilities
+                            )
+            finally:
+                await log.aclose()

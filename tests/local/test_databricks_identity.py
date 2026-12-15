@@ -9,13 +9,13 @@ import json
 from collections.abc import MutableMapping
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
-from batten.contracts import Actor
+from batten.contracts import Actor, Observations
 from batten.hosting.databricks import _deployment
-from batten.hosting.databricks.__main__ import verification_from
 from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._environment import verification_from
 from batten.hosting.databricks._gate import RequestGate
 from batten.hosting.databricks.identity import (
     DatabricksIdentities,
@@ -26,7 +26,6 @@ from batten.hosting.databricks.identity import (
 )
 from batten.hosting.local._grants import action_grants
 from starlette.applications import Starlette
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
@@ -188,8 +187,14 @@ def app_for(
 
     app = Starlette(routes=[Route("/", probe, methods=["GET", "POST"])])
     app.state.log = log
-    gate = RequestGate(identity, HOST, ORIGIN, app, {"cache-control": "no-store"})
-    app.add_middleware(BaseHTTPMiddleware, dispatch=gate)
+    app.add_middleware(
+        RequestGate,
+        identities=identity,
+        hostname=HOST,
+        origin=ORIGIN,
+        log=lambda: cast(Observations, log),
+        headers={"cache-control": "no-store"},
+    )
     return app, seen
 
 

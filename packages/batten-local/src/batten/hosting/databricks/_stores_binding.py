@@ -152,8 +152,13 @@ def _audiences(value: object) -> dict[str, Audience]:
     return audiences
 
 
-def check_declared(declared: set[str], plan: StoresPlan | None) -> StoresPlan | None:
-    """Notification channels need the stores binding's `notify` setting (their send ledger)."""
+def check_declared(
+    declared: set[str], plan: StoresPlan | None, *, embedded: bool = False
+) -> StoresPlan | None:
+    """Notification channels need the stores binding's `notify` setting (their send ledger),
+    and an embedded host needs the durable audit record."""
+    if embedded and (plan is None or "audit" not in plan.components):
+        raise ValueError("an embedded host needs the stores binding to list audit")
     if "channels" in declared and (plan is None or plan.notify is None):
         raise ValueError(
             "notification channels need the stores binding's notify setting"

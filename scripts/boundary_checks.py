@@ -96,7 +96,9 @@ ENVIRONMENT_INPUTS = {
         "FIXTURE_WORKSPACE_HOST",
         "FIXTURE_WORKSPACE_ID",
     },
-    "batten.hosting.databricks.__main__": {
+    "batten.hosting.databricks.__main__": {"DATABRICKS_APP_PORT"},
+    "batten.hosting.databricks.embedded": {"DATABRICKS_APP_PORT"},
+    "batten.hosting.databricks._environment": {
         "BATTEN_ENVIRONMENT_SHA256",
         "BATTEN_POSTGRES_RESOURCE",
         "BATTEN_APP_ORIGIN",
@@ -105,7 +107,6 @@ ENVIRONMENT_INPUTS = {
         "BATTEN_MANIFEST_AUTHORS",
         "BATTEN_IDENTITY_VERIFICATION",
         "DATABRICKS_HOST",
-        "DATABRICKS_APP_PORT",
     },
     "batten.hosting.databricks._permissions_cli": {
         "BATTEN_DATABASE_URL",

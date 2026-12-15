@@ -11,7 +11,8 @@ from batten.asgi.approval import StaticRoles, approval_app
 from batten.capabilities import Context, Proceed
 from batten.contracts import OperationCall
 from batten.hosting.databricks import _deployment
-from batten.hosting.databricks._capabilities import NoCredentials, hosted_execution
+from batten.hosting.databricks._capabilities import NoCredentials
+from batten.hosting.databricks._composition import hosted_execution
 from batten.hosting.databricks._job import JobRequest, run_job
 from batten.permissions import Ledger, PermissionsError, Policy
 from starlette.requests import Request

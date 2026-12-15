@@ -36,9 +36,8 @@ ddx:
 [CONTRACT-032](CONTRACT-032-operations-as-model-tools.md) (tools),
 [CONTRACT-033](CONTRACT-033-agent-sessions.md) (agent sessions and policy),
 [SD-010](../solution-designs/SD-010-tether-agent-execution.md) section 4 (scope resolved from data)
-**Status**: Proposed. Two parts are built: rule 7 (operations deny by default), except on the
-embedded host, which does not exist yet, and the row-level backstop of rule 6, which an application
-can declare in its UMF model today.
+**Status**: Proposed. Two parts are built: rule 7 (operations deny by default), and the row-level
+backstop of rule 6, which an application can declare in its UMF model today.
 
 ## Purpose
 

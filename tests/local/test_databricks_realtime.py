@@ -20,13 +20,14 @@ from _stream import eventually, free_port, serving
 from batten.capabilities import RealtimeBindingConfig
 from batten.capabilities.compose import LateGate
 from batten.hosting.databricks import __main__ as main
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._capabilities import (
     DatabricksBindings,
     NoCredentials,
     compose_capabilities,
 )
 from batten.hosting.databricks._deployment import Deployment
+from batten.hosting.databricks._server import DrainingServer
 from batten.hosting.databricks.identity import TokenVerifier
 from batten.permissions import Approver, Ledger, PermissionsError, Policy
 from batten.realtime import AudienceAccess, Broker, Limits, RealtimeError
@@ -99,7 +100,7 @@ async def running(
     keepalive: float = 15.0,
     verifier: TokenVerifier | None = None,
 ) -> AsyncGenerator[Running, None]:
-    monkeypatch.setattr(main, "stage", staged(tmp_path))
+    monkeypatch.setattr(_serving, "stage", staged(tmp_path))
     deployment = deploy(tmp_path, SETTINGS)
     store = DurableStore()
     access = AudienceAccess(audiences or {"invoices": "everyone"}, PEOPLE.__contains__)
@@ -117,9 +118,7 @@ async def running(
     )
     port = free_port()
     async with (
-        serving(
-            app, port, make=lambda c: main.DrainingServer(c, broker.aclose)
-        ) as server,
+        serving(app, port, make=lambda c: DrainingServer(c, broker.aclose)) as server,
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{port}", headers=SIGNED_IN, timeout=10
         ) as client,

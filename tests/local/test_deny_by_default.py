@@ -18,7 +18,7 @@ import pytest
 from batten.capabilities import Context, Hook, Proceed
 from batten.contracts import OperationCall, OperationOutcome
 from batten.hosting.databricks import __main__ as standalone
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._job import request_from, run_job
@@ -149,7 +149,7 @@ def test_the_standalone_host(
         (tmp_path / "stage").mkdir()
         yield worker, tmp_path / "stage"
 
-    monkeypatch.setattr(standalone, "stage", stage)
+    monkeypatch.setattr(_serving, "stage", stage)
     with caplog.at_level(logging.WARNING, "batten.hosting"):
         app = standalone.create_app(
             load(directory, archive, approval),

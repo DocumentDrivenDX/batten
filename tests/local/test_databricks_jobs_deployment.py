@@ -68,6 +68,7 @@ def build(
     actions: tuple[dict[str, object], ...] = (
         {"id": "submit", "authorization": POLICY},
     ),
+    mode: str = "standalone",
 ) -> tuple[Path, Path, str]:
     source = json.dumps({
         "id": "example.app",
@@ -119,6 +120,7 @@ def build(
             "postgres:example/app",
             jobs_file,
             capabilities_file,
+            mode=mode,
         )
     return archive, tmp_path, approval
 

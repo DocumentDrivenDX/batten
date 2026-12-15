@@ -175,6 +175,11 @@
     "load_approvers",
     "main"
   ],
+  "batten.hosting.databricks.embedded": [
+    "EmbeddedHost",
+    "Limits",
+    "Readiness"
+  ],
   "batten.hosting.databricks.identity": [
     "DatabricksIdentities",
     "DatabricksPersonIdentities",
