@@ -9,7 +9,8 @@ from typing import cast
 
 ROOTS = {
     "contracts": (),
-    "runtime": ("contracts",),
+    "entitlements": ("contracts",),
+    "runtime": ("contracts", "entitlements"),
     "storage": ("contracts",),
     "storage.local": ("contracts", "storage"),
     "packaging": ("contracts",),
@@ -62,9 +63,10 @@ ROOTS = {
     "asgi": ("contracts", "runtime", "permissions", "storage"),
     "lintel": ("contracts", "d1", "runtime"),
     "umf_postgres.hosted": ("contracts", "lakebase"),
-    "umf_postgres": ("contracts", "tables", "umf_postgres.hosted"),
+    "umf_postgres": ("contracts", "entitlements", "tables", "umf_postgres.hosted"),
     "umf_postgres.local": (
         "contracts",
+        "entitlements",
         "tables",
         "umf_postgres",
         "umf_postgres.hosted",
@@ -74,6 +76,7 @@ ROOTS = {
     ),
     "hosting.databricks": (
         "contracts",
+        "entitlements",
         "asgi",
         "runtime",
         "hosting.local",
@@ -121,6 +124,7 @@ ROOTS = {
     ),
     "hosting.local": (
         "contracts",
+        "entitlements",
         "runtime",
         "asgi",
         "tables",

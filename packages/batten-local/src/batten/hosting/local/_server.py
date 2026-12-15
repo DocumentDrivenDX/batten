@@ -10,6 +10,7 @@ from types import FrameType
 
 import uvicorn
 
+Drain = Callable[[], Awaitable[object]]
 GRACE_SECONDS = 5  # how long the local host waits for a response that does not end
 
 

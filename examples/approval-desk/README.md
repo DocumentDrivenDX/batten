@@ -5,6 +5,10 @@ revision, and let a different person approve or reject it. Alex and Casey are
 requesters; Blake is an independent reviewer who can also submit requests.
 All identities and data are fabricated.
 
+Who may decide is data: `decide` acts on a `request`, and the model seeds one row that lets
+the group `reviewers` decide every request
+([CONTRACT-035](../../docs/helix/02-design/contracts/CONTRACT-035-resource-entitlements.md)).
+
 From the repository root, with Python 3.13, uv, Bun and Just installed:
 
 ```sh
@@ -141,7 +145,7 @@ node node_modules/playwright/cli.js install chromium
 just approval-test
 ```
 
-This preview has one record table, bounded queries, one local host and loopback
+This preview has one table of requests, one of entitlements, bounded queries, one local host and loopback
 stub login, which is a development facility. It is not a production deployment.
 
 For UI or procedural-hook edits after the initial platform preparation, stop the

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,6 +46,7 @@ from batten.contracts import (
     HostServices,
     Operation,
 )
+from batten.entitlements import EntitlementSource, parse_entitlements
 from batten.jobs import StoreBackend
 from batten.jobs.sqlite import SqliteStore
 from batten.realtime import Audience, AudienceAccess, Broker, parse_channels
@@ -64,7 +65,7 @@ from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
 from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
-from ._server import GRACE_SECONDS, ReadyServer
+from ._server import GRACE_SECONDS, Drain, ReadyServer
 from .graphql import GraphqlExposure, GraphqlOperation
 
 AUDIENCES_FILE = "realtime-audiences.json"
@@ -130,6 +131,7 @@ class LocalApplication:
     job_interval_seconds: float = 15.0
     graphql: GraphqlExposure | None = None
     transfers: Transfers | None = None
+    entitlements: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -186,6 +188,11 @@ class LocalRuntime:
         self.application, self.settings = application, settings
         self._audiences: Mapping[str, Audience] | None = None
         self._job_store: SqliteStore | None = None
+        self._entitled = (
+            None
+            if application.entitlements is None
+            else parse_entitlements(application.entitlements)
+        )
         self.identities = LocalIdentities(
             application.people,
             max_sessions=settings.max_sessions,
@@ -201,6 +208,7 @@ class LocalRuntime:
             application.model,
             self.identities,
             self.observations.provider,
+            entitlements=self._entitled is not None,
         )
         subjects = {
             role: subject for subject, role in application.native_people.items()
@@ -250,21 +258,34 @@ class LocalRuntime:
                 settings.max_operation_seconds,
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
+            self._entitlements(),
         )
         gate.bind(self.host)
         self.jobs = self._build_jobs()
         self._mounted: list[BaseRoute] = []
-        self._drains: list[Callable[[], Awaitable[object]]] = []
+        self._drains: list[Drain] = []
 
-    def mount(
-        self, *routes: BaseRoute, drain: Callable[[], Awaitable[object]] | None = None
-    ) -> None:
+    def _entitlements(self) -> EntitlementSource | None:
+        """The declared entitlements, with rows from the application's own tables and the
+        groups the application was given for its people (`memberships`)."""
+        settings, memberships = self._entitled, self.application.memberships
+        if settings is None:
+            return None
+        return EntitlementSource(
+            settings,
+            lambda subjects, ids: self.tables.entitlement_rows(
+                settings.grants, subjects, ids
+            ),
+            lambda actor: {
+                g for g, held in memberships.items() if actor.subject in held
+            },
+        )
+
+    def mount(self, *routes: BaseRoute, drain: Drain | None = None) -> None:
         """Add routes to the application's app before it is built, for example the agent API
         a `batten.tether.AgentRuntime` serves (`mount_api`). The caller owns their lifetime.
-
-        `drain` ends the event streams of these routes when the host stops, before it waits
-        for open connections: for an agent API, the runtime's `aclose`, which also cancels
-        its running turns. It must be safe to call twice."""
+        `drain`, safe to call twice, ends their event streams before the host waits for open
+        connections: for an agent API, the runtime's `aclose`, which cancels its turns."""
         self._mounted.extend(routes)
         if drain is not None:
             self._drains.append(drain)
@@ -349,6 +370,9 @@ class LocalRuntime:
             )
             async with self.observations.scope(Actor("system"), "startup", incident):
                 await self.tables.open()
+                if self._entitled is not None:
+                    # A record that cannot be read stops the start.
+                    await self.tables.entitlement_rows(self._entitled.grants, (), ())
             if self.tables.subjects != {
                 role: subject
                 for subject, role in self.application.native_people.items()
