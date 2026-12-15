@@ -73,7 +73,11 @@ Version 1 above is unchanged for `complete`.
 2. **One alias path.** A Tether model call through the binding is checked against
    `model/alias/<alias>` in the ledger (operation name `model:stream:<alias>`), charged to the
    alias's `Budget`, and audited with alias, actor, token counts and outcome, never text. The
-   call is refused before any request when the budget is exhausted. It is charged on the
+   call is refused before any request when the budget is exhausted. The ledger check is
+   required: a host without a ledger passes explicit grants (`batten.tether.declared_grants`,
+   exactly the declared agents, tools and aliases), never none. An alias the application did not
+   declare is `unknown_alias`, and a request never asks for more output than the declared
+   alias's `max_output_tokens` (default 1,024), whatever Tether's request says. It is charged on the
    terminal usage. A refusal is Tether's `ModelAttemptDenied` with reason `permission_denied`,
    `budget_exhausted` or `unknown_alias`, so Tether ends the turn rather than retrying.
 3. **Reuse, not a new wire path.** The provider for an agent alias is Tether's own model adapter
@@ -81,8 +85,7 @@ Version 1 above is unchanged for `complete`.
    `batten.tether.TetherBackend(port)` and bound as the alias's `backend` in the existing
    `ModelBindingConfig` and `AliasBinding`. `TetherBackend` is also a version-1 `Backend`, so
    `complete` and its structured output (`schema`, an alias declared `structured`) stay as they
-   are for the same alias. The agent request carries the binding's model id, and its output
-   cap is the request's.
+   are for the same alias. The agent request carries the binding's model id.
 4. **Identity mode per alias.** `AliasBinding.identity` is `application` (the default: the
    host's credential) or `caller`:
    - `caller` sends the signed-in person's credential, which the host supplies on the Tether

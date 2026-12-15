@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Protocol
 
 from batten.capabilities import ModelBindingConfig
 from batten.contracts import Actor as HostActor
 from batten.model import (
+    DEFAULT_OUTPUT_TOKENS,
     AliasBinding,
+    AliasSpec,
     ModelError,
     Reply,
     Request,
@@ -116,13 +118,17 @@ class AliasModel:
     def __init__(
         self,
         binding: ModelBindingConfig,
+        specs: Sequence[AliasSpec],
         capture: Capture,
-        guard: Guard | None = None,
-        caps: Mapping[str, int] | None = None,
+        guard: Guard,
     ) -> None:
+        """`specs` are the application's declared aliases: an alias not declared is unknown,
+        and a request never asks for more output than the declared (approved) cap. `guard` is
+        the ledger check, required: a host with no ledger passes explicit grants
+        (`declared_grants`), never nothing."""
         self._aliases, self._spend = binding.aliases, binding.spend
         self._capture, self._guard = capture, guard
-        self._caps = dict(caps or {})
+        self._caps = {s.id: s.max_output_tokens or DEFAULT_OUTPUT_TOKENS for s in specs}
 
     @property
     def spend(self) -> Spend:
@@ -158,7 +164,8 @@ class AliasModel:
 
     def _bound(self, alias: str) -> tuple[AliasBinding, ModelPort]:
         binding = self._aliases.get(alias)
-        if binding is None or not isinstance(binding.backend, TetherBackend):
+        unbound = binding is None or not isinstance(binding.backend, TetherBackend)
+        if unbound or alias not in self._caps:
             raise ModelAttemptDenied("unknown_alias")
         return binding, binding.backend.port
 
@@ -171,7 +178,7 @@ class AliasModel:
         alias = request.model
         if credential is None:
             raise ModelAttemptDenied("permission_denied")
-        if self._guard is not None and not await self._guard(f"model:stream:{alias}"):
+        if not await self._guard(f"model:stream:{alias}"):
             raise ModelAttemptDenied("permission_denied")
         update: dict[str, object] = {"model": binding.model}
         if binding.identity == "caller":
@@ -180,9 +187,7 @@ class AliasModel:
             update["identity_mode"] = "caller"
         else:
             update |= {"identity_mode": "application", "credential": None}
-        cap = min(
-            request.max_output_tokens, self._caps.get(alias, request.max_output_tokens)
-        )
+        cap = min(request.max_output_tokens, self._caps[alias])
         update["max_output_tokens"] = cap
         budget = binding.budget
         used = self._spend.used(alias, budget.window_seconds)

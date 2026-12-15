@@ -3,6 +3,7 @@ model through an alias, operations as tools, workflow states, policy, audit and 
 
 The only batten package that imports Tether (wheel `novirhyza-batten-tether`)."""
 
+from ._grants import declared_grants
 from ._identity import HostCredential, host_credential, tether_actor
 from ._model import AliasModel, TetherBackend
 from ._provider import BattenProvider
@@ -25,6 +26,7 @@ __all__ = [
     "OutcomeUncertain",
     "SessionRef",
     "TetherBackend",
+    "declared_grants",
     "host_credential",
     "operation_tools",
     "result_text",

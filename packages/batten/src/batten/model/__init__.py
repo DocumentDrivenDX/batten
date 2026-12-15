@@ -15,6 +15,7 @@ from ._client import (
 from ._schema import supported as schema_supported
 from ._schema import valid as schema_valid
 from ._values import (
+    DEFAULT_OUTPUT_TOKENS,
     AliasSpec,
     Completion,
     Message,
@@ -26,6 +27,7 @@ from ._values import (
 )
 
 __all__ = [
+    "DEFAULT_OUTPUT_TOKENS",
     "Alias",
     "AliasBinding",
     "AliasSpec",

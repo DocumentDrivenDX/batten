@@ -62,6 +62,7 @@ def alias_model(
     allowed: bool = True,
     tokens: int = 10_000,
     identity: Literal["application", "caller"] = "application",
+    cap: int | None = None,
 ) -> tuple[AliasModel, Frames, ScriptedModel]:
     port = ScriptedModel(list(script))
     binding = ModelBindingConfig(
@@ -81,7 +82,8 @@ def alias_model(
         assert operation == "model:stream:assistant"
         return allowed
 
-    return AliasModel(binding, frames, guard), frames, port
+    specs = [AliasSpec("assistant", max_output_tokens=cap)]
+    return AliasModel(binding, specs, frames, guard), frames, port
 
 
 async def drain(model: AliasModel, value: ModelRequest) -> list[object]:
@@ -172,3 +174,25 @@ async def test_complete_and_structured_output_are_unchanged_on_a_tether_backend(
         schema={"type": "object", "properties": {"ok": {"type": "boolean"}}},
     )
     assert structured.value == {"ok": True}
+
+
+async def test_a_request_never_asks_for_more_than_the_declared_cap() -> None:
+    model, _, port = alias_model(reply(), reply(), cap=32)
+    await drain(model, request(max_output_tokens=4096))
+    await drain(model, request(max_output_tokens=16))
+    assert [r.max_output_tokens for r in port.requests] == [32, 16]
+
+
+async def test_an_alias_without_a_declaration_is_unknown() -> None:
+    port = ScriptedModel([reply()])
+    binding = ModelBindingConfig(
+        {"assistant": AliasBinding("m", TetherBackend(port), Budget(10_000))}, Spend()
+    )
+
+    async def guard(operation: str) -> bool:
+        return True
+
+    model = AliasModel(binding, [], Frames(), guard)
+    with pytest.raises(ModelAttemptDenied, match="unknown_alias"):
+        await drain(model, request())
+    assert port.requests == []

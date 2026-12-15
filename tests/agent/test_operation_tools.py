@@ -216,3 +216,16 @@ def test_outcomes_map_to_typed_results() -> None:
     )
     with pytest.raises(OutcomeUncertain):
         result_text(OperationOutcome("uncertain", "k", {}, "timeout"), True)
+
+
+async def test_declared_grants_allow_exactly_the_declared_names() -> None:
+    from batten.model import AliasSpec
+    from batten.tether import declared_grants
+
+    guard = declared_grants(parse_agents(agent_settings()), [AliasSpec("assistant")])
+    assert await guard("model:stream:assistant")
+    assert await guard("agent:session:desk-assistant")
+    assert await guard("agent:tool:desk-assistant:decide")
+    assert not await guard("agent:tool:desk-assistant:submit")
+    assert not await guard("model:stream:other")
+    assert not await guard("agent:session:other")
