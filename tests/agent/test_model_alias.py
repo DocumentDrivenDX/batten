@@ -107,6 +107,7 @@ async def test_charged_to_the_alias_budget_and_audited_without_text() -> None:
     model, frames, port = alias_model(reply())
     items = await drain(model, request())
     assert isinstance(items[-1], ModelResponse)
+    assert isinstance(model.spend, Spend)
     assert model.spend.used("assistant", 86_400.0) == 18
     assert frames.items == [
         ("alex", "model:stream:assistant", "m1", "started", False),
@@ -145,6 +146,49 @@ async def test_caller_alias_needs_a_live_credential() -> None:
     await drain(model, request(token="fabricated-token"))
     sent = port.requests[0]
     assert sent.identity_mode == "caller"
+
+
+async def test_a_turn_cut_short_keeps_its_estimate() -> None:
+    class Broken(ScriptedModel):
+        answers = 0
+
+        async def stream(self, request: ModelRequest) -> AsyncGenerator[Any, None]:
+            for _ in range(self.answers):
+                yield "partial"
+            raise OSError("down")
+
+    port = Broken([])
+    model, _, _ = alias_model(port=port)
+    spend = model.spend
+    assert isinstance(spend, Spend)
+    with pytest.raises(OSError):
+        await drain(model, request())
+    assert spend.used("assistant", 86_400.0) == 0  # nothing came back
+    port.answers = 1
+    with pytest.raises(OSError):
+        await drain(model, request())
+    assert spend.used("assistant", 86_400.0) > 64  # work was done, amount unknown
+
+
+async def test_a_spend_store_that_is_down_refuses_the_turn() -> None:
+    class Down(Spend):
+        async def reserve(self, alias: str, tokens: int, budget: Budget) -> str | None:
+            raise OSError("down")
+
+    port = ScriptedModel([reply()])
+    binding = ModelBindingConfig(
+        {"assistant": AliasBinding("m", TetherBackend(port), Budget(10_000))}, Down()
+    )
+
+    async def guard(operation: str) -> bool:
+        return True
+
+    frames = Frames()
+    model = AliasModel(binding, [AliasSpec("assistant")], frames, guard)
+    with pytest.raises(ModelAttemptDenied, match="budget_unavailable"):
+        await drain(model, request())
+    assert port.requests == []
+    assert [f[3] for f in frames.items] == ["budget_unavailable"]
 
 
 async def test_a_caller_alias_sends_the_token_the_databricks_gate_holds() -> None:

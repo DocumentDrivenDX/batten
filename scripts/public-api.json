@@ -606,7 +606,9 @@
     "Reply",
     "Request",
     "Spend",
+    "SpendStore",
     "Usage",
+    "settle_spend",
     "alias",
     "create_models",
     "parse_aliases",
@@ -894,6 +896,10 @@
   "batten.postgres.audit": [
     "COMPONENT",
     "PostgresAudit"
+  ],
+  "batten.postgres.model": [
+    "COMPONENT",
+    "PostgresSpend"
   ],
   "batten.postgres.settings": [
     "COMPONENT",

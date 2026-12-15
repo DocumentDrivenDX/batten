@@ -23,6 +23,7 @@ from batten.postgres import (
 from batten.postgres.audit import COMPONENT as AUDIT
 from batten.postgres.audit import PostgresAudit
 from batten.postgres.messaging import COMPONENT as MESSAGING
+from batten.postgres.model import COMPONENT as MODEL
 from batten.postgres.notify import COMPONENT as NOTIFY
 from batten.postgres.permissions import COMPONENT as PERMISSIONS
 from batten.postgres.platform import COMPONENT as PLATFORM
@@ -51,6 +52,7 @@ COMPONENTS: Mapping[str, Component] = {
     "platform": PLATFORM,
     "settings": SETTINGS,
     "audit": AUDIT,
+    "model": MODEL,
 }
 MIN_KEY_BYTES = 32
 

@@ -8,11 +8,13 @@ import base64
 from pathlib import Path
 
 import pytest
+from batten.capabilities import ModelBindingConfig
 from batten.capabilities.compose import LateGate
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._capabilities import (
     DatabricksBindings,
     NoCredentials,
+    _model,
     check_bindings,
     compose_capabilities,
     effective_bindings,
@@ -21,8 +23,10 @@ from batten.hosting.databricks._capabilities import (
 from batten.hosting.databricks._deployment import installed_cohort
 from batten.hosting.databricks._stores import components_of, ledger_key, needs_key
 from batten.hosting.databricks._stores_binding import StoresPlan
+from batten.model import AliasBinding, Budget, Reply, Request
 from batten.permissions import Approver, Ledger, PermissionsError, Policy
 from batten.postgres import ConnectionSource, SourceSettings, StoreFamily
+from batten.postgres.model import PostgresSpend
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from test_databricks_capabilities import (
     CAPABILITIES,
@@ -56,6 +60,11 @@ QUEUE = {
     "operations": ["publish", "receive", "ack"],
     "features": ["idempotent_publish"],
 }
+
+
+class Echo:
+    async def complete(self, request: Request) -> Reply:
+        return Reply("ok", 1, 1)
 
 
 def declared(**changes: object) -> dict[str, object]:
@@ -430,3 +439,22 @@ def test_one_warehouse_does_not_attach_settings_when_listed(tmp_path: Path) -> N
     kept = with_settings(DatabricksBindings(governed=one), deployment, family())
     assert kept is not None and kept.governed is one
     assert getattr(kept.governed, "choices", None) is None
+
+
+def test_a_model_budget_is_counted_in_the_store_when_the_binding_lists_model(
+    tmp_path: Path,
+) -> None:
+    aliases = {
+        "chat": AliasBinding("m", Echo(), Budget(1000)),
+    }
+    given = DatabricksBindings(model=ModelBindingConfig(aliases))
+    assert given.model is not None
+    release = deploy(tmp_path, declared(components=["permissions", "model"]))
+    kept = _model(release, given, family())
+    assert kept is not None and kept.aliases == aliases
+    assert isinstance(kept.spend, PostgresSpend)
+    other = tmp_path / "other"
+    other.mkdir()
+    assert _model(deploy(other, declared()), given, family()) is given.model
+    assert _model(release, given, None) is given.model
+    assert _model(release, DatabricksBindings(), family()) is None

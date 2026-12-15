@@ -1195,7 +1195,7 @@
       ],
       "gaps": [
         "The providers are tested against fakes of the wire formats, not the live services",
-        "Token budgets and spend are in memory and forgotten on restart; the pre-call estimate is characters divided by four",
+        "Token budgets are counted in memory unless the Databricks host's stores binding lists `model` (tested on local PostgreSQL 18, `tests/stores/test_model_spend.py`, not on Lakebase); the pre-call estimate is characters divided by four",
         "Structured output is checked against a small JSON Schema subset (type, properties, required, items, enum, additionalProperties)",
         "Text completion only: no embeddings, streaming, tool use or images",
         "The host must supply each provider key from batten.secrets"
@@ -1427,9 +1427,10 @@
         "batten.postgres.services",
         "batten.postgres.settings",
         "batten.postgres.audit",
+        "batten.postgres.model",
         "batten.postgres.vector"
       ],
-      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, a person's settings (the warehouse choice), the notification send ledger, the append-only audit record, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
+      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, a person's settings (the warehouse choice), the notification send ledger, the append-only audit record, model spend, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
       "guide": "docs/helix/guide/developer/postgres-services.md",

@@ -52,6 +52,7 @@ from batten.network.egress.address import PUBLIC_ONLY
 from batten.permissions import LOCAL_POLICY, Ledger, Policy, Store
 from batten.postgres import StoreFamily
 from batten.postgres.messaging import PostgresMessageStore
+from batten.postgres.model import PostgresSpend
 from batten.postgres.notify import PostgresSendLedger
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from batten.postgres.realtime import PostgresRealtimeRelay
@@ -354,7 +355,7 @@ async def compose_capabilities(
             secrets=bindings.secrets,
             egress=with_person(bindings.egress, bindings.person_exchange, credentials),
             ontology=bindings.ontology,
-            model=bindings.model,
+            model=_model(deployment, bindings, family),
             realtime=bindings.realtime,
             notify=await notifications(deployment, bindings, family),
             governed=None
@@ -379,6 +380,20 @@ async def compose_capabilities(
 def _component(deployment: Deployment, name: str, family: StoreFamily | None) -> bool:
     plan = deployment.stores
     return family is not None and plan is not None and name in plan.components
+
+
+def _model(
+    deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
+) -> ModelBindingConfig | None:
+    """The operator's model binding, counting in the stores schema when the binding lists
+    `model`: one budget for every instance, kept across restarts. Otherwise as given."""
+    if (
+        bindings.model is None
+        or family is None
+        or not _component(deployment, "model", family)
+    ):
+        return bindings.model
+    return replace(bindings.model, spend=PostgresSpend(family.source, family.scope))
 
 
 def _vector(

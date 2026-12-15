@@ -61,7 +61,15 @@ binding in the local host. Any object with `async complete(request) -> Reply` is
 ## Limits
 
 - The providers have been tested against fakes of the wire formats, not live services.
-- Spend is in memory and forgotten on restart.
+- Each call reserves an estimate (characters divided by four, plus the output cap) and settles
+  what it used, so calls that run at once cannot pass the budget together. A call that fails
+  before the provider answers costs nothing. One cut short after that keeps its estimate.
+- Spend is in memory and forgotten on restart, unless the host gives `ModelBindingConfig` another
+  `spend`. On Databricks, list `model` in the stores binding's `components` and run
+  `stores-migrate`: every instance then shares one budget in `model_spend`, kept across restarts.
+  When that table cannot be reached, calls are refused before they are sent.
+- An alias bound with `identity="caller"` is for agents only. `complete` refuses it
+  (`permission_denied`), because it has no person's credential to send.
 - Text completion only: no streaming, tool use or images.
 
 ## Agent aliases (Tether)

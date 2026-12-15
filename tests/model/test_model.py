@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -12,6 +13,7 @@ from batten.model import (
     Reply,
     Spend,
     alias,
+    create_models,
     parse_aliases,
 )
 from batten.model.https import AnthropicBackend, ChatCompletionsBackend
@@ -258,3 +260,73 @@ async def test_chat_completions_backend_and_failures():
             await ChatCompletionsBackend(bad, "h", key).complete(
                 Request("m", (Message("user", "hi"),), 10)
             )
+
+
+async def test_calls_at_once_cannot_pass_the_budget_together():
+    both = asyncio.Event()
+
+    class Slow(Scripted):
+        async def complete(self, request):
+            await both.wait()
+            return await super().complete(request)
+
+    backend = Slow("a", "b")
+    ctx, *_ = build(backend, tokens=320)  # one estimate fits, two do not
+    model = alias(ctx, "summarize")
+    first = asyncio.create_task(model.complete(USER))
+    await asyncio.sleep(0)
+    with pytest.raises(ModelError, match="budget_exhausted"):
+        await model.complete(USER)
+    both.set()
+    assert (await first).text == "a"
+    assert (await model.complete(USER)).text == "b"  # settled at 42, so there is room
+
+
+async def test_a_failed_call_costs_nothing():
+    backend = Scripted("a", fail=True)
+    ctx, *_ = build(backend, tokens=320)
+    model = alias(ctx, "summarize")
+    for _ in range(3):
+        with pytest.raises(ModelError, match="unavailable"):
+            await model.complete(USER)
+    backend.fail = False
+    assert (await model.complete(USER)).text == "a"
+
+
+async def test_a_spend_store_that_fails_stops_the_call_only_before_it_is_sent():
+    class Store:
+        lost = "reserve"
+
+        async def reserve(self, alias, tokens, budget):
+            if self.lost == "reserve":
+                raise OSError("down")
+            return "r"
+
+        async def settle(self, alias, reservation, tokens):
+            raise OSError("down")
+
+    backend, store = Scripted("a"), Store()
+    models = create_models(
+        parse_aliases({"aliases": [{"id": "chat"}]}),
+        {"chat": AliasBinding("model-x", backend, Budget(10_000))},
+        store,
+        Actor("alex"),
+    )
+    with pytest.raises(ModelError, match="unavailable"):
+        await models.alias("chat").complete(USER)
+    assert backend.requests == []
+    store.lost = "settle"
+    assert (await models.alias("chat").complete(USER)).text == "a"
+
+
+async def test_an_alias_that_acts_as_the_person_is_for_agents_only():
+    backend = Scripted("a")
+    models = create_models(
+        parse_aliases({"aliases": [{"id": "chat"}]}),
+        {"chat": AliasBinding("m", backend, Budget(10_000), "caller")},
+        Spend(),
+        Actor("alex"),
+    )
+    with pytest.raises(ModelError, match="permission_denied"):
+        await models.alias("chat").complete(USER)
+    assert backend.requests == []
