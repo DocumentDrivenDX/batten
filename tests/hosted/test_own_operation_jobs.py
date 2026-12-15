@@ -23,22 +23,17 @@ from batten.contracts import (
 )
 from batten.hosting.databricks import _deployment, _job_command
 from batten.hosting.databricks.__main__ import job_command
-from batten.hosting.databricks._documents import digest
 from batten.hosting.databricks.embedded import DatabricksBindings, job_main
 from batten.jobs import JobsError, job
-from batten.permissions import Approver, Ledger, PermissionsError, Policy
-from batten.postgres import ConnectionSource, SourceSettings
-from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from batten.tables import TablePort
-from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local.tables import grant_batch, install_tables
 from hosted_fixtures import lakebase_fake
+from job_process import approve, argv, decide, job_process, sessions
 from job_release import SP, SP_ID, JobsApi, with_jobs
 from lakebase_fake import APP, LakebaseFake
 from pgsupport import q
-from prepare_databricks_app import OWN_BUNDLE
 from row_rule_model import CONFIGURATION, model
-from table_deployment import ANA, BEN, CAM, RESOURCE, SUBJECTS
+from table_deployment import ANA, BEN, CAM, SUBJECTS
 from test_own_operations import call
 from test_served_tables import KEY, STORES, Place, running
 from test_served_tables import install as install_desk
@@ -46,7 +41,6 @@ from test_served_tables import install as install_desk
 pytestmark = pytest.mark.integration
 
 PEOPLE = {ANA: "library_ana", BEN: "library_ben", CAM: "library_cam"}
-OPERATOR = Approver("ops", frozenset({"operator"}))
 OTHER = "ffffffff-1111-2222-3333-444455556666"
 MATERIAL = b"m" * 64
 BATCH = Actor(SP, session=SP_ID, kind="batch")
@@ -112,77 +106,6 @@ class Desk:
         found = await self.table(call.actor, "list_all_access", {}, None)
         readers = [self.subjects[row["acc_role"]] for row in found["table"]["rows"]]
         return OperationOutcome("succeeded", "", {"readers": readers})
-
-
-def argv(
-    place: Place, function: str, run_key: str = "run-1", **inputs: str
-) -> list[str]:
-    folder = place.path / "deployment"
-    approval = digest((folder / "environment.umf.json").read_bytes())
-    return [
-        str(folder / OWN_BUNDLE),
-        str(folder),
-        f"--function={function}",
-        f"--run-key={run_key}",
-        f"--inputs={json.dumps(inputs)}",
-        f"--setting=BATTEN_ENVIRONMENT_SHA256={approval}",
-        f"--setting=BATTEN_POSTGRES_RESOURCE={RESOURCE}",
-        f"--setting=BATTEN_AUDIT_DIRECTORY={place.path / 'audit'}",
-    ]
-
-
-def job_process(monkeypatch: pytest.MonkeyPatch, place: Place) -> None:
-    """Let `job_main` run in this process, on the place's database."""
-    monkeypatch.setattr(
-        _job_command, "connection_for", lambda _data: place.connection()
-    )
-    monkeypatch.setattr(_job_command, "workspace_user", lambda: SP_ID)
-    # `--setting` writes the process environment; give each test one of its own.
-    monkeypatch.setattr("os.environ", dict[str, str]())
-
-
-async def approve(place: Place) -> None:
-    """The first start asks for the permissions; a person then approves them."""
-    with pytest.raises(PermissionsError, match="permission_pending"):
-        async with running(place.app()):
-            pytest.fail("the host started")
-    await decide(place)
-
-
-async def decide(place: Place) -> None:
-    """A person approves every permission asked for."""
-    connection = place.connection()
-    source = ConnectionSource(
-        SourceSettings(connection.conninfo, "batten_store"),
-        password=connection.async_password,
-    )
-    try:
-        store: Any = PostgresEventStore(source, keys=LedgerKeys(KEY))
-        ledger = Ledger(store, Policy())
-        for item in await ledger.pending(OPERATOR):
-            await ledger.decide(
-                item.request.id,
-                "approve",
-                OPERATOR,
-                decision_id=f"d-{item.request.id}",
-                expected_version=item.version,
-            )
-    finally:
-        await source.aclose()
-
-
-@pytest.fixture
-def sessions(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
-    """Whom each UMF session on the tables was opened as."""
-    found: list[tuple[str, str]] = []
-    connect = HostedTables._connect
-
-    def spy(tables: HostedTables, identity: Any) -> Any:
-        found.append((identity.kind, identity.subject))
-        return connect(tables, identity)
-
-    monkeypatch.setattr(HostedTables, "_connect", spy)
-    return found
 
 
 class Desks(Place):
@@ -488,4 +411,4 @@ async def test_what_a_job_lacks_is_named(place: Desks, capsys: Said) -> None:
     assert all(not desk.calls for desk in Desk.made) and place.granted() == []
 
 
-__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
+__all__ = ["lakebase_fake", "sessions"]  # fixtures, imported from their modules
