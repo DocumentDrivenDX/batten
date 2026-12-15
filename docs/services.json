@@ -889,9 +889,9 @@
         "tests/governed"
       ],
       "gaps": [
-        "Databricks SQL ran against a serverless warehouse on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): reads and writes of declared columns with equality and IS NULL filters, parameters kept as values; a missing table is `unavailable`. The permission-denied mapping (needs a principal without grants) and a warehouse starting cold were not exercised",
+        "Databricks SQL ran against a serverless warehouse on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): reads and writes of declared columns with equality and IS NULL filters, parameters kept as values; a missing table is `unavailable`. The permission-denied mapping (needs a principal without grants) and a warehouse starting cold were not exercised. On 2026-12-15 the same warehouse ran `slow_sql_probe` (`scripts/probes/data_plane.py`): a slow statement polled to its end, a read and a write cancelled at the time limit (`unavailable` and `uncertain`; that write changed nothing), and a 1,000-row result read in four chunks",
         "The host must supply each person's own platform token; Batten does not obtain or refresh it",
-        "Sources are read and written by declared columns and equality filters; joins and aggregates need a declared named statement, which has not run on a workspace",
+        "Sources are read and written by declared columns and equality filters; joins and aggregates need a declared named statement. None has run on a workspace as declared",
         "The grants report answers from the local catalog only; the Databricks executor reports unknown",
         "Per-person database roles are designed in CONTRACT-017 and not built",
         "The local provider emulates platform grants in a SQLite file; it is not Unity Catalog",

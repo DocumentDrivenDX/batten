@@ -104,6 +104,16 @@ HostCapabilities(gate, capture, settings,
 stand-in whose operator-written grants emulate the platform's; `LocalApplication.governed`
 carries the binding in the local host.
 
+### Slow statements on Databricks
+
+`DatabricksSql(timeout_seconds=25)` limits one statement. Keep it below the host's own time limit
+for a call (30 seconds by default). When the time is up, or the caller leaves, the statement is
+cancelled.
+
+A write then raises `GovernedError("uncertain")`, unless Databricks says how it ended. The same
+happens when the answer to a write is lost. The change may have been made, so read the table
+before you send it again. A read raises `unavailable` and can be repeated.
+
 ## Warehouses
 
 `DatabricksSql(api_for, warehouse_id, parameter)` uses that one warehouse for every person.
@@ -133,8 +143,9 @@ when the host starts.
 
 ## Limits
 
-- The Databricks executor is tested against a fake of the statement execution API, not a
-  workspace. The host must obtain and refresh each person's token.
+- The Databricks executor is tested against a fake of the statement execution API in CI. It also
+  ran on a serverless warehouse, called directly and not from a deployed App. The host must obtain and
+  refresh each person's token.
 - A `Source` reads and writes by declared columns and equality filters. Joins and aggregates need
   a named statement. Named statements are tested on the local catalog and a fake of the Databricks
   API; they have not run on a workspace.
