@@ -76,15 +76,20 @@ it and refuses a manifest that holds it.
 
 Instead of `authorization`, the manifest of a `batten.bundle/1` release may hold `operations`
 ([SD-012](../solution-designs/SD-012-application-operations-on-databricks.md)): a list of
-`{id, mutation, roles, timeout_seconds?, attributes?, job?}`, the operations that the application's
+`{id, mutation, roles, timeout_seconds?, attributes?, resource?, job?}`, the operations that the application's
 own code answers. `roles` is required, and an empty list allows nobody. `job: true` lets the
 application's batch actor run the operation as a job function, if it also holds one of the roles; a
 job for any other operation is refused. The model's table commands
 are then not operations: a call that names one is refused as undeclared, even when the caller holds
 every role. Only the application's code reaches them, as the person who called, under UMF's row
-rules. A manifest with both members is refused. So are a `resource`, which no host checks for such
-a release yet, and an id that starts with `tables.`, which is how the table port names its
-commands. The Databricks hosts read the member; the local runner above refuses it.
+rules. A manifest with both members is refused. So is an id that starts with `tables.`, which is
+how the table port names its commands.
+
+With `operations`, the manifest may also hold `entitlements`, the settings of
+[CONTRACT-035](CONTRACT-035-resource-entitlements.md). An operation that names a `resource` needs
+them, and a kind's `resolve` is one of the operations. The host reads the rows from the installed
+tables as the application's batch role. The Databricks hosts read both members; the local runner
+above refuses them.
 
 ## Lifecycle and verification
 
@@ -223,9 +228,10 @@ case; both are checked before any directory is named. Any other declared capabil
 refuses start.
 
 `capabilities.json` may also hold `audit`, the attribute slots of each action (CONTRACT-001).
-It is not a capability and needs no binding. A deployed Databricks host refuses a release that
+It may also hold `entitlements` and `resources`, who may act on which record (CONTRACT-035). None
+of these is a capability or needs a binding. A deployed Databricks host refuses a release that
 carries hooks or capability settings, but it admits one whose `capabilities.json` holds only
-`audit`.
+these.
 
 Everything that can refuse the release (storage names, profile, hooks, composition) runs
 before the store is admitted to it: a refused release preserves the admitted digest,

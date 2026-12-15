@@ -10,8 +10,9 @@ from typing import Any
 from uuid import uuid4
 
 import httpx2 as httpx
+import psycopg
 import pytest
-from approval_desk.operations import DECLARED, ApprovalOperations
+from approval_desk.operations import DECLARED, ENTITLEMENTS, ApprovalOperations
 from batten.capabilities import Hook
 from batten.contracts import (
     Actor,
@@ -24,8 +25,9 @@ from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks.embedded import DatabricksBindings
 from batten.runtime import Host
 from batten.tables import TablePort
+from batten.umf_postgres.local.tables import grant_batch
 from hosted_fixtures import lakebase_fake
-from lakebase_fake import LakebaseFake
+from lakebase_fake import APP, LakebaseFake
 from table_deployment import ANA, BEN, CAM, PEOPLE, SUBJECTS, headers
 from test_served_tables import STORES, Place, install, running
 
@@ -40,6 +42,7 @@ OPERATIONS = (
 MAY_CALL = {
     "list": ["member"],
     "get": ["member"],
+    "locate": ["member"],
     "submit": ["member"],
     "decide": ["reviewer"],
     "edit_request": ["member"],
@@ -108,14 +111,26 @@ async def place(
             tmp_path,
             request.param,
             DatabricksBindings(execution=Desk, hooks=HOOKS),
+            workspace,
             authorization=None,
             operations=OPERATIONS,
             may_call=MAY_CALL,
+            entitlements=ENTITLEMENTS,
             stores={"stores": STORES, "messaging": [], "hooks": ["submit"]},
         )
         await found.provision()
         install(lakebase_fake, database)
+        with psycopg.connect(
+            lakebase_fake.provisioning_dsn(database), autocommit=True
+        ) as db:
+            grant_batch(db, APP)
         yield found
+
+
+async def workspace(token: str) -> tuple[str, str, frozenset[str]]:
+    """The fabricated workspace: a token is its person, and Ben is in a group."""
+    groups = frozenset({"reviewers"}) if token == BEN else frozenset[str]()
+    return SUBJECTS[token].split("@")[0], token.removeprefix("user:"), groups
 
 
 async def call(
@@ -123,7 +138,7 @@ async def call(
 ) -> tuple[int, dict[str, Any]]:
     answer = await client.post(
         f"/api/operations/{operation}",
-        headers=headers(person),
+        headers={**headers(person), "x-forwarded-access-token": person},
         json={"inputs": inputs, "key": str(uuid4()) if inputs else None},
     )
     return answer.status_code, answer.json()
@@ -173,6 +188,71 @@ async def test_people_call_the_applications_own_code(place: Place) -> None:
         ("decide", "started"),
         ("decide", "succeeded"),
     ]
+
+
+async def test_rows_say_which_record_a_person_may_decide(place: Place) -> None:
+    """CONTRACT-035 on a release without a worker. The model seeds one row, which lets the
+    group `reviewers` decide every request."""
+
+    def grant(subject: str, request: str, effect: str) -> None:
+        place.sql(
+            "INSERT INTO approval_app.entitlements (id, subject_kind, subject, action,"
+            " resource_kind, resource_id, effect) VALUES (gen_random_uuid()::text,"
+            f" 'person', '{subject}', 'decide', 'request', '{request}', '{effect}')"
+            " RETURNING 1"
+        )
+
+    async with running(place.app()) as client:
+        for title in ("one", "two"):
+            assert (await call(client, ANA, "submit", title=title))[0] == 200
+        first, second = await rows(client, ANA)
+
+        async def decide(person: str, row: dict[str, str]) -> tuple[int, str | None]:
+            given = {"id": row["id"], "revision": row["revision"]}
+            status, found = await call(
+                client, person, "decide", **given, decision="approved"
+            )
+            return status, found["code"]
+
+        grant(BEN, first["id"], "deny")
+        assert await decide(BEN, first) == (403, "excluded")
+        assert await decide(BEN, {"id": "absent", "revision": "1"}) == (
+            403,
+            "not_entitled",
+        )
+        assert "decide" not in Desk.made[0].seen
+        assert await decide(BEN, second) == (200, None)
+        status, found = await call(
+            client, BEN, "decide", revision="1", decision="approved"
+        )
+        assert (status, found["code"]) == (400, "resource_required")
+        # The seeded row goes; a role alone decides nothing, and the next call sees it.
+        place.sql(
+            "DELETE FROM approval_app.entitlements WHERE subject_kind = 'group' RETURNING 1"
+        )
+        assert (await call(client, CAM, "submit", title="three"))[0] == 200
+        (third,) = [r for r in await rows(client, CAM)]
+        assert await decide(BEN, third) == (403, "not_entitled")
+        grant(BEN, third["id"], "allow")
+        assert await decide(BEN, third) == (200, None)
+    record = place.sql(
+        "SELECT DISTINCT operation FROM batten_store.audit_events WHERE operation = 'locate'"
+    )
+    assert record == [("locate",)]
+
+
+async def test_a_release_whose_rows_cannot_be_read_does_not_start(place: Place) -> None:
+    place.sql("SELECT 1; ALTER TABLE approval_app.entitlements RENAME TO elsewhere")
+    with pytest.raises(ValueError, match="has no record entitlements"):
+        async with running(place.app()):
+            pytest.fail("the host started")
+    with psycopg.connect(
+        place.fake.provisioning_dsn(place.database), autocommit=True
+    ) as db:
+        db.execute("REVOKE approval_batch FROM batten_app_login")
+    with pytest.raises(ValueError, match="--grant-batch"):
+        async with running(place.app()):
+            pytest.fail("the host started")
 
 
 async def test_a_table_command_is_not_an_operation(

@@ -20,11 +20,11 @@ ddx:
 
 # SD-012: An application's own operations on the Databricks host
 
-**Status**: Proposed, 2026-12-15. Slices 1 and 2 (jobs, 2.3) are built on top of PRs #114 (batch
-tables) and #119 (UMF tables served by both Databricks hosts), and tested on local PostgreSQL 18
-only. Not built: `resource` on an operation and the `entitlements` member, which a release cannot
-hold until CONTRACT-035's check is in the host; and `query` (2.4). In a job the execution's table
-port refuses every call, so a job function reads and writes only in a hook. When the execution raises for an operation it does not know, a read is `unavailable` and a
+**Status**: Proposed, 2026-12-15. Slices 1 and 2 (jobs, 2.3) are built on top of PRs #111 (resource
+entitlements), #114 (batch tables) and #119 (UMF tables served by both Databricks hosts), and tested
+on local PostgreSQL 18 only. Not built: `query` (2.4). A job process can open no session as a person,
+and the execution's table port refuses every call in it, so a job function reads and writes only in a
+hook. When the execution raises for an operation it does not know, a read is `unavailable` and a
 change is `uncertain`, as for any provider that raises.
 
 ## 1. Problem

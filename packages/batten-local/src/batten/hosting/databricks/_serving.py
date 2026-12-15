@@ -32,7 +32,7 @@ from ._capabilities import (
 from ._composition import hosted_composition
 from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment
-from ._stage import check_execution, stage, stage_tables
+from ._stage import check_execution, entitlement_source, stage, stage_tables
 from ._stores import durable_audit, store_family, with_settings
 from .identity import DatabricksIdentities
 
@@ -155,6 +155,8 @@ class Serving:
         check_agents(deployment, self.bindings)
         self._own = None if self.bindings is None else self.bindings.execution
         check_execution(deployment, self._own)
+        if deployment.entitlements is not None and not identities.verifies_tokens:
+            raise ValueError("entitlements need token verification to read groups")
         self._database, self._audit = database, audit
         self._keys = None if ledger_key is None else LedgerKeys(ledger_key)
         warn_refused(deployment.operation_names, deployment.grants)
@@ -221,6 +223,9 @@ class Serving:
                             limits.timeout_seconds,
                         ),
                         HostServices(self.identities, log, execution, "owned"),
+                        entitlement_source(
+                            deployment, provider, self.identities.groups
+                        ),
                     )
                     gate.bind(host)
                     async with storage_lifecycle(live), host:

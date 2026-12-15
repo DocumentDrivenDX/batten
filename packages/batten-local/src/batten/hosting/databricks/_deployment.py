@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from batten.contracts import ArtifactRef, HostConfig, Operation
+from batten.entitlements import EntitlementSettings
 from batten.hosting.local.artifacts import parse_json
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.runtime import job_limit
@@ -187,6 +188,7 @@ class Deployment:
     mode: str = STANDALONE
     operations: tuple[Operation, ...] = ()
     own_operations: bool = False
+    entitlements: EntitlementSettings | None = None
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -405,6 +407,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         host["mode"],
         release.operations,
         release.own_operations,
+        release.entitlements,
     )
 
 

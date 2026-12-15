@@ -7,15 +7,21 @@ import json
 import math
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO, cast
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 from batten.contracts import ArtifactRef, Operation, attribute_slots
+from batten.entitlements import (
+    EntitlementSettings,
+    check_operations,
+    parse_entitlements,
+)
 
 from ._grants import Grants, named_roles, role_grant
+from ._release_entitlements import parse_resource
 
 _MAX_BYTES = 4 * 1024 * 1024
 _MANIFEST = "manifest.json"
@@ -222,6 +228,7 @@ class TableRelease:
     tables: Grants
     own: bool = False
     jobs: frozenset[str] = frozenset()
+    entitlements: EntitlementSettings | None = None
 
 
 def _own_operations(
@@ -241,10 +248,6 @@ def _own_operations(
         name, mutation = _name(entry["id"]), entry["mutation"]
         if name.startswith(TABLES):
             raise ValueError(f"operation {name} has a name of the table port")
-        if "resource" in entry:
-            raise ValueError(
-                f"operation {name} declares a resource, which this host cannot check yet"
-            )
         timeout = entry.get("timeout_seconds", 1)
         if (
             not isinstance(mutation, bool)
@@ -260,6 +263,9 @@ def _own_operations(
                 mutation,
                 attributes=attribute_slots(entry.get("attributes", {})),
                 timeout_seconds=timeout if "timeout_seconds" in entry else None,
+                resource=parse_resource(entry["resource"])
+                if "resource" in entry
+                else None,
             )
         )
         if roles := named_roles(entry["roles"]):  # absent: nobody may call it
@@ -271,15 +277,33 @@ def _own_operations(
     return tuple(operations), grants, frozenset(jobs)
 
 
+def _entitlements(
+    declared: object, operations: tuple[Operation, ...]
+) -> EntitlementSettings | None:
+    """The manifest's `entitlements`, which must cover every `resource` (CONTRACT-035)."""
+    if declared is None:
+        if named := [o.id for o in operations if o.resource is not None]:
+            raise ValueError(
+                f"operations name a resource without entitlements: {', '.join(named)}"
+            )
+        return None
+    settings = parse_entitlements(declared)
+    check_operations(settings, {operation.id: operation for operation in operations})
+    return settings
+
+
 def with_operations(
     raw: bytes,
     operations: Sequence[Operation],
     roles: Mapping[str, Collection[str]],
+    *,
+    entitlements: Mapping[str, object] | None = None,
     jobs: Collection[str] = (),
 ) -> bytes:
     """The table-only bundle `raw` with the manifest's `operations` written from the ones the
     application gives its local host, and from who may call each. An operation that `roles`
-    leaves out is for nobody. `jobs` names the ones the batch actor may run as job functions; it
+    leaves out is for nobody. `entitlements` are the settings of CONTRACT-035, as the local
+    host takes them. `jobs` names the operations the batch actor may run as job functions; it
     needs one of their roles too. `selection_kinds` is left out: these hosts take no selections."""
     unknown = sorted(set(roles) - {operation.id for operation in operations})
     if unknown:
@@ -311,9 +335,17 @@ def with_operations(
                 else {}
             ),
             **({"job": True} if operation.id in jobs else {}),
+            **(
+                {}
+                if operation.resource is None
+                else {"resource": asdict(operation.resource)}
+            ),
         }
         for operation in operations
     ]
+    manifest.pop("entitlements", None)
+    if entitlements is not None:
+        manifest["entitlements"] = dict(entitlements)
     files[_MANIFEST] = (json.dumps(manifest, indent=2) + "\n").encode()
     written = BytesIO()
     with ZipFile(written, "w") as archive:
@@ -335,6 +367,7 @@ def table_release(raw: bytes) -> TableRelease:
     if own and "authorization" in manifest:
         raise ValueError("a bundle has operations or authorization, never both")
     declared = manifest.pop("operations" if own else "authorization", {})
+    entitled = manifest.pop("entitlements", None) if own else None
     if (
         set(manifest) != {"format", "application"}
         or manifest["format"] != "batten.bundle/1"
@@ -358,7 +391,15 @@ def table_release(raw: bytes) -> TableRelease:
             for command in _array(tables.get("commands"))
         }
         return TableRelease(
-            artifact, source, title, operations, grants, commands, True, jobs
+            artifact,
+            source,
+            title,
+            operations,
+            grants,
+            commands,
+            own=True,
+            jobs=jobs,
+            entitlements=_entitlements(entitled, operations),
         )
     operations = _operations(tables, frozenset({"insert", "update", "delete"}))
     authorization = _object(declared)

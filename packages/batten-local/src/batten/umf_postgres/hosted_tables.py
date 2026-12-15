@@ -8,18 +8,20 @@ import asyncio
 import base64
 import binascii
 import hashlib
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import psycopg
 from batten.contracts import Identity
+from batten.entitlements import EntitlementRow
 from batten.tables.batch import BatchDeclaration
 from psycopg import sql
 
 from . import NativeBinding, UmfTableProvider, create_umf_provider
 from .batch import UmfBatchTables
+from .entitlement_rows import batch_subjects, read_as_batch
 from .hosted import HostedConnection
 
 if TYPE_CHECKING:
@@ -129,7 +131,7 @@ class HostedTables:
             self._connect,
             SessionPolicy(
                 metadata["people"],
-                self.batch.registry(metadata["bundle"]),
+                {**self.batch.registry(metadata["bundle"]), **batch_subjects(metadata)},
                 metadata["bundle"]["configuration"]["schema"],
                 catalog_only=True,
             ),
@@ -148,6 +150,12 @@ class HostedTables:
         )
         self.batch.bind(native)
         return native
+
+    async def entitlement_rows(
+        self, table: str, subjects: Collection[str], ids: Collection[str]
+    ) -> list[EntitlementRow]:
+        """Rows of the application's entitlement record, read as its batch role."""
+        return await read_as_batch(self._session, self.metadata, table, subjects, ids)
 
     @property
     def subjects(self) -> dict[str, str]:

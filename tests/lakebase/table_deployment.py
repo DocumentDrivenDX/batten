@@ -84,6 +84,7 @@ def table_deployment(
     may_call: Mapping[str, Sequence[str]] | None = None,
     job_operations: Sequence[str] = (),
     source: bytes | None = None,
+    entitlements: Mapping[str, object] | None = None,
 ) -> tuple[Deployment, Path, str]:
     """The admitted deployment, its bundle and the digest the operator approved."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -108,7 +109,8 @@ def table_deployment(
         mode,
         operations,
         may_call,
-        job_operations,
+        entitlements=entitlements,
+        job_operations=job_operations,
     )
     return load(folder, archive, approval), archive, approval
 

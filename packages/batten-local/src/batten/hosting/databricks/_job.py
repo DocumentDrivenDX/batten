@@ -30,6 +30,7 @@ from batten.runtime import create_host
 from ._capabilities import DatabricksBindings, effective_bindings
 from ._composition import hosted_execution
 from ._deployment import EMBEDDED, Deployment
+from ._stage import entitlement_source
 from .identity import DatabricksIdentities
 
 PACKAGE = "novirhyza-batten-local"
@@ -153,6 +154,9 @@ async def run_job(
     host = create_host(
         deployment.job_config,
         HostServices(identity, observations, execution, "owned"),
+        # A job is decided by its declared grants, so it reads no rows; the actions that read
+        # a record's id are reads here too.
+        entitlement_source(deployment, provider, identity.groups),
     )
     gate.bind(host)
     async with host:
