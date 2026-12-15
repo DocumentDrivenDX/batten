@@ -21,7 +21,7 @@ from psycopg import sql
 
 from . import NativeBinding, UmfTableProvider, create_umf_provider
 from .batch import UmfBatchTables
-from .entitlement_rows import batch_subjects, read_as_batch
+from .entitlement_rows import read_as_batch
 from .hosted import HostedConnection
 
 if TYPE_CHECKING:
@@ -76,8 +76,9 @@ class HostedTables:
         *,
         entitlements: bool = False,
     ):
-        """`entitlements` is True when the application declares them (CONTRACT-035). Only
-        then may the host read their rows as the batch role."""
+        """`batch` lists the table commands that run as the batch role. `entitlements` is True
+        when the application declares them (CONTRACT-035); only then may the host read their
+        rows as that role."""
         if len(material) != 64:
             raise ValueError("invalid host material")
         self.connection, self.model, self._material = connection, model, material
@@ -108,7 +109,7 @@ class HostedTables:
             if db.info.server_version // 10000 != 18:
                 raise ValueError("PostgreSQL 18 required")
             self.metadata = read_installation(db)
-            for role in set(self._batch_roles().values()):
+            for role in self.batch.registry(self.metadata, self._entitled).values():
                 if db.execute(
                     "SELECT pg_has_role(current_user, %s, 'SET')", (role,)
                 ).fetchone() != (True,):
@@ -128,14 +129,6 @@ class HostedTables:
         ) as connection:
             yield connection
 
-    def _batch_roles(self) -> dict[str, str]:
-        """Who may run as the batch role: `batch_tables` and the entitlement reads, each
-        only when declared."""
-        return {
-            **self.batch.registry(self.metadata["bundle"]),
-            **batch_subjects(self.metadata, self._entitled),
-        }
-
     def _native(self) -> NativeBinding:
         from umf_access.unified import AsyncSession, NativeTableBinding, SessionPolicy
 
@@ -144,7 +137,7 @@ class HostedTables:
             self._connect,
             SessionPolicy(
                 metadata["people"],
-                self._batch_roles(),
+                self.batch.registry(metadata, self._entitled),
                 metadata["bundle"]["configuration"]["schema"],
                 catalog_only=True,
             ),
@@ -168,6 +161,8 @@ class HostedTables:
         self, table: str, subjects: Collection[str], ids: Collection[str]
     ) -> list[EntitlementRow]:
         """Rows of the application's entitlement record, read as its batch role."""
+        if not self._entitled:  # the batch role may be there for `batch_tables` alone
+            raise RuntimeError("the application declares no entitlements")
         return await read_as_batch(self._session, self.metadata, table, subjects, ids)
 
     @property
