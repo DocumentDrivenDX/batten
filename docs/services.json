@@ -620,6 +620,24 @@
       ]
     },
     {
+      "id": "entitlements-core",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.entitlements"
+      ],
+      "summary": "Which person or group may perform an action on which resource: the declaration, entitlement rows, and one decision over typed subjects and the record's parents. Deny by default; a deny row overrides every allow. The host asks it for each operation that declares a resource.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-035-resource-entitlements.md",
+      "guide": "docs/helix/guide/developer/entitlements.md",
+      "tests": [
+        "tests/entitlements"
+      ],
+      "gaps": [
+        "The binding to agent sessions (held scope, `outside_scope`) is not built"
+      ]
+    },
+    {
       "id": "lintel-graphql",
       "status": "shipped",
       "kind": "module",

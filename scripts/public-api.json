@@ -227,7 +227,9 @@
     "correlated",
     "outcome_of",
     "outgoing_traceparent",
-    "recorded"
+    "recorded",
+    "Resource",
+    "resource_id"
   ],
   "batten.lintel": [
     "D1Admission",
@@ -1015,5 +1017,15 @@
     "state_digest",
     "tether_actor",
     "tool_key"
+  ],
+  "batten.entitlements": [
+    "Decision",
+    "EntitlementRow",
+    "EntitlementRows",
+    "EntitlementSettings",
+    "EntitlementSource",
+    "Entitlements",
+    "Kind",
+    "parse_entitlements"
   ]
 }

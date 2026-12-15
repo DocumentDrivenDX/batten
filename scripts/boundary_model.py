@@ -9,7 +9,8 @@ from typing import cast
 
 ROOTS = {
     "contracts": (),
-    "runtime": ("contracts",),
+    "entitlements": ("contracts",),
+    "runtime": ("contracts", "entitlements"),
     "storage": ("contracts",),
     "storage.local": ("contracts", "storage"),
     "packaging": ("contracts",),
