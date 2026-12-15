@@ -19,15 +19,17 @@ from pathlib import Path
 from agent_support import Frames, binding
 from approval_desk.agent import FACTS, MODEL_SETTINGS, SETTINGS, evaluation_cases
 from approval_desk.cli import application
+from batten.agent import parse_agents
 from batten.capabilities import ModelBindingConfig
 from batten.contracts import Actor, OperationCall
 from batten.hosting.local import LocalRuntime, LocalSettings
-from batten.model import AliasBinding, Budget
+from batten.model import AliasBinding, Budget, parse_aliases
 from batten.tether import (
     AgentRuntime,
     EvalResult,
     RecordingPort,
     TetherBackend,
+    declared_grants,
     parse_cases,
     run_cases,
 )
@@ -54,6 +56,7 @@ async def desk_agent(
     assets.mkdir()
     (assets / "index.html").write_text("<h1>app</h1>")
     (assets / "thumbnail.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
+    aliases = parse_aliases(MODEL_SETTINGS)
     models = ModelBindingConfig({
         "assistant": AliasBinding(
             "fabricated-model", TetherBackend(port), Budget(10**6)
@@ -77,8 +80,10 @@ async def desk_agent(
             operations=local.application.operations,
             settings=SETTINGS,
             model=models,
+            aliases=aliases,
             capture=Frames(),
             binding=binding(),
+            guard=declared_grants(parse_agents(SETTINGS), aliases),
             facts=FACTS,
         )
         try:
