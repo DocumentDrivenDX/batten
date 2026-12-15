@@ -249,3 +249,33 @@ async def test_attributes_asked_for_after_the_request_read_while_the_person_is_a
             assert frame["omitted"] == ["attributes"] and "attributes" not in frame
         else:
             assert frame["attributes"] == {"request_state": "pending"}
+
+
+@pytest.mark.parametrize("signed_out", [False, True])
+async def test_a_frame_described_after_its_turn_reads_while_the_person_is_admitted(
+    desk: LocalRuntime, signed_out: bool
+) -> None:
+    """The frame that ends the turn is described in the background, after the turn."""
+    row = await submitted(desk, "Fabricated lamp")
+    over, model = asyncio.Event(), ScriptedModel([])
+
+    async def attributes(call: AgentCall) -> Mapping[str, object]:
+        if not model.requests:  # the turn waits for what is asked before its model call
+            return {"request_state": "unread"}
+        await over.wait()
+        found = await call.query("get", {"id": row["id"]})
+        return {"request_state": rows(found.result)[0]["state"]}
+
+    blake = signed_in(desk, "blake")
+    async with opened(desk, blake, [final()], attributes=attributes) as one:
+        client, model = one
+        assert await turn(client) == "final"
+        if signed_out:
+            desk.identities.logout(blake.session)
+        over.set()
+    ended = frames(desk, f"agent:turn:{AGENT}")[-1]
+    assert "turn_ended" in ended["status"]
+    if signed_out:
+        assert ended["omitted"] == ["attributes"] and "attributes" not in ended
+    else:
+        assert ended["attributes"] == {"request_state": "pending"}
