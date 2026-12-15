@@ -1,0 +1,7 @@
+{
+  "stores": {
+    "schema": "batten_store",
+    "components": ["audit"],
+    "sharesApplicationData": true
+  }
+}

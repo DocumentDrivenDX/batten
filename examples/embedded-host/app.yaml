@@ -1,0 +1,16 @@
+command:
+  - python
+  - app.py
+env:
+  - name: BATTEN_DATABASE_URL
+    valueFrom: batten-postgres-dsn
+  - name: BATTEN_POSTGRES_RESOURCE
+    value: postgres:example/embedded-host
+  - name: BATTEN_APP_ORIGIN
+    value: https://replace-with-app-host.example.org
+  - name: BATTEN_ENVIRONMENT_SHA256
+    value: replace-with-reviewed-environment-sha256
+  - name: BATTEN_AUDIT_DIRECTORY
+    value: /tmp/batten-audit
+  - name: BATTEN_IDENTITY_VERIFICATION
+    value: token

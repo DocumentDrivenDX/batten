@@ -1,0 +1,37 @@
+# Embed a Batten host in your own Databricks App
+
+[app.py](app.py) is an application with its own page and its own route. It opens a Batten host in
+its lifespan and mounts Batten's routes under `/api`. It shows the wiring and is not a finished
+application. It is tested on local PostgreSQL with fabricated headers
+(`tests/local/test_databricks_embedded.py`) and has not run as an App.
+
+Every route needs a person signed in through Databricks, `/` included. Only `/healthz` answers
+without one.
+
+## Prepare it
+
+You need a release bundle `app.bab` with an action named `submit` that declares an
+`authorization`, its hosted worker as `deployment/worker.mjs`, and a Lakebase database. The
+[time-tracker example](../time-tracker/databricks/README.md) shows how to build the worker and the
+wheels, write `identities.json` and upload the source. An embedded deployment has no `app.js` or
+`app.css`.
+
+1. Write the deployment documents and review them. [stores.json](stores.json) asks for the durable
+   audit record, which an embedded host must have.
+
+   ```sh
+   python scripts/prepare_databricks_app.py app.bab deployment identities.json \
+     postgres:example/embedded-host --capabilities examples/embedded-host/stores.json --embedded
+   ```
+
+2. Put the printed SHA-256, the App's exact HTTPS origin and the approved resource in
+   [app.yaml](app.yaml).
+
+3. Make every schema as the provisioning identity, before you deploy. The App never migrates.
+
+   ```sh
+   BATTEN_PROVISION_DATABASE_URL=... python -m batten.hosting.databricks app.bab deployment \
+     --provision RUNTIME_ROLE
+   ```
+
+4. Deploy the App. `GET /api/readiness`, signed in, says whether the host can record a call.

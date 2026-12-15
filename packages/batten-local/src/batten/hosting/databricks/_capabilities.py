@@ -11,7 +11,7 @@ admission while a required one is not approved, and checks the ledger on every c
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 
@@ -58,7 +58,6 @@ from batten.postgres.services import PostgresBindingStore
 from batten.postgres.vector import PostgresVectorStore
 from batten.realtime import AudienceAccess, Broker
 from batten.storage import StorageProvider
-from batten.umf_postgres.local.app_worker import AppWorkerPostgres
 from batten.vector import Limits as VectorLimits
 
 from ._browser import BrowserOperator, browser_binding, check_browser
@@ -460,40 +459,3 @@ async def storage_lifecycle(
     finally:
         for provider in reversed(opened):
             await provider.aclose()
-
-
-def bind_staging(
-    provider: object,
-    stage_status: Callable[[str], Awaitable[str]] | None,
-    operator: MessagingOperator | None,
-) -> None:
-    """Emitted messages need their stage grant and the operator's message bounds."""
-    if isinstance(provider, AppWorkerPostgres):
-        provider.stage_gate = stage_status
-        if operator is not None:
-            provider.message_limits = operator.limits
-
-
-async def hosted_execution(
-    deployment: Deployment,
-    bindings: DatabricksBindings | None,
-    credentials: Credentials,
-    capture: Observations,
-    provider: Execution,
-    family: StoreFamily | None = None,
-) -> tuple[Execution, LateGate]:
-    """The execution to give the host, and the gate to bind to that host once it exists:
-    the provider itself when the deployment declares neither hooks nor capabilities,
-    otherwise the provider behind the composition."""
-    gate = LateGate()
-    if not deployment.composed:
-        return provider, gate
-    if bindings is None:
-        raise ValueError("deployment declares hooks or capabilities; bindings required")
-    built = await compose_capabilities(
-        deployment, bindings, credentials, capture, provider, gate, family
-    )
-    bind_staging(
-        provider, built.capabilities.permissions.stage_status, bindings.messaging
-    )
-    return built.execution, gate

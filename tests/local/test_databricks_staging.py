@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from batten.hosting.databricks._capabilities import MessagingOperator, bind_staging
+from batten.hosting.databricks._capabilities import MessagingOperator
+from batten.hosting.databricks._composition import bind_staging
 from batten.messaging import Limits
 from batten.messaging.codecs import JsonUtf8Codec
 from batten.umf_postgres.local.app_worker import AppWorkerPostgres

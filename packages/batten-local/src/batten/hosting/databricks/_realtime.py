@@ -16,7 +16,10 @@ from ._capabilities import DatabricksBindings
 
 
 def realtime_route(
-    broker: Broker, keepalive: float, log: Callable[[], Observations]
+    broker: Broker,
+    keepalive: float,
+    log: Callable[[], Observations],
+    path: str = "/api/realtime/{channel}",
 ) -> BaseRoute:
     """The stream for declared channels, as the person `RequestGate` verified."""
 
@@ -26,7 +29,7 @@ def realtime_route(
     async def audit(actor: Actor, channel: str, outcome: str) -> None:
         await audit_to(log())(actor, channel, outcome)
 
-    return events_route(broker, admitted, keepalive=keepalive, audit=audit)
+    return events_route(broker, admitted, path, keepalive, audit)
 
 
 def host_built_route(

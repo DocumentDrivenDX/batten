@@ -146,6 +146,7 @@ ROOTS = {
         "lintel",
     ),
     "app.approval": ("contracts", "runtime", "tables", "asgi", "hosting.local"),
+    "app.embedded": ("hosting.databricks",),
     "mcp": ("contracts",),
     "secrets": (),
     "ontology": ("contracts",),
@@ -254,6 +255,7 @@ VENDORS = {
         "graphql",
         "umf_access_generated_executor",
     },
+    "app.embedded": {"starlette"},
     "mcp": {"mcp"},
     "realtime.sse": {"starlette"},
 }
@@ -283,6 +285,8 @@ def module(path: Path, root: Path) -> str:
 def owner(name: str) -> str:
     if name == "approval_desk" or name.startswith("approval_desk."):
         return "app.approval"
+    if name == "examples.embedded-host.app":
+        return "app.embedded"
     if not name.startswith("batten."):
         if name.startswith(("scripts.", "tests.", "docs.helix.site.")):
             return "tools"

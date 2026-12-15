@@ -39,7 +39,7 @@ designed but not built. Nothing here is a claim about the current release.
 - **Testing helpers.** A proposed `batten.testing`: portable doubles, outcome recorders and public-port conformance runners. Tests use per-module fakes today.
 - **Worker transport.** A proposed `batten.workers`: worker transport, signed authority envelope, process supervision and limits. Depends on the runtime and contracts; hooks run in-process or as a Node child (`batten.nodehook`).
 - **Browser client.** A proposed client for frame calls, navigation, focus, views and downloads (AppHost in architecture.md; client slice in CONTRACT-012). The approval desk's TypeScript is an authored app, and `tests/apps/host.ts` is a test harness, not this client.
-- **Generic host profiles.** CONTRACT-004 is proposed. The Databricks host validates its `app-data` and stores bindings; `embedded` mode and a general profile validator are not built, and only `child-process` placement is admitted.
+- **Generic host profiles.** CONTRACT-004 is proposed. The Databricks host validates its `app-data` and stores bindings, in `standalone` and `embedded` mode. A general profile validator is not built, and only `child-process` placement is admitted.
 - **ux-builder binding** for design artifacts. UI today is the authored
   TypeScript app in `examples/approval-desk`.
 - **Jobs and schedules, remaining work.** `batten.jobs` ships (local SQLite and

@@ -6,51 +6,40 @@ import argparse
 import asyncio
 import json
 import os
-import socket
 import sys
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import asdict
 from html import escape
 from pathlib import Path
-from typing import cast
-from urllib.parse import urlsplit
 
 import uvicorn
-from batten.contracts import (
-    Actor,
-    HostConfig,
-    HostServices,
-    Observations,
-    Operation,
-    OperationCall,
-    OperationOutcome,
-)
-from batten.hosting.local.artifacts import LocalObservations, warn_refused
+from batten.contracts import Observations
+from batten.hosting.local.artifacts import LocalObservations
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.permissions import PermissionsError
 from batten.postgres.permissions import LedgerKeys
-from batten.runtime import Host, create_host
 from batten.umf_postgres.hosted import HostedConnection, connected
 from starlette.applications import Starlette
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import FileResponse, Response
 from starlette.routing import BaseRoute, Route
 
-from ._agent_store import opened_agent_store
 from ._capabilities import (
     DatabricksBindings,
-    check_bindings,
     effective_bindings,
-    hosted_execution,
-    storage_lifecycle,
     with_ledger,
     with_realtime,
 )
 from ._data_commands import data_commands, provision_arguments, provision_command
-from ._deployment import Deployment, load
-from ._envelope import read_call
+from ._deployment import STANDALONE, Deployment
+from ._environment import (
+    admit,
+    audit_from_environment,
+    authors_from_environment,
+    key_from_environment,
+    origin_from_environment,
+    verifier_from_environment,
+)
 from ._gate import RequestGate
 from ._job import JobRequest, request_from, run_job, summary, wheel_task
 from ._permissions_cli import permissions_command
@@ -58,21 +47,17 @@ from ._platform_cli import platform_command
 from ._realtime import host_built_route, realtime_route
 from ._receipts_cli import receipts_prune_command
 from ._relational import ConnectionBudget, connection_for, provisioning_connection
+from ._routes import operation_reply, session_reply
+from ._serving import Limits, Serving, draining, hostname_of
 from ._stage import stage
 from ._stores import (
     durable_audit,
     migrate_arguments,
-    needs_key,
     provision_stores,
     store_family,
     with_settings,
 )
-from ._stores import ledger_key as decode_ledger_key
-from .identity import (
-    DatabricksIdentities,
-    TokenVerifier,
-    WorkspaceMe,
-)
+from .identity import DatabricksIdentities, TokenVerifier
 
 _HEADERS = {
     "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -112,47 +97,16 @@ async def asset(request: Request) -> Response:
 
 
 async def session(request: Request) -> Response:
-    actor = cast(Actor, request.state.actor)
-    return JSONResponse({
-        "actor": request.app.state.identities.effective_people[actor.subject]
-    })
-
-
-async def call_in_scope(
-    host: Host, call: OperationCall, scoped: bool
-) -> OperationOutcome:
-    """Hooks run only inside a live scope, so a deployment that has them opens one for the
-    signed-in person around the call; others call the host as they always have."""
-    return await (host.invoke_scoped(call) if scoped else host.invoke(call))
+    return session_reply(request.app.state.identities, request)
 
 
 async def invoke(request: Request) -> Response:
-    call = await read_call(request)
-    result = await call_in_scope(request.app.state.host, call, request.app.state.scoped)
-    statuses = {
-        "denied": 403,
-        "invalid": 400,
-        "precondition_failed": 409,
-        "not_found": 404,
-        "unavailable": 503,
-        "uncertain": 202,
-    }
-    return JSONResponse(asdict(result), status_code=statuses.get(result.status, 200))
-
-
-@asynccontextmanager
-async def draining(bindings: DatabricksBindings | None) -> AsyncGenerator[None, None]:
-    """Open realtime streams end when the app stops, before the host drains."""
-    try:
-        yield
-    finally:
-        if bindings is not None and bindings.realtime is not None:
-            await bindings.realtime.broker.aclose()
+    state = request.app.state
+    return await operation_reply(state.host, request, state.scoped)
 
 
 def app_routes(
     bindings: DatabricksBindings | None,
-    identities: DatabricksIdentities,
     keepalive: float,
     log: Callable[[], Observations],
 ) -> list[BaseRoute]:
@@ -167,22 +121,6 @@ def app_routes(
     if bindings is not None and bindings.realtime is not None:
         routes.append(realtime_route(bindings.realtime.broker, keepalive, log))
     return routes
-
-
-class DrainingServer(uvicorn.Server):
-    """uvicorn waits for open connections before it stops the app, and an event stream never
-    finishes by itself, so `drain` (end every stream) runs first on shutdown. Apps must exit
-    within 15 s of SIGTERM."""
-
-    def __init__(
-        self, config: uvicorn.Config, drain: Callable[[], Awaitable[None]]
-    ) -> None:
-        super().__init__(config)
-        self._drain = drain
-
-    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
-        await self._drain()
-        await super().shutdown(sockets)
 
 
 def create_app(
@@ -206,102 +144,52 @@ def create_app(
     are recorded on every request the host submits. `store_connections` is the size of the
     stores' pool and `agent_connections` of the agent store's, when the binding names an
     agent schema; `database` carries the limit for the application's own calls."""
-    url = urlsplit(origin)
-    if url.scheme != "https" or not url.hostname or origin != f"https://{url.hostname}":
-        raise ValueError("expected canonical Databricks Apps HTTPS origin")
-    bindings = effective_bindings(deployment, bindings, authors)
-    check_bindings(deployment, bindings)
-    keys = None if ledger_key is None else LedgerKeys(ledger_key)
+    hostname = hostname_of(origin)
+    if deployment.mode != STANDALONE:
+        raise ValueError("an embedded deployment is served by its own application")
     identities = DatabricksIdentities(deployment, verifier)
-    warn_refused(deployment.operation_names, deployment.grants)
-    operations = (Operation("snapshot", False),) + tuple(
-        Operation(id, True) for id in deployment.operation_names
+    serving = Serving(
+        deployment,
+        database,
+        audit,
+        identities,
+        bindings,
+        ledger_key,
+        authors,
+        Limits(store_connections, agent_connections),
     )
+    given = serving.bindings
+
+    def recording(log: LocalObservations) -> None:
+        app.state.log = log
 
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncGenerator[None, None]:
-        hosted = connected(database)
-        with stage(deployment, hosted, identities.effective_people) as (provider, root):
-            audit.mkdir(parents=True, exist_ok=True, mode=0o700)
-            log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
-            try:
-                app.state.root, app.state.log = root, log
-                app.state.assets = assets_for(deployment, root)
-                async with (
-                    store_family(
-                        deployment,
-                        hosted.conninfo,
-                        hosted.async_password,
-                        store_connections,
-                    ) as family,
-                    opened_agent_store(deployment, hosted, agent_connections) as agents,
-                ):
-                    app.state.agent_store = agents
-                    log.durable = durable_audit(deployment, family)
-                    live = with_settings(
-                        with_realtime(
-                            with_ledger(bindings, family, keys), deployment, family
-                        ),
-                        deployment,
-                        family,
-                    )
-                    app.router.routes.extend(
-                        host_built_route(
-                            live, bindings, realtime_keepalive, lambda: app.state.log
-                        )
-                    )
-                    execution, gate = await hosted_execution(
-                        deployment,
-                        live,
-                        identities.credentials,
-                        log,
-                        provider,
-                        family,
-                    )
-                    host = create_host(
-                        HostConfig(deployment.artifact, operations, 4, 30.0),
-                        HostServices(identities, log, execution, "owned"),
-                    )
-                    gate.bind(host)
-                    async with storage_lifecycle(live), host:
-                        if not await host.admit(deployment.artifact):
-                            raise RuntimeError("hosted release admission refused")
-                        app.state.host, app.state.scoped = host, deployment.composed
-                        async with draining(live):
-                            yield
-            finally:
-                await log.aclose()
+        async with serving.running(recording) as started:
+            app.state.root, app.state.agent_store = started.root, started.agents
+            app.state.assets = assets_for(deployment, started.root)
+            app.router.routes.extend(
+                host_built_route(
+                    started.live, given, realtime_keepalive, lambda: started.log
+                )
+            )
+            app.state.host, app.state.scoped = started.host, deployment.composed
+            yield
 
     app = Starlette(
         lifespan=lifespan,
-        routes=app_routes(
-            bindings, identities, realtime_keepalive, lambda: app.state.log
-        ),
+        routes=app_routes(given, realtime_keepalive, lambda: app.state.log),
     )
     app.state.identities = identities
-    request_gate = RequestGate(
-        identities, cast(str, url.hostname), origin, app, _HEADERS
+    app.add_middleware(
+        RequestGate,
+        identities=identities,
+        hostname=hostname,
+        origin=origin,
+        log=lambda: getattr(app.state, "log", None),
+        headers=_HEADERS,
     )
-    app.add_middleware(BaseHTTPMiddleware, dispatch=request_gate)
     return app
-
-
-def verification_from(mode: str, host: str) -> TokenVerifier | None:
-    """`token`: the workspace vouches for each request's forwarded token. `headers`: trust the
-    Databricks Apps proxy to set the forwarded headers. The operator chooses; there is no
-    default, so neither is picked by omission."""
-    if mode == "headers":
-        return None
-    if mode != "token":
-        raise ValueError("BATTEN_IDENTITY_VERIFICATION must be headers or token")
-    return WorkspaceMe(host.removeprefix("https://").rstrip("/"))
-
-
-def admit(bundle: Path, deployment: Path) -> Deployment:
-    admitted = load(deployment, bundle, os.environ["BATTEN_ENVIRONMENT_SHA256"])
-    if os.environ["BATTEN_POSTGRES_RESOURCE"] != admitted.resource:
-        raise ValueError("selected PostgreSQL resource differs from deployment")
-    return admitted
 
 
 async def execute_job(
@@ -341,22 +229,6 @@ async def execute_job(
     return 0 if outcome.status == "succeeded" else 1
 
 
-def key_from_environment(deployment: Deployment) -> bytes | None:
-    """The ledger key, read only when the host builds the ledger."""
-    if not needs_key(deployment):
-        return None
-    return decode_ledger_key(os.environ["BATTEN_LEDGER_KEY"])
-
-
-def authors_from_environment() -> tuple[str, ...]:
-    """Identities that wrote the release, comma separated; none when unset."""
-    try:
-        raw = os.environ["BATTEN_MANIFEST_AUTHORS"]
-    except KeyError:
-        return ()
-    return tuple(item.strip() for item in raw.split(",") if item.strip())
-
-
 def job_command(argv: list[str]) -> int:
     """`job BUNDLE DEPLOYMENT --function F ...`: run one declared function as the service principal."""
     parser = argparse.ArgumentParser(prog="batten-databricks job")
@@ -379,7 +251,7 @@ def job_command(argv: list[str]) -> int:
             args.started_by,
             args.issued_at,
         )
-        audit = Path(os.environ["BATTEN_AUDIT_DIRECTORY"])
+        audit = audit_from_environment()
         return asyncio.run(
             execute_job(
                 admitted,
@@ -471,12 +343,9 @@ def main() -> None:
             app = create_app(
                 admitted,
                 connection_for(admitted.data, max_concurrent=budget.calls),
-                os.environ["BATTEN_APP_ORIGIN"],
-                Path(os.environ["BATTEN_AUDIT_DIRECTORY"]),
-                verifier=verification_from(
-                    os.environ["BATTEN_IDENTITY_VERIFICATION"],
-                    os.environ["DATABRICKS_HOST"],
-                ),
+                origin_from_environment(),
+                audit_from_environment(),
+                verifier=verifier_from_environment(),
                 ledger_key=key_from_environment(admitted),
                 authors=authors_from_environment(),
                 store_connections=budget.stores,

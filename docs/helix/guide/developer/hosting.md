@@ -121,6 +121,50 @@ Batten does not provision that infrastructure. A platform choice such as Lakebas
 
 An embedding application supplies services through Batten's public API. It can lend a database service and retain ownership of its lifetime.
 
+### On Databricks
+
+An application can be the root of a Databricks App and keep its own pages and routes:
+
+```python
+from batten.hosting.databricks.embedded import EmbeddedHost
+
+batten = EmbeddedHost.from_environment(Path("app.bab"), Path("deployment"))
+
+@asynccontextmanager
+async def lifespan(app):
+    async with batten.open():
+        yield
+
+app = Starlette(lifespan=lifespan, routes=[Route("/", home), Mount("/api", app=batten.api)])
+app.add_middleware(batten.gate)  # last, so that it runs first
+batten.serve(app)
+```
+
+- **Every route needs a signed-in person**, yours included. A handler reads them from
+  `request.state.actor`. The host does not open when the gate is not installed, and WebSockets are
+  refused.
+- **Your own routes** call an operation with `await batten.invoke(request, "submit", {...})`, and
+  use a declared capability with `async with batten.capabilities(request) as context:`. Both act as
+  the person who sent the request and are recorded. A capability context lasts at most the host's
+  time limit, 30 seconds by default.
+- **`batten.api`** serves `session`, `readiness`, `operations/<operation>` and, when channels are
+  declared, `realtime/<channel>`, under the path you mount it at.
+- **Health.** `/healthz` answers without a person and says only `ok`. `readiness` tells a signed-in
+  person whether the host can record the next call, and answers 503 when it cannot.
+- **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`. It needs no
+  renderer files. The stores binding must list `audit`, or the host refuses the deployment.
+- **Provision** with the standalone host's `--provision` command before you deploy. The embedded
+  host reads the same environment variables and never migrates.
+- **Stopping.** `batten.serve` ends Batten's realtime streams and refuses new requests on SIGTERM.
+  A stream of your own must end within 10 seconds. If you run the server yourself, call
+  `await batten.drain()` before it waits for open connections.
+
+[`examples/embedded-host`](https://github.com/DocumentDrivenDX/batten/tree/main/examples/embedded-host)
+is a small application with its `app.yaml`. It is tested on local PostgreSQL with fabricated
+headers. It has not run as an App.
+
+### In general
+
 Batten closes owned resources in reverse dependency order. It leaves borrowed services open. Incomplete cleanup remains visible instead of reporting a completed shutdown.
 
 ## Share infrastructure across applications

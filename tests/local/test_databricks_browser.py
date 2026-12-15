@@ -31,8 +31,8 @@ from batten.hosting.databricks._capabilities import (
     DatabricksBindings,
     NoCredentials,
     check_bindings,
-    hosted_execution,
 )
+from batten.hosting.databricks._composition import hosted_execution
 from batten.permissions import PermissionsError, Store
 from test_databricks_capabilities import (
     DurableStore,

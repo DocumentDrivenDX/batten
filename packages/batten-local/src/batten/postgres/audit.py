@@ -9,7 +9,12 @@ import json
 from collections.abc import Mapping
 from typing import Any, LiteralString, cast
 
-from batten.postgres import Component, ConnectionSource, Migration
+from batten.postgres import (
+    Component,
+    ConnectionSource,
+    Migration,
+    StoreUnavailable,
+)
 from psycopg import AsyncCursor, sql
 
 CREATE = (
@@ -44,6 +49,9 @@ INSERT = (
 __all__ = ["COMPONENT", "PostgresAudit"]
 
 
+MAY_APPEND = "SELECT has_table_privilege({table}, 'INSERT')"
+
+
 class PostgresAudit:
     """Appends a host's audit frames for one application (the family's scope). `append`
     returns only after the row is committed, and raises `StoreUnavailable` otherwise."""
@@ -52,6 +60,9 @@ class PostgresAudit:
         self._source, self._application = source, application
         self._insert = sql.SQL(cast("LiteralString", INSERT)).format(
             schema=sql.Identifier(source.settings.schema)
+        )
+        self._probe = sql.SQL(MAY_APPEND).format(
+            table=sql.Literal(f"{source.settings.schema}.audit_events")
         )
 
     async def append(self, frame: Mapping[str, object]) -> None:
@@ -69,3 +80,16 @@ class PostgresAudit:
             await cur.execute(self._insert, row)
 
         await self._source.run(work)
+
+    async def ready(self) -> bool:
+        """Whether the table answers and this host may still add to it. Adds nothing."""
+
+        async def work(cur: AsyncCursor[Any]) -> bool:
+            await cur.execute(self._probe)
+            row = await cur.fetchone()
+            return row is not None and row[0] is True
+
+        try:
+            return await self._source.run(work)
+        except StoreUnavailable:
+            return False

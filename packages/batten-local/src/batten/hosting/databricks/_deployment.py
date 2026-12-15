@@ -65,6 +65,9 @@ CAPABILITY_REQUIREMENTS = {
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 MAX_ARCHIVE = 4 * 1024 * 1024
+# Who owns the HTTP app (CONTRACT-004): Batten, or an application that embeds the host.
+STANDALONE, EMBEDDED = "standalone", "embedded"
+RENDERER = {STANDALONE: ("app.js", "app.css"), EMBEDDED: ()}
 
 
 def descriptor(root: Path, kind: str) -> tuple[bytes, dict[str, Any]]:
@@ -120,7 +123,7 @@ def installed_cohort(lakebase: bool = False) -> dict[str, str]:
 
 def check_cohort(cohort: object, data: DataBinding) -> None:
     if cohort != installed_cohort(data.pin is not None):
-        raise ValueError("unsupported standalone host profile")
+        raise ValueError("unsupported Databricks host profile")
 
 
 def app_data(
@@ -175,6 +178,7 @@ class Deployment:
     stores: StoresPlan | None = None
     data: DataBinding = field(default_factory=DataBinding)
     group_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    mode: str = STANDALONE
 
     @property
     def composed(self) -> bool:
@@ -303,7 +307,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     jobs_extras = {k: v for k, v in extras.items() if k in JOBS_REQUIREMENTS}
     composed = bool(app["hooks"] or set(extras) - set(JOBS_REQUIREMENTS))
     if (
-        host["mode"] != "standalone"
+        host["mode"] not in RENDERER
         or host["modules"]
         != [
             MODULE,
@@ -313,9 +317,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         or host["identity"] != IDENTITY
         or host["limits"] != {"bytes": 1_048_576, "items": 1000, "depth": 32}
     ):
-        raise ValueError("unsupported standalone host profile")
+        raise ValueError("unsupported Databricks host profile")
     count = 1 + len(jobs_extras)
-    _declared_bindings(host["bindings"], count, composed)
+    _declared_bindings(host["bindings"], count, composed or host["mode"] == EMBEDDED)
     resource, data = app_data(host, consumer, env)
     # Verify and parse the same bytes. Never extract or execute local archive members.
     archived = bounded(archive, MAX_ARCHIVE)
@@ -323,7 +327,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     release = pin(artifact.id, source)
     worker = bounded(directory / "worker.mjs", MAX_ARCHIVE)
     renderer = {
-        name: bounded(directory / name, MAX_ARCHIVE) for name in ("app.js", "app.css")
+        name: bounded(directory / name, MAX_ARCHIVE) for name in RENDERER[host["mode"]]
     }
     installation = bounded(directory / INSTALL_PLAN, MAX_ARCHIVE)
     pins = [release, pin("bundle", archived), pin(profile_of(command), worker)]
@@ -334,15 +338,12 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     doc = cast(dict[str, Any], parse_json(source.decode()))
     people = principals(env, doc["extensions"]["umf.app"])
     operations = tuple(command.value["operations"])
-    groups = group_roles(
-        env, {role["id"] for role in doc["extensions"]["umf.app"]["roles"]}
-    )
-    hooks = declared_hooks(app["hooks"], operations)
-    plan = _jobs_plan(
-        host["bindings"][1:count], jobs_extras, consumer, operations, people
-    )
+    bindings = host["bindings"]
+    plan = _jobs_plan(bindings[1:count], jobs_extras, consumer, operations, people)
     stores = check_declared(
-        set(extras), stores_plan(host["bindings"][count:], consumer, resource)
+        set(extras),
+        stores_plan(bindings[count:], consumer, resource),
+        embedded=host["mode"] == EMBEDDED,
     )
     settings = declared_settings(extras, command, stores)
     return Deployment(
@@ -358,11 +359,14 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         read_install_plan(command, installation),
         plan,
         settings,
-        hooks,
+        declared_hooks(app["hooks"], operations),
         grants,
         stores,
         data,
-        groups,
+        group_roles(
+            env, {role["id"] for role in doc["extensions"]["umf.app"]["roles"]}
+        ),
+        host["mode"],
     )
 
 
@@ -399,9 +403,9 @@ def _jobs_plan(
     return JobsPlan(jobs, schedules, prefix, run_as, resource)
 
 
-def _declared_bindings(bindings: object, count: int, composed: bool) -> None:
-    """The app-data binding, one per jobs requirement, and for a composed release one more:
-    the stores binding."""
-    allowed = {count, *([count + 1] if composed else [])}
+def _declared_bindings(bindings: object, count: int, stores: bool) -> None:
+    """The app-data binding, one per jobs requirement, and one more where a stores binding
+    has a use: in a composed release or an embedded host."""
+    allowed = {count, *([count + 1] if stores else [])}
     if not isinstance(bindings, list) or len(bindings) not in allowed:
         raise ValueError("exactly the declared bindings required")

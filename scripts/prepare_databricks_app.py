@@ -12,12 +12,15 @@ from batten.hosting.databricks._channels import profile_of
 from batten.hosting.databricks._deployment import (
     CAPABILITIES_MODULE,
     CAPABILITY_REQUIREMENTS,
+    EMBEDDED,
     IDENTITY,
     JOBS_MODULE,
     JOBS_REQUIREMENTS,
     MAX_ARCHIVE,
     MODULE,
+    RENDERER,
     REQUIREMENT,
+    STANDALONE,
     bounded,
     digest,
     installed_cohort,
@@ -143,8 +146,10 @@ def prepare(
     jobs_file: Path | None = None,
     capabilities_file: Path | None = None,
     data: DataBinding | None = None,
+    mode: str = STANDALONE,
 ) -> str:
-    """`data` selects the app-data provider (the prepared worker by DSN when omitted)."""
+    """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
+    `embedded` deployment has no renderer files: the application serves its own pages."""
     data = data or DataBinding()
     archive = bounded(bundle, MAX_ARCHIVE)
     artifact, command, _, source, grants = prepare_release(archive)
@@ -170,10 +175,7 @@ def prepare(
         release,
         pin("bundle", archive),
         pin(profile_of(command), bounded(folder / "worker.mjs", MAX_ARCHIVE)),
-        *(
-            pin(name, bounded(folder / name, MAX_ARCHIVE))
-            for name in ("app.js", "app.css")
-        ),
+        *(pin(name, bounded(folder / name, MAX_ARCHIVE)) for name in RENDERER[mode]),
         pin(INSTALL_PLAN, installation),
     ]
     consumer = pin(
@@ -210,7 +212,7 @@ def prepare(
             "host",
             {
                 "id": f"{artifact.id}.databricks-apps",
-                "mode": "standalone",
+                "mode": mode,
                 "modules": [
                     MODULE,
                     *([JOBS_MODULE] if extras else []),
@@ -288,6 +290,12 @@ def main() -> None:
         help='JSON {"provider": ..., "settings": ...} for the app-data binding '
         "(Lakebase or the TablePort provider); default is the prepared worker by DSN",
     )
+    parser.add_argument(
+        "--embedded",
+        action="store_true",
+        help="for an application that embeds the host and serves its own pages; "
+        "the stores in --capabilities must list audit",
+    )
     args = parser.parse_args()
     chosen = None
     if args.data_binding is not None:
@@ -303,6 +311,7 @@ def main() -> None:
             args.jobs,
             args.capabilities,
             chosen,
+            EMBEDDED if args.embedded else STANDALONE,
         )
     )
 

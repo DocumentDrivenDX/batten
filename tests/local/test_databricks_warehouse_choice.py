@@ -20,9 +20,10 @@ from batten.contracts import (
 )
 from batten.governed.databricks import DatabricksSql
 from batten.hosting.databricks import _deployment
-from batten.hosting.databricks.__main__ import call_in_scope
-from batten.hosting.databricks._capabilities import DatabricksBindings, hosted_execution
+from batten.hosting.databricks._capabilities import DatabricksBindings
+from batten.hosting.databricks._composition import hosted_execution
 from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._routes import call_in_scope
 from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.hosting.local.artifacts import LocalObservations
 from batten.permissions import PermissionsError, Store

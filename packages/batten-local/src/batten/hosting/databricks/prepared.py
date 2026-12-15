@@ -3,21 +3,18 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import cast
-from urllib.parse import urlsplit
 
 from batten.asgi import OperationIngress
 from batten.contracts import Actor
 from batten.runtime import Host
 from starlette.applications import Starlette
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import BaseRoute, Route
 
-from ._gate import RequestGate
+from ._gate import NO_STORE, RequestGate
+from ._serving import hostname_of
 from .identity import DatabricksPersonIdentities
-
-_HEADERS = {"cache-control": "no-store", "x-content-type-options": "nosniff"}
 
 
 def create_app(
@@ -30,9 +27,7 @@ def create_app(
     additional_routes: tuple[BaseRoute, ...] = (),
 ) -> Starlette:
     """Mount operation and extension routes behind the same verified person gate."""
-    url = urlsplit(origin)
-    if url.scheme != "https" or not url.hostname or origin != f"https://{url.hostname}":
-        raise ValueError("expected canonical Databricks Apps HTTPS origin")
+    hostname = hostname_of(origin)
     if host.services.identity is not identities or not identities.verifies_tokens:
         raise ValueError("the prepared host must use the request gate's token verifier")
     operations = OperationIngress(host, max_body_bytes, api_digest=api_digest)
@@ -54,8 +49,14 @@ def create_app(
             *additional_routes,
         ],
     )
-    gate = RequestGate(identities, url.hostname, origin, app, _HEADERS)
-    app.add_middleware(BaseHTTPMiddleware, dispatch=gate)
+    app.add_middleware(
+        RequestGate,
+        identities=identities,
+        hostname=hostname,
+        origin=origin,
+        log=lambda: host.services.observations,
+        headers=NO_STORE,
+    )
     return app
 
 
