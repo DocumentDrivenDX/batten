@@ -127,7 +127,7 @@ async def test_a_refused_attempt_is_audited_with_the_status_it_answers(
         reply = await attempt()
         assert (reply.status, reply.json()) == (http, {"status": status, "code": code})
         frames = [f[3] for f in lab.log.frames if f[1] == "transfer:attach"]
-        assert frames == [status]
+        assert frames == [status] and lab.log.codes[-1] == code
         lab.log.failing = "transfer:"
         reply = await attempt()
         assert (reply.status, reply.json()["code"]) == (503, "capture_unavailable")
@@ -186,6 +186,11 @@ async def test_the_origin_session_and_page_actor_are_checked_first(lab: Lab) -> 
     assert foreign.status == 403
     assert (await lab.get("none", token)).status == 403
     assert (await lab.get(alex, token, **{"x-batten-actor": "blake"})).status == 409
+    refused = [f for f in lab.log.frames if f[1] == "identity:refused"]
+    assert [(f[0], f[3]) for f in refused] == [
+        ("unauthenticated", "no_session"),
+        ("alex", "actor_changed"),
+    ]
     assert (await lab.get(alex, token)).body == BODY
 
 

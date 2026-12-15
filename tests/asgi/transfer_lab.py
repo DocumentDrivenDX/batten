@@ -26,6 +26,7 @@ from batten.contracts import (
     Operation,
     OperationCall,
     OperationOutcome,
+    audit_facts,
 )
 from batten.runtime import Host, create_host
 from batten.storage import Limits
@@ -62,6 +63,7 @@ class People(LocalIdentities):
 class Log:
     def __init__(self) -> None:
         self.frames: list[tuple[str, str, str, str]] = []
+        self.codes: list[str | None] = []
         self.failing = ""
 
     @asynccontextmanager
@@ -75,6 +77,8 @@ class Log:
     ) -> None:
         if self.failing and operation.startswith(self.failing):
             raise RuntimeError("fabricated audit outage")
+        facts = audit_facts()
+        self.codes.append(facts.code if facts else None)
         self.frames.append((actor.subject, operation, invocation, status))
 
 

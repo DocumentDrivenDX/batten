@@ -106,9 +106,10 @@ Rules:
 8. A transfer runs under its issuing operation's time limit and holds one of the host's scopes.
 9. Audit records `transfer:<operation>` once for each attempt: `started`, or the status of a
    refusal before any byte moves (`denied`, `invalid` for a media type, `unavailable` when no scope
-   is free). After `started`, the storage frames of the same request id say how it ended. No frame
+   is free) with its code. After `started`, the storage frames of the same request id say how it ended. No frame
    carries a token, key or filename. If the `transfer` frame cannot be written, nothing moves and
-   the answer is `unavailable` with code `capture_unavailable`.
+   the answer is `unavailable` with code `capture_unavailable`. A missing session or
+   a changed actor is recorded as `identity:refused`, as for operations (CONTRACT-001).
 
 | Transfer outcome | HTTP | Status |
 | --- | --- | --- |

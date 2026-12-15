@@ -7,10 +7,18 @@ import re
 import secrets
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import quote
 
-from batten.contracts import Actor, ArtifactRef, ExecutionScope, OperationCall
+from batten.contracts import (
+    Actor,
+    ArtifactRef,
+    AuditFacts,
+    ExecutionScope,
+    OperationCall,
+    audit_facts,
+    audited,
+)
 from batten.runtime import Host
 from batten.storage import Absent, ObjectStore, StorageContext, StorageError
 from starlette.requests import Request
@@ -18,6 +26,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 from starlette.types import Message, Receive, Scope, Send
 
+from ._denials import IngressDenials
 from ._ports import LocalSessions
 
 TOKEN_HEADER = "x-batten-transfer"
@@ -168,6 +177,7 @@ class _Endpoint:
     ) -> None:
         self._transfers, self._host = transfers, host
         self._sessions, self._stores = sessions, stores
+        self._denials = IngressDenials(host.services.observations)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         request = Request(scope, receive)
@@ -202,9 +212,11 @@ class _Endpoint:
     async def _serve(self, request: Request, send: Send) -> Response | None:
         actor = self._sessions.resolve(request.cookies.get("batten_local"))
         if actor is None:
+            await self._denials.refuse("no_session")
             return _refusal("denied", 403, "denied")
         sent_for = request.headers.getlist("x-batten-actor")
         if sent_for and sent_for != [actor.subject]:
+            await self._denials.refuse("actor_changed", actor)
             return JSONResponse({"status": "actor_changed"}, status_code=409)
         ticket = self._transfers.take(request.headers.get(TOKEN_HEADER, ""))
         if ticket is None or not await self._permitted(actor, ticket, request):
@@ -271,21 +283,29 @@ class _Endpoint:
     async def _refused(
         self, actor: Actor, ticket: _Ticket | None, status: str, http: int, code: str
     ) -> Response:
-        if not await self._audit(actor, ticket, status):
+        if not await self._audit(actor, ticket, status, code):
             return _refusal("unavailable", 503, "capture_unavailable")
         return _refusal(status, http, code)
 
-    async def _audit(self, actor: Actor, ticket: _Ticket | None, status: str) -> bool:
+    async def _audit(
+        self,
+        actor: Actor,
+        ticket: _Ticket | None,
+        status: str,
+        code: str | None = None,
+    ) -> bool:
         """The admission frame; the storage frames of the same request id say how it ended."""
         try:
-            async with asyncio.timeout(self._host.config.timeout_seconds):
-                await self._host.services.observations.capture(
-                    actor,
-                    f"transfer:{ticket.operation if ticket else 'unknown'}",
-                    ticket.request_id if ticket else secrets.token_hex(16),
-                    status,
-                    bool(ticket and ticket.upload),
-                )
+            facts = replace(audit_facts() or AuditFacts(), code=code)
+            with audited(facts):
+                async with asyncio.timeout(self._host.config.timeout_seconds):
+                    await self._host.services.observations.capture(
+                        actor,
+                        f"transfer:{ticket.operation if ticket else 'unknown'}",
+                        ticket.request_id if ticket else secrets.token_hex(16),
+                        status,
+                        bool(ticket and ticket.upload),
+                    )
         except Exception:
             return False
         return True

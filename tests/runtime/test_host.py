@@ -273,7 +273,10 @@ def limited(
     declared: float | None, ceiling: float | None, *, timeout: float = 0.05
 ) -> tuple[Host, Execution]:
     execution = Execution()
-    operations = (Operation("read", False, timeout_seconds=declared), Operation("write", True))
+    operations = (
+        Operation("read", False, timeout_seconds=declared),
+        Operation("write", True),
+    )
     return Host(
         HostConfig(ARTIFACT, operations, 2, timeout, max_operation_seconds=ceiling),
         HostServices(Identity(), Observations(), execution, "owned"),
