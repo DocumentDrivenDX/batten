@@ -35,6 +35,8 @@ AGENTS = {"agents": [{
 
 
 class Host:
+    entitlements = None
+
     async def invoke_scoped(self, call):
         raise AssertionError("no tools are declared")
 
