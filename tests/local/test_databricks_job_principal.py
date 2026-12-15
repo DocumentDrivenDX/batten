@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -29,6 +30,13 @@ def unreachable() -> str:
     raise OSError("https://workspace.example.org refused dapi-fabricated")
 
 
+def misconfigured() -> str:
+    raise ValueError(
+        "default auth: cannot configure: host=https://workspace.example.org,"
+        " token=dapi-fabricated"
+    )
+
+
 @pytest.mark.parametrize(
     "signed_in,message",
     [
@@ -36,6 +44,7 @@ def unreachable() -> str:
         (lambda: "ffffffff-1111-2222-3333-444455556666", "does not run as"),
         (lambda: "", "does not run as"),
         (unreachable, "did not say who this job runs as"),
+        (misconfigured, "did not say who this job runs as"),
     ],
 )
 def test_a_process_that_is_not_the_principal_is_refused_before_any_effect(
@@ -54,7 +63,8 @@ def test_a_process_that_is_not_the_principal_is_refused_before_any_effect(
     assert command.job_command(argv) == 2
     printed = capsys.readouterr()
     assert message in printed.err and printed.out == ""
-    assert PERSON not in printed.err and "dapi" not in printed.err
+    for private in (PERSON, "dapi", "workspace.example.org"):
+        assert private not in printed.err
     assert not (tmp_path / "audit").exists()
 
 
@@ -63,3 +73,11 @@ async def test_the_bound_principal_passes_in_either_case(tmp_path: Path) -> None
     deployment: Deployment = load(directory, archive, approval)
     assert deployment.jobs is not None
     await check_principal(deployment.jobs, SP_ID.upper)
+
+
+def test_a_missing_sdk_is_named(
+    argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setitem(sys.modules, "databricks.sdk", None)
+    assert command.job_command(argv) == 2
+    assert "databricks-sdk is needed" in capsys.readouterr().err

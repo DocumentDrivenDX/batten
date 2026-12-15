@@ -16,13 +16,17 @@ SignedIn = Callable[[], str]
 SECONDS = 30.0
 
 
+class SdkMissing(ValueError):
+    """The one failure to ask that says what is wrong: Batten wrote its text."""
+
+
 def workspace_user() -> str:
     """The workspace's own answer for this process's credentials: a person's email, or a
     service principal's application id."""
     try:
         from databricks.sdk import WorkspaceClient
     except ImportError:
-        raise ValueError(
+        raise SdkMissing(
             "databricks-sdk is needed to check who the job runs as;"
             " install novirhyza-batten-local[lakebase]"
         ) from None
@@ -42,9 +46,9 @@ async def check_principal(plan: JobsPlan, signed_in: SignedIn) -> None:
     try:
         async with asyncio.timeout(SECONDS):
             found = await asyncio.to_thread(signed_in)
-    except ValueError:
+    except SdkMissing:
         raise
-    except Exception:
+    except Exception:  # the SDK's own ValueError names the host and how it signs in
         raise ValueError("the workspace did not say who this job runs as") from None
     if found.casefold() != application_id(plan).casefold():
         raise ValueError(
