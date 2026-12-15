@@ -186,9 +186,14 @@ fixed:
 | `read_session`, `read_call_payload`, `call_model`, `retrieve`, `call_tool`, `approve`, `resume`, any other | `held_action` from the settings, default `read` |
 | `dispatch` | `held_action` on each held resource, then the operation's declared action on the record (below) |
 
-A refusal here is a Tether policy refusal, so it reads `policy_denied`, or `policy_unavailable` when
-the check failed. **Revoking the held scope therefore always shows as `policy_denied`**, at the
-next gate, which is the next model step or tool call.
+How a refusal reads depends on the gate that detects it:
+- **At a policy gate** (every Tether action, including `call_tool`), it reads `policy_denied`, or
+  `policy_unavailable` when the check failed.
+- **At dispatch** (the provider's `before_call`, after Tether's `call_tool` gate), it reads
+  `x.batten.denied`, or `x.batten.policy_unavailable` when the check raised.
+
+A revoked held scope is normally detected at the next policy gate, but it can first be detected at
+dispatch. Either way the audit frame carries `not_entitled`.
 
 **The record, at dispatch only.** For a tool whose operation declares `resource`, the check:
 1. reads the id from the arguments;
@@ -254,8 +259,11 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
      invoked;
    - a tool call on an item in `A` that has a deny row of its own is refused at dispatch with
      `x.batten.denied` (audit `excluded`), while the session goes on.
-7. **Held-scope revocation.** After the allow row on `A` is removed, the next gate (a model step or
-   a tool call) is refused `policy_denied`, and the audit frame carries `not_entitled`.
+7. **Held-scope revocation.** After the allow row on `A` is removed:
+   - the next policy gate (a model step, or Tether's `call_tool` gate) is refused `policy_denied`;
+   - a revocation first detected at dispatch (removed after the `call_tool` gate passed, before
+     `before_call`) is refused `x.batten.denied`, and nothing is invoked;
+   - in both cases the audit frame carries `not_entitled`.
 8. **Subject kinds.** A person whose subject equals the id of a group with an allow row is refused
    `not_entitled`.
 9. **Plain call.** The same operation called from the browser, with no held scope, is decided by
