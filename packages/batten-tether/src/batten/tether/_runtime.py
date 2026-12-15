@@ -46,12 +46,14 @@ from ._provider import BattenProvider
 from ._session import Held, HeldScopes, SessionClient, checked
 from ._span import Attributes
 from ._states import Fact, States, state_digest
-from ._store import STORE_ACTOR
+from ._store import STORE_ACTOR, TURN_ENTRIES, turn_entries
 from ._tools import InvokingHost, operation_tools
 
 LOOKUP_ENTRIES = (100, 10_000)
 """The first fits a turn with one tool call. The second is as many changes as Tether keeps
 for a follower to replay."""
+VOLATILE_ENTRIES = 1_000
+"""What Tether's process-only store reads, which nothing can raise."""
 
 
 @dataclass(frozen=True)
@@ -64,7 +66,8 @@ class AgentBindingConfig:
     single-process and volatile. `context` holds Tether's model limits per alias.
 
     `client_limits.max_lookup_entries` is how many stored entries one turn may have for its
-    result to be read, from 100 to 10,000. Give `agent_store` the same `client_limits`."""
+    result to be read, from 100 to 10,000: 2,000 when not set, or 1,000 with the process-only
+    store, which reads no more. Give `agent_store` the same `client_limits`."""
 
     context: ContextConfig
     estimator: TokenEstimator
@@ -169,6 +172,11 @@ class AgentRuntime:
         scopes = HeldScopes()
         policy = BattenPolicy(actors, guard, authorize, scopes)
         storage = binding.storage if binding.storage is not None else VolatileSettings()
+        default = VOLATILE_ENTRIES if binding.storage is None else TURN_ENTRIES
+        entries = turn_entries(binding.client_limits, default)
+        client_limits = binding.client_limits.model_copy(
+            update={"max_lookup_entries": entries}
+        )
         settings_ = ClientSettings(
             model=AliasModel(
                 model,
@@ -180,7 +188,7 @@ class AgentRuntime:
             ),
             storage=storage,
             policy=policy,
-            client_limits=binding.client_limits,
+            client_limits=client_limits,
             model_limits=binding.model_limits,
             context_config=binding.context,
             estimator=binding.estimator,
@@ -197,7 +205,7 @@ class AgentRuntime:
         )
         opened = await ClientHost.from_ports(settings_, ports=ports)
         try:
-            await _check_store(opened.store, binding.client_limits.max_lookup_entries)
+            await _check_store(opened.store, entries)
         except BaseException:
             await opened.aclose()
             raise

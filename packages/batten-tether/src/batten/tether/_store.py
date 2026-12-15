@@ -42,11 +42,21 @@ GRANTS: tuple[LiteralString, ...] = (
     "REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {schema} FROM PUBLIC",
     "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {schema} TO {role}",
 )
+TURN_ENTRIES = 2_000
+"""What an operator who sets no `max_lookup_entries` gets. A turn of the default `max_steps` with
+one tool call in each step stores about 1,640 entries; Tether's own default is 1,000."""
 MAX_LIFETIME_S = 2_700  # under the one-hour Lakebase token
 MAX_IDLE_S = 300
 MAX_ROLE_BYTES = 63
 Password = Callable[[], Awaitable[str]]
 FailureCode = Callable[[Exception], str]
+
+
+def turn_entries(limits: ClientLimits | None, default: int = TURN_ENTRIES) -> int:
+    """The operator's `max_lookup_entries`, or `default` when they set none."""
+    if limits is None or "max_lookup_entries" not in limits.model_fields_set:
+        return default
+    return limits.max_lookup_entries
 
 
 def _schema(value: str) -> str:
@@ -250,12 +260,13 @@ async def agent_store(
 ) -> AsyncGenerator[PostgresResources]:
     """Run as the runtime role: open the provisioned store, verifying its revision; it never
     migrates. Pass `resources.storage` as `AgentBindingConfig.storage`, and the same
-    `client_limits` here as there: the store's `page_limit` is raised to what they read."""
+    `client_limits` here as there: the store's `page_limit` is raised to what they read.
+    `limits` without `client_limits` are used as they are."""
     from tether.client.postgres import PostgresResources, StorageLimits
 
-    if client_limits is not None:
+    if limits is None or client_limits is not None:
         limits = limits or StorageLimits()
-        entries = max(limits.page_limit, client_limits.max_lookup_entries)
+        entries = max(limits.page_limit, turn_entries(client_limits))
         limits = limits.model_copy(update={"page_limit": entries})
 
     schema, profile = _schema(schema), _profile(lakebase_endpoint)

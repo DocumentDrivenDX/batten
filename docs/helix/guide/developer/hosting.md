@@ -339,7 +339,8 @@ carry a `traceparent` of their own, so a service that records it can be matched 
 
 ### Let an agent take longer turns
 
-Tether reads a turn's result from its stored entries, at most `max_lookup_entries` of them. A turn
+Tether reads a turn's result from its stored entries, at most `max_lookup_entries` of them: 2,000
+unless you set it. That fits the default `max_steps` with one tool call in each step. A turn
 past that does its work, but the API answers 500 when its result is read. Each step stores more
 entries than the one before. With one tool call in each step, measured on a small fabricated turn:
 
@@ -348,6 +349,8 @@ entries than the one before. With one tool call in each step, measured on a smal
 | 13 | 899 | 0.35 MB |
 | 14 | 1,008 | 0.39 MB |
 | 19 (the default `max_steps` of 20) | 1,643 | 0.62 MB |
+| 19, two calls in each step | 2,327 | 0.85 MB |
+| 19, three calls in each step | 3,011 | 1.09 MB |
 | 40 | 5,948 | 2.1 MB |
 
 Raise it in the operator's binding, up to 10,000:
@@ -359,7 +362,8 @@ ClientLimits(max_lookup_entries=3_000, max_read_bytes=2 * 1024 * 1024)
 Batten raises nothing else with it, so check these too:
 
 - `client_limits.max_read_bytes` bounds the bytes of the same read (1 MiB in Tether). Entries about as
-  small as those above reach it near 2,700. The store reads at most 4 MiB at once, whatever you set.
+  small as those above reach it near 2,700, and near 2,400 when names and ids are long. The
+  messages of the result, tool results included, must fit in the same number of bytes. The store reads at most 4 MiB at once, whatever you set.
 - A follower can replay the last 10,000 changes of a person, across their sessions. A turn makes nearly
   one change for each entry, so a follower that reconnects late in a very long turn may have to
   read the session again.
