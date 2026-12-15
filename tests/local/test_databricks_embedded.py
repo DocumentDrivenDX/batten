@@ -154,6 +154,7 @@ def test_the_application_keeps_its_routes_and_batten_checks_every_one(
         assert home.text.endswith("<p>person@example.org")
         assert "content-security-policy" not in home.headers  # the pages are its own
         assert signed_in.get("/api/session").json()["actor"]["roles"] == ["member"]
+        assert signed_in.get("/api/credentials").json() == {"purposes": {}}
         assert signed_in.post("/api/operations/submit", json=CHANGE).status_code == 200
         assert signed_in.post("/submit").json() == {"status": "succeeded"}
         assert signed_in.post("/api/operations/submit", content=b"{").status_code == 400

@@ -106,6 +106,7 @@ ENVIRONMENT_INPUTS = {
         "BATTEN_LEDGER_KEY",
         "BATTEN_MANIFEST_AUTHORS",
         "BATTEN_IDENTITY_VERIFICATION",
+        "BATTEN_PERSON_TOKEN_SECONDS",
         "DATABRICKS_HOST",
     },
     "batten.hosting.databricks._permissions_cli": {

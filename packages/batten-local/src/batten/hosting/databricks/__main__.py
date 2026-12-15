@@ -30,6 +30,7 @@ from ._capabilities import (
     with_ledger,
     with_realtime,
 )
+from ._credentials import CEILING_SECONDS
 from ._data_commands import data_commands, provision_arguments, provision_command
 from ._deployment import STANDALONE, Deployment
 from ._environment import (
@@ -38,6 +39,7 @@ from ._environment import (
     authors_from_environment,
     key_from_environment,
     origin_from_environment,
+    token_seconds_from_environment,
     verifier_from_environment,
 )
 from ._gate import RequestGate
@@ -47,7 +49,7 @@ from ._platform_cli import platform_command
 from ._realtime import host_built_route, realtime_route
 from ._receipts_cli import receipts_prune_command
 from ._relational import ConnectionBudget, connection_for, provisioning_connection
-from ._routes import operation_reply, session_reply
+from ._routes import credentials_reply, operation_reply, session_reply
 from ._serving import Limits, Serving, draining, hostname_of
 from ._stage import stage
 from ._stores import (
@@ -100,6 +102,11 @@ async def session(request: Request) -> Response:
     return session_reply(request.app.state.identities, request)
 
 
+async def credentials(request: Request) -> Response:
+    state = request.app.state
+    return credentials_reply(state.identities, request, state.purposes)
+
+
 async def invoke(request: Request) -> Response:
     state = request.app.state
     return await operation_reply(state.host, request, state.scoped)
@@ -116,6 +123,7 @@ def app_routes(
         Route("/", index),
         Route("/assets/{name}", asset),
         Route("/api/session", session),
+        Route("/api/credentials", credentials),
         Route("/api/operations/{operation}", invoke, methods=["POST"]),
     ]
     if bindings is not None and bindings.realtime is not None:
@@ -135,6 +143,7 @@ def create_app(
     authors: tuple[str, ...] = (),
     store_connections: int = 8,
     agent_connections: int = 4,
+    token_seconds: float = CEILING_SECONDS,
 ) -> Starlette:
     """The deployed app. A deployment that declares hooks or capability settings needs
     `bindings` with a durable permission ledger, or this refuses to build. With a `verifier`,
@@ -143,11 +152,12 @@ def create_app(
     A stores binding with `permissions` builds the ledger and needs `ledger_key`; `authors`
     are recorded on every request the host submits. `store_connections` is the size of the
     stores' pool and `agent_connections` of the agent store's, when the binding names an
-    agent schema; `database` carries the limit for the application's own calls."""
+    agent schema; `database` carries the limit for the application's own calls.
+    `token_seconds` is the longest a person's own token is held for one request."""
     hostname = hostname_of(origin)
     if deployment.mode != STANDALONE:
         raise ValueError("an embedded deployment is served by its own application")
-    identities = DatabricksIdentities(deployment, verifier)
+    identities = DatabricksIdentities(deployment, verifier, token_ceiling=token_seconds)
     serving = Serving(
         deployment,
         database,
@@ -156,7 +166,7 @@ def create_app(
         bindings,
         ledger_key,
         authors,
-        Limits(store_connections, agent_connections),
+        Limits(store_connections, agent_connections, token_seconds=token_seconds),
     )
     given = serving.bindings
 
@@ -174,6 +184,7 @@ def create_app(
                 )
             )
             app.state.host, app.state.scoped = started.host, deployment.composed
+            app.state.purposes = started.purposes
             yield
 
     app = Starlette(
@@ -350,6 +361,7 @@ def main() -> None:
                 authors=authors_from_environment(),
                 store_connections=budget.stores,
                 agent_connections=budget.agents,
+                token_seconds=token_seconds_from_environment(),
             )
             uvicorn.run(
                 app,

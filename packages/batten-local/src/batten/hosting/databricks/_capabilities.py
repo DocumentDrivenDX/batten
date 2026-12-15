@@ -248,6 +248,21 @@ async def notifications(
     )
 
 
+def person_purposes(
+    deployment: Deployment, bindings: DatabricksBindings | None
+) -> frozenset[str]:
+    """What the release uses a signed-in person's own token for (`_credentials.SCOPES`)."""
+    if bindings is None:
+        return frozenset()
+    found: set[str] = set()
+    if "governed_data" in deployment.settings and bindings.governed is not None:
+        found.add("governed")
+    stores = {} if bindings.storage is None else bindings.storage.resources
+    if any(getattr(s, "credential_mode", None) == "person" for s in stores.values()):
+        found.add("files")
+    return frozenset(found)
+
+
 def one_broker(deployment: Deployment, bindings: DatabricksBindings) -> None:
     """Realtime comes from the operator or from the stores binding, never both."""
     plan = deployment.stores

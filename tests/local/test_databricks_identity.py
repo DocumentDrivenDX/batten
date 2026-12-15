@@ -19,8 +19,6 @@ from batten.hosting.databricks._environment import verification_from
 from batten.hosting.databricks._gate import RequestGate
 from batten.hosting.databricks.identity import (
     DatabricksIdentities,
-    ForwardedCredentials,
-    TokenVault,
     TokenVerifier,
     WorkspaceMe,
 )
@@ -317,26 +315,6 @@ async def test_a_duplicated_token_header_holds_nothing(deployment: Deployment) -
     pairs = headers(extra=((b"x-forwarded-access-token", b"other"),))
     assert (await call(app, pairs))[0] == 200
     assert seen[0]["credential"] is None
-
-
-def test_the_vault_hands_the_token_to_one_person_and_expires() -> None:
-    now = [100.0]
-    vault = TokenVault(ttl_seconds=30.0, clock=lambda: now[0])
-    credentials = ForwardedCredentials(vault)
-    assert (
-        repr(vault) == "TokenVault()" and repr(credentials) == "ForwardedCredentials()"
-    )
-    with vault.hold(PERSON, TOKEN):
-        assert TOKEN not in repr(vault)
-        assert vault.token_for(PERSON) == TOKEN
-        assert vault.token_for(replace(PERSON, session="9@9")) is None
-        assert vault.token_for(replace(PERSON, kind="batch")) is None
-        now[0] = 130.0
-        assert vault.token_for(PERSON) is None
-    now[0] = 100.0
-    assert vault.token_for(PERSON) is None
-    with vault.hold(PERSON, None):
-        assert vault.token_for(PERSON) is None
 
 
 def verifier(

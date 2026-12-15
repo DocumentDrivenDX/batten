@@ -37,6 +37,14 @@ async def operation_reply(host: Host, request: Request, scoped: bool) -> Respons
     return JSONResponse(asdict(result), status_code=STATUSES.get(result.status, 200))
 
 
+def credentials_reply(
+    identities: DatabricksPersonIdentities, request: Request, purposes: frozenset[str]
+) -> Response:
+    """What the host uses this person's token for, and whether the token has the scope."""
+    actor = cast(Actor, request.state.actor)
+    return JSONResponse({"purposes": identities.credentials.scopes(actor, purposes)})
+
+
 def session_reply(identities: DatabricksPersonIdentities, request: Request) -> Response:
     actor = cast(Actor, request.state.actor)
     return JSONResponse({"actor": identities.effective_people[actor.subject]})

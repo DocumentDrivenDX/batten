@@ -46,12 +46,18 @@ from ._environment import (
     authors_from_environment,
     key_from_environment,
     origin_from_environment,
+    token_seconds_from_environment,
     verifier_from_environment,
 )
 from ._gate import NO_STORE, RequestGate
 from ._realtime import realtime_route
 from ._relational import ConnectionBudget, connection_for
-from ._routes import call_in_scope, operation_reply, session_reply
+from ._routes import (
+    call_in_scope,
+    credentials_reply,
+    operation_reply,
+    session_reply,
+)
 from ._server import DrainingServer
 from ._serving import Limits, Running, Serving, end_streams, hostname_of
 from .identity import DatabricksIdentities, TokenVerifier
@@ -121,7 +127,10 @@ class EmbeddedHost:
         if not liveness.startswith("/") or liveness == "/":
             raise ValueError("invalid liveness path")
         self._origin, self._hostname = origin, hostname_of(origin)
-        self._identities = DatabricksIdentities(deployment, verifier)
+        limits = limits or Limits()
+        self._identities = DatabricksIdentities(
+            deployment, verifier, token_ceiling=limits.token_seconds
+        )
         self._serving = Serving(
             deployment,
             database,
@@ -130,7 +139,7 @@ class EmbeddedHost:
             bindings,
             ledger_key,
             authors,
-            limits or Limits(),
+            limits,
         )
         self._liveness, self._keepalive = liveness, realtime_keepalive
         self._gated = self._draining = False
@@ -161,7 +170,11 @@ class EmbeddedHost:
             bindings=bindings,
             ledger_key=key_from_environment(admitted),
             authors=authors_from_environment(),
-            limits=Limits(budget.stores, budget.agents),
+            limits=Limits(
+                budget.stores,
+                budget.agents,
+                token_seconds=token_seconds_from_environment(),
+            ),
         )
 
     def gate(self, app: ASGIApp) -> ASGIApp:
@@ -208,6 +221,7 @@ class EmbeddedHost:
         routes: list[BaseRoute] = [
             Route("/session", self._session),
             Route("/readiness", self._readiness),
+            Route("/credentials", self._credentials),
             Route("/operations/{operation}", self._operation, methods=["POST"]),
         ]
         live = started.live
@@ -223,8 +237,8 @@ class EmbeddedHost:
         return Router(routes)
 
     async def api(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Batten's own routes, to mount: `session`, `readiness`, `operations/<operation>`
-        and, with declared channels, `realtime/<channel>`."""
+        """Batten's own routes, to mount: `session`, `credentials`, `readiness`,
+        `operations/<operation>` and, with declared channels, `realtime/<channel>`."""
         router = self._router
         if router is None or "actor" not in scope.get("state", {}):
             await JSONResponse(UNAVAILABLE, status_code=503)(scope, receive, send)
@@ -233,6 +247,9 @@ class EmbeddedHost:
 
     async def _session(self, request: Request) -> Response:
         return session_reply(self._identities, request)
+
+    async def _credentials(self, request: Request) -> Response:
+        return credentials_reply(self._identities, request, self._open().purposes)
 
     async def _readiness(self, request: Request) -> Response:
         found = await self.readiness()

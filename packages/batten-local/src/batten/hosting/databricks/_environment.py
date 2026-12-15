@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment, load
 from ._stores import ledger_key, needs_key
 from .identity import TokenVerifier, WorkspaceMe
@@ -48,6 +49,17 @@ def verifier_from_environment() -> TokenVerifier | None:
     return verification_from(
         os.environ["BATTEN_IDENTITY_VERIFICATION"], os.environ["DATABRICKS_HOST"]
     )
+
+
+def token_seconds_from_environment() -> float:
+    """The longest a person's token is held for one request; 900 seconds when unset."""
+    try:
+        raw = os.environ["BATTEN_PERSON_TOKEN_SECONDS"]
+    except KeyError:
+        return CEILING_SECONDS
+    if not raw.isascii() or not raw.isdecimal() or not 0 < int(raw) <= 3600:
+        raise ValueError("BATTEN_PERSON_TOKEN_SECONDS must be from 1 to 3600")
+    return float(raw)
 
 
 def origin_from_environment() -> str:
