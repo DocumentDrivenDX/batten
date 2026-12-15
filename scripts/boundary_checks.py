@@ -144,8 +144,21 @@ ENVIRONMENT_INPUTS = {
         "DATABRICKS_HOST",
         "BATTEN_PLATFORM_DATABASE_URL",
     },
-    "batten.hosting.local._otlp": {"BATTEN_OTLP_ENDPOINT", "BATTEN_OTLP_HEADERS"},
+    "batten.hosting.local._otlp": {
+        "BATTEN_OTLP_ENDPOINT",
+        "BATTEN_OTLP_HEADERS",
+        "BATTEN_OTLP_PROTOCOL",
+    },
     "batten.hosting.databricks._receipts_cli": {"BATTEN_PROVISION_DATABASE_URL"},
+}
+
+WHOLE_ENVIRONMENT = {
+    # The launcher reads no variable by name: it forwards its own environment, whole, to
+    # the fixture processes it starts.
+    ("scripts.note_task_gate.catalog_apps_launcher", "os.environ"),
+    # Serverless jobs start with no environment, so this module sets the variables of its
+    # own closed `NAMES` list from the task's parameters, once, before anything reads them.
+    ("batten.hosting.databricks._job_settings", "os.environ"),
 }
 
 
@@ -192,10 +205,7 @@ def effects(tree: ast.AST, name: str) -> None:
             if (
                 text in {"sys.path", "os.environ", "os.getenv"}
                 and node not in deployment_inputs
-                # The launcher reads no variable by name: it forwards its own environment,
-                # whole, to the fixture processes it starts.
-                and (name, text)
-                != ("scripts.note_task_gate.catalog_apps_launcher", "os.environ")
+                and (name, text) not in WHOLE_ENVIRONMENT
             ):
                 raise ValueError(f"{name}: ambient configuration/path mutation")
 

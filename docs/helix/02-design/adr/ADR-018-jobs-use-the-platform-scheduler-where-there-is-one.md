@@ -82,8 +82,10 @@ signed in, cannot.
   It asks the workspace who it is signed in as and refuses, before it opens the database or
   records anything, unless that is the bound service principal. A person who runs the command
   or owns the job is refused, so the record never names a principal that did not act. The
-  printed job definitions set `run_as` to that principal. It has not run as a service
-  principal on a workspace.
+  printed job definitions set `run_as` to that principal. It ran as one on the dev workspace
+  on 2026-12-15, started by hand and by the schedule.
+- The printed definitions carry the approved, non-secret settings as task parameters, because
+  serverless compute has no environment variables. A secret is refused there.
 
 **Drift signals to watch**: a second store implementation whose tests differ from the
 shared suite; a backend that re-executes `interrupted` runs.

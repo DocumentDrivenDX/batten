@@ -5,7 +5,8 @@ grants the runtime role what a running host needs; the runtime role opens the st
 migrates or owns anything. Recovery after a restart runs as the runtime role
 (`PostgresResources.recover_owner`).
 
-`password` is asked for a fresh credential on every new connection, so a token that lives an hour
+`failure_code` turns the error of a failed connection into the code of `AgentStoreUnavailable`;
+without it the code is the SQLSTATE. `password` is asked for a fresh credential on every new connection, so a token that lives an hour
 never outlives its place in the pool. `lakebase_endpoint` says the server is that Lakebase
 endpoint: Tether refuses a server whose durability settings are not the ones it expects, and
 Lakebase's differ from a plain PostgreSQL's because its storage layer makes writes durable."""
@@ -15,7 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
-from typing import TYPE_CHECKING, Any, LiteralString
+from typing import TYPE_CHECKING, Any, LiteralString, NoReturn
 
 from tether.client import Actor, CommitUnknown, StoreError
 
@@ -45,6 +46,7 @@ MAX_LIFETIME_S = 2_700  # under the one-hour Lakebase token
 MAX_IDLE_S = 300
 MAX_ROLE_BYTES = 63
 Password = Callable[[], Awaitable[str]]
+FailureCode = Callable[[Exception], str]
 
 
 def _schema(value: str) -> str:
@@ -61,26 +63,66 @@ def _role(value: str) -> str:
     return value
 
 
-def _connection_class(password: Password | None) -> type[AsyncConnection[Any]]:
-    from psycopg import AsyncConnection
+class AgentStoreUnavailable(ValueError):
+    """No connection to the agent store could be made. `code` says why and carries none of the
+    server's own text."""
 
-    if password is None:
-        return AsyncConnection
+    def __init__(self, code: str) -> None:
+        super().__init__(f"agent store unavailable: {code}")
+        self.code = code
+
+
+def _code(error: Exception) -> str:
+    return f"database_unavailable ({getattr(error, 'sqlstate', None) or 'no SQLSTATE'})"
+
+
+class _Attempts:
+    """What the pool's last attempt to connect came to. The pool retries a failed one until a
+    caller has waited too long, and then says only that it timed out."""
+
+    def __init__(self, failure_code: FailureCode | None) -> None:
+        self.describe = failure_code or _code
+        self.code = "database_unavailable"
+
+    def failed(self, error: Exception) -> NoReturn:
+        """Raise in place of `error`, which the pool would log: it can name a host or login."""
+        from psycopg import OperationalError
+
+        self.code = self.describe(error)
+        raise OperationalError(self.code) from None
+
+
+def _connection_class(
+    password: Password | None, attempts: _Attempts
+) -> type[AsyncConnection[Any]]:
+    """Asks for a fresh password on every new connection."""
+    from psycopg import AsyncConnection
 
     class Fresh(AsyncConnection[Any]):
         @classmethod
         async def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:
-            kwargs["password"] = await password()
-            return await super().connect(conninfo, **kwargs)
+            try:
+                if password is not None:
+                    kwargs["password"] = await password()
+                return await super().connect(conninfo, **kwargs)
+            except Exception as error:
+                attempts.failed(error)
 
     return Fresh
 
 
 @asynccontextmanager
 async def _pool(
-    conninfo: str, size: int, password: Password | None
+    conninfo: str, size: int, password: Password | None, attempts: _Attempts
 ) -> AsyncGenerator[AsyncConnectionPool[Any]]:
+    from psycopg import Error
     from psycopg_pool import AsyncConnectionPool
+
+    async def check(connection: AsyncConnection[Any]) -> None:
+        try:
+            await AsyncConnectionPool.check_connection(connection)
+        except Error as error:
+            attempts.failed(error)
 
     pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
         conninfo,
@@ -90,9 +132,9 @@ async def _pool(
         timeout=5,
         max_lifetime=MAX_LIFETIME_S,
         max_idle=MAX_IDLE_S,
-        connection_class=_connection_class(password),
+        connection_class=_connection_class(password, attempts),
         kwargs={"application_name": "batten.agent"},
-        check=AsyncConnectionPool.check_connection,
+        check=check,
         name="batten.agent",
     )
     await pool.open()
@@ -118,30 +160,39 @@ class _Source:
     the source and its caller mean the same server."""
 
     def __init__(
-        self, pool: AsyncConnectionPool[Any], profile: PostgresDurabilityProfile
+        self,
+        pool: AsyncConnectionPool[Any],
+        profile: PostgresDurabilityProfile,
+        attempts: _Attempts,
     ) -> None:
         self._pool, self.durability_profile = pool, profile
+        self.attempts, self.waiting = attempts, False
 
     @asynccontextmanager
     async def __call__(
         self, actor: Actor, session_id: str | None, /
     ) -> AsyncGenerator[Any]:
+        self.waiting = True  # and still so if the wait fails or is cancelled
         async with self._pool.connection() as connection:
+            self.waiting = False
             yield connection
 
 
 @contextmanager
-def _refusals() -> Generator[None]:
+def _refusals(source: _Source) -> Generator[None]:
     """A store that cannot be provisioned or opened is a `ValueError` with a code, like the
-    other stores' refusals. It never carries the connection string."""
+    other stores' refusals, and `AgentStoreUnavailable` when no connection could be made. It
+    never carries the connection string."""
     import psycopg
 
     try:
         yield
-    except (StoreError, CommitUnknown) as error:
-        raise ValueError(f"agent store refused: {error}") from error
-    except psycopg.Error as error:
-        code = error.sqlstate or "unavailable"
+    except (StoreError, CommitUnknown, psycopg.Error, TimeoutError) as error:
+        if source.waiting:
+            raise AgentStoreUnavailable(source.attempts.code) from None
+        if isinstance(error, (StoreError, CommitUnknown)):
+            raise ValueError(f"agent store refused: {error}") from None
+        code = getattr(error, "sqlstate", None) or "unavailable"
         raise ValueError(f"agent store refused: {code}") from None
 
 
@@ -153,6 +204,7 @@ async def provision_agent_store(
     limits: StorageLimits | None = None,
     password: Password | None = None,
     lakebase_endpoint: str | None = None,
+    failure_code: FailureCode | None = None,
 ) -> None:
     """Run as the provisioning identity: migrate Tether's schema (idempotent) and grant the
     runtime role the use of its tables and sequences, nothing more."""
@@ -160,16 +212,18 @@ async def provision_agent_store(
 
     schema, role = _schema(schema), _role(runtime_role)
     profile = _profile(lakebase_endpoint)
-    async with _pool(conninfo, 2, password) as pool:
-        with _refusals():
+    attempts = _Attempts(failure_code)
+    async with _pool(conninfo, 2, password, attempts) as pool:
+        source = _Source(pool, profile, attempts)
+        with _refusals(source):
             await migrate(
-                _Source(pool, profile),
+                source,
                 actor=STORE_ACTOR,
                 schema=schema,
                 limits=limits,
                 durability_profile=profile,
             )
-            async with pool.connection() as connection:
+            async with source(STORE_ACTOR, None) as connection:
                 await _grant(connection, schema, role)
 
 
@@ -191,16 +245,19 @@ async def agent_store(
     pool_size: int = 8,
     password: Password | None = None,
     lakebase_endpoint: str | None = None,
+    failure_code: FailureCode | None = None,
 ) -> AsyncGenerator[PostgresResources]:
     """Run as the runtime role: open the provisioned store, verifying its revision; it never
     migrates. Pass `resources.storage` as `AgentBindingConfig.storage`."""
     from tether.client.postgres import PostgresResources
 
     schema, profile = _schema(schema), _profile(lakebase_endpoint)
-    async with _pool(conninfo, pool_size, password) as pool:
-        with _refusals():
+    attempts = _Attempts(failure_code)
+    async with _pool(conninfo, pool_size, password, attempts) as pool:
+        source = _Source(pool, profile, attempts)
+        with _refusals(source):
             resources = await PostgresResources.open(
-                _Source(pool, profile),
+                source,
                 actor=STORE_ACTOR,
                 schema=schema,
                 limits=limits,

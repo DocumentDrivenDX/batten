@@ -201,6 +201,26 @@ application's records still on a fixture schema. 5, 6 and 8 depend only on 2 and
 7 can start as soon as UMF releases. It blocks the consumer's own records in production, so umf
 PR 207 should move now.
 
+### What ran on the dev workspace, 2026-12-15
+
+Scratch resources named `batten-test-*`, all deleted afterwards. The worker was a stand-in for a
+generated one, and one person signed in.
+
+| # | Result |
+| --- | --- |
+| 1 | Passed: one command made all the store schemas as one identity; the App then opened new database connections as its own principal 62 minutes after it started |
+| 2 | Passed: health, identity, stop and start. The audit rows written before the restart were unchanged and the new process added to them. SIGTERM cancelled a running agent turn and closed its stream. A turn that arrived at the instant of shutdown got a 500 and showed as `interrupted`, resumable, after the start |
+| 3 | Passed: both scopes reported as granted; a governed read and write as the person, in an App |
+| 4 | Passed after a fix: every turn had failed on a Claude endpoint (`parallel_tool_calls`). One model call and a streamed turn with a tool call, as the person; a follow that lasted past the proxy's 301-second limit with no event lost or repeated; two Apps on one database stood in for two instances |
+| 5 | Partly run: named statement, write and a refusal by Unity Catalog, with one person whose grant was then removed. **Open: two people with different grants at once**, which needs a second person to sign in; pending by the owner's decision |
+| 6 | Passed after a fix: the App's collector speaks gRPC only. Audit frames and spans arrived in scratch Unity Catalog tables and join by trace id |
+| 8 | Passed after fixes to the printed job definitions and the entry point. A job and a schedule that Databricks fired ran as the service principal, each with its audit record |
+
+Found and not changed: Tether checks access before it sends each event to a client that follows a
+session, and each check is a row in the durable record. Following and replaying a few sessions for
+half an hour wrote about 3,500. An idle follower writes none (measured on local PostgreSQL), so
+polling less often would not reduce it.
+
 ### Access the owner must provide
 
 A read-only check on 2026-12-14 found the dev workspace login valid, with two SQL warehouses and
@@ -210,11 +230,11 @@ the operator checks for scratch projects left by earlier ones (`batten-test-stor
 | Access | For | State |
 | --- | --- | --- |
 | Create Apps, Lakebase projects, jobs, a secret scope, and a scratch schema and volume, all named `batten-test-*` | All | Used in earlier runs |
-| User authorization for Apps enabled, with scopes for SQL and model serving, and consent by the test people | 3, 4, 5 | **To confirm** (workspace administrator) |
-| A second test person who can sign in, with different Unity Catalog grants | 3, 5 | **Needed** |
-| A service principal, `servicePrincipal.user` on it for the operator | 8 | **Needed**; refused on 2026-12-09 |
-| `CAN QUERY` on one named chat endpoint for the test people and the App's principal, and a spend limit | 4 | **Needed** |
-| Permission to create telemetry tables in a scratch schema | 6 | **To confirm** |
+| User authorization for Apps enabled, with scopes for SQL and model serving, and consent by the test people | 3, 4, 5 | Works; no administrator was needed |
+| A second test person who can sign in, with different Unity Catalog grants | 5 | **Needed** |
+| A service principal, `servicePrincipal.user` on it for the operator | 8 | Creating one is refused. An App's own principal served: whoever creates the App may grant themselves that role on it |
+| `CAN QUERY` on one named chat endpoint for the test people and the App's principal, and a spend limit | 4 | Works for the operator; the limit was Batten's own budget |
+| Permission to create telemetry tables in a scratch schema | 6 | Works |
 | Create a workspace group and change its members | 2, if groups admit people | **Needed**; the login is not an administrator |
 | Files API 3.0 preview | Conditional Volume writes only | Optional |
 

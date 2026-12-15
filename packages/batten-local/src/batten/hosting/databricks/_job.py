@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from batten.contracts import (
     Execution,
@@ -36,6 +37,7 @@ PACKAGE = "novirhyza-batten-local"
 ENTRY_POINT = "batten-databricks"
 MAX_INPUT_BYTES = 8192
 HOST_TIMEOUT_SECONDS = 30.0
+MILLISECONDS = re.compile(r"[0-9]{12,14}")  # longer than any date written in digits
 
 
 @dataclass(frozen=True)
@@ -51,11 +53,16 @@ class JobRequest:
 
 def utc_instant(text: str) -> str | None:
     """`text` as the `YYYY-MM-DDTHH:MM:SS[.ffffff]Z` that `umf.actions.tx/2` takes, or None
-    when it is empty. A value that is not an instant is refused."""
+    when it is empty. `text` is ISO 8601 with an offset, or milliseconds since the epoch, which
+    is what the printed jobs pass: Databricks writes its own ISO start time without an offset.
+    A value that is not an instant is refused."""
     if not text:
         return None
     try:
-        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if MILLISECONDS.fullmatch(text):
+            moment = datetime.fromtimestamp(0, UTC) + timedelta(milliseconds=int(text))
+        else:
+            moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
         raise ValueError("the run start is not an ISO 8601 instant") from None
     if moment.tzinfo is None:
@@ -158,7 +165,10 @@ def summary(outcome: OperationOutcome) -> str:
 
 
 def wheel_task(
-    template: Mapping[str, object], bundle: str, deployment: str
+    template: Mapping[str, object],
+    bundle: str,
+    deployment: str,
+    settings: Sequence[str] = (),
 ) -> Callable[[str, str], dict[str, object]]:
     """A task builder for `JsonFactories`: the operator's compute and libraries, our command.
 
@@ -191,7 +201,8 @@ def wheel_task(
                     "--started-by",
                     "{{job.parameters.started_by}}",
                     "--issued-at",
-                    "{{job.start_time.iso_datetime}}",
+                    "{{job.start_time.timestamp_ms}}",
+                    *settings,
                 ],
             },
         }

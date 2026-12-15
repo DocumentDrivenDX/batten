@@ -169,6 +169,7 @@ def test_the_application_keeps_its_routes_and_batten_checks_every_one(
             with signed_in.websocket_connect("/"):
                 pytest.fail("a WebSocket was accepted")
     assert [call.operation for call in place.worker.calls] == ["submit", "submit"]
+    assert place.worker.calls[1].key  # the real worker refuses a change without one
     assert place.rows() == [
         ("submit", "started"),
         ("submit", "succeeded"),

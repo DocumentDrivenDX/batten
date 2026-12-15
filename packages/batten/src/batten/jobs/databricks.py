@@ -41,6 +41,7 @@ RESERVED = frozenset({
     "max_concurrent_runs",
 })
 PARAMETERS = ("function", "inputs", "run_key", "started_by")
+START_SECONDS = 600  # how long a run may take to get its compute and start the function
 _QUEUED = {"PENDING", "QUEUED", "BLOCKED", "WAITING_FOR_RETRY"}
 _RUNNING = {"RUNNING", "TERMINATING"}
 _RESULTS = {
@@ -224,7 +225,8 @@ class DatabricksJobs:
         if schedule is not None:
             fields["schedule"] = schedule
         if spec is not None and spec.timeout_ms is not None:
-            fields["timeout_seconds"] = -(-spec.timeout_ms // 1000)
+            # The platform counts from the trigger, so its limit also covers the start-up.
+            fields["timeout_seconds"] = START_SECONDS - (-spec.timeout_ms // 1000)
         return fields
 
     def definitions(self) -> dict[str, Mapping[str, object]]:

@@ -13,7 +13,7 @@ import prepare_databricks_app
 import pytest
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment
-from batten.hosting.databricks.__main__ import definitions_command, job_command
+from batten.hosting.databricks.__main__ import definitions_command, job_command, main
 from batten.hosting.databricks._deployment import Deployment, load, pin
 from batten.hosting.databricks._job import (
     invocation_key,
@@ -23,6 +23,7 @@ from batten.hosting.databricks._job import (
     wheel_task,
 )
 from batten.hosting.databricks.identity import DatabricksIdentities, JobIdentity
+from batten.umf_postgres.hosted import DatabaseUnreachable
 from prepare_databricks_app import prepare
 
 # The worker decides who may call it; an action that declares nothing is refused.
@@ -364,7 +365,7 @@ def test_definitions_command_prints_one_job_per_declaration(
     assert {p["name"]: p["default"] for p in nightly["parameters"]}[
         "started_by"
     ] == "schedule"
-    assert printed["batten-example.job.import"]["timeout_seconds"] == 5
+    assert printed["batten-example.job.import"]["timeout_seconds"] == 605
 
 
 def test_job_command_refuses_without_the_approved_environment(
@@ -449,3 +450,17 @@ def test_job_command_runs_the_function_as_the_batch_identity_with_a_stable_key(
     provider.status = "failed"
     assert job_command(argv) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "failed"
+
+    # A job whose worker cannot log in as it starts ran nothing: a refusal, not a failed run.
+    async def rejected() -> None:
+        raise DatabaseUnreachable("database_login_rejected")
+
+    ran = len(provider.calls)
+    monkeypatch.setattr(provider, "prepare", rejected)
+    monkeypatch.setattr("sys.argv", ["batten-databricks", "job", *argv])
+    with pytest.raises(SystemExit) as left:
+        main()
+    assert left.value.code == 2 and len(provider.calls) == ran
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert printed.err.endswith("job refused: database_login_rejected\n")

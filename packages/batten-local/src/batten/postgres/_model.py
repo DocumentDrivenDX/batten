@@ -19,11 +19,14 @@ APPEND_ONLY_PRIVILEGES = ("SELECT", "INSERT")
 
 class StoreUnavailable(Exception):
     """The store could not complete a call. Never carries native text. `ambiguous` is true
-    only when the failure came while COMMIT was in flight, so the effect is unknown."""
+    only when the failure came while COMMIT was in flight, so the effect is unknown. `code`
+    says why no connection could be made, when that is known."""
 
-    def __init__(self, ambiguous: bool = False) -> None:
+    def __init__(
+        self, ambiguous: bool = False, code: str = "database_unavailable"
+    ) -> None:
         super().__init__("store unavailable")
-        self.ambiguous = ambiguous
+        self.ambiguous, self.code = ambiguous, code
 
 
 @dataclass(frozen=True)

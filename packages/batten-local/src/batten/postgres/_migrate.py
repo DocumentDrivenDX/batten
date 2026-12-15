@@ -6,11 +6,13 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import psycopg
+from batten.umf_postgres.hosted import connection_failure
 from psycopg import AsyncConnection, errors, sql
 
 from ._model import (
     APPEND_ONLY_PRIVILEGES,
     Component,
+    StoreUnavailable,
     check_component,
     check_schema,
     migration_digest,
@@ -43,7 +45,8 @@ async def migrate(
 ) -> dict[str, int]:
     """Bring `schema` to the version of `components`. Returns the newest installed version
     of each component. Idempotent; two concurrent runs serialize on an advisory lock.
-    Refusals are `ValueError` naming a cause, never the connection string."""
+    Refusals are `ValueError` naming a cause, never the connection string. A connection that
+    cannot be made is `StoreUnavailable` with a code."""
     check_schema(schema)
     for component in components:
         check_component(component)
@@ -52,9 +55,13 @@ async def migrate(
         for attempt in range(2):
             if password is not None:
                 kwargs["password"] = await password()
-            async with await AsyncConnection.connect(
-                admin_conninfo, autocommit=False, **kwargs
-            ) as conn:
+            try:
+                opened = await AsyncConnection.connect(
+                    admin_conninfo, autocommit=False, **kwargs
+                )
+            except psycopg.OperationalError as error:
+                raise StoreUnavailable(code=connection_failure(error)) from None
+            async with opened as conn:
                 try:
                     return await _migrate(conn, schema, logins, components, adopt_roles)
                 except errors.DuplicateObject:

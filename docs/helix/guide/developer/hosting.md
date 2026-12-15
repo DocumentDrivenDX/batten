@@ -143,14 +143,17 @@ batten.serve(app)
 - **Every route needs a signed-in person**, yours included. A handler reads them from
   `request.state.actor`. The host does not open when the gate is not installed, and WebSockets are
   refused.
-- **Your own routes** call an operation with `await batten.invoke(request, "submit", {...})`, and
-  use a declared capability with `async with batten.capabilities(request) as context:`. Both act as
+- **Your own routes** call an operation with
+  `await batten.invoke(request, "submit", {...}, key=<a UUID>)`. An action that changes data needs the
+  key; the same key again returns the first result. They use a declared capability with `async with batten.capabilities(request) as context:`. Both act as
   the person who sent the request and are recorded. A capability context lasts at most the host's
   time limit, 30 seconds by default.
 - **`batten.api`** serves `session`, `credentials`, `readiness`, `operations/<operation>` and, when the release
   declares them, `realtime/<channel>` and the agent API at `agent/...`, under the path you mount it at.
-- **Health.** `/healthz` answers without a person and says only `ok`. `readiness` tells a signed-in
-  person whether the host can record the next call, and answers 503 when it cannot.
+- **Health.** `/healthz` answers without a person and says only `ok`. Only something inside the
+  App can ask it: the Databricks Apps proxy answers that path itself, 200 with no body, whatever
+  state the host is in. From outside, use `readiness`. It tells a signed-in person whether the
+  host can record the next call, and answers 503 when it cannot.
 - **Prepare** the deployment with `scripts/prepare_databricks_app.py --embedded`. It needs no
   renderer files. The stores binding must list `audit`, or the host refuses the deployment.
 - **Provision** with the standalone host's `--provision` command before you deploy. The embedded
@@ -161,7 +164,7 @@ batten.serve(app)
 
 [`examples/embedded-host`](https://github.com/DocumentDrivenDX/batten/tree/main/examples/embedded-host)
 is a small application with its `app.yaml`. It is tested on local PostgreSQL with fabricated
-headers. It has not run as an App.
+headers. It ran as an App on the dev workspace on 2026-12-15, past one hour and through a restart.
 
 ### Act as the signed-in person on Databricks
 
@@ -184,8 +187,11 @@ again. Databricks does not document how a token lists its scopes, so `unknown` i
 and the report blocks nothing.
 
 The host passes the token to governed data itself. A files or ontology binding that you build in
-operator code takes `ForwardedCredentials()` from `batten.hosting.databricks.identity`. None of
-this has run in an App with user scopes.
+operator code takes `ForwardedCredentials()` from `batten.hosting.databricks.identity`.
+
+On 2026-12-15 an App with the `sql` and `model-serving` scopes reported both as `granted` on the
+dev workspace, and read and wrote a Unity Catalog table as the signed-in person. Adding the scopes
+to the App needed no administrator there.
 
 ### Run agents on Databricks
 
@@ -224,8 +230,13 @@ bindings = DatabricksBindings(
   within about 30 seconds of their lease ending, the next time the person uses the app, and can be
   resumed.
 
-This is tested on local PostgreSQL with a fabricated endpoint. It has not called a real endpoint or
-run in an App.
+- **Reconnecting.** The Apps proxy ended an event stream after 301 seconds. A client must follow
+  again from the last event id it saw; the turn goes on meanwhile. Either instance can answer.
+
+It is tested on local PostgreSQL with a fabricated endpoint. On 2026-12-15 it ran on the dev
+workspace: two Apps on one Lakebase database, a Claude serving endpoint called as the signed-in
+person, a streamed turn that called a tool, and a follow that lasted past the proxy's limit. One
+person took part.
 
 ### In general
 
@@ -266,17 +277,25 @@ use it.
 ### Export the audit record
 
 Every host writes `audit.jsonl` and `spans.jsonl` in its audit directory. To send a copy to
-an OpenTelemetry collector, the operator sets two environment variables before start:
+an OpenTelemetry collector, the operator sets these environment variables before start:
 
 | Variable | Value |
 |---|---|
-| `BATTEN_OTLP_ENDPOINT` | Base URL of an OTLP/HTTP receiver that accepts JSON. HTTPS, or HTTP on loopback. The host appends `/v1/logs` and `/v1/traces` |
+| `BATTEN_OTLP_ENDPOINT` | Base URL of the collector. HTTPS, or HTTP on loopback. For HTTP the host appends `/v1/logs` and `/v1/traces`; for gRPC the URL has no path |
+| `BATTEN_OTLP_PROTOCOL` | `http/json` (the default), or `grpc`, which needs the `otlp-grpc` extra of `novirhyza-batten-local` |
 | `BATTEN_OTLP_HEADERS` | Optional `name=value` pairs, comma separated, values percent-encoded |
 
 The copy holds people's subject ids, so treat the collector as an audit store. An
 application cannot turn the export on or off. If the collector fails, calls continue and
 `audit.jsonl` gains a frame with `"type": "export"` that states the failure and the number of
 frames lost.
+
+A Databricks App can send the copy to Unity Catalog. Turn on the App's telemetry export and choose
+its tables; Databricks then runs a collector inside the App that speaks gRPC only. Set
+`BATTEN_OTLP_PROTOCOL=grpc` and `BATTEN_OTLP_ENDPOINT` to the address the App finds in
+`OTEL_EXPORTER_OTLP_ENDPOINT`, `http://localhost:4314` when this ran on 2026-12-15. Audit frames
+arrive in the logs table and spans in the spans table, with the same trace ids. Databricks puts
+the App's own output in the logs table too.
 
 An operation can name input fields to keep with its audit frames, refusals included:
 
@@ -360,8 +379,8 @@ records the roles held at the call, so a retry after a group change is a differe
 
 ## Relational data on Lakebase
 
-The prepared worker ran on a workspace, as an App under its service principal, for less than
-one token's lifetime. `HostedTables` has not run on Lakebase: its install is refused there.
+The prepared worker ran on a workspace, as an App under its service principal, past one token's
+lifetime (2026-12-15). `HostedTables` has not run on Lakebase: its install is refused there.
 Everything else below was exercised only against a PostgreSQL 18 cluster that imitates
 Lakebase (TLS, password tokens, a cold start).
 

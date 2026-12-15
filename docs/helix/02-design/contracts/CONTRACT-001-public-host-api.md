@@ -258,13 +258,13 @@ frame. What the host knows beyond those arguments travels in a context variable
   is limited to 10 frames a minute for the host, across all its routes; the tenth says `limit_reached`, and the next frame after
   the minute says how many were `suppressed`.
 - *Export.* Only the operator's environment turns on export
-  (`BATTEN_OTLP_ENDPOINT`, `BATTEN_OTLP_HEADERS`); an invalid value refuses the start.
-  The host sends OTLP/HTTP in its JSON encoding: audit frames as log records and spans as
-  spans. It sends only frames already written to the local log, so the local redaction
+  (`BATTEN_OTLP_ENDPOINT`, `BATTEN_OTLP_HEADERS`, `BATTEN_OTLP_PROTOCOL`); an invalid value
+  refuses the start. The host sends OTLP/HTTP in its JSON encoding, or OTLP/gRPC when the
+  protocol is `grpc`: audit frames as log records and spans as spans. It sends only frames already written to the local log, so the local redaction
   applies to both. The endpoint is HTTPS, or HTTP on loopback, and redirects are refused.
 - *Loss policy.* The local log is the required capture. Export is best effort and never
-  changes an outcome. Each signal has a queue of 2048 frames. Statuses 429, 502, 503 and 504
-  and network failures are retried with the same frames, so a collector may see a frame
+  changes an outcome. Each signal has a queue of 2048 frames. Statuses 429, 502, 503 and 504,
+  the gRPC codes OTLP calls retryable and network failures are retried with the same frames, so a collector may see a frame
   twice; any other failure drops the batch. The local log records when export starts
   failing, when it resumes and how many frames were lost. A batch still being sent when the
   host stops is stated as `in_flight`; if the send ends before the process does, one more
@@ -272,7 +272,7 @@ frame. What the host knows beyond those arguments travels in a context variable
 
 Not built: `traceparent` on calls other than connections and model providers (SQL, storage,
 messages), attributes on an agent's frames other than its model calls, metrics, and the
-protobuf encoding.
+protobuf encoding over HTTP.
 
 ### Replacements for development-host coupling
 

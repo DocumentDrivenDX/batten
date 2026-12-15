@@ -130,9 +130,25 @@ documents from a file holding `jobs`, `schedules`, `prefix` and `resource`; list
 service principal in the identities file as `service-principal:<id>`.
 `batten-databricks job-definitions` prints the job definitions (python wheel task
 `batten-databricks`) for `databricks jobs create --json`, and `DatabricksJobs.declare`
-creates them. The job needs `BATTEN_DATABASE_URL`, `BATTEN_ENVIRONMENT_SHA256`,
-`BATTEN_POSTGRES_RESOURCE` and `BATTEN_AUDIT_DIRECTORY`. The run key and function arrive as
+creates them. The run key and function arrive as
 job parameters and the idempotency key is `sha256(function:run_key)[:32]`.
+
+**What the job's compute needs.** Serverless compute sets no environment variables, so
+`job-definitions` writes the approved values into the task's parameters as
+`--setting NAME=VALUE`: the environment SHA-256, the PostgreSQL resource, the audit directory
+(`/tmp/batten-audit`) and, for a deployment pinned to a Lakebase endpoint, its connection with
+the service principal as the login. Add or replace one with `--setting` on `job-definitions`, for
+example `--setting BATTEN_LAKEBASE_CA_FILE=/etc/ssl/certs/ca-certificates.crt` on serverless.
+Anyone who can see a job can read its parameters, so a name that holds a secret is refused. A
+deployment that uses `BATTEN_DATABASE_URL` or the permission ledger's key therefore needs compute
+that sets those variables, not serverless.
+
+The prepared worker also needs `node` on the path and the `pgserver-pg18` wheel. On serverless,
+list both in the job environment's `dependencies`: the PyPI package `nodejs-wheel` supplies
+`node`, and the `pgserver-pg18` wheel is given by its path.
+
+**How long a run may take.** The declared `timeout_ms` limits the function. The Databricks job's
+own limit is ten minutes longer, because it also counts the time the compute takes to start.
 
 **Who a job runs as.** The printed definitions set `run_as` to the bound service principal.
 Whoever creates the job needs `servicePrincipal.user` on it. If you create the jobs with
@@ -150,9 +166,10 @@ a person's token and `caller` model aliases refuse it.
 
 ## Limits
 
-- **The Databricks entry point has not run as a service principal on a workspace.** The adapter
-  has: it created, started and cancelled jobs there. The service-principal identity carries an
-  empty email; whether the generated hosted worker accepts that is unverified.
+- **The Databricks entry point ran with a stand-in worker.** On 2026-12-15 a declared job and a
+  declared schedule ran on serverless compute as their service principal, and Databricks fired the
+  schedule itself. The service-principal identity carries an empty email; whether the generated
+  hosted worker accepts that is unverified.
 - **Hooks on Databricks need operator bindings and the permission ledger** (see SD-002).
 - **Owner confirmation of a schedule** (`confirmation_required`) is not built.
 - **Databricks schedules do not recheck access at firing**; they run as the job's own

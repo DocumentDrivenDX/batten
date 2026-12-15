@@ -6,11 +6,12 @@ binding names an agent schema."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Generator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING, Any
 
-from batten.umf_postgres.hosted import HostedConnection
+from batten.postgres import StoreUnavailable
+from batten.umf_postgres.hosted import HostedConnection, connection_failure
 
 from ._deployment import Deployment
 
@@ -25,7 +26,19 @@ def _where(deployment: Deployment, connection: HostedConnection) -> dict[str, An
     return {
         "password": connection.async_password,
         "lakebase_endpoint": None if pin is None else pin.endpoint,
+        "failure_code": connection_failure,
     }
+
+
+@contextmanager
+def _typed() -> Generator[None]:
+    """An agent store that cannot be reached fails as the host's other stores do."""
+    from batten.tether import AgentStoreUnavailable
+
+    try:
+        yield
+    except AgentStoreUnavailable as error:
+        raise StoreUnavailable(code=error.code) from None
 
 
 async def provision_agent_schema(
@@ -39,13 +52,14 @@ async def provision_agent_schema(
         from batten.tether import provision_agent_store
     except ImportError:
         raise ValueError(MISSING) from None
-    for login in logins:
-        await provision_agent_store(
-            admin.conninfo,
-            runtime_role=login,
-            schema=plan.agent_schema,
-            **_where(deployment, admin),
-        )
+    with _typed():
+        for login in logins:
+            await provision_agent_store(
+                admin.conninfo,
+                runtime_role=login,
+                schema=plan.agent_schema,
+                **_where(deployment, admin),
+            )
 
 
 @asynccontextmanager
@@ -62,10 +76,11 @@ async def opened_agent_store(
         from batten.tether import agent_store
     except ImportError:
         raise ValueError(MISSING) from None
-    async with agent_store(
-        hosted.conninfo,
-        schema=plan.agent_schema,
-        pool_size=connections,
-        **_where(deployment, hosted),
-    ) as resources:
-        yield resources
+    with _typed():
+        async with agent_store(
+            hosted.conninfo,
+            schema=plan.agent_schema,
+            pool_size=connections,
+            **_where(deployment, hosted),
+        ) as resources:
+            yield resources

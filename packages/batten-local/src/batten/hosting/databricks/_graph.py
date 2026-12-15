@@ -15,6 +15,7 @@ import psycopg
 from batten.capabilities import GraphBindingConfig
 from batten.graph import parse_graph
 from batten.truss.graph import TrussGraphBackend
+from batten.umf_postgres.hosted import connect_once
 from batten.umf_postgres.local.hosted_worker import require_tls_dsn
 
 from ._deployment import Deployment
@@ -40,7 +41,7 @@ def graph_binding(
 
     def connect() -> psycopg.Connection:
         if password is None:
-            return psycopg.connect(target)
-        return psycopg.connect(target, password=password())
+            return connect_once(target)
+        return connect_once(target, password=password())
 
     return GraphBindingConfig(TrussGraphBackend(spec, connect, bun=bun))

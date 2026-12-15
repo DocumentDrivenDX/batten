@@ -220,15 +220,15 @@ class AppWorkerPostgres(AdmittedPostgres):
         if dsn is None and not self._uri:
             raise ValueError("prune refused: a hosted store needs its owner's login")
         try:
-            return await settled(
-                lambda: prune_sync(
-                    dsn or self._uri,
-                    self.lock_wait_ms,
-                    lambda c: self._now(c) - self.retention,
-                )
-            )
+            return await self._prune(dsn or self._uri)
         except psycopg.Error as error:
             raise ValueError(f"prune refused: {type(error).__name__}") from None
+
+    async def _prune(self, dsn: str) -> int:
+        def cutoff(connection: psycopg.Connection[Any]) -> datetime:
+            return self._now(connection) - self.retention
+
+        return await settled(lambda: prune_sync(dsn, self.lock_wait_ms, cutoff))
 
     def _now(self, connection: psycopg.Connection[Any]) -> datetime:
         if self.clock is not None:

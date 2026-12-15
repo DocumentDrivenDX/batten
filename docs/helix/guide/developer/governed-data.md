@@ -143,10 +143,10 @@ when the host starts.
 
 ## Limits
 
-- The Databricks executor is tested against a fake of the statement execution API in CI. It also
-  ran on a serverless warehouse, called directly and not from a deployed App. The host must obtain and
-  refresh each person's token.
+- The Databricks executor is tested against a fake of the statement execution API in CI. On
+  2026-12-15 it ran in an App on the dev workspace as the signed-in person: a read, a write, and a
+  named statement that Unity Catalog then refused, once the person had lost `SELECT` on one of its
+  tables. Two people with different grants have not used it at once.
 - A `Source` reads and writes by declared columns and equality filters. Joins and aggregates need
-  a named statement. Named statements are tested on the local catalog and a fake of the Databricks
-  API; they have not run on a workspace.
+  a named statement.
 - The local catalog is not Unity Catalog.
