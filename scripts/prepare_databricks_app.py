@@ -115,6 +115,10 @@ def read_capabilities(path: Path | None) -> dict[str, Any]:
     return value
 
 
+def named(name: str | None) -> Any:
+    return None if name is None else pkgutil.resolve_name(name)
+
+
 def read_roles(path: Path | None) -> dict[str, list[str]] | None:
     """Who may call each of the application's own operations."""
     if path is None:
@@ -203,19 +207,25 @@ def prepare(
     mode: str = STANDALONE,
     operations: Sequence[Operation] | None = None,
     roles: Mapping[str, Collection[str]] | None = None,
+    entitlements: Mapping[str, object] | None = None,
 ) -> str:
     """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
     `embedded` deployment has no renderer files: the application serves its own pages.
     `operations` are the ones the application gives its local host, and `roles` who may call
-    each. They are written into the bundle's manifest, which replaces `bundle`."""
+    each. They are written into the bundle's manifest, with `entitlements`, the settings of the
+    local host; that replaces `bundle`."""
     data = data or DataBinding()
     if (operations is None) != (roles is None):
         raise ValueError("operations and the roles that may call them go together")
+    if entitlements is not None and operations is None:
+        raise ValueError("entitlements need the application's own operations")
     if operations is not None and roles is not None:
         if not data.tables:
             raise ValueError("an application's own operations need UMF tables")
         bundle.write_bytes(
-            with_operations(bounded(bundle, MAX_ARCHIVE), operations, roles)
+            with_operations(
+                bounded(bundle, MAX_ARCHIVE), operations, roles, entitlements
+            )
         )
     archive = bounded(bundle, MAX_ARCHIVE)
     artifact, artifacts = release_artifacts(archive, folder, mode, tables=data.tables)
@@ -361,6 +371,11 @@ def main() -> None:
         type=Path,
         help='JSON {"<operation>": ["<role>", ...]}; an operation left out is for nobody',
     )
+    parser.add_argument(
+        "--entitlements",
+        metavar="MODULE:NAME",
+        help="the application's own `batten.entitlements` settings, written beside the operations",
+    )
     args = parser.parse_args()
     chosen = None
     if args.data_binding is not None:
@@ -377,8 +392,9 @@ def main() -> None:
             args.capabilities,
             chosen,
             EMBEDDED if args.embedded else STANDALONE,
-            None if args.operations is None else pkgutil.resolve_name(args.operations),
+            named(args.operations),
             read_roles(args.operation_roles),
+            named(args.entitlements),
         )
     )
 

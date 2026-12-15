@@ -1055,6 +1055,7 @@
     "EntitlementSource",
     "Entitlements",
     "Kind",
+    "check_operations",
     "parse_entitlements"
   ]
 }

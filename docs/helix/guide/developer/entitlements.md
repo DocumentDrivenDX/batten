@@ -57,6 +57,10 @@ misspelled name.
 | A prepared release, with `batten run` | `entitlements` in `capabilities.json` | `resources` in `capabilities.json` | each fixture actor's `groups` |
 | The same release on Databricks, standalone or embedded | the same | the same | the workspace's group ids, read with the person's token |
 
+An application's own operations on Databricks have no `capabilities.json`. Preparation writes the
+settings and each `Operation(resource=...)` into the bundle's manifest; see
+"Run an application's own operations" in [hosting](hosting.md). Its groups are the workspace's too.
+
 ```json
 {
   "entitlements": {"kinds": [{"id": "item", "resolve": "locate_item"}], "actions": ["change"]},

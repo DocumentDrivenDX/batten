@@ -113,4 +113,5 @@ def _tables(archived: bytes, pages: Pins, approved: tuple[object, object]) -> Re
         {**found.grants, **{TABLES + n: held for n, held in found.tables.items()}},
         roles,
         own_operations=found.own,
+        entitlements=found.entitlements,
     )
