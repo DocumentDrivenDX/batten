@@ -40,6 +40,11 @@ runtime login is granted `SELECT` on it) and takes its 64 cursor and outcome sec
 `host_material(raw)`, which decodes `BATTEN_HOST_MATERIAL` (base64url) and never echoes
 the value.
 
+A model is one module with any number of tables. Row rules that cross tables (`related`,
+`via`) are enforced by PostgreSQL for every command; CONTRACT-035 rule 6 says how to use
+them to exclude a person. The install refuses a field the pinned table operations cannot
+carry, such as `json`.
+
 ### Hosted connections
 
 `hosted.HostedConnection` is the one place a deployed host reaches PostgreSQL: it checks

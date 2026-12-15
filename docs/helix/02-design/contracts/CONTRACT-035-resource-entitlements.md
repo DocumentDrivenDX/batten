@@ -36,7 +36,8 @@ ddx:
 [CONTRACT-032](CONTRACT-032-operations-as-model-tools.md) (tools),
 [CONTRACT-033](CONTRACT-033-agent-sessions.md) (agent sessions and policy),
 [SD-010](../solution-designs/SD-010-tether-agent-execution.md) section 4 (scope resolved from data)
-**Status**: Proposed. Design only; nothing is built.
+**Status**: Proposed. Nothing is built except the row-level backstop of rule 6, which an application
+can declare in its UMF model today.
 
 ## Purpose
 
@@ -218,10 +219,21 @@ check the same record again if the call went ahead.
 5. Every refusal is audited with actor, action, kind, id and reason, never record contents.
 6. **Row policy as the backstop.** The protected record's UMF row policy should agree with the
    decision, so a read that bypasses `Host.invoke` still sees only permitted rows.
-   - UMF 0.10.18 row rules can say "related to a row the person may see" (`related`, `via`).
-   - They **cannot negate**, so an exclusion (deny row) cannot be written as a native row rule.
-   - Until UMF has a negating rule, the backstop is a batch-written access record (allow rows minus
-     deny rows, recomputed when rows change), guarded by a `related` rule. This is open question 1.
+   - UMF row rules **cannot negate**, so an exclusion (deny row) cannot be written as a native row
+     rule. The backstop is a batch-written access record: allow rows minus deny rows, recomputed
+     when rows, group members or parents change. A `related` rule on the protected record matches
+     it, and a `via` rule guards records that hang off the protected one.
+   - The access record holds one row per resource and **person**, under the person's native role
+     name, which is what an `owner` rule compares. Group grants are expanded to their members. A
+     group row would readmit a member who is excluded.
+   - The person needs `select` on their own access rows, because PostgreSQL applies the access
+     record's policy inside the rule. Only the batch identity writes it.
+   - An update that meets no visible row is `applied` with a count of 0. The operation must read
+     the count.
+   - Proved on UMF 0.10.19 for `LocalTables` and `HostedTables` (`tests/relational/test_row_rules.py`).
+     A `jsonb` column is guarded with its row, but no rule can look inside it, so a scope key needs
+     a column of its own. The pinned table operations cannot carry a `json` field at all, and the
+     install refuses one; keep the document in a text field until they can.
 7. **Operations deny by default on every host.** The owner decided this on 2026-12-14: it applies
    now, to the standalone and embedded Databricks hosts and the local hosts, with no grace release.
    It is not built yet. Today `DatabricksIdentities._granted` allows every operation when the grant
@@ -293,7 +305,8 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
 ## Open Questions
 
 1. Should UMF gain a negating row rule (`not` or `except`), so that exclusions are enforced
-   natively? Or is a batch-written access record acceptable as the row-level backstop?
+   natively? The batch-written access record works as the backstop (rule 6), but it is only as
+   fresh as its last recompute.
 2. *Decided, 2026-12-14:* operations deny by default on every host now (rule 7).
 3. Should the entitlement rows live in each application's schema (this contract) or in the host's
    store schema (ADR-021), shared by every application on the host?
