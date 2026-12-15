@@ -5,7 +5,9 @@ written here as the desk's batch role, because the desk has no operation for it.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import shutil
 from collections.abc import AsyncGenerator, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -111,12 +113,32 @@ def definition(ran: list[str]) -> LocalApplication:
     )
 
 
+def runtime(data: Path, ran: list[str]) -> LocalRuntime:
+    settings = LocalSettings(data, PORT, 4, 60.0, 65536, 16, 600.0)
+    return LocalRuntime(definition(ran), settings)
+
+
+@pytest.fixture(scope="module")
+def initialized(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One initialized data directory. Each test copies it, for `init` takes seconds."""
+    data = tmp_path_factory.mktemp("desk") / "data"
+
+    async def initialize() -> None:
+        local = runtime(data, [])
+        try:
+            await local.initialize()
+        finally:
+            await local.aclose()
+
+    asyncio.run(initialize())
+    return data
+
+
 @pytest.fixture
-async def desk(tmp_path: Path) -> AsyncGenerator[Desk, None]:
+async def desk(initialized: Path, tmp_path: Path) -> AsyncGenerator[Desk, None]:
     ran: list[str] = []
-    settings = LocalSettings(tmp_path / "data", PORT, 4, 60.0, 65536, 16, 600.0)
-    local = LocalRuntime(definition(ran), settings)
-    await local.initialize()
+    shutil.copytree(initialized, tmp_path / "data")
+    local = runtime(tmp_path / "data", ran)
     await local.open()
     try:
         await local.host.start()
