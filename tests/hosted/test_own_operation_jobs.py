@@ -337,14 +337,15 @@ async def test_a_job_function_starts_another(place: Desks, capsys: Said) -> None
     assert place.refused == ["unknown_job"] and len(place.jobs_api.started) == 1
 
 
-@pytest.mark.parametrize("signed_in", ["ana@example.org", OTHER])
 async def test_only_the_bound_principal_runs_a_job(
-    place: Desks, signed_in: str, monkeypatch: pytest.MonkeyPatch, capsys: Said
+    place: Desks, monkeypatch: pytest.MonkeyPatch, capsys: Said
 ) -> None:
-    monkeypatch.setattr(_job_command, "workspace_user", lambda: signed_in)
-    said = refusal(lambda: job_main(place.for_job, place.argv("admit")), capsys)
-    assert "does not run as the bound service principal" in said
-    assert (place.asked, Desk.made, place.recorded()) == (0, [], [])
+    """A person's token and another service principal's, before anything is opened."""
+    for signed_in in ("ana@example.org", OTHER):
+        monkeypatch.setattr(_job_command, "workspace_user", lambda who=signed_in: who)
+        said = refusal(lambda: job_main(place.for_job, place.argv("admit")), capsys)
+        assert "does not run as the bound service principal" in said
+        assert (place.asked, Desk.made, place.recorded()) == (0, [], [])
 
 
 async def test_what_a_job_lacks_is_named(place: Desks, capsys: Said) -> None:

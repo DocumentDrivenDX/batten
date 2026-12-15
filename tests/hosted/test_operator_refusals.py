@@ -187,6 +187,7 @@ def test_a_rejected_pooled_login_is_a_code_in_the_log_too(
             artifact=ARTIFACT,
             jobs=object(),
             composed=False,
+            own_operations=False,
             hooks=None,
         )
     assert said == f"{name} {REJECTED}"
