@@ -186,7 +186,10 @@ decide(actor, action, kind, id) -> Decision(allowed, reason)
    - Otherwise: refused, `not_entitled`. **Deny is the default.**
 5. **Failure.** A failed resolve or row read refuses with `entitlement_unavailable`. It never
    allows.
-6. **No caching beyond one invocation.** A revoked or added row takes effect at the next call.
+6. **No caching beyond one invocation, with one exception.** A revoked or added row takes effect at
+   the next call. The exception (owner, 2026-12-15) is a person following an agent session: the
+   read gates of that stream may reuse an allowed decision for at most one second (Binding to
+   Tether, below).
 
 ### Enforcement at `Host.invoke`
 
@@ -254,7 +257,18 @@ is `agent:refusal:unknown`, because Tether's request does not name the agent. `H
 the same record again if the call goes ahead.
 
 The binding reads the entitlements from the host itself, so an application cannot leave the check
-out. Nothing is kept between two gates: each one resolves and decides every held resource again.
+out. Each gate resolves and decides every held resource again, except in a follower's stream.
+
+**A follower's stream.** Tether asks several read gates for every event it shows a person who
+follows a session, so those gates may reuse a decision:
+- only for `read_session`, asked for an in-process `follow` or the `/events` route. The gates of a
+  turn, every dispatch and every other read decide again each time;
+- only an allowed decision. A refusal or `entitlement_unavailable` is never reused;
+- for less than one second from when the decision was asked. Reusing it does not extend it;
+- for the same actor, session, held resource and stream. A new stream starts with nothing.
+
+A revoked row therefore ends a follower's stream at its first event one second or more later, and
+refuses the turn and any dispatch at once. The application's own hook is still asked at every gate.
 
 ### Rules
 
@@ -333,6 +347,8 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
    - a revocation first detected at dispatch (removed after the `call_tool` gate passed, before
      `before_call`) is refused `x.batten.denied`, and nothing is invoked;
    - in both cases the audit frame carries `not_entitled`.
+   - a person following the session sees no event that comes one second or more after the removal,
+     while the turn, a dispatch and any other read are refused at once.
 8. **Subject kinds.** A person whose subject equals the id of a group with an allow row is refused
    `not_entitled`.
 9. **Plain call.** The same operation called from the browser, with no held scope, is decided by

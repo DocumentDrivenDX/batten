@@ -15,7 +15,7 @@ from batten.contracts import Actor, audit_facts
 from batten.tether import AgentRequest, AgentRuntime
 from entitled import ADA, OPERATIONS, Application, row
 from pydantic import JsonValue
-from tether.client import ExecutionDenied, ModelResponse, ToolCall
+from tether.client import ExecutionDenied, ModelResponse, ProvidedStorage, ToolCall
 from tether.models.testing import ScriptedModel
 
 AGENT = "desk-assistant"
@@ -82,7 +82,9 @@ class World:
         return self.on_hook(request)
 
     @asynccontextmanager
-    async def open(self) -> AsyncGenerator[AgentRuntime]:
+    async def open(
+        self, storage: ProvidedStorage | None = None
+    ) -> AsyncGenerator[AgentRuntime]:
         async with (
             self.app.host() as host,
             agent_runtime(
@@ -94,6 +96,7 @@ class World:
                 facts={},
                 guard=self.guard,
                 authorize=self.authorize,
+                storage=storage,
             ) as runtime,
         ):
             yield runtime
