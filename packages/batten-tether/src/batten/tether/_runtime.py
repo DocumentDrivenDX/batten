@@ -5,10 +5,11 @@ existing `ModelBindingConfig`; no new model configuration type is added."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Self
+from typing import Self, cast
 
 from batten.agent import AgentDeclaration, check_agents, parse_agents
 from batten.capabilities import ModelBindingConfig
@@ -20,12 +21,14 @@ from pydantic import JsonValue
 from tether.client import Actor as TetherActor
 from tether.client import (
     AgentSpec,
+    AuthzRequest,
     ClientHost,
     ClientLimits,
     ClientPorts,
     ClientProtocol,
     ClientSettings,
     ContextConfig,
+    ExecutionDenied,
     ExecutionLimits,
     ModelExecutionLimits,
     ProvidedStorage,
@@ -38,6 +41,7 @@ from ._identity import Token, tether_actor
 from ._model import AliasModel, Capture
 from ._policy import Authorize, BattenPolicy, Guard, SessionActors
 from ._provider import BattenProvider
+from ._session import HeldScopes, SessionClient, checked
 from ._span import Attributes
 from ._states import Fact, States, state_digest
 from ._tools import InvokingHost, operation_tools
@@ -84,8 +88,18 @@ class AgentRuntime:
     agent request) and `guard` the ledger check, both required: a host with no ledger passes
     `declared_grants(agents, aliases)`."""
 
-    def __init__(self, host: ClientHost, agents: tuple[AgentDeclaration, ...]) -> None:
+    def __init__(
+        self,
+        host: ClientHost,
+        agents: tuple[AgentDeclaration, ...],
+        policy: BattenPolicy,
+        scopes: HeldScopes,
+        capture: Capture,
+        timeout_seconds: float,
+    ) -> None:
         self._host, self.agents = host, agents
+        self._policy, self._scopes, self._capture = policy, scopes, capture
+        self._timeout = timeout_seconds
 
     @classmethod
     async def open(
@@ -120,6 +134,8 @@ class AgentRuntime:
             guard=guard,
             authorize=authorize,
         )
+        scopes = HeldScopes()
+        policy = BattenPolicy(actors, guard, authorize, scopes)
         storage = binding.storage if binding.storage is not None else VolatileSettings()
         settings_ = ClientSettings(
             model=AliasModel(
@@ -131,7 +147,7 @@ class AgentRuntime:
                 binding.fact_timeout_seconds,
             ),
             storage=storage,
-            policy=BattenPolicy(actors, guard, authorize),
+            policy=policy,
             client_limits=binding.client_limits,
             model_limits=binding.model_limits,
             context_config=binding.context,
@@ -147,11 +163,48 @@ class AgentRuntime:
             audit=ObservationsAudit(capture),
             execution_limits=binding.execution_limits,
         )
-        return cls(await ClientHost.from_ports(settings_, ports=ports), agents)
+        opened = await ClientHost.from_ports(settings_, ports=ports)
+        scopes.store = opened.store
+        timeout = binding.client_limits.read_timeout_seconds
+        return cls(opened, agents, policy, scopes, capture, timeout)
+
+    async def start_session(
+        self,
+        actor: HostActor,
+        agent: str,
+        held: Mapping[str, Sequence[str]],
+        *,
+        ref: str | None = None,
+        title: str | None = None,
+    ) -> str:
+        """Start a session about the resources in `held` (ids by kind) and return its id. Only
+        the host can do this, only here, and the scope never changes afterwards: an application
+        calls it from its own code, with ids it resolved itself. The application's `authorize`
+        hook is asked first, with `held` and no session id. A `ref` the person already used
+        returns that session if it holds the same scope, and is refused otherwise."""
+        if agent not in {a.id for a in self.agents}:
+            raise ValueError("unknown agent")
+        scope, owner = checked(held), tether_actor(actor)
+        async with asyncio.timeout(self._timeout):
+            decision = await self._policy.authorize(
+                AuthzRequest(
+                    actor=owner,
+                    action="read_session",
+                    resource=f"owner:{owner.id}",
+                    held=scope,
+                )
+            )
+            if not decision.allowed:
+                raise ExecutionDenied(decision.reason)
+            session_id = await self._scopes.create(owner, agent, scope, ref, title)
+            await self._capture.capture(
+                actor, f"agent:session:{agent}", session_id, "session_started", False
+            )
+        return session_id
 
     def clients(self, actor: TetherActor) -> ClientProtocol:
         """`tether.client.ClientProvider` for the mounted web API."""
-        return self._host.client(actor)
+        return cast(ClientProtocol, SessionClient(self._host.client(actor)))
 
     def client(
         self,
@@ -160,7 +213,7 @@ class AgentRuntime:
         roles: frozenset[str] = frozenset(),
         token: Token | None = None,
     ) -> ClientProtocol:
-        return self._host.client(tether_actor(actor, roles=roles, token=token))
+        return self.clients(tether_actor(actor, roles=roles, token=token))
 
     async def aclose(self) -> bool:
         return await self._host.aclose()
