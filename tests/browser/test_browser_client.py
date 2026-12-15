@@ -115,7 +115,8 @@ async def test_a_render_builds_the_url_from_approved_parts_and_checks_the_output
     job = sandbox.jobs[0]
     assert job.url == "https://brand.example.com/logo?w=1"
     assert job.pages == 3 and job.proxy.startswith("proxy.")
-    operation, outcome = audit.frames[0]
+    assert audit.frames[0] == ("browser:render:brand", "started")
+    operation, outcome = audit.frames[1]
     assert operation == "browser:render:brand"
     assert outcome.startswith("ok png bytes=28") and outcome.endswith("by=ops")
     assert "logo" not in outcome and "w=1" not in outcome
@@ -179,7 +180,7 @@ async def test_every_block_is_the_same_refusal_after_a_fixed_floor():
         await browser.source("brand").render(format="png")
     assert caught.value.code == "egress_refused" and caught.value.detail != ""
     assert slept and 0.8 < slept[0] <= 0.9
-    assert audit.frames[0][1].startswith("egress_refused png bytes=0")
+    assert audit.frames[1][1].startswith("egress_refused png bytes=0")
 
 
 async def test_a_hung_render_is_killed_by_the_host_not_asked_to_stop():

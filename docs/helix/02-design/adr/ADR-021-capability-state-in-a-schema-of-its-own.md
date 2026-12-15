@@ -46,6 +46,8 @@ only one a Databricks app is known to have.
   every new function, and UMF refuses to install an application beside one. `migrate` revokes
   it on every run, which also repairs an older schema. Functions that belong to an extension
   are left alone.
+- The audit record is one of the components (`audit`), because an App's disk does not outlive it.
+  It is append-only: the runtime role may insert and read, and triggers refuse every change.
 - One host process has one connection budget, split between calls on the application's data,
   this pool and the agent store's.
 - Agent sessions are Tether's, in a second schema (`batten_agent`) that the same provisioning run

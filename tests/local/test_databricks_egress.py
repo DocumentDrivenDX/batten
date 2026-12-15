@@ -156,7 +156,9 @@ async def test_the_lab_egress_features_pass_through_the_host_construction(
     assert "Authorization" not in transport.headers[1]
     sent = [frame for frame in log.frames if frame[1].startswith("egress:")]
     assert [(f[1], f[2]) for f in sent] == [
+        ("egress:crm", "POST started"),
         ("egress:crm", "POST 200"),
+        ("egress:public-feed", "GET started"),
         ("egress:public-feed", "GET 200"),
     ]
 

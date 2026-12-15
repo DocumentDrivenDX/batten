@@ -134,7 +134,8 @@ async def test_a_lost_relay_is_audited_and_local_viewers_still_get_the_message(
     assert await channel(a, "invoices").publish({"secret": "paid"}) == 1
     assert (await sub.receive(0.1)).value == {"secret": "paid"}
     assert capture.frames == [
-        ("alex", "realtime:publish:invoices", "relay_lost", False)
+        ("alex", "realtime:publish:invoices", "started", False),
+        ("alex", "realtime:publish:invoices", "relay_lost", False),
     ]
     assert "paid" not in repr(capture.frames) and ba.relay_lost == 1
     bus.failing = False

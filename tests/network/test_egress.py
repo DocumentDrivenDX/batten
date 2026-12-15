@@ -115,7 +115,7 @@ async def test_host_adds_bearer_credential_and_audit_omits_it():
     call = fake.calls[0]
     assert call["headers"]["Authorization"] == "Bearer " + TOKEN
     assert call["body"] == b'{"a": 1}'
-    assert audit.events == [("crm", "POST", 200)]
+    assert audit.events == [("crm", "POST", "started"), ("crm", "POST", 200)]
     assert TOKEN not in repr(audit.events)
 
 

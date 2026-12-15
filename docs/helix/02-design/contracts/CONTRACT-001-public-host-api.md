@@ -225,8 +225,23 @@ frame. What the host knows beyond those arguments travels in a context variable
   makes the caller's span the remote parent. It is correlation only: it sets no identity and
   does not change sampling, which stays on. Its span is marked `parent_remote`. Any other
   value starts a local trace. `tracestate` and baggage are not read.
-- *Ingress denials.* The local host records a request with no session, a request sent for
-  another person, and an unknown login as `identity:refused` with the reason. Each reason
+- *Capability calls.* Every capability call is recorded twice: `started` before its provider
+  is called, then how it ended (`batten.contracts.recorded`; storage and egress follow the
+  same rule). A secret is recorded once, before its value is given out. If `started` cannot be
+  recorded, the provider is not called and the refusal is `audit_unavailable`. If the ending
+  cannot be recorded, the caller gets no result: a change is `uncertain`, anything else
+  `audit_unavailable`. Contracts with a closed code list use their own: messaging
+  `unavailable` with effect `none` or `unknown`, storage the same, and service binding
+  `store_unavailable`. A refused call stays refused whether or not that is recorded. A
+  `started` frame with no ending means the host stopped, or lost its record, during the call.
+- *The durable record.* On Databricks an App's disk does not outlive it. When the stores
+  binding lists `audit`, each audit frame is first committed to `audit_events` in the stores
+  schema. The runtime role may insert and read rows; triggers refuse an update, a delete and a
+  truncate to every role. A frame the table does not take is not captured, so the rules above
+  apply to it. Spans are not kept there. Nothing removes old rows.
+- *Ingress denials.* The Databricks gate and the local host record refusals as
+  `identity:refused`. The local host records a request with no session, a request sent for
+  another person, and an unknown login; the gate records a forwarded identity it does not accept. Each reason
   is limited to 10 frames a minute for the host, across all its routes; the tenth says `limit_reached`, and the next frame after
   the minute says how many were `suppressed`.
 - *Export.* Only the operator's environment turns on export

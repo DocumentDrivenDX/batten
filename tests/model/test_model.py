@@ -101,7 +101,8 @@ async def test_complete_uses_the_hosts_model_and_audits_counts_not_text():
     (request,) = backend.requests
     assert request.model == "model-x" and request.max_output_tokens == 200
     assert capture.frames == [
-        ("alex", "model:complete:summarize", "ok in=30 out=12", False)
+        ("alex", "model:complete:summarize", "started", False),
+        ("alex", "model:complete:summarize", "ok in=30 out=12", False),
     ]
     assert "invoice" not in repr(capture.frames)
 

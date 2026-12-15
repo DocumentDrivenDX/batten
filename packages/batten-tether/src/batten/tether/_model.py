@@ -111,7 +111,8 @@ class AliasModel:
 
     Order: the alias is bound to a Tether backend; the request carries a host actor; the
     ledger allows `model/alias/<alias>`; a `caller` alias has a live credential; the budget
-    holds. Any refusal happens before a request is sent and is audited without text."""
+    holds; the call is recorded as started. Any refusal happens before a request is sent and
+    is audited without text."""
 
     provider = "batten"
 
@@ -147,6 +148,12 @@ class AliasModel:
         try:
             binding, port = self._bound(alias)
             sent = await self._admit(request, binding, credential)
+            try:
+                await self._capture.capture(
+                    actor, operation, invocation, "started", False
+                )
+            except Exception:
+                raise ModelAttemptDenied("audit_unavailable") from None
             async for item in port.stream(sent):
                 if isinstance(item, ModelResponse) and item.usage is not None:
                     used = item.usage.input_tokens + item.usage.output_tokens

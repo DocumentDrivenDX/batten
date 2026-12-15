@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Mapping
 
-from batten.contracts import Actor, correlated
+from batten.asgi import IngressDenials
+from batten.contracts import Actor, Observations, correlated
 from starlette.applications import Starlette
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
@@ -19,7 +19,8 @@ class RequestGate:
 
     The reason class (`absent`, `ambiguous`, `malformed`, `unknown`, `mismatch`, `host`,
     `origin`, `unverified`) goes to the audit log as `identity:refused`; the response never
-    says why, and neither the log nor the response carries a header value or the token."""
+    says why, and neither the log nor the response carries a header value or the token. Each
+    reason is recorded at most ten times a minute, so a stranger cannot fill the record."""
 
     def __init__(
         self,
@@ -31,20 +32,14 @@ class RequestGate:
     ) -> None:
         self._identities, self._hostname, self._origin = identities, hostname, origin
         self._app, self._headers = app, headers
+        self._denials: tuple[Observations, IngressDenials] | None = None
 
     async def refuse(self, reason: str) -> Response:
         log = getattr(self._app.state, "log", None)
         if log is not None:
-            try:
-                await log.capture(
-                    Actor("unauthenticated", kind="service"),
-                    "identity:refused",
-                    uuid.uuid4().hex,
-                    reason,
-                    False,
-                )
-            except (OSError, RuntimeError):
-                pass
+            if self._denials is None or self._denials[0] is not log:
+                self._denials = (log, IngressDenials(log))
+            await self._denials[1].refuse(reason)
         return JSONResponse({"status": "denied", "code": "denied"}, status_code=403)
 
     async def refusal(self, request: Request) -> tuple[Actor | None, str | None]:

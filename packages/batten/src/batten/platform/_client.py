@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
+from batten.contracts import recorded
+
 from ._service import Assessment, DeploymentService, Receipt
 from ._values import AssetError, Manifest, Pin
 
@@ -62,17 +64,13 @@ class Assets:
         """Inspect now and return the native reference. `None` for an inactive optional
         requirement; a required one that is not ready raises `asset_not_ready`."""
         name = f"platform:resolve:{requirement}"
-        outcome = "ok"
-        try:
-            if self._authority is not None:
-                await self._authority.check(name)
-            return await self._resolve(requirement)
-        except AssetError as error:
-            outcome = error.code
-            raise
-        finally:
-            if self._authority is not None:
-                await self._authority.observe(name, outcome, False)
+        return await recorded(
+            self._authority,
+            name,
+            False,
+            lambda: self._resolve(requirement),
+            AssetError,
+        )
 
     async def _resolve(self, requirement: str) -> AssetRef | None:
         need = {r.id: r for r in self._manifest.requirements}.get(requirement)

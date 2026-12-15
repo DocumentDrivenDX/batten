@@ -7,6 +7,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
+from batten.contracts import recorded
+
 from ._resolve import Qualified, Resolution, evidence_for, resolve
 from ._store import Store
 from ._values import (
@@ -86,6 +88,11 @@ class Binder:
         await self._store.retire(requirement, operator.subject)
 
 
+def _unrecorded(_code: str, operation: str) -> ServicesError:
+    """The contract's closed code list has no audit code."""
+    return ServicesError("store_unavailable", operation)
+
+
 class Authority(Protocol):
     async def check(self, operation: str) -> None: ...
     async def observe(self, operation: str, outcome: str, mutation: bool) -> None: ...
@@ -135,17 +142,13 @@ class Services:
         """Verify the active binding against the current catalog, provider and grants.
         `None` for an optional requirement with no binding; a required one raises."""
         name = f"services:use:{requirement}"
-        outcome = "ok"
-        try:
-            if self._authority is not None:
-                await self._authority.check(name)
-            return await self._use(requirement)
-        except ServicesError as error:
-            outcome = error.code
-            raise
-        finally:
-            if self._authority is not None:
-                await self._authority.observe(name, outcome, False)
+        return await recorded(
+            self._authority,
+            name,
+            False,
+            lambda: self._use(requirement),
+            _unrecorded,
+        )
 
     async def _use(self, requirement: str) -> ServiceHandle | None:
         need = self._mine().get(requirement)

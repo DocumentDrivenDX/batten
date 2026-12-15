@@ -106,7 +106,8 @@ async def test_charged_to_the_alias_budget_and_audited_without_text() -> None:
     assert isinstance(items[-1], ModelResponse)
     assert model.spend.used("assistant", 86_400.0) == 18
     assert frames.items == [
-        ("alex", "model:stream:assistant", "m1", "ok in=11 out=7", False)
+        ("alex", "model:stream:assistant", "m1", "started", False),
+        ("alex", "model:stream:assistant", "m1", "ok in=11 out=7", False),
     ]
     assert SECRET not in repr(frames.items)
     sent = port.requests[0]

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal, Protocol, TypeVar
 
-from batten.contracts import Actor
+from batten.contracts import Actor, outcome_of, recorded
 
 from ._schema import supported, valid
 from ._values import (
@@ -160,21 +160,20 @@ class Models:
         tokens: list[Usage] = []
 
         # Audit: alias, actor, token counts and outcome; never prompt or output text.
-        outcome = "ok"
-        name = f"model:complete:{spec.id}"
-        try:
-            if self._authority is not None:
-                await self._authority.check(name)
-            return await self._complete(spec, found, schema, cap, tokens)
-        except ModelError as error:
-            outcome = error.code
-            raise
-        finally:
-            if tokens:
-                usage = tokens[0]
-                outcome = f"{outcome} in={usage.input_tokens} out={usage.output_tokens}"
-            if self._authority is not None:
-                await self._authority.observe(name, outcome, False)
+        def outcome(error: BaseException | None) -> str:
+            found = outcome_of(error)
+            if not tokens:
+                return found
+            return f"{found} in={tokens[0].input_tokens} out={tokens[0].output_tokens}"
+
+        return await recorded(
+            self._authority,
+            f"model:complete:{spec.id}",
+            False,
+            lambda: self._complete(spec, found, schema, cap, tokens),
+            ModelError,
+            outcome,
+        )
 
     async def _complete(
         self,

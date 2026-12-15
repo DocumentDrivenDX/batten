@@ -62,7 +62,10 @@ async def test_start_runs_as_the_calling_person_and_is_audited():
     run = await job(context, "import").start({"file": "a"}, run_key="k1")
     record = await run.record()
     assert (record.state, record.started_by, record.origin) == ("queued", "alex", "api")
-    assert capture.frames[0] == ("alex", "jobs:start:import", "ok", True)
+    assert capture.frames[:2] == [
+        ("alex", "jobs:start:import", "started", True),
+        ("alex", "jobs:start:import", "ok", True),
+    ]
     assert len(await store.runs("import", 10)) == 1
 
 
@@ -80,4 +83,7 @@ async def test_schedule_client_pauses_and_lists_firings():
     nightly = schedule(context, "nightly")
     await nightly.pause()
     assert (await context.jobs().schedule("nightly").next_firings(1))[0].hour == 2
-    assert capture.frames == [("alex", "schedules:pause:nightly", "ok", True)]
+    assert capture.frames == [
+        ("alex", "schedules:pause:nightly", "started", True),
+        ("alex", "schedules:pause:nightly", "ok", True),
+    ]

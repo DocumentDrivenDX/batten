@@ -16,6 +16,7 @@ Eight components share one connection source, one schema and one migration runne
 | `vector` | `PostgresVectorStore` | `batten.postgres.vector` | pgvector search ([vector search](vector-search.md)) |
 | `services` | `PostgresBindingStore` | `batten.postgres.services` | service binding revisions ([service binding](service-binding.md)) |
 | `platform` | `PostgresLedger` | `batten.postgres.platform` | platform deployment claims, receipts and lease ([platform assets](platform-assets.md)) |
+| `audit` | `PostgresAudit` | `batten.postgres.audit` | the host's audit record, append-only ([hosting](hosting.md)) |
 | `settings` | `PostgresSettings` | `batten.postgres.settings` | a person's settings, including the warehouse choice ([governed data](governed-data.md)) |
 
 Each module exports a `COMPONENT`: its name, ordered migrations and the extensions it needs
@@ -115,6 +116,10 @@ A scope must match `[a-zA-Z][a-zA-Z0-9_.-]{0,63}`; every store keys its rows by 
   `warehouse` and stores the warehouse id; the row is not a grant. Version 1 is additive.
   The runtime role may read and replace a row and is not granted `DELETE`. A database
   failure is `unavailable`.
+
+- **Audit record.** One append-only row for each audit frame, with the whole frame in `frame`
+  (JSON). Version 1 is additive. `append` returns after the commit. The runtime role may insert
+  and read. There is no retention command.
 
 ## On a deployed Databricks host
 

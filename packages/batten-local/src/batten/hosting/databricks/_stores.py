@@ -20,6 +20,8 @@ from batten.postgres import (
     StoreFamily,
     migrate,
 )
+from batten.postgres.audit import COMPONENT as AUDIT
+from batten.postgres.audit import PostgresAudit
 from batten.postgres.messaging import COMPONENT as MESSAGING
 from batten.postgres.notify import COMPONENT as NOTIFY
 from batten.postgres.permissions import COMPONENT as PERMISSIONS
@@ -48,6 +50,7 @@ COMPONENTS: Mapping[str, Component] = {
     "messaging": MESSAGING,
     "platform": PLATFORM,
     "settings": SETTINGS,
+    "audit": AUDIT,
 }
 MIN_KEY_BYTES = 32
 
@@ -56,6 +59,16 @@ def needs_key(deployment: Deployment) -> bool:
     """Whether the host builds the permission ledger, which needs `BATTEN_LEDGER_KEY`."""
     plan = deployment.stores
     return plan is not None and "permissions" in plan.components
+
+
+def durable_audit(
+    deployment: Deployment, family: StoreFamily | None
+) -> Callable[[Mapping[str, object]], Awaitable[None]] | None:
+    """Where the host commits each audit frame, when the stores binding lists `audit`."""
+    plan = deployment.stores
+    if family is None or plan is None or "audit" not in plan.components:
+        return None
+    return PostgresAudit(family.source, family.scope).append
 
 
 def with_settings(

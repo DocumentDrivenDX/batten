@@ -36,6 +36,9 @@
     "Host.invoke": "Runs one call and returns an `OperationOutcome`; refusals are outcomes, not exceptions (cancellation is raised). Statuses and codes in the code: `invalid` (`invalid_selection`, `unsupported_selection`, `invalid_key` when a key is not 32 to 36 lower-case hex or dash characters, `invalid_inputs`, `selected_session_inactive`); `denied` (`not_admitted`, `denied`, `scope_invalid`, and `authority_revoked` when a mutation's authority was withdrawn before or during the call); `unavailable` (`limit_exceeded`, `deadline_exceeded`, `clock_invalid`, `capture_unavailable`, `timeout`, `provider_unavailable`); and `uncertain`, which replaces `unavailable` for a mutation that timed out, failed in the provider, lost authority after dispatch or could not be captured at the end, because its effect is unknown: a caller must treat `uncertain` as maybe applied and retry only with the same key. A call with a scope must carry the scope's own principal and is bound by its deadline.",
     "Host.invoke_scoped": "Opens a scope for the call's actor, invokes in it and closes it, for ingress calls that need a scope (hooks do).",
     "Host.aclose": "Cancels running calls, waits up to the configured timeout, closes scope resources and, for an owned `execution`, closes it. Returns a `ShutdownReport`: `closed`, or `draining` with `cleanup_pending`. Closing a closed host returns `closed` again.",
-    "create_host": "Builds a `Host` from a `HostConfig` and `HostServices`. It is the same as calling `Host(config, services)`."
+    "create_host": "Builds a `Host` from a `HostConfig` and `HostServices`. It is the same as calling `Host(config, services)`.",
+    "EffectAuthority": "What `recorded` asks before a capability call (`check`) and tells about it (`observe`).",
+    "outcome_of": "How the audit words the end of a call: `ok`, the refusal's own code, `cancelled` or `failed`. Never an exception's text.",
+    "recorded": "Runs a capability call under the host's required audit: permission, a `started` frame, the call, then how it ended. Without the first frame the call does not run."
   }
 }

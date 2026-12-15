@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol, TypeVar
 
-from batten.contracts import Actor
+from batten.contracts import Actor, recorded
 
 from ._values import (
     ChannelSpec,
@@ -267,20 +267,7 @@ class Notifications:
         raise NotifyError("unavailable", reservation.channel)
 
     async def _run(self, name: str, call: Callable[[], Awaitable[T]]) -> T:
-        outcome = "ok"
-        try:
-            if self._authority is not None:
-                await self._authority.check(name)
-            return await call()
-        except NotifyError as error:
-            outcome = error.code
-            raise
-        except Exception:
-            outcome = "failed"
-            raise
-        finally:
-            if self._authority is not None:
-                await self._authority.observe(name, outcome, True)
+        return await recorded(self._authority, name, True, call, NotifyError)
 
 
 class NotifyContext(Protocol):

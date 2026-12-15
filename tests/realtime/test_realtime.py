@@ -71,7 +71,10 @@ async def test_application_channel_reaches_every_connected_allowed_subscriber():
             "id": "inv-1",
             "status": "paid",
         }
-    assert capture.frames == [("alex", "realtime:publish:invoices", "ok", False)]
+    assert capture.frames == [
+        ("alex", "realtime:publish:invoices", "started", False),
+        ("alex", "realtime:publish:invoices", "ok", False),
+    ]
     assert "paid" not in repr(capture.frames)
     one.close()
     assert await channel(ctx, "invoices").publish({"x": 1}) == 1

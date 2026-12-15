@@ -195,6 +195,7 @@
     "Actor",
     "ArtifactRef",
     "AuditFacts",
+    "EffectAuthority",
     "Execution",
     "ExecutionScope",
     "HostConfig",
@@ -206,16 +207,18 @@
     "OperationOutcome",
     "PreparedSelectedExecution",
     "RequestScopedSelectedExecution",
+    "SelectedCallSpec",
     "SelectedExecution",
     "SelectedKey",
-    "SelectedCallSpec",
     "SelectedRequestError",
+    "Selection",
+    "ShutdownReport",
     "audit_facts",
     "audited",
     "connection_routes_digest",
     "correlated",
-    "Selection",
-    "ShutdownReport"
+    "outcome_of",
+    "recorded"
   ],
   "batten.lintel": [
     "D1Admission",
@@ -880,6 +883,10 @@
   "batten.postgres.services": [
     "COMPONENT",
     "PostgresBindingStore"
+  ],
+  "batten.postgres.audit": [
+    "COMPONENT",
+    "PostgresAudit"
   ],
   "batten.postgres.settings": [
     "COMPONENT",

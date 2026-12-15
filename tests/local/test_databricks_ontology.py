@@ -121,12 +121,14 @@ async def test_the_lab_ontology_features_pass_through_the_host_construction(
         await onto.read("shop", "select id from Order")
     assert refused.value.code == "permission_denied" and len(fake.requests) == before
     seen = [f for f in log.frames if f[1].startswith("ontology:")]
-    assert [f[1] for f in seen] == [
-        "ontology:read:shop",
-        "ontology:invoke:place-order",
-        "ontology:read:shop",
+    assert [(f[1], f[2]) for f in seen] == [
+        ("ontology:read:shop", "started"),
+        ("ontology:read:shop", "ok"),
+        ("ontology:invoke:place-order", "started"),
+        ("ontology:invoke:place-order", "ok"),
+        ("ontology:read:shop", "started"),
+        ("ontology:read:shop", "permission_denied"),
     ]
-    assert seen[-1][2] == "permission_denied"
 
 
 def test_the_host_refuses_a_transport_without_the_public_address_policy() -> None:

@@ -23,6 +23,7 @@ MUTATING = frozenset({"PUT", "POST", "DELETE"})
 @dataclass
 class Attempt:
     effect: str = "none"
+    changed: bool = False  # a native change was confirmed
     features: frozenset[str] = frozenset()
     started: float = field(default_factory=time.monotonic)
     deadline: float = 0.0
@@ -130,9 +131,9 @@ class Scope:
             try:
                 async with asyncio.timeout(self.timeout):
                     await self.authorize(operation, key)
+                    await self.capture(operation, "started", "none", incident)
                     result = await action(attempt)
-                    attempt.effect = "none"
-                    await self.capture(operation, "complete", "none", incident)
+                    await self._complete(operation, attempt, incident)
                     return result
             except asyncio.CancelledError:
                 await self._cancelled(operation, attempt, incident)
@@ -161,6 +162,7 @@ class Scope:
         try:
             try:
                 await self.authorize(operation, key)
+                await self.capture(operation, "started", "none", incident)
                 yield attempt
             except asyncio.CancelledError:
                 await self._cancelled(operation, attempt, incident)
@@ -177,6 +179,17 @@ class Scope:
             raise failure from None
         finally:
             CURRENT.reset(token)
+
+    async def _complete(self, operation: str, attempt: Attempt, incident: str) -> None:
+        """Record success. If that fails after a confirmed change, the caller is told the
+        effect is unknown, not that nothing happened."""
+        attempt.effect = "none"
+        try:
+            await self.capture(operation, "complete", "none", incident)
+        except StorageError:
+            if attempt.changed:
+                attempt.effect = "unknown"
+            raise
 
     async def _cancelled(self, operation: str, attempt: Attempt, incident: str) -> None:
         try:
@@ -231,6 +244,8 @@ class Scope:
                 raise translate(error, attempt.effect) from None
         if mutating and response.status < 500 and not 200 <= response.status < 300:
             attempt.effect = "none"
+        elif mutating and response.status < 300:
+            attempt.changed = True
         return response
 
     async def close(self) -> None:
