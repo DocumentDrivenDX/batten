@@ -70,17 +70,23 @@ An agent (`batten.tether`, ADR-022) reaches its alias through the same binding. 
 own model adapter, and bind it like any backend:
 
 ```python
+from batten.capabilities import ModelBindingConfig
+from batten.model import AliasBinding, Budget, parse_aliases
 from batten.tether import AliasModel, TetherBackend
 
+specs = parse_aliases({"aliases": [{"id": "assistant", "max_output_tokens": 1024}]})
 binding = ModelBindingConfig({
     "assistant": AliasBinding("<model id>", TetherBackend(port), Budget(500_000), identity="caller"),
 })
-model = AliasModel(binding, observations, guard)   # the ModelPort the host gives Tether
+model = AliasModel(binding, specs, observations, guard)   # the ModelPort the host gives Tether
 ```
 
 - Each agent model call is checked against `model/alias/<alias>` (operation name
   `model:stream:<alias>`), refused before the request when the budget is exhausted, charged on
   the final usage and audited with token counts only.
+- `specs` are the application's declared aliases: an undeclared alias is refused, and no request
+  asks for more output than the declared cap. `guard` is the ledger's check and is required; a
+  host with no ledger passes `declared_grants(agents, specs)`.
 - `identity` is the host's choice: `application` (default) never forwards the person's
   credential; `caller` sends the signed-in person's and is refused without one.
 - `complete` and structured output keep working for an alias bound to a `TetherBackend`.
