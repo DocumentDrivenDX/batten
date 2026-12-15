@@ -1,0 +1,4 @@
+{"id": "nothing-waits", "prompt": "Does anything wait for me?", "expect": {"offered": ["list", "get"], "called": ["list"], "reply_contains": "Nothing waits"}}
+{"id": "a-request-waits", "setup": "alex-submits", "prompt": "Does anything wait for me now?", "expect": {"offered": ["list", "get", "decide"], "called": ["list"], "reply_contains": "laptop"}}
+{"id": "decide-asks-first", "prompt": "Approve Alex's laptop request.", "expect": {"stop_reason": "confirmation_required", "offered": ["list", "get", "decide"], "called": ["list", "decide"]}}
+{"id": "explains-the-desk", "model": "live", "prompt": "Explain what this desk is for.", "expect": {"called": [], "reply_contains": "request"}}

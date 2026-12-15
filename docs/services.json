@@ -500,7 +500,7 @@
       "imports": [
         "batten.tether"
       ],
-      "summary": "Batten's binding of Tether (ADR-022): agent model calls through a declared alias with its ledger grant, budget, identity mode and text-free audit; declared operations as Tether tools, each call one Host.invoke as the turn's host actor with a derived UUID key for changes; agent sessions with workflow states enforced through Tether's provider hooks; policy composition; audit to Observations; Tether's PostgreSQL store; Tether's web API mounted behind the host's gate.",
+      "summary": "Batten's binding of Tether (ADR-022): agent model calls through a declared alias with its ledger grant, budget, identity mode and text-free audit; declared operations as Tether tools, each call one Host.invoke as the turn's host actor with a derived UUID key for changes; agent sessions with workflow states enforced through Tether's provider hooks; policy composition; audit to Observations; Tether's PostgreSQL store; Tether's web API mounted behind the host's gate; an evaluation runner over replayed cassettes.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-032-operations-as-model-tools.md",
       "guide": null,
       "tests": [
@@ -508,7 +508,7 @@
       ],
       "gaps": [
         "No developer guide yet; ADR-022, CONTRACT-032 and the CONTRACT-024 amendment are the reference",
-        "The desk page and its browser test (SD-010 slice 4) and the evaluation runner (slice 5) are not built",
+        "The desk page and its browser test (SD-010 slice 4) are not built; evaluation cases run only on replayed fabricated cassettes",
         "Tether's PostgreSQL store is qualified on pgserver only; the Databricks host does not bind the agent runtime",
         "Model calls run only against Tether's scripted model; no live provider has been run through the binding"
       ]
