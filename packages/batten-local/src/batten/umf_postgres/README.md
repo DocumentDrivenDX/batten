@@ -46,7 +46,9 @@ them to exclude a person. The install refuses a field the pinned table operation
 carry, such as `json`.
 
 Both also read an application's entitlement rows (`entitlement_rows(table, subjects, ids)`,
-CONTRACT-035) as its batch role, never as the person. `local.worker_entitlements` does it for a
+CONTRACT-035) as its batch role, never as the person. They do so only when opened with
+`entitlements=True`, and a hosted login needs `local.tables.grant_batch`
+(`tables-migrate --grant-batch`) once; `HostedTables` does not open without it. `local.worker_entitlements` does it for a
 prepared release.
 
 ### Hosted connections

@@ -208,6 +208,7 @@ class LocalRuntime:
             application.model,
             self.identities,
             self.observations.provider,
+            entitlements=self._entitled is not None,
         )
         subjects = {
             role: subject for subject, role in application.native_people.items()

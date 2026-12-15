@@ -70,11 +70,16 @@ class HostedTables:
         model: Path,
         authority: Identity,
         material: bytes,
+        *,
+        entitlements: bool = False,
     ):
+        """`entitlements` is True when the application declares them (CONTRACT-035). Only
+        then may the host read their rows as the batch role."""
         if len(material) != 64:
             raise ValueError("invalid host material")
         self.connection, self.model, self._material = connection, model, material
         self._session: AsyncSession | None = None
+        self._entitled = entitlements
         self.metadata: dict[str, Any] = {}
         self.provider: UmfTableProvider = create_umf_provider(self._native, authority)
 
@@ -97,6 +102,14 @@ class HostedTables:
             if db.info.server_version // 10000 != 18:
                 raise ValueError("PostgreSQL 18 required")
             self.metadata = read_installation(db)
+            for role in batch_subjects(self.metadata, self._entitled).values():
+                if db.execute(
+                    "SELECT pg_has_role(current_user, %s, 'SET')", (role,)
+                ).fetchone() != (True,):
+                    raise ValueError(
+                        "the login may not act as the batch role; "
+                        "run tables-migrate --grant-batch"
+                    )
         digest = hashlib.sha256(self.model.read_bytes()).hexdigest()
         if digest != self.metadata["bundle"]["sourceDigest"]:
             raise ValueError("installed model differs; startup never migrates")
@@ -117,7 +130,7 @@ class HostedTables:
             self._connect,
             SessionPolicy(
                 metadata["people"],
-                batch_subjects(metadata),
+                batch_subjects(metadata, self._entitled),
                 metadata["bundle"]["configuration"]["schema"],
                 catalog_only=True,
             ),

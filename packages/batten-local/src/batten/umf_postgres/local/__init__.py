@@ -67,11 +67,14 @@ class LocalTables:
         model: Path,
         authority: Identity,
         tracer_provider: TracerProvider | None = None,
+        *,
+        entitlements: bool = False,
     ):
         self.data, self.model, self.tracer_provider = data, model, tracer_provider
         self.server: Any = None
         self._uri = ""
         self._session: AsyncSession | None = None
+        self._entitled = entitlements
         self.metadata: dict[str, Any] = {}
         self.provider = create_umf_provider(self._native, authority)
 
@@ -125,7 +128,7 @@ class LocalTables:
         metadata = self.metadata
         settings = SessionPolicy(
             metadata["people"],
-            batch_subjects(metadata),
+            batch_subjects(metadata, self._entitled),
             metadata["bundle"]["configuration"]["schema"],
             catalog_only=True,
         )

@@ -71,9 +71,7 @@ def store(
     )
     if login is None:
         return
-    # The host reads entitlement rows as the application's batch role (CONTRACT-035).
-    batch = metadata["bundle"]["configuration"]["batchRole"]
-    for role in (*person_roles, batch):
+    for role in person_roles:
         admin.execute(
             sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
                 sql.Identifier(role), sql.Identifier(login)
