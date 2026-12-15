@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -47,12 +48,17 @@ class Api:
         self.chunks: dict[int, Any] = {}
         self.gate = threading.Event()
         self.gate.set()
+        self.slow: dict[str, threading.Event] = {}  # calls that answer only when let go
 
     @staticmethod
     def _give(answer: Any) -> Any:
         if isinstance(answer, Exception):
             raise answer
         return answer
+
+    def _wait(self, name: str) -> None:
+        if name in self.slow:
+            self.slow[name].wait(5)
 
     def execute_statement(self, **_: object) -> Any:
         self.calls.append("execute")
@@ -62,17 +68,20 @@ class Api:
     def get_statement(self, id: str) -> Any:
         assert id == "s-1"
         self.calls.append("get")
+        self._wait("get")
         return self._give(self.then.pop(0) if len(self.then) > 1 else self.then[0])
 
     def cancel_execution(self, id: str) -> None:
         assert id == "s-1"
         self.calls.append("cancel")
+        self._wait("cancel")
         if self.cancelled is not None:
             self.then = [self.cancelled]
 
     def get_statement_result_chunk_n(self, id: str, index: int) -> Any:
         assert id == "s-1"
         self.calls.append(f"chunk {index}")
+        self._wait("chunk")
         return self._give(self.chunks[index])
 
 
@@ -115,6 +124,7 @@ async def test_a_statement_past_its_time_is_cancelled(
     with pytest.raises(GovernedError) as refused:
         await run(api, operation, 0.02)
     assert refused.value.code == code
+    await _until(lambda: "cancel" in api.calls)
     assert api.calls.count("cancel") == 1
 
 
@@ -213,3 +223,95 @@ def test_the_time_limit_must_be_a_time() -> None:
     for bad in (0, -1, float("inf"), float("nan")):
         with pytest.raises(GovernedError, match="invalid_request"):
             run(Api(None), READ, bad)
+
+
+async def _ends_in_time(api: Api, operation: Operation, code: str) -> None:
+    """`AFTER_CANCEL` is 20 ms here, and every held call would take 5 s."""
+    began = time.monotonic()
+    with pytest.raises(GovernedError) as refused:
+        await run(api, operation, 0.02)
+    assert refused.value.code == code
+    assert time.monotonic() - began < 1
+
+
+@pytest.mark.parametrize(
+    ("operation", "code"), [(READ, "unavailable"), (WRITE, "uncertain")]
+)
+async def test_no_call_to_the_platform_is_waited_for_past_the_time(
+    operation: Operation, code: str
+) -> None:
+    held = threading.Event()
+    running, done = reply("RUNNING"), reply("SUCCEEDED", [["1"]])
+    try:
+        submit = Api(done)
+        submit.gate = held
+        await _ends_in_time(submit, operation, code)
+        for names in (("get",), ("cancel",), ("get", "cancel")):
+            api = Api(running, running, cancelled=running)
+            api.slow = dict.fromkeys(names, held)
+            await _ends_in_time(api, operation, code)
+            await _until(lambda calls=api.calls: "cancel" in calls)
+        chunks = Api(reply("SUCCEEDED", [], 1))
+        chunks.chunks = {1: chunk([["1"]])}
+        chunks.slow = {"chunk": held}
+        await _ends_in_time(chunks, operation, code)
+    finally:
+        held.set()
+
+
+async def test_a_submit_answered_too_late_is_cancelled() -> None:
+    api = Api(reply("RUNNING"), reply("RUNNING"))
+    api.gate.clear()
+    await _ends_in_time(api, WRITE, "uncertain")
+    assert api.calls == ["execute"]
+    api.gate.set()
+    await _until(lambda: api.calls == ["execute", "cancel"])
+
+
+async def test_a_read_answered_after_its_time_is_refused() -> None:
+    """The clock passes the limit while each call is being answered."""
+    late = 100.0
+
+    class Slow(Api):
+        now = 0.0
+        on = ""
+
+        def _pass(self, name: str) -> None:
+            if name == self.on:
+                self.now = late
+
+        def execute_statement(self, **given: object) -> Any:
+            self._pass("execute")
+            return super().execute_statement(**given)
+
+        def get_statement(self, id: str) -> Any:
+            self._pass("get")
+            return super().get_statement(id)
+
+        def get_statement_result_chunk_n(self, id: str, index: int) -> Any:
+            self._pass("chunk")
+            return super().get_statement_result_chunk_n(id, index)
+
+    for on in ("execute", "get", "chunk"):
+        for write in (False, True):
+            following = 1 if on == "chunk" else None
+            done = reply("SUCCEEDED", [], following)
+            api = Slow(reply("RUNNING") if on == "get" else done, done)
+            api.on, api.chunks = on, {1: chunk([["1"]])}
+            statement = _run.StatementRun(api, write, 25.0, lambda api=api: api.now)
+
+            async def read(statement: Any = statement) -> Any:
+                return await statement.rows(await statement.finished(), 5)
+
+            if write:
+                assert await read() == ([["1"]] if following else [])
+            else:
+                with pytest.raises(GovernedError, match="unavailable"):
+                    await read()
+
+
+async def test_a_write_that_succeeded_but_cannot_be_counted_is_uncertain() -> None:
+    api = Api(reply("SUCCEEDED", [], 1))
+    api.chunks = {1: SdkError("NOT_FOUND")}
+    with pytest.raises(GovernedError, match="uncertain"):
+        await run(api, WRITE)

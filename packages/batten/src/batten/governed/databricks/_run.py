@@ -2,13 +2,14 @@
 
 A statement goes on running after the API stops waiting for it, so this polls it, cancels it when
 the time is up or the caller leaves, and never reports a write as failed unless the platform said
-that it failed."""
+that it failed. Each API call runs in a thread that cannot be stopped, so no call is waited for
+past the time limit: the thread is left to finish and its answer is dropped."""
 
 from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass
 from typing import Any, TypeVar, cast
 
@@ -30,9 +31,13 @@ WAITING = ("PENDING", "RUNNING")
 FIRST_POLL, SLOWEST_POLL = 0.2, 2.0
 LOST_POLLS = 3
 AFTER_CANCEL = 3.0
-"""How long to wait for a statement to say how it ended after it was cancelled."""
+"""How long to wait for a write to say how it ended after it was cancelled."""
 
-_LEFT_BEHIND: set[asyncio.Task[None]] = set()
+_LEFT_BEHIND: set[asyncio.Task[Any]] = set()
+
+
+class _Late(Exception):
+    """The API did not answer in time."""
 
 
 def text(value: object) -> str:
@@ -55,7 +60,8 @@ def id_of(response: object) -> str:
 @dataclass
 class StatementRun:
     """`write` decides what an unknown ending means: `uncertain` for a write, which must not
-    be repeated blindly, and `unavailable` for a read."""
+    be repeated blindly, and `unavailable` for a read. A read answered after its time is
+    refused; a write that is known to have ended is reported as it ended."""
 
     api: Any
     write: bool
@@ -79,10 +85,33 @@ class StatementRun:
             if waiting(response):
                 response = await self._stopped(id)
         except asyncio.CancelledError:
-            self._leave(self._cancel(id))
+            self._leave(self._cancel(id, AFTER_CANCEL))
             raise
         self._check(response)
+        self._in_time()
         return response
+
+    def _left(self) -> float:
+        return max(0.0, self._ends - self.clock())
+
+    def _in_time(self) -> None:
+        if not self.write and not self._left():
+            raise self.unknown("timeout")
+
+    async def _asked(
+        self, left: float, call: Callable[..., object], *given: object, **named: object
+    ) -> object:
+        """The API's answer, waited for at most `left` seconds."""
+        asked = asyncio.create_task(asyncio.to_thread(call, *given, **named))
+        try:
+            done, _ = await asyncio.wait({asked}, timeout=left)
+        except asyncio.CancelledError:
+            self._keep(asked)
+            raise
+        if not done:
+            self._keep(asked)
+            raise _Late
+        return asked.result()
 
     async def rows(self, response: object, most: int) -> list[list[object]]:
         """The rows of every chunk, up to `most`."""
@@ -92,16 +121,22 @@ class StatementRun:
             if len(found) >= most:
                 break
             if type(following) is not int or following <= last:
-                raise GovernedError("unavailable", "result")
-            if self.clock() >= self._ends:
-                raise GovernedError("unavailable", "timeout")
+                raise self.unknown("result")
+            if not self._left():
+                raise self.unknown("timeout")
             last = following
             try:
-                result = await asyncio.to_thread(
-                    self.api.get_statement_result_chunk_n, id_of(response), following
+                result = await self._asked(
+                    self._left(),
+                    self.api.get_statement_result_chunk_n,
+                    id_of(response),
+                    following,
                 )
+            except _Late:
+                raise self.unknown("timeout") from None
             except Exception:
-                raise GovernedError("unavailable", "result") from None
+                raise self.unknown("result") from None
+            self._in_time()
             found.extend(_rows(result))
         return found[:most]
 
@@ -110,9 +145,15 @@ class StatementRun:
             asyncio.to_thread(self.api.execute_statement, **statement)
         )
         try:
-            return await asyncio.shield(sending)
+            done, _ = await asyncio.wait({sending}, timeout=self._left())
+            if not done:
+                self._leave(self._cancel_sent(sending))
+                raise self.unknown("timeout")
+            return sending.result()
         except asyncio.CancelledError:
             self._leave(self._cancel_sent(sending))
+            raise
+        except GovernedError:
             raise
         except Exception as error:
             code = text(getattr(error, "error_code", "")).upper()
@@ -127,25 +168,30 @@ class StatementRun:
         response: object = None
         pause, lost = FIRST_POLL, 0
         while waiting(response):
-            left = self._ends - self.clock()
-            if left <= 0:
+            await asyncio.sleep(min(pause, self._left()))
+            if not self._left():
                 break
-            await asyncio.sleep(min(pause, left))
             pause = min(pause * 2, SLOWEST_POLL)
             try:
-                response = await asyncio.to_thread(self.api.get_statement, id)
+                response = await self._asked(self._left(), self.api.get_statement, id)
                 lost = 0
+            except _Late:
+                break
             except Exception:
                 lost += 1
                 if lost >= LOST_POLLS:
-                    await self._cancel(id)
+                    await self._cancel(id, self._left())
                     raise self.unknown("status") from None
         return response
 
     async def _stopped(self, id: str) -> object:
-        """Cancel, then see how the statement ended: it may have finished first."""
-        await self._cancel(id)
+        """Cancel. A read is over; a write gets up to `AFTER_CANCEL` seconds more to say how it
+        ended, because it may have finished first."""
+        if not self.write:
+            self._leave(self._cancel(id, AFTER_CANCEL))
+            raise self.unknown("timeout")
         self._ends = self.clock() + AFTER_CANCEL
+        await self._cancel(id, AFTER_CANCEL)
         response = await self._poll(id)
         if waiting(response):
             raise self.unknown("timeout")
@@ -165,9 +211,10 @@ class StatementRun:
             raise GovernedError("permission_denied", "platform")
         raise GovernedError("unavailable", state)
 
-    async def _cancel(self, id: str) -> None:
+    async def _cancel(self, id: str, left: float) -> None:
+        """Ask for the statement to be cancelled, waiting at most `left` seconds."""
         try:
-            await asyncio.to_thread(self.api.cancel_execution, id)
+            await self._asked(left, self.api.cancel_execution, id)
         except Exception:
             return  # the platform ends it at its own limit
 
@@ -177,14 +224,22 @@ class StatementRun:
         except Exception:
             return
         if waiting(response):
-            await self._cancel(id_of(response))
+            await self._cancel(id_of(response), AFTER_CANCEL)
+
+    def _leave(self, work: Coroutine[Any, Any, None]) -> None:
+        """Finish `work` after the caller has gone."""
+        self._keep(asyncio.create_task(work))
 
     @staticmethod
-    def _leave(work: Any) -> None:
-        """Finish `work` after the caller has gone."""
-        task = asyncio.create_task(work)
+    def _keep(task: asyncio.Task[Any]) -> None:
         _LEFT_BEHIND.add(task)
-        task.add_done_callback(_LEFT_BEHIND.discard)
+        task.add_done_callback(_dropped)
+
+
+def _dropped(task: asyncio.Task[Any]) -> None:
+    _LEFT_BEHIND.discard(task)
+    if not task.cancelled():
+        task.exception()  # seen, so it is not logged as lost
 
 
 def _rows(result: object) -> list[list[object]]:
