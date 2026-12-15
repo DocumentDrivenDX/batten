@@ -30,7 +30,7 @@ ddx:
 
 # ADR-022: The agent loop is Tether's; batten binds it
 
-**Status**: Accepted (#78). SD-010 slices 1 and 2 are built in `batten.tether`; the rest is design.
+**Status**: Accepted (#78). Built in `batten.tether` through SD-010 slice 4, except the desk page.
 
 ## Problem
 

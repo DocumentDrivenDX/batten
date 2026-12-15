@@ -25,11 +25,12 @@ designed but not built. Nothing here is a claim about the current release.
   tables, so relational and ontology data stay separate stores.
 - **Truss graph storage.** The Truss store (`batten.truss.graph`) and the Databricks host binding are built against Truss's graph interface (DocumentDrivenDX/truss#69). The `truss` extra of `novirhyza-batten-local` declares `umf-truss==0.0.58` with `umf-weft==0.4.59` (0.4.57 is refused by Truss); the dev group pins the pair and the native CI job runs the Truss graph tests. On Lakebase (PostgreSQL 18.7) Truss's install is refused with `third_party_grant` for the platform roles Lakebase's event triggers grant to; `provision_graph(tolerate_lakebase_platform_grantees=True)` (off by default; accepts exactly the four platform roles; trade-off in the graph guide) installs it, and `scripts/workspace_graph.py` (2026-12-10) ran provisioning, graph operations and the Databricks binding as a non-owner role there. Not built or shown: a deployed host serving a graph, an App service principal as the runtime role, an idempotent re-provision (a second call is refused with `already_installed`).
 - **Tether agent execution, remaining work.** `batten.tether` (wheel `novirhyza-batten-tether`,
-  Tether 0.3.2) ships SD-010 slices 1 and 2: agent model calls through a declared alias and
-  declared operations as Tether tools, run against Tether's scripted model, with the tools also
-  run natively on the approval desk. Not built: sessions and the agent declaration's workflow
-  states, policy composition, the mounted web API and page, the evaluation runner (slices 3 to
-  5), and scoped retrieval.
+  Tether 0.3.2) ships SD-010 slices 1 to 3 and the API half of slice 4: agent model calls through
+  a declared alias, declared operations as Tether tools, agent sessions with workflow states,
+  policy composition, Tether's PostgreSQL store with restart recovery, and Tether's web API
+  mounted behind the local host's gate. The desk assistant runs only against Tether's scripted
+  model. Not built: the desk page and its browser test, the evaluation runner (slice 5), a live
+  model run, the Databricks host binding and scoped retrieval.
 - **Arras discovery and validation module.** A proposed `batten.arras`: ontology validation plus the graph discovery that CONTRACT-009, CONTRACT-004 and ADR-013 expect a host to select. The ontology adapters ship (above); this module does not, and service-binding discovery through Arras is not built. Depends on Arras and the service catalog.
 - **MCP tools.** A proposed `batten.mcp`: operation-derived tools and resources with a local stdio transport. Depends on the operation contracts and the MCP SDK; the model gap on model-started writes depends on it.
 - **UMF validation.** A proposed `batten.umf`: native validation of application, module and UI UMF documents and projection of their metadata (CONTRACT-003). Service binding and platform assets check digests only.
@@ -76,7 +77,7 @@ designed but not built. Nothing here is a claim about the current release.
 
 ## Records for agent applications
 
-Accepted in #78. Slices 1 and 2 of SD-010 are built (above); the rest is design.
+Accepted in #78. SD-010 slices 1 to 3 and the API half of slice 4 are built (above).
 
 - [ADR-022](docs/helix/02-design/adr/ADR-022-the-agent-loop-is-tethers.md): Tether is the agent
   loop. `batten.tether` binds its model, policy, tools, audit and store to host capabilities, and

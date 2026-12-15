@@ -41,7 +41,9 @@ ddx:
 [CONTRACT-024](CONTRACT-024-ai-model.md) (model),
 [CONTRACT-027](CONTRACT-027-permission-requests.md) (ledger),
 [ADR-021](../adr/ADR-021-capability-state-in-a-schema-of-its-own.md) (store schema)
-**Status**: Proposed. Design only; nothing is built.
+**Status**: Accepted. Built in `batten.agent` (the declaration) and `batten.tether` (the binding)
+through SD-010 slice 4, except the desk page; decisions taken while building are under
+[Decisions](#decisions).
 
 ## Purpose
 
@@ -93,11 +95,11 @@ Interface `{id: batten.agent, version: '1'}`. Settings hold a list of agents:
 | `id` | `[a-z][a-z0-9-]{0,62}`, unique per application | `AgentSpec.id` |
 | `version` | semver | `AgentSpec.version` |
 | `title` | 1–80 characters | `AgentSpec.title` |
-| `instructions` | text, or a file in the application artifact | `AgentSpec.instructions` |
+| `instructions` | text, at most 64 KiB | `AgentSpec.instructions` |
 | `alias` | a declared `batten.model` alias (CONTRACT-024) | `AgentSpec.model` |
 | `tools` | tool entries, each an operation plus description and schema (CONTRACT-032) | `AgentSpec.tools` (names) |
 | `max_steps` | ≥ 1, at most the operator ceiling | `AgentSpec.max_steps` |
-| `approval` | `auto` or `manual` | Tether session approval |
+| `approval` | `auto` or `manual` | `manual` makes every effectful tool of the agent ask first |
 | `roles` | roles allowed to start a session; empty means every admitted person | policy |
 | `states` | ordered list (below); optional | the batten state provider |
 | `evals` | a JSON Lines file of cases in the artifact; optional | the evaluation runner |
@@ -140,9 +142,14 @@ A state is a stage of the conversation. While it holds, its tools and its prompt
 
   `context` gives the actor, the session id, the session's held scope, and read-only `query`
   access to the application's non-mutating operations as the session's actor.
-- A fact must finish within Tether's hook timeout.
+- A fact must finish within the binding's fact timeout (`AgentBindingConfig.fact_timeout_seconds`,
+  default 2 seconds), itself inside Tether's hook timeout.
 - A fact that raises, times out, or returns a non-boolean fails the step closed:
-  `provider_error` in Tether, `state_unavailable` in audit.
+  `x.batten.provider_error` in Tether, `state_unavailable` in audit, with the fact's name and
+  its cause (`fact_timeout`, `fact_error` or `fact_invalid`). Before a dispatch it
+  refuses the call `x.batten.state_unavailable`.
+- A fact reads only the held scope and read-only queries; it does not see the session's
+  messages or tool results.
 
 **Resolution.** The current state is the last declared state whose `when` facts all hold. Facts
 are recomputed at the start of every model step and again before every tool dispatch.
@@ -155,30 +162,46 @@ This keeps every state reachable only through data the host and the application 
 of state between steps writes a `state_entered` audit frame with the state id.
 
 **Enforcement.** A batten provider (Tether `BaseProvider`) implements three hooks:
-- `prompt_section`: the current state's title and prompt;
+- `prompt_section`: the current state's title and prompt (`Current stage: <title>`, then the
+  prompt);
 - `hidden_tools`: the agent's tools minus the current state's tools, so the model is not offered
   them;
 - `before_call`: recomputes the state and refuses a call to a tool the state does not offer, with
-  `Refusal("state_tool_not_offered")`.
+  `Refusal("x.batten.state_tool_not_offered")` (Tether requires a provider's refusal codes to
+  carry its namespace).
 
-Tether only removes hidden tools from the request (`tether/engine/providers.py`). The dispatch
-check is batten's, and it is what makes the state binding hold if a model names a hidden tool
-anyway. An agent with no `states` gets none of these hooks.
+Tether removes hidden tools from the request (`tether/engine/providers.py`), and Tether 0.3.2
+also rejects a model response that names a tool the request did not offer (the turn ends
+`model_unavailable`, reason `invalid_response`), so a hidden tool never reaches dispatch. The
+dispatch check is batten's, and it holds when the state changes between the step and the call,
+for example because another person decided the request. An agent with no `states` gets none of
+the state hooks. With states, a call rerun on resume is gated by the state at that time.
 
 ### Store
 
 - Tether's PostgreSQL store lives in a schema of its own (default `batten_agent`), with an owner
   and a runtime role, migrated by a provisioning identity, never at startup (ADR-021).
+  `batten.tether.provision_agent_store(conninfo, runtime_role=...)` runs as the provisioning
+  identity: it migrates Tether's schema and grants the runtime role the use of its tables,
+  sequences and functions. `batten.tether.agent_store(conninfo)` runs as the runtime role and
+  only opens and verifies the store. Both need the wheel's `postgres` extra; the base install has
+  the in-memory store and imports no PostgreSQL driver. Recovery runs as the runtime role.
 - A host with more than one instance must use a store with fenced leases.
 - Tether's in-memory store is for tests, and for a host that declares itself single-process and
-  volatile.
+  volatile. `AgentBindingConfig.storage` is the store (`tether.client.postgres.PostgresResources`
+  `.storage`); None is the in-memory store.
+- Tether requires `resume="off"` for a store it does not own, so recovery is explicit: after a
+  restart the host calls `PostgresResources.recover_owner(actor)`, which marks the actor's
+  expired turns `interrupted`, and a client resumes them (`POST /sessions/{id}/resume`).
 - Application records hold no session state. They may keep a session id the application wants to
   list.
 
 ### HTTP
 
 - The host mounts `tether_web_api.create_api(clients=..., authenticator=..., settings=...)` under
-  `/apps/<slug>/api/agent`. That serves:
+  `/apps/<slug>/api/agent` (`batten.tether.mount_api`, a `Mount("/api")` with Tether's
+  `api_prefix="/agent"`, added last so it shadows no other `/api` route;
+  `LocalRuntime.mount` adds it on the local host). That serves:
   - `GET` and `POST /sessions`;
   - `POST /sessions/{id}/turns`;
   - confirmations, resume, cancel and close;
@@ -186,6 +209,8 @@ anyway. An agent with no `states` gets none of these hooks.
 - The batten `Authenticator.actor_for(request)` returns the actor the host's gate already
   resolved: the signed-in session, an exact `Origin` on non-GET requests, and `x-batten-actor`,
   which can only refuse (SD-009 section 2). A request the gate refused never reaches the API.
+  `batten.tether.HostAuthenticator` answers 401 `unauthenticated` without a session and 409
+  `actor_changed` when `x-batten-actor` names another subject.
 - `ApiSettings.allowed_origins` is the host's own origin. The prefix and the limits come from
   operator settings.
 - Tether's client enforces owner-only reads. A foreign session reads as not found.
@@ -194,7 +219,9 @@ anyway. An agent with no `states` gets none of these hooks.
 
 Tether's `Policy.authorize` is one batten function (`BattenPolicy`). The batten provider handles
 what Tether's request cannot name. The first refusal wins:
-1. a request without a host actor (`denied`);
+1. a request without a host actor (`denied`). The ledger check is required: a host with no
+   ledger passes explicit grants (`declared_grants`), and an agent provider without one refuses
+   to start;
 2. the permission ledger:
    - `model/alias/<alias>` on every model call (policy);
    - `agent/session/<agent>` at every model step (provider);
@@ -219,7 +246,10 @@ application's hook and to its row policies.
 
 ### Audit
 
-The binding writes `Observations` frames for each:
+The binding writes `Observations` frames (operation names `agent:turn:<agent>`,
+`agent:model_call:<agent>`, `agent:tool_call:<agent>`, `agent:approval:<agent>`,
+`agent:authorization:<agent>`, `agent:state:<agent>`, `agent:refusal:<agent>` and
+`model:stream:<alias>`, plus the host's own frames for each operation a tool invokes) for each:
 - turn;
 - model call;
 - tool call;
@@ -231,7 +261,10 @@ Each frame carries:
 - agent, session, turn, invocation, actor and state id;
 - outcome, stop reason and token counts.
 
-Frames never carry message, argument, result or reply text.
+Frames never carry message, argument, result or reply text. A Tether record's frame keeps its
+codes and ids (`source_turn_id`, `phase_turn_id`, `model_call_id`, `invocation_id`) and a model
+call's token counts (`in=`, `out=`), so it correlates with the `model:stream:<alias>` frame of
+the same `model_call_id`.
 
 ## Error Semantics
 
@@ -239,9 +272,11 @@ Frames never carry message, argument, result or reply text.
 | --- | --- | --- |
 | Invalid declaration or state table | admission | `invalid_declaration` |
 | Unregistered fact | admission | `unknown_fact` |
-| Agent or tool not approved in the ledger | session start or call | `permission_unbound` |
-| Tool not offered by the current state | dispatch | `state_tool_not_offered` |
-| Fact failed | step | `state_unavailable` |
+| Agent not approved in the ledger, or the actor lacks a role | model step | `permission_unbound` or `role_denied` in audit; Tether `x.batten.provider_error` |
+| Tool not approved in the ledger | dispatch | `x.batten.permission_unbound` |
+| Tool not offered by the current state | dispatch | `x.batten.state_tool_not_offered` |
+| Application hook refuses a dispatch, or raises | dispatch | `x.batten.denied`, `x.batten.policy_unavailable` |
+| Fact failed | step or dispatch | `state_unavailable` in audit; `x.batten.state_unavailable` at dispatch |
 | Turn already running | Tether | `turn_in_progress` |
 | Store unavailable at start | host | `capability_unavailable` |
 
@@ -254,7 +289,9 @@ These are CI tests with Tether's scripted model, on the approval desk (SD-010).
 4. Under `manual`, `decide` waits. Approve continues, and decline yields `declined`.
 5. **States:**
    - with no pending request, the model is not offered `decide`;
-   - a scripted call to `decide` is refused `state_tool_not_offered`, and no invoke happens;
+   - a scripted call to `decide` is refused, and no invoke happens (Tether rejects the response
+     as `invalid_response`; a state that changes before the dispatch refuses the call
+     `x.batten.state_tool_not_offered`);
    - after another person submits a request, the next step offers `decide` and the prompt section
      changes;
    - after the decision, the session returns to the first state;
@@ -263,6 +300,13 @@ These are CI tests with Tether's scripted model, on the approval desk (SD-010).
 7. A turn killed mid-step is recovered as `interrupted` (native PostgreSQL).
 8. Audit frames contain no message, argument or result text.
 
+Where they run: `tests/agent/test_agent_sessions.py` (1 to 6 and 8, unit, in-memory store),
+`tests/agent/test_agent_restart_native.py` (7, a killed child process, with CONTRACT-032
+conformance 4: the resumed call sends the same key and the row changes once) and
+`tests/agent/test_agent_api_native.py` (the HTTP surface on the real desk: a turn, the `/events`
+replay, another person's session not found, an actor change and an unauthenticated request
+refused).
+
 ## Who needs it
 
 - An approval-desk assistant that offers `decide` only while a request awaits the signed-in
@@ -270,9 +314,28 @@ These are CI tests with Tether's scripted model, on the approval desk (SD-010).
 - Any assistant whose next safe action depends on what has already happened in the record or the
   session.
 
+## Decisions
+
+Taken while building slices 3 and 4; each is the smallest option that meets the conformance
+cases.
+
+1. **A turn is a mounted Tether route (former open question 1).** CONTRACT-001 gains no
+   long-running operation kind. Tether owns the turn, and its route is the HTTP surface.
+2. **A fact sees the held scope and read-only queries only (former open question 2).** It does
+   not see committed tool results, so a state cannot be reached through what a model said.
+3. **The turn's actor for facts and roles.** Tether's provider hooks receive the session, not
+   the actor. The policy remembers the host credential of the turn's actor when Tether asks it
+   `read_session` for the session, which it does when a turn starts or resumes and before each
+   step. It keys them by session and subject, because Tether asks the policy before its own owner
+   check, and a hook reads only the session owner's entry; a hook with none fails closed.
+4. **Session start is checked at each model step.** Tether's `create` names no agent, so the
+   agent grant and the roles are checked when the agent first runs, and at every step after.
+5. **`manual` approval through the tools.** Tether's session approval mode is set by the
+   client, so it can only add questions. An agent declared `manual` makes each of its effectful
+   tools ask first; two agents that share a tool name must agree on it.
+6. **No tracer binding.** `Observations` has no span interface; Tether's trace context still
+   reaches the model provider (CONTRACT-024 amendment).
+
 ## Open Questions
 
-1. Is a turn a mounted Tether route (this contract), or should CONTRACT-001 gain a long-running
-   operation kind?
-2. Should a fact also see the session's committed tool results, or only the held scope and
-   queries?
+None.
