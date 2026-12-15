@@ -177,7 +177,7 @@ class _Endpoint:
     ) -> None:
         self._transfers, self._host = transfers, host
         self._sessions, self._stores = sessions, stores
-        self._denials = IngressDenials(host.services.observations)
+        self._denials = IngressDenials.shared(host)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         request = Request(scope, receive)

@@ -135,6 +135,30 @@ async def test_a_refused_attempt_is_audited_with_the_status_it_answers(
     assert lab.blobs() == 0
 
 
+async def test_operations_and_transfers_share_one_limit_on_refusal_frames(
+    lab: Lab,
+) -> None:
+    alex = lab.login("alex")
+    for _ in range(8):
+        for cookie, other in (("none", {}), (alex, {"x-batten-actor": "blake"})):
+            for method, path in (
+                ("POST", "/api/operations/fetch"),
+                ("POST", "/api/transfers"),
+                ("PUT", "/api/transfers"),
+            ):
+                headers = {
+                    "cookie": f"batten_local={cookie}",
+                    "content-type": "application/json",
+                    **other,
+                }
+                reply = await send(
+                    lab.app, method, path, b'{"inputs": {}}', headers=headers
+                )
+                assert reply.status == (409 if other else 403)
+    refused = [f[3] for f in lab.log.frames if f[1] == "identity:refused"]
+    assert sorted(refused) == ["actor_changed"] * 10 + ["no_session"] * 10
+
+
 async def test_an_existing_object_is_not_replaced(lab: Lab) -> None:
     alex = lab.login("alex")
     await lab.stored(alex)
