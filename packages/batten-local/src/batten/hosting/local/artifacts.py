@@ -4,7 +4,7 @@ from io import BytesIO
 
 from ._app_cli import _prepared
 from ._bundle import _archive_contents, parse_json
-from ._grants import refusal_notice, warn_refused
+from ._grants import may_call, refusal_notice, warn_refused
 from ._observations import LocalObservations
 
 
@@ -22,6 +22,7 @@ def prepare_release(raw: bytes):
 
 __all__ = [
     "LocalObservations",
+    "may_call",
     "parse_json",
     "prepare_release",
     "refusal_notice",

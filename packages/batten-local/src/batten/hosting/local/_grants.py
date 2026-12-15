@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 LOG = logging.getLogger("batten.hosting")
@@ -42,6 +42,17 @@ def _roles(authorization: object) -> frozenset[str] | None:
     return frozenset(roles)
 
 
+def may_call(
+    grants: Mapping[str, frozenset[str] | None], operation: str, roles: Iterable[object]
+) -> bool:
+    """Whether the host admits a call before any hook or worker runs. An action that names
+    roles needs one of them; one with a policy passes, because only the worker can decide."""
+    if operation not in grants:
+        return False
+    needed = grants[operation]
+    return needed is None or not needed.isdisjoint(roles)
+
+
 def refused_operations(
     operations: Sequence[str], grants: Mapping[str, object]
 ) -> tuple[str, ...]:
@@ -69,4 +80,4 @@ def warn_refused(operations: Sequence[str], grants: Mapping[str, object]) -> Non
         LOG.warning("%s", notice)
 
 
-__all__ = ["Grants", "action_grants", "refusal_notice", "warn_refused"]
+__all__ = ["Grants", "action_grants", "may_call", "refusal_notice", "warn_refused"]

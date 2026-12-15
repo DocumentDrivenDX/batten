@@ -41,7 +41,7 @@ the Databricks host and its jobs. Each action in the release's `umf.actions` mus
 
 | Declared | What the host does |
 |---|---|
-| `roles` | On Databricks, only a person holding one of the roles passes. Locally the worker checks them |
+| `roles` | Only a caller holding one of the roles passes: a person, a local fixture actor, or the job's service principal. Anyone else is refused before a hook runs |
 | `policy` | The call reaches the worker, which decides |
 | nothing | Every call is refused, and the worker never sees it |
 

@@ -1,6 +1,7 @@
 {
   "batten.hosting.local.artifacts": [
     "LocalObservations",
+    "may_call",
     "parse_json",
     "prepare_release",
     "refusal_notice",

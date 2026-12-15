@@ -241,6 +241,8 @@ check the same record again if the call went ahead.
      prepared (`packages/batten-local/src/batten/hosting/local/_grants.py`). An operation absent
      from the map is refused before dispatch, also as a job function. An empty map allows nothing
      except the session snapshot.
+   - An action that names roles is refused, before any hook or worker runs, for a caller who holds
+     none of them: a person, a local fixture actor, or the service principal of a job.
    - An action that declares no `authorization` is absent from the map. An `authorization` of a
      kind UMF does not define refuses the whole release.
    - An action whose authorization is a policy rather than roles is "not narrowed by role" and

@@ -38,7 +38,7 @@ from ._bundle_capabilities import (
     bindings,
     bundle_storage,
 )
-from ._grants import Grants, action_grants, warn_refused
+from ._grants import Grants, action_grants, may_call, warn_refused
 from ._observations import LocalObservations
 from ._prepared_cli import installation_sql
 from ._server import ReadyServer
@@ -277,12 +277,17 @@ async def _run(
         Operation(name, True) for name in command.value["operations"]
     )
     names = [operation.id for operation in operations]
-    # A fixture actor may call the snapshot and every action that declares who may call it.
-    # The worker still checks the roles or the policy.
+    # A fixture actor may call the snapshot and the actions its roles allow, so a hook never
+    # runs for anyone else. The worker checks again, and decides a policy.
     warn_refused(command.value["operations"], grants)
-    allowed = ["snapshot", *(name for name in names if name in grants)]
     people = {
-        actor_id: {"profile": actor, "operations": allowed}
+        actor_id: {
+            "profile": actor,
+            "operations": [
+                "snapshot",
+                *(n for n in names if may_call(grants, n, actor["roles"])),
+            ],
+        }
         for actor_id, actor in command.actors.items()
     }
     if args.operation is not None and (
