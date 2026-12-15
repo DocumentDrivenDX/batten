@@ -15,6 +15,7 @@ from batten.contracts import Actor as HostActor
 from batten.contracts import AuditFacts, Operation, call_facts, resource_id
 from batten.entitlements import Entitlements
 
+from ._follow import Reuse
 from ._tools import InvokingHost
 
 UNAVAILABLE = "entitlement_unavailable"
@@ -56,15 +57,26 @@ class SessionEntitlements:
         self._resources = {op.id: op.resource for op in operations}
 
     async def held(
-        self, actor: HostActor, held: Mapping[str, Sequence[str]]
+        self,
+        actor: HostActor,
+        held: Mapping[str, Sequence[str]],
+        session_id: str = "",
+        reuse: Reuse | None = None,
     ) -> Refused | None:
-        """The first resource of the session that the person no longer holds."""
+        """The first resource of the session that the person no longer holds. `reuse` is given
+        only at a follower's read gate."""
         action = self._entitlements.settings.held_action
         for kind, ids in held.items():
             for id in ids:
+                key = (actor, session_id, kind, id)
+                asked = 0.0 if reuse is None else reuse.now()
+                if reuse is not None and reuse.allowed(key):
+                    continue
                 found = await self._entitlements.decide(actor, action, kind, id)
                 if not found.allowed:
                     return Refused(found.reason, kind, action, id)
+                if reuse is not None:
+                    reuse.keep(key, asked)
         return None
 
     async def record(

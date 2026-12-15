@@ -18,6 +18,7 @@ from batten.contracts import audited
 from tether.client import AuthzRequest, Decision
 
 from ._entitlements import SessionEntitlements
+from ._follow import reuse_for
 from ._identity import HostCredential, host_credential
 from ._model import Capture
 from ._session import HeldScopes, session_of
@@ -120,7 +121,9 @@ class BattenPolicy:
             # Tether sends the scope only while a turn runs.
             held = await self._scopes.of(session_id, request.actor)
         if self._entitlements is not None:
-            refused = await self._entitlements.held(actor, held)
+            refused = await self._entitlements.held(
+                actor, held, session_id or "", reuse_for(request)
+            )
             if refused is not None:
                 if self._capture is not None:
                     with audited(refused.facts):
