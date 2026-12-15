@@ -19,6 +19,7 @@ from batten.contracts import (
 )
 from batten.runtime import Host
 from batten.storage import Absent, ObjectStore, StorageContext, StorageError
+from batten.storage import Any as AnyVersion
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
@@ -88,9 +89,44 @@ class Transfers:
         media_type: str,
     ) -> str:
         """A token to create `key` with exactly `size_bytes` bytes of `media_type`."""
+        return await self._upload(call, resource, key, size_bytes, media_type)
+
+    async def _upload(
+        self,
+        call: OperationCall,
+        resource: str,
+        key: str,
+        size_bytes: int,
+        media_type: str,
+        *,
+        assigned: bool = False,
+    ) -> str:
         if type(size_bytes) is not int or size_bytes < 0:
             raise ValueError("upload size must be a non-negative integer")
-        return await self._issue(call, resource, key, media_type, size_bytes)
+        return await self._issue(
+            call, resource, key, media_type, size_bytes, assigned=assigned
+        )
+
+    async def upload_assigned(
+        self,
+        call: OperationCall,
+        *,
+        resource: str,
+        prefix: str,
+        size_bytes: int,
+        media_type: str,
+    ) -> tuple[str, str]:
+        """A token to create an object under `prefix`, and the key the host chose for it.
+
+        For a store that cannot enforce create-only. The key ends in a random id that nobody
+        can guess or choose, and the token writes it once, so the write needs no condition."""
+        if not prefix or prefix.strip("/") != prefix:
+            raise ValueError("an assigned key needs a prefix without outer slashes")
+        key = f"{prefix}/{secrets.token_hex(16)}"
+        token = await self._upload(
+            call, resource, key, size_bytes, media_type, assigned=True
+        )
+        return token, key
 
     async def download(
         self,
@@ -115,6 +151,7 @@ class Transfers:
         media_type: str,
         size_bytes: int | None,
         disposition: str = "",
+        assigned: bool = False,
     ) -> str:
         """Record, then keep the token: without the first record there is no token."""
         host, scope, actor = self._host, call.scope, call.actor
@@ -141,6 +178,7 @@ class Transfers:
             media_type,
             size_bytes,
             disposition,
+            assigned,
         )
 
         async def note(status: str, code: str | None = None) -> None:
@@ -286,7 +324,8 @@ class _Endpoint:
     ) -> None:
         if ticket.size_bytes is not None:
             body = _exactly(request.stream(), ticket.size_bytes)
-            await store.write(ticket.key, body, condition=Absent())
+            condition = AnyVersion() if ticket.assigned_key else Absent()
+            await store.write(ticket.key, body, condition=condition)
             done = JSONResponse({
                 "status": "succeeded",
                 "size_bytes": ticket.size_bytes,

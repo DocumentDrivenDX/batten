@@ -46,8 +46,14 @@ STORAGE = [
     }
 ]
 PEOPLE = {
-    "alex": {"profile": {"name": "Alex"}, "operations": ["attach", "fetch"]},
-    "blake": {"profile": {"name": "Blake"}, "operations": ["attach", "fetch"]},
+    "alex": {
+        "profile": {"name": "Alex"},
+        "operations": ["attach", "attach_new", "fetch"],
+    },
+    "blake": {
+        "profile": {"name": "Blake"},
+        "operations": ["attach", "attach_new", "fetch"],
+    },
 }
 BODY = b"<script>fabricated</script>"
 
@@ -178,6 +184,11 @@ class Lab:
         return cookie
 
     async def token(self, cookie: str, operation: str, **inputs: object) -> str:
+        return str((await self.issued(cookie, operation, **inputs))["token"])
+
+    async def issued(
+        self, cookie: str, operation: str, **inputs: object
+    ) -> dict[str, object]:
         reply = await send(
             self.app,
             "POST",
@@ -191,7 +202,7 @@ class Lab:
         assert reply.status == 200, reply.body
         result = reply.json()["result"]
         assert isinstance(result, dict)
-        return str(result["token"])
+        return result
 
     async def put(
         self, cookie: str, token: str, *parts: bytes, media: str = "text/html", **how
@@ -248,6 +259,18 @@ async def running(
         )
         return OperationOutcome("succeeded", "x", {"token": token})
 
+    async def attach_new(
+        call: OperationCall, context: Context, proceed: Proceed
+    ) -> OperationOutcome:
+        token, key = await transfers.upload_assigned(
+            call,
+            resource="attachments",
+            prefix="new",
+            size_bytes=int(str(call.inputs["size"])),
+            media_type="text/html",
+        )
+        return OperationOutcome("succeeded", "x", {"token": token, "key": key})
+
     async def fetch(
         call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
@@ -266,10 +289,19 @@ async def running(
         {"storage": STORAGE},
         storage=StorageBindingConfig({"attachments": provider}),
     )
-    execution = with_hooks(Nothing(), {"attach": attach, "fetch": fetch}, caps)
+    execution = with_hooks(
+        Nothing(), {"attach": attach, "attach_new": attach_new, "fetch": fetch}, caps
+    )
     host = create_host(
         HostConfig(
-            ARTIFACT, (Operation("attach", True), Operation("fetch", False)), 4, timeout
+            ARTIFACT,
+            (
+                Operation("attach", True),
+                Operation("attach_new", True),
+                Operation("fetch", False),
+            ),
+            4,
+            timeout,
         ),
         HostServices(people, log, execution, "owned"),
     )

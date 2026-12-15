@@ -23,6 +23,7 @@ UPLOAD = TransferTicket(
     SAM, ArtifactRef("test.app", "d1"), "attach", "req", "files", "k", "text/csv", 5
 )
 DOWNLOAD = replace(UPLOAD, operation="fetch", size_bytes=None, disposition="attachment")
+ASSIGNED = replace(UPLOAD, key="new/0a1b", assigned_key=True)
 LIMITS = TransferLimits()
 Make = Callable[..., PostgresTransferTokens]
 
@@ -54,7 +55,7 @@ async def test_another_instance_gets_the_whole_ticket_and_the_token_is_spent(
     make: Make,
 ) -> None:
     first, second = make(), make()
-    for ticket in (UPLOAD, DOWNLOAD):
+    for ticket in (UPLOAD, DOWNLOAD, ASSIGNED):
         assert await first.add("tok", ticket, LIMITS)
         assert b"tok" not in repr(await rows(first)).encode()  # only its hash is kept
         assert await make("other.app").take("tok") is None

@@ -101,7 +101,11 @@ Rules:
    short lifetime bounds that gap.
 4. The token travels in a request header, never a URL, so it stays out of access logs, history and
    referrers. Both methods need the exact `Origin`.
-5. An upload creates the object and never replaces one. One byte too many or too few stores
+5. An upload creates the object and never replaces one. `upload` writes the key the application
+   chose with the create-only condition, and is refused where the store cannot enforce it.
+   `upload_assigned` is for such a store: the host makes the key from the application's prefix and
+   128 random bits and returns it with the token. It writes without the condition. The property
+   then rests on the key, which no caller can choose and one token writes once. One byte too many or too few stores
    nothing. The host does not inspect content, so the declared media type is the uploader's claim.
 6. A download is always an attachment with `nosniff` and `no-store`, so stored markup cannot run
    as a page of the application.

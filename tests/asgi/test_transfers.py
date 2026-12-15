@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -167,6 +168,36 @@ async def test_an_existing_object_is_not_replaced(lab: Lab) -> None:
     token = await lab.token(alex, "attach", size=3)
     assert (await lab.put(alex, token, b"new")).status == 409
     assert (await lab.get(alex, await lab.token(alex, "fetch"))).body == BODY
+
+
+async def test_an_assigned_key_is_the_hosts_and_is_written_once(lab: Lab) -> None:
+    alex = lab.login("alex")
+    async with scoped(lab, "alex") as call:
+        keys: set[str] = set()
+        for _ in range(3):
+            _token, key = await lab.transfers.upload_assigned(
+                call,
+                resource="attachments",
+                prefix="new/files",
+                size_bytes=1,
+                media_type="text/plain",
+            )
+            keys.add(key)
+        assert len(keys) == 3
+        assert all(re.fullmatch(r"new/files/[0-9a-f]{32}", key) for key in keys)
+        for prefix in ("", "/", "/new", "new/"):
+            with pytest.raises(ValueError, match="prefix"):
+                await lab.transfers.upload_assigned(
+                    call,
+                    resource="attachments",
+                    prefix=prefix,
+                    size_bytes=1,
+                    media_type="text/plain",
+                )
+    sent = await lab.issued(alex, "attach_new", size=len(BODY))
+    assert (await lab.put(alex, str(sent["token"]), BODY)).status == 200
+    assert (await lab.put(alex, str(sent["token"]), BODY)).status == 403
+    assert str(sent["key"]).startswith("new/") and lab.blobs() == 1
 
 
 async def test_a_missing_object_is_not_found(lab: Lab) -> None:

@@ -105,6 +105,20 @@ pending and `StorageError` when the token store cannot answer.
 
 The store's `max_chunk_bytes` must be at least 64 KiB for uploads.
 
+**When the store cannot refuse to replace.** Unity Catalog Volumes cannot, so an `upload` token is
+refused there when it is used. Let the host choose the key instead:
+
+```python
+token, key = await transfers.upload_assigned(
+    call, resource="attachments", prefix="figures",
+    size_bytes=call.inputs["size"], media_type="application/pdf",
+)
+```
+
+The key is your prefix and a random id. Return it with the token, and record it. The upload is
+written without the create-only condition, so here an upload replaces nothing because nobody can
+aim at an existing key, not because the store checks. This is tested with a fake Files API only.
+
 **On Databricks**, the standalone host serves `/api/transfers` and the embedded host serves
 `transfers` under the path where you mount `batten.api`, both behind the request gate. List
 `transfers` in the stores binding's `components` and run `stores-migrate`. Pending tokens are then

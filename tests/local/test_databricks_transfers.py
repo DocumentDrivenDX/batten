@@ -6,7 +6,7 @@ workspace."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
@@ -21,7 +21,9 @@ from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment, _serving
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._files import volumes_provider
 from batten.hosting.databricks.embedded import EmbeddedHost
+from batten.hosting.databricks.identity import ForwardedCredentials
 from batten.permissions import PermissionsError
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
@@ -30,6 +32,8 @@ from pgsupport import LOGIN, PgServer, q
 from starlette.applications import Starlette
 from test_databricks_capabilities import Provider, approve
 from test_databricks_embedded import KEY, example
+from test_databricks_files import BINDING, LIMITS, Served
+from test_databricks_files import host as files_host
 from test_databricks_jobs_deployment import POLICY, build
 from test_databricks_realtime import HOST, ORIGIN
 from test_local_transfers import SETTINGS, limits
@@ -50,8 +54,9 @@ STORES = {
     "components": ["audit", "permissions", "transfers"],
     "sharesApplicationData": True,
 }
+OPERATIONS = ("attach", "attach_new", "fetch")
 ACTIONS: tuple[dict[str, object], ...] = tuple(
-    {"id": name, "authorization": POLICY} for name in ("attach", "fetch")
+    {"id": name, "authorization": POLICY} for name in OPERATIONS
 )
 
 
@@ -73,6 +78,18 @@ def hooks(transfers: Transfers) -> dict[str, Any]:
         )
         return OperationOutcome("succeeded", "", {"token": token})
 
+    async def attach_new(
+        call: OperationCall, context: Context, proceed: Proceed
+    ) -> OperationOutcome:
+        token, key = await transfers.upload_assigned(
+            call,
+            resource="attachments",
+            prefix="new",
+            size_bytes=len(BODY),
+            media_type="text/csv",
+        )
+        return OperationOutcome("succeeded", "", {"token": token, "key": key})
+
     async def fetch(
         call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
@@ -85,13 +102,15 @@ def hooks(transfers: Transfers) -> dict[str, Any]:
         )
         return OperationOutcome("succeeded", "", {"token": token})
 
-    return {"attach": attach, "fetch": fetch}
+    return {"attach": attach, "attach_new": attach_new, "fetch": fetch}
 
 
 class Person:
     """One signed-in person's browser, at one instance."""
 
-    def __init__(self, client: httpx.AsyncClient, subject: str) -> None:
+    def __init__(
+        self, client: httpx.AsyncClient, subject: str, token: str | None = None
+    ) -> None:
         self._client = client
         self._headers = {
             "x-forwarded-email": subject.removeprefix("user:"),
@@ -99,6 +118,8 @@ class Person:
             "x-forwarded-host": HOST,
             "origin": ORIGIN,
         }
+        if token is not None:
+            self._headers["x-forwarded-access-token"] = token
 
     async def send(self, method: str, path: str, **more: Any) -> httpx.Response:
         headers = {**self._headers, **more.pop("headers", {})}
@@ -138,7 +159,7 @@ class Place:
     def deployment(self, settings: object = SETTINGS, stores: object = STORES):
         return load(
             *self._built(
-                {**settings, "hooks": ["attach", "fetch"], "stores": stores}  # ty: ignore[invalid-argument-type]
+                {**settings, "hooks": list(OPERATIONS), "stores": stores}  # ty: ignore[invalid-argument-type]
             )
         )
 
@@ -352,3 +373,41 @@ async def test_a_release_whose_operator_gives_no_transfers_has_no_route(
     app = place.app(deployment, None)  # ty: ignore[invalid-argument-type]
     async with started(app) as client:
         assert (await Person(client, SAM).get("x")).status_code == 404
+
+
+@pytest.fixture
+def files() -> Iterator[Served]:
+    found = Served()
+    yield found
+    found.stop()
+
+
+async def test_on_volumes_only_a_host_assigned_key_can_be_uploaded(
+    place: Place, files: Served
+) -> None:
+    """A fake Files API behind the real adapter, which claims no conditional writes. The
+    bytes move under the token the proxy forwarded for the person who asked."""
+    binding = {k: v for k, v in BINDING.items() if k != "authority_ref"}
+    sizes = {"max_object_bytes": 1 << 20, "max_part_bytes": 1 << 19}
+    bounds = {"max_chunk_bytes": 1 << 16, "max_transfer_buffer_bytes": 1 << 20}
+    binding["limits"] = {**LIMITS, **sizes, **bounds}
+    volumes = volumes_provider(binding, files_host(files), ForwardedCredentials())
+    place.storage = lambda: StorageBindingConfig({"attachments": volumes})
+    plain = {**SETTINGS["storage"][0], "features": [], "concurrency_domain": "native"}
+    deployment = place.deployment({"storage": [plain]})
+    await place.approved(deployment)
+    async with started(place.app(deployment, Transfers())) as client:
+        sam = Person(client, SAM, "tok-sam")
+        refused = await sam.put((await sam.issue("attach"))["token"])
+        assert (refused.status_code, refused.json()["status"]) == (403, "denied")
+        assert files.targets == []
+        new = await sam.issue("attach_new")
+        assert (await sam.put(new["token"])).status_code == 200
+        assert (await sam.put(new["token"])).status_code == 403
+        got = await sam.get((await sam.issue("fetch", new["key"]))["token"])
+        assert (got.status_code, got.content) == (200, BODY)
+        assert set(files.authorization) == {"Bearer tok-sam"}
+        sent = len(files.authorization)
+        tokenless = Person(client, KIM)
+        lost = await tokenless.put((await tokenless.issue("attach_new"))["token"])
+        assert lost.status_code == 403 and len(files.authorization) == sent

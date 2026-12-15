@@ -22,6 +22,7 @@ class TransferTicket:
     media_type: str
     size_bytes: int | None  # set for an upload
     disposition: str = ""
+    assigned_key: bool = False  # the host made `key` up, so nothing can be there yet
 
     @property
     def upload(self) -> bool:
