@@ -18,7 +18,8 @@ ddx:
 
 # What is left before an agent application runs on Databricks
 
-**Status**: Analysis and plan, 2026-12-15, against main `ec4f6b3`. Nothing here is built by this
+**Status**: Analysis and plan, 2026-12-15, against main `ec4f6b3`. Section 5 gives the state at the
+end of that day and replaces the estimates in section 2. Nothing here is built by this
 record. It follows the [gap analysis](gap-analysis-lakebase-databricks.md), whose slices 1 to 6
 and 8 are merged (PRs #93 to #104). PR #105, merged on 2026-12-15, holds the fixes and results of
 their workspace runs; where this record says "ran", it means in that PR.
@@ -110,29 +111,40 @@ An arrow means the target needs the source.
 
 ```mermaid
 graph LR
-  R1[R1 entitlements] --> R2[R2 session scope]
+  R1[R1 entitlements #111] --> R2B[R2 checks at agent gates #113]
+  R2B --> R2C[follower reuse #116]
   R1 --> QA[Quoin: first workflow, local PostgreSQL]
-  R2 --> QA
-  R3[R3 access records at run time] --> QA
-  R2 --> R16[R16 attributes on agent frames]
-  R16 --> QA
-  GIT[batten pinned by git commit, wiring merged] --> QA
-  R4[R4 umf PR 207 and release] --> R5[R5 UMF tables on Lakebase]
-  R5 --> DEP[Quoin: App on Databricks]
+  R2B --> QA
+  R3[R3 access records at run time #114] --> QA
+  R16[R16 attributes on agent frames #112] --> QA
+  R5A[R5 UMF tables served #119] --> S1[SD-012 slice 1: own operations]
+  R3 --> S1
+  R1 --> S1
+  R5B[R5 UMF 0.10.20 and named functions #125] --> DEP[Quoin: App on Databricks]
+  R5A --> DEP
+  S1 --> DEP
+  S3[SD-012 slice 3: agent function queries] --> DEP
   QA --> DEP
-  R9[R9 Tether browser packages] -.-> WEB[Quoin: web application, later stage]
-  R8[R8 batten release with R1 R2 R3 R5 R16] --> REL[Quoin: first release]
-  DEP --> REL
-  DEP --> CR[Quoin: company research]
-  CR --> TW[Quoin: topic watch]
+  S1 --> S2[SD-012 slice 2: jobs on such a release]
+  JL[job time limits #124] --> JE[embedded job entry #126]
+  JE --> S2
+  PER[ask about a person from a job, awaits the owner] --> TW[Quoin: scheduled topic watch on Databricks]
+  S2 --> TW
+  DEP --> CR[Quoin: company research on Databricks]
+  DEP --> TW
   DEP --> GOAL[All three workflows deployed]
+  CR --> GOAL
   TW --> GOAL
+  R8[R8 batten release] --> REL[Quoin: first release]
+  TA[Tether 0.4.0 with audit fix] --> REL
+  DEP --> REL
+  R9[R9 Tether browser packages] -.-> WEB[Quoin: web application, later stage]
   R11[R11 group admission] -.-> DEP
-  R12[R12 file transfer] -.-> CR
+  R12[R12 file transfer #117] -.-> CR
   R13[R13 corpus search] -.-> CR
 ```
 
-A dotted arrow is a need that has a workaround or belongs to a later stage: a roster for R11, no
+Numbers after `#` are batten pull requests; section 5 has their state. A dotted arrow is a need that has a workaround or belongs to a later stage: a roster for R11, no
 uploads for R12, pgvector for R13, and the prototype's authored page for R9.
 
 **weft is not on the path.** The batten runtime does not import it. It comes in through two
@@ -209,3 +221,89 @@ No slice above waits for these.
    them on every stores migration, which works when the provisioner owns them. Whether it does on
    Lakebase is unproved. Recommended: wait for the workspace check. If the platform owns them, the
    choice is two databases or a UMF allow-list by extension name.
+
+## 5. State at the end of 2026-12-15
+
+Written against main after #111 merged. "In review" means the pull request is open with CI green
+and is not merged. "Draft" means it is built and waits for the pull requests it stands on. Nothing
+below ran on a workspace.
+
+### What changed
+
+- **A deployed application needs its own operations.** Both Databricks hosts build the operation
+  list from the release alone, so an application whose operations are code over the table port
+  cannot be deployed. [SD-012](solution-designs/SD-012-application-operations-on-databricks.md)
+  (#127) is the design, in three slices. Slice 1 (#130) is now the top of the path.
+- **UMF 0.10.20 is released** with `toleratedFunctions` (umf PR 207). #125 moves the pin.
+- **Tether loses queued audit records on close without saying so** (tether issue 105). The fix
+  (tether PRs 106 and 107) needs a Tether release, planned as 0.4.0, and then a batten pin move
+  and a check of the undelivered count in the host's close path.
+- **Review is the limit, not building.** Four pull requests of this program are merged (#109,
+  #110, #111, #127). Twenty-two are open, three of them drafts.
+
+### Pieces and pull requests
+
+| Piece | Pull request | State |
+| --- | --- | --- |
+| R1 entitlements | #111 | Merged |
+| R2 session scope | #110 | Merged |
+| R2 checks at agent gates; follower reuse of one second | #113, #116 | In review |
+| R3 access records at run time | #114 | In review |
+| A read listed for the batch actor stays available to people | #128 | In review, stacked on #114 |
+| R16 attributes on agent frames; pgserver 18.7.0 | #112, #115 | In review |
+| R5 UMF tables served by both hosts | #119 | In review |
+| R5 UMF 0.10.20 and named platform functions | #125 | In review |
+| R6 fixes from the workspace runs | #105 | Merged |
+| R12 file transfer on the Databricks hosts | #117 | In review |
+| Local host stops on Ctrl-C; standalone host stops on SIGTERM | #118, #122 | In review |
+| Evaluation cases get their session | #120 | In review |
+| Local host creates and recovers agent sessions | #121 | In review |
+| Steadier tests, native job in 11 minutes | #123 | In review |
+| A job takes the time it declares, up to a ceiling | #124 | In review |
+| An embedding application starts a job with its own bindings | #126 | In review, stacked on #124 |
+| SD-012 design | #127 | Merged |
+| SD-012 slice 1, own operations | #130 | Draft. Needs #119 and #114 |
+| SD-012 slice 1, entitlement settings in the manifest | #132 | Draft, stacked on #130 |
+| SD-012 slice 2, jobs on such a release | #133 | Draft, stacked on #130. Needs #128 and #126 |
+| SD-012 slice 3, agent function queries | #131 | In review, stacked on #112 |
+| An agent turn of the size the application declares | #142 | In review |
+| A job asks whether a person is still admitted | none yet | In work. Without it a scheduled run cannot tell that its owner is still active |
+| Change the tolerated list of an installed application | UMF, none yet | In work, below the path |
+| R11 group admission; R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
+
+### Critical path
+
+#111 (merged) → SD-012 slice 1, #130 and #132 (which also need #119 and #114) → Quoin as an App → company research and
+topic watch on Databricks. Scheduled topic watch also needs #124, #126, SD-012 slice 2 (#133) and the
+answer about a person.
+
+Building SD-012 takes about three working days. Each pull request on the path must also be
+reviewed and merged before the one stacked on it can be, so the date of the first deployment is
+set by review. With a review on the day a pull request is ready, the first deployment is on about
+day 8 counted from the morning of 2026-12-15, and all three workflows on about day 12.
+
+Review order that shortens the path most: #111, #119, #114, #123, #125, #113, #116, #112, #124,
+#126, then the rest.
+
+### Before a consumer goes live on Lakebase
+
+Limits a consumer's readiness check must record. Each is stated in the guide by the pull request
+named.
+
+| Limit | From |
+| --- | --- |
+| The tolerated-function list is fixed at install. If the platform adds a function every role may execute, each later upgrade is refused until UMF can change the list | #125 |
+| The function check runs at install and upgrade, not at start or per call, so a running application continues when such a function appears | #125 |
+| pgvector's functions are revoked from PUBLIC on every stores migration. It works only when the provisioner owns them, which is unproved on Lakebase. Any other role that uses pgvector in that database needs its own grant | #119 |
+| On Volumes, an upload does not replace an object only because the host assigns the key. A writer outside the host is not bound | #117 |
+| Frames described in the background are lost if the host dies first | #112 |
+| Tether 0.3.2 can drop queued audit records on close without reporting it | tether issue 105 |
+| A stop that takes longer than the platform's 15 seconds is killed; a turn that ignores cancellation can use 10 of them | #122 |
+| A job asking about a person will know the pinned roster only: not workspace groups, and not a person the workspace deactivated | In work |
+| The lintel extra cannot be installed from an index, because UMF's generated executor is not published | UMF |
+
+### Decisions
+
+Answered since section 4 was written: a follower's read gates may reuse an allowed decision for
+one second (#116); UMF 0.10.20 could be published. Still open: 1 to 5 of section 4, the Tether
+0.4.0 tag, and the answer a job may get about a person.
