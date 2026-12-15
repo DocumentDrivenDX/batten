@@ -41,7 +41,8 @@ Built as `batten.jobs` (guide: `guide/developer/jobs.md`). Differences from this
 - Rule 3 (owner confirmation, `confirmation_required`) is not built.
 - Rule 4 holds locally: the supervisor suspends a schedule with `access_lost` when the
   host's service identity loses the function. Databricks runs a schedule as its own
-  `run_as` principal and does not recheck.
+  `run_as` principal and does not recheck. Batten's entry point refuses a run whose process is
+  not the service principal the host binds (ADR-018).
 - `when` is a five-field cron without names, or `R/<start with offset>/<duration>` of at
   least one minute. A platform scheduler may refuse a rule it cannot express
   (`unsupported_schedule`).

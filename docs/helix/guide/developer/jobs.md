@@ -134,18 +134,26 @@ creates them. The job needs `BATTEN_DATABASE_URL`, `BATTEN_ENVIRONMENT_SHA256`,
 `BATTEN_POSTGRES_RESOURCE` and `BATTEN_AUDIT_DIRECTORY`. The run key and function arrive as
 job parameters and the idempotency key is `sha256(function:run_key)[:32]`.
 
+**Who a job runs as.** The printed definitions set `run_as` to the bound service principal.
+Whoever creates the job needs `servicePrincipal.user` on it. If you create the jobs with
+`DatabricksJobs.declare`, pass the same value yourself, because Databricks otherwise runs a job
+as its creator:
+
+```python
+DatabricksJobs(..., job_settings={"run_as": {"service_principal_name": "<application id>"}})
+```
+
+`batten-databricks job` asks the workspace who it is signed in as and stops with exit code 2
+unless that is the bound principal. It therefore needs `databricks-sdk` (the `lakebase` extra).
+No job acts for a person: a batch actor has no person's token, so governed data, connections with
+a person's token and `caller` model aliases refuse it.
+
 ## Limits
 
-- **Databricks has not been exercised.** The adapter is tested against a fake with the
-  SDK's method names and the SDK's request objects were checked for shape, but no workspace
-  ran it.
-- **The Databricks entry point is untested against a workspace and the generated worker.** The
-  service-principal identity carries an empty email; whether the generated hosted worker
-  accepts that is unverified.
-- **Hooks on Databricks need operator bindings and a durable permission ledger.** The deployed
-  host can now run declared hooks (see SD-002), but no durable ledger store exists yet, so a
-  deployed app starts runs only from
-  schedules or an operator, not from application hooks.
+- **The Databricks entry point has not run as a service principal on a workspace.** The adapter
+  has: it created, started and cancelled jobs there. The service-principal identity carries an
+  empty email; whether the generated hosted worker accepts that is unverified.
+- **Hooks on Databricks need operator bindings and the permission ledger** (see SD-002).
 - **Owner confirmation of a schedule** (`confirmation_required`) is not built.
 - **Databricks schedules do not recheck access at firing**; they run as the job's own
   `run_as` principal. Pause the schedule to stop it.

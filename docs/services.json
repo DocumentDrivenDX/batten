@@ -343,8 +343,8 @@
       ],
       "gaps": [
         "The Databricks backend ran on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): create and reset of jobs, an idempotent start (the token returns the same run), a serverless notebook-free python run with the run key and starter read back, cancel, and an unknown run answered as none. Serverless needs job-level `environments`, passed as `job_settings`. A job runs as its creator; `run_as` an app's service principal is refused (PERMISSION_DENIED) unless the creator holds `servicePrincipal.user` on it, which the app's creator does not get automatically",
-        "The Databricks job entry point (`batten-databricks job`, a wheel task) and its service-principal admission are untested against a workspace and the generated worker: no job ran as a service principal (empty service-principal email unverified)",
-        "Declared hooks are banned on Databricks, so deployed apps start runs only from schedules or operators",
+        "The Databricks job entry point (`batten-databricks job`, a wheel task) and its service-principal admission have not run on a workspace: no job ran as a service principal (empty service-principal email unverified). The entry point refuses a process that is not the bound principal",
+        "Declared hooks on Databricks need operator bindings and the permission ledger, which then starts runs from a hook; no workspace run has done it",
         "Local runs are one admitted operation, bounded by the host's per-call timeout",
         "A recurring local schedule needs a running host or a script that calls the supervisor's tick; no cron command exists",
         "Owner confirmation of a schedule (confirmation_required) is not implemented",

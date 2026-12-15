@@ -1,0 +1,65 @@
+"""A job runs as the bound service principal or not at all (ADR-018): never as a person."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from batten.hosting.databricks import __main__ as command
+from batten.hosting.databricks._deployment import Deployment, load
+from batten.hosting.databricks._job_principal import check_principal
+from test_databricks_jobs_deployment import JOBS, SP_ID, build, cohort, identities
+
+__all__ = ["cohort"]  # the fixture pins the installed versions here too
+
+PERSON = "person@example.org"
+
+
+@pytest.fixture
+def argv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    archive, directory, approval = build(tmp_path, JOBS, identities())
+    monkeypatch.setenv("BATTEN_ENVIRONMENT_SHA256", approval)
+    monkeypatch.setenv("BATTEN_POSTGRES_RESOURCE", "postgres:example/app")
+    monkeypatch.setenv("BATTEN_AUDIT_DIRECTORY", str(tmp_path / "audit"))
+    return [str(archive), str(directory), "--function", "submit", "--run-id", "1"]
+
+
+def unreachable() -> str:
+    raise OSError("https://workspace.example.org refused dapi-fabricated")
+
+
+@pytest.mark.parametrize(
+    "signed_in,message",
+    [
+        (lambda: PERSON, "does not run as the bound service principal"),
+        (lambda: "ffffffff-1111-2222-3333-444455556666", "does not run as"),
+        (lambda: "", "does not run as"),
+        (unreachable, "did not say who this job runs as"),
+    ],
+)
+def test_a_process_that_is_not_the_principal_is_refused_before_any_effect(
+    argv: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    signed_in: Callable[[], str],
+    message: str,
+) -> None:
+    def opened(*_: object) -> None:
+        pytest.fail("the job reached the database")
+
+    monkeypatch.setattr(command, "workspace_user", signed_in)
+    monkeypatch.setattr(command, "connection_for", opened)
+    assert command.job_command(argv) == 2
+    printed = capsys.readouterr()
+    assert message in printed.err and printed.out == ""
+    assert PERSON not in printed.err and "dapi" not in printed.err
+    assert not (tmp_path / "audit").exists()
+
+
+async def test_the_bound_principal_passes_in_either_case(tmp_path: Path) -> None:
+    archive, directory, approval = build(tmp_path, JOBS, identities())
+    deployment: Deployment = load(directory, archive, approval)
+    assert deployment.jobs is not None
+    await check_principal(deployment.jobs, SP_ID.upper)
