@@ -4,6 +4,7 @@ from io import BytesIO
 
 from ._app_cli import _prepared
 from ._bundle import _archive_contents, parse_json
+from ._grants import refusal_notice, warn_refused
 from ._observations import LocalObservations
 
 
@@ -11,12 +12,18 @@ def prepare_release(raw: bytes):
     if len(raw) > 4 * 1024 * 1024:
         raise ValueError("bundle archive exceeds size limit")
     files = _archive_contents(BytesIO(raw))
-    artifact, command, title, extras = _prepared(files)
+    artifact, command, title, extras, grants = _prepared(files)
     if extras.hooks or extras.settings:
         raise ValueError(
             "this host does not admit hook modules or capability settings from a bundle yet"
         )
-    return artifact, command, title, files["application.umf.json"]
+    return artifact, command, title, files["application.umf.json"], grants
 
 
-__all__ = ["LocalObservations", "parse_json", "prepare_release"]
+__all__ = [
+    "LocalObservations",
+    "parse_json",
+    "prepare_release",
+    "refusal_notice",
+    "warn_refused",
+]

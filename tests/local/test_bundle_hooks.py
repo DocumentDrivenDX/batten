@@ -29,6 +29,9 @@ from batten.hosting.local._bundle_capabilities import (
 from batten.hosting.local._observations import LocalObservations
 from batten.nodehook._node import locate
 
+# The worker decides who may call it; an action that declares nothing is refused.
+POLICY = {"kind": "policy", "profile": "p", "resources": []}
+
 FIXTURES = Path(__file__).with_name("bundle_hooks")
 ARTIFACT = ArtifactRef("app", "digest")
 KEY = "0123456789abcdef0123456789abcdef"
@@ -343,7 +346,15 @@ def release(
     source = json.dumps({
         "id": "example.app",
         "umf": "0.10.0",
-        "modules": [{"extensions": {"umf.actions": {"actions": [{"id": "save"}]}}}],
+        "modules": [
+            {
+                "extensions": {
+                    "umf.actions": {
+                        "actions": [{"id": "save", "authorization": POLICY}]
+                    }
+                }
+            }
+        ],
     }).encode()
     prepared = json.dumps({
         "format": profile,

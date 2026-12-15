@@ -46,7 +46,7 @@ def main() -> None:
         parser.error("supply both --prepared and --prepared-sha256")
     if args.prepared is None:
         with args.bundle.open("rb") as stream:
-            _, command, _, _ = prepare_release(stream.read(4 * 1024 * 1024 + 1))
+            _, command, *_ = prepare_release(stream.read(4 * 1024 * 1024 + 1))
     else:
         artifact, _, _ = read_application(args.bundle)
         command = load_prepared(args.prepared, args.prepared_sha256, artifact.digest)

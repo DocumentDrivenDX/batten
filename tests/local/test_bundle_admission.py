@@ -105,7 +105,14 @@ async def start(
     root.mkdir(exist_ok=True)
     hooks = release.write_hooks(root, allow_ungated_network=UNGATED)
     return await _run(
-        args, ARTIFACT, command(), tmp_path / "data", root, release, hooks
+        args,
+        ARTIFACT,
+        command(),
+        tmp_path / "data",
+        root,
+        release,
+        hooks,
+        {"save": None},
     )
 
 

@@ -33,6 +33,23 @@ exact source and writes a fresh database and installation reference. The
 configured generated host can then use that reference when binding the table
 runtime.
 
+### Who may call an action
+
+Operations are denied by default on every host that serves a prepared release: `batten run`,
+the Databricks host and its jobs. Each action in the release's `umf.actions` must declare an
+`authorization`:
+
+| Declared | What the host does |
+|---|---|
+| `roles` | On Databricks, only a person holding one of the roles passes. Locally the worker checks them |
+| `policy` | The call reaches the worker, which decides |
+| nothing | Every call is refused, and the worker never sees it |
+
+The caller sees `denied`. To find the cause, read the host's log or the output of
+`prepare_databricks_app.py`: each names every action that will be refused. The fix belongs to
+the application: declare the authorization, export a new release, and have the operator prepare
+it again and update the pinned digest. An operator cannot add a grant to a deployment.
+
 ### Re-admit a local bundle
 
 Stop the local host and run `batten run BUNDLE --data STORE --readmit` with
@@ -172,7 +189,8 @@ Profiles contain typed settings and opaque resource references. Trusted host ser
 The deployed Databricks host takes the signed-in person from the headers Databricks Apps
 forwards and checks them against the deployment's roster. A person may invoke an operation
 only when they hold a role that the application declares for that action (`authorization` of
-kind `roles`); an action with a `policy` authorization is left to the hosted worker. The
+kind `roles`); an action with a `policy` authorization is left to the hosted worker. An
+action that declares no `authorization` is refused for everyone, also as a job function. The
 service principal is admitted only as the batch actor, for declared job functions. A person's
 forwarded access token is held for the one request and handed to governed data for that
 person's own call only; a batch actor gets none. Set `BATTEN_IDENTITY_VERIFICATION` to

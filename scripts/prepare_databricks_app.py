@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,7 @@ from batten.hosting.databricks._stores_binding import (
     STORES_PROVIDER,
     STORES_REQUIREMENT,
 )
-from batten.hosting.local.artifacts import parse_json, prepare_release
+from batten.hosting.local.artifacts import parse_json, prepare_release, refusal_notice
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, write_install_plan
 from prepare_postgres_install import compile_install_statements
 
@@ -146,7 +147,10 @@ def prepare(
     """`data` selects the app-data provider (the prepared worker by DSN when omitted)."""
     data = data or DataBinding()
     archive = bounded(bundle, MAX_ARCHIVE)
-    artifact, command, _, source = prepare_release(archive)
+    artifact, command, _, source, grants = prepare_release(archive)
+    notice = refusal_notice(command.value["operations"], grants)
+    if notice is not None:
+        print(f"warning: {notice}", file=sys.stderr)
     installation = write_install_plan(command, compile_install_statements(command))
     (folder / INSTALL_PLAN).write_bytes(installation)
     release = pin(artifact.id, source)

@@ -59,7 +59,17 @@ def release(
             {
                 "extensions": {
                     "umf.actions": {
-                        "actions": [{"id": op} for op in ("remove", "add", "change")]
+                        "actions": [
+                            {
+                                "id": op,
+                                "authorization": {
+                                    "kind": "policy",
+                                    "profile": "p",
+                                    "resources": [],
+                                },
+                            }
+                            for op in ("remove", "add", "change")
+                        ]
                     }
                 }
             }

@@ -14,6 +14,9 @@ from batten.hosting.databricks.identity import DatabricksIdentities
 from prepare_databricks_app import prepare
 from starlette.requests import Request
 
+# The worker decides who may call it; an action that declares nothing is refused.
+POLICY = {"kind": "policy", "profile": "p", "resources": []}
+
 
 @pytest.fixture
 def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
@@ -28,7 +31,15 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]
     source = json.dumps({
         "id": "example.app",
         "umf": "0.10.0",
-        "modules": [{"extensions": {"umf.actions": {"actions": [{"id": "submit"}]}}}],
+        "modules": [
+            {
+                "extensions": {
+                    "umf.actions": {
+                        "actions": [{"id": "submit", "authorization": POLICY}]
+                    }
+                }
+            }
+        ],
         "extensions": {"umf.app": {"roles": [{"id": "member"}]}},
     }).encode()
     prepared = json.dumps({
