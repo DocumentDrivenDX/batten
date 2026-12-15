@@ -68,6 +68,16 @@ if the scratch server is still running, then remove that temporary directory.
 Use the scratch path here. Your application data is in the separate `--data`
 directory.
 
+### Take larger requests in a bundled app
+
+A bundled app takes operation request bodies up to 16 KiB. To take more, start it with
+`batten run BUNDLE --max-request-bytes BYTES`, up to 1048576. The release cannot raise
+the bound itself. Hooks get a message bound to match (four times the request bound, at
+least 1 MiB). The worker still takes at most 64 KiB of operation and inputs, because the
+rest of its message is the snapshot; a larger call is refused as `invalid`
+(`inputs_too_large`) unless a hook proceeds with smaller inputs. Send a large structure
+as one JSON string. See CONTRACT-015.
+
 ### Move files
 
 Give one `Transfers` value to your hook and to `LocalApplication.transfers`. The hook decides who

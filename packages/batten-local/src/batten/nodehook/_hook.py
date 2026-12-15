@@ -17,7 +17,7 @@ from batten.contracts import OperationCall, OperationOutcome
 from ._node import NodeCommand, locate
 from ._process import Ended, NodeProcess
 from ._session import Progress, converse
-from ._wire import HookFailure, Limits
+from ._wire import HookFailure, Limits, Oversize, encode, start
 
 RUNNER = Path(__file__).with_name("runner.mjs")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -30,8 +30,10 @@ class NodeRun:
 
     `failure` names why the call failed (`exited`, `malformed`, `message_limit`,
     `count_limit`, `unknown_capability`, `second_proceed`, `invalid_outcome`,
-    `unencodable`, `start_failed`, `cancelled`, or `internal:<ExceptionType>` for any
-    other exception), or is None. `stderr` is a bounded excerpt.
+    `unencodable`, `start_failed`, `cancelled`, `inputs_too_large` (the `start` message
+    is over the bound, so no process ran and the call is `invalid`), or
+    `internal:<ExceptionType>` for any other exception), or is None. `stderr` is a
+    bounded excerpt.
     None of this is ever part of the call's outcome."""
 
     operation: str
@@ -67,6 +69,10 @@ class NodeHook:
     async def __call__(
         self, call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
+        if not self._start_fits(call):
+            # Nothing ran: the call is larger than this hook may be sent.
+            self._report(call.operation, "inputs_too_large", None)
+            return OperationOutcome("invalid", call.key or "", {}, "inputs_too_large")
         progress = Progress()
         process: NodeProcess | None = None
         failure: str | None = None
@@ -95,6 +101,17 @@ class NodeHook:
                     ended = await process.close()
             finally:
                 self._report(call.operation, failure, ended)
+
+    def _start_fits(self, call: OperationCall) -> bool:
+        """Whether the `start` message is within the message bound. One the protocol
+        cannot encode at all is left to the usual failure rules (`unencodable`)."""
+        try:
+            encode(start(call), self._limits.message_bytes)
+        except Oversize:
+            return False
+        except HookFailure:
+            return True
+        return True
 
     def _report(self, operation: str, failure: str | None, ended: Ended | None) -> None:
         run = NodeRun(
