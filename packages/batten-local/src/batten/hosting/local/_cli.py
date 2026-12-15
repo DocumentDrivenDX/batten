@@ -120,6 +120,7 @@ def _refuse_worker_options(args: argparse.Namespace) -> None:
     for given, flag in (
         (args.profile, "--profile"),
         (args.allow_ungated_network, "--allow-ungated-network"),
+        (args.max_request_bytes is not None, "--max-request-bytes"),
     ):
         if given:
             raise ValueError(f"{flag} applies only to a bundle with a prepared worker")
@@ -254,6 +255,13 @@ def main() -> None:
         action="store_true",
         help="local development only: run hooks on Node 22.13+ that does not deny the network "
         "(egress allowlists are then not enforced at the process boundary)",
+    )
+    run.add_argument(
+        "--max-request-bytes",
+        type=int,
+        metavar="BYTES",
+        help="largest operation request body a bundled app takes "
+        "(default 16384, at most 1048576)",
     )
     run.add_argument("--actor")
     run.add_argument("--operation")

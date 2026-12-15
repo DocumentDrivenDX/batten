@@ -47,6 +47,9 @@ class _Rejected(Exception):
 
 class AppWorkerPostgres(AdmittedPostgres):
     installs_outbox = True  # a hosted worker links the outbox the store migrations made
+    # The local store keeps the snapshot under the message budget less the input reserve,
+    # so a call is held to that reserve. A hosted store keeps no such budget.
+    bounds_inputs = True
     target = _emit.TARGET
 
     def __init__(
@@ -146,6 +149,10 @@ class AppWorkerPostgres(AdmittedPostgres):
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
         if not read and (not call.key or call.phase not in {"invoke", "observe"}):
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
+        if self.bounds_inputs and not _snapshot.inputs_fit(call.operation, call.inputs):
+            # Refused before the store is touched, whatever the rows: the worker's message
+            # keeps only `INPUT_RESERVE` bytes for the operation and its inputs.
+            return OperationOutcome("invalid", call.key or "", {}, "inputs_too_large")
         self._loop = asyncio.get_running_loop()
         return await settled(lambda: self._execute_app(call, read))
 

@@ -50,6 +50,34 @@ from ._server import ReadyServer
 # refused just because the first is still running.
 BUNDLED_CONCURRENCY = 4
 
+# The largest operation request body a bundled app takes: 16 KiB unless the operator
+# raises it with `--max-request-bytes`, up to 1 MiB. The release cannot raise it.
+REQUEST_BYTES = 16_384
+MAX_REQUEST_BYTES = 1_048_576
+
+
+def request_bytes(given: int | None) -> int:
+    """The operator's request bound, or the default; refuses one out of range."""
+    if given is None:
+        return REQUEST_BYTES
+    if not REQUEST_BYTES <= given <= MAX_REQUEST_BYTES:
+        raise ValueError(
+            f"--max-request-bytes must be from {REQUEST_BYTES} to {MAX_REQUEST_BYTES}"
+        )
+    return given
+
+
+def hook_message_bytes(request: int) -> int:
+    """The hook protocol's message bound for a request bound.
+
+    The `start` message re-encodes the call's inputs as ASCII JSON. A string grows to
+    at most three times its bytes in the body (a two-byte UTF-8 character becomes
+    `\\uXXXX`), so four times the request bound leaves room for the envelope. Never
+    below the protocol's 1 MiB default. A call that still does not fit (an
+    `--operation` call has no body bound) is refused as `invalid` (`inputs_too_large`)
+    before the hook starts."""
+    return max(1_048_576, 4 * request)
+
 
 def bundled_host(
     artifact: ArtifactRef,
@@ -119,6 +147,7 @@ def _prepared(
 async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> int:
     if "worker.mjs" not in files:
         raise ValueError("--readmit applies only to a bundle with a prepared worker")
+    request = request_bytes(args.max_request_bytes)
     artifact, command, title, extras, grants = _prepared(files)
     data = (args.data or Path(".local/bundles") / artifact.digest).resolve()
     if args.init and args.readmit:
@@ -140,6 +169,7 @@ async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> 
             extras.write_hooks,
             root,
             allow_ungated_network=args.allow_ungated_network,
+            max_message_bytes=hook_message_bytes(request),
         )
         return await _run(args, artifact, command, data, root, extras, hooks, grants)
 
@@ -319,7 +349,7 @@ async def _run(
                         identities,
                         root / "web",
                         origin=origin,
-                        max_body_bytes=16_384,
+                        max_body_bytes=request_bytes(args.max_request_bytes),
                         scoped=bool(hooks),
                     ),
                     host="127.0.0.1",
