@@ -42,7 +42,7 @@ from ._grants import Grants, action_grants, may_call, warn_refused
 from ._observations import LocalObservations
 from ._operations import release_operations
 from ._prepared_cli import installation_sql
-from ._server import ReadyServer
+from ._server import GRACE_SECONDS, ReadyServer
 
 # Calls a bundled app serves at once, as the plain local host does. The worker
 # runs each call in its own transaction: writes serialize on the store's
@@ -326,6 +326,7 @@ async def _run(
                     port=args.port,
                     proxy_headers=False,
                     access_log=False,
+                    timeout_graceful_shutdown=GRACE_SECONDS,
                 )
             )
             await server.serve()

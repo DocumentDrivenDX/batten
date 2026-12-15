@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -64,7 +64,7 @@ from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
 from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
-from ._server import ReadyServer
+from ._server import GRACE_SECONDS, ReadyServer
 from .graphql import GraphqlExposure, GraphqlOperation
 
 AUDIENCES_FILE = "realtime-audiences.json"
@@ -254,11 +254,20 @@ class LocalRuntime:
         gate.bind(self.host)
         self.jobs = self._build_jobs()
         self._mounted: list[BaseRoute] = []
+        self._drains: list[Callable[[], Awaitable[object]]] = []
 
-    def mount(self, *routes: BaseRoute) -> None:
+    def mount(
+        self, *routes: BaseRoute, drain: Callable[[], Awaitable[object]] | None = None
+    ) -> None:
         """Add routes to the application's app before it is built, for example the agent API
-        a `batten.tether.AgentRuntime` serves (`mount_api`). The caller owns their lifetime."""
+        a `batten.tether.AgentRuntime` serves (`mount_api`). The caller owns their lifetime.
+
+        `drain` ends the event streams of these routes when the host stops, before it waits
+        for open connections: for an agent API, the runtime's `aclose`, which also cancels
+        its running turns. It must be safe to call twice."""
         self._mounted.extend(routes)
+        if drain is not None:
+            self._drains.append(drain)
 
     def _browser_binding(self) -> BrowserBindingConfig | None:
         """Chromium configuration is verified against its pin and attested here, so the host
@@ -427,14 +436,21 @@ class LocalRuntime:
                 proxy_headers=False,
                 access_log=False,
                 log_level="warning",
+                timeout_graceful_shutdown=GRACE_SECONDS,
             ),
-            None if self._broker is None else self._broker.aclose,
+            self.drain,
         )
         await server.serve()
 
-    async def aclose(self) -> None:
+    async def drain(self) -> None:
+        """End the realtime streams, then what each mount gave as its `drain`."""
         if self._broker is not None:
-            await self._broker.aclose()  # open streams end before the host drains
+            await self._broker.aclose()
+        for drain in self._drains:
+            await drain()
+
+    async def aclose(self) -> None:
+        await self.drain()  # open streams end before the host drains
         if self.jobs is not None:
             await self.jobs.aclose()
         report = await self.host.aclose()

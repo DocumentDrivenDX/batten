@@ -1,5 +1,6 @@
 {
   "batten.hosting.local.artifacts": [
+    "DrainingServer",
     "LocalObservations",
     "may_call",
     "parse_json",

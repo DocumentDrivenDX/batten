@@ -1,4 +1,5 @@
-"""Prepared release artifact admission shared by optional deployment hosts."""
+"""What the optional deployment hosts share with the local host: the admission of a prepared
+release, the observation log and the server that ends its streams as it stops."""
 
 from io import BytesIO
 
@@ -7,6 +8,7 @@ from ._bundle import _archive_contents, parse_json
 from ._grants import may_call, refusal_notice, warn_refused
 from ._observations import LocalObservations
 from ._operations import release_operations
+from ._server import DrainingServer
 
 
 def prepare_release(raw: bytes):
@@ -22,6 +24,7 @@ def prepare_release(raw: bytes):
 
 
 __all__ = [
+    "DrainingServer",
     "LocalObservations",
     "may_call",
     "parse_json",
