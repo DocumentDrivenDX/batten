@@ -177,9 +177,11 @@
     "main"
   ],
   "batten.hosting.databricks.embedded": [
+    "DatabricksBindings",
     "EmbeddedHost",
     "Limits",
-    "Readiness"
+    "Readiness",
+    "job_main"
   ],
   "batten.hosting.databricks.identity": [
     "DatabricksIdentities",

@@ -8,18 +8,14 @@ import json
 import os
 import sys
 from collections.abc import AsyncGenerator, Callable
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
-from typing import TypeVar
 
 from batten.contracts import Observations
 from batten.hosting.local.artifacts import LocalObservations
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
-from batten.permissions import PermissionsError
-from batten.postgres.permissions import LedgerKeys
-from batten.umf_postgres.hosted import HostedConnection, connected
+from batten.umf_postgres.hosted import HostedConnection
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
@@ -27,9 +23,6 @@ from starlette.routing import BaseRoute, Route
 
 from ._capabilities import (
     DatabricksBindings,
-    effective_bindings,
-    with_ledger,
-    with_realtime,
 )
 from ._credentials import CEILING_SECONDS
 from ._data_commands import data_commands, provision_arguments, provision_command
@@ -44,9 +37,10 @@ from ._environment import (
     verifier_from_environment,
 )
 from ._gate import RequestGate
-from ._job import JobRequest, request_from, run_job, summary, wheel_task
-from ._job_principal import application_id, check_principal, workspace_user
-from ._job_settings import apply, for_definition
+from ._job import check_entry, own_entry, wheel_task
+from ._job_command import job_command
+from ._job_principal import application_id
+from ._job_settings import for_definition
 from ._permissions_cli import permissions_command
 from ._platform_cli import platform_command
 from ._realtime import host_built_route, realtime_route
@@ -54,19 +48,14 @@ from ._receipts_cli import receipts_prune_command
 from ._relational import ConnectionBudget, connection_for, provisioning_connection
 from ._routes import credentials_reply, operation_reply, session_reply
 from ._server import serve
-from ._serving import Limits, Serving, agent_routes, draining, hostname_of
-from ._stage import stage
+from ._serving import Limits, Serving, agent_routes, hostname_of
 from ._stores import (
-    durable_audit,
     migrate_arguments,
     provision_stores,
-    store_family,
-    with_settings,
 )
-from ._unreached import STATUS, UNREACHED, unreached
+from ._unreached import STATUS, UNREACHED, apart, run_command, unreached
 from .identity import DatabricksIdentities, TokenVerifier
 
-T = TypeVar("T")
 _HEADERS = {
     "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     "cache-control": "no-store",
@@ -211,87 +200,6 @@ def create_app(
     return app
 
 
-async def execute_job(
-    deployment: Deployment,
-    database: HostedConnection | str,
-    audit: Path,
-    request: JobRequest,
-    bindings: DatabricksBindings | None = None,
-    ledger_key: bytes | None = None,
-    authors: tuple[str, ...] = (),
-) -> int:
-    bindings = effective_bindings(deployment, bindings, authors)
-    keys = None if ledger_key is None else LedgerKeys(ledger_key)
-    hosted = connected(database)
-    with stage(deployment, hosted) as (provider, _):
-        audit.mkdir(parents=True, exist_ok=True, mode=0o700)
-        log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
-        try:
-            async with store_family(
-                deployment, hosted.conninfo, hosted.async_password
-            ) as family:
-                log.durable = durable_audit(deployment, family)
-                live = with_settings(
-                    with_realtime(
-                        with_ledger(bindings, family, keys), deployment, family
-                    ),
-                    deployment,
-                    family,
-                )
-                async with draining(live):
-                    outcome = await run_job(
-                        deployment, provider, log, request, live, family
-                    )
-        finally:
-            await log.aclose()
-    print(summary(outcome))
-    return 0 if outcome.status == "succeeded" else 1
-
-
-def job_command(argv: list[str]) -> int:
-    """`job BUNDLE DEPLOYMENT --function F ...`: run one declared function as the service principal."""
-    parser = argparse.ArgumentParser(prog="batten-databricks job")
-    parser.add_argument("bundle", type=Path)
-    parser.add_argument("deployment", type=Path)
-    parser.add_argument("--function", required=True)
-    parser.add_argument("--inputs", default="{}")
-    parser.add_argument("--run-key", default="")
-    parser.add_argument("--run-id", default="")
-    parser.add_argument("--started-by", default="")
-    parser.add_argument("--issued-at", default="")
-    parser.add_argument("--setting", action="append", default=[], metavar="NAME=VALUE")
-    args = parser.parse_args(argv)
-    try:
-        apply(args.setting)
-        admitted = admit(args.bundle, args.deployment)
-        request = request_from(
-            args.function,
-            args.inputs,
-            args.run_key,
-            args.run_id,
-            args.started_by,
-            args.issued_at,
-        )
-        audit = audit_from_environment()
-        if admitted.jobs is None:
-            raise ValueError("deployment declares no jobs")
-        # Before the database is opened or anything is recorded.
-        asyncio.run(check_principal(admitted.jobs, workspace_user))
-        return asyncio.run(
-            execute_job(
-                admitted,
-                connection_for(admitted.data),
-                audit,
-                request,
-                ledger_key=key_from_environment(admitted),
-                authors=authors_from_environment(),
-            )
-        )
-    except (KeyError, OSError, ValueError, RuntimeError, PermissionsError) as error:
-        print(f"job refused: {error}", file=sys.stderr)
-        return 2
-
-
 def stores_migrate_command(argv: list[str]) -> int:
     """`stores-migrate BUNDLE DEPLOYMENT --login ROLE ...`: create or upgrade the store schema."""
     args = migrate_arguments(argv)
@@ -320,6 +228,12 @@ def definitions_command(argv: list[str]) -> int:
     parser.add_argument("--task-template", type=Path, required=True)
     parser.add_argument("--bundle-path", required=True)
     parser.add_argument("--deployment-path", required=True)
+    parser.add_argument(
+        "--entry-point",
+        default="",
+        metavar="PACKAGE:NAME",
+        help="the application's own wheel entry point, which calls embedded.job_main",
+    )
     parser.add_argument("--setting", action="append", default=[], metavar="NAME=VALUE")
     args = parser.parse_args(argv)
     try:
@@ -327,9 +241,13 @@ def definitions_command(argv: list[str]) -> int:
         plan = admitted.jobs
         if plan is None:
             raise ValueError("deployment declares no jobs")
+        entry = own_entry(args.entry_point)
+        check_entry(admitted, entry is not None)
         template = json.loads(args.task_template.read_text())
         settings = for_definition(admitted, args.setting)
-        task = wheel_task(template, args.bundle_path, args.deployment_path, settings)
+        task = wheel_task(
+            template, args.bundle_path, args.deployment_path, settings, entry
+        )
         backend = DatabricksJobs(
             None,
             JsonFactories(task),
@@ -346,13 +264,6 @@ def definitions_command(argv: list[str]) -> int:
         return 2
 
 
-def apart(command: Callable[..., T], *given: object) -> T:
-    """Run an operator command on a thread of its own. Databricks runs a job's entry point in a
-    process whose main thread already has an event loop, where `asyncio.run` is refused."""
-    with ThreadPoolExecutor(1) as thread:
-        return thread.submit(command, *given).result()
-
-
 def main() -> None:
     commands = {
         "job": job_command,
@@ -364,13 +275,7 @@ def main() -> None:
         "receipts-prune": lambda argv: receipts_prune_command(argv, admit),
     }
     if len(sys.argv) > 1 and sys.argv[1] in commands:
-        try:
-            code = apart(commands[sys.argv[1]], sys.argv[2:])
-        except UNREACHED as error:
-            print(f"{sys.argv[1]} {unreached(error)}", file=sys.stderr)
-            code = STATUS
-        if code:  # a Databricks job counts any SystemExit as a failed run, 0 included
-            raise SystemExit(code)
+        run_command(sys.argv[1], commands[sys.argv[1]], sys.argv[2:])
         return
     parser = argparse.ArgumentParser(prog="python -m batten.hosting.databricks")
     parser.add_argument("bundle", type=Path)
