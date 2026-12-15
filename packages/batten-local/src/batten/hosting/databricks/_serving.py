@@ -113,6 +113,12 @@ class Running:
     capabilities: HostCapabilities | None
     purposes: frozenset[str]
 
+    async def drain(self) -> None:
+        """End every event stream and close the agents, which cancels a running turn."""
+        await end_streams(self.live)
+        if self.runtime is not None:
+            await self.runtime.aclose()
+
 
 def agent_routes(
     started: Running, identities: DatabricksIdentities, origin: str, path: str

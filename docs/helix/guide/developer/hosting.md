@@ -232,7 +232,9 @@ bindings = DatabricksBindings(
 - **Two instances.** A person can read and follow a session from any instance. Only the
   instance that runs the turn streams the answer as it is written; the others show each step once
   it is saved.
-- **Stopping.** SIGTERM cancels a running turn. If an instance dies, its turns become `interrupted`
+- **Stopping.** SIGTERM ends the event streams and cancels a running turn, which is recorded as
+  `cancelled`. An operator who builds the standalone app with bindings serves it with
+  `serve(app, port, app.state.drain)`, from `batten.hosting.databricks._server`. If an instance dies, its turns become `interrupted`
   within about 30 seconds of their lease ending, the next time the person uses the app, and can be
   resumed.
 
