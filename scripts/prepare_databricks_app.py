@@ -153,7 +153,7 @@ def prepare(
     `embedded` deployment has no renderer files: the application serves its own pages."""
     data = data or DataBinding()
     archive = bounded(bundle, MAX_ARCHIVE)
-    artifact, command, _, source, grants, _ = prepare_release(archive)
+    artifact, command, _, source, grants, *_ = prepare_release(archive)
     notice = refusal_notice(command.value["operations"], grants)
     if notice is not None:
         print(f"warning: {notice}", file=sys.stderr)

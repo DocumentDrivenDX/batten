@@ -26,6 +26,7 @@ from batten.contracts import (
 from batten.hosting.local.artifacts import parse_json, warn_refused
 from batten.postgres import StoreFamily
 from batten.runtime import create_host
+from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 
 from ._capabilities import DatabricksBindings, effective_bindings
 from ._composition import hosted_execution
@@ -150,6 +151,9 @@ async def run_job(
     host = create_host(
         deployment.job_config,
         HostServices(identity, observations, execution, "owned"),
+        # A job is decided by its declared grants, so it reads no rows; the actions that read
+        # a record's id are reads here too.
+        worker_entitlements(deployment.entitlements, provider, identity.groups),
     )
     gate.bind(host)
     async with host:

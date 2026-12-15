@@ -14,6 +14,7 @@ export interface RequestRow {
   title: string; revision: string;
 }
 export interface Outcome {
+  code?: string | null;
   http: number; status: string; result?: {rows: RequestRow[]; cursor: string | null};
 }
 export async function login(browser: Browser, url: string, actor: string): Promise<Page> {
