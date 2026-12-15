@@ -105,7 +105,7 @@ contract amendments.
 | --- | --- | --- |
 | Application is the ASGI root, batten embedded | `prepared.py` mounts extra routes, but batten is the root | **Missing** (CONTRACT-004 `embedded`) |
 | Person from headers, checked against the token | Built | **Covered** |
-| Deny by default | With an empty grant map, every operation is allowed (`identity.py:431-436`). An action with no `authorization` is admitted too (`_deployment.py:369-391`) | **Missing**; decided, in slice 2 (decision 4) |
+| Deny by default | An action with no `authorization` is admitted for every person on the roster (`_deployment.py:369-391`), and for every fixture actor in the local prepared runner (`hosting/local/_app_cli.py:273-280`). An empty grant map also allows everything (`identity.py:431-436`), though a release with no actions has only the snapshot to allow | **Missing**; decided, in slice 2 (decision 4) |
 | Admission by group | Roster only; a group adds roles but admits nobody | **Missing** |
 | OBO token for a whole streamed turn | Held 30 s (`identity.py:69`) | **Missing** |
 | Declared user scopes | Nothing sets or checks `user_api_scopes` | **Missing** |
@@ -164,7 +164,7 @@ their results. A slice marked with a prerequisite does not start before it.
 | # | Slice | Amends | CI, no workspace | Workspace |
 | --- | --- | --- | --- | --- |
 | 1 | **Always-fresh credentials, one provision step.** *Prerequisite: PR #82 (stacked on #81), which adds the agent store.* Password source in the agent store, approval app and provisioning. One ordered provision command for `batten_store` and `batten_agent`. Revoke PUBLIC execute on store functions. Cap the async table path; one connection budget | ADR-021, CONTRACT-033 store | TLS fake with expiring passwords. Local PostgreSQL 18 with both batten schemas and a fixture application schema as the third. More concurrent table calls than the limit: open connections never exceed it, and waiting calls finish | The two batten schemas only: provision as one identity, serve as an App's principal past one hour |
-| 2 | **Embedded host.** A factory the application opens in its lifespan: gate, capabilities and drain. Operations deny by default on this host and the standalone host, in the same release. A durable, append-only audit component in `batten_store`, written before every effect, capability effects included. Readiness report; liveness needs no identity. Example App with `app.yaml` | CONTRACT-004, CONTRACT-001, CONTRACT-035 rule 7 | A small ASGI app with fabricated forwarded headers on local PostgreSQL. **Capture failure**: before an effect the call is refused and the provider is not called; after one, a mutation is `uncertain`. **No grant**: on both hosts, an empty map and an action with no `authorization` refuse everything except the snapshot | Deploy the example; health, identity, restart and drain; audit rows survive the restart |
+| 2 | **Embedded host.** A factory the application opens in its lifespan: gate, capabilities and drain. Operations deny by default on this host, the standalone host and the local prepared runner, in the same release: an action with no `authorization` is refused before dispatch, from one grant map built in the release preparation all three share (`_prepared` in `hosting/local/_app_cli.py`). A durable, append-only audit component in `batten_store`, written before every effect, capability effects included. Readiness report; liveness needs no identity. Example App with `app.yaml` | CONTRACT-004, CONTRACT-001, CONTRACT-035 rule 7 | A small ASGI app with fabricated forwarded headers on local PostgreSQL. **Capture failure**: before an effect the call is refused and the provider is not called; after one, a mutation is `uncertain`. **No grant**: one release with an action that has no `authorization`, one with `roles` and one with `policy`, run through the local prepared runner, the standalone host and the embedded host. On each, the first is refused and the worker is not called; the `policy` action still reaches the worker; the `roles` action runs for a person who holds the role. As a job function, the first is refused too. An empty map allows only the snapshot | Deploy the example; health, identity, restart and drain; audit rows survive the restart |
 | 3 | **Person credentials.** Hold until the response ends, the token nears expiry or a ceiling is reached. Named purposes: governed, model, approved egress. Report missing scopes | CONTRACT-017, CONTRACT-024, CONTRACT-029 | Fake clock, token and model server; a 120 s stream; two people at once | An App with user scopes; one governed read as the person |
 | 4 | **Agent on Databricks.** *Prerequisites: PRs #81 and #82.* Mount the agent API behind the gate. Serving endpoint alias as person or application. Durable spend | CONTRACT-024, CONTRACT-033 | Fake serving endpoint; local PostgreSQL | One model call as the person, then one streamed turn with a tool call; reload past 300 s; two instances |
 | 5 | **Governed SQL v2.** Poll, cancel, an uncertain outcome for writes, chunks, named statements, grants report | CONTRACT-017 | Fake statement API with slow and chunked results | Two people with different grants on one scratch table |
@@ -179,17 +179,22 @@ deferred. No slice builds a host schedule tick or a leased run store.
 
 | Host or example | Effect |
 | --- | --- |
-| Standalone Databricks host | A release whose source declares no `umf.actions` action loses every operation except the snapshot. An action with no `authorization` is refused; UMF's schema requires the field, but the loader does not check it. Actions with `roles` do not change. A `policy` is an explicit declaration, so it still goes to the worker |
-| `examples/time-tracker/databricks` | Runs a release exported elsewhere, so this repository cannot show its grants. Its README must say that every action needs an `authorization`, and that the roster must hold the roles |
+| Standalone Databricks host | **An action with no `authorization` stops working.** Today every person on the roster may call it. UMF's schema requires the field, but release preparation does not check it. Actions with `roles` do not change. A `policy` is an explicit declaration, so it still goes to the worker |
+| Local prepared runner (`batten run` on a bundle with `prepared.json`) | **The same break.** Today it grants every declared action to every fixture actor. Actions with `roles` or `policy` still reach the worker, which checks them |
+| Jobs on Databricks | **The same break** for a job function whose action has no `authorization`. Today the service principal may run any declared job function |
+| A release with no actions | No change. Preparation requires the operation list to equal the action ids (`_app_cli.py:95-109`), so it already serves only the snapshot |
+| `examples/time-tracker`, its Studio release, local and on Databricks | Runs a release exported elsewhere, so this repository cannot show its grants. Both READMEs must say that every action needs an `authorization`; on Databricks the roster must also hold the roles |
 | `examples/permission-approval/databricks` | No change: it has its own pinned approver table |
-| `prepared.create_app` hosts, local hosts, jobs | No change: each already refuses an operation that is not listed |
+| `prepared.create_app` hosts | No change: the caller passes the grant map, and an operation absent from it is refused |
+| Other local hosts: the table-only bundle (`examples/time-tracker/time-tracker.umf.json`), a single `--prepared` command, the approval desk | No change: they do not build grants from `umf.actions`. Each has its own operation list, and the single command also checks the roles compiled into it |
 | Workspace host probe (`scripts/workspace_host_build.py`) | No change: both its actions declare `roles` |
-| Databricks host unit tests with a bare `{"id": "submit"}` action | Need an `authorization` |
+| Unit tests with a bare action, such as `{"id": "submit"}`, under `tests/local` | Those that invoke it need an `authorization`, for both the local and the Databricks host |
 
 Grants live in the release's UMF source, so an operator cannot add them to a deployment. The
 application owner declares `authorization` on each action and publishes a new release; the operator
-prepares it again and updates the pinned environment digest. The preparation script and startup must
-name each action that would be refused, and the changelog must mark the change as breaking.
+prepares it again and updates the pinned digest. The preparation script and the start of
+each host must name every action that would be refused, and the changelog must mark the change as
+breaking.
 
 **Order.** PR #82, then 1, 2, 3 and 4 in sequence, gives the first agent turn on Databricks, with the
 application's records still on a fixture schema. 5, 6 and 8 depend only on 2 and can run in parallel.
@@ -225,8 +230,8 @@ Lakebase there is reachable only from inside the workspace, so its checks run in
    says. Schedules that act for a person are deferred.
 3. **Agent turns call the model as the person, with no fallback.** Scheduled work calls it as the
    application.
-4. **Operations deny by default everywhere, now.** This covers the standalone host as well as the
-   embedded one, with no grace release. Section 3 lists what existing deployments must change.
+4. **Operations deny by default everywhere, now.** This covers the standalone and embedded
+   Databricks hosts and the local prepared runner, with no grace release. Section 3 lists what existing deployments must change.
 
 ### Still open
 
