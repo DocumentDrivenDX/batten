@@ -22,7 +22,9 @@ ddx:
 
 # SD-010: Tether agent execution in batten
 
-**Status**: Accepted. Slices 1 and 2 are built; slices 3 to 5 are not. It is the build plan for
+**Status**: Accepted. Slices 1 to 5 are built. The desk page (`web/assistant.html`) renders the
+conversation from Tether's history after each turn and follows `/events`; its browser test runs
+the assistant on the fabricated desk model, not a live one. It is the build plan for
 ADR-022, CONTRACT-032, CONTRACT-033 and the amendment to CONTRACT-024.
 
 ## 1. Scope
@@ -91,8 +93,8 @@ The fact `awaiting_me` is registered by the desk. It calls `list` as the session
 true when a request in state `pending` is visible and not owned by the actor.
 
 The test (CONTRACT-033 conformance 5):
-1. With no pending request, the model is not offered `decide`. A scripted call to it is refused
-   `state_tool_not_offered`, and no invoke happens.
+1. With no pending request, the model is not offered `decide`. A scripted call to it is refused,
+   and no invoke happens (CONTRACT-033 conformance 5 says how).
 2. Another person submits a request. On the next step the state is `decide`, and the prompt
    section is present.
 3. The reviewer approves the scripted `decide`. The row changes once.

@@ -30,7 +30,7 @@ ddx:
 
 # ADR-022: The agent loop is Tether's; batten binds it
 
-**Status**: Accepted (#78). SD-010 slices 1 and 2 are built in `batten.tether`; the rest is design.
+**Status**: Accepted (#78). Built in `batten.tether` (SD-010 slices 1 to 5).
 
 ## Problem
 
@@ -135,4 +135,12 @@ and reads requests, with `decide` behind a person's approval (SD-010).
 
 ## Open questions
 
-1. Should the evaluation runner be Tether's testing package or a batten one?
+None. Resolved while building:
+
+1. **The evaluation runner (former open question 1)** is a thin batten one,
+   `batten.tether.run_cases`, over Tether's testing package: Tether's `ReplayModel` replays a
+   fabricated cassette recorded once with Tether's `RecordingModel`, and batten runs each JSON
+   Lines case as one turn in a new session of the application's `AgentRuntime`, checking the
+   stop reason, the tools offered and called, and the reply text. Tether's testing package has
+   no case runner; batten's adds no model or loop of its own. Cases marked `"model": "live"` are
+   listed and skipped.

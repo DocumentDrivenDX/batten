@@ -1,0 +1,66 @@
+"""Tether's web API mounted behind the host's gate (CONTRACT-033 HTTP).
+
+Batten does not rewrite Tether's routes. It supplies the `Authenticator`, which returns the
+actor the host's gate already resolved, and the host's exact origin."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from batten.contracts import Actor as HostActor
+from starlette.requests import Request
+from starlette.routing import Mount
+from tether_web_api import ApiFailure, ApiSettings, create_api
+
+from tether.client import Actor
+
+from ._identity import Token, tether_actor
+from ._runtime import AgentRuntime
+
+Resolve = Callable[[Request], HostActor | None]
+Roles = Callable[[HostActor], frozenset[str]]
+
+
+class HostAuthenticator:
+    """`tether_web_api.Authenticator` over the host's own request gate.
+
+    `resolve` is the host's session lookup (the signed-in session, after the gate's exact
+    `Origin` check on non-GET requests). `x-batten-actor` can only refuse: when sent, it must
+    name the resolved subject."""
+
+    def __init__(
+        self,
+        resolve: Resolve,
+        roles: Roles | None = None,
+        token: Callable[[Request], Token | None] | None = None,
+    ) -> None:
+        self._resolve, self._roles, self._token = resolve, roles, token
+
+    async def actor_for(self, request: Request) -> Actor:
+        actor = self._resolve(request)
+        if actor is None:
+            raise ApiFailure(401, "unauthenticated")
+        sent = request.headers.getlist("x-batten-actor")
+        if sent and sent != [actor.subject]:
+            raise ApiFailure(409, "actor_changed")
+        roles = self._roles(actor) if self._roles is not None else frozenset()
+        token = self._token(request) if self._token is not None else None
+        return tether_actor(actor, roles=roles, token=token)
+
+
+def mount_api(
+    runtime: AgentRuntime,
+    authenticator: HostAuthenticator,
+    *,
+    origin: str,
+    path: str = "/api",
+    prefix: str = "/agent",
+) -> Mount:
+    """A route for the application's app: Tether's API at `<path><prefix>`, by default
+    `/apps/<slug>/api/agent` once the registry mounts the application."""
+    api = create_api(
+        clients=runtime.clients,
+        authenticator=authenticator,
+        settings=ApiSettings(api_prefix=prefix, allowed_origins=(origin,)),
+    )
+    return Mount(path, app=api)

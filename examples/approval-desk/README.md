@@ -150,3 +150,20 @@ the app wheel against the prepared platform cohort. Model changes still require
 an explicitly initialized matching database; startup does not migrate existing
 data. The registry is composed from explicit `AppListing`/ASGI app entries using
 `batten.asgi.create_registry`; configured entries supply their own app bindings.
+
+## Assistant (Tether)
+
+`approval_desk/agent.py` declares the desk's assistant (SD-010 section 3): it lists and reads
+requests, and offers `decide` only while a request from someone else awaits the signed-in
+reviewer (the `awaiting_me` fact), with `decide` behind the reviewer's approval. The module is
+plain settings and imports no Tether. `batten.tether.AgentRuntime` serves it, and
+`tests/agent` runs it against Tether's scripted model. No live model is bound by default.
+
+`web/assistant.html` (served at `/apps/approval-desk/assets/assistant.html`) is the assistant's
+page. It needs a host that mounts the agent API (`batten.tether.mount_api`) and binds the
+`assistant` alias, as `tests/apps/agent_host.py` does with a fabricated model for the browser
+scenarios; `batten-approval serve` binds none, so the desk does not link to it.
+
+`agent-evals.jsonl` holds the assistant's evaluation cases; `batten.tether.run_cases` replays
+them on `agent-evals.cassette.jsonl`, a Tether cassette recorded once from fabricated desk data
+by `tests/agent/desk_evals.py`, and skips the case that needs a live model.

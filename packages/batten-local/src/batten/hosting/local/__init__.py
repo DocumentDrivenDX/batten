@@ -243,6 +243,12 @@ class LocalRuntime:
         )
         gate.bind(self.host)
         self.jobs = self._build_jobs()
+        self._mounted: list[BaseRoute] = []
+
+    def mount(self, *routes: BaseRoute) -> None:
+        """Add routes to the application's app before it is built, for example the agent API
+        a `batten.tether.AgentRuntime` serves (`mount_api`). The caller owns their lifetime."""
+        self._mounted.extend(routes)
 
     def _browser_binding(self) -> BrowserBindingConfig | None:
         """Chromium configuration is verified against its pin and attested here, so the host
@@ -370,6 +376,7 @@ class LocalRuntime:
                 self.application.graphql,
                 self.settings.max_body_bytes,
             ),
+            *self._mounted,  # last: a mount under /api must not shadow the routes above
         )
 
     def _realtime_routes(self) -> tuple[BaseRoute, ...]:
