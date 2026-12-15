@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Assistant · Approval desk · Batten</title><link rel="stylesheet" href="./style.css"><script type="module" src="./assistant.js"></script></head>
+<body><header class="topbar"><a class="brand" href="/" aria-label="Batten application registry"><span class="mark" aria-hidden="true">▥</span> batten </a><span class="app-name"><span class="separator">/</span> Approval desk</span><span class="workspace"><span aria-hidden="true">●</span> Local workspace</span></header>
+<main id="main"><section class="intro"><div><h1>Ask the assistant.</h1><p class="lede">It reads the requests you can see. A decision always waits for your approval.</p></div><div class="identity-panel"><p>Signed in as</p><strong id="who">…</strong><p><a href="../">Sign in at the approval desk</a></p></div></section>
+<div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+<section class="queue card" aria-labelledby="chat-heading"><div class="queue-heading"><h2 id="chat-heading">Conversation</h2><button id="new" class="secondary" disabled>New conversation</button></div>
+<ol id="log" aria-label="Conversation" aria-live="polite"></ol><p id="live" aria-live="polite" hidden></p>
+<div id="pending" hidden><p id="pending-text"></p><button id="approve">Approve</button> <button id="decline" class="secondary">Decline</button></div>
+<form id="ask" autocomplete="off"><label for="text">Message</label><textarea id="text" rows="2" maxlength="2000" required></textarea><button type="submit" id="send" disabled>Send</button></form></section>
+</main></body></html>

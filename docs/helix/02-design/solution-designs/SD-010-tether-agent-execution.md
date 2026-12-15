@@ -22,8 +22,9 @@ ddx:
 
 # SD-010: Tether agent execution in batten
 
-**Status**: Accepted. Slices 1, 2, 3 and 5 are built, and slice 4 without the desk page and its
-browser test (the API is tested over HTTP natively). It is the build plan for
+**Status**: Accepted. Slices 1 to 5 are built. The desk page (`web/assistant.html`) renders the
+conversation from Tether's history after each turn and follows `/events`; its browser test runs
+the assistant on the fabricated desk model, not a live one. It is the build plan for
 ADR-022, CONTRACT-032, CONTRACT-033 and the amendment to CONTRACT-024.
 
 ## 1. Scope

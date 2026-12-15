@@ -508,9 +508,9 @@
       ],
       "gaps": [
         "No developer guide yet; ADR-022, CONTRACT-032 and the CONTRACT-024 amendment are the reference",
-        "The desk page and its browser test (SD-010 slice 4) are not built; evaluation cases run only on replayed fabricated cassettes",
+        "Evaluation cases run only on replayed fabricated cassettes, and the browser test on a fabricated desk model; no live model has run through the binding",
         "Tether's PostgreSQL store is qualified on pgserver only; the Databricks host does not bind the agent runtime",
-        "Model calls run only against Tether's scripted model; no live provider has been run through the binding"
+        "Multi-replica streaming needs sticky routing (ADR-022)"
       ]
     },
     {
