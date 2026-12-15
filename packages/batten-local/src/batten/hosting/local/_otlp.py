@@ -30,6 +30,8 @@ MAX_BACKOFF_SECONDS = 30.0
 MAX_REPLY = 65_536
 RETRYABLE = {429, 502, 503, 504}
 REJECTED = {"traces": "rejectedSpans", "logs": "rejectedLogRecords"}
+# A gRPC name is sent in lower case, `grpc-` is gRPC's own, and a `-bin` value is bytes.
+_METADATA = re.compile(r"(?!grpc-)[a-z0-9_.-]+(?<!-bin)")
 _HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 
 
@@ -83,6 +85,8 @@ def operator_settings() -> OtlpSettings | None:
             or not value.isprintable()
         ):
             raise ValueError("BATTEN_OTLP_HEADERS must be name=value pairs")
+        if protocol == GRPC and _METADATA.fullmatch(name.lower()) is None:
+            raise ValueError("BATTEN_OTLP_HEADERS has a name that gRPC cannot send")
         headers[name] = value
     return OtlpSettings(endpoint, headers, protocol)
 

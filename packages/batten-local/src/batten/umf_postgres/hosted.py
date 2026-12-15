@@ -57,6 +57,14 @@ def _rejected(error: psycopg.OperationalError) -> bool:
     return error.sqlstate in AUTH_FAILURES or any(m in text for m in REJECTIONS)
 
 
+def connection_failure(error: psycopg.OperationalError) -> str:
+    """What happened, for an operator's terminal, as a code: the server's own text can name a
+    host or a login. Only a rejected login is sure to have changed nothing."""
+    if _rejected(error):
+        return "refused: database_login_rejected"
+    return f"stopped: database_unavailable ({error.sqlstate or 'no SQLSTATE'})"
+
+
 def _retryable(error: psycopg.OperationalError) -> bool:
     return error.sqlstate is None or error.sqlstate in STARTING
 
@@ -289,6 +297,7 @@ __all__ = [
     "HostedConnection",
     "NotConnected",
     "connected",
+    "connection_failure",
     "dsn_connection",
     "lakebase_connection",
     "require_tls_dsn",

@@ -216,8 +216,10 @@ generated one, and one person signed in.
 | 6 | Passed after a fix: the App's collector speaks gRPC only. Audit frames and spans arrived in scratch Unity Catalog tables and join by trace id |
 | 8 | Passed after fixes to the printed job definitions and the entry point. A job and a schedule that Databricks fired ran as the service principal, each with its audit record |
 
-Found and not changed: while a client follows an agent session, each poll writes an
-`agent:authorization` row to the durable record. Following a few sessions for half an hour wrote about 3,500.
+Found and not changed: Tether checks access before it sends each event to a client that follows a
+session, and each check is a row in the durable record. Following and replaying a few sessions for
+half an hour wrote about 3,500. An idle follower writes none (measured on local PostgreSQL), so
+polling less often would not reduce it.
 
 ### Access the owner must provide
 

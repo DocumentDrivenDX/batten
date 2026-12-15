@@ -141,7 +141,7 @@ def test_only_a_failure_leaves_the_command_through_an_exit(
     assert left.value.code == code
 
 
-def test_a_missing_database_login_is_a_refusal_not_a_traceback(
+def test_a_missing_database_login_is_a_code_not_a_traceback(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def refused(_argv: list[str]) -> int:

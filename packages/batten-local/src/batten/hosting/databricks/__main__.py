@@ -14,6 +14,7 @@ from html import escape
 from pathlib import Path
 from typing import TypeVar
 
+import psycopg
 import uvicorn
 from batten.contracts import Observations
 from batten.hosting.local.artifacts import LocalObservations
@@ -21,7 +22,7 @@ from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.lakebase import LakebaseError
 from batten.permissions import PermissionsError
 from batten.postgres.permissions import LedgerKeys
-from batten.umf_postgres.hosted import HostedConnection, connected
+from batten.umf_postgres.hosted import HostedConnection, connected, connection_failure
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
@@ -353,6 +354,12 @@ def apart(command: Callable[..., T], *given: object) -> T:
         return thread.submit(command, *given).result()
 
 
+def unreached(error: LakebaseError | psycopg.OperationalError) -> str:
+    if isinstance(error, LakebaseError):
+        return f"refused: {error.code}"
+    return connection_failure(error)
+
+
 def main() -> None:
     commands = {
         "job": job_command,
@@ -366,8 +373,8 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] in commands:
         try:
             code = apart(commands[sys.argv[1]], sys.argv[2:])
-        except LakebaseError as error:
-            print(f"{sys.argv[1]} refused: {error}", file=sys.stderr)
+        except (LakebaseError, psycopg.OperationalError) as error:
+            print(f"{sys.argv[1]} {unreached(error)}", file=sys.stderr)
             code = 2
         if code:  # a Databricks job counts any SystemExit as a failed run, 0 included
             raise SystemExit(code)
@@ -407,7 +414,9 @@ def main() -> None:
                 proxy_headers=False,
                 access_log=False,
             )
-    except (KeyError, OSError, ValueError, LakebaseError) as error:
+    except (LakebaseError, psycopg.OperationalError) as error:
+        parser.exit(2, f"deployment {unreached(error)}\n")
+    except (KeyError, OSError, ValueError) as error:
         parser.exit(1, f"deployment refused: {error}\n")
 
 

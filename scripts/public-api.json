@@ -930,6 +930,7 @@
     "HostedConnection",
     "NotConnected",
     "connected",
+    "connection_failure",
     "dsn_connection",
     "lakebase_connection",
     "require_tls_dsn"

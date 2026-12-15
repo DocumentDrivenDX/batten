@@ -186,6 +186,19 @@ def test_an_invalid_grpc_setting_refuses_the_start(
         LocalObservations(tmp_path, "app-1", timeout_ms=1000)
 
 
+@pytest.mark.parametrize("name", ["custom-bin", "Custom-BIN", "grpc-timeout", "x!key"])
+def test_a_name_grpc_cannot_send_refuses_the_start(
+    tmp_path: Path, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BATTEN_OTLP_ENDPOINT", "http://127.0.0.1:4314")
+    monkeypatch.setenv("BATTEN_OTLP_HEADERS", f"{name}=fabricated-secret")
+    LocalObservations(tmp_path, "app-1", timeout_ms=1000)  # HTTP can send it
+    monkeypatch.setenv("BATTEN_OTLP_PROTOCOL", "grpc")
+    with pytest.raises(ValueError, match="BATTEN_OTLP_HEADERS") as refused:
+        LocalObservations(tmp_path, "app-1", timeout_ms=1000)
+    assert "secret" not in str(refused.value)
+
+
 def test_grpc_without_its_extra_refuses_the_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
