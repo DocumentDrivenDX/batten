@@ -77,6 +77,7 @@ ROOTS = {
         "asgi",
         "runtime",
         "hosting.local",
+        "tables",
         "tables.execution",
         "umf_postgres",
         "umf_postgres.hosted",

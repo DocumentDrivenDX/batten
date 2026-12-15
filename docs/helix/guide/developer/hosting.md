@@ -210,8 +210,8 @@ bindings = DatabricksBindings(
 )
 ```
 
-`serving_alias` is in `batten.hosting.databricks._model_serving` and `AgentOperator` in
-`_agent_operator`. Install the `serving` extra of `novirhyza-batten-local`.
+`serving_alias`, `AgentOperator` and `DatabricksBindings` are in
+`batten.hosting.databricks.embedded`. Install the `serving` extra of `novirhyza-batten-local`.
 
 - **Sessions** need an agent schema in the stores binding, `"agent": {"schema": "batten_agent"}`.
   `stores-migrate` creates it. List `model` in `components` too, so every instance shares one budget.
@@ -535,6 +535,59 @@ that finds no row the person may change is `precondition_failed` with the code `
   Lakebase is not known. If it is the platform, UMF tables and `vector` cannot share a database there.
 
 This ran on local PostgreSQL 18 only, with the stores and agent schemas in the same database.
+
+### Run an application's own operations
+
+An application whose operations are Python code over the table port gives the Databricks host what
+it gives `LocalApplication`: its `operations` and its `execution`. The release declares the
+operations, the code you run supplies the execution, and the host does not start unless both are
+there.
+
+Write the operations into the bundle when you prepare it. `--operations` names the tuple the local
+host takes, in an installed module, and the roles file says who may call each:
+
+```sh
+uv run python scripts/prepare_databricks_app.py app.bab deployment identities.json \
+  postgres:example/app --embedded --data-binding data.json --capabilities capabilities.json \
+  --operations approval_desk.operations:DECLARED --operation-roles roles.json
+```
+
+```json
+{"list": ["member"], "get": ["member"], "submit": ["member"], "decide": ["reviewer"]}
+```
+
+This replaces `app.bab` with one whose manifest holds `operations`; deploy that file. Preparation
+names every operation that nobody may call. The deployment pins the bundle by digest, so an
+operator cannot add an operation or a role.
+
+```python
+from batten.hosting.databricks.embedded import DatabricksBindings, EmbeddedHost
+
+batten = EmbeddedHost.from_environment(
+    Path("app.bab"), Path("deployment"),
+    bindings=DatabricksBindings(execution=ApprovalOperations),
+)
+```
+
+- **What the execution gets.** The host calls it once as it starts, with the table port and a map
+  from each native database role to its person. Everyone uses the App's login, but UMF runs each
+  call in the person's own role, so an owner stored in a row is still one of those roles. The map
+  holds everyone `tables-migrate` installed. Someone in the roster who was not installed owns no
+  row, and their table calls are `unavailable`.
+- **Table commands are not operations.** A browser, a GraphQL query or an agent tool that names
+  one is refused, whatever roles the person holds. An operation may have the same name as a
+  command; the application's code answers it.
+- **Roles and rows.** The roles decide who may call an operation. What its code then reads or
+  writes is decided by UMF's row rules for that person. Table commands have no roles of their own
+  here, so the code must not run a command for a person who should not cause it.
+- **Time limits.** An operation's `timeout_seconds` may shorten the host's limit of 30 seconds
+  (`Limits.timeout_seconds`), not extend it.
+- **Not there yet.** Jobs, a `resource` on an operation, and GraphQL selections
+  (`selection_kinds` is left out of the bundle). The standalone command line takes no bindings, so
+  such an application is embedded.
+
+`batten.hosting.databricks.embedded` also exports `AgentOperator` and `serving_alias`. This ran on
+local PostgreSQL 18 only.
 
 ## Reference
 

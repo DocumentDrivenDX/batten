@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import pkgutil
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from batten.contracts import ArtifactRef
+from batten.contracts import ArtifactRef, Operation
 from batten.hosting.databricks._channels import profile_of
 from batten.hosting.databricks._deployment import (
     CAPABILITIES_MODULE,
@@ -45,6 +46,7 @@ from batten.hosting.local.artifacts import (
     prepare_release,
     refusal_notice,
     table_release,
+    with_operations,
 )
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, write_install_plan
 from prepare_postgres_install import compile_install_statements
@@ -110,6 +112,18 @@ def read_capabilities(path: Path | None) -> dict[str, Any]:
         *CAPABILITY_REQUIREMENTS,
     }:
         raise ValueError("unsupported capabilities file")
+    return value
+
+
+def read_roles(path: Path | None) -> dict[str, list[str]] | None:
+    """Who may call each of the application's own operations."""
+    if path is None:
+        return None
+    value = parse_json(bounded(path).decode())
+    if not isinstance(value, dict) or not all(
+        isinstance(held, list) for held in value.values()
+    ):
+        raise ValueError("the roles file maps each operation to a list of roles")
     return value
 
 
@@ -187,10 +201,22 @@ def prepare(
     capabilities_file: Path | None = None,
     data: DataBinding | None = None,
     mode: str = STANDALONE,
+    operations: Sequence[Operation] | None = None,
+    roles: Mapping[str, Collection[str]] | None = None,
 ) -> str:
     """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
-    `embedded` deployment has no renderer files: the application serves its own pages."""
+    `embedded` deployment has no renderer files: the application serves its own pages.
+    `operations` are the ones the application gives its local host, and `roles` who may call
+    each. They are written into the bundle's manifest, which replaces `bundle`."""
     data = data or DataBinding()
+    if (operations is None) != (roles is None):
+        raise ValueError("operations and the roles that may call them go together")
+    if operations is not None and roles is not None:
+        if not data.tables:
+            raise ValueError("an application's own operations need UMF tables")
+        bundle.write_bytes(
+            with_operations(bounded(bundle, MAX_ARCHIVE), operations, roles)
+        )
     archive = bounded(bundle, MAX_ARCHIVE)
     artifact, artifacts = release_artifacts(archive, folder, mode, tables=data.tables)
     release = artifacts[0]
@@ -324,6 +350,17 @@ def main() -> None:
         help="for an application that embeds the host and serves its own pages; "
         "the stores in --capabilities must list audit",
     )
+    parser.add_argument(
+        "--operations",
+        metavar="MODULE:NAME",
+        help="the application's own tuple of Operation, in an installed module; written into "
+        "the bundle, which is replaced. Needs --operation-roles",
+    )
+    parser.add_argument(
+        "--operation-roles",
+        type=Path,
+        help='JSON {"<operation>": ["<role>", ...]}; an operation left out is for nobody',
+    )
     args = parser.parse_args()
     chosen = None
     if args.data_binding is not None:
@@ -340,6 +377,8 @@ def main() -> None:
             args.capabilities,
             chosen,
             EMBEDDED if args.embedded else STANDALONE,
+            None if args.operations is None else pkgutil.resolve_name(args.operations),
+            read_roles(args.operation_roles),
         )
     )
 

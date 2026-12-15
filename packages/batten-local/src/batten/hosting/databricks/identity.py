@@ -364,6 +364,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             group_roles=deployment.group_roles,
             token_ceiling=token_ceiling,
         )
+        self._worker = deployment.command is not None
         self._jobs = (
             None
             if deployment.jobs is None
@@ -382,7 +383,10 @@ class DatabricksIdentities(DatabricksPersonIdentities):
         return await super().check(actor, operation)
 
     def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
-        return operation == SNAPSHOT or super()._granted(entry, operation)
+        # Only a prepared worker has the snapshot; elsewhere it is a name like any other.
+        return (self._worker and operation == SNAPSHOT) or super()._granted(
+            entry, operation
+        )
 
 
 __all__ = [

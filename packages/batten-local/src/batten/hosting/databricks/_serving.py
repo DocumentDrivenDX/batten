@@ -32,7 +32,7 @@ from ._capabilities import (
 from ._composition import hosted_composition
 from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment
-from ._stage import stage, stage_tables
+from ._stage import check_execution, stage, stage_tables
 from ._stores import durable_audit, store_family, with_settings
 from .identity import DatabricksIdentities
 
@@ -153,6 +153,8 @@ class Serving:
         self.bindings = effective_bindings(deployment, bindings, authors)
         check_bindings(deployment, self.bindings)
         check_agents(deployment, self.bindings)
+        self._own = None if self.bindings is None else self.bindings.execution
+        check_execution(deployment, self._own)
         self._database, self._audit = database, audit
         self._keys = None if ledger_key is None else LedgerKeys(ledger_key)
         warn_refused(deployment.operation_names, deployment.grants)
@@ -163,7 +165,7 @@ class Serving:
     ) -> AbstractContextManager[tuple[Execution, Path]]:
         if self._material is not None and self.deployment.data.tables:
             return stage_tables(
-                self.deployment, hosted, self.identities, self._material
+                self.deployment, hosted, self.identities, self._material, self._own
             )
         return stage(self.deployment, hosted, self.identities.effective_people)
 

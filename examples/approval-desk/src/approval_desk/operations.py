@@ -10,6 +10,7 @@ from typing import cast
 
 from batten.contracts import (
     ExecutionScope,
+    Operation,
     OperationCall,
     OperationOutcome,
     SelectedKey,
@@ -27,6 +28,16 @@ OPERATIONS = {
     "edit": "edit_request",
     "decide": "decide_request",
 }
+# The same declaration for every host: the local one takes it as it is, and the Databricks
+# preparation writes it into the bundle.
+DECLARED = tuple(
+    Operation(
+        name,
+        name not in {"list", "get"},
+        {"list": ("connection",), "get": ("get_many",)}.get(name, ()),
+    )
+    for name in OPERATIONS
+)
 REQUIRED: dict[str, set[str]] = {
     "list": set(),
     "get": {"id"},

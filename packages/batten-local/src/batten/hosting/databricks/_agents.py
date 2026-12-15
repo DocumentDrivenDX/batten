@@ -45,11 +45,24 @@ def declared_agents(deployment: Deployment) -> tuple[AgentDeclaration, ...]:
     return parse_agents(settings["agents"]) if "agents" in settings else ()
 
 
+def _check_tools(deployment: Deployment, agents: Sequence[AgentDeclaration]) -> None:
+    """Every tool is an operation of the release; a table command behind one is not."""
+    declared = {operation.id for operation in deployment.operations}
+    for agent in agents:
+        for tool in agent.tools:
+            if tool.operation not in declared:
+                raise ValueError(
+                    f"agent {agent.id} has a tool for {tool.operation}, "
+                    "which the release does not declare"
+                )
+
+
 def check_agents(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     """Refuse, before the app serves, agents that could not run or would lose their sessions."""
     agents = declared_agents(deployment)
     if not agents:
         return
+    _check_tools(deployment, agents)
     if bindings is None or bindings.agents is None:
         raise ValueError("the release declares agents; the operator must bind them")
     if bindings.agents.binding.storage is not None:
