@@ -637,10 +637,10 @@
       "tests": [
         "tests/entitlements",
         "tests/local/test_desk_entitlements.py",
-        "tests/local/test_release_entitlements.py"
+        "tests/local/test_release_entitlements.py",
+        "tests/agent/test_session_entitlements.py"
       ],
       "gaps": [
-        "The check at an agent session's gates (`outside_scope`) is not built",
         "Tested on local PostgreSQL 18, also for the Databricks hosts; not run on a workspace"
       ]
     },
