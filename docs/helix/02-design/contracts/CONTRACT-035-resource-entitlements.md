@@ -36,14 +36,12 @@ ddx:
 [CONTRACT-032](CONTRACT-032-operations-as-model-tools.md) (tools),
 [CONTRACT-033](CONTRACT-033-agent-sessions.md) (agent sessions and policy),
 [SD-010](../solution-designs/SD-010-tether-agent-execution.md) section 4 (scope resolved from data)
-**Status**: Built, except the check at an agent session's gates. The declaration, the rows, `decide`,
-the check in `Host.invoke` and conformance cases 1 to 5 and 8 to 11 are tested on local PostgreSQL 18,
-on the local hosts and on the standalone and embedded Databricks hosts. The held scope of an agent
-session is built too: the host sets it and the application's hook receives it at every gate
-([CONTRACT-033](CONTRACT-033-agent-sessions.md#session-scope)). An application can declare the
-row-level backstop of rule 6 in its UMF model and keep it current while it runs (`batch_tables`).
-None of the entitlement check has run on a workspace. Not built: the entitlement check on that hook, `outside_scope`, and cases 6 and 7; and
-the check for a release of an application's own operations
+**Status**: Built. The declaration, the rows, `decide`, the check in `Host.invoke` and conformance
+cases 1 to 5 and 8 to 11 are tested on local PostgreSQL 18, on the local hosts and on the
+standalone and embedded Databricks hosts. The binding to agent sessions, with cases 6 and 7, is
+tested with rows in memory. An application can declare the row-level backstop of rule 6 in its UMF
+model and keep it current while it runs (`batch_tables`). None of it has run on a workspace.
+Not built: the check for a release of an application's own operations
 ([SD-012](../solution-designs/SD-012-application-operations-on-databricks.md)), which refuses a
 `resource`.
 
@@ -192,7 +190,10 @@ decide(actor, action, kind, id) -> Decision(allowed, reason)
    - Otherwise: refused, `not_entitled`. **Deny is the default.**
 5. **Failure.** A failed resolve or row read refuses with `entitlement_unavailable`. It never
    allows.
-6. **No caching beyond one invocation.** A revoked or added row takes effect at the next call.
+6. **No caching beyond one invocation, with one exception.** A revoked or added row takes effect at
+   the next call. The exception (owner, 2026-12-15) is a person following an agent session: the
+   read gates of that stream may reuse an allowed decision for at most one second (Binding to
+   Tether, below).
 
 ### Enforcement at `Host.invoke`
 
@@ -243,15 +244,35 @@ dispatch. Either way the audit frame carries `not_entitled`.
 **The record, at dispatch only.** For a tool whose operation declares `resource`, the check:
 1. reads the id from the arguments;
 2. resolves the record as the actor through the kind's `resolve`;
-3. compares the resolved parent chain with the held scope (`outside_scope`);
+3. compares the resolved parent chain with the held scope (`outside_scope`). The record is in
+   scope when it, or one of its parents, is one of the held resources. A session that holds
+   nothing skips this step, so `decide` alone answers, as for a plain call. `decide` allows a
+   batch actor without resolving the record, so in a session that holds something its call is
+   `outside_scope`;
 4. calls `decide` on the record (`not_entitled`, `excluded`).
 
 This refusal concerns only the record, while the held scope is still valid. The provider returns
 it as Tether `Refusal` `x.batten.denied`, because the hook is boolean. Nothing is invoked.
 
 Every refusal writes the batten reason (`outside_scope`, `not_entitled`, `excluded`,
-`resource_required`, `entitlement_unavailable`) to the `Observations` frame. `Host.invoke` would
-check the same record again if the call went ahead.
+`resource_required`, `entitlement_unavailable`) to the `Observations` frame, with the resource's
+kind and id and the action. At dispatch the frame is `agent:refusal:<agent>`. At a policy gate it
+is `agent:refusal:unknown`, because Tether's request does not name the agent. `Host.invoke` checks
+the same record again if the call goes ahead.
+
+The binding reads the entitlements from the host itself, so an application cannot leave the check
+out. Each gate resolves and decides every held resource again, except in a follower's stream.
+
+**A follower's stream.** Tether asks several read gates for every event it shows a person who
+follows a session, so those gates may reuse a decision:
+- only for `read_session`, asked for an in-process `follow` or the `/events` route. The gates of a
+  turn, every dispatch and every other read decide again each time;
+- only an allowed decision. A refusal or `entitlement_unavailable` is never reused;
+- for less than one second from when the decision was asked. Reusing it does not extend it;
+- for the same actor, session, held resource and stream. A new stream starts with nothing.
+
+A revoked row therefore ends a follower's stream at its first event one second or more later, and
+refuses the turn and any dispatch at once. The application's own hook is still asked at every gate.
 
 ### Rules
 
@@ -339,6 +360,8 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
    - a revocation first detected at dispatch (removed after the `call_tool` gate passed, before
      `before_call`) is refused `x.batten.denied`, and nothing is invoked;
    - in both cases the audit frame carries `not_entitled`.
+   - a person following the session sees no event that comes one second or more after the removal,
+     while the turn, a dispatch and any other read are refused at once.
 8. **Subject kinds.** A person whose subject equals the id of a group with an allow row is refused
    `not_entitled`.
 9. **Plain call.** The same operation called from the browser, with no held scope, is decided by
