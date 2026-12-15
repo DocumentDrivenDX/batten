@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json as jsonlib
+import math
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -145,7 +146,7 @@ class Connection:
         try:
             if self._spec.person_audience is not None:
                 # Recorded first: getting the token may itself call another service.
-                token = await self._person_token(self._spec.person_audience)
+                token = await self._person_token(self._spec.person_audience, started)
                 sent = {**sent, "Authorization": f"Bearer {token}"}
             raw = await self._transport.send(
                 host=self._spec.host,
@@ -207,18 +208,22 @@ class Connection:
         return sent
 
     def _remaining(self, started: float) -> int:
-        """Getting a person's token counts against the connection's one deadline."""
+        """The milliseconds left to send in. Getting a person's token counts against the
+        connection's one deadline, and once that has passed nothing more is attempted."""
         if self._spec.person_audience is None:
             return self._timeout
-        return max(1, self._timeout - int((time.monotonic() - started) * 1000))
+        left = self._timeout - math.ceil((time.monotonic() - started) * 1000)
+        if left <= 0:
+            raise EgressError("egress_limit", self._spec.id)
+        return left
 
-    async def _person_token(self, audience: str) -> str:
+    async def _person_token(self, audience: str, started: float) -> str:
         """The person's token for this host, or a refusal. Never a secret, never the
         application's own credential."""
-        token = None
+        token, left = None, self._remaining(started)
         if self._person is not None:
             try:
-                async with asyncio.timeout(self._timeout / 1000):
+                async with asyncio.timeout(left / 1000):
                     token = await self._person(audience, self._spec.host)
             except TimeoutError:
                 raise EgressError("egress_limit", self._spec.id) from None

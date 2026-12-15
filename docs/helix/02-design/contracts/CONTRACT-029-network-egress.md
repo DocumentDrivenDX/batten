@@ -49,7 +49,9 @@ refusal carries no address. The rule is on by default on every host. A local ope
 `allow_private_hosts` in the profile, which lets private, loopback and link-local answers
 through (never the metadata addresses, unspecified, multicast or reserved ones); a deployed
 Databricks host has no such setting. One deadline (`timeout_ms`) covers name resolution, connect, handshake,
-request, headers and body; passing it is `egress_limit`. A malformed or truncated reply is
+request, headers and body; passing it is `egress_limit`. For a connection that carries a person's
+token it also covers recording the call and getting that token, and when no time is left nothing is
+sent. A malformed or truncated reply is
 `egress_failed`. Egress uses its own bounded thread pools. A deployed host refuses to start with an
 egress transport that does not report the public-address policy.
 

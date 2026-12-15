@@ -170,7 +170,8 @@ An approved host name must resolve to public addresses: the transport refuses a 
 DNS answer is private, loopback, link-local (such as the cloud metadata address) or an
 IPv4-mapped form of one, and connects to the address it checked. To call a service on your
 own network from a local host, set `"allow_private_hosts": true` under `egress`; metadata
-addresses stay refused. One `timeout_ms` deadline covers the whole request; a POST that times
+addresses stay refused. One `timeout_ms` deadline covers the whole request, and the
+time it takes to get a person's token when the connection uses one; a POST that times
 out after it was sent has an unknown outcome, and the caller decides whether to repeat it.
 
 ### On Databricks

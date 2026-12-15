@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import traceback
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -129,6 +132,77 @@ async def test_getting_the_token_counts_against_the_deadline() -> None:
 
     await connection(person, service).request("GET", "/")
     assert 0 < service.calls[0]["timeout_ms"] <= 10_000 - 50
+
+
+class SlowAudit(Audit):
+    """Takes `seconds` to record that a call started."""
+
+    def __init__(self, log: list[str], seconds: float) -> None:
+        super().__init__(log)
+        self.seconds = seconds
+
+    async def observe(
+        self, connection: str, method: str, status: int | str, duration_ms: int
+    ) -> None:
+        await super().observe(connection, method, status, duration_ms)
+        if status == "started":
+            await asyncio.sleep(self.seconds)
+
+
+async def test_nothing_is_sent_once_the_deadline_has_passed() -> None:
+    """An exchange that overruns, though it ignores being cancelled, gets no extra time."""
+    log: list[str] = []
+    service, brief = Service(), replace(OPEN, timeout_ms=30)
+
+    async def overruns(audience: str, host: str) -> str | None:
+        with suppress(asyncio.CancelledError):
+            await asyncio.sleep(5)
+        return TOKEN
+
+    async def blocks(audience: str, host: str) -> str | None:
+        time.sleep(0.04)
+        return TOKEN
+
+    for person in (overruns, blocks):
+        with pytest.raises(EgressError) as refused:
+            await connection(person, service, caps=brief, authority=Audit(log)).request(
+                "POST", "/leads"
+            )
+        assert refused.value.code == "egress_limit"
+    assert service.calls == []
+    assert log == ["crm POST started", "crm POST egress_limit"] * 2
+
+
+async def test_the_token_is_not_asked_for_once_the_deadline_has_passed() -> None:
+    asked: list[str] = []
+    service, brief = Service(), replace(OPEN, timeout_ms=30)
+
+    async def person(audience: str, host: str) -> str | None:
+        asked.append(audience)
+        return TOKEN
+
+    crm = connection(person, service, caps=brief, authority=SlowAudit([], 0.04))
+    with pytest.raises(EgressError, match="egress_limit"):
+        await crm.request("GET", "/")
+    assert asked == [] and service.calls == []
+
+
+async def test_the_exchange_gets_only_the_time_that_is_left() -> None:
+    service, brief = Service(), replace(OPEN, timeout_ms=200)
+    waited: list[float] = []
+
+    async def person(audience: str, host: str) -> str | None:
+        began = time.monotonic()
+        try:
+            await asyncio.sleep(5)
+        finally:
+            waited.append(time.monotonic() - began)
+        return TOKEN
+
+    crm = connection(person, service, caps=brief, authority=SlowAudit([], 0.15))
+    with pytest.raises(EgressError, match="egress_limit"):
+        await crm.request("GET", "/")
+    assert waited[0] < 0.15 and service.calls == []
 
 
 async def test_each_request_asks_whether_the_pair_is_still_approved() -> None:
