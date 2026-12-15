@@ -146,6 +146,13 @@ class Vectors:
             raise VectorError("unknown_collection", id)
         return Collection(self, spec)
 
+    def _declared(self, spec: CollectionSpec) -> CollectionSpec:
+        """The declaration held under that id, and only if `spec` is that declaration."""
+        declared = self.collection(spec.id).spec
+        if declared != spec:
+            raise VectorError("invalid_request", "collection")
+        return declared
+
     def _item(self, spec: CollectionSpec, item: Item) -> Item:
         if not isinstance(item, Item) or not IDENT.fullmatch(str(item.id)):
             raise VectorError("invalid_request", "id")
@@ -174,6 +181,7 @@ class Vectors:
         return {k: _scalar(v) for k, v in fields.items()}
 
     async def upsert(self, spec: CollectionSpec, items: Sequence[Item]) -> int:
+        spec = self._declared(spec)
         if (
             not isinstance(items, Sequence)
             or not 1 <= len(items) <= self._limits.max_batch
@@ -190,6 +198,7 @@ class Vectors:
         )
 
     async def delete(self, spec: CollectionSpec, ids: Sequence[str]) -> int:
+        spec = self._declared(spec)
         if not isinstance(ids, Sequence) or not 1 <= len(ids) <= self._limits.max_batch:
             raise VectorError("limit_exceeded", "ids")
         if not all(isinstance(i, str) and IDENT.fullmatch(i) for i in ids):
@@ -208,6 +217,7 @@ class Vectors:
         k: int,
         fields: Mapping[str, object],
     ) -> Sequence[Match]:
+        spec = self._declared(spec)
         self._check_k(k)
         point = check_vector(vector, spec.dimensions)
         wanted = self._fields(spec, fields)
@@ -227,6 +237,7 @@ class Vectors:
     async def search(
         self, spec: CollectionSpec, text: str, k: int, fields: Mapping[str, object]
     ) -> Sequence[Match]:
+        spec = self._declared(spec)
         if not spec.text:
             raise VectorError("invalid_request", "text")
         self._check_k(k)

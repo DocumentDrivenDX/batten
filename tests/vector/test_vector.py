@@ -1,12 +1,20 @@
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 from typing import Any
 
 import pytest
 from batten.capabilities import HostCapabilities, VectorBindingConfig
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.postgres.vector import PostgresVectorStore
-from batten.vector import Item, Limits, VectorError, collection, parse_collections
+from batten.vector import (
+    Collection,
+    Item,
+    Limits,
+    VectorError,
+    collection,
+    parse_collections,
+)
 from batten.vector.sqlite import SqliteVectorStore, score
 
 SETTINGS = {
@@ -349,6 +357,35 @@ async def test_search_refusals(make_store):
     await docs.upsert([Item("big", [1, 0], ["*"], {}, "ΐ " * 32_768)])
     await docs.upsert([Item("long", [1, 0], ["*"], {}, "x" * 65_536)])
     assert await found(docs, "x" * 500) == ["long"]
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"text": True}, "invalid_request"),
+        ({"dimensions": 3}, "invalid_request"),
+        ({"filter_fields": ("kind",)}, "invalid_request"),
+        ({"id": "other", "text": True}, "unknown_collection"),
+    ],
+)
+async def test_only_the_declared_collection_of_an_id_is_used(make_store, change, code):
+    capture = Capture()
+    caps = HostCapabilities(
+        Gate(), capture, TEXT, vector=VectorBindingConfig(make_store(), Limits())
+    )
+    scope = ExecutionScope(ArtifactRef("a", "d"), Actor("sam"), "req-1", 10**9, "l")
+    vectors = caps.context(scope).vectors()
+    plain = vectors.collection("plain")
+    forged = Collection(vectors, replace(plain.spec, **change))
+    for refused in (
+        forged.upsert([Item("x", [1, 0], ["*"], {}, "boat")]),
+        forged.search("boat"),
+        forged.query([1, 0]),
+        forged.delete(["x"]),
+    ):
+        with pytest.raises(VectorError, match=code):
+            await refused
+    assert capture.frames == [] and await plain.query([1, 0]) == []
 
 
 async def test_a_backend_without_search_is_refused_as_unavailable(tmp_path):

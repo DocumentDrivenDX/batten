@@ -94,7 +94,7 @@ Ranking stays exact by default. A later version may let a collection opt in with
 | Wrong dimensions, text for a collection that does not declare it, or a search with no words | `invalid_value` | No |
 | Limit exceeded | `limit_exceeded` | No |
 | Backend unavailable | `unavailable` | Yes |
-| Malformed id, readers, `k` or declaration, or `search` on a collection that does not declare `text` | `invalid_request` | No |
+| Malformed id, readers, `k` or declaration, `search` on a collection that does not declare `text`, or a `Collection` whose settings are not the declared ones | `invalid_request` | No |
 | Replace or delete an item the caller cannot read, or scope not live | `permission_denied` | No |
 | No binding for declared collections, or a bound backend without keyword search | `capability_unavailable` | No |
 | Extraction: no support for the media type | `unsupported_media_type` | No |
