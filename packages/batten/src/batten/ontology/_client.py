@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Protocol, TypeVar
 
-from batten.contracts import Actor
+from batten.contracts import Actor, recorded
 
 from ._values import CONSISTENCY, OntologyError, OntologySpec, Receipt, Rows
 
@@ -104,17 +104,7 @@ class Ontology:
         self, name: str, mutation: bool, call: Callable[[], Awaitable[T]]
     ) -> T:
         operation = f"ontology:{name}"
-        outcome = "ok"
-        try:
-            if self._authority is not None:
-                await self._authority.check(operation)
-            return await call()
-        except OntologyError as error:
-            outcome = error.code
-            raise
-        finally:
-            if self._authority is not None:
-                await self._authority.observe(operation, outcome, mutation)
+        return await recorded(self._authority, operation, mutation, call, OntologyError)
 
 
 class OntologyContext(Protocol):

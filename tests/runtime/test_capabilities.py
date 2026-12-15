@@ -80,6 +80,7 @@ async def test_secret_and_call_run_in_scope_and_audit_without_values():
     assert transport.calls[0]["headers"]["Authorization"] == "Bearer " + TOKEN
     assert capture.frames == [
         ("alice", "secret:crm-api", "req-1", "resolved", False),
+        ("alice", "egress:crm", "req-1", "POST started", True),
         ("alice", "egress:crm", "req-1", "POST 200", True),
     ]
     assert TOKEN not in repr(capture.frames)

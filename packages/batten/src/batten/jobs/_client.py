@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Protocol, TypeVar
 
-from batten.contracts import Actor
+from batten.contracts import Actor, recorded
 
 from ._cron import next_firings, recurrence
 from ._store import Backend, Clock
@@ -161,17 +161,7 @@ class Jobs:
     async def _run(
         self, name: str, mutation: bool, call: Callable[[], Awaitable[T]]
     ) -> T:
-        outcome = "ok"
-        try:
-            if self._authority is not None:
-                await self._authority.check(name)
-            return await call()
-        except JobsError as error:
-            outcome = error.code
-            raise
-        finally:
-            if self._authority is not None:
-                await self._authority.observe(name, outcome, mutation)
+        return await recorded(self._authority, name, mutation, call, JobsError)
 
 
 def _limit(limit: object) -> None:

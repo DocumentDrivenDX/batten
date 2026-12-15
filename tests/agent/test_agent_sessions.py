@@ -374,7 +374,8 @@ async def test_audit_correlates_the_model_call_and_its_token_counts() -> None:
         client = runtime.client(ALEX)
         session = await client.create(spec="desk-assistant")
         result = await (await client.send(session.id, "hello")).result()
-    (stream,) = [f for f in frames.items if f[1] == "model:stream:assistant"]
+    started, stream = [f for f in frames.items if f[1] == "model:stream:assistant"]
+    assert (started[2], started[3]) == (stream[2], "started")
     assert stream[3] == "ok in=13 out=5"
     (call,) = [f for f in frames.items if f[1] == "agent:model_call:desk-assistant"]
     assert f"model_call_id={stream[2]}" in call[3]

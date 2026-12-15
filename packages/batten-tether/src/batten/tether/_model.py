@@ -101,6 +101,15 @@ class TetherBackend:
         )
 
 
+def _stands(ended: BaseException | None) -> bool:
+    """Whether a call's ending reaches the caller even if it could not be recorded: a refusal
+    keeps its own reason, and a cancelled or closed stream stays so. A finished or failed call
+    becomes `audit_unavailable`."""
+    return isinstance(ended, ModelAttemptDenied) or (
+        ended is not None and not isinstance(ended, Exception)
+    )
+
+
 def _estimate(request: ModelRequest, cap: int) -> int:
     text = len(request.system) + sum(len(m.content) for m in request.messages)
     return text // 4 + 1 + cap
@@ -111,7 +120,8 @@ class AliasModel:
 
     Order: the alias is bound to a Tether backend; the request carries a host actor; the
     ledger allows `model/alias/<alias>`; a `caller` alias has a live credential; the budget
-    holds. Any refusal happens before a request is sent and is audited without text."""
+    holds; the call is recorded as started. Any refusal happens before a request is sent and
+    is audited without text."""
 
     provider = "batten"
 
@@ -144,23 +154,48 @@ class AliasModel:
         operation = f"model:stream:{alias}"
         invocation = request.tags.model_call_id
         outcome = "ok"
+        ended: BaseException | None = None
+        final: ModelResponse | None = None
         try:
             binding, port = self._bound(alias)
             sent = await self._admit(request, binding, credential)
+            try:
+                await self._capture.capture(
+                    actor, operation, invocation, "started", False
+                )
+            except Exception:
+                raise ModelAttemptDenied("audit_unavailable") from None
             async for item in port.stream(sent):
-                if isinstance(item, ModelResponse) and item.usage is not None:
+                if not isinstance(item, ModelResponse):
+                    yield item
+                    continue
+                final = item  # held until the ending is recorded
+                if item.usage is not None:
                     used = item.usage.input_tokens + item.usage.output_tokens
                     self._spend.charge(alias, used)
                     outcome = f"ok in={item.usage.input_tokens} out={item.usage.output_tokens}"
-                yield item
         except ModelAttemptDenied as error:
-            outcome = error.reason
+            outcome, ended = error.reason, error
             raise
-        except BaseException:
-            outcome = "unavailable"
+        except BaseException as error:
+            outcome, ended = "unavailable", error
             raise
         finally:
-            await self._capture.capture(actor, operation, invocation, outcome, False)
+            await self._ending(
+                self._capture.capture(actor, operation, invocation, outcome, False),
+                ended,
+            )
+        if final is not None:
+            yield final
+
+    @staticmethod
+    async def _ending(recording: Awaitable[None], ended: BaseException | None) -> None:
+        """Record how the call ended, or refuse it, unless it has an ending of its own."""
+        try:
+            await recording
+        except Exception:
+            if not _stands(ended):
+                raise ModelAttemptDenied("audit_unavailable") from None
 
     def _bound(self, alias: str) -> tuple[AliasBinding, ModelPort]:
         binding = self._aliases.get(alias)

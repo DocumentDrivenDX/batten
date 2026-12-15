@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol, TypeVar, runtime_checkable
 
-from batten.contracts import Actor
+from batten.contracts import Actor, recorded
 
 from ._values import (
     EVERYONE,
@@ -259,22 +259,15 @@ class Vectors:
     async def _run(
         self, name: str, mutation: bool, call: Callable[[], Awaitable[T]]
     ) -> T:
-        outcome = "ok"
-        try:
-            if self._authority is not None:
-                await self._authority.check(name)
+        async def translated() -> T:
             try:
                 return await call()
             except VectorError:
                 raise
             except Exception:
                 raise VectorError("unavailable", name) from None
-        except VectorError as error:
-            outcome = error.code
-            raise
-        finally:
-            if self._authority is not None:
-                await self._authority.observe(name, outcome, mutation)
+
+        return await recorded(self._authority, name, mutation, translated, VectorError)
 
 
 def can_read(readers: Sequence[str], subject: str) -> bool:

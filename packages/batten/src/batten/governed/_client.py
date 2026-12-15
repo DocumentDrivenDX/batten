@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, Protocol, TypeVar, cast
 
-from batten.contracts import Actor
+from batten.contracts import Actor, recorded
 
 from ._sql import Operation
 from ._statements import MAX_LIMIT, NamedRead, StatementSpec, bind_values
@@ -363,19 +363,7 @@ class Catalog:
     async def _run(
         self, name: str, mutation: bool, call: Callable[[], Awaitable[T]]
     ) -> T:
-        outcome = "unavailable"  # what an error that is not a refusal is recorded as
-        try:
-            if self._authority is not None:
-                await self._authority.check(name)
-            found = await call()
-            outcome = "ok"
-            return found
-        except GovernedError as error:
-            outcome = error.code
-            raise
-        finally:
-            if self._authority is not None:
-                await self._authority.observe(name, outcome, mutation)
+        return await recorded(self._authority, name, mutation, call, GovernedError)
 
 
 class CatalogContext(Protocol):

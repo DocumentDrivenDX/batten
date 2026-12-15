@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json as jsonlib
 import re
 import time
@@ -116,7 +117,22 @@ class Connection:
         body = None if json is None else jsonlib.dumps(json).encode()
         sent = await self._headers(headers, body is not None)
         started = time.monotonic()
+        try:
+            await self._observe(method, "started", started)
+        except Exception:
+            raise EgressError("audit_unavailable", name) from None
+        return await self._send(method, target, sent, body, started)
+
+    async def _send(
+        self,
+        method: str,
+        target: str,
+        sent: dict[str, str],
+        body: bytes | None,
+        started: float,
+    ) -> Response:
         outcome: int | str = "egress_failed"
+        cancelled = False
         try:
             raw = await self._transport.send(
                 host=self._spec.host,
@@ -132,8 +148,16 @@ class Connection:
         except EgressError as error:
             outcome = error.code
             raise
+        except asyncio.CancelledError:
+            outcome, cancelled = "cancelled", True
+            raise
         finally:
-            await self._observe(method, outcome, started)
+            try:
+                await self._observe(method, outcome, started)
+            except Exception:
+                if not cancelled:
+                    lost = "audit_unavailable" if method == "GET" else "uncertain"
+                    raise EgressError(lost, self._spec.id) from None
 
     def _check(self, raw: RawResponse) -> int | str:
         if raw.truncated or len(raw.body) > self._bytes:

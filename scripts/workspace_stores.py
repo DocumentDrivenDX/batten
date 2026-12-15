@@ -32,6 +32,7 @@ from pathlib import Path
 PROFILE = "ashlar-dev"
 PREFIX = "batten-test-"
 CATALOG = "dev"
+ENDED = {"TERMINATED", "SKIPPED", "INTERNAL_ERROR"}
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -277,25 +278,16 @@ def job_run(profile: str, names: Names, *pytest_args: str) -> int:
             }
         ],
     }
-    # A failed run still exits non-zero but prints the run; nothing on stdout is a CLI error.
-    done = subprocess.run(
-        [
-            "databricks",
-            "--profile",
-            check_profile(profile),
-            "-o",
-            "json",
-            "jobs",
-            "submit",
-        ]
-        + ["--json", json.dumps(body)],
-        capture_output=True,
-        text=True,
+    # Without --no-wait the CLI prints no run when the job fails, and its log would be lost.
+    submitted = databricks(
+        profile, "jobs", "submit", "--no-wait", "--json", json.dumps(body)
     )
-    if not done.stdout.strip():
-        raise RuntimeError(f"jobs submit printed no run: {done.stderr.strip()[:300]}")
-    run_id = json.loads(done.stdout)["run_id"]  # submit waits and prints the run
-    run = json.loads(databricks(profile, "jobs", "get-run", str(run_id)))
+    run_id = json.loads(submitted)["run_id"]
+    while True:
+        run = json.loads(databricks(profile, "jobs", "get-run", str(run_id)))
+        if run["state"]["life_cycle_state"] in ENDED:
+            break
+        time.sleep(10)
     task = run["tasks"][0]["run_id"]
     out = json.loads(
         databricks(profile, "jobs", "get-run-output", str(task), check=False) or "{}"

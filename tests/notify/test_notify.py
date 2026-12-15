@@ -75,7 +75,10 @@ async def test_send_renders_the_template_delivers_and_audits_without_the_body():
     (sent,) = outbox.messages
     assert (sent.address, sent.subject) == ("sam@example.test", "Hi Sam")
     assert sent.body == "Invoice 7 is paid.\nThanks"
-    assert capture.frames == [("alex", "notify:send:mail:sam", "ok", True)]
+    assert capture.frames == [
+        ("alex", "notify:send:mail:sam", "started", True),
+        ("alex", "notify:send:mail:sam", "ok", True),
+    ]
     assert "example.test" not in repr(capture.frames) and "Invoice" not in repr(
         capture.frames
     )
@@ -181,8 +184,11 @@ async def test_the_recipient_allowlist_is_checked_before_the_directory():
     await mail.send("alex", "welcome", VALUES, key="c")
     assert len(outbox.messages) == 1
     assert [f[2] for f in capture.frames] == [
+        "started",
         "recipient_refused",
+        "started",
         "recipient_refused",
+        "started",
         "ok",
     ]
 

@@ -88,7 +88,10 @@ async def test_read_states_freshness_and_runs_as_the_calling_person():
     assert rows.served_by == "memory" and rows.position == "pos-7"
     assert rows.consistency == "latest" and rows.columns == ("id", "total")
     assert session.seen == [("query", "alex", "shop", 5, "latest")]
-    assert capture.frames == [("alex", "ontology:read:shop", "ok", False)]
+    assert capture.frames == [
+        ("alex", "ontology:read:shop", "started", False),
+        ("alex", "ontology:read:shop", "ok", False),
+    ]
 
 
 async def test_invoke_is_declared_idempotent_and_audited_as_a_mutation():
@@ -97,7 +100,10 @@ async def test_invoke_is_declared_idempotent_and_audited_as_a_mutation():
     receipt = await context.ontology().invoke("place-order", {"x": 1}, key="k1")
     assert (receipt.created, receipt.token) == (1, "tok-1")
     assert session.seen == [("invoke", "alex", "place-order", "k1")]
-    assert capture.frames == [("alex", "ontology:invoke:place-order", "ok", True)]
+    assert capture.frames == [
+        ("alex", "ontology:invoke:place-order", "started", True),
+        ("alex", "ontology:invoke:place-order", "ok", True),
+    ]
 
 
 async def test_undeclared_items_and_bad_requests_never_reach_the_backend():

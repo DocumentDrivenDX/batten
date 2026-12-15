@@ -15,7 +15,8 @@ MAX_PAYLOAD_BYTES = 16384
 
 class RealtimeError(Exception):
     """A refusal with a stable code: `unknown_channel`, `invalid_value`, `backpressure`,
-    `invalid_request`, `permission_denied` or `capability_unavailable`."""
+    `invalid_request`, `permission_denied`, `capability_unavailable`, `audit_unavailable`
+    (not published) or `uncertain` (perhaps published, not recorded)."""
 
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(code)

@@ -91,7 +91,7 @@ async def test_a_non_public_answer_is_refused_before_any_connect(answer):
     error = await refused(connection(net, Resolver(answer), audit=audit), net)
     assert error.code == "egress_refused"
     assert "10.0.0.5" not in str(error) and HOST not in str(error)
-    assert audit.events == [("c", "GET", "egress_refused")]
+    assert audit.events == [("c", "GET", "started"), ("c", "GET", "egress_refused")]
 
 
 async def test_rebinding_between_requests_is_refused_on_the_second():
@@ -239,7 +239,12 @@ async def test_audit_and_errors_omit_url_headers_body_address_and_secret():
         "BODYTEXT",
     ):
         assert hidden not in text
-    assert audit.events == [("c", "POST", 200), ("c", "GET", "egress_refused")]
+    assert audit.events == [
+        ("c", "POST", "started"),
+        ("c", "POST", 200),
+        ("c", "GET", "started"),
+        ("c", "GET", "egress_refused"),
+    ]
     assert TOKEN.encode() in bytes(net.sockets[0].sent)  # sent to the paired host only
 
 

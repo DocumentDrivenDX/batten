@@ -59,14 +59,15 @@ from ._realtime import host_built_route, realtime_route
 from ._receipts_cli import receipts_prune_command
 from ._relational import ConnectionBudget, connection_for, provisioning_connection
 from ._stage import stage
-from ._stores import ledger_key as decode_ledger_key
 from ._stores import (
+    durable_audit,
     migrate_arguments,
     needs_key,
     provision_stores,
     store_family,
     with_settings,
 )
+from ._stores import ledger_key as decode_ledger_key
 from .identity import (
     DatabricksIdentities,
     TokenVerifier,
@@ -236,6 +237,7 @@ def create_app(
                     opened_agent_store(deployment, hosted, agent_connections) as agents,
                 ):
                     app.state.agent_store = agents
+                    log.durable = durable_audit(deployment, family)
                     live = with_settings(
                         with_realtime(
                             with_ledger(bindings, family, keys), deployment, family
@@ -321,6 +323,7 @@ async def execute_job(
             async with store_family(
                 deployment, hosted.conninfo, hosted.async_password
             ) as family:
+                log.durable = durable_audit(deployment, family)
                 live = with_settings(
                     with_realtime(
                         with_ledger(bindings, family, keys), deployment, family

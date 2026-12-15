@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import urlencode
 
+from batten.contracts import outcome_of, recorded
+
 from ._throttle import Throttle
 from ._values import (
     FORMATS,
@@ -223,25 +225,23 @@ class Browser:
         url = f"https://{host}{_path(path, prefix)}{_query(query)}"
         size = _viewport(viewport, limits.viewport)
         name = f"browser:render:{spec.id}"
-        started, outcome = self._clock(), "ok"
-        output = 0
-        try:
-            if self._authority is not None:
-                await self._authority.check(name)
+        started, output = self._clock(), 0
+
+        async def render() -> Rendered:
+            nonlocal output
             data = await self._run(spec, binding, format, url, size)
             output = len(data)
             return Rendered(data, format, TYPES[format], self._ms(started))
-        except BrowserError as error:
-            outcome = error.code
-            raise
-        finally:
-            if self._authority is not None:
-                # Application, source, format, outcome, bytes, duration and approver;
-                # never the path, query, page content, a header or the output.
-                note = f"{outcome} {format} bytes={output} ms={self._ms(started)}"
-                await self._authority.observe(
-                    name, f"{note} by={binding.approved_by}", False
-                )
+
+        def outcome(error: BaseException | None) -> str:
+            # Application, source, format, outcome, bytes, duration and approver; never the
+            # path, query, page content, a header or the output.
+            note = f"{outcome_of(error)} {format} bytes={output} ms={self._ms(started)}"
+            return f"{note} by={binding.approved_by}"
+
+        return await recorded(
+            self._authority, name, False, render, BrowserError, outcome
+        )
 
     def _ms(self, started: float) -> int:
         return int((self._clock() - started) * 1000)

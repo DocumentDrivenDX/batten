@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
 from typing import Protocol, TypeVar
 
-from batten.contracts import Actor
+from batten.contracts import Actor, recorded
 
 from ._store import Store
 from ._values import (
@@ -34,6 +35,11 @@ class PayloadCodec(Protocol):
     async def decode(self, profile: str, body: bytes) -> object: ...
 
     async def validate(self, profile: str, body: bytes) -> None: ...
+
+
+def _unrecorded(code: str, _operation: str) -> MessagingError:
+    """The contract's closed code list has no audit code, so `effect` says what is known."""
+    return MessagingError("unavailable", "unknown" if code == "uncertain" else "none")
 
 
 class Authority(Protocol):
@@ -125,12 +131,13 @@ class Messaging:
         mutation: bool,
     ) -> T:
         name = f"messaging:{operation}:{label}"
-        outcome = "ok"
-        try:
-            if operation not in requirement.operations:
-                raise MessagingError("denied")
+        if operation not in requirement.operations:
             if self._authority is not None:
-                await self._authority.check(name)
+                with suppress(Exception):
+                    await self._authority.observe(name, "denied", mutation)
+            raise MessagingError("denied")
+
+        async def translated() -> T:
             try:
                 return await work()
             except MessagingError:
@@ -139,12 +146,8 @@ class Messaging:
                 raise MessagingError(
                     "unavailable", "unknown", uuid.uuid4().hex[:16]
                 ) from None
-        except MessagingError as error:
-            outcome = error.code
-            raise
-        finally:
-            if self._authority is not None:
-                await self._authority.observe(name, outcome, mutation)
+
+        return await recorded(self._authority, name, mutation, translated, _unrecorded)
 
     # Operations below are called by Channel and Subscription.
 

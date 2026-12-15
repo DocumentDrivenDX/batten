@@ -198,10 +198,10 @@ class StorageAuthority:
         incident_id: str,
         metrics: Mapping[str, int | float | None],
     ) -> None:
-        if code == "started":
-            return
         status = (
-            _ok(metrics)
+            code
+            if code == "started"
+            else _ok(metrics)
             if code == "complete"
             else f"{code} effect={effect} incident={incident_id}"
         )

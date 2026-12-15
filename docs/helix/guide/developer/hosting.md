@@ -137,6 +137,24 @@ The host preserves the initiating user, authorized delegation and actual executo
 
 OpenTelemetry covers system calls, while durable audit records decisions and uncertain effects independently of trace sampling. Missing required attribution or audit capabilities block execution.
 
+### Keep the audit record on Databricks
+
+A Databricks App loses its disk when it restarts, so `audit.jsonl` does not last there. List
+`audit` in the stores binding's `components` and run `stores-migrate`. The host then commits
+each audit frame to `audit_events` in the stores schema before it goes on:
+
+```sql
+SELECT at, actor, operation, status, frame
+FROM batten_store.audit_events WHERE application = '<application id>' ORDER BY seq;
+```
+
+A call whose first frame cannot be written is refused and nothing runs. A change whose last
+frame cannot be written is `uncertain`: look at the target before you repeat it. Each
+operation adds at least two rows and each capability call two more. The host can add rows and
+read them, not change or remove them, and Batten has no command that removes old ones. The
+table is not filled on a host whose binding does not list `audit`, and the approval app does not
+use it.
+
 ### Export the audit record
 
 Every host writes `audit.jsonl` and `spans.jsonl` in its audit directory. To send a copy to

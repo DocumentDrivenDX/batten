@@ -17,6 +17,7 @@ from batten.contracts._audit import (
     correlated,
 )
 from batten.contracts._connection_routes import connection_routes_digest
+from batten.contracts._effects import EffectAuthority, outcome_of, recorded
 from batten.contracts._values import freeze_value, snapshot_transport
 
 
@@ -284,6 +285,7 @@ __all__ = [
     "Actor",
     "ArtifactRef",
     "AuditFacts",
+    "EffectAuthority",
     "Execution",
     "ExecutionScope",
     "HostConfig",
@@ -303,6 +305,8 @@ __all__ = [
     "audited",
     "connection_routes_digest",
     "correlated",
+    "outcome_of",
+    "recorded",
     "Selection",
     "ShutdownReport",
 ]

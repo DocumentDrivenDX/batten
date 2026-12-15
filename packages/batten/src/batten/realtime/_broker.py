@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Protocol, TypeVar, runtime_checkable
 
-from batten.contracts import Actor
+from batten.contracts import Actor, outcome_of, recorded
 
 from ._relay import Relay, RelayLost, Sent
 from ._values import ChannelSpec, Limits, Message, RealtimeError, json_value
@@ -251,7 +251,8 @@ class Channel:
         With a shared broker that is the count here only: 0 does not mean nobody is watching.
 
         A `user` channel needs `to`, the identity that may receive it; an `application`
-        channel refuses it. Delivery is at most once and nothing is stored.
+        channel refuses it. Delivery is at most once and nothing is stored. `uncertain` means
+        the message may have been delivered but the host could not record it.
         """
         return await self._owner.publish(self.spec, value, to)
 
@@ -286,19 +287,14 @@ class Realtime:
     async def _run(
         self, name: str, call: Callable[[], Awaitable[T]], outcome: list[str]
     ) -> T:
-        try:
-            if self._authority is not None:
-                await self._authority.check(name)
-            return await call()
-        except RealtimeError as error:
-            outcome[0] = error.code
-            raise
-        except Exception:
-            outcome[0] = "failed"
-            raise
-        finally:
-            if self._authority is not None:
-                await self._authority.observe(name, outcome[0], False)
+        return await recorded(
+            self._authority,
+            name,
+            True,
+            call,
+            RealtimeError,
+            lambda error: outcome[0] if error is None else outcome_of(error),
+        )
 
 
 class RealtimeContext(Protocol):

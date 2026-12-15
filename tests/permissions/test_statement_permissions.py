@@ -221,7 +221,9 @@ async def test_an_authority_with_only_check_and_observe_still_works():
     await catalog.statement("recent").run()
     assert platform.calls == 2
     assert legacy.frames == [
+        ("governed:read:orders", "started"),
         ("governed:read:orders", "ok"),
+        ("governed:statement:recent", "started"),
         ("governed:statement:recent", "ok"),
     ]
 
@@ -234,7 +236,10 @@ async def test_an_unexpected_error_is_not_recorded_as_ok():
     broken, platform = Broken(), Platform()
     with pytest.raises(RuntimeError):
         await catalog_with(broken, platform).source("orders").query(["id"])
-    assert broken.frames == [("governed:read:orders", "unavailable")]
+    assert broken.frames == [
+        ("governed:read:orders", "started"),
+        ("governed:read:orders", "failed"),
+    ]
     assert platform.calls == 0
 
 

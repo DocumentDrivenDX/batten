@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Protocol, TypeVar
 
-from batten.contracts import Actor
+from batten.contracts import Actor, recorded
 
 from ._values import (
     IDENT,
@@ -212,17 +212,7 @@ class Graph:
     async def _run(
         self, name: str, mutation: bool, call: Callable[[], Awaitable[T]]
     ) -> T:
-        outcome = "ok"
-        try:
-            if self._authority is not None:
-                await self._authority.check(name)
-            return await call()
-        except GraphError as error:
-            outcome = error.code
-            raise
-        finally:
-            if self._authority is not None:
-                await self._authority.observe(name, outcome, mutation)
+        return await recorded(self._authority, name, mutation, call, GraphError)
 
 
 class GraphContext(Protocol):

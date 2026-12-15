@@ -87,6 +87,17 @@ def correlated(traceparent: list[str]) -> Generator[None]
 ```
 
 
+### `EffectAuthority`
+
+*protocol.* What `recorded` asks before a capability call (`check`) and tells about it (`observe`).
+
+```python
+class EffectAuthority(Protocol):
+    async def check(self, operation: str) -> None
+    async def observe(self, operation: str, outcome: str, mutation: bool) -> None
+```
+
+
 ### `Execution`
 
 *protocol.* The port that runs operations. `prepare` runs once at `Host.start`; `invoke` runs one call; `aclose` is called at shutdown only when the host owns its services.
@@ -211,6 +222,15 @@ class OperationOutcome:
 ```
 
 
+### `outcome_of`
+
+*function.* How the audit words the end of a call: `ok`, the refusal's own code, `cancelled` or `failed`. Never an exception's text.
+
+```python
+def outcome_of(error: BaseException | None) -> str
+```
+
+
 ### `PreparedSelectedExecution`
 
 *protocol, runtime checkable.* A request-scoped selected execution that can also prepare a tuple of `SelectedCallSpec` once (`prepare_selected`) and open the request with that preparation (`open_prepared_request`).
@@ -219,6 +239,15 @@ class OperationOutcome:
 class PreparedSelectedExecution(RequestScopedSelectedExecution, Protocol):
     def prepare_selected(self, scope: ExecutionScope, calls: tuple[SelectedCallSpec, ...]) -> object
     def open_prepared_request(self, scope: ExecutionScope, prepared: object) -> AbstractAsyncContextManager[None]
+```
+
+
+### `recorded`
+
+*function.* Runs a capability call under the host's required audit: permission, a `started` frame, the call, then how it ended. Without the first frame the call does not run.
+
+```python
+async def recorded(authority: EffectAuthority | None, operation: str, mutation: bool, call: Callable[[], Awaitable[T]], refusal: Callable[[str, str], Exception], outcome: Callable[[BaseException | None], str]=outcome_of) -> T
 ```
 
 

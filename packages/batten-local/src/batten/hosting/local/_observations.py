@@ -7,7 +7,7 @@ import fcntl
 import json
 import os
 import time
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
@@ -166,7 +166,12 @@ def _facts_of(facts: AuditFacts | None) -> dict[str, object]:
 
 class LocalObservations:
     """Required local capture, plus an optional OTLP copy that only the operator's
-    environment configures and whose failure never changes a call."""
+    environment configures and whose failure never changes a call.
+
+    `durable`, when a host sets it, is where each audit frame is committed first: a frame it
+    does not take is not captured, so the call it describes does not go ahead."""
+
+    durable: Callable[[Mapping[str, object]], Awaitable[None]] | None = None
 
     def __init__(
         self,
@@ -237,6 +242,11 @@ class LocalObservations:
             "at_ns": time.time_ns(),
             **_facts_of(audit_facts()),
         }
+        if self.durable is not None:
+            try:
+                await self.durable(frame)
+            except Exception:
+                raise RuntimeError("required durable capture unavailable") from None
         await settled(lambda: append(self.path, [frame]))
         self._export([frame])
         await settled(self.exporter.flush)

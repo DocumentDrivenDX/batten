@@ -33,8 +33,17 @@ STORE_TESTS = [
         "binding_store",
         "platform_ledger",
         "concurrency",
+        "audit_store",
     )
 ]
+# A migration test among them, left out for the same reason.
+NEEDS_PROVISIONER = (
+    "tests/stores/test_vector_store.py"
+    "::test_an_installed_vector_store_gains_keyword_search"
+)
+STUB = (
+    "def {name}(*args, **kwargs):\n    raise RuntimeError('no local server in a job')\n"
+)
 
 
 def main() -> int:
@@ -47,9 +56,10 @@ def main() -> int:
     # (batten.umf_postgres.local does); nothing here starts a local server.
     stub = work / "stubs" / "pgserver"
     stub.mkdir(parents=True)
-    (stub / "__init__.py").write_text("")
+    (stub / "__init__.py").write_text(STUB.format(name="get_server"))
+    (stub / "utils.py").write_text(STUB.format(name="process_is_running"))
     (stub / "postgres_server.py").write_text(
-        "def get_server(*args, **kwargs):\n    raise RuntimeError('no local server in a job')\n"
+        "class PostgresServer:\n    pass\n\n\n" + STUB.format(name="get_server")
     )
     config = json.loads((volume / "config.json").read_text())
     # The runtime's own authentication does not reach a child process, so hand it a bearer token
@@ -80,6 +90,8 @@ def main() -> int:
         "tests/relational/test_workspace_tables.py",
         "tests/stores/test_workspace_apps.py",
         *STORE_TESTS,
+        "--deselect",
+        NEEDS_PROVISIONER,
         "-q",
         "-s",
         "-p",
