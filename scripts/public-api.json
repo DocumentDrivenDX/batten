@@ -550,19 +550,26 @@
     "Delete",
     "Executor",
     "GovernedError",
+    "GrantsReport",
     "Insert",
+    "NamedRead",
     "Operation",
     "Result",
     "Scalar",
     "Select",
     "Source",
     "SourceSpec",
+    "Statement",
+    "StatementSpec",
+    "TableGrants",
     "Update",
     "create_catalog",
     "parse_settings",
     "parse_sources",
+    "parse_statements",
     "render",
-    "source"
+    "source",
+    "statement"
   ],
   "batten.governed.sqlite": [
     "SqliteCatalog"

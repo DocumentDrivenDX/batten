@@ -13,14 +13,8 @@ from collections.abc import Callable, Mapping
 from batten.agent import check_aliases
 from batten.browser import Browser
 from batten.contracts import ExecutionScope
-from batten.governed import (
-    Catalog,
-    GovernedError,
-    SourceSpec,
-)
-from batten.governed import (
-    parse_settings as parse_governed,
-)
+from batten.governed import Catalog, GovernedError, parse_statements
+from batten.governed import parse_settings as parse_governed
 from batten.graph import (
     Graph,
     GraphError,
@@ -241,7 +235,7 @@ class HostCapabilities:
         self._specs = parse_connections(settings.get("connections", ()))
         self._secrets_binding, self._egress_binding = secrets, egress
         self._ontology_binding = ontology
-        self._jobs_binding = jobs
+        self._jobs_binding, self._governed_binding = jobs, governed
         self._notify_binding = notify
         self._graph_binding = graph
         self._messaging_binding = messaging
@@ -268,11 +262,10 @@ class HostCapabilities:
         self._aliases: tuple[AliasSpec, ...] = (
             parse_aliases(settings["model"]) if "model" in settings else ()
         )
-        self._governed_binding = governed
-        self._sources: tuple[SourceSpec, ...] = (
-            parse_governed(settings["governed_data"])
-            if "governed_data" in settings
-            else ()
+        catalog = settings.get("governed_data")
+        self._sources, self._statements = (
+            parse_governed(catalog) if "governed_data" in settings else (),
+            parse_statements(catalog),
         )
         self._realtime_binding = realtime
         self._realtime_specs: tuple[RealtimeChannelSpec, ...] = ()
@@ -376,7 +369,12 @@ class HostCapabilities:
 
     def build_catalog(self, scope: ExecutionScope) -> Catalog:
         return builders.catalog(
-            self._sources, self._governed_binding, scope, self._gate, self._capture
+            self._sources,
+            self._statements,
+            self._governed_binding,
+            scope,
+            self._gate,
+            self._capture,
         )
 
     def build_realtime(self, scope: ExecutionScope) -> Realtime:

@@ -67,13 +67,16 @@ class PermissionGuard:
             return self._single(parts)
         if parts[:2] == ["messaging", "stage"] and len(parts) == 3:
             return f"messaging/stage/{parts[2]}"  # staging in an action, apart from publish
-        # A choice and the picker read grant nothing. A source named `warehouse`
-        # stays `governed/table/warehouse` and is not this operation.
+        # A choice, the picker read and the grants report grant nothing. A source named
+        # `warehouse` stays `governed/table/warehouse` and is not this operation.
         ungranted = parts in (
             ["governed", "choose", "warehouse"],
             ["governed", "warehouses"],
+            ["governed", "grants"],
         )
         prefix = GUARDED.get(parts[0])
+        if parts[:2] == ["governed", "statement"]:
+            prefix = "governed/statement"  # the text is approved apart from its tables
         if ungranted or prefix is None:
             return ""
         if len(parts) > 2:
@@ -114,6 +117,11 @@ class PermissionGuard:
         if key not in self._keys:
             return False
         return await self._live.allowed(key)
+
+    async def params(self, operation: str) -> Mapping[str, object] | None:
+        """What was approved for the operation's permission; None unless approved."""
+        key = self._key(operation)
+        return await self._live.params(key) if key and key in self._keys else None
 
     async def _secret(self, purpose: str) -> bool:
         key = f"secrets/use/{purpose}"

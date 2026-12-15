@@ -86,7 +86,8 @@ Place a list at `CapabilityRequirement.settings.connections` with parent interfa
 - `methods` is a non-empty subset of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`.
 - `auth` is absent or a secret reference from `batten.secrets/1`. The host adds the
   credential as `Authorization: Bearer <value>`; the application never sees it. A connection with `auth` requires the
-  secrets capability and admission refuses it otherwise.
+  secrets capability and admission refuses it otherwise. The signed-in person's own token in place
+  of a secret is designed in CONTRACT-017 and not built.
 - `limits` may lower, never raise, the host's timeout and response-size caps.
 
 ### Rules the host enforces

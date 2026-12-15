@@ -12,9 +12,13 @@ ddx:
       kind: informed_by
     - id: CONTRACT-004
       kind: informed_by
+    - id: CONTRACT-027
+      kind: informed_by
+    - id: CONTRACT-029
+      kind: informed_by
   schemas:
     - id: batten.data.catalog.settings
-      version: "0.1.0"
+      version: "0.2.0"
       title: Governed data requirement settings
       path: docs/helix/02-design/schemas/governed-data.schema.json
       schemaFormat: json-schema
@@ -24,7 +28,7 @@ ddx:
 
 **Contract ID**: CONTRACT-017
 **Type**: host capability, built in `batten.governed`
-**Version**: 0.1.0; capability `batten.data.catalog/1`
+**Version**: 0.2.0; capability `batten.data.catalog/1`
 **Related**: FR-26; the studio's `uxbs.catalog/unity`; CONTRACT-003/004
 
 ## Purpose
@@ -35,7 +39,9 @@ Let an application read or change organisation tables, such as Unity Catalog tab
 
 Version 1 is table reads and, where declared, writes through the platform's SQL interface. A person may choose among warehouses the operator offers. The choice is kept for that person and does not grant access. Lineage, table creation, grants administration and bulk export are outside version 1. A service identity is never used for reads: a call without a person's credential is refused.
 
-Built in `batten.governed`; see [the guide](../../guide/developer/governed-data.md). Differences from the first design: the host settings key is `governed_data` (its value holds `sources`); the client does not take a SQL statement. `Source.query(columns, where=, order_by=, limit=)` builds a parameterized `SELECT` over the declared table, and `insert`, `update` and `delete` build parameterized writes, so a statement cannot name an undeclared table by construction and `columns` is enforced, not only checked. Filters are equality joined by AND; `update` and `delete` refuse an empty filter.
+Built in `batten.governed`; see [the guide](../../guide/developer/governed-data.md). Differences from the first design: the host settings key is `governed_data` (its value holds `sources`); the client does not take a SQL statement (a named statement is declared and reviewed, then run by id). `Source.query(columns, where=, order_by=, limit=)` builds a parameterized `SELECT` over the declared table, and `insert`, `update` and `delete` build parameterized writes, so a statement cannot name an undeclared table by construction and `columns` is enforced, not only checked. Filters are equality joined by AND; `update` and `delete` refuse an empty filter.
+
+Version 0.2.0 adds named statements and a grants report, both built, and designs delegated person credentials, which are not built. The additions are optional, so the capability stays `batten.data.catalog/1` (CONTRACT-001: additive changes keep the major).
 
 ## Normative Surface
 
@@ -48,11 +54,21 @@ Place the settings at `CapabilityRequirement.settings` with parent interface
 `binding.settings` through CONTRACT-004; the application never names a backend,
 address or credential.
 
+`statements` is an optional list of `{id, text, parameters?, limit?}`, the reviewed reads that one table cannot answer, such as joins and totals:
+
+- `text` is one `SELECT`. It names a table only as `{source-id}`, a source from the same declaration, and a value only as `:parameter`.
+- `parameters` maps each name to `string`, `integer`, `number` or `boolean`. The names must be exactly the ones the text uses.
+- `limit` is the most rows returned, 1 to 1000, default 100.
+
 ### Client
 
 `batten.data.catalog.source(context, id)` returns a `Source` without I/O. Context is host-authenticated invocation context; a client cannot supply an actor or a person.
 
 `Source.query(columns, where=, order_by=, limit=)` runs a parameterized read of the declared table. `Source.insert(values)`, `Source.update(values, where=)` and `Source.delete(where=)` apply a declared write. There is no statement argument and no `apply`. Filters are equality joined by AND; `update` and `delete` refuse an empty filter.
+
+`batten.data.catalog.statement(context, id)` returns a `Statement` without I/O. `Statement.run(values)` runs the declared text as the calling person with exactly the declared parameters. `Result.truncated` is true when there were more rows than `limit`.
+
+`Catalog.grants()` reports, for the signed-in person, `none`, `read`, `write` or `unknown` for each declared source and statement, with the platform and the time it answered.
 
 `Catalog.choose_warehouse(warehouse)` stores that warehouse id for the signed-in person. Only that person's session can set it, and only when that session holds the person's token. That person's later statements use it. The choice grants nothing. A malformed warehouse id is `invalid_request`. An id that is not in the operator's current list is `warehouse_refused`.
 
@@ -68,15 +84,44 @@ address or credential.
 6. A choice is one row in the store family's `person_settings` table, keyed by the application, the person and the setting name `warehouse`. The value is the warehouse id. The row is not a grant. Another person's session cannot read or replace it.
 7. A statement is sent only when the warehouse is in the operator's current list. No stored choice uses the default. An id that was never offered, or is no longer offered, sends nothing.
 
+8. **What holds a statement to its sources.** Three separate things, and only the last is enforced by the platform:
+   - *Batten's text check*, at admission. It refuses text that does not start with `SELECT`, has a second statement, a comment or a quoted identifier, or has `FROM` or `JOIN` followed by anything but a declared source or a subquery. It is not a SQL parser: it also refuses some valid text (`EXTRACT(YEAR FROM x)`, `WITH`), and it does not catch a table named after a comma.
+   - *The approval.* With a ledger bound, each statement is the request `governed/statement/<id>` (CONTRACT-027), carrying the exact text, the tables behind its sources, the parameters and the limit. A change to any of them is a new request. A run also needs the grant of every source it reads.
+   - *The person's own grants.* The statement runs with that person's credential, so a table the review missed still returns nothing the person could not read. The local SQLite catalog goes further and refuses any table outside the statement's sources.
+9. A source's `columns` hold inside a statement: `{source-id}` becomes a subquery of only those columns. With a ledger bound, only the columns in the source's live grant count, read at each call:
+   - A statement over a narrowed source sees only the granted columns. A query or write that names another one is `source_refused`, as is a query that names no columns.
+   - A grant narrowed to no columns refuses the source. No columns means every column only when the declaration listed none.
+   - A run uses the declaration held under the statement's id. A `Statement` built from anything else is refused.
+10. The grants report repeats the platform and is never inferred from Batten's own settings, ledger or past calls. What the platform did not answer is `unknown`. A statement is `none` if any of its sources is `none`, else `unknown` if any is unknown, else `read`. The report is kept nowhere and grants nothing.
+11. Unity Catalog reporting waits for the Databricks slice. Until then `DatabricksSql` reports every source as `unknown`.
+
+### Delegated person credentials (designed; not built)
+
+Rule 1 uses the signed-in person's own platform token. Two more uses need the person's identity. Both wait for the Databricks slice, which supplies the token exchange and the database logins.
+
+**The hold.** The host holds a person's forwarded token for the request that brought it, for that person only, and drops it when the request ends. Today it also drops it after 30 seconds. A streamed response can outlast that, so the limit becomes the earliest of the end of the request, the token's own expiry and an operator ceiling. The hold never outlives the request, and a batch actor never has one.
+
+**On-behalf-of tokens for egress.** A connection (CONTRACT-029) may declare `auth: {person: {audience}}` in place of a secret reference. Every CONTRACT-029 rule still applies. In addition:
+1. The host exchanges the held token for one bound to that audience and adds it to the request itself. The application never receives either token.
+2. The operator approves each pair of audience and host, as `egress/person/<audience>@<host>` in the ledger, risk `credential`. The token goes to that host only.
+3. The exchanged token is never persisted, logged or audited. It is dropped with the hold.
+4. With no signed-in person, or no exchange for the audience, the request is refused `permission_denied` before anything is sent. It never falls back to a service identity or a secret.
+
+**Per-person database roles.** The table hosts already give each person a PostgreSQL role: the host signs in as its own login and takes the person's role for each call. On Lakebase the person instead signs in as their own role, with a database credential issued for their identity, so PostgreSQL records the person and not the App.
+1. Roles and their grants are created by the operator's provisioning step, never at startup.
+2. A person without a role is refused. The host's login is never used in its place.
+3. A pooled connection serves one person and is never reused for another.
+
 ## Error Semantics
 
 | Condition | Error | Retry |
 |-----------|-------|-------|
 | Source not declared | `unknown_source` | No |
+| Statement not declared | `unknown_statement` | No |
 | Person lacks the platform grant, or is not a person | `permission_denied` | No |
 | Statement touches an undeclared table or column | `source_refused` | No |
 | Platform unreachable, or the settings store cannot be read | `unavailable` | Yes |
-| Malformed column, value, limit, declaration or warehouse id | `invalid_request` | No |
+| Malformed column, value, limit, parameter, statement text, declaration or warehouse id | `invalid_request` | No |
 | Write to a `read` source | `source_refused` | No |
 | No binding for declared sources | `capability_unavailable` | No |
 | This host keeps one warehouse and does not store a choice | `capability_unavailable` | No |
@@ -86,3 +131,4 @@ address or credential.
 
 1. Whether Arras or Weft is the provider for Unity Catalog, or a Databricks-specific module. Resolved for now: a small Databricks SQL executor (`batten.governed.databricks`).
 2. Whether `columns` is enforced by Batten or only checked. Resolved: enforced; an undeclared column is `source_refused` before anything is sent.
+3. Which Unity Catalog interface answers the grants report for a person with that person's own token. Open: settle it in the Databricks slice, on a workspace.

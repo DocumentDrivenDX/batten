@@ -4,17 +4,19 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
+from ._statements import NamedRead
 from ._values import (
     COLUMN,
     TABLE,
     Delete,
     GovernedError,
     Insert,
-    Operation,
     Scalar,
     Select,
     Update,
 )
+
+Operation = Select | Insert | Update | Delete | NamedRead
 
 
 def _column(name: str, quote: Callable[[str], str]) -> str:
@@ -44,6 +46,20 @@ def _where(
     return " WHERE " + " AND ".join(clauses) if clauses else ""
 
 
+def _named(
+    operation: NamedRead, quote: Callable[[str], str], table: Callable[[str], str]
+) -> str:
+    """Each `{source}` becomes its table, or a subquery of only its declared columns."""
+    text = operation.text
+    for spec in operation.sources:
+        relation = table(spec.table)
+        if spec.columns:
+            columns = ", ".join(_column(c, quote) for c in spec.columns)
+            relation = f"(SELECT {columns} FROM {relation})"
+        text = text.replace("{" + spec.id + "}", relation)
+    return text
+
+
 def render(
     operation: Operation,
     quote: Callable[[str], str],
@@ -54,6 +70,8 @@ def render(
     `table` maps the three-part name to the backend's own name; the default quotes each part.
     """
     name = table or (lambda t: _table(t, quote))
+    if isinstance(operation, NamedRead):
+        return _named(operation, quote, name), dict(operation.values)
     params: dict[str, Scalar] = {}
     if isinstance(operation, Select):
         cols = ", ".join(_column(c, quote) for c in operation.columns) or "*"

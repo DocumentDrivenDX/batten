@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from batten.agent import AgentDeclaration, parse_agents
 from batten.browser import Declaration as BrowserDeclaration
 from batten.browser import parse_declaration as parse_browser
-from batten.governed import SourceSpec
+from batten.governed import SourceSpec, StatementSpec, parse_statements
 from batten.governed import parse_settings as parse_governed
 from batten.graph import GraphSpec, parse_graph
 from batten.jobs import JobSpec, ScheduleSpec, parse_jobs, parse_schedules
@@ -40,6 +40,7 @@ class Declared:
     jobs: tuple[JobSpec, ...] = ()
     schedules: tuple[ScheduleSpec, ...] = ()
     sources: tuple[SourceSpec, ...] = ()
+    statements: tuple[StatementSpec, ...] = ()
     messages: tuple[MessagingRequirement, ...] = ()
     collections: tuple[CollectionSpec, ...] = ()
     graph: GraphSpec | None = None
@@ -81,6 +82,7 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         parse_governed(settings["governed_data"])
         if "governed_data" in settings
         else (),
+        parse_statements(settings.get("governed_data")),
         parse_messaging(settings["messaging"]) if "messaging" in settings else (),
         parse_collections(settings["vector_search"])
         if "vector_search" in settings
@@ -131,6 +133,26 @@ def _jobs(declared: Declared) -> list[Draft]:
     return [
         Draft(f"jobs/run-as/{name}", dict(entry), True, "standing")
         for name, entry in sorted(by_function.items())
+    ]
+
+
+def _statements(declared: Declared) -> list[Draft]:
+    """The approver sees the exact text and the tables behind its names; changing either is
+    a new request."""
+    tables = {s.id: s.table for s in declared.sources}
+    return [
+        Draft(
+            f"governed/statement/{s.id}",
+            {
+                "text": s.text,
+                "tables": {id: tables[id] for id in s.sources},
+                "parameters": dict(s.parameters),
+                "limit": str(s.limit),  # text, so a condition cannot claim to lower it
+            },
+            True,
+            "data",
+        )
+        for s in declared.statements
     ]
 
 
@@ -213,6 +235,7 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
         )
         for s in declared.sources
     ]
+    found += _statements(declared)
     found += [
         Draft(
             f"messaging/resource/{m.resource}",

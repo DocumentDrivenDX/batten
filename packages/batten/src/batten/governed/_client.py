@@ -2,25 +2,29 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any, Protocol, TypeVar, cast
 
 from batten.contracts import Actor
 
+from ._sql import Operation
+from ._statements import MAX_LIMIT, NamedRead, StatementSpec, bind_values
 from ._values import (
     COLUMN,
     Delete,
     GovernedError,
+    GrantsReport,
     Insert,
-    Operation,
     Result,
     Scalar,
     Select,
     SourceSpec,
+    TableGrants,
     Update,
 )
 
-MAX_LIMIT = 1000
 MAX_VALUES = 64
 T = TypeVar("T")
 
@@ -30,6 +34,8 @@ class Executor(Protocol):
 
     An executor that keeps a warehouse choice also accepts `person` on `execute`
     and implements `choose`. The catalog passes the signed-in subject only then.
+    An executor that can report grants implements
+    `grants(credential, tables) -> TableGrants`.
     """
 
     async def execute(self, credential: str, operation: Operation) -> Result: ...
@@ -42,6 +48,14 @@ class Credentials(Protocol):
 
 
 class Authority(Protocol):
+    """Allows and audits each operation.
+
+    An authority backed by live grants also implements
+    `granted(operation) -> Mapping | None`: the approved params, which the catalog holds
+    a source's columns to, or None when no ledger is bound. It refuses rather than
+    answer None when a ledger is bound and the params cannot be read.
+    """
+
     async def check(self, operation: str) -> None: ...
     async def observe(self, operation: str, outcome: str, mutation: bool) -> None: ...
 
@@ -135,6 +149,37 @@ class Source:
             raise GovernedError("source_refused", self.spec.id)
 
 
+def _used(operation: Select | Insert | Update | Delete) -> set[str]:
+    """Every column an operation names."""
+    if isinstance(operation, Select):
+        ordered = {column for column, _ in operation.order_by}
+        return {*operation.columns, *operation.where, *ordered}
+    if isinstance(operation, Insert):
+        return set(operation.values)
+    if isinstance(operation, Update):
+        return {*operation.values, *operation.where}
+    return set(operation.where)
+
+
+def _weakest(levels: Iterable[str]) -> str:
+    """A statement reads every source: one `none` stops it, else one unknown hides it."""
+    found = set(levels)
+    if "none" in found:
+        return "none"
+    return "unknown" if "unknown" in found else "read"
+
+
+class Statement:
+    """One declared statement. Building it does no I/O."""
+
+    def __init__(self, owner: Catalog, spec: StatementSpec) -> None:
+        self._owner, self.spec = owner, spec
+
+    async def run(self, values: Mapping[str, object] | None = None) -> Result:
+        """Its rows as the caller, at most the declared limit (`Result.truncated`)."""
+        return await self._owner.run_statement(self.spec, values or {})
+
+
 class Catalog:
     def __init__(
         self,
@@ -143,7 +188,9 @@ class Catalog:
         credentials: Credentials,
         actor: Actor,
         authority: Authority | None = None,
+        statements: Sequence[StatementSpec] = (),
     ) -> None:
+        self._statements = {s.id: s for s in statements}
         self._sources = {s.id: s for s in sources}
         self._executor, self._credentials = executor, credentials
         self._actor, self._authority = actor, authority
@@ -154,26 +201,128 @@ class Catalog:
             raise GovernedError("unknown_source", id)
         return Source(self, spec)
 
-    async def run(self, spec: SourceSpec, write: bool, operation: Operation) -> Result:
+    def statement(self, id: str) -> Statement:
+        spec = self._statements.get(id)
+        if spec is None:
+            raise GovernedError("unknown_statement", id)
+        return Statement(self, spec)
+
+    async def _credential(self, detail: str) -> str:
+        """Rule 1: only a person's own credential is used, never a service identity."""
+        if self._actor.kind == "person":
+            credential = await self._credentials.credential(self._actor)
+            if credential is not None:
+                return credential
+        raise GovernedError("permission_denied", detail)
+
+    async def _execute(self, detail: str, operation: Operation) -> Result:
+        credential = await self._credential(detail)
+        try:
+            if callable(getattr(self._executor, "choose", None)):
+                return await cast(Any, self._executor).execute(
+                    credential, operation, person=self._actor.subject
+                )
+            return await self._executor.execute(credential, operation)
+        except GovernedError:
+            raise
+        except Exception:
+            raise GovernedError("unavailable", detail) from None
+
+    async def _approved(self, spec: SourceSpec) -> SourceSpec:
+        """The source with only the columns its live grant covers. No columns means every
+        column only where the declaration and the grant both say so."""
+        ask = getattr(self._authority, "granted", None)
+        if ask is None:
+            return spec
+        params = await cast(Any, ask)(f"governed:read:{spec.id}")
+        if params is None:
+            return spec
+        granted = params.get("columns")
+        if not isinstance(granted, list):
+            raise GovernedError("permission_denied", spec.id)
+        if not spec.columns and not granted:
+            return spec
+        held = tuple(c for c in spec.columns or granted if c in granted)
+        if not held:
+            raise GovernedError("permission_denied", spec.id)
+        return replace(spec, columns=held)
+
+    async def run_statement(
+        self, spec: StatementSpec, values: Mapping[str, object]
+    ) -> Result:
+        """Runs the declared statement of that id, and only if `spec` is that declaration."""
+        declared = self._statements.get(spec.id)
+        if declared is None:
+            raise GovernedError("unknown_statement", spec.id)
+        if declared != spec:
+            raise GovernedError("invalid_request", "statement")
+        bound = bind_values(declared, values)
+
+        async def call() -> Result:
+            # Revoking or narrowing a table's grant also holds for statements that read it.
+            sources = []
+            for id in declared.sources:
+                if self._authority is not None:
+                    await self._authority.check(f"governed:read:{id}")
+                sources.append(await self._approved(self._sources[id]))
+            return await self._execute(
+                declared.id,
+                NamedRead(declared.text, tuple(sources), bound, declared.limit),
+            )
+
+        return await self._run(f"governed:statement:{declared.id}", False, call)
+
+    async def grants(self) -> GrantsReport:
+        """What the platform says this person may do with each declared source and statement.
+
+        Batten repeats the platform's answer and keeps none of it. What the platform did
+        not answer is `unknown`; an executor that cannot report makes everything unknown."""
+
+        async def call() -> GrantsReport:
+            credential = await self._credential("grants")
+            found = TableGrants("unknown", datetime.now(UTC), {})
+            ask = getattr(self._executor, "grants", None)
+            if callable(ask):
+                tables = tuple(dict.fromkeys(s.table for s in self._sources.values()))
+                try:
+                    found = cast(TableGrants, await cast(Any, ask)(credential, tables))
+                except GovernedError:
+                    raise
+                except Exception:
+                    raise GovernedError("unavailable", "grants") from None
+            levels = {
+                s.id: level if level in ("none", "read", "write") else "unknown"
+                for s in self._sources.values()
+                for level in (found.tables.get(s.table),)
+            }
+            return GrantsReport(
+                found.platform,
+                found.served_at,
+                levels,
+                {
+                    s.id: _weakest(levels[source] for source in s.sources)
+                    for s in self._statements.values()
+                },
+            )
+
+        return await self._run("governed:grants", False, call)
+
+    async def run(
+        self,
+        spec: SourceSpec,
+        write: bool,
+        operation: Select | Insert | Update | Delete,
+    ) -> Result:
+        if self._sources.get(spec.id) != spec or operation.table != spec.table:
+            raise GovernedError("unknown_source", spec.id)
         name = f"governed:{'write' if write else 'read'}:{spec.id}"
 
         async def call() -> Result:
-            # Rule 1: only a person's own credential is used, never a service identity.
-            if self._actor.kind != "person":
-                raise GovernedError("permission_denied", spec.id)
-            credential = await self._credentials.credential(self._actor)
-            if credential is None:
-                raise GovernedError("permission_denied", spec.id)
-            try:
-                if callable(getattr(self._executor, "choose", None)):
-                    return await cast(Any, self._executor).execute(
-                        credential, operation, person=self._actor.subject
-                    )
-                return await self._executor.execute(credential, operation)
-            except GovernedError:
-                raise
-            except Exception:
-                raise GovernedError("unavailable", spec.id) from None
+            held = (await self._approved(spec)).columns
+            every = isinstance(operation, Select) and not operation.columns
+            if held != spec.columns and (every or not _used(operation) <= set(held)):
+                raise GovernedError("source_refused", "column")
+            return await self._execute(spec.id, operation)
 
         return await self._run(name, write, call)
 
@@ -181,10 +330,7 @@ class Catalog:
         """Keep `warehouse` for this person. The choice grants nothing."""
 
         async def call() -> None:
-            if self._actor.kind != "person":
-                raise GovernedError("permission_denied", "warehouse")
-            if await self._credentials.credential(self._actor) is None:
-                raise GovernedError("permission_denied", "warehouse")
+            await self._credential("warehouse")
             choose = getattr(self._executor, "choose", None)
             if not callable(choose):
                 raise GovernedError(
@@ -217,11 +363,13 @@ class Catalog:
     async def _run(
         self, name: str, mutation: bool, call: Callable[[], Awaitable[T]]
     ) -> T:
-        outcome = "ok"
+        outcome = "unavailable"  # what an error that is not a refusal is recorded as
         try:
             if self._authority is not None:
                 await self._authority.check(name)
-            return await call()
+            found = await call()
+            outcome = "ok"
+            return found
         except GovernedError as error:
             outcome = error.code
             raise
@@ -238,11 +386,16 @@ def source(context: CatalogContext, id: str) -> Source:
     return context.catalog().source(id)
 
 
+def statement(context: CatalogContext, id: str) -> Statement:
+    return context.catalog().statement(id)
+
+
 def create_catalog(
     sources: Sequence[SourceSpec],
     executor: Executor,
     credentials: Credentials,
     actor: Actor,
     authority: Authority | None = None,
+    statements: Sequence[StatementSpec] = (),
 ) -> Catalog:
-    return Catalog(sources, executor, credentials, actor, authority)
+    return Catalog(sources, executor, credentials, actor, authority, statements)

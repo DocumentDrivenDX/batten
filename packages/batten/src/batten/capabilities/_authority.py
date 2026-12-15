@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 from collections.abc import Callable, Mapping
-from typing import Protocol
+from typing import Any, Protocol, cast
 
 from batten.contracts import Actor, ExecutionScope
 from batten.secrets import SecretsError
@@ -27,7 +27,10 @@ class Capture(Protocol):
 
 
 class Guard(Protocol):
-    """The use-time permission check: whether the ledger currently allows an operation."""
+    """The use-time permission check: whether the ledger currently allows an operation.
+
+    A guard also implements `params(operation) -> Mapping | None`, the approved params, for
+    capabilities that hold a call to them; without it those calls are refused."""
 
     async def allowed(self, operation: str) -> bool: ...
 
@@ -65,6 +68,17 @@ class ScopeAuthority:
         gate = self._gate
         if isinstance(gate, PermissionGate) and not await gate.guard.allowed(operation):
             raise self._error("permission_denied", operation)
+
+    async def granted(self, operation: str) -> Mapping[str, object] | None:
+        """The approved params of the operation's permission; None with no ledger bound."""
+        gate = self._gate
+        if not isinstance(gate, PermissionGate):
+            return None
+        read = getattr(gate.guard, "params", None)
+        found = await cast(Any, read)(operation) if callable(read) else None
+        if not isinstance(found, Mapping):
+            raise self._error("permission_denied", operation)
+        return found
 
     async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
         scope = self._scope

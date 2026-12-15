@@ -888,7 +888,9 @@
       "gaps": [
         "Databricks SQL ran against a serverless warehouse on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): reads and writes of declared columns with equality and IS NULL filters, parameters kept as values; a missing table is `unavailable`. The permission-denied mapping (needs a principal without grants) and a warehouse starting cold were not exercised",
         "The host must supply each person's own platform token; Batten does not obtain or refresh it",
-        "Version 1 reads and writes by declared columns and equality filters only; no free-form SQL, joins or aggregates",
+        "Sources are read and written by declared columns and equality filters; joins and aggregates need a declared named statement, which has not run on a workspace",
+        "The grants report answers from the local catalog only; the Databricks executor reports unknown",
+        "On-behalf-of tokens for egress and per-person database roles are designed in CONTRACT-017 and not built",
         "The local provider emulates platform grants in a SQLite file; it is not Unity Catalog",
         "Lineage, table creation, grants administration and bulk export are outside version 1",
         "A person chooses among operator-offered warehouses. The choice is a row in the stores family's person_settings and is not a grant. Tested with fakes, the SQLite twin, and native PostgreSQL 18. Not run on a workspace or on Lakebase"
