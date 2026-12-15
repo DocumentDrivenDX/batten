@@ -63,6 +63,7 @@ from batten.vector import Limits as VectorLimits
 
 from ._browser import BrowserOperator, browser_binding, check_browser
 from ._deployment import Deployment
+from ._egress import PersonExchange, with_person
 from ._notify import notify_binding
 from ._platform import PlatformOperator, platform_binding
 from ._services import ServicesBinding
@@ -137,7 +138,8 @@ class DatabricksBindings:
     `allow_nosandbox` approval. The child environment is scrubbed in every case.
 
     `egress` should come from `egress_binding()` in `_egress.py`; `check_bindings` refuses a
-    transport that does not report the public-address policy (`address_policy`)."""
+    transport that does not report the public-address policy (`address_policy`).
+    `person_exchange` lets a declared connection carry the signed-in person's own token."""
 
     ledger: Store | None = None
     host_ledger: bool = field(
@@ -148,6 +150,7 @@ class DatabricksBindings:
     hooks: Mapping[str, Hook] = field(default_factory=dict)
     secrets: SecretsBinding | None = None
     egress: EgressBinding | None = None
+    person_exchange: PersonExchange | None = None
     ontology: OntologyBindingConfig | None = None
     model: ModelBindingConfig | None = None
     governed: Executor | None = None
@@ -349,7 +352,7 @@ async def compose_capabilities(
         settings,
         CapabilityBindings(
             secrets=bindings.secrets,
-            egress=bindings.egress,
+            egress=with_person(bindings.egress, bindings.person_exchange, credentials),
             ontology=bindings.ontology,
             model=bindings.model,
             realtime=bindings.realtime,

@@ -95,9 +95,9 @@ address or credential.
 10. The grants report repeats the platform and is never inferred from Batten's own settings, ledger or past calls. What the platform did not answer is `unknown`. A statement is `none` if any of its sources is `none`, else `unknown` if any is unknown, else `read`. The report is kept nowhere and grants nothing.
 11. Unity Catalog reporting waits for the Databricks slice. Until then `DatabricksSql` reports every source as `unknown`.
 
-### Delegated person credentials (the hold is built; the rest is designed)
+### Delegated person credentials (database roles are designed, not built)
 
-Rule 1 uses the signed-in person's own platform token. Two more uses need the person's identity, and both are designed, not built: a token for another service, and a database login of the person's own.
+Rule 1 uses the signed-in person's own platform token. Two more uses need the person's identity: a token for another service, which is built, and a database login of the person's own, which is not.
 
 **The hold.** The host holds a person's forwarded token for the request that brought it, for that person only, and drops it when the request ends. A streamed response can be long, so the hold lasts until the earliest of:
 - the last part of the response being handed over, or the host seeing that the client has left. A background task that runs after the response does not have the token;
@@ -109,10 +109,11 @@ Work that outlives the request loses the token even when it started inside the r
 **Scopes.** A Databricks App gets a person's token only for the scopes it declares. The host tells the signed-in person which scope each use needs and whether their token has it: `granted`, `missing`, or `unknown` when the token does not say. Databricks does not document the claim, so the report changes nothing: the platform still decides each call. A refusal there is `permission_denied`.
 
 **On-behalf-of tokens for egress.** A connection (CONTRACT-029) may declare `auth: {person: {audience}}` in place of a secret reference. Every CONTRACT-029 rule still applies. In addition:
-1. The host exchanges the held token for one bound to that audience and adds it to the request itself. The application never receives either token.
+1. The host exchanges the held token for one bound to that audience and adds it to the request itself. The application never receives either token. The operator supplies the exchange for each audience (`PersonExchange`); Batten ships none. The audience `databricks-workspace` is the App's own workspace: it needs no exchange, and the held token goes to that workspace's host only.
 2. The operator approves each pair of audience and host, as `egress/person/<audience>@<host>` in the ledger, risk `credential`. The token goes to that host only.
-3. The exchanged token is never persisted, logged or audited. It is dropped with the hold.
-4. With no signed-in person, or no exchange for the audience, the request is refused `permission_denied` before anything is sent. It never falls back to a service identity or a secret.
+3. The exchanged token is never persisted, logged or audited. It is made for one request and never kept, and one that arrives after the hold has ended is dropped.
+4. With no signed-in person, or no exchange for the audience, the request is refused `permission_denied` before anything is sent. It never falls back to a service identity or a secret. A host with no exchange at all refuses the release (`capability_unavailable`).
+5. The call is recorded as `started` before the exchange, because the exchange may itself call another service. The exchange counts against the connection's `timeout_ms`.
 
 **Per-person database roles.** The table hosts already give each person a PostgreSQL role: the host signs in as its own login and takes the person's role for each call. On Lakebase the person instead signs in as their own role, with a database credential issued for their identity, so PostgreSQL records the person and not the App.
 1. Roles and their grants are created by the operator's provisioning step, never at startup.

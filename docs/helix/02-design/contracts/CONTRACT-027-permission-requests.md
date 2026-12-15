@@ -74,6 +74,7 @@ digest, never to a display name or free text.
 | --- | --- | --- | --- | --- |
 | Egress | `egress/host/<host>` | external | methods, limits | operator |
 | Egress + secrets | `secrets/send/<purpose>@<host>` | credential | purpose, host | operator and secret owner |
+| Egress as the person | `egress/person/<audience>@<host>` | credential | audience, host | operator and secret owner |
 | Secrets | `secrets/use/<purpose>` | credential | purpose | secret owner |
 | Headless browser | `browser/source/<id>` | external | hosts, formats, limits | operator |
 | Model | `model/alias/<alias>` | data | alias, window budget | operator |

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json as jsonlib
+import math
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -21,6 +22,7 @@ from ._values import (
 )
 
 PATH = re.compile(r"^/(?!/)[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$")
+TOKEN = re.compile(r"[\x21-\x7e]+")
 HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
 
@@ -54,9 +56,13 @@ class Authority(Protocol):
     ) -> None: ...
 
 
-Permit = Callable[[str, str | None], Awaitable[bool]]
-"""Asked before each request with the host and the secret purpose (or None): is the
-approval still live?"""
+Permit = Callable[[str, str | None, str | None], Awaitable[bool]]
+"""Asked before each request with the host, the secret purpose (or None) and the audience of
+the person's token (or None): is the approval still live?"""
+
+PersonToken = Callable[[str, str], Awaitable[str | None]]
+"""Asked with the audience and the host for the signed-in person's token; None when there is
+nobody signed in or no token for that audience."""
 
 
 @dataclass(frozen=True)
@@ -65,12 +71,14 @@ class Caps:
 
     A declaration only requests a host. Nothing is reachable until `approved_hosts` names it
     (the default is none), and a secret is sent only to hosts `secret_hosts` pairs with its
-    purpose, so a declaration cannot aim a bound secret at a host of its own choosing."""
+    purpose, so a declaration cannot aim a bound secret at a host of its own choosing. In the
+    same way `person_hosts` names the hosts that may receive a person's token for an audience."""
 
     timeout_ms: int = 10_000
     response_bytes: int = 1_048_576
     approved_hosts: frozenset[str] = frozenset()
     secret_hosts: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    person_hosts: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 class Connection:
@@ -83,7 +91,9 @@ class Connection:
         authority: Authority | None,
         gate: Callable[[], bool] | None = None,
         permit: Permit | None = None,
+        person: PersonToken | None = None,
     ) -> None:
+        self._person = person
         self._gate = gate
         self._permit = permit
         self._spec = spec
@@ -108,7 +118,7 @@ class Connection:
         if self._gate is not None and not self._gate():
             raise EgressError("permission_denied", name)
         if self._permit is not None and not await self._permit(
-            self._spec.host, self._spec.secret_purpose
+            self._spec.host, self._spec.secret_purpose, self._spec.person_audience
         ):
             raise EgressError("permission_denied", name)
         if method not in self._spec.methods:
@@ -134,13 +144,17 @@ class Connection:
         outcome: int | str = "egress_failed"
         cancelled = False
         try:
+            if self._spec.person_audience is not None:
+                # Recorded first: getting the token may itself call another service.
+                token = await self._person_token(self._spec.person_audience, started)
+                sent = {**sent, "Authorization": f"Bearer {token}"}
             raw = await self._transport.send(
                 host=self._spec.host,
                 method=method,
                 target=target,
                 headers=sent,
                 body=body,
-                timeout_ms=self._timeout,
+                timeout_ms=self._remaining(started),
                 max_bytes=self._bytes,
             )
             outcome = self._check(raw)
@@ -193,6 +207,34 @@ class Connection:
             sent["Authorization"] = "Bearer " + await self._credential(purpose)
         return sent
 
+    def _remaining(self, started: float) -> int:
+        """The milliseconds left to send in. Getting a person's token counts against the
+        connection's one deadline, and once that has passed nothing more is attempted."""
+        if self._spec.person_audience is None:
+            return self._timeout
+        left = self._timeout - math.ceil((time.monotonic() - started) * 1000)
+        if left <= 0:
+            raise EgressError("egress_limit", self._spec.id)
+        return left
+
+    async def _person_token(self, audience: str, started: float) -> str:
+        """The person's token for this host, or a refusal. Never a secret, never the
+        application's own credential."""
+        token, left = None, self._remaining(started)
+        if self._person is not None:
+            try:
+                async with asyncio.timeout(left / 1000):
+                    token = await self._person(audience, self._spec.host)
+            except TimeoutError:
+                raise EgressError("egress_limit", self._spec.id) from None
+            except Exception:
+                raise EgressError("egress_failed", self._spec.id) from None
+        if token is None:
+            raise EgressError("permission_denied", self._spec.id)
+        if not TOKEN.fullmatch(token):
+            raise EgressError("egress_failed", self._spec.id)
+        return token
+
     async def _credential(self, purpose: str) -> str:
         if self._secrets is None:
             raise EgressError("egress_failed", self._spec.id)
@@ -242,9 +284,10 @@ def create_egress(
     authority: Authority | None = None,
     gate: Callable[[], bool] | None = None,
     permit: Permit | None = None,
+    person: PersonToken | None = None,
 ) -> Egress:
-    """Admit the declarations: refuse unapproved hosts, a secret not approved for its host,
-    and a missing secrets capability."""
+    """Admit the declarations: refuse unapproved hosts, a secret or a person's token not
+    approved for its host, and a missing source for either."""
     caps = caps or Caps()
     for spec in specs:
         if spec.host not in caps.approved_hosts:
@@ -254,7 +297,14 @@ def create_egress(
             raise EgressError("capability_unavailable", spec.id)
         if spec.secret_purpose is not None and secrets is None:
             raise EgressError("capability_unavailable", spec.id)
+        audience = spec.person_audience
+        if audience is not None and (
+            person is None or spec.host not in caps.person_hosts.get(audience, ())
+        ):
+            raise EgressError("capability_unavailable", spec.id)
     return Egress({
-        spec.id: Connection(spec, transport, caps, secrets, authority, gate, permit)
+        spec.id: Connection(
+            spec, transport, caps, secrets, authority, gate, permit, person
+        )
         for spec in specs
     })

@@ -37,6 +37,7 @@ class ConnectionSpec:
     secret_purpose: str | None = None
     timeout_ms: int | None = None
     response_bytes: int | None = None
+    person_audience: str | None = None
 
 
 @dataclass(frozen=True)
@@ -77,31 +78,36 @@ def _spec(item: object) -> ConnectionSpec:
     if not valid:
         raise EgressError("invalid_requirement")
     timeout, size = _limits(item.get("limits"))
+    kind, name = _auth(item.get("auth"))
     return ConnectionSpec(
         str(ident),
         str(host),
         frozenset(str(method) for method in methods),
-        _purpose(item.get("auth")),
+        name if kind == "secret" else None,
         timeout,
         size,
+        name if kind == "person" else None,
     )
 
 
-def _purpose(auth: object) -> str | None:
+AUTH = {"secret": "purpose", "person": "audience"}
+
+
+def _auth(auth: object) -> tuple[str | None, str | None]:
+    """Which credential the host adds, and its name: a secret's purpose or the audience of
+    the signed-in person's token."""
     if auth is None:
-        return None
-    secret = auth.get("secret") if isinstance(auth, Mapping) else None
-    if not isinstance(auth, Mapping) or not isinstance(secret, Mapping):
+        return None, None
+    if not isinstance(auth, Mapping) or len(auth) != 1:
         raise EgressError("invalid_requirement")
-    purpose = secret.get("purpose")
-    if (
-        not isinstance(purpose, str)
-        or SLUG.fullmatch(purpose) is None
-        or set(auth) != {"secret"}
-        or set(secret) != {"purpose"}
-    ):
+    ((kind, value),) = auth.items()
+    field = AUTH.get(kind) if isinstance(kind, str) else None
+    if field is None or not isinstance(value, Mapping) or set(value) != {field}:
         raise EgressError("invalid_requirement")
-    return purpose
+    name = value[field]
+    if not isinstance(name, str) or SLUG.fullmatch(name) is None:
+        raise EgressError("invalid_requirement")
+    return kind, name
 
 
 def _limits(limits: object) -> tuple[int | None, int | None]:

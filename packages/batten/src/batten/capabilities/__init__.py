@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 
 from batten.agent import check_aliases
 from batten.browser import Browser
-from batten.contracts import ExecutionScope
+from batten.contracts import Actor, ExecutionScope
 from batten.governed import Catalog, GovernedError, parse_statements
 from batten.governed import parse_settings as parse_governed
 from batten.graph import (
@@ -42,7 +42,6 @@ from batten.network.egress import Authority as EgressAuthority
 from batten.network.egress import (
     Egress,
     EgressError,
-    create_egress,
     parse_connections,
 )
 from batten.notify import (
@@ -101,6 +100,7 @@ from ._bindings import (
     ModelBindingConfig,
     NotifyBindingConfig,
     OntologyBindingConfig,
+    PersonTokens,
     RealtimeBindingConfig,
     SecretsBinding,
     StorageBindingConfig,
@@ -444,6 +444,7 @@ class HostCapabilities:
             secrets,
             EgressAudit(scope, self._capture),
             lambda: self._gate.scope_active(scope),
+            scope.principal,
         )
 
     def _connections(
@@ -451,18 +452,11 @@ class HostCapabilities:
         secrets: Secrets | None,
         authority: EgressAuthority | None,
         gate: Callable[[], bool],
+        actor: Actor | None = None,
     ) -> Egress:
-        binding = self._egress_binding
-        if binding is None:
-            return Egress({})
-        return create_egress(
-            self._specs,
-            binding.transport,
-            binding.caps,
-            secrets,
-            authority,
-            gate,
-            self.permissions.egress_permit,
+        permit = self.permissions.egress_permit
+        return builders.egress(
+            self._specs, self._egress_binding, secrets, authority, gate, permit, actor
         )
 
 
@@ -488,6 +482,7 @@ __all__ = [
     "ModelBindingConfig",
     "NotifyBindingConfig",
     "OntologyBindingConfig",
+    "PersonTokens",
     "RealtimeBindingConfig",
     "ScopeGate",
     "SecretsBinding",

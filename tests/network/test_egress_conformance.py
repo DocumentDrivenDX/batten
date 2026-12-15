@@ -195,7 +195,7 @@ async def test_the_connection_uses_port_443_and_closes():
 async def test_revoked_host_and_pairing_stop_the_next_request():
     live = {"host": True, "pair": True}
 
-    async def permit(host, purpose):
+    async def permit(host, purpose, audience):
         return live["host"] and (purpose is None or live["pair"])
 
     net = Net()

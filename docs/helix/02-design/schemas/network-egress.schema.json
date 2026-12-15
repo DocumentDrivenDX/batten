@@ -19,7 +19,26 @@
         "uniqueItems": true,
         "items": {"enum": ["GET", "POST", "PUT", "PATCH", "DELETE"]}
       },
-      "auth": {"$ref": "secrets.schema.json#/$defs/secretReference"},
+      "auth": {
+        "oneOf": [
+          {"$ref": "secrets.schema.json#/$defs/secretReference"},
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["person"],
+            "properties": {
+              "person": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["audience"],
+                "properties": {
+                  "audience": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$"}
+                }
+              }
+            }
+          }
+        ]
+      },
       "limits": {
         "type": "object",
         "additionalProperties": false,
