@@ -165,9 +165,10 @@ headers. It has not run as an App.
 
 ### Act as the signed-in person on Databricks
 
-The host holds the person's forwarded token until the whole response is sent, and for at most 15
-minutes. It stops 30 seconds before the token says it expires. Set `BATTEN_PERSON_TOKEN_SECONDS`
-(1 to 3600) to change the limit. Work that outlives the request cannot use the token.
+The host holds the person's forwarded token until it sends the last part of the response or sees
+that the client has left, and for at most 15 minutes. It stops 30 seconds before the token says it expires. Set `BATTEN_PERSON_TOKEN_SECONDS`
+(1 to 3600) to change the limit. A background task, which runs
+after the response, cannot use the token.
 
 Databricks gives an App a person's token only for the user API scopes the App declares:
 

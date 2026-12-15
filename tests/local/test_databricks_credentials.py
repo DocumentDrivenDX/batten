@@ -22,6 +22,8 @@ from batten.hosting.databricks.identity import (
     ForwardedCredentials,
     TokenVault,
 )
+from starlette.background import BackgroundTask
+from starlette.responses import Response
 
 TOKEN = "fabricated-person-token"
 HOST = "batten-test.example.databricksapps.com"
@@ -128,13 +130,19 @@ def gated(app: Any, clock: Clock) -> RequestGate:
     return RequestGate(app, identities, HOST, f"https://{HOST}", lambda: None, {})
 
 
-async def get(app: Any, name: str, number: str, token: str) -> None:
+async def get(
+    app: Any, name: str, number: str, token: str, broken: bool = False
+) -> None:
+    incoming = iter([{"type": "http.request", "body": b"", "more_body": False}])
+
     async def receive() -> dict[str, Any]:
-        return {"type": "http.request", "body": b"", "more_body": False}
+        return next(incoming, {"type": "http.disconnect"})
 
     async def send(message: MutableMapping[str, Any]) -> None:
         if message["type"] == "http.response.start":
             assert message["status"] == 200
+        elif broken:
+            raise OSError("fabricated: the client has gone")
 
     pairs = {
         "x-forwarded-email": f"{name}@example.org",
@@ -209,6 +217,74 @@ async def test_a_client_that_leaves_ends_the_hold() -> None:
     assert await tasks[0] is None
 
 
+@pytest.mark.parametrize(
+    "last",
+    [
+        {"type": "http.response.body", "body": b"x"},
+        {"type": "http.response.zerocopysend", "file": 1},
+        {"type": "http.response.pathsend", "path": "/fabricated"},
+    ],
+)
+async def test_work_after_the_response_does_not_have_the_token(
+    last: dict[str, Any],
+) -> None:
+    held = ForwardedCredentials()
+    seen: list[str | None] = []
+
+    async def respond(scope: Any, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"x", "more_body": True})
+        seen.append(await held.credential(PERSON))
+        await send(last)
+        seen.append(await held.credential(PERSON))
+
+    await get(gated(respond, Clock()), "ana", "123@456", "token-ana")
+    assert seen == ["token-ana", None]
+
+
+async def test_a_background_task_of_a_response_does_not_have_the_token() -> None:
+    held = ForwardedCredentials()
+    seen: list[str | None] = []
+
+    async def note() -> None:
+        seen.append(await held.credential(PERSON))
+
+    async def respond(scope: Any, receive: Any, send: Any) -> None:
+        await note()
+        await Response("x", background=BackgroundTask(note))(scope, receive, send)
+
+    await get(gated(respond, Clock()), "ana", "123@456", "token-ana")
+    assert seen == ["token-ana", None]
+
+
+async def test_a_client_seen_to_leave_ends_the_hold() -> None:
+    held = ForwardedCredentials()
+    seen: list[str | None] = []
+
+    async def listen(scope: Any, receive: Any, send: Any) -> None:
+        assert (await receive())["type"] == "http.request"
+        seen.append(await held.credential(PERSON))
+        assert (await receive())["type"] == "http.disconnect"
+        seen.append(await held.credential(PERSON))
+
+    await get(gated(listen, Clock()), "ana", "123@456", "token-ana")
+    assert seen == ["token-ana", None]
+
+
+async def test_a_send_that_fails_ends_the_hold() -> None:
+    held = ForwardedCredentials()
+    seen: list[str | None] = []
+
+    async def stream(scope: Any, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        with pytest.raises(OSError, match="fabricated"):
+            await send({"type": "http.response.body", "body": b"", "more_body": True})
+        seen.append(await held.credential(PERSON))
+
+    await get(gated(stream, Clock()), "ana", "123@456", "token-ana", broken=True)
+    assert seen == [None]
+
+
 def test_the_scope_report_says_what_the_token_lacks() -> None:
     credentials = ForwardedCredentials()
     purposes = ("governed", "files", "model")
@@ -241,10 +317,17 @@ def test_the_scope_report_says_what_the_token_lacks() -> None:
 
 def test_the_report_covers_only_what_the_release_uses() -> None:
     def uses(settings: set[str], **bindings: object) -> set[str]:
-        given = SimpleNamespace(governed=None, storage=None) if bindings else None
+        given = (
+            SimpleNamespace(governed=None, storage=None, model=None)
+            if bindings
+            else None
+        )
         for name, value in bindings.items():
             setattr(given, name, value)
-        release = SimpleNamespace(settings=dict.fromkeys(settings))
+        release = SimpleNamespace(
+            settings=dict.fromkeys(settings)
+            | ({"model": {"aliases": [{"id": "draft"}]}} if "model" in settings else {})
+        )
         return set(person_purposes(cast(Any, release), cast(Any, given)))
 
     def stores(mode: str) -> object:
@@ -256,6 +339,15 @@ def test_the_report_covers_only_what_the_release_uses() -> None:
     assert uses({"governed_data"}, governed=object()) == {"governed"}
     assert uses(set(), governed=object(), storage=stores("app")) == set()
     assert uses(set(), storage=stores("person")) == {"files"}
+
+    def aliases(**identities: str) -> object:
+        bound = {k: SimpleNamespace(identity=v) for k, v in identities.items()}
+        return SimpleNamespace(aliases=bound)
+
+    assert uses({"model"}, model=aliases(draft="caller")) == {"model"}
+    assert uses({"model"}, model=aliases(draft="application", other="caller")) == set()
+    assert uses(set(), model=aliases(draft="caller")) == set()
+    assert uses({"model"}, governed=object()) == set()
 
 
 def test_the_operator_sets_the_ceiling(monkeypatch: pytest.MonkeyPatch) -> None:

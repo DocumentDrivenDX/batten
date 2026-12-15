@@ -100,7 +100,7 @@ address or credential.
 Rule 1 uses the signed-in person's own platform token. Two more uses need the person's identity, and both are designed, not built: a token for another service, and a database login of the person's own.
 
 **The hold.** The host holds a person's forwarded token for the request that brought it, for that person only, and drops it when the request ends. A streamed response can be long, so the hold lasts until the earliest of:
-- the end of the response, or the client leaving;
+- the last part of the response being handed over, or the host seeing that the client has left. A background task that runs after the response does not have the token;
 - 30 seconds before the token says it expires. The host reads the `exp` claim without verifying it, and only to shorten the hold;
 - the operator's ceiling: `BATTEN_PERSON_TOKEN_SECONDS`, 900 by default and 3600 at most.
 

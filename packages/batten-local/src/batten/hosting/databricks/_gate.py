@@ -14,6 +14,38 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from .identity import TOKEN_HEADER, UNVERIFIED, DatabricksPersonIdentities
 
 NO_STORE = {"cache-control": "no-store", "x-content-type-options": "nosniff"}
+BODIES = {"http.response.body", "http.response.zerocopysend"}
+
+
+def _until_sent(send: Send, end: Callable[[], None]) -> Send:
+    """`send` that calls `end` before the last part of a response, or when sending fails."""
+
+    async def sending(message: Message) -> None:
+        kind = message["type"]
+        more = kind != "http.response.pathsend" and (
+            kind not in BODIES or message.get("more_body", False)
+        )
+        if not more:
+            end()
+        try:
+            await send(message)
+        except BaseException:
+            end()
+            raise
+
+    return sending
+
+
+def _until_gone(receive: Receive, end: Callable[[], None]) -> Receive:
+    """`receive` that calls `end` when it reports that the client has left."""
+
+    async def receiving() -> Message:
+        message = await receive()
+        if message["type"] == "http.disconnect":
+            end()
+        return message
+
+    return receiving
 
 
 class RequestGate:
@@ -26,7 +58,8 @@ class RequestGate:
     the record.
 
     An admitted request carries the person as `request.state.actor` and no longer carries the
-    token header. The token is held for that person until the whole response has been sent.
+    token header. The token is held for that person until the last part of the response is
+    handed over, or the client is seen to have left. Work after that does not have it.
     A WebSocket is refused: nothing checks a message on one after it opens."""
 
     def __init__(
@@ -112,9 +145,13 @@ class RequestGate:
         try:
             with (
                 correlated(request.headers.getlist("traceparent")),
-                self._identities.vault.hold(actor, token),
+                self._identities.vault.hold(actor, token) as end,
             ):
-                await self._app({**scope, "headers": kept}, receive, sending)
+                await self._app(
+                    {**scope, "headers": kept},
+                    _until_gone(receive, end),
+                    _until_sent(sending, end),
+                )
         except (ValueError, RecursionError):
             if started or not self._invalid_as_400:
                 raise

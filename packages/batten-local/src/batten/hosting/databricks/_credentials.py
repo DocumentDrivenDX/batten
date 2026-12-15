@@ -99,9 +99,10 @@ _HELD: ContextVar[_Hold | None] = ContextVar("batten_forwarded_token", default=N
 class TokenVault:
     """Holds the signed-in person's token for one request, for that person only.
 
-    The hold lives in the request's context, whichever vault made it, so concurrent requests, including two from the same
-    person, never see each other's token. It ends at the earliest of: the end of the request,
-    30 seconds before the token says it expires, and `ceiling_seconds`. There is no table to
+    The hold lives in the request's context, whichever vault made it, so concurrent requests,
+    including two from the same person, never see each other's token. It ends at the earliest
+    of: the end of the response, 30 seconds before the token says it expires, and
+    `ceiling_seconds`. There is no table to
     bound and no reference to leak: the token is never placed on an `Actor`, an operation
     input, an audit frame or a log line, and the repr shows nothing."""
 
@@ -116,15 +117,20 @@ class TokenVault:
         self._ceiling, self._clock, self._wall = ceiling_seconds, clock, wall
 
     @contextmanager
-    def hold(self, actor: Actor, token: str | None) -> Generator[None]:
-        """Hold `token` for `actor` until the block ends. No token, no hold."""
+    def hold(self, actor: Actor, token: str | None) -> Generator[Callable[[], None]]:
+        """Hold `token` for `actor` until the block ends, or until the yielded function is
+        called. No token, no hold."""
         held = None if token is None else self._new(actor, token)
-        marker = _HELD.set(held)
-        try:
-            yield
-        finally:
+
+        def end() -> None:
             if held is not None:
                 held.token = None
+
+        marker = _HELD.set(held)
+        try:
+            yield end
+        finally:
+            end()
             _HELD.reset(marker)
 
     def _new(self, actor: Actor, token: str) -> _Hold:
