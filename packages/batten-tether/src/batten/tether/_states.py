@@ -23,7 +23,16 @@ from ._tools import InvokingHost
 
 
 class StateUnavailable(Exception):
-    """A fact raised, timed out or returned a non-boolean; the step fails closed."""
+    """A fact raised (`fact_error`), ran out of time (`fact_timeout`) or returned a
+    non-boolean (`fact_invalid`); the step fails closed. `audit` names the fact and cause."""
+
+    def __init__(self, fact: str, cause: str = "fact_error") -> None:
+        super().__init__(fact)
+        self.fact, self.cause = fact, cause
+
+    @property
+    def audit(self) -> str:
+        return f"state_unavailable fact={self.fact} cause={self.cause}"
 
 
 @dataclass(frozen=True)
@@ -80,12 +89,13 @@ class States:
 
     async def _fact(self, name: str, context: FactContext) -> bool:
         try:
-            async with asyncio.timeout(self._timeout):
+            async with asyncio.timeout(self._timeout) as budget:
                 value = await self._facts[name](context)
         except Exception:
-            raise StateUnavailable(name) from None
+            reason = "fact_timeout" if budget.expired() else "fact_error"
+            raise StateUnavailable(name, reason) from None
         if type(value) is not bool:
-            raise StateUnavailable(name)
+            raise StateUnavailable(name, "fact_invalid")
         return value
 
     async def resolve(

@@ -117,10 +117,10 @@ class BattenProvider:
             state = await self._states.resolve(
                 agent, credential.actor, session.id, session.held
             )
-        except StateUnavailable:
+        except StateUnavailable as error:
             self._step[session.id] = frozenset(t.name for t in agent.tools)
             await self._audit(
-                credential, f"agent:refusal:{agent.id}", session.id, "state_unavailable"
+                credential, f"agent:refusal:{agent.id}", session.id, error.audit
             )
             raise
         self._step[session.id] = frozenset(t.name for t in agent.tools) - set(
@@ -157,13 +157,17 @@ class BattenProvider:
             return None
         agent, credential = bound
         entry = agent.tool(call.name)
-        reason = await self._call_refusal(agent, credential, session, call, entry)
+        try:
+            reason = await self._call_refusal(agent, credential, session, call, entry)
+            audit = reason
+        except StateUnavailable as error:
+            reason, audit = "state_unavailable", error.audit
         if reason is not None:
             await self._audit(
                 credential,
                 f"agent:refusal:{agent.id}",
                 session.id,
-                f"{reason} tool={call.name}",
+                f"{audit} tool={call.name}",
             )
             return Refusal(reason=f"x.batten.{reason}")
         return None
@@ -182,12 +186,9 @@ class BattenProvider:
         if not await self._guard(f"agent:tool:{agent.id}:{operation}"):
             return "permission_unbound"
         if agent.states and self._states is not None:
-            try:
-                state = await self._states.resolve(
-                    agent, credential.actor, session.id, session.held
-                )
-            except StateUnavailable:
-                return "state_unavailable"
+            state = await self._states.resolve(
+                agent, credential.actor, session.id, session.held
+            )
             if call.name not in state.tools:
                 return "state_tool_not_offered"
         return await self._application(agent, credential, session, call, operation)

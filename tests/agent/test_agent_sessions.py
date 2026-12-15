@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable
 
@@ -308,7 +309,10 @@ async def test_a_failing_fact_ends_the_step_and_offers_no_tool() -> None:
         result = await (await client.send(session.id, "hello")).result()
     assert result.stop_reason != "final"
     assert model.requests == [] and desk.calls == []
-    assert any(f[3] == "state_unavailable" for f in frames.items)
+    assert any(
+        f[3] == "state_unavailable fact=awaiting_me cause=fact_error"
+        for f in frames.items
+    )
 
 
 async def test_audit_frames_carry_no_message_argument_or_result_text() -> None:
@@ -401,3 +405,26 @@ async def test_the_runtime_caps_requests_at_the_declared_alias() -> None:
         session = await client.create(spec="desk-assistant")
         await (await client.send(session.id, "hello")).result()
     assert model.requests[0].max_output_tokens == 16
+
+
+async def test_a_fact_that_runs_out_of_time_is_audited_as_a_timeout() -> None:
+    from batten.agent import parse_agents
+    from batten.tether import StateUnavailable
+    from batten.tether._states import States
+
+    async def stalled(context: FactContext) -> bool:
+        await asyncio.Event().wait()
+        return True
+
+    async def own_timeout(context: FactContext) -> bool:
+        raise TimeoutError
+
+    host = await desk_host(Desk(), Frames(), ["alex"])
+    (agent,) = parse_agents(SETTINGS)
+    for fact, cause in ((stalled, "fact_timeout"), (own_timeout, "fact_error")):
+        states = States(host, (), {"awaiting_me": fact}, 0.01)
+        with pytest.raises(StateUnavailable) as refused:
+            await states.resolve(agent, ALEX, "s", {})
+        assert (
+            refused.value.audit == f"state_unavailable fact=awaiting_me cause={cause}"
+        )

@@ -226,7 +226,8 @@ async def test_a_session_turn_and_replay_through_the_mounted_api(
     )
     assert status == 202, accepted
     result = None
-    for _ in range(100):
+    deadline = asyncio.get_running_loop().time() + 60  # past the 20 s fact budget
+    while asyncio.get_running_loop().time() < deadline:
         status, result = await blake.json("GET", accepted["result_url"])
         if result is not None:
             break

@@ -10,26 +10,26 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import Any
-
-from psycopg import AsyncConnection, sql
-from psycopg_pool import AsyncConnectionPool
+from typing import TYPE_CHECKING, Any, LiteralString
 
 from tether.client import Actor
-from tether.client.postgres import PostgresResources, StorageLimits, migrate
 
+if TYPE_CHECKING:
+    from psycopg import AsyncConnection
+    from psycopg_pool import AsyncConnectionPool
+
+    from tether.client.postgres import PostgresResources, StorageLimits
+
+# psycopg comes with the `postgres` extra, and `tether.client.postgres` loads it too, so both
+# are imported only when a store is used.
 DEFAULT_SCHEMA = "batten_agent"
 STORE_ACTOR = Actor(id="batten-agent-store")
 NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
-
-
-GRANTS = (
-    sql.SQL("GRANT USAGE ON SCHEMA {schema} TO {role}"),
-    sql.SQL(
-        "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} TO {role}"
-    ),
-    sql.SQL("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {schema} TO {role}"),
-    sql.SQL("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {schema} TO {role}"),
+GRANTS: tuple[LiteralString, ...] = (
+    "GRANT USAGE ON SCHEMA {schema} TO {role}",
+    "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} TO {role}",
+    "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {schema} TO {role}",
+    "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {schema} TO {role}",
 )
 
 
@@ -41,6 +41,8 @@ def _name(value: str, what: str) -> str:
 
 @asynccontextmanager
 async def _pool(conninfo: str, size: int) -> AsyncGenerator[AsyncConnectionPool[Any]]:
+    from psycopg_pool import AsyncConnectionPool
+
     pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
         conninfo, min_size=0, max_size=size, open=False, timeout=5
     )
@@ -69,6 +71,8 @@ async def provision_agent_store(
 ) -> None:
     """Run as the provisioning identity: migrate Tether's schema (idempotent) and grant the
     runtime role the use of its tables and sequences, nothing more."""
+    from tether.client.postgres import migrate
+
     schema, role = _name(schema, "schema"), _name(runtime_role, "role")
     async with _pool(conninfo, 2) as pool:
         await migrate(_source(pool), actor=STORE_ACTOR, schema=schema, limits=limits)
@@ -77,9 +81,11 @@ async def provision_agent_store(
 
 
 async def _grant(connection: AsyncConnection[Any], schema: str, role: str) -> None:
+    from psycopg import sql
+
     names = {"schema": sql.Identifier(schema), "role": sql.Identifier(role)}
     for statement in GRANTS:
-        await connection.execute(statement.format(**names))
+        await connection.execute(sql.SQL(statement).format(**names))
     await connection.commit()
 
 
@@ -93,6 +99,8 @@ async def agent_store(
 ) -> AsyncGenerator[PostgresResources]:
     """Run as the runtime role: open the provisioned store, verifying its revision; it never
     migrates. Pass `resources.storage` as `AgentBindingConfig.storage`."""
+    from tether.client.postgres import PostgresResources
+
     schema = _name(schema, "schema")
     async with _pool(conninfo, pool_size) as pool:
         resources = await PostgresResources.open(

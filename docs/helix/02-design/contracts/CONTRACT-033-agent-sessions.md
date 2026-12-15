@@ -145,7 +145,8 @@ A state is a stage of the conversation. While it holds, its tools and its prompt
 - A fact must finish within the binding's fact timeout (`AgentBindingConfig.fact_timeout_seconds`,
   default 2 seconds), itself inside Tether's hook timeout.
 - A fact that raises, times out, or returns a non-boolean fails the step closed:
-  `x.batten.provider_error` in Tether, `state_unavailable` in audit. Before a dispatch it
+  `x.batten.provider_error` in Tether, `state_unavailable` in audit, with the fact's name and
+  its cause (`fact_timeout`, `fact_error` or `fact_invalid`). Before a dispatch it
   refuses the call `x.batten.state_unavailable`.
 - A fact reads only the held scope and read-only queries; it does not see the session's
   messages or tool results.
@@ -183,7 +184,8 @@ the state hooks. With states, a call rerun on resume is gated by the state at th
   `batten.tether.provision_agent_store(conninfo, runtime_role=...)` runs as the provisioning
   identity: it migrates Tether's schema and grants the runtime role the use of its tables,
   sequences and functions. `batten.tether.agent_store(conninfo)` runs as the runtime role and
-  only opens and verifies the store. Recovery runs as the runtime role.
+  only opens and verifies the store. Both need the wheel's `postgres` extra; the base install has
+  the in-memory store and imports no PostgreSQL driver. Recovery runs as the runtime role.
 - A host with more than one instance must use a store with fenced leases.
 - Tether's in-memory store is for tests, and for a host that declares itself single-process and
   volatile. `AgentBindingConfig.storage` is the store (`tether.client.postgres.PostgresResources`

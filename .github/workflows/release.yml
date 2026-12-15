@@ -79,6 +79,8 @@ jobs:
           path: dist
       - name: Fresh-venv install of the built wheels and the README quickstart
         run: python scripts/smoke_install.py dist
+      - name: An agent turn on the Tether wheel without its postgres extra
+        run: python scripts/smoke_tether.py dist
 
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
