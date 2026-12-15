@@ -48,8 +48,15 @@ class Credentials(Protocol):
 
 
 class Authority(Protocol):
+    """Allows and audits each operation.
+
+    An authority backed by live grants also implements
+    `granted(operation) -> Mapping | None`: the approved params, which the catalog holds
+    a source's columns to, or None when no ledger is bound. It refuses rather than
+    answer None when a ledger is bound and the params cannot be read.
+    """
+
     async def check(self, operation: str) -> None: ...
-    async def granted(self, operation: str) -> Mapping[str, object] | None: ...
     async def observe(self, operation: str, outcome: str, mutation: bool) -> None: ...
 
 
@@ -224,9 +231,10 @@ class Catalog:
     async def _approved(self, spec: SourceSpec) -> SourceSpec:
         """The source with only the columns its live grant covers. No columns means every
         column only where the declaration and the grant both say so."""
-        if self._authority is None:
+        ask = getattr(self._authority, "granted", None)
+        if ask is None:
             return spec
-        params = await self._authority.granted(f"governed:read:{spec.id}")
+        params = await cast(Any, ask)(f"governed:read:{spec.id}")
         if params is None:
             return spec
         granted = params.get("columns")
@@ -355,11 +363,13 @@ class Catalog:
     async def _run(
         self, name: str, mutation: bool, call: Callable[[], Awaitable[T]]
     ) -> T:
-        outcome = "ok"
+        outcome = "unavailable"  # what an error that is not a refusal is recorded as
         try:
             if self._authority is not None:
                 await self._authority.check(name)
-            return await call()
+            found = await call()
+            outcome = "ok"
+            return found
         except GovernedError as error:
             outcome = error.code
             raise

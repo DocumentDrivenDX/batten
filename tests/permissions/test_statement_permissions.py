@@ -9,8 +9,17 @@ from batten.capabilities import (
     PermissionBindingConfig,
     permission_drafts,
 )
+from batten.capabilities._authority import PermissionGate, ScopeAuthority
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
-from batten.governed import GovernedError, Result, source, statement
+from batten.governed import (
+    GovernedError,
+    Result,
+    create_catalog,
+    parse_settings,
+    parse_statements,
+    source,
+    statement,
+)
 from batten.governed.sqlite import SqliteCatalog
 from batten.permissions import Approver, Ledger, Policy
 from batten.permissions.sqlite import SqliteEventStore
@@ -178,3 +187,75 @@ async def test_a_grant_narrowed_to_no_columns_reads_nothing(tmp_path):
 async def test_a_source_declared_without_columns_keeps_them_all(tmp_path):
     ctx = await narrowed(tmp_path, [], declared=())
     assert (await statement(ctx, "recent").run()).columns == ("id", "amount")
+
+
+class Legacy:
+    """An authority written before `granted` existed."""
+
+    def __init__(self):
+        self.frames = []
+
+    async def check(self, operation):
+        return None
+
+    async def observe(self, operation, outcome, mutation):
+        self.frames.append((operation, outcome))
+
+
+def catalog_with(authority, platform):
+    declared = settings("SELECT * FROM {orders} AS o")["governed_data"]
+    return create_catalog(
+        parse_settings(declared),
+        platform,
+        Tokens(),
+        Actor("sam"),
+        authority,
+        parse_statements(declared),
+    )
+
+
+async def test_an_authority_with_only_check_and_observe_still_works():
+    legacy, platform = Legacy(), Platform()
+    catalog = catalog_with(legacy, platform)
+    await catalog.source("orders").query(["id"])
+    await catalog.statement("recent").run()
+    assert platform.calls == 2
+    assert legacy.frames == [
+        ("governed:read:orders", "ok"),
+        ("governed:statement:recent", "ok"),
+    ]
+
+
+async def test_an_unexpected_error_is_not_recorded_as_ok():
+    class Broken(Legacy):
+        async def granted(self, operation):
+            raise RuntimeError("fabricated")
+
+    broken, platform = Broken(), Platform()
+    with pytest.raises(RuntimeError):
+        await catalog_with(broken, platform).source("orders").query(["id"])
+    assert broken.frames == [("governed:read:orders", "unavailable")]
+    assert platform.calls == 0
+
+
+async def test_a_ledger_backed_host_refuses_when_live_params_cannot_be_read():
+    class StatusOnly:
+        async def allowed(self, operation):
+            return True
+
+    class Unreadable(StatusOnly):
+        async def params(self, operation):
+            return None
+
+    scope = ExecutionScope(ArtifactRef("a", "d"), Actor("sam"), "req-1", 10**9, "l")
+    for guard in (StatusOnly(), Unreadable()):
+        platform = Platform()
+        authority = ScopeAuthority(
+            PermissionGate(Gate(), guard), scope, Capture(), GovernedError
+        )
+        catalog = catalog_with(authority, platform)
+        with pytest.raises(GovernedError, match="permission_denied"):
+            await catalog.source("orders").query(["id"])
+        with pytest.raises(GovernedError, match="permission_denied"):
+            await catalog.statement("recent").run()
+        assert platform.calls == 0
