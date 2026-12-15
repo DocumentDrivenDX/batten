@@ -9,6 +9,8 @@ dev = ["ruff==0.17.3", "ty==1.0.0", "pytest==9.2.0", "pytest-asyncio==1.4.1.post
 
 [tool.uv]
 package = false
+# pgserver-pg18 has wheels for these alone, so the lock holds no others.
+environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
 find-links = ["https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2"]
 
 [tool.uv.workspace]
