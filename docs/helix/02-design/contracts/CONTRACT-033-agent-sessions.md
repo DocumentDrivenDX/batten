@@ -289,9 +289,9 @@ Tether keeps only its fixed policy reasons, so a policy refusal reads `policy_de
 `policy_unavailable` there. A provider refusal keeps the batten reason as `x.batten.<reason>`. The
 audit frame carries the batten reason either way.
 
-When the application declares resource entitlements (CONTRACT-035), batten is to install their
-check as this hook, ahead of the application's own (not built; `Host.invoke` already checks them). Otherwise resource rules belong to the
-application's hook and to its row policies.
+When the application declares resource entitlements (CONTRACT-035), batten runs their check ahead
+of the application's hook: the held scope at every gate, and at dispatch also the record the call
+names. Otherwise resource rules belong to the application's hook and to its row policies.
 
 ### Audit
 
@@ -331,7 +331,7 @@ returns an invalid slot, the call goes on and the frame lists `attributes` in `o
 | Agent not approved in the ledger, or the actor lacks a role | model step | `permission_unbound` or `role_denied` in audit; Tether `x.batten.provider_error` |
 | Tool not approved in the ledger | dispatch | `x.batten.permission_unbound` |
 | Tool not offered by the current state | dispatch | `x.batten.state_tool_not_offered` |
-| Application hook refuses a dispatch, or raises | dispatch | `x.batten.denied`, `x.batten.policy_unavailable` |
+| The entitlement check or the application hook refuses a dispatch, or fails | dispatch | `x.batten.denied`, `x.batten.policy_unavailable` |
 | Fact failed | step or dispatch | `state_unavailable` in audit; `x.batten.state_unavailable` at dispatch |
 | Turn already running | Tether | `turn_in_progress` |
 | Store unavailable at start | host | `capability_unavailable` |
