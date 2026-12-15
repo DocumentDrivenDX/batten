@@ -34,6 +34,11 @@ class UmfBatchTables:
     def operations(self) -> frozenset[str]:
         return self._operations
 
+    @property
+    def writes(self) -> frozenset[str]:
+        """What a person may never run. A declared read stays theirs, under their own rows."""
+        return self._declared.writes if self._declared else frozenset()
+
     def registry(self, bundle: Mapping[str, Any]) -> dict[str, str]:
         """UMF's batch registry for the installed model; empty without a declaration.
         Refuses a command the model does not declare, or declares as the other kind."""

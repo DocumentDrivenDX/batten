@@ -75,9 +75,7 @@ class LocalTables:
         self._session: AsyncSession | None = None
         self.metadata: dict[str, Any] = {}
         self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
-        self.provider = create_umf_provider(
-            self._native, authority, self.batch.operations
-        )
+        self.provider = create_umf_provider(self._native, authority, self.batch.writes)
 
     async def open(self) -> None:
         from umf_access.unified import SessionIdentity, observe_table_head_async
