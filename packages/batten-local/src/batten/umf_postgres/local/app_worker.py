@@ -89,6 +89,7 @@ class AppWorkerPostgres(AdmittedPostgres):
             command.value.get("max_bytes_per_action", 1_048_576),
         )
         self.clock: Callable[[], datetime] | None = None  # tests; else the database's
+        self.queries = frozenset({"snapshot"})  # and the actions bound as reads
         self.message_limits: Limits | None = (
             None  # the host's bounds; else the defaults
         )
@@ -139,10 +140,10 @@ class AppWorkerPostgres(AdmittedPostgres):
     async def invoke(self, call: OperationCall) -> OperationOutcome:
         if not self._accepts(call):
             return OperationOutcome("denied", call.key or "", {}, "FORBIDDEN")
-        read = call.operation == "snapshot"
-        if not read and call.operation not in self.command.value["operations"]:
+        read, snapshot = call.operation in self.queries, call.operation == "snapshot"
+        if not snapshot and call.operation not in self.command.value["operations"]:
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
-        if read and (call.phase != "invoke" or call.inputs):
+        if read and (call.phase != "invoke" or (snapshot and call.inputs)):
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
         if not read and (not call.key or call.phase not in {"invoke", "observe"}):
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
@@ -159,9 +160,7 @@ class AppWorkerPostgres(AdmittedPostgres):
         return call.actor.subject
 
     @contextmanager
-    def _session(
-        self, **options: Any
-    ) -> Generator[psycopg.Connection[Any], None, None]:
+    def session(self, **options: Any) -> Generator[psycopg.Connection[Any], None, None]:
         with psycopg.connect(self._uri, **options) as connection:
             yield connection
 
@@ -169,7 +168,7 @@ class AppWorkerPostgres(AdmittedPostgres):
         key = call.key or ""
         committing = False
         try:
-            with self._session(autocommit=True) as connection:
+            with self.session(autocommit=True) as connection:
                 if not read and call.phase != "observe":
                     # Before any snapshot exists: a SERIALIZABLE transaction that waits for
                     # this lock after its first query would work from a stale snapshot.
@@ -191,7 +190,7 @@ class AppWorkerPostgres(AdmittedPostgres):
                     if read:
                         reply = self._evaluate(connection, call)
                         if reply.effects or reply.messages:
-                            raise ValueError("snapshot returned a write")
+                            raise ValueError("a read returned a write")
                         found = result(key, reply.outcome, "snapshot")
                     else:
                         found = self._write(connection, call)
@@ -469,7 +468,7 @@ class AppWorkerPostgres(AdmittedPostgres):
             self.records,
             multi=self.multi,
             channels=self.channels,
-            snapshot=call.operation == "snapshot",
+            snapshot=call.operation in self.queries,
         )
 
     def _apply(

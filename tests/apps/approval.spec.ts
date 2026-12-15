@@ -45,7 +45,9 @@ test('approval desk native browser journey', async ({app, browser}) => {
   const own = (await api(blake, 'list', {})).result!;
   expect(own.rows.length > 0 && own.rows.every(row => row.owner === 'blake')).toBe(true);
   const pending = (await api(alex, 'list', {})).result!.rows.find(row => row.state === 'pending')!;
-  expect((await api(blake, 'decide', {id: pending.id, revision: pending.revision, decision: 'approved'}, randomUUID())).status).toBe('precondition_failed');
+  // Blake can no longer read it, so the host refuses before the desk runs (CONTRACT-035).
+  const refused = await api(blake, 'decide', {id: pending.id, revision: pending.revision, decision: 'approved'}, randomUUID());
+  expect([refused.status, refused.code]).toEqual(['denied', 'not_entitled']);
   expect((await api(alex, 'get', {id: pending.id})).result!.rows[0].state).toBe('pending');
   await app.stop();
   const originalHead = app.setHead('0'.repeat(64));
