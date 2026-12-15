@@ -14,7 +14,7 @@ import urllib.request
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from threading import Condition, Thread
+from threading import Condition, Lock, Thread
 from typing import cast
 from urllib.error import HTTPError
 from urllib.parse import unquote, urlsplit
@@ -191,8 +191,9 @@ class OtlpExport:
         self._dropped = {"traces": 0, "logs": 0}
         self._reported = {"traces": 0, "logs": 0}
         self._failing: dict[str, str | None] = {"traces": None, "logs": None}
-        self._ready = Condition()
-        self._closing = False
+        self._in_flight = {"traces": 0, "logs": 0}
+        self._ready, self._notes = Condition(), Lock()
+        self._closing = self._stopped = False
         self._thread: Thread | None = None
 
     def offer(self, frames: list[Frame]) -> None:
@@ -202,7 +203,8 @@ class OtlpExport:
         with self._ready:
             for frame in frames:
                 signal = "traces" if frame["type"] == "span" else "logs"
-                if self._closing or len(self._queues[signal]) >= QUEUE:
+                held = len(self._queues[signal]) + self._in_flight[signal]
+                if self._closing or held >= QUEUE:
                     self._dropped[signal] += 1
                 else:
                     self._queues[signal].append(frame)
@@ -212,31 +214,45 @@ class OtlpExport:
             self._ready.notify()
 
     def close(self) -> None:
-        """Try each remaining batch once within the request timeouts, then state the loss."""
+        """Try each remaining batch once within the request timeouts, then state the loss.
+
+        A post that outlasts the wait still belongs to the worker: it is stated as
+        `in_flight`, not as lost, and the worker writes how it ended."""
         with self._ready:
             self._closing = True
             self._ready.notify()
         if self._thread is not None:
             self._thread.join(4 * TIMEOUT_SECONDS)
-        for signal, queue in self._queues.items():
-            with self._ready:
+        with self._ready:
+            self._stopped = True
+            for signal, queue in self._queues.items():
                 self._dropped[signal] += len(queue)
                 queue.clear()
-            if self._dropped[signal] > self._reported[signal]:
-                self._report(signal, "stopped", self._failing[signal])
+            unsettled = [
+                signal
+                for signal in self._queues
+                if self._in_flight[signal]
+                or self._dropped[signal] > self._reported[signal]
+            ]
+        for signal in unsettled:
+            self._report(signal, "stopped", self._failing[signal])
 
     def _report(self, signal: str, status: str, code: str | None) -> None:
-        self._reported[signal] = self._dropped[signal]
-        frame: Frame = {
-            "type": "export",
-            "signal": signal,
-            "status": status,
-            "dropped": self._dropped[signal],
-        }
-        try:
-            self._note(frame if code is None else {**frame, "code": code})
-        except OSError:
-            pass  # required capture reports its own failure to the next call
+        with self._notes:  # a later line never states an earlier count
+            with self._ready:
+                self._reported[signal] = self._dropped[signal]
+                frame: Frame = {
+                    "type": "export",
+                    "signal": signal,
+                    "status": status,
+                    "dropped": self._dropped[signal],
+                }
+                if self._in_flight[signal]:
+                    frame["in_flight"] = self._in_flight[signal]
+            try:
+                self._note(frame if code is None else {**frame, "code": code})
+            except OSError:
+                pass  # required capture reports its own failure to the next call
 
     def _run(self) -> None:
         delay = self._interval
@@ -259,22 +275,36 @@ class OtlpExport:
                 # Gather a batch, or wait out a failing collector.
                 self._ready.wait_for(lambda: self._closing, timeout=delay)
 
+    def _take(self, signal: str) -> list[Frame]:
+        """Move the next batch out of the queue; only the worker settles it."""
+        with self._ready:
+            queue = self._queues[signal]
+            batch = [queue.popleft() for _ in range(min(BATCH, len(queue)))]
+            self._in_flight[signal] = len(batch)
+            return batch
+
+    def _settle(self, signal: str, batch: list[Frame], retry: bool, lost: int) -> bool:
+        """Put back what may be retried, or count what is lost. True once the host stopped."""
+        with self._ready:
+            self._in_flight[signal] = 0
+            if retry and not self._stopped:
+                self._queues[signal].extendleft(reversed(batch))
+            else:
+                self._dropped[signal] += len(batch) if retry else lost
+            return self._stopped
+
     def _drain(self, signal: str) -> bool:
         """Post this signal's queue. False when the collector should be tried again later."""
-        queue = self._queues[signal]
-        while queue:
-            with self._ready:
-                batch = [queue[index] for index in range(min(BATCH, len(queue)))]
+        while batch := self._take(signal):
             code, lost = self._post(signal, batch)
-            if code in {"unreachable", *(f"http_{status}" for status in RETRYABLE)}:
-                self._fail(signal, code)
+            retry = code in {"unreachable", *(f"http_{n}" for n in RETRYABLE)}
+            if self._settle(signal, batch, retry, lost):
+                self._report(signal, "stopped", code)
                 return False
-            with self._ready:
-                for _ in batch:
-                    queue.popleft()
-                self._dropped[signal] += lost
             if code is not None:
                 self._fail(signal, code)
+                if retry:
+                    return False
             elif (
                 self._failing[signal] is not None
                 or self._dropped[signal] > self._reported[signal]

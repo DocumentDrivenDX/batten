@@ -329,6 +329,60 @@ async def test_a_partial_success_counts_as_lost(
     assert notes and all(f["signal"] == "logs" for f in notes)
 
 
+def slow_export(
+    monkeypatch: pytest.MonkeyPatch, outcome: tuple[str | None, int]
+) -> tuple[_otlp.OtlpExport, list[dict[str, object]], threading.Event]:
+    """An export whose post outlasts the wait for it at shutdown."""
+    notes: list[dict[str, object]] = []
+    started, release = threading.Event(), threading.Event()
+    export = _otlp.OtlpExport(
+        _otlp.OtlpSettings("http://127.0.0.1:1"), "app-1", notes.append
+    )
+
+    def post(signal: str, batch: list[dict[str, object]]) -> tuple[str | None, int]:
+        started.set()
+        assert release.wait(10)
+        return outcome
+
+    monkeypatch.setattr(export, "_post", post)
+    monkeypatch.setattr(_otlp, "TIMEOUT_SECONDS", 0.01)
+    export.offer([{"type": "audit", "at_ns": 1}] * (_otlp.BATCH + 3))
+    assert started.wait(10)
+    return export, notes, release
+
+
+@pytest.mark.parametrize(
+    ("outcome", "lost"),
+    [((None, 0), 3), ((None, 2), 5), (("http_503", 0), 3 + _otlp.BATCH)],
+)
+def test_a_post_that_outlasts_shutdown_is_counted_once_and_by_its_own_result(
+    monkeypatch: pytest.MonkeyPatch, outcome: tuple[str | None, int], lost: int
+) -> None:
+    export, notes, release = slow_export(monkeypatch, outcome)
+    export.close()
+    stopped = {"type": "export", "signal": "logs", "status": "stopped"}
+    assert notes == [{**stopped, "dropped": 3, "in_flight": _otlp.BATCH}]
+    release.set()
+    assert export._thread is not None
+    export._thread.join(10)
+    assert not export._thread.is_alive()
+    code = {} if outcome[0] is None else {"code": outcome[0]}
+    assert notes[1:] == [{**stopped, "dropped": lost, **code}]
+
+
+def test_frames_in_flight_still_count_against_the_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    export, notes, release = slow_export(monkeypatch, (None, 0))
+    export.offer([{"type": "audit", "at_ns": 1}] * _otlp.QUEUE)
+    monkeypatch.setattr(_otlp, "TIMEOUT_SECONDS", 5.0)
+    release.set()
+    export.close()
+    assert export._thread is not None
+    export._thread.join(10)
+    assert notes[-1]["dropped"] == _otlp.BATCH + 3
+
+
 @pytest.mark.parametrize(
     "environment",
     [
