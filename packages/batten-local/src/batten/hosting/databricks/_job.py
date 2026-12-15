@@ -115,9 +115,12 @@ def check_entry(deployment: Deployment, own: bool) -> None:
     if own:
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
-    elif deployment.composed and effective_bindings(deployment, None) is None:
+    elif deployment.own_operations or (
+        deployment.composed and effective_bindings(deployment, None) is None
+    ):
         raise ValueError(
-            "the release declares hooks or capabilities, which need operator bindings;"
+            "the release declares hooks, capabilities or operations of its own, which need"
+            " operator bindings;"
             " start its jobs from the application's own entry point with"
             " batten.hosting.databricks.embedded.job_main"
             " (job-definitions --entry-point PACKAGE:NAME)"

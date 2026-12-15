@@ -82,10 +82,12 @@ def table_deployment(
     jobs: Mapping[str, object] | None = None,
     operations: Sequence[Operation] | None = None,
     may_call: Mapping[str, Sequence[str]] | None = None,
+    job_operations: Sequence[str] = (),
+    source: bytes | None = None,
 ) -> tuple[Deployment, Path, str]:
     """The admitted deployment, its bundle and the digest the operator approved."""
     folder.mkdir(parents=True, exist_ok=True)
-    archive = bundle(folder / "app.bab", authorization)
+    archive = bundle(folder / "app.bab", authorization, source)
     for name in ("app.js", "app.css"):
         (folder / name).write_text(f"/* fabricated {name} */")
     (folder / "identities.json").write_text(json.dumps(people or roster()))
@@ -106,6 +108,7 @@ def table_deployment(
         mode,
         operations,
         may_call,
+        job_operations,
     )
     return load(folder, archive, approval), archive, approval
 

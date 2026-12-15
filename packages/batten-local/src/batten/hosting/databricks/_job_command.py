@@ -6,8 +6,10 @@ import argparse
 import asyncio
 import sys
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 
+from batten.contracts import Execution
 from batten.hosting.local.artifacts import LocalObservations
 from batten.permissions import PermissionsError
 from batten.postgres.permissions import LedgerKeys
@@ -26,14 +28,35 @@ from ._environment import (
     audit_from_environment,
     authors_from_environment,
     key_from_environment,
+    material_from_environment,
 )
 from ._job import JobRequest, check_entry, request_from, run_job, summary
 from ._job_principal import check_principal, workspace_user
 from ._job_settings import apply
 from ._relational import connection_for
 from ._serving import draining
-from ._stage import stage
+from ._stage import check_execution, stage, stage_tables
 from ._stores import durable_audit, store_family, with_settings
+from .identity import JobIdentity
+
+
+def _staged(
+    deployment: Deployment,
+    hosted: HostedConnection,
+    bindings: DatabricksBindings | None,
+    material: bytes | None,
+) -> AbstractContextManager[tuple[Execution, Path]]:
+    """What answers the function. Over UMF tables it is the application's own code, as in the
+    App, but nobody is signed in: `JobIdentity` admits no person and no table command, so the
+    table port refuses every call. What is left is `batch_tables`, from a hook."""
+    build = None if bindings is None else bindings.execution
+    check_execution(deployment, build)
+    if not deployment.data.tables:
+        return stage(deployment, hosted)
+    if material is None or deployment.jobs is None:
+        raise ValueError("a job over UMF tables needs the host material")
+    authority = JobIdentity(deployment, deployment.jobs)
+    return stage_tables(deployment, hosted, authority, material, build)
 
 
 async def execute_job(
@@ -44,11 +67,12 @@ async def execute_job(
     bindings: DatabricksBindings | None = None,
     ledger_key: bytes | None = None,
     authors: tuple[str, ...] = (),
+    host_material: bytes | None = None,
 ) -> int:
     bindings = effective_bindings(deployment, bindings, authors)
     keys = None if ledger_key is None else LedgerKeys(ledger_key)
     hosted = connected(database)
-    with stage(deployment, hosted) as (provider, _):
+    with _staged(deployment, hosted, bindings, host_material) as (provider, _):
         audit.mkdir(parents=True, exist_ok=True, mode=0o700)
         log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
         try:
@@ -120,6 +144,7 @@ def job_command(
                 given,
                 ledger_key=key_from_environment(admitted),
                 authors=authors_from_environment(),
+                host_material=material_from_environment(admitted),
             )
         )
     except (KeyError, OSError, ValueError, RuntimeError, PermissionsError) as error:

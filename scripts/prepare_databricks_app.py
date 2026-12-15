@@ -204,19 +204,25 @@ def prepare(
     mode: str = STANDALONE,
     operations: Sequence[Operation] | None = None,
     roles: Mapping[str, Collection[str]] | None = None,
+    job_operations: Collection[str] = (),
 ) -> str:
     """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
     `embedded` deployment has no renderer files: the application serves its own pages.
     `operations` are the ones the application gives its local host, and `roles` who may call
-    each. They are written into the bundle's manifest, which replaces `bundle`."""
+    each. They are written into the bundle's manifest, which replaces `bundle`, with `job: true`
+    on the ones in `job_operations`: only those may be job functions."""
     data = data or DataBinding()
     if (operations is None) != (roles is None):
         raise ValueError("operations and the roles that may call them go together")
+    if job_operations and operations is None:
+        raise ValueError("job operations need the application's own operations")
     if operations is not None and roles is not None:
         if not data.tables:
             raise ValueError("an application's own operations need UMF tables")
         bundle.write_bytes(
-            with_operations(bounded(bundle, MAX_ARCHIVE), operations, roles)
+            with_operations(
+                bounded(bundle, MAX_ARCHIVE), operations, roles, job_operations
+            )
         )
     archive = bounded(bundle, MAX_ARCHIVE)
     artifact, artifacts = release_artifacts(archive, folder, mode, tables=data.tables)
@@ -364,6 +370,13 @@ def main() -> None:
         type=Path,
         help='JSON {"<operation>": ["<role>", ...]}; an operation left out is for nobody',
     )
+    parser.add_argument(
+        "--job-operation",
+        action="append",
+        default=[],
+        metavar="OPERATION",
+        help="one of --operations that may run as a job function; repeat for each",
+    )
     args = parser.parse_args()
     chosen = None
     if args.data_binding is not None:
@@ -382,6 +395,7 @@ def main() -> None:
             EMBEDDED if args.embedded else STANDALONE,
             None if args.operations is None else pkgutil.resolve_name(args.operations),
             read_roles(args.operation_roles),
+            args.job_operation,
         )
     )
 

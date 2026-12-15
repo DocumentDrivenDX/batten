@@ -20,6 +20,7 @@ from batten.hosting.databricks._deployment import Deployment
 from batten.hosting.databricks.embedded import DatabricksBindings, EmbeddedHost
 from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.hosting.local.artifacts import table_release, with_operations
+from job_release import SP, SP_ID, with_jobs
 from table_deployment import (
     ANA,
     AUTHORIZATION,
@@ -195,6 +196,34 @@ def test_preparation_refuses_what_does_not_agree(
         deploy(tmp_path, **more)
 
 
+async def test_only_an_operation_declared_as_a_job_runs_as_one(tmp_path: Path) -> None:
+    given: dict[str, Any] = {
+        "may_call": {**MAY_CALL, "submit": ["worker"], "edit": ["member"]},
+        "job_operations": ["submit", "edit", "decide"],
+    }
+    deployment = deploy(tmp_path / "a", **given, **with_jobs("submit", "edit"))
+    declared = manifest(tmp_path / "a" / "app.bab")["operations"]
+    assert [o["id"] for o in declared if o.get("job")] == ["submit", "edit", "decide"]
+    identity = DatabricksIdentities(deployment)
+    batch = identity.batch_actor()
+    assert batch == Actor(SP, session=SP_ID, kind="batch")
+    assert await identity.check(batch, "submit")
+    # A job, but for members; no job of this release; a table command; a person's name.
+    for name in ("edit", "decide", "list", "tables.submit_request"):
+        assert not await identity.check(batch, name)
+    assert not await identity.check(Actor(SP, session=SP_ID), "submit")
+
+    with pytest.raises(
+        ValueError, match="without `job: true` in the release: get, list$"
+    ):
+        deploy(tmp_path / "b", **given, **with_jobs("submit", "list", "get"))
+    with pytest.raises(ValueError, match="not an application operation: sweep"):
+        deploy(tmp_path / "c", **given, **with_jobs("sweep"))
+    given["job_operations"] = ["erase"]
+    with pytest.raises(ValueError, match="not declared operations: erase"):
+        deploy(tmp_path / "d", **given)
+
+
 def start(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     """Build the host of either kind, which checks the composition."""
     given: dict[str, Any] = {
@@ -287,8 +316,12 @@ def test_the_command_line_takes_the_applications_own_tuple(
         "approval_desk.operations:DECLARED",
         "--operation-roles",
         str(tmp_path / "roles.json"),
+        "--job-operation",
+        "submit",
     ]
     monkeypatch.setattr(sys, "argv", line)
     prepare_databricks_app.main()
     roles = {o["id"]: o["roles"] for o in manifest(archive)["operations"]}
     assert roles == {**MAY_CALL, "edit": []}
+    jobs = [o["id"] for o in manifest(archive)["operations"] if "job" in o]
+    assert jobs == ["submit"]

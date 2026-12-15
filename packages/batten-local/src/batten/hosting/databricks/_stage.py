@@ -9,9 +9,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from batten.capabilities import BatchTablesBindingConfig
 from batten.contracts import Execution, Identity, OperationCall, OperationOutcome
 from batten.postgres.messaging import StageTarget
 from batten.tables import TablePort
+from batten.tables.batch import parse_batch_tables
 from batten.tables.execution import TableExecution
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables
@@ -68,6 +70,7 @@ class ServedTables(TableExecution):
     def __init__(self, deployment: Deployment, tables: HostedTables) -> None:
         super().__init__(tables.provider, deployment.operations)
         self._tables = tables
+        self.batch = tables.batch  # for the host to bind; see `batch_tables`
 
     async def prepare(self) -> None:
         await self._tables.open()
@@ -83,6 +86,7 @@ class ServedApplication:
 
     def __init__(self, tables: HostedTables, build: Build) -> None:
         self._tables, self._build = tables, build
+        self.batch = tables.batch  # for the host to bind; the code never gets it
         self._execution: Execution | None = None
 
     async def prepare(self) -> None:
@@ -101,6 +105,13 @@ class ServedApplication:
                 await self._execution.aclose()
         finally:
             await self._tables.aclose()
+
+
+def batch_tables(execution: object) -> BatchTablesBindingConfig | None:
+    """The batch identity of the installed tables, for hooks. A prepared worker has none."""
+    if isinstance(execution, ServedTables | ServedApplication):
+        return BatchTablesBindingConfig(execution.batch)
+    return None
 
 
 def check_execution(deployment: Deployment, build: Build | None) -> None:
@@ -124,12 +135,16 @@ def stage_tables(
     material: bytes,
     build: Build | None = None,
 ) -> Generator[tuple[Execution, Path], None, None]:
-    """Each call opens one of `database`'s connections, within its limit, as the person."""
+    """Each call opens one of `database`'s connections, within its limit, as the person whom
+    `authority` admits. Only the commands in the release's `batch_tables` run as the batch
+    role, and only from a hook."""
+    declared = deployment.settings.get("batch_tables")
+    batch = None if declared is None else parse_batch_tables(declared)
     with TemporaryDirectory(prefix="batten-databricks-") as directory:
         root = Path(directory)
         source = root / "application.umf.json"
         source.write_bytes(deployment.source)
-        tables = HostedTables(database, source, authority, material)
+        tables = HostedTables(database, source, authority, material, batch)
         if build is None:
             yield ServedTables(deployment, tables), root
         else:

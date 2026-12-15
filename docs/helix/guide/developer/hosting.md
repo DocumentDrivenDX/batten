@@ -423,8 +423,8 @@ async def exclude_reader(call, context, proceed):
   `BatchTablesBindingConfig(tables.batch)`. Hand an execution `tables.provider`, never
   `tables.batch`, which checks nothing about the caller. Its login must be allowed to act as the batch
   role: an operator runs `batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE
-  --grant-batch` once, and the tables do not open without it. The Databricks hosts do not serve
-  `HostedTables` yet, and refuse an application that declares `batch_tables`.
+  --grant-batch` once, and the tables do not open without it. The Databricks hosts bind it when the
+  deployment serves UMF tables and its capability settings hold `batch_tables`.
 
 ## Relational data on Lakebase
 
@@ -529,8 +529,8 @@ model is not the release's. Each call uses one connection from the application's
 A change needs a UUID as its key. The same key again returns the first result. An update or delete
 that finds no row the person may change is `precondition_failed` with the code `no_row`.
 
-- **No jobs.** A deployment with UMF tables and jobs is refused: the host cannot yet write as the
-  batch role.
+- **Jobs need operations of your own.** A deployment with UMF tables and jobs is refused unless its
+  release [declares its own operations](#jobs-over-umf-tables).
 - **Not on Lakebase yet.** UMF refuses to install there, because every role can execute three of
   Lakebase's own functions (DocumentDrivenDX/umf#201).
 - **pgvector.** Only the owner of the extension's functions can close them. `stores-migrate` refuses
@@ -585,9 +585,31 @@ batten = EmbeddedHost.from_environment(
   here, so the code must not run a command for a person who should not cause it.
 - **Time limits.** An operation's `timeout_seconds` may shorten the host's limit of 30 seconds
   (`Limits.timeout_seconds`), not extend it.
-- **Not there yet.** Jobs, a `resource` on an operation, and GraphQL selections
+- **Not there yet.** A `resource` on an operation, and GraphQL selections
   (`selection_kinds` is left out of the bundle). The standalone command line takes no bindings, so
   such an application is embedded.
+
+#### Jobs over UMF tables
+
+Name each operation that may run as a job function with `--job-operation` when you prepare the
+release. The manifest then holds `job: true` for it. A job or schedule with any other function is
+refused at load, by name. The function also needs a role that the jobs' service principal holds, as
+any caller does. A job's `function` may hold only lowercase letters, digits and hyphens, so name such
+an operation that way.
+
+Start the run from [your own entry point](jobs.md), with the bindings the App gets, `execution`
+included. The function then runs as the application's batch actor, in the same code and with the same
+map of people:
+
+- **It reaches tables only from a hook**, through `context.batch_tables()` and the commands you
+  [declare there](#access-records-an-application-writes-while-it-runs). The table port given to the
+  execution refuses every call in a job, whoever the code names, because nobody is signed in.
+- **A retry is safe** when the hook derives each write's key from `call.key`, which is the same for the
+  same run key.
+- **The secrets.** Besides `BATTEN_LEDGER_KEY`, your `bindings` function must set
+  `BATTEN_HOST_MATERIAL`, to the App's value. Neither may be a task parameter.
+- **The login.** An installation has one runtime login, so run the jobs as the App's own service
+  principal. An operator runs `tables-migrate --login ROLE --grant-batch` for it once.
 
 `batten.hosting.databricks.embedded` also exports `AgentOperator` and `serving_alias`. This ran on
 local PostgreSQL 18 only.

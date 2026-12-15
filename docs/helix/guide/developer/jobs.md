@@ -168,6 +168,10 @@ def main() -> None:  # [project.scripts] my-job = "my_app.job:main"
   never as a person, recorded before each effect and within the job's time limit. An embedded
   deployment must have the durable audit record.
 
+**Jobs over UMF tables.** A release that serves UMF tables takes jobs when it declares its own
+operations and marks the ones a job may run. See
+[Jobs over UMF tables](hosting.md#jobs-over-umf-tables).
+
 **What the job's compute needs.** Serverless compute sets no environment variables, so
 `job-definitions` writes the approved values into the task's parameters as
 `--setting NAME=VALUE`: the environment SHA-256, the PostgreSQL resource, the audit directory

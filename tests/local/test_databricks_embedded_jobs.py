@@ -12,7 +12,6 @@ from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace as NS
 from typing import Any, cast
 
 import pytest
@@ -28,6 +27,7 @@ from batten.network.egress import RawResponse
 from batten.network.egress.address import PUBLIC_ONLY
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
+from job_release import JobsApi
 from pgsupport import LOGIN, PgServer
 from test_databricks_capabilities import approve
 from test_databricks_embedded import AUDIT, KEY, SUBMIT, Place, cohort
@@ -63,28 +63,6 @@ DECLARED: dict[str, Any] = {
 }
 
 
-class JobsApi:
-    """Shaped like `WorkspaceClient().jobs`, holding the release's jobs."""
-
-    def __init__(self) -> None:
-        self.started: list[tuple[int, dict[str, str]]] = []
-        names = [f"{JOBS['prefix']}.job.{spec['id']}" for spec in DECLARED["jobs"]]
-        self.ids = {name: number for number, name in enumerate(names, 1)}
-
-    def list(self, name: str) -> Any:
-        found = self.ids.get(name)
-        return [] if found is None else [NS(job_id=found, settings=NS(name=name))]
-
-    def run_now(
-        self, job_id: int, idempotency_token: str, job_parameters: dict[str, str]
-    ) -> Any:
-        self.started.append((job_id, job_parameters))
-        return NS(run_id=7)
-
-    def get_run(self, run_id: int) -> Any:
-        return NS(run_id=run_id, state=NS(life_cycle_state="PENDING"))
-
-
 class JobPlace(Place):
     """An embedded deployment whose hook does the work, and the application's bindings."""
 
@@ -96,7 +74,7 @@ class JobPlace(Place):
         self.seconds: list[float] = []
         self.recorded: list[list[tuple[Any, ...]]] = []  # when each request left
         self.asked = 0
-        self.jobs_api: JobsApi | None = JobsApi()
+        self.jobs_api: JobsApi | None = JobsApi(DECLARED["jobs"])
         self.refused: list[str] = []
         self.archive, self.directory, self.approval = build(
             self.path,

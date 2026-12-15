@@ -103,7 +103,7 @@ Accepted in #78. SD-010 slices 1 to 5 are built (above).
   is denied, and deny rows are exclusions. The host will enforce them at `Host.invoke` and in the
   agent policy. Built so far: deny by default for operations on every host, and row rules on an
   access record that the application writes while it runs (`batch_tables`, on `LocalTables` and
-  `HostedTables`; the Databricks hosts serve `HostedTables` but do not bind `batch_tables` yet).
+  `HostedTables`, in the App and in a job on the Databricks hosts).
 
 Small items found in the same
 review, each its own change:
