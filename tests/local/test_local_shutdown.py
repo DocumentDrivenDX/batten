@@ -7,6 +7,7 @@ otherwise last for ever."""
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
 import sys
@@ -50,6 +51,7 @@ class Desk:
     http: httpx.AsyncClient
     session: str
     turn: str
+    audit: Path
 
     @asynccontextmanager
     async def page(self, path: str) -> AsyncGenerator[Reader]:
@@ -92,7 +94,9 @@ async def store(pg_server: PgServer) -> str:
 
 
 @asynccontextmanager
-async def desk(path: Path, store: str, mode: str) -> AsyncGenerator[Desk]:
+async def desk(
+    path: Path, store: str, mode: str, stopping: float = 0
+) -> AsyncGenerator[Desk]:
     assets = path / "assets"
     assets.mkdir()
     (assets / "index.html").write_text("<h1>app</h1>")
@@ -102,6 +106,7 @@ async def desk(path: Path, store: str, mode: str) -> AsyncGenerator[Desk]:
         sys.executable,
         str(CHILD),
         *(str(path / "data"), str(port), str(assets), store, SCHEMA, mode),
+        str(stopping),
         env={"PYTHONPATH": os.pathsep.join(child_path())},
         stdout=asyncio.subprocess.PIPE,
     )
@@ -123,15 +128,22 @@ async def desk(path: Path, store: str, mode: str) -> AsyncGenerator[Desk]:
             url = f"agent/sessions/{session}/turns"
             sent = (await http.post(url, json=turn)).raise_for_status().json()
             await said(process, "turn running")
-            yield Desk(process, http, session, sent["turn_id"])
+            yield Desk(
+                process, http, session, sent["turn_id"], path / "data/audit.jsonl"
+            )
     finally:
         if process.returncode is None:
             process.kill()
         await process.wait()
 
 
-async def cancelled_and_usable(store: str, session: str, turn: str) -> None:
-    """The stopped turn is recorded as cancelled, and the session goes on elsewhere."""
+async def cancelled_and_usable(store: str, stopped_desk: Desk) -> None:
+    """The stopped turn is recorded as cancelled, in the host's audit record and in the store,
+    and the session goes on elsewhere."""
+    session, turn = stopped_desk.session, stopped_desk.turn
+    audit = [json.loads(line) for line in stopped_desk.audit.read_text().splitlines()]
+    turns = [f["status"] for f in audit if f["operation"].startswith("agent:turn:")]
+    assert "stop_reason=cancelled" in turns[-1], turns
     frames = Frames()
     host = await desk_host(FakeDesk(), frames, ["blake"])
     model = ScriptedModel([ModelResponse(content="Again.", finish_reason="stop")])
@@ -158,7 +170,17 @@ async def test_ctrl_c_ends_the_streams_and_the_turn(tmp_path: Path, store: str) 
         # Each stream was ended, not cut: a cut response raises as it is read.
         await agent.rest()
         assert b": closed\n\n" in await channel.rest()
-    await cancelled_and_usable(store, running.session, running.turn)
+    await cancelled_and_usable(store, running)
+
+
+async def test_ctrl_c_waits_for_a_turn_that_is_slow_to_stop(
+    tmp_path: Path, store: str
+) -> None:
+    """The turn outlasts Tether's own shutdown limit, 0.1 s here. No page is open, because the
+    host would wait for its stream, and so for the turn."""
+    async with desk(tmp_path, store, "drained", stopping=3) as running:
+        await running.interrupt()
+    await cancelled_and_usable(store, running)
 
 
 async def test_ctrl_c_ends_the_host_under_streams_it_does_not_own(
@@ -172,4 +194,4 @@ async def test_ctrl_c_ends_the_host_under_streams_it_does_not_own(
         running.page("unowned"),
     ):
         await running.interrupt()
-    await cancelled_and_usable(store, running.session, running.turn)
+    await cancelled_and_usable(store, running)

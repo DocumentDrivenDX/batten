@@ -1,8 +1,9 @@
 """Child process for the shutdown test: the approval desk on the local host with the agent API,
 a realtime channel and a route whose stream never ends.
 
-Arguments: data directory, port, assets, agent store conninfo, agent schema, and `drained` to
-hand the host the agent runtime's close, or `undrained` for a caller that does not."""
+Arguments: data directory, port, assets, agent store conninfo, agent schema, `drained` to hand
+the host the agent runtime's close or `undrained` for a caller that does not, and the seconds
+the model takes to stop once it is cancelled."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
 
-from agent_support import Frames, binding, postgres_storage
+from agent_support import binding, postgres_storage, unhurried
 from approval_desk.agent import FACTS, MODEL_SETTINGS, SETTINGS
 from approval_desk.cli import application
 from batten.agent import parse_agents
@@ -44,9 +45,15 @@ class SilentModel:
 
     provider = "fabricated-silent"
 
+    def __init__(self, stopping: float) -> None:
+        self._stopping = stopping
+
     async def stream(self, request: ModelRequest) -> AsyncIterator[StreamItem]:
         print("turn running", flush=True)
-        await asyncio.Event().wait()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await unhurried(asyncio.sleep(self._stopping))
         yield  # ty: ignore[invalid-yield]
 
 
@@ -59,12 +66,20 @@ async def unowned(_request: Request) -> StreamingResponse:
 
 
 async def main(
-    data: str, port: str, assets: str, conninfo: str, schema: str, mode: str
+    data: str,
+    port: str,
+    assets: str,
+    conninfo: str,
+    schema: str,
+    mode: str,
+    stopping: str,
 ) -> None:
     aliases = parse_aliases(MODEL_SETTINGS)
     models = ModelBindingConfig({
         "assistant": AliasBinding(
-            "fabricated-model", TetherBackend(SilentModel()), Budget(10**6)
+            "fabricated-model",
+            TetherBackend(SilentModel(float(stopping))),
+            Budget(10**6),
         )
     })
     definition = replace(
@@ -81,6 +96,12 @@ async def main(
     )
     await local.initialize()
     await local.open()
+    config = binding()
+    if float(stopping):  # the close must outlast Tether's own limit
+        limits = config.client_limits.model_copy(
+            update={"shutdown_timeout_seconds": 0.1}
+        )
+        config = replace(config, client_limits=limits, settle_timeout_seconds=60)
     async with postgres_storage(conninfo, schema, lease_seconds=30) as store:
         runtime = await AgentRuntime.open(
             host=local.host,
@@ -89,8 +110,8 @@ async def main(
             settings=SETTINGS,
             model=models,
             aliases=aliases,
-            capture=Frames(),
-            binding=replace(binding(), storage=store.storage),
+            capture=local.observations,
+            binding=replace(config, storage=store.storage),
             guard=declared_grants(parse_agents(SETTINGS), aliases),
             facts=FACTS,
         )
@@ -115,4 +136,4 @@ async def main(
 
 
 if __name__ == "__main__":
-    asyncio.run(main(*sys.argv[1:7]))
+    asyncio.run(main(*sys.argv[1:8]))

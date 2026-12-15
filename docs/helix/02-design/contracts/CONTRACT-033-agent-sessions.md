@@ -241,7 +241,9 @@ re-recorded.
   `/apps/<slug>/api/agent` (`batten.tether.mount_api`, a `Mount("/api")` with Tether's
   `api_prefix="/agent"`, added last so it shadows no other `/api` route;
   `LocalRuntime.mount` adds it on the local host, with `drain=runtime.aclose` so that stopping
-  the host ends its event streams and records a running turn as `cancelled`). That serves:
+  the host ends its event streams and records a running turn as `cancelled`).
+  `AgentRuntime.aclose` returns only when every turn has ended, and raises if that takes longer
+  than the binding's limits. That serves:
   - `GET` and `POST /sessions`;
   - `POST /sessions/{id}/turns`;
   - confirmations, resume, cancel and close;

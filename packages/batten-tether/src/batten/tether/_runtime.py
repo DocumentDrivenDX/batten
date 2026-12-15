@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Self, cast
 
@@ -54,7 +55,9 @@ class AgentBindingConfig:
     `storage` is Tether's PostgreSQL store (`tether.client.postgres.PostgresResources`
     `.storage`) in its own schema, migrated by a provisioning identity, never here (ADR-021).
     None is Tether's process-only store, for tests and a host that declares itself
-    single-process and volatile. `context` holds Tether's model limits per alias."""
+    single-process and volatile. `context` holds Tether's model limits per alias.
+    `settle_timeout_seconds` is how much longer than `client_limits.shutdown_timeout_seconds`
+    a close waits for turns that are slow to stop."""
 
     context: ContextConfig
     estimator: TokenEstimator
@@ -63,6 +66,7 @@ class AgentBindingConfig:
     storage: ProvidedStorage | None = None
     execution_limits: ExecutionLimits | None = None
     fact_timeout_seconds: float = 2.0
+    settle_timeout_seconds: float = 5.0
 
 
 def agent_spec(agent: AgentDeclaration) -> AgentSpec:
@@ -96,10 +100,11 @@ class AgentRuntime:
         scopes: HeldScopes,
         capture: Capture,
         timeout_seconds: float,
+        settle_seconds: float,
     ) -> None:
         self._host, self.agents = host, agents
         self._policy, self._scopes, self._capture = policy, scopes, capture
-        self._timeout = timeout_seconds
+        self._timeout, self._settle = timeout_seconds, settle_seconds
 
     @classmethod
     async def open(
@@ -166,7 +171,15 @@ class AgentRuntime:
         opened = await ClientHost.from_ports(settings_, ports=ports)
         scopes.store = opened.store
         timeout = binding.client_limits.read_timeout_seconds
-        return cls(opened, agents, policy, scopes, capture, timeout)
+        return cls(
+            opened,
+            agents,
+            policy,
+            scopes,
+            capture,
+            timeout,
+            binding.settle_timeout_seconds,
+        )
 
     async def start_session(
         self,
@@ -217,5 +230,16 @@ class AgentRuntime:
     ) -> ClientProtocol:
         return self.clients(tether_actor(actor, roles=roles, token=token))
 
-    async def aclose(self) -> bool:
-        return await self._host.aclose()
+    async def aclose(self) -> None:
+        """Cancel the running turns and wait until each is recorded, so that the caller may
+        then close the store and the observations. Raises RuntimeError when they have not
+        settled in time; those two are then still in use. A later call waits again."""
+        if await self._host.aclose():
+            return
+        # Tether's own limit passed, and its cleanup goes on in the background.
+        settled = False
+        with suppress(TimeoutError):
+            async with asyncio.timeout(self._settle):
+                settled = await self._host.wait_closed()
+        if not settled:
+            raise RuntimeError("agent turns still ending; their resources are in use")
