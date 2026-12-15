@@ -10,7 +10,8 @@ from batten.capabilities import (
     permission_drafts,
 )
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
-from batten.governed import GovernedError, Result, statement
+from batten.governed import GovernedError, Result, source, statement
+from batten.governed.sqlite import SqliteCatalog
 from batten.permissions import Approver, Ledger, Policy
 from batten.permissions.sqlite import SqliteEventStore
 
@@ -106,3 +107,74 @@ async def test_a_changed_text_needs_a_new_approval_and_a_revoked_table_stops_it(
     with pytest.raises(GovernedError, match="permission_"):
         await recent.run()
     assert platform.calls == 1
+
+
+ORDERS = "main.sales.orders"
+
+
+async def narrowed(tmp_path, columns, *, declared=("id", "amount")):
+    """Orders approved with `columns` in place of the declared ones, on a real catalog."""
+    asked = settings("SELECT * FROM {orders} AS o")
+    if declared:
+        asked["governed_data"]["sources"][0]["columns"] = list(declared)
+    asked["governed_data"]["sources"][0]["access"] = "write"
+    ledger = Ledger(SqliteEventStore(tmp_path / "ledger.sqlite3"), Policy())
+    requests = await ledger.submit(
+        "review", "r1", "1" * 64, permission_drafts(asked), requested_by="author"
+    )
+    for r in requests:
+        await ledger.decide(
+            r.id,
+            "approve",
+            OPS,
+            decision_id=f"d-{r.id}",
+            expected_version=1,
+            conditions={"columns": columns} if r.key == TABLE else None,
+        )
+    platform = SqliteCatalog(
+        tmp_path / "catalog.sqlite3", {"fabricated-token": {ORDERS: "write"}}
+    )
+    platform.create_table(ORDERS, "id TEXT, amount REAL")
+    caps = HostCapabilities(
+        Gate(),
+        Capture(),
+        asked,
+        governed=GovernedBindingConfig(platform, Tokens()),
+        permissions=PermissionBindingConfig(
+            ledger, "review", "r1", await ledger.grants("review", "r1")
+        ),
+    )
+    scope = ExecutionScope(ArtifactRef("a", "d"), Actor("sam"), "req-1", 10**9, "l")
+    return caps.context(scope)
+
+
+async def test_a_narrowed_grant_hides_the_column_from_statements_and_queries(tmp_path):
+    ctx = await narrowed(tmp_path, ["id"])
+    assert (await statement(ctx, "recent").run()).columns == ("id",)
+    orders = source(ctx, "orders")
+    assert (await orders.query(["id"])).columns == ("id",)
+    for refused in (
+        orders.query(),
+        orders.query(["amount"]),
+        orders.query(["id"], where={"amount": 1}),
+        orders.query(["id"], order_by=["-amount"]),
+        orders.insert({"id": "o1", "amount": 1}),
+        orders.update({"amount": 1}, where={"id": "o1"}),
+        orders.delete(where={"amount": 1}),
+    ):
+        with pytest.raises(GovernedError, match="source_refused"):
+            await refused
+    assert (await orders.insert({"id": "o1"})).affected == 1
+
+
+async def test_a_grant_narrowed_to_no_columns_reads_nothing(tmp_path):
+    ctx = await narrowed(tmp_path, [])
+    with pytest.raises(GovernedError, match="permission_denied"):
+        await statement(ctx, "recent").run()
+    with pytest.raises(GovernedError, match="permission_denied"):
+        await source(ctx, "orders").query(["id"])
+
+
+async def test_a_source_declared_without_columns_keeps_them_all(tmp_path):
+    ctx = await narrowed(tmp_path, [], declared=())
+    assert (await statement(ctx, "recent").run()).columns == ("id", "amount")

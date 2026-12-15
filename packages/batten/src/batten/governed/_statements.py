@@ -9,6 +9,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from types import MappingProxyType
 
 from ._values import NAME, GovernedError, Scalar, SourceSpec, parse_sources
 
@@ -98,7 +99,7 @@ def _statement(item: object, sources: set[str]) -> StatementSpec:
     reads = _check_text(text, parameters)
     if not set(reads) <= sources:
         raise GovernedError("unknown_source", ident)
-    return StatementSpec(ident, text, reads, parameters, limit)
+    return StatementSpec(ident, text, reads, MappingProxyType(parameters), limit)
 
 
 def parse_statements(settings: object) -> tuple[StatementSpec, ...]:

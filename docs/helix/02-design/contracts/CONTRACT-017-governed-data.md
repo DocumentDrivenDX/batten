@@ -88,7 +88,10 @@ address or credential.
    - *Batten's text check*, at admission. It refuses text that does not start with `SELECT`, has a second statement, a comment or a quoted identifier, or has `FROM` or `JOIN` followed by anything but a declared source or a subquery. It is not a SQL parser: it also refuses some valid text (`EXTRACT(YEAR FROM x)`, `WITH`), and it does not catch a table named after a comma.
    - *The approval.* With a ledger bound, each statement is the request `governed/statement/<id>` (CONTRACT-027), carrying the exact text, the tables behind its sources, the parameters and the limit. A change to any of them is a new request. A run also needs the grant of every source it reads.
    - *The person's own grants.* The statement runs with that person's credential, so a table the review missed still returns nothing the person could not read. The local SQLite catalog goes further and refuses any table outside the statement's sources.
-9. A source's `columns` hold inside a statement: `{source-id}` becomes a subquery of only those columns.
+9. A source's `columns` hold inside a statement: `{source-id}` becomes a subquery of only those columns. With a ledger bound, only the columns in the source's live grant count, read at each call:
+   - A statement over a narrowed source sees only the granted columns. A query or write that names another one is `source_refused`, as is a query that names no columns.
+   - A grant narrowed to no columns refuses the source. No columns means every column only when the declaration listed none.
+   - A run uses the declaration held under the statement's id. A `Statement` built from anything else is refused.
 10. The grants report repeats the platform and is never inferred from Batten's own settings, ledger or past calls. What the platform did not answer is `unknown`. A statement is `none` if any of its sources is `none`, else `unknown` if any is unknown, else `read`. The report is kept nowhere and grants nothing.
 11. Unity Catalog reporting waits for the Databricks slice. Until then `DatabricksSql` reports every source as `unknown`.
 

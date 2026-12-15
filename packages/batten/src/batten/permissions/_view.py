@@ -60,6 +60,7 @@ class GrantSet:
 
 class StatusSource(Protocol):
     async def key_status(self, application: str, revision: str, key: str) -> str: ...
+    async def grants(self, application: str, revision: str) -> GrantSet: ...
 
 
 class LiveGrants:
@@ -77,3 +78,14 @@ class LiveGrants:
 
     async def allowed(self, key: str) -> bool:
         return await self.status(key) == "approved"
+
+    async def params(self, key: str) -> Mapping[str, object] | None:
+        """What was approved, which a decision may have narrowed; None unless approved."""
+        try:
+            found = await self._ledger.grants(self._application, self._revision)
+        except PermissionsError:
+            return None
+        for item in found.items:
+            if item.key == key and item.status == "approved":
+                return item.params
+        return None

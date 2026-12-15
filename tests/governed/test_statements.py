@@ -1,5 +1,6 @@
 """Named statements and the grants report (CONTRACT-017), on the local SQLite catalog."""
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from batten.governed import (
     GovernedError,
     NamedRead,
     SourceSpec,
+    Statement,
     parse_statements,
     source,
     statement,
@@ -109,6 +111,37 @@ async def test_a_statement_joins_and_aggregates_as_the_person(tmp_path):
     assert capture.frames[-1] == ("governed:statement:by-region", "ok", False)
     with pytest.raises(GovernedError, match="unknown_statement"):
         statement(ctx, "other")
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"text": "SELECT o.secret FROM {orders} AS o"}, "invalid_request"),
+        ({"sources": ("orders",)}, "invalid_request"),
+        ({"parameters": {}}, "invalid_request"),
+        ({"limit": 1000}, "invalid_request"),
+        ({"id": "other"}, "unknown_statement"),
+    ],
+)
+async def test_only_the_declared_statement_of_an_id_runs(tmp_path, change, code):
+    ctx, capture, path = await build(tmp_path, settings())
+    fill(path)
+    catalog = ctx.catalog()
+    forged = replace(catalog.statement("by-region").spec, **change)
+    with pytest.raises(GovernedError, match=code):
+        await Statement(catalog, forged).run({"least": 0})
+    with pytest.raises(GovernedError, match=code):
+        await catalog.run_statement(forged, {"least": 0})
+    assert capture.frames == []
+
+
+async def test_execution_binds_the_values_itself_and_the_declaration_is_fixed(tmp_path):
+    ctx, _, _ = await build(tmp_path, settings())
+    spec = ctx.catalog().statement("by-region").spec
+    with pytest.raises(GovernedError, match="invalid_request"):
+        await ctx.catalog().run_statement(spec, {"least": "0"})
+    with pytest.raises(TypeError):
+        spec.parameters["least"] = "string"
 
 
 async def test_the_declared_limit_bounds_the_rows_and_says_so(tmp_path):

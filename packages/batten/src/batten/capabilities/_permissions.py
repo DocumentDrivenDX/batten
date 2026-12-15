@@ -116,6 +116,11 @@ class PermissionGuard:
             return False
         return await self._live.allowed(key)
 
+    async def params(self, operation: str) -> Mapping[str, object] | None:
+        """What was approved for the operation's permission; None unless approved."""
+        key = self._key(operation)
+        return await self._live.params(key) if key and key in self._keys else None
+
     async def _secret(self, purpose: str) -> bool:
         key = f"secrets/use/{purpose}"
         return key not in self._keys or await self._live.allowed(key)

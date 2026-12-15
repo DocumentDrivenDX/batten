@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, Protocol, TypeVar, cast
 
@@ -48,6 +49,7 @@ class Credentials(Protocol):
 
 class Authority(Protocol):
     async def check(self, operation: str) -> None: ...
+    async def granted(self, operation: str) -> Mapping[str, object] | None: ...
     async def observe(self, operation: str, outcome: str, mutation: bool) -> None: ...
 
 
@@ -140,6 +142,18 @@ class Source:
             raise GovernedError("source_refused", self.spec.id)
 
 
+def _used(operation: Select | Insert | Update | Delete) -> set[str]:
+    """Every column an operation names."""
+    if isinstance(operation, Select):
+        ordered = {column for column, _ in operation.order_by}
+        return {*operation.columns, *operation.where, *ordered}
+    if isinstance(operation, Insert):
+        return set(operation.values)
+    if isinstance(operation, Update):
+        return {*operation.values, *operation.where}
+    return set(operation.where)
+
+
 def _weakest(levels: Iterable[str]) -> str:
     """A statement reads every source: one `none` stops it, else one unknown hides it."""
     found = set(levels)
@@ -156,9 +170,7 @@ class Statement:
 
     async def run(self, values: Mapping[str, object] | None = None) -> Result:
         """Its rows as the caller, at most the declared limit (`Result.truncated`)."""
-        return await self._owner.run_statement(
-            self.spec, bind_values(self.spec, values or {})
-        )
+        return await self._owner.run_statement(self.spec, values or {})
 
 
 class Catalog:
@@ -209,21 +221,48 @@ class Catalog:
         except Exception:
             raise GovernedError("unavailable", detail) from None
 
+    async def _approved(self, spec: SourceSpec) -> SourceSpec:
+        """The source with only the columns its live grant covers. No columns means every
+        column only where the declaration and the grant both say so."""
+        if self._authority is None:
+            return spec
+        params = await self._authority.granted(f"governed:read:{spec.id}")
+        if params is None:
+            return spec
+        granted = params.get("columns")
+        if not isinstance(granted, list):
+            raise GovernedError("permission_denied", spec.id)
+        if not spec.columns and not granted:
+            return spec
+        held = tuple(c for c in spec.columns or granted if c in granted)
+        if not held:
+            raise GovernedError("permission_denied", spec.id)
+        return replace(spec, columns=held)
+
     async def run_statement(
-        self, spec: StatementSpec, values: Mapping[str, Scalar]
+        self, spec: StatementSpec, values: Mapping[str, object]
     ) -> Result:
-        sources = tuple(self._sources[id] for id in spec.sources)
+        """Runs the declared statement of that id, and only if `spec` is that declaration."""
+        declared = self._statements.get(spec.id)
+        if declared is None:
+            raise GovernedError("unknown_statement", spec.id)
+        if declared != spec:
+            raise GovernedError("invalid_request", "statement")
+        bound = bind_values(declared, values)
 
         async def call() -> Result:
-            # Revoking a table's grant also stops the statements that read it.
-            for source in sources:
+            # Revoking or narrowing a table's grant also holds for statements that read it.
+            sources = []
+            for id in declared.sources:
                 if self._authority is not None:
-                    await self._authority.check(f"governed:read:{source.id}")
+                    await self._authority.check(f"governed:read:{id}")
+                sources.append(await self._approved(self._sources[id]))
             return await self._execute(
-                spec.id, NamedRead(spec.text, sources, values, spec.limit)
+                declared.id,
+                NamedRead(declared.text, tuple(sources), bound, declared.limit),
             )
 
-        return await self._run(f"governed:statement:{spec.id}", False, call)
+        return await self._run(f"governed:statement:{declared.id}", False, call)
 
     async def grants(self) -> GrantsReport:
         """What the platform says this person may do with each declared source and statement.
@@ -260,10 +299,21 @@ class Catalog:
 
         return await self._run("governed:grants", False, call)
 
-    async def run(self, spec: SourceSpec, write: bool, operation: Operation) -> Result:
+    async def run(
+        self,
+        spec: SourceSpec,
+        write: bool,
+        operation: Select | Insert | Update | Delete,
+    ) -> Result:
+        if self._sources.get(spec.id) != spec or operation.table != spec.table:
+            raise GovernedError("unknown_source", spec.id)
         name = f"governed:{'write' if write else 'read'}:{spec.id}"
 
         async def call() -> Result:
+            held = (await self._approved(spec)).columns
+            every = isinstance(operation, Select) and not operation.columns
+            if held != spec.columns and (every or not _used(operation) <= set(held)):
+                raise GovernedError("source_refused", "column")
             return await self._execute(spec.id, operation)
 
         return await self._run(name, write, call)
