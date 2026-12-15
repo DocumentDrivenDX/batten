@@ -28,11 +28,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: uv sync --frozen --all-packages --python 3.11
       - run: bun install --frozen-lockfile
-      - name: Check out the UMF 0.10.18 source for the generated Access executor
+      - name: Check out the UMF 0.10.19 source for the generated Access executor
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: DocumentDrivenDX/umf
-          ref: e435ded28a1a9ffb430af896daa1bee40824bebf
+          ref: 63a45f6d9fe5847a0f9fe575ce28a87b1619e71a
           path: .cache/quality-umf
           persist-credentials: false
       - name: Check out the qualified Lintel source
