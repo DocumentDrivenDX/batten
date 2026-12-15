@@ -12,8 +12,15 @@ from typing import Any
 
 import psycopg
 import pytest
+from approval_desk.operations import DECLARED, ENTITLEMENTS
 from batten.capabilities import Context, Proceed
-from batten.contracts import Actor, Operation, OperationCall, OperationOutcome
+from batten.contracts import (
+    Actor,
+    Operation,
+    OperationCall,
+    OperationOutcome,
+    Resource,
+)
 from batten.hosting.databricks import _deployment, _job_command
 from batten.hosting.databricks.__main__ import job_command
 from batten.hosting.databricks._documents import digest
@@ -23,6 +30,7 @@ from batten.permissions import Approver, Ledger, PermissionsError, Policy
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import LedgerKeys, PostgresEventStore
 from batten.tables import TablePort
+from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local.tables import grant_batch, install_tables
 from hosted_fixtures import lakebase_fake
 from job_release import SP, SP_ID, JobsApi, with_jobs
@@ -32,6 +40,7 @@ from row_rule_model import CONFIGURATION, model
 from table_deployment import ANA, BEN, CAM, RESOURCE, SUBJECTS
 from test_own_operations import call
 from test_served_tables import KEY, STORES, Place, running
+from test_served_tables import install as install_desk
 
 pytestmark = pytest.mark.integration
 
@@ -43,15 +52,17 @@ BATCH = Actor(SP, session=SP_ID, kind="batch")
 OPERATIONS = (
     Operation("admit", True),
     Operation("notify", True),
+    Operation("close", True),
     Operation("readers", False),
 )
 MAY_CALL = {
     "admit": ["worker", "reviewer"],
     "notify": ["worker"],
+    "close": ["member"],  # a job function, but not for the jobs' principal
     "readers": ["member"],
 }
 BATCH_TABLES = {"writes": ["grant_access"], "reads": ["list_all_access"]}
-FUNCTIONS = ("admit", "notify")
+FUNCTIONS = ("admit", "notify", "close")
 
 
 def access(person: str) -> dict[str, object]:
@@ -100,6 +111,77 @@ class Desk:
         found = await self.table(call.actor, "list_all_access", {}, None)
         readers = [self.subjects[row["acc_role"]] for row in found["table"]["rows"]]
         return OperationOutcome("succeeded", "", {"readers": readers})
+
+
+def argv(
+    place: Place, function: str, run_key: str = "run-1", **inputs: str
+) -> list[str]:
+    folder = place.path / "deployment"
+    approval = digest((folder / "environment.umf.json").read_bytes())
+    return [
+        str(folder / "app.bab"),
+        str(folder),
+        f"--function={function}",
+        f"--run-key={run_key}",
+        f"--inputs={json.dumps(inputs)}",
+        f"--setting=BATTEN_ENVIRONMENT_SHA256={approval}",
+        f"--setting=BATTEN_POSTGRES_RESOURCE={RESOURCE}",
+        f"--setting=BATTEN_AUDIT_DIRECTORY={place.path / 'audit'}",
+    ]
+
+
+def job_process(monkeypatch: pytest.MonkeyPatch, place: Place) -> None:
+    """Let `job_main` run in this process, on the place's database."""
+    monkeypatch.setattr(
+        _job_command, "connection_for", lambda _data: place.connection()
+    )
+    monkeypatch.setattr(_job_command, "workspace_user", lambda: SP_ID)
+    # `--setting` writes the process environment; give each test one of its own.
+    monkeypatch.setattr("os.environ", dict[str, str]())
+
+
+async def approve(place: Place) -> None:
+    """The first start asks for the permissions; a person then approves them."""
+    with pytest.raises(PermissionsError, match="permission_pending"):
+        async with running(place.app()):
+            pytest.fail("the host started")
+    await decide(place)
+
+
+async def decide(place: Place) -> None:
+    """A person approves every permission asked for."""
+    connection = place.connection()
+    source = ConnectionSource(
+        SourceSettings(connection.conninfo, "batten_store"),
+        password=connection.async_password,
+    )
+    try:
+        store: Any = PostgresEventStore(source, keys=LedgerKeys(KEY))
+        ledger = Ledger(store, Policy())
+        for item in await ledger.pending(OPERATOR):
+            await ledger.decide(
+                item.request.id,
+                "approve",
+                OPERATOR,
+                decision_id=f"d-{item.request.id}",
+                expected_version=item.version,
+            )
+    finally:
+        await source.aclose()
+
+
+@pytest.fixture
+def sessions(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Whom each UMF session on the tables was opened as."""
+    found: list[tuple[str, str]] = []
+    connect = HostedTables._connect
+
+    def spy(tables: HostedTables, identity: Any) -> Any:
+        found.append((identity.kind, identity.subject))
+        return connect(tables, identity)
+
+    monkeypatch.setattr(HostedTables, "_connect", spy)
+    return found
 
 
 class Desks(Place):
@@ -183,49 +265,13 @@ class Desks(Place):
         ) as db:
             assert grant_batch(db, APP) == "library_batch"
 
-    def revoke(self) -> None:
+    def revoke(self, *roles: str) -> None:
+        """Take roles from the runtime login, as if an operator had never granted them."""
         with psycopg.connect(
             self.fake.provisioning_dsn(self.database), autocommit=True
         ) as db:
-            db.execute(q(f'REVOKE library_batch FROM "{APP}"'))
-
-    async def approve(self) -> None:
-        """The first start asks for the permissions; a person then approves them."""
-        with pytest.raises(PermissionsError, match="permission_pending"):
-            async with running(self.app()):
-                pytest.fail("the host started")
-        connection = self.connection()
-        source = ConnectionSource(
-            SourceSettings(connection.conninfo, "batten_store"),
-            password=connection.async_password,
-        )
-        try:
-            store: Any = PostgresEventStore(source, keys=LedgerKeys(KEY))
-            ledger = Ledger(store, Policy())
-            for item in await ledger.pending(OPERATOR):
-                await ledger.decide(
-                    item.request.id,
-                    "approve",
-                    OPERATOR,
-                    decision_id=f"d-{item.request.id}",
-                    expected_version=item.version,
-                )
-        finally:
-            await source.aclose()
-
-    def argv(self, function: str, run_key: str = "run-1", **inputs: str) -> list[str]:
-        folder = self.path / "deployment"
-        approval = digest((folder / "environment.umf.json").read_bytes())
-        return [
-            str(folder / "app.bab"),
-            str(folder),
-            f"--function={function}",
-            f"--run-key={run_key}",
-            f"--inputs={json.dumps(inputs)}",
-            f"--setting=BATTEN_ENVIRONMENT_SHA256={approval}",
-            f"--setting=BATTEN_POSTGRES_RESOURCE={RESOURCE}",
-            f"--setting=BATTEN_AUDIT_DIRECTORY={self.path / 'audit'}",
-        ]
+            for role in roles:
+                db.execute(q(f'REVOKE {role} FROM "{APP}"'))
 
     def granted(self) -> list[tuple[Any, ...]]:
         return self.sql("SELECT * FROM library_app.access ORDER BY 1, 2")
@@ -246,12 +292,7 @@ async def place(
         found = Desks(monkeypatch, lakebase_fake, database, tmp_path)
         await found.provision()
         found.install()
-        monkeypatch.setattr(
-            _job_command, "connection_for", lambda _data: found.connection()
-        )
-        monkeypatch.setattr(_job_command, "workspace_user", lambda: SP_ID)
-        # `--setting` writes the process environment; give each test one of its own.
-        monkeypatch.setattr("os.environ", dict[str, str]())
+        job_process(monkeypatch, found)
         yield found
 
 
@@ -270,9 +311,9 @@ async def test_a_job_writes_as_the_batch_actor_and_people_read_the_change(
     place: Desks,
 ) -> None:
     place.grant()
-    await place.approve()
+    await approve(place)
     Desk.made.clear()
-    job_main(place.for_job, place.argv("admit", reader=ANA))
+    job_main(place.for_job, argv(place, "admit", reader=ANA))
     assert place.granted() == [("plan", "library_ana")] and place.held == [1]
     (desk,) = Desk.made
     assert [(c.operation, c.actor) for c in desk.calls] == [("admit", BATCH)]
@@ -288,8 +329,8 @@ async def test_a_job_writes_as_the_batch_actor_and_people_read_the_change(
         ("admit", "succeeded"),
     ]
     # A retried run has the run's key, so its write is the one already made.
-    job_main(place.for_job, place.argv("admit", reader=ANA))
-    job_main(place.for_job, place.argv("admit", "run-2", reader=BEN))
+    job_main(place.for_job, argv(place, "admit", reader=ANA))
+    job_main(place.for_job, argv(place, "admit", "run-2", reader=BEN))
     assert place.granted() == [("plan", "library_ana"), ("plan", "library_ben")]
     assert place.held == [1, 1, 2]
 
@@ -310,16 +351,86 @@ async def test_a_job_writes_as_the_batch_actor_and_people_read_the_change(
     assert place.granted() == [("plan", PEOPLE[person]) for person in (ANA, BEN, CAM)]
 
 
+async def test_a_job_opens_no_session_as_a_person(
+    place: Desks, sessions: list[tuple[str, str]]
+) -> None:
+    """Nor does it need a person's role, so the login has none of them here."""
+    place.grant()
+    await approve(place)
+    place.revoke(*PEOPLE.values())
+    sessions.clear()
+    job_main(place.for_job, argv(place, "admit", reader=ANA))
+    assert place.granted() == [("plan", "library_ana")]
+    assert sessions and set(sessions) == {("batch", "application")}
+
+
+async def test_a_job_runs_on_a_release_with_entitlements(
+    lakebase_fake: LakebaseFake,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sessions: list[tuple[str, str]],
+    capsys: Said,
+) -> None:
+    """The function names a resource. No row lets anyone act on it, and a job needs none."""
+    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(Desk, "made", [])
+    given = with_jobs("remind")
+    bound = DatabricksBindings(
+        execution=Desk,
+        jobs_api=JobsApi(given["jobs"]["jobs"]),
+        jobs_task=lambda _name, _function: {},
+    )
+    remind = Operation("remind", True, resource=Resource("request", "id", "decide"))
+    with lakebase_fake.database() as database:
+        place = Place(
+            lakebase_fake,
+            database,
+            tmp_path,
+            "embedded",
+            bound,
+            authorization=None,
+            operations=(*DECLARED, remind),
+            may_call={"decide": ["reviewer"], "list": ["member"], "remind": ["worker"]},
+            entitlements=ENTITLEMENTS,
+            job_operations=["remind"],
+            **given,
+        )
+        await place.provision()
+        install_desk(lakebase_fake, database)
+        with psycopg.connect(
+            lakebase_fake.provisioning_dsn(database), autocommit=True
+        ) as db:
+            grant_batch(db, APP)
+        job_process(monkeypatch, place)
+
+        def bindings() -> DatabricksBindings:
+            material = urlsafe_b64encode(MATERIAL).decode()
+            monkeypatch.setenv("BATTEN_LEDGER_KEY", urlsafe_b64encode(KEY).decode())
+            monkeypatch.setenv("BATTEN_HOST_MATERIAL", material)
+            return bound
+
+        # The first run asks for the permissions, as an App's first start does.
+        assert "permission_pending" in refusal(
+            lambda: job_main(bindings, argv(place, "remind", id="request-1")), capsys
+        )
+        await decide(place)
+        Desk.made.clear()
+        job_main(bindings, argv(place, "remind", id="request-1"))
+        (desk,) = Desk.made
+        assert [(c.operation, c.actor) for c in desk.calls] == [("remind", BATCH)]
+        assert set(sessions) == {("batch", "application")}
+
+
 async def test_a_job_function_starts_another(place: Desks, capsys: Said) -> None:
     place.grant()
-    await place.approve()
+    await approve(place)
     Desk.made.clear()
-    job_main(place.for_job, place.argv("admit", reader=ANA, then="run-notify"))
+    job_main(place.for_job, argv(place, "admit", reader=ANA, then="run-notify"))
     ((number, sent),) = place.jobs_api.started
     assert number == place.jobs_api.ids["batten-example.job.run-notify"]
     assert (sent["function"], sent["started_by"]) == ("notify", SP)
     # Databricks gives these parameters to the second run.
-    given = place.argv(sent["function"], sent["run_key"], **json.loads(sent["inputs"]))
+    given = argv(place, sent["function"], sent["run_key"], **json.loads(sent["inputs"]))
     job_main(place.for_job, given)
     last = Desk.made[-1].calls[0]
     assert (last.operation, last.actor, last.inputs) == (
@@ -329,7 +440,7 @@ async def test_a_job_function_starts_another(place: Desks, capsys: Said) -> None
     )
     refusal(
         lambda: job_main(
-            place.for_job, place.argv("admit", "run-3", reader=BEN, then="readers")
+            place.for_job, argv(place, "admit", "run-3", reader=BEN, then="readers")
         ),
         capsys,
         code=1,
@@ -343,29 +454,35 @@ async def test_only_the_bound_principal_runs_a_job(
     """A person's token and another service principal's, before anything is opened."""
     for signed_in in ("ana@example.org", OTHER):
         monkeypatch.setattr(_job_command, "workspace_user", lambda who=signed_in: who)
-        said = refusal(lambda: job_main(place.for_job, place.argv("admit")), capsys)
+        said = refusal(lambda: job_main(place.for_job, argv(place, "admit")), capsys)
         assert "does not run as the bound service principal" in said
         assert (place.asked, Desk.made, place.recorded()) == (0, [], [])
 
 
 async def test_what_a_job_lacks_is_named(place: Desks, capsys: Said) -> None:
-    """Each is refused before the function: no declared job, no batch role for the login, no
-    execution, and the stock command, which has no bindings."""
-    said = refusal(lambda: job_main(place.for_job, place.argv("readers")), capsys)
+    """Each is refused before the function: no declared job, none of its roles, no batch role for
+    the login, no execution, and the stock command, which has no bindings."""
+    said = refusal(lambda: job_main(place.for_job, argv(place, "readers")), capsys)
     assert "not declared as a job or schedule" in said
     place.grant()
-    await place.approve()
-    place.revoke()
-    said = refusal(lambda: job_main(place.for_job, place.argv("admit")), capsys)
+    await approve(place)
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as closed:  # `job: true`, but none of its roles
+        job_main(place.for_job, argv(place, "close"))
+    assert closed.value.code == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "denied"
+    assert place.recorded() == [("close", "denied")]
+    place.revoke("library_batch")
+    said = refusal(lambda: job_main(place.for_job, argv(place, "admit")), capsys)
     assert "tables-migrate --grant-batch" in said
 
     def without() -> DatabricksBindings:
         place.for_job()
         return DatabricksBindings(jobs_api=object(), jobs_task=lambda *_: {})
 
-    said = refusal(lambda: job_main(without, place.argv("admit")), capsys)
+    said = refusal(lambda: job_main(without, argv(place, "admit")), capsys)
     assert "must bind `execution`" in said
-    assert job_command(place.argv("admit")) == 2
+    assert job_command(argv(place, "admit")) == 2
     assert "operations of its own" in capsys.readouterr().err
     assert all(not desk.calls for desk in Desk.made) and place.granted() == []
 

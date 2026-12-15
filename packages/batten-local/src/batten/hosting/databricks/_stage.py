@@ -192,17 +192,21 @@ def stage_tables(
     authority: Identity,
     material: bytes,
     build: Build | None = None,
+    *,
+    people: bool = True,
 ) -> Generator[tuple[Execution, Path], None, None]:
     """Each call opens one of `database`'s connections, within its limit, as the person whom
     `authority` admits. Only the commands in the release's `batch_tables` run as the batch
-    role, and only from a hook."""
+    role, and only from a hook. With `people=False`, for a job, no person can be acted as."""
     declared = deployment.settings.get("batch_tables")
     batch = None if declared is None else parse_batch_tables(declared)
     with TemporaryDirectory(prefix="batten-databricks-") as directory:
         root = Path(directory)
         source = root / "application.umf.json"
         source.write_bytes(deployment.source)
-        tables = HostedTables(database, source, authority, material, batch)
+        tables = HostedTables(
+            database, source, authority, material, batch, people=people
+        )
         if build is None:
             yield ServedTables(deployment, tables), root
         else:

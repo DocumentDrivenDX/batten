@@ -611,8 +611,11 @@ included. The function then runs as the application's batch actor, in the same c
 map of people:
 
 - **It reaches tables only from a hook**, through `context.batch_tables()` and the commands you
-  [declare there](#access-records-an-application-writes-while-it-runs). The table port given to the
-  execution refuses every call in a job, whoever the code names, because nobody is signed in.
+  [declare there](#access-records-an-application-writes-while-it-runs). Nobody is signed in to a
+  job: its process can open no database session as a person, and the table port given to the
+  execution refuses every call, whoever the code names.
+- **Entitlements do not apply to it.** `job: true` and its role decide, so a function that names a
+  `resource` runs without an entitlement row.
 - **A retry is safe** when the hook derives each write's key from `call.key`, which is the same for the
   same run key.
 - **The secrets.** Besides `BATTEN_LEDGER_KEY`, your `bindings` function must set

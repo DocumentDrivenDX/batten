@@ -47,8 +47,9 @@ def _staged(
     material: bytes | None,
 ) -> AbstractContextManager[tuple[Execution, Path]]:
     """What answers the function. Over UMF tables it is the application's own code, as in the
-    App, but nobody is signed in: `JobIdentity` admits no person and no table command, so the
-    table port refuses every call. What is left is `batch_tables`, from a hook."""
+    App, but nobody is signed in. No session can be opened as a person, and `JobIdentity` admits
+    no table command, so the table port refuses every call. What is left is `batch_tables`,
+    from a hook."""
     build = None if bindings is None else bindings.execution
     check_execution(deployment, build)
     if not deployment.data.tables:
@@ -56,7 +57,7 @@ def _staged(
     if material is None or deployment.jobs is None:
         raise ValueError("a job over UMF tables needs the host material")
     authority = JobIdentity(deployment, deployment.jobs)
-    return stage_tables(deployment, hosted, authority, material, build)
+    return stage_tables(deployment, hosted, authority, material, build, people=False)
 
 
 async def execute_job(
