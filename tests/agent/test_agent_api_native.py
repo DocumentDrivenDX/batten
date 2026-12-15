@@ -231,7 +231,7 @@ async def test_a_session_turn_and_replay_through_the_mounted_api(
         if result is not None:
             break
         await asyncio.sleep(0.05)
-    assert result is not None and result["stop_reason"] == "final"
+    assert result is not None and result["stop_reason"] == "final", frames.items
     assert result["messages"][-1]["content"] == "Nothing waits for you."
     assert {t.name for t in model.requests[0].tools} == {"list", "get"}
 

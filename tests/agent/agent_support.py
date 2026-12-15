@@ -46,6 +46,7 @@ from tether.client import (
     ClientPorts,
     ClientSettings,
     Decision,
+    ExecutionLimits,
     ModelExecutionLimits,
     ModelPort,
     Policy,
@@ -311,6 +312,10 @@ def binding() -> AgentBindingConfig:
         estimator=context["estimator"],
         client_limits=client_limits,
         model_limits=model_limits,
+        # The native desk's first query can be slow on a loaded runner; a fact or hook that
+        # times out fails the step closed, which the tests would read as a refusal.
+        execution_limits=ExecutionLimits(hook_timeout_seconds=30),
+        fact_timeout_seconds=20,
     )
 
 
