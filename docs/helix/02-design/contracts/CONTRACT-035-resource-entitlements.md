@@ -68,7 +68,7 @@ policy. The application supplies only its data and its resource kinds.
   - scope checks resolved from data;
   - typed refusals;
   - audit;
-  - deny by default for operations on the Databricks host (rule 7).
+  - deny by default for operations on every host (rule 7).
 - **Out of scope:**
   - which capabilities an application may use (CONTRACT-027);
   - how people are admitted to the host (roster, groups; CONTRACT-001 and the Databricks
@@ -222,13 +222,19 @@ check the same record again if the call went ahead.
    - They **cannot negate**, so an exclusion (deny row) cannot be written as a native row rule.
    - Until UMF has a negating rule, the backstop is a batch-written access record (allow rows minus
      deny rows, recomputed when rows change), guarded by a `related` rule. This is open question 1.
-7. **Operations deny by default on the Databricks host.** Today `DatabricksIdentities._granted`
-   allows every operation when a deployment declares no grants
+7. **Operations deny by default on every host.** The owner decided this on 2026-12-14: it applies
+   now, to the standalone and the embedded Databricks host alike, with no grace release. It is not
+   built yet. Today `DatabricksIdentities._granted` allows every operation when a deployment
+   declares no grants
    (`packages/batten-local/src/batten/hosting/databricks/identity.py:431-436`). Under this contract
    an empty grant map allows nothing except the session snapshot.
    - An action whose authorization is a policy rather than roles remains "not narrowed by role"
      (`_deployment.py:369-391`). That is a different case, and entitlements may still narrow it.
-   - The change of default is open question 2.
+   - By the same rule, an action that declares no `authorization` is refused. Today it maps to the
+     same "not narrowed" value as a policy.
+   - Local hosts and `prepared.create_app` hosts already refuse an operation that is not listed.
+   - Existing deployments may need a new release that declares grants. The
+     [gap analysis](../gap-analysis-lakebase-databricks.md) lists what changes.
 
 ## Error Semantics
 
@@ -268,8 +274,8 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
    `not_entitled`.
 9. **Plain call.** The same operation called from the browser, with no held scope, is decided by
    entitlements alone. A refusal is `not_entitled` in the operation outcome.
-10. **Empty grants.** A Databricks deployment with no grants refuses every operation except the
-   snapshot.
+10. **Empty grants.** A standalone and an embedded Databricks deployment with no grants each refuse
+   every operation except the snapshot. An action with no `authorization` is refused.
 11. **Backstop.** A direct table read through `TablePort` returns only rows the access record
     permits.
 
@@ -284,8 +290,7 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
 
 1. Should UMF gain a negating row rule (`not` or `except`), so that exclusions are enforced
    natively? Or is a batch-written access record acceptable as the row-level backstop?
-2. Should operations deny by default on the Databricks host now, or only from a new deployment
-   profile version? Deployments that rely on empty grants would stop working.
+2. *Decided, 2026-12-14:* operations deny by default on every host now (rule 7).
 3. Should the entitlement rows live in each application's schema (this contract) or in the host's
    store schema (ADR-021), shared by every application on the host?
 4. Should the application hook return a reason as well as a boolean, so a refusal at dispatch can

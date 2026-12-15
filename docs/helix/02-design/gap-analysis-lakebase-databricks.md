@@ -105,7 +105,8 @@ contract amendments.
 | --- | --- | --- |
 | Application is the ASGI root, batten embedded | `prepared.py` mounts extra routes, but batten is the root | **Missing** (CONTRACT-004 `embedded`) |
 | Person from headers, checked against the token | Built | **Covered** |
-| Admission by group, deny by default | Roster only. With no declared grants, every operation is allowed (`identity.py:431-436`) | **Partial** (CONTRACT-035 rule 7, and group admission) |
+| Deny by default | With an empty grant map, every operation is allowed (`identity.py:431-436`). An action with no `authorization` is admitted too (`_deployment.py:369-391`) | **Missing**; decided, in slice 2 (decision 4) |
+| Admission by group | Roster only; a group adds roles but admits nobody | **Missing** |
 | OBO token for a whole streamed turn | Held 30 s (`identity.py:69`) | **Missing** |
 | Declared user scopes | Nothing sets or checks `user_api_scopes` | **Missing** |
 | Secrets and resources | `app.yaml` examples; scope source | **Partial**: the examples use a static DSN |
@@ -136,9 +137,8 @@ contract amendments.
 
 | Need | Today | Gap |
 | --- | --- | --- |
-| Platform schedule and runs | Built | **Partial**: entry point not run as a service principal |
-| Access checked at each firing; suspend when it is lost (CONTRACT-020 rule 4) | The local supervisor does it (`packages/batten/src/batten/jobs/_supervisor.py`). Databricks Jobs fires without asking | **Missing** on Databricks |
-| Schedule that acts for a person (Quoin BFR-03) | Excluded by ADR-018 decision 2 | **Missing, deferred by the owner** (decision 2) |
+| Platform schedule and runs, as the application | Built | **Partial**: entry point not run as a service principal |
+| Schedule that acts for a person (Quoin BFR-03) | Excluded by ADR-018 decision 2 | **Deferred** (decision 2) |
 
 ### Observability
 
@@ -164,21 +164,32 @@ their results. A slice marked with a prerequisite does not start before it.
 | # | Slice | Amends | CI, no workspace | Workspace |
 | --- | --- | --- | --- | --- |
 | 1 | **Always-fresh credentials, one provision step.** *Prerequisite: PR #82 (stacked on #81), which adds the agent store.* Password source in the agent store, approval app and provisioning. One ordered provision command for `batten_store` and `batten_agent`. Revoke PUBLIC execute on store functions. Cap the async table path; one connection budget | ADR-021, CONTRACT-033 store | TLS fake with expiring passwords. Local PostgreSQL 18 with both batten schemas and a fixture application schema as the third. More concurrent table calls than the limit: open connections never exceed it, and waiting calls finish | The two batten schemas only: provision as one identity, serve as an App's principal past one hour |
-| 2 | **Embedded host.** A factory the application opens in its lifespan: gate, capabilities and drain, with required grants. A durable, append-only audit component in `batten_store`, written before every effect, capability effects included. Readiness report; liveness needs no identity. Example App with `app.yaml` | CONTRACT-004, CONTRACT-001, CONTRACT-035 rule 7 | A small ASGI app with fabricated forwarded headers on local PostgreSQL. **Capture failure**: before an effect the call is refused and the provider is not called; after one, a mutation is `uncertain` | Deploy the example; health, identity, restart and drain; audit rows survive the restart |
+| 2 | **Embedded host.** A factory the application opens in its lifespan: gate, capabilities and drain. Operations deny by default on this host and the standalone host, in the same release. A durable, append-only audit component in `batten_store`, written before every effect, capability effects included. Readiness report; liveness needs no identity. Example App with `app.yaml` | CONTRACT-004, CONTRACT-001, CONTRACT-035 rule 7 | A small ASGI app with fabricated forwarded headers on local PostgreSQL. **Capture failure**: before an effect the call is refused and the provider is not called; after one, a mutation is `uncertain`. **No grant**: on both hosts, an empty map and an action with no `authorization` refuse everything except the snapshot | Deploy the example; health, identity, restart and drain; audit rows survive the restart |
 | 3 | **Person credentials.** Hold until the response ends, the token nears expiry or a ceiling is reached. Named purposes: governed, model, approved egress. Report missing scopes | CONTRACT-017, CONTRACT-024, CONTRACT-029 | Fake clock, token and model server; a 120 s stream; two people at once | An App with user scopes; one governed read as the person |
 | 4 | **Agent on Databricks.** *Prerequisites: PRs #81 and #82.* Mount the agent API behind the gate. Serving endpoint alias as person or application. Durable spend | CONTRACT-024, CONTRACT-033 | Fake serving endpoint; local PostgreSQL | One model call as the person, then one streamed turn with a tool call; reload past 300 s; two instances |
 | 5 | **Governed SQL v2.** Poll, cancel, an uncertain outcome for writes, chunks, named statements, grants report | CONTRACT-017 | Fake statement API with slow and chunked results | Two people with different grants on one scratch table |
 | 6 | **Audit export.** OTLP exporter, `traceparent`, application attributes, codes on host refusals | CONTRACT-001 | Local OTLP receiver. **Collector outage**: the call succeeds, the drop is counted, and the durable record is complete | Spans land in scratch Unity Catalog tables |
 | 7 | **UMF tables on Lakebase.** *Prerequisite: a UMF release with `toleratedFunctions`.* Pass the named functions, serve `HostedTables` from both hosts | CONTRACT-001 relational row | Local PostgreSQL with the three Lakebase functions recreated and a real UMF install beside both batten schemas | `tests/relational/test_workspace_tables.py`. Then, **after slices 1, 2 and 7**, the combined proof: UMF, `batten_store` and `batten_agent` in one Lakebase database, served by slice 2's App |
-| 8 | **Platform jobs.** Run the entry point as a service principal. Before it invokes, check that the schedule's declared access still holds; if not, run nothing, suspend the schedule and record why | ADR-018, CONTRACT-020 rule 4 | Entry point with access revoked: no invoke, schedule suspended. Two supervisors over one store, access revoked between ticks: neither starts a run, and the schedule is suspended as `access_lost` | A scheduled run as the principal; then revoke access, and the next firing runs nothing and leaves the schedule suspended |
+| 8 | **Platform jobs only.** The Databricks scheduler fires; the `batten-databricks job` entry point runs as a service principal, under the application's batch identity. No job acts for a person | ADR-018 | Entry point with a fabricated principal: it runs declared functions only, and a person's identity or token is refused | One scheduled run as the principal, with its audit record |
 
-**Deferred: host-driven schedules.** The owner has deferred them, so no slice builds a host tick or
-a leased run store, and Quoin's BFR-03 stays unmet. If the decision is reopened, a lease alone is not
-enough: it picks one instance and authorizes nobody. That work would have to:
-- check the person's current access at every firing, and suspend the schedule when it is revoked;
-- pass the two-supervisor revocation test on PostgreSQL;
-- never store or reuse a person's interactive token, expired or not. Work that acts for a person
-  needs a delegation of its own, and is refused without one.
+**Deferred: schedules that act for a person.** They are not planned, so Quoin's BFR-03 stays
+deferred. No slice builds a host schedule tick or a leased run store.
+
+**What deny by default changes for existing hosts** (slice 2):
+
+| Host or example | Effect |
+| --- | --- |
+| Standalone Databricks host | A release whose source declares no `umf.actions` action loses every operation except the snapshot. An action with no `authorization` is refused; UMF's schema requires the field, but the loader does not check it. Actions with `roles` do not change. A `policy` is an explicit declaration, so it still goes to the worker |
+| `examples/time-tracker/databricks` | Runs a release exported elsewhere, so this repository cannot show its grants. Its README must say that every action needs an `authorization`, and that the roster must hold the roles |
+| `examples/permission-approval/databricks` | No change: it has its own pinned approver table |
+| `prepared.create_app` hosts, local hosts, jobs | No change: each already refuses an operation that is not listed |
+| Workspace host probe (`scripts/workspace_host_build.py`) | No change: both its actions declare `roles` |
+| Databricks host unit tests with a bare `{"id": "submit"}` action | Need an `authorization` |
+
+Grants live in the release's UMF source, so an operator cannot add them to a deployment. The
+application owner declares `authorization` on each action and publishes a new release; the operator
+prepares it again and updates the pinned environment digest. The preparation script and startup must
+name each action that would be refused, and the changelog must mark the change as breaking.
 
 **Order.** PR #82, then 1, 2, 3 and 4 in sequence, gives the first agent turn on Databricks, with the
 application's records still on a fixture schema. 5, 6 and 8 depend only on 2 and can run in parallel.
@@ -196,7 +207,7 @@ the operator checks for scratch projects left by earlier ones (`batten-test-stor
 | Create Apps, Lakebase projects, jobs, a secret scope, and a scratch schema and volume, all named `batten-test-*` | All | Used in earlier runs |
 | User authorization for Apps enabled, with scopes for SQL and model serving, and consent by the test people | 3, 4, 5 | **To confirm** (workspace administrator) |
 | A second test person who can sign in, with different Unity Catalog grants | 3, 5 | **Needed** |
-| A service principal, `servicePrincipal.user` on it for the operator, and its right to pause the scratch jobs it runs | 8 | **Needed**; refused on 2026-12-09 |
+| A service principal, `servicePrincipal.user` on it for the operator | 8 | **Needed**; refused on 2026-12-09 |
 | `CAN QUERY` on one named chat endpoint for the test people and the App's principal, and a spend limit | 4 | **Needed** |
 | Permission to create telemetry tables in a scratch schema | 6 | **To confirm** |
 | Create a workspace group and change its members | 2, if groups admit people | **Needed**; the login is not an administrator |
@@ -204,19 +215,23 @@ the operator checks for scratch projects left by earlier ones (`batten-test-stor
 
 Lakebase there is reachable only from inside the workspace, so its checks run in a job or an App.
 
-## 4. Decisions for the owner
+## 4. Decisions
 
-1. **May an embedded application keep its own routes and migrate its own schema?** Recommended: yes
-   to routes. Every schema is migrated by the provisioning identity before deploy, never at startup.
-2. **May a batten host run its own leased schedule tick on Databricks?** Recommended:
-   no, for now, as ADR-018 says. The owner has deferred this. The cost is that no schedule on
-   Databricks can act for a person.
-3. **Do model calls run as the person or the application?** Recommended: as the person for agent
-   turns, with no fallback; as the application for scheduled work.
-4. **Is a login per person needed on Lakebase?** Recommended: not now. Keep UMF row policy under the
+### Decided by the owner, 2026-12-14
+
+1. **Embedded applications may keep their own routes.** The provisioning identity migrates every
+   schema before deploy, never at startup.
+2. **No host-run schedule tick on Databricks.** Databricks Jobs is the only scheduler, as ADR-018
+   says. Schedules that act for a person are deferred.
+3. **Agent turns call the model as the person, with no fallback.** Scheduled work calls it as the
+   application.
+4. **Operations deny by default everywhere, now.** This covers the standalone host as well as the
+   embedded one, with no grace release. Section 3 lists what existing deployments must change.
+
+### Still open
+
+5. **Is a login per person needed on Lakebase?** Recommended: not now. Keep UMF row policy under the
    application's principal. Test a person's forwarded token as a database login as a side probe in slice 3.
-5. **Deny by default now, or in a new profile version?** Recommended: required in the embedded
-   profile from its first release, and announced for the standalone host one release later.
 6. **What is the audit record on Databricks?** Recommended: an append-only table in `batten_store`,
    written before each effect; if it cannot be written, the effect does not happen. OTLP is a copy
    for the collector the operator names. A collector outage is counted and does not block calls.
