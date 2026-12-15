@@ -84,7 +84,10 @@ class OperationIngress:
             )
         try:
             scope = await self.host.open_scope(
-                call.actor, uuid.uuid4().hex, api_digest=self.api_digest
+                call.actor,
+                uuid.uuid4().hex,
+                api_digest=self.api_digest,
+                operation=call.operation,
             )
         except (RuntimeError, ValueError):
             return OperationOutcome(

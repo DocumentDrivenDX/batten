@@ -152,8 +152,10 @@
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",
+    "Transfers",
     "create_app",
-    "create_registry"
+    "create_registry",
+    "transfer_route"
   ],
   "batten.asgi.approval": [
     "ApprovalApp",

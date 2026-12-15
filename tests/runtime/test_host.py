@@ -267,3 +267,55 @@ async def test_close_cancels_in_flight_calls_and_marks_a_mutation_uncertain() ->
     with pytest.raises(asyncio.CancelledError):
         await task
     assert fixture.observations.events[-1] == ("write", "uncertain")
+
+
+def limited(
+    declared: float | None, ceiling: float | None, *, timeout: float = 0.05
+) -> tuple[Host, Execution]:
+    execution = Execution()
+    operations = (Operation("read", False, timeout_seconds=declared), Operation("write", True))
+    return Host(
+        HostConfig(ARTIFACT, operations, 2, timeout, max_operation_seconds=ceiling),
+        HostServices(Identity(), Observations(), execution, "owned"),
+    ), execution
+
+
+@pytest.mark.parametrize(
+    ("declared", "ceiling", "status"),
+    [
+        (5.0, 5.0, "succeeded"),  # longer than the host default, within the ceiling
+        (5.0, None, "unavailable"),  # no ceiling: an operation can only ask for less
+        (5.0, 0.06, "unavailable"),  # capped
+        (None, 5.0, "unavailable"),  # the ceiling alone changes nothing
+    ],
+)
+async def test_an_operation_limit_is_capped_by_the_operator(
+    declared: float | None, ceiling: float | None, status: str
+) -> None:
+    host, execution = limited(declared, ceiling)
+    execution.delay = 0.15
+    async with host:
+        assert await host.admit(ARTIFACT)
+        assert (await host.invoke(call("read"))).status == status
+        assert (await host.invoke_scoped(call("read"))).status == status
+        assert (await host.invoke(call("write"))).status == "uncertain"
+
+
+async def test_a_scope_deadline_still_ends_a_long_operation() -> None:
+    host, execution = limited(5.0, 5.0)
+    execution.delay = 1.0
+    async with host:
+        assert await host.admit(ARTIFACT)
+        scope = await host.open_scope(ALEX, "req")  # the host default, 50 ms
+        outcome = await host.invoke(OperationCall("read", {}, ALEX, scope=scope))
+        assert outcome.status == "unavailable"
+
+
+@pytest.mark.parametrize(
+    ("declared", "ceiling"), [(0, None), (float("inf"), None), (1.0, 0.01), (1.0, -1)]
+)
+def test_unusable_operation_limits_are_rejected(
+    declared: float, ceiling: float | None
+) -> None:
+    with pytest.raises(ValueError, match="limits"):
+        limited(declared, ceiling)

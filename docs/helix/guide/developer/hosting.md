@@ -51,6 +51,49 @@ if the scratch server is still running, then remove that temporary directory.
 Use the scratch path here. Your application data is in the separate `--data`
 directory.
 
+### Move files
+
+Give one `Transfers` value to your hook and to `LocalApplication.transfers`. The hook decides who
+may move which object and returns a token; the host moves the bytes to or from the storage
+resource you declared.
+
+```python
+from batten.asgi import Transfers
+
+transfers = Transfers()
+
+
+async def attach(call, context, proceed):
+    token = transfers.upload(
+        call,
+        resource="attachments",
+        key=uuid4().hex,
+        size_bytes=call.inputs["size"],
+        media_type="application/pdf",
+    )
+    return OperationOutcome("succeeded", "", {"token": token})
+```
+
+The page sends the file with `fetch`: `PUT` to `api/transfers`, with the token in
+`x-batten-transfer` and the same media type and size. For a download, the hook calls
+`transfers.download` with a `filename`, and the page sends `POST` to the same address. A link
+cannot carry the header, so read the response as a blob and save it.
+
+A token works once, for that person's session, for 60 seconds. If an attempt fails, invoke the
+operation again for a new one. An upload never replaces an object, so choose a fresh key, and
+record the attachment in a second operation that finds the object with `stat`. `upload` and
+`download` raise `ValueError` for an unusable value and `RuntimeError` when too many tokens are
+pending.
+
+The store's `max_chunk_bytes` must be at least 64 KiB for uploads. Only the local host serves
+transfers.
+
+### Give one operation more time
+
+Set `timeout_seconds` on the `Operation`, and raise the operator's ceiling with
+`LocalSettings.max_operation_seconds`. Without that ceiling an operation can only ask for less than
+the host's default. A transfer runs under the limit of the operation that issued its token.
+
 ## Run a standalone service
 
 In the standalone pattern, Batten owns its service lifecycle inside operator-managed infrastructure. The operator supplies authenticated identity, approved providers and resources.
