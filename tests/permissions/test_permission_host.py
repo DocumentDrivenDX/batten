@@ -136,6 +136,16 @@ async def test_nothing_runs_until_the_required_permissions_are_approved(tmp_path
     assert transport.calls[0]["host"] == "api.example.com"
 
 
+def test_keyword_search_is_asked_for_and_leaves_other_requests_unchanged():
+    def params(**extra: object) -> object:
+        spec = {"id": "docs", "dimensions": 2, **extra}
+        (draft,) = permission_drafts({"vector_search": {"collections": [spec]}})
+        return draft.params
+
+    assert params() == {"dimensions": 2, "metric": "cosine"}
+    assert params(text=True) == {"dimensions": 2, "metric": "cosine", "text": True}
+
+
 async def test_revocation_bites_the_next_call_even_with_everything_cached(
     tmp_path: Path,
 ):

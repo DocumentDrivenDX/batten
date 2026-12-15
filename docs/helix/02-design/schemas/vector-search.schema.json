@@ -38,6 +38,10 @@
               "type": "string",
               "pattern": "^[a-z][a-z0-9-]{0,62}$"
             }
+          },
+          "text": {
+            "type": "boolean",
+            "default": false
           }
         }
       }

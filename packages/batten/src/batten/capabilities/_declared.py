@@ -217,7 +217,8 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
     found += [
         Draft(
             f"vector/resource/{c.id}",
-            {"dimensions": c.dimensions, "metric": c.metric},
+            {"dimensions": c.dimensions, "metric": c.metric}
+            | ({"text": True} if c.text else {}),
             True,
             "routine",
         )

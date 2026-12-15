@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol, TypeVar
+from typing import Protocol, TypeVar, runtime_checkable
 
 from batten.contracts import Actor
 
@@ -17,11 +17,14 @@ from ._values import (
     Match,
     Scalar,
     VectorError,
+    check_text,
     check_vector,
     storable_text,
+    words,
 )
 
 T = TypeVar("T")
+MAX_SEARCH_WORDS = 64
 
 
 class Backend(Protocol):
@@ -39,6 +42,23 @@ class Backend(Protocol):
         self,
         spec: CollectionSpec,
         vector: tuple[float, ...],
+        k: int,
+        fields: Mapping[str, Scalar],
+        subject: str,
+    ) -> Sequence[Match]: ...
+
+
+@runtime_checkable
+class KeywordBackend(Protocol):
+    """What a backend adds to serve collections that declare `text`. Items arrive with
+    `text`; `terms` are distinct `words()`, and an item matches when it holds them all.
+    A score may depend only on the item and the terms: one built from how common a word is
+    in the collection would tell a caller about items they may not read."""
+
+    async def search(
+        self,
+        spec: CollectionSpec,
+        terms: tuple[str, ...],
         k: int,
         fields: Mapping[str, Scalar],
         subject: str,
@@ -92,6 +112,20 @@ class Collection:
         """
         return await self._owner.query(self.spec, vector, k, filter or {})
 
+    async def search(
+        self,
+        text: str,
+        *,
+        k: int = 10,
+        filter: Mapping[str, object] | None = None,
+    ) -> Sequence[Match]:
+        """The `k` best matches the caller may read whose text holds every word of `text`.
+
+        Only for a collection that declares `text`. Scores rank one result; do not compare
+        them with `query` scores or with another provider's.
+        """
+        return await self._owner.search(self.spec, text, k, filter or {})
+
 
 class Vectors:
     def __init__(
@@ -124,7 +158,10 @@ class Vectors:
             raise VectorError("invalid_request", "readers")
         fields = self._fields(spec, item.fields)
         vector = check_vector(item.vector, spec.dimensions)
-        return Item(item.id, vector, tuple(dict.fromkeys(readers)), fields)
+        if item.text is not None and not spec.text:
+            raise VectorError("invalid_value", "text")
+        text = None if item.text is None else check_text(item.text)
+        return Item(item.id, vector, tuple(dict.fromkeys(readers)), fields, text)
 
     @staticmethod
     def _fields(
@@ -171,10 +208,7 @@ class Vectors:
         k: int,
         fields: Mapping[str, object],
     ) -> Sequence[Match]:
-        if type(k) is not int or k < 1:
-            raise VectorError("invalid_request", "k")
-        if k > self._limits.max_k:
-            raise VectorError("limit_exceeded", "k")
+        self._check_k(k)
         point = check_vector(vector, spec.dimensions)
         wanted = self._fields(spec, fields)
         subject = self._actor.subject
@@ -182,6 +216,33 @@ class Vectors:
             f"vector:query:{spec.id}",
             False,
             lambda: self._backend.query(spec, point, k, wanted, subject),
+        )
+
+    def _check_k(self, k: int) -> None:
+        if type(k) is not int or k < 1:
+            raise VectorError("invalid_request", "k")
+        if k > self._limits.max_k:
+            raise VectorError("limit_exceeded", "k")
+
+    async def search(
+        self, spec: CollectionSpec, text: str, k: int, fields: Mapping[str, object]
+    ) -> Sequence[Match]:
+        if not spec.text:
+            raise VectorError("invalid_request", "text")
+        self._check_k(k)
+        terms = tuple(dict.fromkeys(words(check_text(text))))
+        if not terms:
+            raise VectorError("invalid_value", "text")
+        if len(terms) > MAX_SEARCH_WORDS:
+            raise VectorError("limit_exceeded", "text")
+        wanted = self._fields(spec, fields)
+        backend, subject = self._backend, self._actor.subject
+        if not isinstance(backend, KeywordBackend):
+            raise VectorError("capability_unavailable", "text")
+        return await self._run(
+            f"vector:search:{spec.id}",
+            False,
+            lambda: backend.search(spec, terms, k, wanted, subject),
         )
 
     async def _run(

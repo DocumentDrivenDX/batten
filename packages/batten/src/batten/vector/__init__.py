@@ -4,12 +4,21 @@ from ._client import (
     Authority,
     Backend,
     Collection,
+    KeywordBackend,
     Limits,
     VectorContext,
     Vectors,
     can_read,
     collection,
     create_vectors,
+)
+from ._extract import (
+    ExtractLimits,
+    Extractor,
+    Locator,
+    Passage,
+    PlainText,
+    extract_passages,
 )
 from ._values import (
     CollectionSpec,
@@ -19,6 +28,7 @@ from ._values import (
     VectorError,
     check_vector,
     parse_collections,
+    words,
 )
 
 __all__ = [
@@ -26,9 +36,15 @@ __all__ = [
     "Backend",
     "Collection",
     "CollectionSpec",
+    "ExtractLimits",
+    "Extractor",
     "Item",
+    "KeywordBackend",
     "Limits",
+    "Locator",
     "Match",
+    "Passage",
+    "PlainText",
     "Scalar",
     "VectorContext",
     "VectorError",
@@ -37,5 +53,7 @@ __all__ = [
     "check_vector",
     "collection",
     "create_vectors",
+    "extract_passages",
     "parse_collections",
+    "words",
 ]

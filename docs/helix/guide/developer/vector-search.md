@@ -2,19 +2,21 @@
 
 `batten.vector` implements `batten.search.vector/1`
 ([CONTRACT-026](../../02-design/contracts/CONTRACT-026-vector-search.md)): an index per
-declared collection with upsert, delete and top-k queries. Batten stores and ranks vectors;
+declared collection with upsert, delete, top-k queries and keyword search. Batten stores and ranks vectors;
 it does not produce them. Use `batten.model` or your own embedder for that.
 
 ## Declare
 
 ```python
 settings = {"vector_search": {"collections": [
-    {"id": "docs", "dimensions": 768, "metric": "cosine", "filter_fields": ["kind", "year"]},
+    {"id": "docs", "dimensions": 768, "metric": "cosine", "filter_fields": ["kind", "year"],
+     "text": True},
 ]}}
 ```
 
 `metric` is `cosine` (default), `dot` or `l2`. Every score is higher-is-better: cosine
-similarity, dot product, or minus the L2 distance.
+similarity, dot product, or minus the L2 distance. `text` (default false) turns on keyword
+search for the collection.
 
 ## Use
 
@@ -23,11 +25,13 @@ from batten.vector import Item, collection
 
 docs = collection(context, "docs")
 await docs.upsert([
-    Item("memo-7", embedding, readers=["sam", "kim"], fields={"kind": "memo", "year": 2025}),
+    Item("memo-7", embedding, readers=["sam", "kim"], fields={"kind": "memo", "year": 2025},
+         text="The lease runs to June."),
     Item("faq-1", other, readers=["*"]),                 # "*" is everyone
 ])
 matches = await docs.query(query_embedding, k=5, filter={"kind": "memo"})
 matches[0].id, matches[0].score, matches[0].fields
+found = await docs.search("lease june", k=5)                # items holding both words
 await docs.delete(["memo-7"])
 ```
 
@@ -37,9 +41,32 @@ await docs.delete(["memo-7"])
 - **Vectors** must have exactly `dimensions` finite numbers (`invalid_value`). `fields` may
   hold only declared `filter_fields`, as strings, numbers, booleans or null; `filter` is
   equality on those fields.
+- **Keyword search.** `search` returns items whose `text` holds every word you give, under the
+  same reader rule and filters. Words are runs of letters and digits, case folded: no
+  stemming, stop words, phrases or prefixes, and text in scripts without spaces is not
+  segmented. Give the words that matter, not a whole question. The text is not returned; keep
+  it in the source record. Scores only order one result: never compare them with `query`
+  scores or with another provider's. Items indexed without `text` are not found until you
+  upsert them again.
 - **Caps.** `k` above the host's `max_k` and batches above `max_batch` are `limit_exceeded`.
-- Calls are audited as `vector:query|upsert|delete:<collection>` with the outcome, never
-  vectors, fields or reader lists.
+- Calls are audited as `vector:query|search|upsert|delete:<collection>` with the outcome, never
+  vectors, text, fields or reader lists.
+
+## Extract passages
+
+```python
+from batten.vector import PlainText, extract_passages
+
+passages = await extract_passages(PlainText(), data, "text/markdown")
+passages[0].text, passages[0].locator          # Locator(kind="offset", start=0, end=1840)
+```
+
+`PlainText` reads UTF-8 text and Markdown and packs paragraphs into passages. For a PDF or an
+office format, write an object with `media_types` and `async extract(data, media_type, limits)`
+that returns `Passage` values, with `page` locators if it has pages. `extract_passages` checks
+its answer against `ExtractLimits` and refuses a document over a limit (`limit_exceeded`), a
+type it does not read (`unsupported_media_type`) and bytes it cannot read (`unreadable`).
+Batten does not embed or index the passages for you.
 
 ## Bind (host)
 
@@ -53,7 +80,7 @@ HostCapabilities(gate, capture, settings,
 ```
 
 `LocalApplication.vectors` carries the binding in the local host. Any object that satisfies
-`batten.vector.Backend` can be bound.
+`batten.vector.Backend` can be bound; keyword search also needs `KeywordBackend`.
 
 ### PostgreSQL (pgvector)
 
@@ -64,6 +91,10 @@ builds the store (`DatabricksBindings.vector_limits` sets `Limits`). The extensi
 by the provisioning identity (`stores-migrate`), never at runtime; the store finds its schema
 from `pg_extension` and qualifies every type and operator, because store transactions run with
 `search_path = pg_catalog`.
+
+Keyword search needs migration 2 of the `vector` component. Run `stores-migrate` before starting
+hosts with this version: they refuse an older schema. An older host still runs against the new
+schema, but an item it replaces keeps its old words until a newer host upserts it.
 
 A query ranks only items the caller may read, inside one statement, so asking for `k` returns
 `k` readable items when that many exist. Not guaranteed: `readers` is a snapshot taken at
@@ -82,4 +113,4 @@ large to scan within `scan_timeout_ms` (default 5 s).
 - Filters are type-aware: `True` does not match `1`; null matches a missing field. Values with
   NUL or lone surrogates, non-finite numbers and components beyond float32 are refused.
 - `readers` is supplied by the caller; it is not derived from a source record's grants.
-- Vectors only; no keyword search.
+- Keyword search has no hybrid ranking with vectors; run both and combine the ids yourself.
