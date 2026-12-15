@@ -77,6 +77,33 @@ The host preserves the initiating user, authorized delegation and actual executo
 
 OpenTelemetry covers system calls, while durable audit records decisions and uncertain effects independently of trace sampling. Missing required attribution or audit capabilities block execution.
 
+### Export the audit record
+
+Every host writes `audit.jsonl` and `spans.jsonl` in its audit directory. To send a copy to
+an OpenTelemetry collector, the operator sets two environment variables before start:
+
+| Variable | Value |
+|---|---|
+| `BATTEN_OTLP_ENDPOINT` | Base URL of an OTLP/HTTP receiver that accepts JSON. HTTPS, or HTTP on loopback. The host appends `/v1/logs` and `/v1/traces` |
+| `BATTEN_OTLP_HEADERS` | Optional `name=value` pairs, comma separated, values percent-encoded |
+
+The copy holds people's subject ids, so treat the collector as an audit store. An
+application cannot turn the export on or off. If the collector fails, calls continue and
+`audit.jsonl` gains a frame with `"type": "export"` that states the failure and the number of
+frames lost.
+
+An operation can name input fields to keep with its audit frames, refusals included:
+
+```python
+Operation("read_document", False, attributes=(("workspace", "workspace_id"),))
+```
+
+Name ids and codes only. A value that is not a short scalar is left out and its name is
+listed in `omitted`.
+
+A client that sends a W3C `traceparent` header joins its own trace to these records. The
+header is never used as identity.
+
 ## Choose execution placement separately
 
 The design distinguishes in-process execution, child processes and remote workers. Each selected provider must support its placement; a mismatch refuses instead of silently relocating work.

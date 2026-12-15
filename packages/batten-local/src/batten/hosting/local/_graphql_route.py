@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Protocol, cast
 
+from batten.asgi import IngressDenials
 from batten.contracts import Actor, SelectedRequestError
 from batten.hosting.local.graphql import (
     GraphqlExposure,
@@ -282,8 +283,13 @@ def _endpoint(
     execution, record, by_host = _adapter(host, exposure, symbols)
     schema = _schema(graphql, exposure)
 
+    denials = IngressDenials.shared(host)
+
     async def resolve_actor(request: Request) -> Actor | None:
-        return identities.resolve(request.cookies.get("batten_local"))
+        actor = identities.resolve(request.cookies.get("batten_local"))
+        if actor is None:
+            await denials.refuse("no_session")
+        return actor
 
     ingress = _fn(symbols[4])(
         host,
@@ -420,7 +426,9 @@ async def _execute(
     return response if response is not None else _error("BUSY", 503)
 
 
-def _session_checks(app: ASGIApp, identities: SessionResolver) -> ASGIApp:
+def _session_checks(
+    app: ASGIApp, identities: SessionResolver, denials: IngressDenials
+) -> ASGIApp:
     """Before the app: refuse a request sent for someone other than the session's person.
     After it: refuse an answer whose session ended before it is sent. A change is exempt
     from the second: a 401 after a saved change would look like nothing happened."""
@@ -431,6 +439,7 @@ def _session_checks(app: ASGIApp, identities: SessionResolver) -> ASGIApp:
         actor = identities.resolve(cookie)
         sent_for = request.headers.getlist("x-batten-actor")
         if actor is not None and sent_for and sent_for != [actor.subject]:
+            await denials.refuse("actor_changed", actor)
             return await _error("ACTOR_CHANGED", 409)(scope, receive, send)
         changes: list[str] = []
         ended = False
@@ -463,4 +472,6 @@ def graphql_routes(
     except ImportError:
         return ()
     mounted = _endpoint(host, identities, exposure, max_response_bytes, symbols)
-    return (_ExactRoute("/api/graphql", app=_session_checks(mounted, identities)),)
+    denials = IngressDenials.shared(host)
+    checked = _session_checks(mounted, identities, denials)
+    return (_ExactRoute("/api/graphql", app=checked),)

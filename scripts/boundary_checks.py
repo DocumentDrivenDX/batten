@@ -143,6 +143,7 @@ ENVIRONMENT_INPUTS = {
         "DATABRICKS_HOST",
         "BATTEN_PLATFORM_DATABASE_URL",
     },
+    "batten.hosting.local._otlp": {"BATTEN_OTLP_ENDPOINT", "BATTEN_OTLP_HEADERS"},
     "batten.hosting.databricks._receipts_cli": {"BATTEN_PROVISION_DATABASE_URL"},
 }
 

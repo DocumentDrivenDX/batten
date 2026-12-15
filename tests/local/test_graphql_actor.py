@@ -1,5 +1,7 @@
 """`x-batten-actor` names the person a page shows. It can refuse, never grant."""
 
+import json
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -63,3 +65,22 @@ def test_the_header_grants_nothing_and_may_be_left_out(tmp_path: Path) -> None:
         assert memory.calls == []
         without = _send(http, runtime.identities.login("alex"))
     assert [status for status, _ in without] == [200] * 4
+
+
+def test_operations_and_graphql_share_one_limit_on_refusal_frames(
+    tmp_path: Path,
+) -> None:
+    runtime, _ = desk(tmp_path)
+    with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
+        for _ in range(5):  # 20 requests of each kind, half of them GraphQL
+            _send(http, None)
+            _send(http, runtime.identities.login("blake"), "alex")
+    (log,) = tmp_path.rglob("audit.jsonl")
+    frames = [json.loads(line) for line in log.read_text().splitlines()]
+    refused = [f for f in frames if f.get("operation") == "identity:refused"]
+    assert Counter(f["status"] for f in refused) == {
+        "no_session": 10,
+        "actor_changed": 10,
+    }
+    limited = [f for f in refused if f.get("attributes") == {"limit_reached": True}]
+    assert len(limited) == 2

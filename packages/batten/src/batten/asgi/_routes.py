@@ -11,6 +11,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 
+from ._denials import IngressDenials
 from ._operations import OperationIngress, body
 from ._ports import LocalSessions
 
@@ -32,6 +33,7 @@ class Routes:
             assets,
             max_body_bytes,
         )
+        self.denials = IngressDenials.shared(host)
         self.operations = OperationIngress(
             host, max_body_bytes, api_digest=api_digest, scoped=scoped
         )
@@ -59,6 +61,7 @@ class Routes:
         self.sessions.logout(request.cookies.get("batten_local"))
         cookie = self.sessions.login(value["actor"])
         if cookie is None:
+            await self.denials.refuse("unknown_actor")
             return JSONResponse({"code": "denied"}, status_code=403)
         response = JSONResponse({"status": "succeeded"})
         response.set_cookie(
@@ -81,8 +84,10 @@ class Routes:
     async def invoke(self, request: Request) -> Response:
         actor = self.sessions.resolve(request.cookies.get("batten_local"))
         if actor is None:
+            await self.denials.refuse("no_session")
             return JSONResponse({"status": "denied", "code": "denied"}, status_code=403)
         sent_for = request.headers.getlist("x-batten-actor")
         if sent_for and sent_for != [actor.subject]:
+            await self.denials.refuse("actor_changed", actor)
             return JSONResponse({"status": "actor_changed"}, status_code=409)
         return await self.operations.invoke(request, actor)

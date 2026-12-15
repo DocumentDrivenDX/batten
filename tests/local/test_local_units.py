@@ -103,6 +103,7 @@ async def test_capture_appends_a_redacted_audit_frame(tmp_path: Path) -> None:
     await observations.aclose()
     (line,) = (tmp_path / "audit.jsonl").read_text().splitlines()
     frame = json.loads(line)
+    assert frame.pop("at_ns") > 0
     assert frame == {
         "type": "audit",
         "application": "app-1",
