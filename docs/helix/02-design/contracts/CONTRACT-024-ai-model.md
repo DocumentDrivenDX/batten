@@ -57,7 +57,7 @@ address or credential.
 ### Rules
 
 1. The host chooses the model; the application sees alias, usage and result only.
-2. Calls are bounded by the alias's output cap and the host's budget; exhaustion is a refusal, not a charge.
+2. Calls are bounded by the alias's output cap and the host's budget; exhaustion is a refusal, not a charge. A call reserves its estimate before it is sent and settles what it used, so concurrent calls cannot pass the budget together. A call that fails before the provider answers is not charged; one cut short after that, or answered without a token count, keeps its estimate. The host chooses where spend is counted (`SpendStore`): in memory, or in the PostgreSQL stores schema, where one budget covers every instance and survives a restart. When that store cannot answer, the call is refused (`unavailable`; `budget_unavailable` for an agent) and nothing is sent.
 3. Model-started writes need the approval rules of the operation they invoke; this capability itself writes nothing.
 4. Audit records alias, actor, token counts and outcome, not prompt text.
 
@@ -79,7 +79,7 @@ Version 1 above is unchanged for `complete`.
    declare is `unknown_alias`, and a request never asks for more output than the declared
    alias's `max_output_tokens` (default 1,024), whatever Tether's request says. It is charged on the
    terminal usage. A refusal is Tether's `ModelAttemptDenied` with reason `permission_denied`,
-   `budget_exhausted` or `unknown_alias`, so Tether ends the turn rather than retrying.
+   `budget_exhausted`, `budget_unavailable` or `unknown_alias`, so Tether ends the turn rather than retrying.
 3. **Reuse, not a new wire path.** The provider for an agent alias is Tether's own model adapter
    (OpenAI-compatible or Databricks), or a scripted double, wrapped as
    `batten.tether.TetherBackend(port)` and bound as the alias's `backend` in the existing
@@ -94,7 +94,8 @@ Version 1 above is unchanged for `complete`.
      for at each call, so a call after the request has ended is refused.
    - A `caller` alias with no live credential is refused (`permission_denied`) and never sent as
      the application. An `application` alias never forwards the person's credential. The host
-     sets the mode; the application never does.
+     sets the mode; the application never does. `complete` has no person's credential to send, so
+     it refuses a `caller` alias (`permission_denied`).
    - A model request whose credential is not a host credential for the session's principal is
      refused (`permission_denied`).
 5. **Trace.** The turn's trace context (`ModelRequest.traceparent`) passes to the provider

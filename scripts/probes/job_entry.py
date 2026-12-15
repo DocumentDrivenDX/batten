@@ -34,6 +34,7 @@ STORE_TESTS = [
         "platform_ledger",
         "concurrency",
         "audit_store",
+        "model_spend",
     )
 ]
 # A migration test among them, left out for the same reason.

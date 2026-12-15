@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import json
-from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Literal, Protocol, TypeVar
 
 from batten.contracts import Actor, outcome_of, recorded
 
 from ._schema import supported, valid
+from ._spend import Budget, SpendStore
 from ._values import (
     DEFAULT_OUTPUT_TOKENS,
     MAX_MESSAGE_CHARS,
@@ -27,7 +27,7 @@ from ._values import (
 )
 
 T = TypeVar("T")
-Clock = Callable[[], datetime]
+LOG = logging.getLogger("batten.model")
 
 
 class Backend(Protocol):
@@ -42,14 +42,6 @@ class Authority(Protocol):
 
 
 @dataclass(frozen=True)
-class Budget:
-    """At most `tokens` (input plus output) per alias in any `window_seconds`."""
-
-    tokens: int
-    window_seconds: float = 86_400.0
-
-
-@dataclass(frozen=True)
 class AliasBinding:
     """Host choice: which model serves the alias, through which provider, within what budget.
 
@@ -61,23 +53,6 @@ class AliasBinding:
     backend: Backend
     budget: Budget
     identity: Literal["application", "caller"] = "application"
-
-
-class Spend:
-    """Tokens spent per alias in a sliding window, shared by every context of one host."""
-
-    def __init__(self, clock: Clock = lambda: datetime.now(UTC)) -> None:
-        self._clock = clock
-        self._entries: dict[str, deque[tuple[datetime, int]]] = {}
-
-    def used(self, alias: str, window: float) -> int:
-        now, entries = self._clock(), self._entries.setdefault(alias, deque())
-        while entries and (now - entries[0][0]).total_seconds() >= window:
-            entries.popleft()
-        return sum(tokens for _, tokens in entries)
-
-    def charge(self, alias: str, tokens: int) -> None:
-        self._entries.setdefault(alias, deque()).append((self._clock(), tokens))
 
 
 def _messages(messages: object) -> tuple[Message, ...]:
@@ -95,6 +70,17 @@ def _messages(messages: object) -> tuple[Message, ...]:
             raise ModelError("invalid_request", "message")
         found.append(Message(str(role), text))
     return tuple(found)
+
+
+async def settle_spend(
+    spend: SpendStore, alias: str, reservation: str, tokens: int
+) -> None:
+    """Settle after the provider has answered: a store that fails now changes no outcome, and
+    the estimate stays counted."""
+    try:
+        await spend.settle(alias, reservation, tokens)
+    except Exception:
+        LOG.warning("model.spend alias=%s outcome=settle_failed", alias)
 
 
 def _json(text: str) -> object:
@@ -128,7 +114,7 @@ class Models:
         self,
         specs: Sequence[AliasSpec],
         bindings: Mapping[str, AliasBinding],
-        spend: Spend,
+        spend: SpendStore,
         actor: Actor,
         authority: Authority | None = None,
     ) -> None:
@@ -162,9 +148,7 @@ class Models:
         # Audit: alias, actor, token counts and outcome; never prompt or output text.
         def outcome(error: BaseException | None) -> str:
             found = outcome_of(error)
-            if not tokens:
-                return found
-            return f"{found} in={tokens[0].input_tokens} out={tokens[0].output_tokens}"
+            return f"{found}{tokens[0].audited()}" if tokens else found
 
         return await recorded(
             self._authority,
@@ -184,21 +168,28 @@ class Models:
         tokens: list[Usage],
     ) -> Completion:
         binding = self._bindings[spec.id]
-        window = binding.budget.window_seconds
+        if binding.identity == "caller":
+            # Only an agent's turn carries a person's credential; never send it as the host.
+            raise ModelError("permission_denied", spec.id)
         estimate = sum(len(m.content) for m in messages) // 4 + 1 + cap
-        if self._spend.used(spec.id, window) + estimate > binding.budget.tokens:
+        try:
+            held = await self._spend.reserve(spec.id, estimate, binding.budget)
+        except Exception:
+            raise ModelError("unavailable", spec.id) from None
+        if held is None:
             raise ModelError("budget_exhausted", spec.id)
         try:
             reply = await binding.backend.complete(
                 Request(binding.model, messages, cap, schema)
             )
-        except ModelError:
-            raise
-        except Exception:
+        except Exception as error:
+            await settle_spend(self._spend, spec.id, held, 0)
+            if isinstance(error, ModelError):
+                raise
             raise ModelError("unavailable", spec.id) from None
         usage = Usage(reply.input_tokens, reply.output_tokens)
         tokens.append(usage)
-        self._spend.charge(spec.id, usage.input_tokens + usage.output_tokens)
+        await settle_spend(self._spend, spec.id, held, usage.cost(estimate))
         if schema is None:
             return Completion(reply.text, usage)
         value = _json(reply.text)
@@ -218,7 +209,7 @@ def alias(context: ModelContext, id: str) -> Alias:
 def create_models(
     specs: Sequence[AliasSpec],
     bindings: Mapping[str, AliasBinding],
-    spend: Spend,
+    spend: SpendStore,
     actor: Actor,
     authority: Authority | None = None,
 ) -> Models:

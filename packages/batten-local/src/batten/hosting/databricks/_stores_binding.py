@@ -23,6 +23,7 @@ STORE_COMPONENTS = (
     "vector",
     "settings",
     "audit",
+    "model",
 )
 STORE_SCHEMA = re.compile(r"[a-z][a-z0-9_]{0,40}")
 RESERVED_SCHEMAS = frozenset({"app_data", "batten_guard", "public"})

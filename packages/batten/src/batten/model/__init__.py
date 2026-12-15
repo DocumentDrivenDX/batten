@@ -5,15 +5,15 @@ from ._client import (
     AliasBinding,
     Authority,
     Backend,
-    Budget,
     ModelContext,
     Models,
-    Spend,
     alias,
     create_models,
+    settle_spend,
 )
 from ._schema import supported as schema_supported
 from ._schema import valid as schema_valid
+from ._spend import Budget, Spend, SpendStore
 from ._values import (
     DEFAULT_OUTPUT_TOKENS,
     AliasSpec,
@@ -42,10 +42,12 @@ __all__ = [
     "Reply",
     "Request",
     "Spend",
+    "SpendStore",
     "Usage",
     "alias",
     "create_models",
     "parse_aliases",
     "schema_supported",
     "schema_valid",
+    "settle_spend",
 ]

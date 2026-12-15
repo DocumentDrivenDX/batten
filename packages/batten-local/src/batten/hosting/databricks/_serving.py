@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from batten.capabilities import HostCapabilities
 from batten.contracts import HostConfig, HostServices, Operation
 from batten.hosting.local.artifacts import LocalObservations, warn_refused
+from batten.model import parse_aliases
 from batten.postgres import StoreFamily
 from batten.postgres.permissions import LedgerKeys
 from batten.runtime import Host, create_host
@@ -22,7 +23,6 @@ from ._capabilities import (
     DatabricksBindings,
     check_bindings,
     effective_bindings,
-    person_purposes,
     storage_lifecycle,
     with_ledger,
     with_realtime,
@@ -53,6 +53,27 @@ async def draining(bindings: DatabricksBindings | None) -> AsyncGenerator[None, 
         yield
     finally:
         await end_streams(bindings)
+
+
+def person_purposes(
+    deployment: Deployment, bindings: DatabricksBindings | None
+) -> frozenset[str]:
+    """What the release uses a signed-in person's own token for (`_credentials.SCOPES`)."""
+    if bindings is None:
+        return frozenset()
+    found: set[str] = set()
+    if "governed_data" in deployment.settings and bindings.governed is not None:
+        found.add("governed")
+    stores = {} if bindings.storage is None else bindings.storage.resources
+    if any(getattr(s, "credential_mode", None) == "person" for s in stores.values()):
+        found.add("files")
+    bound = {} if bindings.model is None else bindings.model.aliases
+    if any(
+        alias.id in bound and bound[alias.id].identity == "caller"
+        for alias in parse_aliases(deployment.settings.get("model", {"aliases": []}))
+    ):
+        found.add("model")
+    return frozenset(found)
 
 
 async def end_streams(bindings: DatabricksBindings | None) -> None:

@@ -21,7 +21,9 @@ from batten.model import (
     ModelError,
     Reply,
     Request,
-    Spend,
+    SpendStore,
+    Usage,
+    settle_spend,
 )
 
 from tether.client import (
@@ -32,6 +34,7 @@ from tether.client import (
     ModelResponse,
     RequestTags,
     StreamItem,
+    TokenUsage,
 )
 
 from ._identity import HostCredential
@@ -96,9 +99,13 @@ class TetherBackend:
         usage = final.usage
         return Reply(
             final.content,
-            usage.input_tokens if usage else 0,
-            usage.output_tokens if usage else 0,
+            usage.input_tokens if usage else None,
+            usage.output_tokens if usage else None,
         )
+
+
+def _usage(reported: TokenUsage) -> Usage:
+    return Usage(reported.input_tokens, reported.output_tokens)
 
 
 def _stands(ended: BaseException | None) -> bool:
@@ -120,7 +127,7 @@ class AliasModel:
 
     Order: the alias is bound to a Tether backend; the request carries a host actor; the
     ledger allows `model/alias/<alias>`; a `caller` alias has a live credential; the budget
-    holds; the call is recorded as started. Any refusal happens before a request is sent and
+    holds its estimate; the call is recorded as started. Any refusal happens before a request is sent and
     is audited without text."""
 
     provider = "batten"
@@ -141,7 +148,7 @@ class AliasModel:
         self._caps = {s.id: s.max_output_tokens or DEFAULT_OUTPUT_TOKENS for s in specs}
 
     @property
-    def spend(self) -> Spend:
+    def spend(self) -> SpendStore:
         return self._spend
 
     def stream(self, request: ModelRequest) -> AsyncIterator[StreamItem]:
@@ -153,27 +160,27 @@ class AliasModel:
         actor = credential.actor if credential is not None else HostActor("unknown")
         operation = f"model:stream:{alias}"
         invocation = request.tags.model_call_id
-        outcome = "ok"
+        outcome, held = "ok", None
         ended: BaseException | None = None
         final: ModelResponse | None = None
         try:
             binding, port = self._bound(alias)
             sent = await self._admit(request, binding, credential)
+            held = await self._reserve(request, sent, binding)
             try:
                 await self._capture.capture(
                     actor, operation, invocation, "started", False
                 )
             except Exception:
+                await self._settle(alias, held, 0)
                 raise ModelAttemptDenied("audit_unavailable") from None
-            async for item in port.stream(sent):
+            async for item in self._answer(port, sent, alias, held):
                 if not isinstance(item, ModelResponse):
                     yield item
                     continue
                 final = item  # held until the ending is recorded
                 if item.usage is not None:
-                    used = item.usage.input_tokens + item.usage.output_tokens
-                    self._spend.charge(alias, used)
-                    outcome = f"ok in={item.usage.input_tokens} out={item.usage.output_tokens}"
+                    outcome = "ok" + _usage(item.usage).audited()
         except ModelAttemptDenied as error:
             outcome, ended = error.reason, error
             raise
@@ -224,11 +231,42 @@ class AliasModel:
             update |= {"identity_mode": "application", "credential": None}
         cap = min(request.max_output_tokens, self._caps[alias])
         update["max_output_tokens"] = cap
-        budget = binding.budget
-        used = self._spend.used(alias, budget.window_seconds)
-        if used + _estimate(request, cap) > budget.tokens:
-            raise ModelAttemptDenied("budget_exhausted")
         return request.model_copy(update=update)
+
+    async def _reserve(
+        self, request: ModelRequest, sent: ModelRequest, binding: AliasBinding
+    ) -> str:
+        estimate = _estimate(request, sent.max_output_tokens)
+        try:
+            held = await self._spend.reserve(request.model, estimate, binding.budget)
+        except Exception:
+            raise ModelAttemptDenied("budget_unavailable") from None
+        if held is None:
+            raise ModelAttemptDenied("budget_exhausted")
+        return held
+
+    async def _answer(
+        self, port: ModelPort, sent: ModelRequest, alias: str, held: str
+    ) -> AsyncIterator[StreamItem]:
+        """Stream the provider's answer and settle what it cost. A call that failed before it
+        answered costs nothing. One cut short after that, or whose usage the provider does not
+        report, keeps its estimate, because the provider did work and did not say how much."""
+        answered = False
+        try:
+            async for item in port.stream(sent):
+                answered = True
+                if isinstance(item, ModelResponse) and item.usage is not None:
+                    estimate = _estimate(sent, sent.max_output_tokens)
+                    used = _usage(item.usage).cost(estimate)
+                    await self._settle(alias, held, used)
+                yield item
+        except Exception:
+            if not answered:
+                await self._settle(alias, held, 0)
+            raise
+
+    async def _settle(self, alias: str, held: str, tokens: int) -> None:
+        await settle_spend(self._spend, alias, held, tokens)
 
 
 def host_credential_of(request: ModelRequest) -> HostCredential | None:
