@@ -251,7 +251,8 @@ class Channel:
         With a shared broker that is the count here only: 0 does not mean nobody is watching.
 
         A `user` channel needs `to`, the identity that may receive it; an `application`
-        channel refuses it. Delivery is at most once and nothing is stored.
+        channel refuses it. Delivery is at most once and nothing is stored. `uncertain` means
+        the message may have been delivered but the host could not record it.
         """
         return await self._owner.publish(self.spec, value, to)
 
@@ -289,7 +290,7 @@ class Realtime:
         return await recorded(
             self._authority,
             name,
-            False,
+            True,
             call,
             RealtimeError,
             lambda error: outcome[0] if error is None else outcome_of(error),

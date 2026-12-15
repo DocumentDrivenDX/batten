@@ -72,8 +72,8 @@ async def test_application_channel_reaches_every_connected_allowed_subscriber():
             "status": "paid",
         }
     assert capture.frames == [
-        ("alex", "realtime:publish:invoices", "started", False),
-        ("alex", "realtime:publish:invoices", "ok", False),
+        ("alex", "realtime:publish:invoices", "started", True),
+        ("alex", "realtime:publish:invoices", "ok", True),
     ]
     assert "paid" not in repr(capture.frames)
     one.close()

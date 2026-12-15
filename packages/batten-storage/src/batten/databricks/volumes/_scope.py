@@ -181,15 +181,14 @@ class Scope:
             CURRENT.reset(token)
 
     async def _complete(self, operation: str, attempt: Attempt, incident: str) -> None:
-        """Record success. If that fails after a confirmed change, the caller is told the
-        effect is unknown, not that nothing happened."""
-        attempt.effect = "none"
+        """Record success. Until that returns, a confirmed change counts as unknown, so a
+        failed record, a timeout or a cancellation never says that nothing happened."""
+        attempt.effect = "unknown" if attempt.changed else "none"
         try:
             await self.capture(operation, "complete", "none", incident)
-        except StorageError:
-            if attempt.changed:
-                attempt.effect = "unknown"
-            raise
+        except StorageError as error:
+            raise StorageError(error.code, attempt.effect, incident) from None
+        attempt.effect = "none"
 
     async def _cancelled(self, operation: str, attempt: Attempt, incident: str) -> None:
         try:

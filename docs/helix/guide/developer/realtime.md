@@ -24,7 +24,9 @@ bound, viewers on other instances are not counted, so 0 does not mean nobody is 
 refuses `to`; a `user` channel requires it. Payloads must be JSON of at most 16 KiB unless the
 host binds a validator for the declared payload type (`invalid_value`). Each channel accepts
 at most `Limits.publishes` per window (`backpressure`). Every publish is audited as
-`realtime:publish:<channel>`, never with the payload.
+`realtime:publish:<channel>`, never with the payload. A publish is recorded as a change: if
+its start cannot be recorded nothing is sent (`audit_unavailable`), and if its ending cannot,
+the code is `uncertain` because viewers may already have the message.
 
 ## Subscribe (viewer)
 

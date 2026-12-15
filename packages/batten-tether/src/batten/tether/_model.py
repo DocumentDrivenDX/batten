@@ -101,6 +101,15 @@ class TetherBackend:
         )
 
 
+def _stands(ended: BaseException | None) -> bool:
+    """Whether a call's ending reaches the caller even if it could not be recorded: a refusal
+    keeps its own reason, and a cancelled or closed stream stays so. A finished or failed call
+    becomes `audit_unavailable`."""
+    return isinstance(ended, ModelAttemptDenied) or (
+        ended is not None and not isinstance(ended, Exception)
+    )
+
+
 def _estimate(request: ModelRequest, cap: int) -> int:
     text = len(request.system) + sum(len(m.content) for m in request.messages)
     return text // 4 + 1 + cap
@@ -145,6 +154,7 @@ class AliasModel:
         operation = f"model:stream:{alias}"
         invocation = request.tags.model_call_id
         outcome = "ok"
+        ended: BaseException | None = None
         try:
             binding, port = self._bound(alias)
             sent = await self._admit(request, binding, credential)
@@ -161,13 +171,19 @@ class AliasModel:
                     outcome = f"ok in={item.usage.input_tokens} out={item.usage.output_tokens}"
                 yield item
         except ModelAttemptDenied as error:
-            outcome = error.reason
+            outcome, ended = error.reason, error
             raise
-        except BaseException:
-            outcome = "unavailable"
+        except BaseException as error:
+            outcome, ended = "unavailable", error
             raise
         finally:
-            await self._capture.capture(actor, operation, invocation, outcome, False)
+            try:
+                await self._capture.capture(
+                    actor, operation, invocation, outcome, False
+                )
+            except Exception:
+                if not _stands(ended):
+                    raise ModelAttemptDenied("audit_unavailable") from None
 
     def _bound(self, alias: str) -> tuple[AliasBinding, ModelPort]:
         binding = self._aliases.get(alias)
