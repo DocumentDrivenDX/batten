@@ -44,9 +44,10 @@ and a `kind`:
 | headless-browser | `batten.browser/1` | designed | none | CONTRACT-025 |
 | permission-requests | `batten.permissions/1` | shipped | `batten.permissions.sqlite` (local), `batten.postgres.permissions` (databricks) | CONTRACT-027 |
 | vector-search | `batten.search.vector/1` | shipped | `batten.vector.sqlite` (local), `batten.postgres.vector` (local), `batten.postgres.vector` (databricks) | CONTRACT-026 |
+| umf-validation | `batten.umf.validation/1` | requested | none | none |
 <!-- /services:capabilities -->
 
-No capability is in `requested` status now; the section on requests below says how to add one.
+One capability is in `requested` status: `umf-validation`, proposed in SD-011. The section on requests below says how to add one.
 
 **Versions.** A major version changes only for a breaking change; additive changes keep
 the same major. A provider lists the majors it supports in `providers`.
@@ -153,6 +154,7 @@ table port plus the UMF/Weft provider.
 | permission-requests | shipped | `docs/helix/guide/developer/permission-requests.md` | CONTRACT-027 |
 | vector-search | shipped | `docs/helix/guide/developer/vector-search.md` | CONTRACT-026 |
 | typescript-hooks | shipped | none | CONTRACT-003 |
+| umf-validation | requested | none | none |
 | postgres-services | shipped | `docs/helix/guide/developer/postgres-services.md` | CONTRACT-007 |
 | lakebase | shipped | none | none |
 <!-- /services:documented -->
@@ -163,8 +165,7 @@ contract paths exist, not that their content is current.
 ## Requesting a service
 
 A request is a pull request that adds one entry to [services.json](services.json) with
-`status: "requested"`. No requested entry exists now, so the table below is the template; git history
-has earlier examples.
+`status: "requested"`. `umf-validation` is one; the table below is the template.
 
 | Field | Meaning |
 |---|---|
