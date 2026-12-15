@@ -32,6 +32,7 @@ from batten.tether import (
     AgentBindingConfig,
     AgentRequest,
     AgentRuntime,
+    Attributes,
     BattenProvider,
     Fact,
     TetherBackend,
@@ -331,6 +332,7 @@ async def agent_runtime(
     facts: Mapping[str, Fact] | None = None,
     storage: ProvidedStorage | None = None,
     cap: int = 1024,
+    attributes: Attributes | None = None,
 ) -> AsyncGenerator[AgentRuntime]:
     config = binding()
     if storage is not None:
@@ -352,6 +354,7 @@ async def agent_runtime(
         guard=guard or declared_grants(parse_agents(settings), aliases),
         facts=facts if facts is not None else FACTS,
         authorize=authorize,
+        attributes=attributes,
     )
     try:
         yield runtime

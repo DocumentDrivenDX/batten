@@ -217,6 +217,12 @@ frame. What the host knows beyond those arguments travels in a context variable
   integer, or 1 to 128 printable characters; any other value is left out and its slot is
   named in `omitted`. Values are the caller's inputs, not verified facts, and the
   application declares only fields that are safe to keep in an audit log.
+- *Slots in a packaged release.* `capabilities.json` may hold `audit`, which maps an action to
+  its slots: `{"audit": {"save": {"engagement": "engagement_id"}}}`. The manifest pins it like
+  any other member, and every host that serves the release applies it, jobs included. Slots need
+  no binding and no permission. An invalid slot or an undeclared action refuses the release.
+- *Attributes of an agent's model call.* A model call has no inputs to copy from, so the host
+  asks a function the operator supplies (`Attributes`, CONTRACT-033) for them.
 - *Frame fields.* An audit frame carries `at_ns`, and `code`, `attributes`, `omitted`,
   `trace_id` and `span_id` when known. A refused call has its `code` and a span. The
   `started` frame is written before the span opens, so it has no `span_id`; `invocation`
@@ -225,6 +231,12 @@ frame. What the host knows beyond those arguments travels in a context variable
   makes the caller's span the remote parent. It is correlation only: it sets no identity and
   does not change sampling, which stays on. Its span is marked `parent_remote`. Any other
   value starts a local trace. `tracestate` and baggage are not read.
+- *Outgoing trace.* A request to a declared connection (CONTRACT-029) or to a model provider
+  (CONTRACT-024) carries a version 00 `traceparent` with the trace id and the id of the span it
+  was made in: the operation's, or the model call's own in an agent's turn. The sampled flag is
+  set. A request made outside a call, or under a provider that opens no span, carries none. An
+  application that sets the header on a connection keeps its own value. The header holds ids
+  only: no identity, attribute, `tracestate` or baggage leaves the host.
 - *Capability calls.* Every capability call is recorded twice: `started` before its provider
   is called, then how it ended (`batten.contracts.recorded`; storage and egress follow the
   same rule). A secret is recorded once, before its value is given out. If `started` cannot be
@@ -258,8 +270,8 @@ frame. What the host knows beyond those arguments travels in a context variable
   host stops is stated as `in_flight`; if the send ends before the process does, one more
   line says how.
 
-Not built: `traceparent` on outgoing calls, slots declared by a packaged bundle (its
-operations carry none), slots on frames that are not operation calls, metrics, and the
+Not built: `traceparent` on calls other than connections and model providers (SQL, storage,
+messages), attributes on an agent's frames other than its model calls, metrics, and the
 protobuf encoding.
 
 ### Replacements for development-host coupling

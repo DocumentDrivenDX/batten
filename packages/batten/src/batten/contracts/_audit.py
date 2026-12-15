@@ -12,10 +12,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 MAX_ATTRIBUTES = 8
+MAX_ATTRIBUTE_LENGTH = 128
 _SLOT = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}")
 
 Attribute = str | int | bool
+Slots = tuple[tuple[str, str], ...]
 
 
 @dataclass(eq=False)
@@ -62,7 +64,49 @@ def correlated(traceparent: list[str]) -> Generator[None]:
         yield
 
 
-def check_slots(slots: tuple[tuple[str, str], ...]) -> None:
+def outgoing_traceparent() -> str | None:
+    """The W3C header that names the current call's own span, for a request to another
+    service. None outside a call, or when the provider opened no span."""
+    facts = _FACTS.get()
+    if facts is None or facts.trace is None:
+        return None
+    return f"00-{facts.trace[0]}-{facts.trace[1]}-01"
+
+
+def call_facts(slots: Slots, inputs: object) -> AuditFacts:
+    """Read the declared slots from a call's inputs. A value that is missing or not a
+    short printable scalar is left out and its slot named in `omitted`."""
+    values: dict[str, Attribute] = {}
+    for name, source in slots:
+        value = inputs.get(source) if isinstance(inputs, Mapping) else None
+        if type(value) is bool or (type(value) is int and abs(value) < 2**63):
+            values[name] = value
+        elif (
+            type(value) is str
+            and 0 < len(value) <= MAX_ATTRIBUTE_LENGTH
+            and value.isprintable()
+        ):
+            values[name] = value
+    current = _FACTS.get()
+    return AuditFacts(
+        values,
+        tuple(name for name, _ in slots if name not in values),
+        traceparent=current.traceparent if current else None,
+    )
+
+
+def attribute_slots(declared: object) -> Slots:
+    """Slots from their declared JSON form, `{"<slot>": "<source field>"}`."""
+    if not isinstance(declared, Mapping) or not all(
+        isinstance(source, str) for source in declared.values()
+    ):
+        raise ValueError("invalid audit attribute slots")
+    slots = tuple((str(name), str(source)) for name, source in declared.items())
+    check_slots(slots)
+    return slots
+
+
+def check_slots(slots: Slots) -> None:
     names = [name for name, _ in slots]
     if (
         len(slots) > MAX_ATTRIBUTES

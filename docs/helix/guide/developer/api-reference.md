@@ -35,6 +35,15 @@ class ArtifactRef:
 ```
 
 
+### `attribute_slots`
+
+*function.* Reads slots from their declared JSON form, `{"<slot>": "<source field>"}`. Raises `ValueError` for an invalid one.
+
+```python
+def attribute_slots(declared: object) -> Slots
+```
+
+
 ### `audit_facts`
 
 *function.* The facts of the call running in this context, or `None`. An `Observations` provider may read them.
@@ -65,6 +74,15 @@ class AuditFacts:
     code: str | None = None
     traceparent: tuple[str, str] | None = None
     trace: tuple[str, str] | None = None
+```
+
+
+### `call_facts`
+
+*function.* The facts of a call: its declared slots read from its inputs, and the caller's `traceparent` ids. A slot without a short scalar value is named in `omitted`.
+
+```python
+def call_facts(slots: Slots, inputs: object) -> AuditFacts
 ```
 
 
@@ -228,6 +246,15 @@ class OperationOutcome:
 
 ```python
 def outcome_of(error: BaseException | None) -> str
+```
+
+
+### `outgoing_traceparent`
+
+*function.* The W3C `traceparent` header for a request to another service: it names the current call's own span. `None` outside a call, or when the provider opened no span.
+
+```python
+def outgoing_traceparent() -> str | None
 ```
 
 

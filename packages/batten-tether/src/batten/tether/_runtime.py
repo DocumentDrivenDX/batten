@@ -38,6 +38,7 @@ from ._identity import Token, tether_actor
 from ._model import AliasModel, Capture
 from ._policy import Authorize, BattenPolicy, Guard, SessionActors
 from ._provider import BattenProvider
+from ._span import Attributes
 from ._states import Fact, States, state_digest
 from ._tools import InvokingHost, operation_tools
 
@@ -101,6 +102,7 @@ class AgentRuntime:
         guard: Guard,
         facts: Mapping[str, Fact] | None = None,
         authorize: Authorize | None = None,
+        attributes: Attributes | None = None,
     ) -> Self:
         agents = parse_agents(settings)
         if not agents:
@@ -120,7 +122,14 @@ class AgentRuntime:
         )
         storage = binding.storage if binding.storage is not None else VolatileSettings()
         settings_ = ClientSettings(
-            model=AliasModel(model, aliases, capture, guard),
+            model=AliasModel(
+                model,
+                aliases,
+                capture,
+                guard,
+                attributes,
+                binding.fact_timeout_seconds,
+            ),
             storage=storage,
             policy=BattenPolicy(actors, guard, authorize),
             client_limits=binding.client_limits,

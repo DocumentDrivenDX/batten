@@ -110,7 +110,8 @@ Place a list at `CapabilityRequirement.settings.connections` with parent interfa
 `batten.network.egress.connection(context, id)` returns a `Connection` without I/O.
 `Connection.request(method, path, *, query, json, headers)` returns a `Response` with
 status, headers and bounded body. The application supplies the path, not the host.
-The `Authorization` and `Cookie` headers cannot be set by the application.
+The `Authorization` and `Cookie` headers cannot be set by the application. The host adds
+`traceparent` (CONTRACT-001) unless the application sets it.
 
 ### Audit
 

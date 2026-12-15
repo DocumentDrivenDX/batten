@@ -287,8 +287,30 @@ Operation("read_document", False, attributes=(("workspace", "workspace_id"),))
 Name ids and codes only. A value that is not a short scalar is left out and its name is
 listed in `omitted`.
 
+In a packaged release, put the same slots in `capabilities.json`. Every host that serves the
+release uses them:
+
+```json
+{"audit": {"save": {"engagement": "engagement_id"}}}
+```
+
+An agent's model calls have no input fields. Give the host a function that looks up what the
+session belongs to:
+
+```python
+async def attributes(call: AgentCall) -> dict[str, object]:
+    return {"workflow": call.agent, "engagement": await engagement_of(call.session)}
+
+AgentOperator(agent_binding, facts=FACTS, attributes=attributes)
+```
+
+`AgentCall` comes from `batten.tether` and names the `actor`, `agent`, `session` and `turn`. A
+function that fails or takes longer than `fact_timeout_seconds` does not stop the call. The
+frame then lists `attributes` in `omitted`.
+
 A client that sends a W3C `traceparent` header joins its own trace to these records. The
-header is never used as identity.
+header is never used as identity. Requests to your declared connections and to model providers
+carry a `traceparent` of their own, so a service that records it can be matched to the call.
 
 ## Choose execution placement separately
 

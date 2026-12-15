@@ -6,6 +6,7 @@ from ._app_cli import _prepared
 from ._bundle import _archive_contents, parse_json
 from ._grants import may_call, refusal_notice, warn_refused
 from ._observations import LocalObservations
+from ._operations import release_operations
 
 
 def prepare_release(raw: bytes):
@@ -17,7 +18,7 @@ def prepare_release(raw: bytes):
         raise ValueError(
             "this host does not admit hook modules or capability settings from a bundle yet"
         )
-    return artifact, command, title, files["application.umf.json"], grants
+    return artifact, command, title, files["application.umf.json"], grants, extras.slots
 
 
 __all__ = [
@@ -26,5 +27,6 @@ __all__ = [
     "parse_json",
     "prepare_release",
     "refusal_notice",
+    "release_operations",
     "warn_refused",
 ]

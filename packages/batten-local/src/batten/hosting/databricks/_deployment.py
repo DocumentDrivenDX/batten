@@ -10,8 +10,12 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any, cast
 
-from batten.contracts import ArtifactRef
-from batten.hosting.local.artifacts import parse_json, prepare_release
+from batten.contracts import ArtifactRef, Operation
+from batten.hosting.local.artifacts import (
+    parse_json,
+    prepare_release,
+    release_operations,
+)
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, read_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
@@ -180,6 +184,7 @@ class Deployment:
     data: DataBinding = field(default_factory=DataBinding)
     group_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
     mode: str = STANDALONE
+    operations: tuple[Operation, ...] = ()
 
     @property
     def composed(self) -> bool:
@@ -324,7 +329,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     resource, data = app_data(host, consumer, env)
     # Verify and parse the same bytes. Never extract or execute local archive members.
     archived = bounded(archive, MAX_ARCHIVE)
-    artifact, command, title, source, grants = prepare_release(archived)
+    artifact, command, title, source, grants, slots = prepare_release(archived)
     release = pin(artifact.id, source)
     worker = bounded(directory / "worker.mjs", MAX_ARCHIVE)
     renderer = {
@@ -368,6 +373,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
             env, {role["id"] for role in doc["extensions"]["umf.app"]["roles"]}
         ),
         host["mode"],
+        release_operations(operations, slots),
     )
 
 

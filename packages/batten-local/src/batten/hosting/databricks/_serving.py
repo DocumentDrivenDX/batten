@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from batten.capabilities import HostCapabilities
-from batten.contracts import HostConfig, HostServices, Operation
+from batten.contracts import HostConfig, HostServices
 from batten.hosting.local.artifacts import LocalObservations, warn_refused
 from batten.model import parse_aliases
 from batten.postgres import StoreFamily
@@ -152,9 +152,7 @@ class Serving:
         self._database, self._audit = database, audit
         self._keys = None if ledger_key is None else LedgerKeys(ledger_key)
         warn_refused(deployment.operation_names, deployment.grants)
-        self._operations = (Operation("snapshot", False),) + tuple(
-            Operation(id, True) for id in deployment.operation_names
-        )
+        self._operations = deployment.operations
 
     @asynccontextmanager
     async def running(

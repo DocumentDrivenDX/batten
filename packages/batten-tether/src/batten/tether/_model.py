@@ -10,10 +10,10 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from typing import Protocol
 
 from batten.capabilities import ModelBindingConfig
 from batten.contracts import Actor as HostActor
+from batten.contracts import outgoing_traceparent
 from batten.model import (
     DEFAULT_OUTPUT_TOKENS,
     AliasBinding,
@@ -39,20 +39,10 @@ from tether.client import (
 )
 
 from ._identity import HostCredential
+from ._span import AgentCall, Attributes, CallSpan, Capture, described
 
 Guard = Callable[[str], Awaitable[bool]]
 JSON_ONLY = "Reply with only a JSON value that matches this JSON Schema: "
-
-
-class Capture(Protocol):
-    async def capture(
-        self,
-        actor: HostActor,
-        operation: str,
-        invocation: str,
-        status: str,
-        mutation: bool,
-    ) -> None: ...
 
 
 class TetherBackend:
@@ -91,6 +81,7 @@ class TetherBackend:
             identity_mode="application",
             max_output_tokens=request.max_output_tokens,
             attempts=_Attempts(call),
+            traceparent=outgoing_traceparent(),
         )
         final: ModelResponse | None = None
         async for item in self.port.stream(wire):
@@ -152,6 +143,9 @@ def _estimate(request: ModelRequest, cap: int) -> int:
 class AliasModel:
     """The one `ModelPort` a batten host gives Tether. `request.model` is the agent's alias.
 
+    Each call has a span, whose id goes to the provider as `traceparent`, and carries the
+    attributes the host gives it.
+
     Order: the alias is bound to a Tether backend; the request carries a host actor; the
     ledger allows `model/alias/<alias>`; a `caller` alias has a live credential; the budget
     holds its estimate; the call is recorded as started. Any refusal happens before a request is sent and
@@ -165,13 +159,17 @@ class AliasModel:
         specs: Sequence[AliasSpec],
         capture: Capture,
         guard: Guard,
+        attributes: Attributes | None = None,
+        attributes_seconds: float = 2.0,
     ) -> None:
         """`specs` are the application's declared aliases: an alias not declared is unknown,
         and a request never asks for more output than the declared (approved) cap. `guard` is
         the ledger check, required: a host with no ledger passes explicit grants
-        (`declared_grants`), never nothing."""
+        (`declared_grants`), never nothing. `attributes` describes a call for the
+        audit log and gets at most `attributes_seconds`."""
         self._aliases, self._spend = binding.aliases, binding.spend
         self._capture, self._guard = capture, guard
+        self._attributes, self._seconds = attributes, attributes_seconds
         self._caps = {s.id: s.max_output_tokens or DEFAULT_OUTPUT_TOKENS for s in specs}
 
     @property
@@ -185,22 +183,24 @@ class AliasModel:
         alias = request.model
         credential = host_credential_of(request)
         actor = credential.actor if credential is not None else HostActor("unknown")
-        operation = f"model:stream:{alias}"
-        invocation = request.tags.model_call_id
-        outcome, held = "ok", None
+        outcome, span = "ok", await self._span(request, credential, actor)
         ended: BaseException | None = None
         final: ModelResponse | None = None
         try:
+            try:
+                await span.open()
+            except Exception:
+                raise ModelAttemptDenied("audit_unavailable") from None
             binding, port = self._bound(alias)
             sent = await self._admit(request, binding, credential)
             held = await self._reserve(request, sent, binding)
             try:
-                await self._capture.capture(
-                    actor, operation, invocation, "started", False
-                )
+                await span.capture("started")
             except Exception:
                 await self._settle(alias, held, 0)
                 raise ModelAttemptDenied("audit_unavailable") from None
+            if span.traceparent is not None:
+                sent = sent.model_copy(update={"traceparent": span.traceparent})
             async for item in self._answer(port, sent, alias, held):
                 if not isinstance(item, ModelResponse):
                     yield item
@@ -215,10 +215,7 @@ class AliasModel:
             outcome, ended = "unavailable", error
             raise
         finally:
-            await self._ending(
-                self._capture.capture(actor, operation, invocation, outcome, False),
-                ended,
-            )
+            await self._ending(span.finish(outcome), ended)
         if final is not None:
             yield final
 
@@ -230,6 +227,16 @@ class AliasModel:
         except Exception:
             if not _stands(ended):
                 raise ModelAttemptDenied("audit_unavailable") from None
+
+    async def _span(
+        self, request: ModelRequest, credential: HostCredential | None, actor: HostActor
+    ) -> CallSpan:
+        tags, call = request.tags, None
+        if credential is not None:
+            call = AgentCall(actor, tags.spec_id, tags.session_id, tags.turn_id)
+        facts = await described(self._attributes, call, self._seconds)
+        operation = f"model:stream:{request.model}"
+        return CallSpan(self._capture, actor, operation, tags.model_call_id, facts)
 
     def _bound(self, alias: str) -> tuple[AliasBinding, ModelPort]:
         binding = self._aliases.get(alias)

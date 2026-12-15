@@ -110,6 +110,7 @@ async def opened_agents(
         guard=guard,
         facts=live.agents.facts,
         authorize=live.agents.authorize,
+        attributes=live.agents.attributes,
     )
     try:
         yield runtime

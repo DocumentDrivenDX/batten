@@ -100,8 +100,9 @@ Version 1 above is unchanged for `complete`.
      it refuses a `caller` alias (`permission_denied`).
    - A model request whose credential is not a host credential for the session's principal is
      refused (`permission_denied`).
-5. **Trace.** The turn's trace context (`ModelRequest.traceparent`) passes to the provider
-   unchanged.
+5. **Trace.** Each model call has its own span. Its ids go to the provider as `traceparent`
+   (`ModelRequest.traceparent`), as CONTRACT-001 states. The span and both frames of the call
+   carry the attributes the host gives it (CONTRACT-033 Audit).
 
 Open question 2 below is answered by CONTRACT-032 once accepted: model-started writes reach
 operations as tools through `Host.invoke`.
