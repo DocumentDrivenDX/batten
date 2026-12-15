@@ -22,11 +22,13 @@ from ._capabilities import (
     DatabricksBindings,
     check_bindings,
     effective_bindings,
+    person_purposes,
     storage_lifecycle,
     with_ledger,
     with_realtime,
 )
 from ._composition import hosted_composition
+from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment
 from ._stage import stage
 from ._stores import durable_audit, store_family, with_settings
@@ -61,17 +63,20 @@ async def end_streams(bindings: DatabricksBindings | None) -> None:
 @dataclass(frozen=True)
 class Limits:
     """How much one host process does at once. The pools are database connections: the
-    capability stores' and, when the stores binding names an agent schema, the agent store's."""
+    capability stores' and, when the stores binding names an agent schema, the agent store's.
+    `token_seconds` is the longest a person's own token is held for one request."""
 
     store_connections: int = 8
     agent_connections: int = 4
     max_concurrency: int = 4
     timeout_seconds: float = 30.0
+    token_seconds: float = CEILING_SECONDS
 
 
 @dataclass(frozen=True)
 class Running:
-    """A started host. `live` is the operator's bindings with what the host built itself."""
+    """A started host. `live` is the operator's bindings with what the host built itself;
+    `purposes` is what it uses a person's own token for."""
 
     host: Host
     log: LocalObservations
@@ -80,6 +85,7 @@ class Running:
     family: StoreFamily | None
     agents: PostgresResources | None
     capabilities: HostCapabilities | None
+    purposes: frozenset[str]
 
 
 class Serving:
@@ -166,7 +172,14 @@ class Serving:
                             raise RuntimeError("hosted release admission refused")
                         async with draining(live):
                             yield Running(
-                                host, log, root, live, family, agents, capabilities
+                                host,
+                                log,
+                                root,
+                                live,
+                                family,
+                                agents,
+                                capabilities,
+                                person_purposes(deployment, live),
                             )
             finally:
                 await log.aclose()

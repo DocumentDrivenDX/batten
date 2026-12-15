@@ -9,7 +9,7 @@ Two faces, one `check`:
   It never arrives over HTTP.
 
 The person's forwarded access token is held for the one request that carries it, in a
-`TokenVault`, and `ForwardedCredentials` hands it to governed data for that person's own call and
+`TokenVault`, and `ForwardedCredentials` hands it to a declared use for that person's own call and
 nobody else's. Nothing here is durable. `Actor.delegation` is not used for the token: the
 generated UMF providers refuse an actor that carries one."""
 
@@ -22,7 +22,6 @@ import json
 import time
 from collections.abc import Awaitable, Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
-from contextvars import ContextVar
 from typing import Any, Protocol, cast
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, build_opener
@@ -32,6 +31,7 @@ from batten.contracts import Actor
 from batten.hosting.local.artifacts import may_call
 from starlette.requests import Request
 
+from ._credentials import CEILING_SECONDS, ForwardedCredentials, TokenVault
 from ._deployment import IDENTITY, Deployment, JobsPlan
 
 INTERFACE = {"id": "batten.identity", "version": "1"}
@@ -65,64 +65,6 @@ class JobIdentity:
             and operation in self._functions
             and operation in self._granted
         )
-
-
-class TokenVault:
-    """Holds the signed-in person's token for one request, for that person only.
-
-    The hold lives in a context variable, so concurrent requests, including two from the same
-    person, never see each other's token, and it ends when the request does. A hold also
-    expires on its own after `ttl_seconds`. There is no table to bound and no reference to
-    leak: the token is never placed on an `Actor`, an operation input, an audit frame or a
-    log line, and the repr shows nothing."""
-
-    def __init__(
-        self, ttl_seconds: float = 30.0, clock: Callable[[], float] = time.monotonic
-    ) -> None:
-        self._ttl, self._clock = ttl_seconds, clock
-        self._held: ContextVar[tuple[Actor, str, float] | None] = ContextVar(
-            "batten_forwarded_token", default=None
-        )
-
-    @contextmanager
-    def hold(self, actor: Actor, token: str | None) -> Generator[None]:
-        """Hold `token` for `actor` until the block ends. No token, no hold."""
-        held = None if token is None else (actor, token, self._clock() + self._ttl)
-        marker = self._held.set(held)
-        try:
-            yield
-        finally:
-            self._held.reset(marker)
-
-    def token_for(self, actor: Actor) -> str | None:
-        held = self._held.get()
-        if (
-            actor.kind != "person"
-            or held is None
-            or held[0] != actor
-            or self._clock() >= held[2]
-        ):
-            return None
-        return held[1]
-
-    def __repr__(self) -> str:
-        return "TokenVault()"
-
-
-class ForwardedCredentials:
-    """`batten.governed.Credentials`: the person's own token from the vault.
-
-    A batch actor, a service identity and anyone other than the person whose request is in
-    flight get nothing, so governed data is refused rather than run on borrowed authority."""
-
-    def __init__(self, vault: TokenVault) -> None:
-        self._vault = vault
-
-    async def credential(self, actor: Actor) -> str | None:
-        return self._vault.token_for(actor)
-
-    def __repr__(self) -> str:
-        return "ForwardedCredentials()"
 
 
 Verified = tuple[str, str] | tuple[str, str, frozenset[str]]
@@ -275,6 +217,7 @@ class DatabricksPersonIdentities:
         verification_ttl: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
         group_roles: Mapping[str, frozenset[str]] | None = None,
+        token_ceiling: float = CEILING_SECONDS,
     ) -> None:
         if group_roles and verifier is None:
             raise ValueError("group roles need token verification")
@@ -283,7 +226,7 @@ class DatabricksPersonIdentities:
         self._groups: dict[str, tuple[frozenset[str], float]] = {}
         self._grants = grants
         self._forwarded = ForwardedPeople(self.people)
-        self.vault = TokenVault(clock=clock)
+        self.vault = TokenVault(token_ceiling, clock)
         self.credentials = ForwardedCredentials(self.vault)
         self._verifier, self._ttl, self._clock = verifier, verification_ttl, clock
         self._verified: dict[str, tuple[str, str, float, frozenset[str]]] = {}
@@ -410,6 +353,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
         *,
         verification_ttl: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
+        token_ceiling: float = CEILING_SECONDS,
     ) -> None:
         super().__init__(
             deployment.identities,
@@ -418,6 +362,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             verification_ttl=verification_ttl,
             clock=clock,
             group_roles=deployment.group_roles,
+            token_ceiling=token_ceiling,
         )
         self._jobs = (
             None

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from collections.abc import AsyncGenerator
+from typing import Any, Literal
 
 import pytest
 from agent_support import Frames
 from batten.capabilities import ModelBindingConfig
 from batten.contracts import Actor
+from batten.hosting.databricks.identity import ForwardedCredentials, TokenVault
 from batten.model import AliasBinding, AliasSpec, Budget, Spend, create_models
 from batten.tether import AliasModel, TetherBackend, tether_actor
 from tether.client import (
@@ -63,8 +65,9 @@ def alias_model(
     tokens: int = 10_000,
     identity: Literal["application", "caller"] = "application",
     cap: int | None = None,
+    port: ScriptedModel | None = None,
 ) -> tuple[AliasModel, Frames, ScriptedModel]:
-    port = ScriptedModel(list(script))
+    port = port or ScriptedModel(list(script))
     binding = ModelBindingConfig(
         {
             "assistant": AliasBinding(
@@ -142,6 +145,37 @@ async def test_caller_alias_needs_a_live_credential() -> None:
     await drain(model, request(token="fabricated-token"))
     sent = port.requests[0]
     assert sent.identity_mode == "caller"
+
+
+async def test_a_caller_alias_sends_the_token_the_databricks_gate_holds() -> None:
+    class Service(ScriptedModel):
+        sent: list[str]
+
+        async def stream(self, request: ModelRequest) -> AsyncGenerator[Any, None]:
+            assert request.credential is not None
+            self.sent.append(f"Bearer {await request.credential.authorization()}")
+            async for item in super().stream(request):
+                yield item
+
+    port = Service([reply()])
+    port.sent = []
+    model, _, _ = alias_model(identity="caller", port=port)
+    alex, sam = Actor("alex", "1@2"), Actor("sam", "3@4")
+    credentials = ForwardedCredentials()
+
+    def asked(actor: Actor) -> ModelRequest:
+        tether = tether_actor(actor, token=credentials.source(actor))
+        return request(actor.subject, credential=tether.credential)
+
+    with TokenVault().hold(alex, "tok-alex"):
+        await drain(model, asked(alex))
+        assert port.sent == ["Bearer tok-alex"]
+        with pytest.raises(ModelAttemptDenied, match="permission_denied"):
+            await drain(model, asked(sam))
+    # The request is over: nothing is sent, and nothing falls back to the application.
+    with pytest.raises(ModelAttemptDenied, match="permission_denied"):
+        await drain(model, asked(alex))
+    assert len(port.requests) == 1
 
 
 async def test_unknown_alias_is_refused() -> None:

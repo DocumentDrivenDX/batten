@@ -95,11 +95,18 @@ address or credential.
 10. The grants report repeats the platform and is never inferred from Batten's own settings, ledger or past calls. What the platform did not answer is `unknown`. A statement is `none` if any of its sources is `none`, else `unknown` if any is unknown, else `read`. The report is kept nowhere and grants nothing.
 11. Unity Catalog reporting waits for the Databricks slice. Until then `DatabricksSql` reports every source as `unknown`.
 
-### Delegated person credentials (designed; not built)
+### Delegated person credentials (the hold is built; the rest is designed)
 
-Rule 1 uses the signed-in person's own platform token. Two more uses need the person's identity. Both wait for the Databricks slice, which supplies the token exchange and the database logins.
+Rule 1 uses the signed-in person's own platform token. Two more uses need the person's identity, and both are designed, not built: a token for another service, and a database login of the person's own.
 
-**The hold.** The host holds a person's forwarded token for the request that brought it, for that person only, and drops it when the request ends. Today it also drops it after 30 seconds. A streamed response can outlast that, so the limit becomes the earliest of the end of the request, the token's own expiry and an operator ceiling. The hold never outlives the request, and a batch actor never has one.
+**The hold.** The host holds a person's forwarded token for the request that brought it, for that person only, and drops it when the request ends. A streamed response can be long, so the hold lasts until the earliest of:
+- the last part of the response being handed over, or the host seeing that the client has left. A background task that runs after the response does not have the token;
+- 30 seconds before the token says it expires. The host reads the `exp` claim without verifying it, and only to shorten the hold;
+- the operator's ceiling: `BATTEN_PERSON_TOKEN_SECONDS`, 900 by default and 3600 at most.
+
+Work that outlives the request loses the token even when it started inside the request. A batch actor never has one. The same hold serves governed data, files under the `person` authority, an ontology host and a `caller` model alias (CONTRACT-024).
+
+**Scopes.** A Databricks App gets a person's token only for the scopes it declares. The host tells the signed-in person which scope each use needs and whether their token has it: `granted`, `missing`, or `unknown` when the token does not say. Databricks does not document the claim, so the report changes nothing: the platform still decides each call. A refusal there is `permission_denied`.
 
 **On-behalf-of tokens for egress.** A connection (CONTRACT-029) may declare `auth: {person: {audience}}` in place of a secret reference. Every CONTRACT-029 rule still applies. In addition:
 1. The host exchanges the held token for one bound to that audience and adds it to the request itself. The application never receives either token.

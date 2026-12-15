@@ -80,6 +80,7 @@ ROOTS = {
         "umf_postgres.local",
         "lakebase",
         "capabilities",
+        "model",
         "governed",
         "jobs",
         "jobs.databricks",

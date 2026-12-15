@@ -147,7 +147,7 @@ batten.serve(app)
   use a declared capability with `async with batten.capabilities(request) as context:`. Both act as
   the person who sent the request and are recorded. A capability context lasts at most the host's
   time limit, 30 seconds by default.
-- **`batten.api`** serves `session`, `readiness`, `operations/<operation>` and, when channels are
+- **`batten.api`** serves `session`, `credentials`, `readiness`, `operations/<operation>` and, when channels are
   declared, `realtime/<channel>`, under the path you mount it at.
 - **Health.** `/healthz` answers without a person and says only `ok`. `readiness` tells a signed-in
   person whether the host can record the next call, and answers 503 when it cannot.
@@ -162,6 +162,30 @@ batten.serve(app)
 [`examples/embedded-host`](https://github.com/DocumentDrivenDX/batten/tree/main/examples/embedded-host)
 is a small application with its `app.yaml`. It is tested on local PostgreSQL with fabricated
 headers. It has not run as an App.
+
+### Act as the signed-in person on Databricks
+
+The host holds the person's forwarded token until it sends the last part of the response or sees
+that the client has left, and for at most 15 minutes. It stops 30 seconds before the token says it expires. Set `BATTEN_PERSON_TOKEN_SECONDS`
+(1 to 3600) to change the limit. A background task, which runs
+after the response, cannot use the token.
+
+Databricks gives an App a person's token only for the user API scopes the App declares:
+
+| Use | Scope |
+|---|---|
+| Governed data | `sql` |
+| Files under the `person` authority | `files` |
+| A model alias with identity `caller` | `model-serving` |
+
+`GET /api/credentials` tells the signed-in person which of these the app uses and whether their
+token has the scope: `granted`, `missing` or `unknown`. After you add a scope, people must consent
+again. Databricks does not document how a token lists its scopes, so `unknown` is a normal answer
+and the report blocks nothing.
+
+The host passes the token to governed data itself. A files or ontology binding that you build in
+operator code takes `ForwardedCredentials()` from `batten.hosting.databricks.identity`. None of
+this has run in an App with user scopes.
 
 ### In general
 

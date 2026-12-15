@@ -75,6 +75,11 @@ class VolumesProvider:
         self._listing = Listing(self._core)
         self._scopes: weakref.WeakSet[Scope] = weakref.WeakSet()
 
+    @property
+    def credential_mode(self) -> str:
+        """Whose credential reaches the workspace: `person` or `app`."""
+        return self._core.source.mode
+
     async def prepare(self) -> None:
         """Refuse limits the native service cannot honor. No request is sent."""
         refuse_unsound_limits(self._core.source.bounds, self._core.limits)

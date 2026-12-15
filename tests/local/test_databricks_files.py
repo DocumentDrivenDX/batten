@@ -13,6 +13,7 @@ from batten.databricks.volumes import FilesBounds
 from batten.databricks.volumes.fake import FakeFilesApi
 from batten.hosting.databricks._files import FilesHost, HttpFilesApi, volumes_provider
 from batten.hosting.databricks._probes import PROBES, Run
+from batten.hosting.databricks.identity import ForwardedCredentials, TokenVault
 from batten.storage import Any, Limits, StorageError
 
 ROOT = "/Volumes/fabricated/lab/objects/app-a"
@@ -177,6 +178,22 @@ async def test_the_default_credential_is_the_persons_own_token(served: Served) -
             await provider.bind(who).stat("a")
         assert (refused.value.code, refused.value.effect) == ("denied", "none")
     assert served.authorization.count("Bearer tok-sam") == len(served.authorization)
+    await provider.aclose()
+
+
+async def test_a_files_binding_reads_the_token_the_gate_holds(served: Served) -> None:
+    person = {k: v for k, v in BINDING.items() if k != "authority_ref"}
+    provider = volumes_provider(person, host(served), ForwardedCredentials())
+    assert provider.credential_mode == "person"
+    await provider.prepare()
+    store = provider.bind(Authority("user:sam@example.org"))
+    with TokenVault().hold(Actor("user:sam@example.org", "1@2"), "tok-sam"):
+        await store.write("a", b"x", condition=Any())
+    assert set(served.authorization) == {"Bearer tok-sam"}
+    sent = len(served.authorization)
+    with pytest.raises(StorageError, match="denied"):
+        await store.stat("a")
+    assert len(served.authorization) == sent
     await provider.aclose()
 
 
