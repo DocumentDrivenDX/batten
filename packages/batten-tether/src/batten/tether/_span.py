@@ -1,4 +1,4 @@
-"""The frames and the one span of an agent's model call, in the host's own `Observations`."""
+"""What a host adds to an agent's frames, and the one span of an agent's model call."""
 
 from __future__ import annotations
 
@@ -24,33 +24,55 @@ UNKNOWN = "attributes"
 
 @dataclass(frozen=True)
 class AgentCall:
-    """The model call that `Attributes` describes."""
+    """The frame that `Attributes` describes. It holds ids only, never an argument or text.
+
+    `operation` is the declared operation a tool call or its refusal names. `agent` and `turn`
+    are None when the frame's writer does not know them: a request about a session that Tether
+    checks outside a turn names neither, and a refusal or state change names no turn. The
+    session of a refused request is the one it asked for, which may be another person's."""
 
     actor: Actor
-    agent: str
+    agent: str | None
     session: str
-    turn: str
+    turn: str | None
+    operation: str | None = None
 
 
 Attributes = Callable[[AgentCall], Awaitable[Mapping[str, object]]]
-"""What a host adds to the audit frames and the span of an agent's model call, by slot name:
-which workflow or engagement the session belongs to. The host keeps that relation itself."""
+"""What a host adds to every frame of an agent and to the span of its model call, by slot name:
+which workflow or engagement the session belongs to. The host keeps that relation itself. It is
+asked once for each frame, and once for a model call."""
 
 
 async def described(
     attributes: Attributes | None, call: AgentCall | None, seconds: float
 ) -> AuditFacts:
     """The call's facts. Attributes describe a call and never decide it: when they cannot be
-    read in time, or are not valid slots, the frame says `attributes` is omitted."""
+    read in time, or are not valid slots, the frame says `attributes` is omitted. The function
+    has a task of its own, so one that outlasts its cancellation holds nothing up."""
     if attributes is None or call is None:
         return call_facts((), {})
+    asked = asyncio.create_task(_ask(attributes, call))
     try:
-        async with asyncio.timeout(seconds):
-            found = dict(await attributes(call))
+        done, _ = await asyncio.wait({asked}, timeout=max(seconds, 0))
+    finally:
+        asked.cancel()
+    try:
+        if not done:
+            raise TimeoutError
+        found = asked.result()
         return call_facts(attribute_slots({name: name for name in found}), found)
-    except Exception as error:
-        LOG.warning("agent call attributes unavailable: %s", type(error).__name__)
-        return call_facts(((UNKNOWN, UNKNOWN),), {})
+    except (Exception, asyncio.CancelledError) as error:
+        LOG.warning("agent attributes unavailable: %s", type(error).__name__)
+        return undescribed()
+
+
+async def _ask(attributes: Attributes, call: AgentCall) -> dict[str, object]:
+    return dict(await attributes(call))
+
+
+def undescribed() -> AuditFacts:
+    return call_facts(((UNKNOWN, UNKNOWN),), {})
 
 
 class Capture(Protocol):

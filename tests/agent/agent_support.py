@@ -333,8 +333,9 @@ async def agent_runtime(
     storage: ProvidedStorage | None = None,
     cap: int = 1024,
     attributes: Attributes | None = None,
+    config: AgentBindingConfig | None = None,
 ) -> AsyncGenerator[AgentRuntime]:
-    config = binding()
+    config = config or binding()
     if storage is not None:
         config = replace(config, storage=storage)
     aliases = [AliasSpec("assistant", max_output_tokens=cap)]

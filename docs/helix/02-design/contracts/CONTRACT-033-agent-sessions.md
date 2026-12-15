@@ -312,12 +312,27 @@ codes and ids (`source_turn_id`, `phase_turn_id`, `model_call_id`, `invocation_i
 call's token counts (`in=`, `out=`), so it correlates with the `model:stream:<alias>` frame of
 the same `model_call_id`.
 
-The `model:stream:<alias>` frames and the span of a model call also carry the attributes that the
-operator's function returns for it (`Attributes`). The function gets the actor, agent, session and
-turn, and returns up to 8 slots under the rules of CONTRACT-001. The binding has no session field
-for an engagement or a case, so the application keeps that relation and the function reads it. It
-describes a call and never decides it: if it fails, takes longer than `fact_timeout_seconds` or
-returns an invalid slot, the call goes on and the frame lists `attributes` in `omitted`.
+Every frame named above, except the host's own for an operation, the `session_started` frame and
+the span of a model call also carry the attributes that the operator's function returns for it (`Attributes`). The
+binding has no session field for an engagement or a case, so the application keeps that relation
+and the function reads it.
+- *What it gets.* An `AgentCall`: the actor, the session, and the agent, turn and declared
+  operation where the frame has them. A check Tether makes outside a turn has no agent or turn, a
+  refusal by the binding or a state change has no turn, and only a tool call or its refusal at
+  dispatch has an operation. It never gets an argument, a message or a tool name the agent does
+  not declare. The session of a refused request is the one asked for, which the actor may not own.
+- *What it returns.* Up to 8 slots under the rules of CONTRACT-001.
+- *When it is asked.* Once for each frame, and once for both frames of a model call, so tens of
+  times in a turn and several at once. A frame with no session, such as the check before one is
+  created, is written without asking.
+- *What it cannot do.* It describes a frame and never decides a call. If it fails, takes longer than
+  `fact_timeout_seconds` or returns an invalid slot, the call goes on and the frame is written
+  with `attributes` in `omitted`. A refusal or a state change is written inside Tether's provider
+  hook, so there it also gets no more than is left of the first four fifths of
+  `hook_timeout_seconds`, which the state's facts share. Frames of Tether's own records are written
+  in the background, in order, and a turn does not wait for them. When more than 256 wait, the open
+  lookups are given up and those frames list `attributes` in `omitted`. `AgentRuntime.aclose`
+  writes the frames that wait; a host that dies loses them.
 
 ## Error Semantics
 

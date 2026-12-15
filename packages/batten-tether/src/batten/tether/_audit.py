@@ -5,15 +5,24 @@ anything else, so a frame never carries message, argument, result or reply text.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import Mapping
+from contextlib import AbstractContextManager, nullcontext
 
 from batten.contracts import Actor as HostActor
+from batten.contracts import AuditFacts, audited
 from pydantic import JsonValue
 
 from tether.client import AuditContext
 
-from ._model import Capture
+from ._policy import SessionActors
+from ._span import AgentCall, Attributes, Capture, described, undescribed
 
+LOG = logging.getLogger("batten.tether")
+BACKLOG = 256
+CLOSE_SECONDS = 5.0
+Frame = tuple[HostActor, str, str, str, bool]
 KINDS = {
     "authorization": "agent:authorization",
     "model_call": "agent:model_call",
@@ -65,10 +74,37 @@ def status_of(kind: str, detail: Mapping[str, JsonValue]) -> str:
 
 
 class ObservationsAudit:
-    """`tether.client.AuditSink` over the host's required capture."""
+    """`tether.client.AuditSink` over the host's required capture.
 
-    def __init__(self, capture: Capture) -> None:
+    Tether delivers one record at a time and gives up on it after a second, so a slow
+    `attributes` must not hold a delivery: the frame would be lost. Each frame is described in
+    the background, all at once, and written in the order Tether gave it. When `BACKLOG`
+    frames wait, the questions still open are dropped (`attributes` omitted), so frames can
+    be lost only to a slow log, as without attributes."""
+
+    def __init__(
+        self,
+        capture: Capture,
+        attributes: Attributes | None = None,
+        attributes_seconds: float = 2.0,
+        *,
+        actors: SessionActors | None = None,
+        operations: Mapping[tuple[str, str], str] | None = None,
+    ) -> None:
+        """`operations` names the declared operation of each `(agent, tool)`."""
         self._capture = capture
+        self._attributes, self._seconds = attributes, attributes_seconds
+        self._actors = actors or SessionActors()
+        self._operations = dict(operations or {})
+        self._asking: set[asyncio.Task[AuditFacts]] = set()
+        self._writing: set[asyncio.Task[None]] = set()
+        self._last: asyncio.Task[None] | None = None
+
+    async def describing(self, call: AgentCall) -> AbstractContextManager[None]:
+        """The context to write one frame in, for a frame the binding writes itself."""
+        if self._attributes is None:
+            return nullcontext()
+        return audited(await described(self._attributes, call, self._seconds))
 
     async def emit(
         self, *, context: AuditContext, kind: str, detail: dict[str, JsonValue]
@@ -77,10 +113,60 @@ class ObservationsAudit:
         if operation is None:
             return
         spec = context.spec_id or "unknown"
-        await self._capture.capture(
-            HostActor(context.principal or context.actor),
-            f"{operation}:{spec}",
-            context.session_id or context.event_id,
-            status_of(kind, detail),
-            False,
+        actor = HostActor(context.principal or context.actor)
+        invocation = context.session_id or context.event_id
+        status = status_of(kind, detail)
+        frame = (actor, f"{operation}:{spec}", invocation, status, False)
+        if self._attributes is None:
+            await self._capture.capture(*frame)
+            return
+        call = self._call(actor, context, detail)
+        asking = asyncio.create_task(described(self._attributes, call, self._seconds))
+        self._asking.add(asking)
+        asking.add_done_callback(self._asking.discard)
+        writing = asyncio.create_task(self._write(self._last, asking, frame))
+        self._writing.add(writing)
+        writing.add_done_callback(self._writing.discard)
+        self._last = writing
+        if len(self._writing) > BACKLOG:
+            for waiting in self._asking:
+                waiting.cancel()
+            await asyncio.wait({writing})
+
+    def _call(
+        self, actor: HostActor, context: AuditContext, detail: Mapping[str, JsonValue]
+    ) -> AgentCall | None:
+        """None for a request that names no session, such as creating one."""
+        session, agent = context.session_id, context.spec_id
+        if session is None:
+            return None
+        known = self._actors.get(session, actor.subject)
+        turn, tool = detail.get("phase_turn_id"), detail.get("tool")
+        return AgentCall(
+            known.actor if known is not None else actor,
+            agent,
+            session,
+            turn if isinstance(turn, str) else None,
+            self._operations.get((agent or "", str(tool))),
         )
+
+    async def _write(
+        self,
+        before: asyncio.Task[None] | None,
+        asking: asyncio.Task[AuditFacts],
+        frame: Frame,
+    ) -> None:
+        await asyncio.wait({asking} if before is None else {asking, before})
+        try:
+            with audited(undescribed() if asking.cancelled() else asking.result()):
+                await self._capture.capture(*frame)
+        except Exception as error:
+            LOG.warning("agent frame not recorded: %s", type(error).__name__)
+
+    async def aclose(self) -> bool:
+        """Write what Tether has already delivered. False when the log did not take it in time."""
+        if self._last is not None:
+            await asyncio.wait({self._last}, timeout=self._seconds + CLOSE_SECONDS)
+        if self._writing:
+            LOG.warning("agent frames not recorded at close: %d", len(self._writing))
+        return not self._writing
