@@ -14,9 +14,11 @@ from batten.hosting.databricks._relational import (
     HOSTED,
     PREPARED,
     PREPARED_LAKEBASE,
+    ConnectionBudget,
     DataBinding,
     connection_for,
     data_binding,
+    provisioning_connection,
 )
 from batten.lakebase import LakebaseCredentials, LakebasePin
 from prepare_databricks_app import prepare
@@ -154,3 +156,40 @@ def test_table_mutation_requires_prepared_pins_before_connect(
         )
         == 2
     )
+
+
+def test_provisioning_on_lakebase_mints_for_the_named_role() -> None:
+    credentials = LakebaseCredentials(PIN.endpoint, generate=lambda _e: "tok")
+    binding = DataBinding(PREPARED_LAKEBASE, PIN)
+    admin = provisioning_connection(
+        binding, {"BATTEN_PROVISION_USER": "operator"}, credentials=credentials
+    )
+    options = conninfo_to_dict(admin.fresh_dsn())
+    assert options["user"] == "operator" and options["password"] == "tok"
+    assert options["sslmode"] == "verify-full" and options["host"] == PIN.host
+    assert "password" not in conninfo_to_dict(admin.conninfo)
+
+
+def test_provisioning_takes_one_source_of_credentials() -> None:
+    dsn = "host=h dbname=d password=p sslmode=verify-full"
+    both = {"BATTEN_PROVISION_DATABASE_URL": dsn, "BATTEN_PROVISION_USER": "operator"}
+    with pytest.raises(ValueError, match="not both"):
+        provisioning_connection(DataBinding(PREPARED_LAKEBASE, PIN), both)
+    with pytest.raises(ValueError, match="is not set"):
+        provisioning_connection(DataBinding(), {"BATTEN_PROVISION_USER": "operator"})
+    with pytest.raises(ValueError, match="verify-full"):
+        provisioning_connection(
+            DataBinding(), {"BATTEN_PROVISION_DATABASE_URL": "host=h dbname=d"}
+        )
+
+
+def test_one_number_bounds_every_connection_of_the_process() -> None:
+    assert ConnectionBudget.from_environment({}) == ConnectionBudget(8, 8)
+    for total in (2, 5, 40):
+        budget = ConnectionBudget.from_environment({
+            "BATTEN_DATABASE_CONNECTIONS": str(total)
+        })
+        assert budget.calls + budget.stores == total and budget.stores >= 1
+    for bad in ("1", "0", "-4", "many", ""):
+        with pytest.raises(ValueError, match="BATTEN_DATABASE_CONNECTIONS"):
+            ConnectionBudget.from_environment({"BATTEN_DATABASE_CONNECTIONS": bad})

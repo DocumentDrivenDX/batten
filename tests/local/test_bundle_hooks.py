@@ -8,6 +8,7 @@ import json
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 from zipfile import ZipFile
 
 import pytest
@@ -167,6 +168,57 @@ async def test_a_bundled_hook_stores_through_its_context_and_proceeds(
             assert any(
                 p.is_file() and p.read_bytes() == b"hello" for p in stored.rglob("*")
             )
+    finally:
+        await stores.aclose()
+        await observations.aclose()
+
+
+@pytest.mark.parametrize("outcome", ["succeeded", "unavailable"])
+async def test_a_store_a_hook_opened_is_closed_when_the_hook_ends(
+    tmp_path: Path, outcome: str
+) -> None:
+    """The bundled provider allows 16 open stores, so a leak fails the 17th call and every
+    storage call on the host after it."""
+
+    async def save(call: OperationCall, context: Any, proceed: Any) -> OperationOutcome:
+        await context.storage("notes").write(f"{call.inputs['id']}.txt", b"x")
+        if outcome != "succeeded":
+            raise RuntimeError("fabricated hook failure")
+        return await proceed()
+
+    extras = BundleCapabilities.read(
+        {"capabilities.json": json.dumps(NOTES).encode()}, {}
+    )
+    stores = bundle_storage(tmp_path, extras.resources())
+    await stores.create()
+    assert stores.binding is not None
+    people = {"ana": {"profile": {"id": "ana"}, "operations": ["snapshot", "save"]}}
+    identities = LocalIdentities(people, max_sessions=4, ttl_seconds=60.0)
+    observations = LocalObservations(tmp_path, ARTIFACT.id, timeout_ms=5_000)
+    host = _hooked_host(
+        ARTIFACT,
+        (Operation("snapshot", False), Operation("save", True)),
+        identities,
+        observations,
+        Worker(),
+        extras,
+        {"save": save},
+        bindings([], stores.binding),
+    )
+    await stores.prepare()
+    try:
+        async with host:
+            assert await host.admit(ARTIFACT)
+            actor = identities.resolve(identities.login("ana"))
+            assert actor is not None
+            for n in range(20):
+                await host.invoke_scoped(
+                    OperationCall("save", {"id": f"n{n}"}, actor, f"{n:032x}")
+                )
+            saved = [p for p in (tmp_path / "storage").rglob("*") if p.is_file()]
+            assert sum(p.read_bytes() == b"x" for p in saved) == 20
+            provider = cast(Any, stores.binding.resources["notes"])
+            assert not provider.scopes
     finally:
         await stores.aclose()
         await observations.aclose()

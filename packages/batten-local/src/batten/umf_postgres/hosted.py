@@ -7,8 +7,10 @@ import asyncio
 import random
 import threading
 import time
-from collections.abc import Awaitable, Callable, Generator
-from contextlib import contextmanager
+from collections import deque
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from concurrent.futures import Future
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -59,6 +61,71 @@ def _retryable(error: psycopg.OperationalError) -> bool:
     return error.sqlstate is None or error.sqlstate in STARTING
 
 
+class ConnectionSlots:
+    """At most `limit` holders at once, first come first served. One prepared worker waits on
+    a thread and a table call waits on the event loop, and both count against the same
+    limit. A waiter that is cancelled gives its place, or the slot it was just handed, to
+    the next one."""
+
+    def __init__(self, limit: int) -> None:
+        if limit < 1:
+            raise ValueError("invalid connection limits")
+        self._free = limit
+        self._waiting: deque[Future[None]] = deque()
+        self._lock = threading.Lock()
+
+    def _claim(self) -> Future[None] | None:
+        """None when a slot was free and is now held, otherwise what to wait for."""
+        with self._lock:
+            if self._free > 0:
+                self._free -= 1
+                return None
+            turn: Future[None] = Future()
+            self._waiting.append(turn)
+            return turn
+
+    def _release(self) -> None:
+        with self._lock:
+            while self._waiting:
+                turn = self._waiting.popleft()
+                if turn.set_running_or_notify_cancel():
+                    turn.set_result(None)
+                    return
+            self._free += 1
+
+    def _abandon(self, turn: Future[None]) -> None:
+        if not turn.cancel():  # the slot was handed over before the waiter left
+            self._release()
+
+    @contextmanager
+    def hold(self) -> Generator[None, None, None]:
+        turn = self._claim()
+        if turn is not None:
+            try:
+                turn.result()
+            except BaseException:
+                self._abandon(turn)
+                raise
+        try:
+            yield
+        finally:
+            self._release()
+
+    @asynccontextmanager
+    async def ahold(self) -> AsyncGenerator[None, None]:
+        turn = self._claim()
+        if turn is not None:
+            try:
+                await asyncio.wrap_future(turn)
+            except BaseException:
+                self._abandon(turn)
+                raise
+        try:
+            yield
+        finally:
+            self._release()
+
+
 @dataclass
 class _Attempts:
     attempt: int = 0
@@ -82,14 +149,19 @@ class HostedConnection:
     max_concurrent: int = 8
     opener: Callable[..., psycopg.Connection[Any]] = psycopg.connect
     sleep: Callable[[float], None] = time.sleep
-    _slots: threading.BoundedSemaphore = field(init=False, repr=False, compare=False)
+    _slots: ConnectionSlots = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        if self.connect_attempts < 1 or self.max_concurrent < 1:
+        if self.connect_attempts < 1:
             raise ValueError("invalid connection limits")
-        object.__setattr__(
-            self, "_slots", threading.BoundedSemaphore(self.max_concurrent)
-        )
+        object.__setattr__(self, "_slots", ConnectionSlots(self.max_concurrent))
+
+    def fresh_dsn(self) -> str:
+        """The connection string with a password asked for now, for a provisioning step
+        that opens its own connection at once. Keep it only for that step."""
+        if self.password is None:
+            return self.conninfo
+        return make_conninfo(self.conninfo, password=self.password())
 
     @property
     def async_password(self) -> Callable[[], Awaitable[str]] | None:
@@ -157,13 +229,27 @@ class HostedConnection:
         counted against `max_concurrent` so a burst cannot open unbounded connections.
         Failing to connect raises `NotConnected`; anything raised inside the block is the
         caller's."""
-        with self._slots:
+        with self._slots.hold():
             try:
                 connection = self.connect(**options)
             except (psycopg.OperationalError, LakebaseError):
                 raise NotConnected from None
             with connection:
                 yield connection
+
+    @asynccontextmanager
+    async def asession(
+        self, **options: Any
+    ) -> AsyncGenerator[psycopg.AsyncConnection[Any], None]:
+        """A connection for async code, counted against the same `max_concurrent` and always
+        closed. It neither commits nor translates errors: the caller owns the transaction
+        and sees what `aconnect` raises."""
+        async with self._slots.ahold():
+            connection = await self.aconnect(**options)
+            try:
+                yield connection
+            finally:
+                await connection.close()
 
 
 def lakebase_connection(
@@ -193,9 +279,16 @@ def dsn_connection(dsn: str) -> HostedConnection:
     return HostedConnection(require_tls_dsn(dsn))
 
 
+def connected(database: HostedConnection | str) -> HostedConnection:
+    """A connection, or a DSN that carries its own password, as one type."""
+    return HostedConnection(database) if isinstance(database, str) else database
+
+
 __all__ = [
+    "ConnectionSlots",
     "HostedConnection",
     "NotConnected",
+    "connected",
     "dsn_connection",
     "lakebase_connection",
     "require_tls_dsn",

@@ -16,4 +16,26 @@ operator names decide requests and revoke grants. See the
 4. Set `BATTEN_APP_ORIGIN` to the app's own `https://` origin, and `BATTEN_IDENTITY_VERIFICATION`
    to `headers` or `token` as for the release.
 
-The app and the CLI ran on the dev workspace against Lakebase on 2026-12-09 (`scripts/workspace_host.py`). The Apps runtime sets `PGHOST`, `PGDATABASE` and `PGUSER` for a database resource but not `ENDPOINT_NAME`; this app takes a DSN, and the probe wrapper (`scripts/probes/host_app/approval.py.template`) passed a DSN built from one Lakebase credential minted at start, not `BATTEN_DATABASE_URL`. That credential lasts an hour and the stock app cannot refresh it, so a Lakebase deployment needs a per-connection credential the app does not yet offer: a gap. A host on Lakebase must keep `BATTEN_DATABASE_URL` unset.
+## On Lakebase
+
+Name the endpoint in `approvers.json`, so the digest covers it too:
+
+```json
+{
+  "approvers": {"user:ana@example.com": {"id": "<forwarded user id>", "roles": ["operator"]}},
+  "lakebase": {
+    "endpoint": "projects/<p>/branches/<b>/endpoints/<e>",
+    "host": "<endpoint host>",
+    "database": "<database>"
+  }
+}
+```
+
+Remove `BATTEN_DATABASE_URL` from `app.yaml` and set `ENDPOINT_NAME` there. The Apps runtime sets
+`PGHOST`, `PGDATABASE` and `PGUSER` for a database resource; they must match the file. The app
+then mints a password for each new connection, so it keeps working after a token expires.
+Install `novirhyza-batten-local[lakebase]`.
+
+## What has run
+
+The app and the CLI ran on the dev workspace against Lakebase on 2026-12-09 (`scripts/workspace_host.py`). The probe wrapper (`scripts/probes/host_app/approval.py.template`) passed a DSN built from one Lakebase credential minted at start, not `BATTEN_DATABASE_URL`. The Lakebase setting above is newer than that run: it was tested against an imitation of Lakebase, not on a workspace.

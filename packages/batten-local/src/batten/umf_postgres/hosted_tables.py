@@ -101,16 +101,11 @@ class HostedTables:
 
     @asynccontextmanager
     async def _connect(self, identity: SessionIdentity) -> AsyncGenerator[Any, None]:
-        connection = await self.connection.aconnect(
-            application_name="batten."
-            + self.metadata["bundle"]["configuration"]["module"]
-            + "."
-            + identity.subject
-        )
-        try:
+        name = self.metadata["bundle"]["configuration"]["module"]
+        async with self.connection.asession(
+            application_name=f"batten.{name}.{identity.subject}"
+        ) as connection:
             yield connection
-        finally:
-            await connection.close()
 
     def _native(self) -> NativeBinding:
         from umf_access.unified import AsyncSession, NativeTableBinding, SessionPolicy

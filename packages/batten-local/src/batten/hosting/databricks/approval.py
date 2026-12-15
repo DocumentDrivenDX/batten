@@ -1,11 +1,17 @@
 """The permission approval app on Databricks Apps: its own app, sharing the ledger.
 
 An application whose required permissions are pending cannot start, so approval cannot live in
-that application. This app opens the same ledger (`BATTEN_DATABASE_URL`, `BATTEN_LEDGER_KEY`,
-the store schema) and lets operator-approved people decide. Who may approve, and with which
+that application. This app opens the same ledger (its database, `BATTEN_LEDGER_KEY`, the store
+schema) and lets operator-approved people decide. Who may approve, and with which
 roles, is a static table in a file the operator pins by SHA-256 (`BATTEN_APPROVERS_SHA256`):
 
     {"approvers": {"user:ana@example.com": {"id": "<forwarded user id>", "roles": ["operator"]}}}
+
+On Lakebase the same file also names the endpoint this app may mint credentials for, and
+every new connection asks for a fresh password; `BATTEN_DATABASE_URL` must then be unset.
+Without it the app reads `BATTEN_DATABASE_URL`, whose password must not expire:
+
+    {"approvers": {...}, "lakebase": {"endpoint": "...", "host": "...", "database": "..."}}
 
 A person is known by the headers Databricks Apps forwards, checked against that table; with
 `BATTEN_IDENTITY_VERIFICATION=token` the forwarded token must also belong to that person.
@@ -27,13 +33,15 @@ from urllib.parse import urlsplit
 import uvicorn
 from batten.asgi.approval import Identify, StaticRoles, approval_app
 from batten.hosting.local.artifacts import LocalObservations, parse_json
+from batten.lakebase import LakebasePin
 from batten.permissions import Ledger, Policy
 from batten.postgres import ConnectionSource, SourceSettings
 from batten.postgres.permissions import COMPONENT, LedgerKeys, PostgresEventStore
-from batten.umf_postgres.local.hosted_worker import require_tls_dsn
+from batten.umf_postgres.hosted import HostedConnection, connected
 from starlette.applications import Starlette
 from starlette.requests import Request
 
+from ._relational import PREPARED_LAKEBASE, DataBinding, connection_for, lakebase_pin
 from ._stores import ledger_key
 from .identity import DatabricksIdentities, ForwardedPeople, TokenVerifier, WorkspaceMe
 
@@ -42,9 +50,14 @@ LEDGER = re.compile(r"[a-z][a-z0-9-]{0,40}")
 
 
 class Approvers:
-    """The operator's table: subject to forwarded user id and roles."""
+    """The operator's table: subject to forwarded user id and roles. `pin` is the Lakebase
+    endpoint the operator approved in the same file, if any."""
 
-    def __init__(self, table: Mapping[str, Mapping[str, object]]) -> None:
+    def __init__(
+        self,
+        table: Mapping[str, Mapping[str, object]],
+        pin: LakebasePin | None = None,
+    ) -> None:
         for subject, entry in table.items():
             roles = entry.get("roles")
             if (
@@ -56,7 +69,7 @@ class Approvers:
                 or not all(isinstance(r, str) and ROLE.fullmatch(r) for r in roles)
             ):
                 raise ValueError("approvers: invalid entry")
-        self.people = table
+        self.people, self.pin = table, pin
         self.roles = StaticRoles({
             s: cast(list[str], e["roles"]) for s, e in table.items()
         })
@@ -68,12 +81,21 @@ def load_approvers(path: Path, sha256: str) -> Approvers:
     if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), sha256.strip().lower()):
         raise ValueError("approvers file differs from BATTEN_APPROVERS_SHA256")
     value = parse_json(raw.decode())
-    if not isinstance(value, dict) or set(value) != {"approvers"}:
+    if not isinstance(value, dict) or set(value) - {"lakebase"} != {"approvers"}:
         raise ValueError("approvers: expected an approvers object")
     table = value["approvers"]
     if not isinstance(table, dict) or not table:
         raise ValueError("approvers: none declared")
-    return Approvers(cast(dict[str, dict[str, object]], table))
+    pin = lakebase_pin(value["lakebase"]) if "lakebase" in value else None
+    return Approvers(cast(dict[str, dict[str, object]], table), pin)
+
+
+def database_of(approvers: Approvers) -> HostedConnection:
+    """The endpoint the approvers file pins, or `BATTEN_DATABASE_URL` when it pins none."""
+    pin = approvers.pin
+    return connection_for(
+        DataBinding() if pin is None else DataBinding(PREPARED_LAKEBASE, pin)
+    )
 
 
 def forwarded_identify(
@@ -105,7 +127,7 @@ def forwarded_identify(
 
 def create_approval_app(
     approvers: Approvers,
-    dsn: str,
+    database: HostedConnection | str,
     origin: str,
     audit: Path,
     keys: LedgerKeys,
@@ -121,7 +143,11 @@ def create_approval_app(
         raise ValueError("expected canonical Databricks Apps HTTPS origin")
     if LEDGER.fullmatch(ledger) is None:
         raise ValueError("invalid ledger name")
-    source = ConnectionSource(SourceSettings(conninfo=dsn, schema=schema))
+    hosted = connected(database)
+    source = ConnectionSource(
+        SourceSettings(conninfo=hosted.conninfo, schema=schema),
+        password=hosted.async_password,
+    )
     log = LocalObservations(audit, "batten-approval", timeout_ms=30_000)
     store = PostgresEventStore(source, ledger, keys=keys)
 
@@ -151,12 +177,13 @@ def main() -> None:
         mode = os.environ["BATTEN_IDENTITY_VERIFICATION"]
         if mode not in {"headers", "token"}:
             raise ValueError("BATTEN_IDENTITY_VERIFICATION must be headers or token")
+        approvers = load_approvers(
+            Path(os.environ["BATTEN_APPROVERS_FILE"]),
+            os.environ["BATTEN_APPROVERS_SHA256"],
+        )
         app = create_approval_app(
-            load_approvers(
-                Path(os.environ["BATTEN_APPROVERS_FILE"]),
-                os.environ["BATTEN_APPROVERS_SHA256"],
-            ),
-            require_tls_dsn(os.environ["BATTEN_DATABASE_URL"]),
+            approvers,
+            database_of(approvers),
             os.environ["BATTEN_APP_ORIGIN"],
             Path(os.environ["BATTEN_AUDIT_DIRECTORY"]),
             LedgerKeys(ledger_key(os.environ["BATTEN_LEDGER_KEY"])),

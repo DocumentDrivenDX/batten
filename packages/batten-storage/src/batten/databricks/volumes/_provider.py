@@ -287,8 +287,10 @@ class VolumesStore:
         )
 
     async def aclose(self) -> None:
-        await self._scope.close()
-        self._provider._scopes.discard(self._scope)
+        try:
+            await self._scope.close()
+        finally:
+            self._provider._scopes.discard(self._scope)
 
 
 def create_provider(

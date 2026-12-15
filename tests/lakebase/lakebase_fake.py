@@ -140,20 +140,36 @@ class LakebaseFake:
             self.conninfo(database, PROVISIONER) + f" password={PROVISIONER_PASSWORD}"
         )
 
-    def mint(self, _endpoint: str) -> str:
-        """The fake's `generate_database_credential`: a new password for the login role."""
+    def mint(self, _endpoint: str, role: str = APP) -> str:
+        """The fake's `generate_database_credential`: a new password for `role`, by default
+        the application's login."""
         self.mints += 1
         password = secrets.token_urlsafe(24)
         with psycopg.connect(self.admin, autocommit=True) as db:
             db.execute(
                 sql.SQL("ALTER ROLE {} PASSWORD {}").format(
-                    sql.Identifier(APP), sql.Literal(password)
+                    sql.Identifier(role), sql.Literal(password)
                 )
             )
         return password
 
     def credentials(self) -> LakebaseCredentials:
         return LakebaseCredentials(ENDPOINT, generate=self.mint)
+
+    @contextmanager
+    def provisioner(self) -> Generator[LakebaseCredentials, None, None]:
+        """Minted passwords for the provisioner; its fixed password returns afterwards."""
+        try:
+            yield LakebaseCredentials(
+                ENDPOINT, generate=lambda endpoint: self.mint(endpoint, PROVISIONER)
+            )
+        finally:
+            with psycopg.connect(self.admin, autocommit=True) as db:
+                db.execute(
+                    sql.SQL("ALTER ROLE {} PASSWORD {}").format(
+                        sql.Identifier(PROVISIONER), sql.Literal(PROVISIONER_PASSWORD)
+                    )
+                )
 
     def suspend(self, refuse: int = 2) -> None:
         """End every application session; the next `refuse` connection attempts fail."""

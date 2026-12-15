@@ -147,7 +147,8 @@ subject comes from `identify` and the roles from a `RoleSource` (`StaticRoles`);
 cannot name either. A mutation needs the app's own `Origin` and a JSON body. A person who is not in
 the role table gets one `403`. On Databricks, `batten.hosting.databricks.approval` runs it as its own
 app from a static table of people and roles pinned by SHA-256, with the forwarded-user headers as
-identity (see `examples/permission-approval/databricks`). The app uses the default policy; give it
+identity (see `examples/permission-approval/databricks`). On Lakebase the same file names the
+endpoint, and the app asks for a fresh password on every new connection. The app uses the default policy; give it
 the policy a host with custom rules uses. A job run reads the ledger when it starts, so a revoked
 required grant stops the next run; a run already in flight is not stopped.
 
@@ -160,7 +161,7 @@ cannot fork history. Nothing is deleted.
 ## Not built
 
 Approver notifications, workspace-group roles, a history view and the grant ID in audit frames. The
-approval app and CLI ran on a Databricks workspace against Lakebase on 2026-12-09 (a request approved and another revoked through each; see the inventory), with one one-hour Lakebase credential: the stock app takes a static DSN and cannot refresh it. The profile section is the only way to
+approval app and CLI ran on a Databricks workspace against Lakebase on 2026-12-09 (a request approved and another revoked through each; see the inventory), with one one-hour Lakebase credential. The app can now renew it when the approvers file names the endpoint; that was tested against an imitation of Lakebase, not on a workspace. The `permissions` command still takes a DSN. The profile section is the only way to
 switch on default-allow; the host's command line has no flag for it and a deployed host refuses it.
 Platform plan approval and service `may_bind` stay separate: they are operator actions on the
 platform and the catalog, not requests an application makes, and the application never calls them.

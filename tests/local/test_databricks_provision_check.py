@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import batten.hosting.databricks.__main__ as entry
 import batten.hosting.databricks._data_commands as data_commands
 import pytest
+from batten.umf_postgres.hosted import HostedConnection
 
 DSN = "host=db.test sslmode=verify-full"
 
@@ -37,10 +38,10 @@ def run(monkeypatch: pytest.MonkeyPatch, *flags: str) -> list[str]:
         yield Provider(calls), None
 
     monkeypatch.setattr(entry, "admit", lambda bundle, deployment: admitted)
-    monkeypatch.setattr(entry, "stage", fake_stage)
     monkeypatch.setattr(data_commands, "stage", fake_stage)
-    monkeypatch.setattr(entry, "provisioning_dsn", lambda: DSN)
-    monkeypatch.setattr(data_commands, "provisioning_dsn", lambda: DSN)
+    monkeypatch.setattr(
+        data_commands, "provisioning_connection", lambda _binding: HostedConnection(DSN)
+    )
     monkeypatch.setattr(
         sys, "argv", ["x", "bundle", "deployment", "--provision", "app_runtime", *flags]
     )
