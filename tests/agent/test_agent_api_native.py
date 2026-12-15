@@ -19,10 +19,17 @@ import pytest
 from agent_support import Frames, binding
 from approval_desk.agent import FACTS, MODEL_SETTINGS, SETTINGS
 from approval_desk.cli import application
+from batten.agent import parse_agents
 from batten.capabilities import ModelBindingConfig
 from batten.hosting.local import LocalRuntime, LocalSettings
-from batten.model import AliasBinding, Budget
-from batten.tether import AgentRuntime, HostAuthenticator, TetherBackend, mount_api
+from batten.model import AliasBinding, Budget, parse_aliases
+from batten.tether import (
+    AgentRuntime,
+    HostAuthenticator,
+    TetherBackend,
+    declared_grants,
+    mount_api,
+)
 from starlette.requests import Request
 from tether.client import ModelResponse
 from tether.models.testing import ScriptedModel
@@ -156,6 +163,7 @@ async def desk(
     await local.initialize()
     await local.open()
     frames = Frames()
+    aliases = parse_aliases(MODEL_SETTINGS)
     origin = f"http://127.0.0.1:{port}"
     try:
         await local.host.start()
@@ -166,9 +174,11 @@ async def desk(
             operations=local.application.operations,
             settings=SETTINGS,
             model=models,
+            aliases=aliases,
             capture=frames,
             binding=binding(),
-            guard=local.capabilities.permissions.operation_guard,
+            guard=local.capabilities.permissions.operation_guard
+            or declared_grants(parse_agents(SETTINGS), aliases),
             facts=FACTS,
         )
         identities = local.identities

@@ -180,6 +180,10 @@ the state hooks. With states, a call rerun on resume is gated by the state at th
 
 - Tether's PostgreSQL store lives in a schema of its own (default `batten_agent`), with an owner
   and a runtime role, migrated by a provisioning identity, never at startup (ADR-021).
+  `batten.tether.provision_agent_store(conninfo, runtime_role=...)` runs as the provisioning
+  identity: it migrates Tether's schema and grants the runtime role the use of its tables,
+  sequences and functions. `batten.tether.agent_store(conninfo)` runs as the runtime role and
+  only opens and verifies the store. Recovery runs as the runtime role.
 - A host with more than one instance must use a store with fenced leases.
 - Tether's in-memory store is for tests, and for a host that declares itself single-process and
   volatile. `AgentBindingConfig.storage` is the store (`tether.client.postgres.PostgresResources`
@@ -213,7 +217,9 @@ the state hooks. With states, a call rerun on resume is gated by the state at th
 
 Tether's `Policy.authorize` is one batten function (`BattenPolicy`). The batten provider handles
 what Tether's request cannot name. The first refusal wins:
-1. a request without a host actor (`denied`);
+1. a request without a host actor (`denied`). The ledger check is required: a host with no
+   ledger passes explicit grants (`declared_grants`), and an agent provider without one refuses
+   to start;
 2. the permission ledger:
    - `model/alias/<alias>` on every model call (policy);
    - `agent/session/<agent>` at every model step (provider);
@@ -253,7 +259,10 @@ Each frame carries:
 - agent, session, turn, invocation, actor and state id;
 - outcome, stop reason and token counts.
 
-Frames never carry message, argument, result or reply text.
+Frames never carry message, argument, result or reply text. A Tether record's frame keeps its
+codes and ids (`source_turn_id`, `phase_turn_id`, `model_call_id`, `invocation_id`) and a model
+call's token counts (`in=`, `out=`), so it correlates with the `model:stream:<alias>` frame of
+the same `model_call_id`.
 
 ## Error Semantics
 

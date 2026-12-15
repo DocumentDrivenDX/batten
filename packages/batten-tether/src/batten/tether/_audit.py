@@ -31,26 +31,36 @@ FIELDS = (
     "status",
     "state",
     "stop_reason",
-    "outcome",
+    "finish_reason",
+    "effect",
     "tool",
     "invocation_id",
-    "turn_id",
-    "input_tokens",
-    "output_tokens",
+    "source_turn_id",
+    "phase_turn_id",
+    "model_call_id",
+    "attempt_id",
+    "usage_complete",
 )
 MAX_VALUE = 96
 
 
+def _scalar(name: str, value: object) -> str | None:
+    if isinstance(value, bool):
+        return f"{name}={str(value).lower()}"
+    if isinstance(value, int) or (isinstance(value, str) and len(value) <= MAX_VALUE):
+        return f"{name}={value}"
+    return None
+
+
 def status_of(kind: str, detail: Mapping[str, JsonValue]) -> str:
+    """Tether's codes and ids, plus the token counts of a model call's nested `usage`."""
     parts = [kind.removeprefix("x.tether.")]
-    for name in FIELDS:
-        value = detail.get(name)
-        if isinstance(value, bool):
-            parts.append(f"{name}={str(value).lower()}")
-        elif isinstance(value, int) or (
-            isinstance(value, str) and len(value) <= MAX_VALUE
-        ):
-            parts.append(f"{name}={value}")
+    parts += [p for n in FIELDS if (p := _scalar(n, detail.get(n))) is not None]
+    usage = detail.get("usage")
+    if isinstance(usage, dict):
+        for name, short in (("input_tokens", "in"), ("output_tokens", "out")):
+            if (part := _scalar(short, usage.get(name))) is not None:
+                parts.append(part)
     return " ".join(parts)
 
 

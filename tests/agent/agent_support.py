@@ -13,9 +13,9 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequen
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any
 
 from approval_desk.agent import FACTS
+from batten.agent import parse_agents
 from batten.capabilities import ModelBindingConfig
 from batten.contracts import (
     Actor,
@@ -26,7 +26,7 @@ from batten.contracts import (
     OperationCall,
     OperationOutcome,
 )
-from batten.model import AliasBinding, Budget
+from batten.model import AliasBinding, AliasSpec, Budget
 from batten.runtime import Host, create_host
 from batten.tether import (
     AgentBindingConfig,
@@ -35,9 +35,9 @@ from batten.tether import (
     BattenProvider,
     Fact,
     TetherBackend,
+    agent_store,
+    declared_grants,
 )
-from psycopg_pool import AsyncConnectionPool
-from tether.client import Actor as TetherActor
 from tether.client import (
     AgentSpec,
     AuthzRequest,
@@ -54,7 +54,6 @@ from tether.client import (
     Tool,
 )
 from tether.client.postgres import PostgresResources, StorageLimits
-from tether.client.postgres import migrate as migrate_store
 from tether.client.testing import fabricated_model_context, fabricated_storage
 
 Authorize = Callable[[AgentRequest], Awaitable[bool]]
@@ -326,10 +325,12 @@ async def agent_runtime(
     authorize: Authorize | None = None,
     facts: Mapping[str, Fact] | None = None,
     storage: ProvidedStorage | None = None,
+    cap: int = 1024,
 ) -> AsyncGenerator[AgentRuntime]:
     config = binding()
     if storage is not None:
         config = replace(config, storage=storage)
+    aliases = [AliasSpec("assistant", max_output_tokens=cap)]
     runtime = await AgentRuntime.open(
         host=host,
         application=ARTIFACT.id,
@@ -340,9 +341,10 @@ async def agent_runtime(
                 "fabricated-model", TetherBackend(model), Budget(10**6)
             )
         }),
+        aliases=aliases,
         capture=frames,
         binding=config,
-        guard=guard,
+        guard=guard or declared_grants(parse_agents(settings), aliases),
         facts=facts if facts is not None else FACTS,
         authorize=authorize,
     )
@@ -380,29 +382,9 @@ class FileDesk(Desk):
 
 @asynccontextmanager
 async def postgres_storage(
-    conninfo: str, schema: str, *, migrate: bool, lease_seconds: float = 1.0
+    conninfo: str, schema: str, *, lease_seconds: float = 1.0
 ) -> AsyncGenerator[PostgresResources]:
-    """Tether's PostgreSQL store on the test cluster. The test migrates with the same login;
-    a deployment migrates with a provisioning identity (ADR-021)."""
-    pool = AsyncConnectionPool(conninfo, min_size=0, max_size=8, open=False, timeout=5)
-    await pool.open()
-    owner = TetherActor(id="batten-agent-store")
-
-    @asynccontextmanager
-    async def source(actor: TetherActor, session_id: str | None) -> AsyncGenerator[Any]:
-        async with pool.connection() as connection:
-            yield connection
-
+    """The runtime role's view of a provisioned store, with a short lease for the tests."""
     limits = StorageLimits(lease_seconds=lease_seconds)
-    try:
-        if migrate:
-            await migrate_store(source, actor=owner, schema=schema, limits=limits)
-        resources = await PostgresResources.open(
-            source, actor=owner, schema=schema, limits=limits
-        )
-        try:
-            yield resources
-        finally:
-            await resources.aclose()
-    finally:
-        await pool.close()
+    async with agent_store(conninfo, schema=schema, limits=limits) as resources:
+        yield resources

@@ -14,6 +14,7 @@ from batten.agent import AgentDeclaration, check_agents, parse_agents
 from batten.capabilities import ModelBindingConfig
 from batten.contracts import Actor as HostActor
 from batten.contracts import Operation
+from batten.model import AliasSpec
 from pydantic import JsonValue
 
 from tether.client import Actor as TetherActor
@@ -76,7 +77,11 @@ def agent_spec(agent: AgentDeclaration) -> AgentSpec:
 
 
 class AgentRuntime:
-    """Owns the Tether client host; `client(actor)` is the only way in."""
+    """Owns the Tether client host; `client(actor)` is the only way in.
+
+    `aliases` are the application's declared model aliases (their output caps bound every
+    agent request) and `guard` the ledger check, both required: a host with no ledger passes
+    `declared_grants(agents, aliases)`."""
 
     def __init__(self, host: ClientHost, agents: tuple[AgentDeclaration, ...]) -> None:
         self._host, self.agents = host, agents
@@ -90,9 +95,10 @@ class AgentRuntime:
         operations: Sequence[Operation],
         settings: object,
         model: ModelBindingConfig,
+        aliases: Sequence[AliasSpec],
         capture: Capture,
         binding: AgentBindingConfig,
-        guard: Guard | None = None,
+        guard: Guard,
         facts: Mapping[str, Fact] | None = None,
         authorize: Authorize | None = None,
     ) -> Self:
@@ -100,7 +106,8 @@ class AgentRuntime:
         if not agents:
             raise ValueError("no agents declared")
         facts = dict(facts or {})
-        check_agents(agents, tuple(operations), set(model.aliases), set(facts))
+        declared = {a.id for a in aliases} & set(model.aliases)
+        check_agents(agents, tuple(operations), declared, set(facts))
         actors = SessionActors()
         states = States(host, tuple(operations), facts, binding.fact_timeout_seconds)
         provider = BattenProvider(
@@ -113,7 +120,7 @@ class AgentRuntime:
         )
         storage = binding.storage if binding.storage is not None else VolatileSettings()
         settings_ = ClientSettings(
-            model=AliasModel(model, capture, guard),
+            model=AliasModel(model, aliases, capture, guard),
             storage=storage,
             policy=BattenPolicy(actors, guard, authorize),
             client_limits=binding.client_limits,

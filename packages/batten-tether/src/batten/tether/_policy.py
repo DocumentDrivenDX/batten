@@ -73,7 +73,7 @@ class BattenPolicy:
     def __init__(
         self,
         actors: SessionActors,
-        guard: Guard | None = None,
+        guard: Guard,
         authorize: Authorize | None = None,
     ) -> None:
         self._actors, self._guard, self._authorize = actors, guard, authorize
@@ -107,7 +107,7 @@ class BattenPolicy:
     async def _ledger(self, request: AuthzRequest) -> bool:
         """`call_model` needs `model/alias/<alias>`. The agent and tool grants are checked by
         the batten provider, which knows the agent; Tether's request does not name it."""
-        if self._guard is None or request.action != "call_model":
+        if request.action != "call_model":
             return True
         alias = request.resource.removeprefix("model:")
         return await self._guard(f"model:stream:{alias}")

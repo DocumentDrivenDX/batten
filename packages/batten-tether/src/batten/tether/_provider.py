@@ -27,6 +27,10 @@ from ._states import Entered, States, StateUnavailable
 from ._tools import SessionRef
 
 
+async def _deny(operation: str) -> bool:
+    return False
+
+
 class Refused(Exception):
     """A step refused before the model is called; Tether ends the turn with
     `x.batten.provider_error` and the batten reason is in the audit frame."""
@@ -46,10 +50,15 @@ class BattenProvider:
         guard: Guard | None = None,
         authorize: Authorize | None = None,
     ) -> None:
+        if agents and guard is None:
+            raise ValueError(
+                "an agent provider needs the ledger guard or explicit grants"
+            )
         self._agents = {a.id: a for a in agents}
         self._actors = actors or SessionActors()
         self._states, self._capture = states, capture
-        self._guard, self._authorize = guard, authorize
+        self._guard: Guard = guard or _deny
+        self._authorize = authorize
         self._entered = Entered()
         self._step: dict[str, frozenset[str]] = {}
 
@@ -83,9 +92,7 @@ class BattenProvider:
     async def _admitted(
         self, agent: AgentDeclaration, credential: HostCredential
     ) -> str | None:
-        if self._guard is not None and not await self._guard(
-            f"agent:session:{agent.id}"
-        ):
+        if not await self._guard(f"agent:session:{agent.id}"):
             return "permission_unbound"
         if agent.roles and not set(agent.roles) & credential.roles:
             return "role_denied"
@@ -172,9 +179,7 @@ class BattenProvider:
         if entry is None:
             return "state_tool_not_offered"
         operation = entry.operation
-        if self._guard is not None and not await self._guard(
-            f"agent:tool:{agent.id}:{operation}"
-        ):
+        if not await self._guard(f"agent:tool:{agent.id}:{operation}"):
             return "permission_unbound"
         if agent.states and self._states is not None:
             try:

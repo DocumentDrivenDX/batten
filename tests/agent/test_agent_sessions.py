@@ -17,7 +17,7 @@ from approval_desk.agent import SETTINGS
 from batten.contracts import Actor
 from batten.tether import AgentRequest, FactContext
 from pydantic import JsonValue
-from tether.client import Answer, ExecutionDenied, ModelResponse, ToolCall
+from tether.client import Answer, ExecutionDenied, ModelResponse, TokenUsage, ToolCall
 from tether.models.testing import ScriptedModel
 
 ALEX, SAM = Actor("alex", "cookie-a"), Actor("sam", "cookie-s")
@@ -354,3 +354,50 @@ async def test_another_person_asking_about_a_session_does_not_stand_in_for_its_o
     assert again.stop_reason == "final"
     lists = [c for c in desk.calls if c.operation == "list"]
     assert lists and all(c.actor == ALEX for c in lists)
+
+
+async def test_audit_correlates_the_model_call_and_its_token_counts() -> None:
+    desk, frames = Desk(), Frames()
+    model = ScriptedModel([
+        ModelResponse(
+            content="Done.",
+            finish_reason="stop",
+            usage=TokenUsage(input_tokens=13, output_tokens=5),
+        )
+    ])
+    host = await desk_host(desk, frames, ["alex"])
+    async with agent_runtime(host, frames, model, agent_settings()) as runtime:
+        client = runtime.client(ALEX)
+        session = await client.create(spec="desk-assistant")
+        result = await (await client.send(session.id, "hello")).result()
+    (stream,) = [f for f in frames.items if f[1] == "model:stream:assistant"]
+    assert stream[3] == "ok in=13 out=5"
+    (call,) = [f for f in frames.items if f[1] == "agent:model_call:desk-assistant"]
+    assert f"model_call_id={stream[2]}" in call[3]
+    assert "in=13 out=5" in call[3]
+    assert f"source_turn_id={result.turn_id}" in call[3]
+    (ended,) = [
+        f
+        for f in frames.items
+        if f[1] == "agent:turn:desk-assistant" and f[3].startswith("turn_ended")
+    ]
+    assert "stop_reason=final" in ended[3]
+
+
+def test_an_agent_provider_refuses_to_run_without_a_guard() -> None:
+    from batten.agent import parse_agents
+    from batten.tether import BattenProvider
+
+    with pytest.raises(ValueError, match="guard"):
+        BattenProvider(parse_agents(agent_settings()))
+
+
+async def test_the_runtime_caps_requests_at_the_declared_alias() -> None:
+    desk, frames = Desk(), Frames()
+    model = ScriptedModel([final()])
+    host = await desk_host(desk, frames, ["alex"])
+    async with agent_runtime(host, frames, model, agent_settings(), cap=16) as runtime:
+        client = runtime.client(ALEX)
+        session = await client.create(spec="desk-assistant")
+        await (await client.send(session.id, "hello")).result()
+    assert model.requests[0].max_output_tokens == 16

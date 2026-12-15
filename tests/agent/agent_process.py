@@ -53,7 +53,7 @@ async def main(
             finish_reason="tool_calls",
         )
     ])
-    async with postgres_storage(conninfo, schema, migrate=False) as resources:
+    async with postgres_storage(conninfo, schema) as resources:
         settings = agent_settings(approval="manual")
         async with agent_runtime(
             host, frames, model, settings, storage=resources.storage
