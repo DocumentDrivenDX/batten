@@ -17,6 +17,7 @@ from batten.contracts import Actor as HostActor
 from tether.client import AuthzRequest, Decision
 
 from ._identity import HostCredential, host_credential
+from ._session import HeldScopes, session_of
 
 Guard = Callable[[str], Awaitable[bool]]
 
@@ -24,9 +25,13 @@ Guard = Callable[[str], Awaitable[bool]]
 @dataclass(frozen=True)
 class AgentRequest:
     """What the application's hook sees: the host actor, Tether's action and resource, the
-    session's held scope, and for a tool dispatch (`action == "dispatch"`) the agent, the
-    operation and the validated arguments, so a record-level rule can read the record as the
-    actor and compare it with the scope on every call (SD-010 section 4)."""
+    session and its held scope, and for a tool dispatch (`action == "dispatch"`) the agent,
+    the operation and the validated arguments, so a record-level rule can read the record as
+    the actor and compare it with the scope on every call (SD-010 section 4).
+
+    `session_id` is None only where no session exists yet or the person's own list is read
+    (the resource is `owner:<subject>`). `held` is what `AgentRuntime.start_session` set, and
+    is empty for a session a client created."""
 
     actor: HostActor
     action: str
@@ -37,6 +42,7 @@ class AgentRequest:
     agent: str | None = None
     operation: str | None = None
     arguments: Mapping[str, object] | None = None
+    session_id: str | None = None
 
 
 Authorize = Callable[[AgentRequest], Awaitable[bool]]
@@ -68,15 +74,18 @@ class SessionActors:
 
 
 class BattenPolicy:
-    """`tether.client.Policy` for a batten host."""
+    """`tether.client.Policy` for a batten host. `AgentRuntime` composes it; without `scopes`
+    a hook has no held scope to read outside a turn, so those gates refuse."""
 
     def __init__(
         self,
         actors: SessionActors,
         guard: Guard,
         authorize: Authorize | None = None,
+        scopes: HeldScopes | None = None,
     ) -> None:
         self._actors, self._guard, self._authorize = actors, guard, authorize
+        self._scopes = scopes or HeldScopes()
 
     async def authorize(self, request: AuthzRequest) -> Decision:
         credential = host_credential(request.actor)
@@ -85,13 +94,19 @@ class BattenPolicy:
         if not await self._ledger(request):
             return Decision(allowed=False, reason="policy_denied")
         if self._authorize is not None:
+            session_id = session_of(request)
             try:
+                held = dict(request.held)
+                if not held and session_id is not None:
+                    # Tether sends the scope only while a turn runs.
+                    held = await self._scopes.of(session_id, request.actor)
                 allowed = await self._authorize(
                     AgentRequest(
                         credential.actor,
                         request.action,
                         request.resource,
-                        dict(request.held),
+                        held,
+                        session_id=session_id,
                     )
                 )
             except Exception:

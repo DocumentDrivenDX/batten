@@ -36,8 +36,11 @@ ddx:
 [CONTRACT-032](CONTRACT-032-operations-as-model-tools.md) (tools),
 [CONTRACT-033](CONTRACT-033-agent-sessions.md) (agent sessions and policy),
 [SD-010](../solution-designs/SD-010-tether-agent-execution.md) section 4 (scope resolved from data)
-**Status**: Proposed. Two parts are built: rule 7 (operations deny by default), and the row-level
-backstop of rule 6, which an application can declare in its UMF model today.
+**Status**: Proposed. Three parts are built: rule 7 (operations deny by default); the row-level
+backstop of rule 6, which an application can declare in its UMF model today; and the held scope of
+an agent session, which the host sets and the application's hook receives at every gate
+([CONTRACT-033](CONTRACT-033-agent-sessions.md#session-scope)). The entitlement check itself is not
+installed on that hook yet.
 
 ## Purpose
 
@@ -167,7 +170,7 @@ A plain call carries no held scope. The held-scope comparison is the agent bindi
 ### Binding to Tether (CONTRACT-033)
 
 `batten.tether` calls the application's optional `authorize(AgentRequest) -> bool` hook:
-- at every Tether gate, with Tether's action and resource and the session's held scope;
+- at every Tether gate, with Tether's action and resource, the session and its held scope;
 - before every tool dispatch, with action `dispatch`, the agent, the operation and the validated
   arguments.
 

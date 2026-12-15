@@ -211,6 +211,7 @@ class BattenProvider:
             agent.id,
             operation,
             dict(call.arguments),
+            session.id,
         )
         try:
             allowed = await self._authorize(request)
