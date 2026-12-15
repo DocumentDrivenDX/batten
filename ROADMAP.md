@@ -35,7 +35,9 @@ designed but not built. Nothing here is a claim about the current release.
   built or shown: a live model run, an agent in an App, text streamed from another instance and
   scoped retrieval. An application can start a session about named resources and its `authorize`
   hook sees them at every gate (CONTRACT-033); the entitlement check of CONTRACT-035 is not built
-  into that hook, and the standalone Databricks host cannot start such a session.
+  into that hook, and the standalone Databricks host cannot start such a session. A bundled app
+  cannot declare agents, and a person cannot attach a file to a turn: [SD-019](docs/helix/02-design/solution-designs/SD-019-agents-in-a-bundled-app.md)
+  proposes both, on the existing binding. Not built.
 - **Arras discovery and validation module.** A proposed `batten.arras`: ontology validation plus the graph discovery that CONTRACT-009, CONTRACT-004 and ADR-013 expect a host to select. The ontology adapters ship (above); this module does not, and service-binding discovery through Arras is not built. Depends on Arras and the service catalog.
 - **MCP tools.** A proposed `batten.mcp`: operation-derived tools and resources with a local stdio transport. Depends on the operation contracts and the MCP SDK; the model gap on model-started writes depends on it.
 - **UMF validation.** A proposed `batten.umf`: native validation of application, module and UI UMF documents and projection of their metadata (CONTRACT-003). Service binding and platform assets check digests only.
