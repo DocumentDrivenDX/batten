@@ -70,20 +70,28 @@ class Hanging(Person):
         self.effects[code] = effect
 
 
+# Long enough for everything before the stall on a loaded runner. The record never finishes,
+# so the outcome does not depend on how long that work takes.
+STALLED_DEADLINE_MS = 2000
+
+
 async def test_a_write_whose_record_times_out_is_of_unknown_effect(
     limits: Limits,
 ) -> None:
     fake, person = FakeFilesApi(), Hanging()
-    provider = make(fake, replace(limits, operation_timeout_ms=200))
+    provider = make(fake, replace(limits, operation_timeout_ms=STALLED_DEADLINE_MS))
     await provider.prepare()
     before = puts(fake)
     with pytest.raises(StorageError) as refused:
         await provider.bind(person).write("k", b"x", condition=Any())
+    assert person.reached.is_set()  # so the refusal is the stall's
     assert puts(fake) - before == 1
     assert (refused.value.code, refused.value.effect) == ("timeout", "unknown")
     assert person.effects["timeout"] == "unknown"
+    person.reached.clear()
     with pytest.raises(StorageError) as refused:
         await provider.bind(person).stat("k")
+    assert person.reached.is_set()
     assert (refused.value.code, refused.value.effect) == ("timeout", "none")
     await provider.aclose()
 
