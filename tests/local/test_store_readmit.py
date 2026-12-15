@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from zipfile import ZipFile
@@ -24,6 +25,9 @@ pytestmark = [
     pytest.mark.skipif(NODE is None, reason="requires Node for the local worker"),
 ]
 
+# pgserver starts and stops all of a user's clusters under one lock in the runtime directory. With
+# their own, these commands do not wait for other test runs. In `/tmp`: socket paths are short.
+RUNTIME = tempfile.TemporaryDirectory(prefix="batten-", dir="/tmp")
 CLI = "from batten.hosting.local._cli import main; main()"
 ROOT = Path(__file__).resolve().parents[2]
 FIELDS = "id text PRIMARY KEY, version integer NOT NULL"
@@ -148,6 +152,7 @@ def command(args: list[str], script: str = CLI) -> list[str]:
 def environment() -> dict[str, str]:
     assert NODE is not None
     return {
+        "XDG_RUNTIME_DIR": RUNTIME.name,
         "PATH": os.pathsep.join((str(Path(NODE).parent), os.defpath)),
         "PYTHONPATH": os.pathsep.join(
             str(ROOT / path)
