@@ -25,32 +25,36 @@ HOSTED = "batten.umf_postgres.hosted"
 PROVIDERS = (PREPARED, PREPARED_LAKEBASE, HOSTED)
 PIN_FIELDS = {"endpoint", "host", "database"}
 CONNECTIONS = 16  # per process, unless BATTEN_DATABASE_CONNECTIONS says otherwise
-MIN_CONNECTIONS = 2
 
 
 @dataclass(frozen=True)
 class ConnectionBudget:
     """How many database connections one host process may hold. `calls` is for the
     application's own data, opened per call; `stores` is the pool of every capability
-    store. A host with several instances multiplies the total by their number."""
+    store; `agents` is the pool of the agent session store, when there is one. A host with several instances multiplies the total by their number."""
 
     calls: int = CONNECTIONS // 2
     stores: int = CONNECTIONS // 2
+    agents: int = 0
 
     @classmethod
-    def of(cls, total: int) -> ConnectionBudget:
-        if total < MIN_CONNECTIONS:
+    def of(cls, total: int, *, agents: bool = False) -> ConnectionBudget:
+        """Equal shares; what does not divide goes to `calls`."""
+        shares = 3 if agents else 2
+        if total < shares:
             raise ValueError("BATTEN_DATABASE_CONNECTIONS is too small")
-        stores = total // 2
-        return cls(total - stores, stores)
+        share = total // shares
+        return cls(total - share * (shares - 1), share, share if agents else 0)
 
     @classmethod
-    def from_environment(cls, env: Mapping[str, str] | None = None) -> ConnectionBudget:
+    def from_environment(
+        cls, env: Mapping[str, str] | None = None, *, agents: bool = False
+    ) -> ConnectionBudget:
         env = environment() if env is None else env
         raw = env.get("BATTEN_DATABASE_CONNECTIONS", str(CONNECTIONS))
         if not raw.isascii() or not raw.isdecimal():
             raise ValueError("BATTEN_DATABASE_CONNECTIONS must be a whole number")
-        return cls.of(int(raw))
+        return cls.of(int(raw), agents=agents)
 
 
 @dataclass(frozen=True)

@@ -38,6 +38,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import BaseRoute, Route
 
+from ._agent_store import opened_agent_store
 from ._capabilities import (
     DatabricksBindings,
     check_bindings,
@@ -194,6 +195,7 @@ def create_app(
     ledger_key: bytes | None = None,
     authors: tuple[str, ...] = (),
     store_connections: int = 8,
+    agent_connections: int = 4,
 ) -> Starlette:
     """The deployed app. A deployment that declares hooks or capability settings needs
     `bindings` with a durable permission ledger, or this refuses to build. With a `verifier`,
@@ -201,7 +203,8 @@ def create_app(
     Declared realtime channels are served as server-sent events at `/api/realtime/<channel>`.
     A stores binding with `permissions` builds the ledger and needs `ledger_key`; `authors`
     are recorded on every request the host submits. `store_connections` is the size of the
-    stores' pool; `database` carries the limit for the application's own calls."""
+    stores' pool and `agent_connections` of the agent store's, when the binding names an
+    agent schema; `database` carries the limit for the application's own calls."""
     url = urlsplit(origin)
     if url.scheme != "https" or not url.hostname or origin != f"https://{url.hostname}":
         raise ValueError("expected canonical Databricks Apps HTTPS origin")
@@ -222,12 +225,16 @@ def create_app(
             try:
                 app.state.root, app.state.log = root, log
                 app.state.assets = assets_for(deployment, root)
-                async with store_family(
-                    deployment,
-                    hosted.conninfo,
-                    hosted.async_password,
-                    store_connections,
-                ) as family:
+                async with (
+                    store_family(
+                        deployment,
+                        hosted.conninfo,
+                        hosted.async_password,
+                        store_connections,
+                    ) as family,
+                    opened_agent_store(deployment, hosted, agent_connections) as agents,
+                ):
+                    app.state.agent_store = agents
                     live = with_settings(
                         with_realtime(
                             with_ledger(bindings, family, keys), deployment, family
@@ -453,7 +460,10 @@ def main() -> None:
         elif args.seed_fixtures:
             raise ValueError("fixture seeding requires explicit provisioning")
         else:
-            budget = ConnectionBudget.from_environment()
+            stores = admitted.stores
+            budget = ConnectionBudget.from_environment(
+                agents=stores is not None and stores.agent_schema is not None
+            )
             app = create_app(
                 admitted,
                 connection_for(admitted.data, max_concurrent=budget.calls),
@@ -466,6 +476,7 @@ def main() -> None:
                 ledger_key=key_from_environment(admitted),
                 authors=authors_from_environment(),
                 store_connections=budget.stores,
+                agent_connections=budget.agents,
             )
             uvicorn.run(
                 app,

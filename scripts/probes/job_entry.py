@@ -17,7 +17,7 @@ markers =
     integration: runs against a PostgreSQL server
 asyncio_mode = auto
 asyncio_default_fixture_loop_scope = function
-pythonpath = stubs packages/batten-storage/src packages/batten/src packages/batten-local/src examples/approval-desk/src tests/stores
+pythonpath = stubs packages/batten-storage/src packages/batten/src packages/batten-local/src packages/batten-tether/src examples/approval-desk/src tests/stores
 """
 
 # The store tests that need one identity only. Provisioning, privilege and migration tests
