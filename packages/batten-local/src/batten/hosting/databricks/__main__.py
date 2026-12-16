@@ -32,6 +32,7 @@ from ._environment import (
     audit_from_environment,
     authors_from_environment,
     key_from_environment,
+    material_from_environment,
     origin_from_environment,
     token_seconds_from_environment,
     verifier_from_environment,
@@ -139,6 +140,7 @@ def create_app(
     store_connections: int = 8,
     agent_connections: int = 4,
     token_seconds: float = CEILING_SECONDS,
+    host_material: bytes | None = None,
 ) -> Starlette:
     """The deployed app. A deployment that declares hooks or capability settings needs
     `bindings` with a durable permission ledger, or this refuses to build. With a `verifier`,
@@ -149,7 +151,8 @@ def create_app(
     are recorded on every request the host submits. `store_connections` is the size of the
     stores' pool and `agent_connections` of the agent store's, when the binding names an
     agent schema; `database` carries the limit for the application's own calls.
-    `token_seconds` is the longest a person's own token is held for one request."""
+    `token_seconds` is the longest a person's own token is held for one request.
+    `host_material` is needed when the deployment serves UMF tables."""
     hostname = hostname_of(origin)
     if deployment.mode != STANDALONE:
         raise ValueError("an embedded deployment is served by its own application")
@@ -163,6 +166,7 @@ def create_app(
         ledger_key,
         authors,
         Limits(store_connections, agent_connections, token_seconds=token_seconds),
+        host_material,
     )
     given = serving.bindings
 
@@ -304,6 +308,7 @@ def main() -> None:
                 store_connections=budget.stores,
                 agent_connections=budget.agents,
                 token_seconds=token_seconds_from_environment(),
+                host_material=material_from_environment(admitted),
             )
             serve(app, int(os.environ["DATABRICKS_APP_PORT"]))
     except UNREACHED as error:

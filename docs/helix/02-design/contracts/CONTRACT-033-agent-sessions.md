@@ -229,6 +229,17 @@ re-recorded.
 - Tether's in-memory store is for tests, and for a host that declares itself single-process and
   volatile. `AgentBindingConfig.storage` is the store (`tether.client.postgres.PostgresResources`
   `.storage`); None is the in-memory store.
+- `AgentBindingConfig.client_limits.max_lookup_entries` is how many stored entries one turn may
+  have for its result to be read: 2,000 unless the operator sets it, from 100 to 10,000. Any other
+  value is refused by name when the binding is built. The default fits a turn that uses the default
+  `max_steps` with one tool call in each step. With the in-memory store it is 1,000, which is all
+  that store reads.
+  - A turn that passes it is not stopped. Its changes are made and its entries are kept, but reading
+    its result fails with Tether's `lookup_limit` (HTTP 500 `internal_error`). A host started
+    with a higher limit reads the same turn.
+  - The store must read as many. The Databricks hosts open it so; another host gives
+    `agent_store` the same `client_limits`. A store that reads fewer, such as the in-memory one
+    above 1,000, is refused when the runtime opens.
 - Tether requires `resume="off"` for a store it does not own, so recovery is explicit: after a
   restart the host calls `PostgresResources.recover_owner(actor)`, which marks the actor's
   expired turns `interrupted`, and a client resumes them (`POST /sessions/{id}/resume`).

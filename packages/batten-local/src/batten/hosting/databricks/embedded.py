@@ -45,6 +45,7 @@ from ._environment import (
     audit_from_environment,
     authors_from_environment,
     key_from_environment,
+    material_from_environment,
     origin_from_environment,
     token_seconds_from_environment,
     verifier_from_environment,
@@ -121,9 +122,11 @@ class EmbeddedHost:
         limits: Limits | None = None,
         liveness: str = "/healthz",
         realtime_keepalive: float = 15.0,
+        host_material: bytes | None = None,
     ) -> None:
         """`verifier` has no default: None trusts the Apps proxy's headers alone, and that is
-        the operator's choice. `liveness` answers without a person and says only `ok`."""
+        the operator's choice. `liveness` answers without a person and says only `ok`.
+        `host_material` is needed when the deployment serves UMF tables."""
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
         if not liveness.startswith("/") or liveness == "/":
@@ -142,6 +145,7 @@ class EmbeddedHost:
             ledger_key,
             authors,
             limits,
+            host_material,
         )
         self._liveness, self._keepalive = liveness, realtime_keepalive
         self._gated = self._draining = False
@@ -177,6 +181,7 @@ class EmbeddedHost:
                 budget.agents,
                 token_seconds=token_seconds_from_environment(),
             ),
+            host_material=material_from_environment(admitted),
         )
 
     def gate(self, app: ASGIApp) -> ASGIApp:
@@ -286,11 +291,13 @@ class EmbeddedHost:
         inputs: dict[str, object],
         *,
         key: str | None = None,
+        cursor: str | None = None,
     ) -> OperationOutcome:
         """Invoke an operation from one of the application's own routes, as the person who
         sent `request`. The same checks and the same record apply as on Batten's route.
-        `key` is the idempotency key, which an operation that changes data needs."""
-        call = OperationCall(operation, inputs, _person(request), key)
+        `key` is the idempotency key, which an operation that changes data needs; `cursor`
+        is the one a listing returned, for its next page."""
+        call = OperationCall(operation, inputs, _person(request), key, cursor=cursor)
         return await call_in_scope(
             self._open().host, call, self._serving.deployment.composed
         )

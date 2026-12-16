@@ -15,12 +15,12 @@ from approval_desk.cli import application
 from batten.asgi import LocalIdentities
 from batten.entitlements import EntitlementRow
 from batten.hosting.databricks import _data_commands
+from batten.tables.batch import parse_batch_tables
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables, host_material
 from batten.umf_postgres.local.tables import apply_upgrade, install_tables, plan_upgrade
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
-from umf_access.unified import SessionError
 
 pytestmark = pytest.mark.integration
 
@@ -88,12 +88,23 @@ def test_entitlements_need_the_operators_grant(
             credentials.invalidate,
         )
 
-        async def rows(declared: bool) -> list[EntitlementRow]:
+        batch = parse_batch_tables({"reads": ["list_requests"]})
+
+        async def rows(declared: bool, commands: bool = False) -> list[EntitlementRow]:
             tables = HostedTables(
-                hosted, MODEL, identities, os.urandom(64), entitlements=declared
+                hosted,
+                MODEL,
+                identities,
+                os.urandom(64),
+                batch if commands else None,
+                entitlements=declared,
             )
             await tables.open()
             try:
+                if not commands:  # entitlements alone run no table command
+                    assert await tables.batch.execute(
+                        "list_requests", {}, key=None, mutation=False
+                    ) == {"error": {"code": "DENIED"}}
                 return await tables.entitlement_rows(
                     "entitlements", {"reviewers"}, {"*"}
                 )
@@ -110,19 +121,32 @@ def test_entitlements_need_the_operators_grant(
             argv = ["bundle", "deployment", "--login", login, "--grant-batch", *more]
             return _data_commands.tables_command(argv, lambda *_: admitted)
 
-        assert grant(APP, "--install") == 2
-        assert "--grant-batch runs alone" in capsys.readouterr().out
+        for more in (
+            ["--install"],
+            ["--plan"],
+            ["--adopt-roles"],
+            ["--previous-model", "old.json"],
+            ["--expected-head", "a" * 64],
+        ):
+            assert grant(APP, *more) == 2
+            assert "--grant-batch runs alone" in capsys.readouterr().out
+        with pytest.raises(ValueError, match="--grant-batch"):
+            asyncio.run(rows(True))  # nothing was granted
         assert grant("absent_login") == 2  # the server's own text would name the roles
         assert "".join(capsys.readouterr()) == (
             "tables-migrate refused: batch_grant_refused (SQLSTATE 42704)\n"
         )
         assert [grant(APP), grant(APP)] == [0, 0]
-        assert asyncio.run(rows(True)) == [
-            EntitlementRow("group", "reviewers", "decide", "request", "*", "allow")
-        ]
-        # Without the declaration the host has no batch identity, whatever the login may do.
-        with pytest.raises(SessionError):
-            asyncio.run(rows(False))
+        # `batch_tables` and entitlements share the one batch identity and the one grant.
+        for commands in (False, True):
+            assert asyncio.run(rows(True, commands)) == [
+                EntitlementRow("group", "reviewers", "decide", "request", "*", "allow")
+            ]
+        # Without the declaration the host reads no rows, whatever the login may do, and
+        # whether or not `batch_tables` gives it the batch identity.
+        for commands in (False, True):
+            with pytest.raises(RuntimeError, match="declares no entitlements"):
+                asyncio.run(rows(False, commands))
 
 
 def test_the_login_cannot_inherit_person_privileges(
