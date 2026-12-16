@@ -12,7 +12,12 @@ from typing import Any
 
 from batten.contracts import ArtifactRef, HostConfig, Operation
 from batten.entitlements import EntitlementSettings
-from batten.hosting.local.artifacts import parse_json
+from batten.hosting.local.artifacts import (
+    Companion,
+    bind_companions,
+    check_operations,
+    parse_json,
+)
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.runtime import job_limit
 from batten.umf_postgres.local.prepared import PreparedCommand
@@ -73,6 +78,9 @@ HOST_TIMEOUT_SECONDS = 30.0
 # Who owns the HTTP app (CONTRACT-004): Batten, or an application that embeds the host.
 STANDALONE, EMBEDDED = "standalone", "embedded"
 RENDERER = {STANDALONE: ("app.js", "app.css"), EMBEDDED: ()}
+# Members an approved environment may carry beyond the required ones: roles granted by
+# workspace group, and the operator's companion bindings (SD-023).
+OPTIONAL_ENVIRONMENT = ("groupRoles", "companions")
 
 
 def descriptor(root: Path, kind: str) -> tuple[bytes, dict[str, Any]]:
@@ -189,6 +197,7 @@ class Deployment:
     operations: tuple[Operation, ...] = ()
     own_operations: bool = False
     entitlements: EntitlementSettings | None = None
+    companions: tuple[Companion, ...] = ()
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -323,7 +332,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     object_fields(
         env,
         "kind id version application release host access publish roles data identityBindings"
-        + (" groupRoles" if "groupRoles" in env else ""),
+        + "".join(f" {k}" for k in OPTIONAL_ENVIRONMENT if k in env),
         "environment",
     )
     app_raw, app = descriptor(directory, "application")
@@ -375,8 +384,10 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
             "a deployment that serves UMF tables takes jobs only when the release declares "
             "its own operations"
         )
-    people = principals(env, release.roles)
     operations = release.names
+    check_operations(release.companions, operations)
+    companions = bind_companions(release.companions, env.get("companions", []))
+    people = principals(env, release.roles, [c.principal for c in companions])
     bindings = host["bindings"]
     plan = _jobs_plan(bindings[1:count], jobs_extras, consumer, operations, people)
     _check_functions(plan, release.jobs)
@@ -408,6 +419,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         release.operations,
         release.own_operations,
         release.entitlements,
+        companions,
     )
 
 

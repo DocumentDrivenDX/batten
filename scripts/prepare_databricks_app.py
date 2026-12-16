@@ -21,6 +21,7 @@ from batten.hosting.databricks._deployment import (
     JOBS_REQUIREMENTS,
     MAX_ARCHIVE,
     MODULE,
+    OPTIONAL_ENVIRONMENT,
     RENDERER,
     REQUIREMENT,
     STANDALONE,
@@ -273,10 +274,17 @@ def prepare(
     hooks = [{"operation": name} for name in capabilities.get("hooks", [])]
     composed = bool(hooks or capability_requirements(capabilities))
     given = parse_json(bounded(identity_file).decode())
+    # The operator's identity map: who is bound, the roles each holds, and optionally the
+    # roles workspace groups grant (`groupRoles`) and the companion bindings (`companions`,
+    # SD-023: `[{"id", "socket"}]`, whose roles name principal `companion:<id>`).
     identities = object_fields(
         given,
         "identityBindings roles"
-        + (" groupRoles" if isinstance(given, dict) and "groupRoles" in given else ""),
+        + "".join(
+            f" {k}"
+            for k in OPTIONAL_ENVIRONMENT
+            if isinstance(given, dict) and k in given
+        ),
         "operator identity map",
     )
     consumer = pin(

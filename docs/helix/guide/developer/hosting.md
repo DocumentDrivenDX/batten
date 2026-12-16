@@ -444,6 +444,53 @@ app. The effective roles (roster plus group-granted) reach the hosted worker's i
 input, its receipts and `/session`, so a `policy` authorization sees them; a receipt
 records the roles held at the call, so a retry after a group change is a different identity.
 
+## Let an application's own server call its host
+
+An application with a server of its own beside its host, in another process or language, calls
+the host as a companion (SD-023). The release names the companion and the operations it may
+call, in `capabilities.json`:
+
+```json
+{"companions": [{"id": "studio-server", "operations": ["snapshot", "register_app"]}]}
+```
+
+The operator binds it to a Unix socket. On Databricks, the environment holds the binding, and the
+`roles` assignments give the principal `companion:<id>` its roles. A bound companion needs at
+least one role. In the identities file that `prepare_databricks_app.py` takes:
+
+```json
+{
+  "identityBindings": [{"principal": "user:ana@example.com", "subject": "123", "key": "ana"}],
+  "roles": [
+    {"role": "member", "principals": ["user:ana@example.com"]},
+    {"role": "registrar", "principals": ["companion:studio-server"]}
+  ],
+  "companions": [{"id": "studio-server", "socket": "/tmp/batten/studio-server.sock"}]
+}
+```
+
+On the local host, `batten run app.bab --companion studio-server=/tmp/batten/studio-server.sock`
+binds it, and the companion acts as the fixture actor of the same id, with that actor's roles.
+
+At each start the host writes a new token to `<socket directory>/<id>.token`, mode `0600`, in a
+`0700` directory. The companion reads it and sends it on each call, reading it again after a
+`401`:
+
+```sh
+curl --unix-socket /tmp/batten/studio-server.sock \
+  -H "authorization: Bearer $(cat /tmp/batten/studio-server.token)" \
+  -H 'content-type: application/json' \
+  -d '{"inputs": {}, "key": "..."}' http://companion/api/operations/snapshot
+```
+
+The socket serves only `POST /api/operations/<op>`, with the body, keys and limits of the public
+route. It refuses a missing or wrong token (`401 unauthenticated`), any `x-forwarded-*` header
+(`400 invalid`), and an operation the release doesn't list for the companion or that its roles
+don't pass (`403 denied`). Each refusal is audited with a reason class, never the token. A socket
+path must be absolute and at most 100 bytes. The companion reaches the hosted worker as
+`{"id": "companion:<id>", "key": "<id>", "email": "", "name": "<id>", "roles": [...]}`; with no
+email, name it in records rules by subject or role.
+
 ## Access records an application writes while it runs
 
 A row rule can let a person read a record only when an access record names them (CONTRACT-035

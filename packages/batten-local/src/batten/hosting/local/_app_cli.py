@@ -14,10 +14,11 @@ from tempfile import TemporaryDirectory
 from typing import Any, cast
 
 import uvicorn
-from batten.asgi import LocalIdentities, create_app
+from batten.asgi import IngressDenials, LocalIdentities, OperationIngress, create_app
 from batten.capabilities import Hook
 from batten.capabilities.compose import CapabilityBindings, LateGate, compose
 from batten.contracts import (
+    Actor,
     ArtifactRef,
     Execution,
     HostConfig,
@@ -39,6 +40,13 @@ from ._bundle_capabilities import (
     BundleStorage,
     bindings,
     bundle_storage,
+)
+from ._companions import (
+    Companion,
+    CompanionListener,
+    check_operations,
+    companions_of,
+    serve_alongside,
 )
 from ._grants import Grants, action_grants, may_call, warn_refused
 from ._observations import LocalObservations
@@ -218,6 +226,25 @@ def _hooked_host(
     return host
 
 
+def _listener(
+    companion: Companion, host: Host, identities: LocalIdentities, scoped: bool
+) -> CompanionListener:
+    """A companion on the local host: its fixture identity, as a service actor, through the
+    same operation route as a person's."""
+    ingress = OperationIngress(host, 16_384, scoped=scoped)
+
+    def actor() -> Actor:
+        found = identities.companion(companion.id, companion.operations)
+        if found is None:
+            raise ValueError(f"companion {companion.id} has no local identity")
+        return found
+
+    async def refuse(reason: str, who: Actor | None) -> None:
+        await IngressDenials.shared(host).refuse(reason, who)
+
+    return CompanionListener(companion, actor, ingress.invoke, refuse)
+
+
 async def _invoke_once(
     args: argparse.Namespace,
     host: Host,
@@ -306,6 +333,16 @@ async def _run(
         args.operation not in names or args.actor not in people
     ):
         raise ValueError("explicit fixture actor and admitted operation required")
+    check_operations(extras.companions, names)
+    companions = companions_of(
+        extras.companions, getattr(args, "companion", None) or []
+    )
+    for companion in companions:
+        # On the local host a companion is the fixture identity of the same id: its roles.
+        if companion.id not in people:
+            raise ValueError(
+                f"companion {companion.id} needs a fixture identity of the same id"
+            )
     provider = AppWorkerPostgres(
         data, command, root / "worker.mjs", root / "application.umf.json"
     )
@@ -355,7 +392,11 @@ async def _run(
                     timeout_graceful_shutdown=GRACE_SECONDS,
                 )
             )
-            await server.serve()
+            listeners = [
+                _listener(companion, host, identities, bool(hooks))
+                for companion in companions
+            ]
+            await serve_alongside(server, listeners)
             return 0
         return await _invoke_once(args, host, identities, artifact)
     finally:
