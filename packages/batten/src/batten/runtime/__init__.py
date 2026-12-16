@@ -29,7 +29,7 @@ from batten.contracts import (
 from batten.entitlements import EntitlementSource
 from batten.runtime._audit import audit_call, outcome_code
 from batten.runtime._entitled import bind_entitlements, entitlement_failure
-from batten.runtime._limits import call_limit, check_limits, scope_limits
+from batten.runtime._limits import call_limit, check_limits, job_limit, scope_limits
 from batten.runtime._scope_close import close_scope, release_when_ended
 from batten.runtime._scoped import invoke_scoped
 from batten.runtime._selected_session import (
@@ -95,8 +95,8 @@ class Host:
     async def readiness(self) -> str:
         return self.state
 
-    def _limit(self, operation: str | None) -> float:
-        return call_limit(self.config, self.operations.get(operation or ""))
+    def _limit(self, operation: str | None, principal: Actor | None = None) -> float:
+        return call_limit(self.config, self.operations.get(operation or ""), principal)
 
     async def open_scope(
         self,
@@ -115,7 +115,7 @@ class Host:
         if deadline_monotonic is not None:
             if not math.isfinite(deadline_monotonic):
                 raise ValueError("invalid scope request")
-            deadline = min(deadline, deadline_monotonic)
+            deadline = min(now + self._limit(operation, actor), deadline_monotonic)
         if not request_id or not math.isfinite(deadline) or deadline <= now:
             raise ValueError("invalid scope request")
         if len(self._scopes) >= self.config.max_concurrency:
@@ -326,7 +326,8 @@ class Host:
     def _scope_limits(
         self, call: OperationCall
     ) -> tuple[float, tuple[str, str] | None]:
-        return scope_limits(self, call, self._limit(call.operation))
+        principal = call.scope.principal if call.scope else None
+        return scope_limits(self, call, self._limit(call.operation, principal))
 
     async def _call_limits(
         self, call: OperationCall, selection: Selection | None, invocation: str
@@ -490,4 +491,4 @@ def create_host(
     return Host(config, services, entitlements)
 
 
-__all__ = ["Host", "create_host"]
+__all__ = ["Host", "create_host", "job_limit"]

@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from batten.contracts import ArtifactRef
 from batten.hosting.databricks._channels import profile_of
 from batten.hosting.databricks._deployment import (
     CAPABILITIES_MODULE,
@@ -38,7 +40,12 @@ from batten.hosting.databricks._stores_binding import (
     STORES_PROVIDER,
     STORES_REQUIREMENT,
 )
-from batten.hosting.local.artifacts import parse_json, prepare_release, refusal_notice
+from batten.hosting.local.artifacts import (
+    parse_json,
+    prepare_release,
+    refusal_notice,
+    table_release,
+)
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, write_install_plan
 from prepare_postgres_install import compile_install_statements
 
@@ -63,11 +70,12 @@ def write_descriptor(directory: Path, kind: str, payload: dict[str, Any]) -> byt
 
 
 def read_jobs(path: Path | None) -> dict[str, Any]:
-    """Declarations (`jobs`, `schedules`) plus where they are bound (`prefix`, `resource`)."""
+    """Declarations (`jobs`, `schedules`) plus where they are bound (`prefix`, `resource`) and,
+    optionally, the operator's ceiling for one run (`max_seconds`)."""
     if path is None:
         return {}
     value = parse_json(bounded(path).decode())
-    allowed = {"jobs", "schedules", "prefix", "resource"}
+    allowed = {"jobs", "schedules", "prefix", "resource", "max_seconds"}
     if not isinstance(value, dict) or not set(value) <= allowed:
         raise ValueError("unsupported jobs file")
     if not {"prefix", "resource"} <= set(value) or not set(value) & set(
@@ -138,6 +146,39 @@ def stores_binding(
     ]
 
 
+def release_artifacts(
+    archive: bytes, folder: Path, mode: str, *, tables: bool
+) -> tuple[ArtifactRef, list[dict[str, str]]]:
+    """Pin what the release is made of, and warn about operations nobody may call. A prepared
+    worker also gets its installation plan; tables are installed by `tables-migrate`."""
+    pages = [pin(name, bounded(folder / name, MAX_ARCHIVE)) for name in RENDERER[mode]]
+    if tables:
+        found = table_release(archive)
+        warn([operation.id for operation in found.operations], found.grants)
+        return found.artifact, [
+            pin(found.artifact.id, found.source),
+            pin("bundle", archive),
+            *pages,
+        ]
+    artifact, command, _, source, grants, *_ = prepare_release(archive)
+    warn(command.value["operations"], grants)
+    installation = write_install_plan(command, compile_install_statements(command))
+    (folder / INSTALL_PLAN).write_bytes(installation)
+    return artifact, [
+        pin(artifact.id, source),
+        pin("bundle", archive),
+        pin(profile_of(command), bounded(folder / "worker.mjs", MAX_ARCHIVE)),
+        *pages,
+        pin(INSTALL_PLAN, installation),
+    ]
+
+
+def warn(operations: Sequence[str], grants: Mapping[str, object]) -> None:
+    notice = refusal_notice(operations, grants)
+    if notice is not None:
+        print(f"warning: {notice}", file=sys.stderr)
+
+
 def prepare(
     bundle: Path,
     folder: Path,
@@ -152,13 +193,8 @@ def prepare(
     `embedded` deployment has no renderer files: the application serves its own pages."""
     data = data or DataBinding()
     archive = bounded(bundle, MAX_ARCHIVE)
-    artifact, command, _, source, grants, *_ = prepare_release(archive)
-    notice = refusal_notice(command.value["operations"], grants)
-    if notice is not None:
-        print(f"warning: {notice}", file=sys.stderr)
-    installation = write_install_plan(command, compile_install_statements(command))
-    (folder / INSTALL_PLAN).write_bytes(installation)
-    release = pin(artifact.id, source)
+    artifact, artifacts = release_artifacts(archive, folder, mode, tables=data.tables)
+    release = artifacts[0]
     declared = read_jobs(jobs_file)
     extras = job_requirements(declared)
     capabilities = read_capabilities(capabilities_file)
@@ -171,13 +207,6 @@ def prepare(
         + (" groupRoles" if isinstance(given, dict) and "groupRoles" in given else ""),
         "operator identity map",
     )
-    artifacts = [
-        release,
-        pin("bundle", archive),
-        pin(profile_of(command), bounded(folder / "worker.mjs", MAX_ARCHIVE)),
-        *(pin(name, bounded(folder / name, MAX_ARCHIVE)) for name in RENDERER[mode]),
-        pin(INSTALL_PLAN, installation),
-    ]
     consumer = pin(
         f"{artifact.id}.composition",
         write_descriptor(
@@ -205,6 +234,8 @@ def prepare(
         "prefix": declared.get("prefix"),
         "runAs": services[0] if services else None,
     }
+    if "max_seconds" in declared:
+        settings["maxSeconds"] = declared["max_seconds"]
     host = pin(
         f"{artifact.id}.databricks-apps",
         write_descriptor(
@@ -220,13 +251,13 @@ def prepare(
                 ],
                 "identity": IDENTITY,
                 "limits": {"bytes": 1_048_576, "items": 1000, "depth": 32},
-                "cohort": installed_cohort(data.pin is not None),
+                "cohort": installed_cohort(data.pin is not None, data.tables),
                 "bindings": [
                     {
                         "consumer": consumer,
                         "requirement": "app-data",
                         "provider": data.provider,
-                        "placement": "child-process",
+                        "placement": data.placement,
                         "ownership": "borrowed",
                         "resource": resource,
                         "settings": binding_settings(data),
@@ -282,7 +313,7 @@ def main() -> None:
     parser.add_argument(
         "--jobs",
         type=Path,
-        help="declared jobs and schedules, with prefix and resource",
+        help="declared jobs and schedules, with prefix, resource and optionally max_seconds",
     )
     parser.add_argument(
         "--data-binding",

@@ -9,6 +9,7 @@ import psycopg
 from batten.umf_postgres.hosted import connection_failure
 from psycopg import AsyncConnection, errors, sql
 
+from ._extensions import install_extensions
 from ._model import (
     APPEND_ONLY_PRIVILEGES,
     Component,
@@ -31,7 +32,6 @@ FLAGS = (
     "rolreplication",
 )
 CREATE_FLAGS = "NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION"
-FALLBACK_EXTENSIONS = {"vector": "lakebase_vector"}
 
 
 async def migrate(
@@ -42,9 +42,12 @@ async def migrate(
     *,
     password: Callable[[], Awaitable[str]] | None = None,
     adopt_roles: bool = False,
+    private_extensions: bool = False,
 ) -> dict[str, int]:
     """Bring `schema` to the version of `components`. Returns the newest installed version
     of each component. Idempotent; two concurrent runs serialize on an advisory lock.
+    `private_extensions` refuses an extension whose functions PUBLIC can execute and this
+    login cannot close; UMF tables need that.
     Refusals are `ValueError` naming a cause, never the connection string. A connection that
     cannot be made is `StoreUnavailable` with a code."""
     check_schema(schema)
@@ -63,7 +66,14 @@ async def migrate(
                 raise StoreUnavailable(code=connection_failure(error)) from None
             async with opened as conn:
                 try:
-                    return await _migrate(conn, schema, logins, components, adopt_roles)
+                    return await _migrate(
+                        conn,
+                        schema,
+                        logins,
+                        components,
+                        adopt_roles,
+                        private_extensions,
+                    )
                 except errors.DuplicateObject:
                     # Another database of the cluster created a role at the same moment.
                     await conn.rollback()
@@ -81,6 +91,7 @@ async def _migrate(
     logins: Sequence[str],
     components: Sequence[Component],
     adopt_roles: bool,
+    private_extensions: bool,
 ) -> dict[str, int]:
     owner, runtime = owner_role(schema), runtime_role(schema)
     ident = sql.Identifier
@@ -101,7 +112,9 @@ async def _migrate(
         )
     )
     await _schema(conn, schema, owner)
-    spaces = await _extensions(conn, schema, components)
+    spaces = await install_extensions(
+        conn, schema, components, private=private_extensions
+    )
     await conn.execute(sql.SQL("SET LOCAL ROLE {}").format(ident(owner)))
     await conn.execute(
         sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(ident(schema), ident(runtime))
@@ -166,54 +179,6 @@ async def _schema(conn: AsyncConnection[Any], schema: str, owner: str) -> None:
     row = await cur.fetchone()
     if row is None or row[0] != owner:
         raise ValueError("store schema has a different owner")
-
-
-async def _extensions(
-    conn: AsyncConnection[Any], schema: str, components: Sequence[Component]
-) -> dict[str, str]:
-    """Extensions are created by the provisioning identity, not the owner. Returns the
-    schema each lives in, for `{vector_schema}`."""
-    found: dict[str, str] = {}
-    for name in sorted({e for c in components for e in c.extensions}):
-        found[name] = await _extension(conn, schema, name)
-    return found
-
-
-async def _extension(conn: AsyncConnection[Any], schema: str, name: str) -> str:
-    where = (
-        "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n"
-        " ON n.oid = e.extnamespace WHERE e.extname = %s"
-    )
-    row = await (await conn.execute(where, (name,))).fetchone()
-    if row is None:
-        candidates = [
-            name,
-            *([FALLBACK_EXTENSIONS[name]] if name in FALLBACK_EXTENSIONS else []),
-        ]
-        for candidate in candidates:
-            try:
-                async with conn.transaction():
-                    await conn.execute(
-                        sql.SQL(
-                            "CREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA {}"
-                        ).format(sql.Identifier(candidate), sql.Identifier(schema))
-                    )
-            except (errors.FeatureNotSupported, errors.UndefinedFile):
-                continue
-            row = await (await conn.execute(where, (name,))).fetchone()
-            if row is None:
-                row = await (await conn.execute(where, (candidate,))).fetchone()
-            break
-    if row is None:
-        raise ValueError(f"store extension unavailable: {name}")
-    space: str = row[0]
-    runtime = runtime_role(schema)
-    await conn.execute(
-        sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
-            sql.Identifier(space), sql.Identifier(runtime)
-        )
-    )
-    return space
 
 
 async def _bookkeeping(conn: AsyncConnection[Any], schema: str, runtime: str) -> None:

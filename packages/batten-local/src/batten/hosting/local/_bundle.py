@@ -6,11 +6,14 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO, cast
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
 from batten.contracts import ArtifactRef, Operation
+
+from ._grants import Grants, role_grant
 
 _MAX_BYTES = 4 * 1024 * 1024
 _MANIFEST = "manifest.json"
@@ -63,7 +66,13 @@ def _name(value: object) -> str:
     return value
 
 
-def _operations(tables: dict[str, object]) -> tuple[Operation, ...]:
+READ = ("statement", "none")
+WRITE = ("transaction", "caller-key-required")
+
+
+def _operations(
+    tables: dict[str, object], writes: frozenset[str] = frozenset({"insert"})
+) -> tuple[Operation, ...]:
     operations: list[Operation] = []
     for item in _array(tables.get("commands")):
         command = _object(item)
@@ -71,12 +80,12 @@ def _operations(tables: dict[str, object]) -> tuple[Operation, ...]:
         if command.get("version") != "umf.table-operation/0.1" or "batch" in command:
             raise ValueError("unsupported table command profile")
         semantics = (command.get("consistency"), command.get("replay"))
-        if (kind, semantics) not in (
-            ("read", ("statement", "none")),
-            ("insert", ("transaction", "caller-key-required")),
+        if not (
+            (kind == "read" and semantics == READ)
+            or (kind in writes and semantics == WRITE)
         ):
             raise ValueError("unsupported table command kind or replay profile")
-        operations.append(Operation(_name(command.get("id")), kind == "insert"))
+        operations.append(Operation(_name(command.get("id")), kind != "read"))
     if not operations or len({entry.id for entry in operations}) != len(operations):
         raise ValueError("declared table commands must be nonempty and unique")
     return tuple(operations)
@@ -182,10 +191,59 @@ def check_application(
     return ArtifactRef(name, digest), source, document
 
 
-def load_bundle(path: Path) -> Bundle:
-    artifact, source, document = read_application(path)
+def _title(artifact: ArtifactRef, document: dict[str, object]) -> str:
     title = document.get("title", artifact.id)
     if not isinstance(title, str) or not 1 <= len(title.strip()) <= 80:
         raise ValueError("invalid application title")
+    return title
+
+
+def load_bundle(path: Path) -> Bundle:
+    artifact, source, document = read_application(path)
     module, operations = _model(document)
-    return Bundle(artifact, source, title, module, operations)
+    return Bundle(artifact, source, _title(artifact, document), module, operations)
+
+
+@dataclass(frozen=True)
+class TableRelease:
+    """A table-only bundle for a host that serves installed UMF tables. `grants` is the
+    manifest's `authorization`, with the meaning it has for a prepared release's actions."""
+
+    artifact: ArtifactRef
+    source: bytes
+    title: str
+    operations: tuple[Operation, ...]
+    grants: Grants
+
+
+def table_release(raw: bytes) -> TableRelease:
+    """Read the bundle. UMF checked the model when the operator prepared its migration, and
+    the host refuses a model that is not the installed one, so only the operations are read."""
+    if len(raw) > _MAX_BYTES:
+        raise ValueError("bundle archive exceeds size limit")
+    files = _archive_contents(BytesIO(raw))
+    manifest = _object(parse_json(files[_MANIFEST].decode("utf-8")))
+    declared = _object(manifest.pop("authorization", {}))
+    if (
+        set(manifest) != {"format", "application"}
+        or manifest["format"] != "batten.bundle/1"
+        or set(files) != {_MANIFEST, _APPLICATION}
+    ):
+        raise ValueError("a table deployment needs a bundle with tables and no worker")
+    artifact, source, document = check_application(
+        manifest["application"], files[_APPLICATION]
+    )
+    modules = _array(document.get("modules"))
+    if document.get("umf") != "0.10.0" or len(modules) != 1:
+        raise ValueError("exactly one UMF module required")
+    extensions = _object(_object(modules[0]).get("extensions"))
+    tables = _object(extensions.get("umf.tables"))
+    operations = _operations(tables, frozenset({"insert", "update", "delete"}))
+    if not set(declared) <= {operation.id for operation in operations}:
+        raise ValueError(
+            "authorization names an operation the release does not declare"
+        )
+    grants: Grants = {name: role_grant(value) for name, value in declared.items()}
+    return TableRelease(
+        artifact, source, _title(artifact, document), operations, grants
+    )

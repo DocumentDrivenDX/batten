@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from batten.umf_postgres.hosted_tables import host_material
+
 from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment, load
 from ._stores import ledger_key, needs_key
@@ -34,6 +36,14 @@ def key_from_environment(deployment: Deployment) -> bytes | None:
     if not needs_key(deployment):
         return None
     return ledger_key(os.environ["BATTEN_LEDGER_KEY"])
+
+
+def material_from_environment(deployment: Deployment) -> bytes | None:
+    """The cursor and outcome secrets, read only when the host serves UMF tables. Every
+    instance needs the same value."""
+    if not deployment.data.tables:
+        return None
+    return host_material(os.environ["BATTEN_HOST_MATERIAL"])
 
 
 def authors_from_environment() -> tuple[str, ...]:

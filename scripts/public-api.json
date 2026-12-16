@@ -1,11 +1,13 @@
 {
   "batten.hosting.local.artifacts": [
     "LocalObservations",
+    "TableRelease",
     "may_call",
     "parse_json",
     "prepare_release",
     "refusal_notice",
     "release_operations",
+    "table_release",
     "warn_refused"
   ],
   "batten.umf_postgres.local.hosted_worker": [
@@ -97,6 +99,14 @@
   ],
   "batten.tables": [
     "TablePort"
+  ],
+  "batten.tables.batch": [
+    "BatchDeclaration",
+    "BatchRows",
+    "BatchTablePort",
+    "BatchTables",
+    "BatchTablesError",
+    "parse_batch_tables"
   ],
   "batten.tables.execution": [
     "TableExecution"
@@ -213,7 +223,8 @@
   ],
   "batten.runtime": [
     "Host",
-    "create_host"
+    "create_host",
+    "job_limit"
   ],
   "batten.contracts": [
     "Actor",
@@ -382,6 +393,7 @@
     "unqualified"
   ],
   "batten.capabilities": [
+    "BatchTablesBindingConfig",
     "BrowserBindingConfig",
     "Capture",
     "Context",
@@ -948,6 +960,9 @@
     "NodeRun",
     "PROTOCOL",
     "node_hook"
+  ],
+  "batten.umf_postgres.batch": [
+    "UmfBatchTables"
   ],
   "batten.umf_postgres.hosted": [
     "ConnectionSlots",

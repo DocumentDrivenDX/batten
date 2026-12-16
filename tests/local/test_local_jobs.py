@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
+import pytest
+from _loop_clock import Stalled
 from batten.asgi import LocalIdentities
 from batten.capabilities import HostCapabilities, JobsBindingConfig
 from batten.contracts import (
@@ -79,20 +83,31 @@ class Gate:
         return self.host is not None and self.host.scope_active(scope)
 
 
-async def build(tmp_path: Path):
+async def build(
+    tmp_path: Path,
+    *,
+    timeout_ms: int | None = None,
+    declared: float | None = None,
+    ceiling: float | None = None,
+    execution: Recording | Stalled | None = None,
+):
     identities = LocalIdentities(PEOPLE, max_sessions=4, ttl_seconds=60)
-    capture, execution, gate = Capture(), Recording(), Gate()
+    capture, execution, gate = Capture(), execution or Recording(), Gate()
     store = SqliteStore(tmp_path / "jobs.sqlite3")
+    settings = SETTINGS
+    if timeout_ms is not None:
+        first = {**SETTINGS["jobs"][0], "timeout_ms": timeout_ms}
+        settings = {**SETTINGS, "jobs": [first]}
     caps = HostCapabilities(
-        gate, capture, SETTINGS, jobs=JobsBindingConfig(StoreBackend(store))
+        gate, capture, settings, jobs=JobsBindingConfig(StoreBackend(store))
     )
     operations = (
         Operation("submit", True),
-        Operation("run-import", True),
+        replace(Operation("run-import", True), timeout_seconds=declared),
         Operation("fail", True),
     )
     host = create_host(
-        HostConfig(ARTIFACT, operations, 4, 5.0),
+        HostConfig(ARTIFACT, operations, 4, 30.0, max_job_seconds=ceiling),
         HostServices(identities, capture, execution, "owned"),
     )
     gate.host = host
@@ -186,3 +201,55 @@ async def test_start_recovers_orphans_then_loops_until_closed(tmp_path: Path) ->
     assert len(execution.calls) == 1
     await host.close_scope(scope)
     await host.aclose()
+
+
+async def stalled_run(tmp_path: Path, execution: Stalled, **limits):
+    host, jobs, caps, _, _, _ = await build(tmp_path, execution=execution, **limits)
+    scope = await host.open_scope(Actor("alex"), "req")
+    run = await job(caps.context(scope), "import").start({}, run_key="k")
+    await jobs.tick()
+    await jobs.supervisor.drain()
+    record = await run.record()
+    await host.close_scope(scope)
+    await host.aclose()
+    return record.state, record.code
+
+
+@pytest.mark.parametrize(
+    ("limits", "ended"),
+    [
+        ({"timeout_ms": 120_000}, ("timed_out", "run_timeout")),
+        ({"declared": 120.0}, ("failed", "timeout")),
+        ({"declared": 300.0, "timeout_ms": 120_000}, ("timed_out", "run_timeout")),
+    ],
+)
+async def test_a_run_takes_the_longer_time_it_declares(
+    tmp_path: Path, limits: dict[str, Any], ended: tuple[str, str]
+) -> None:
+    execution = Stalled(31.0, 88.0, 2.0)  # past the ordinary 30, to 119, past 120
+    assert await stalled_run(tmp_path, execution, ceiling=600.0, **limits) == ended
+    assert execution.survived == [31.0, 88.0]
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        {"timeout_ms": 120_000},  # no ceiling: the declaration can only lower the limit
+        {"declared": 120.0},
+        {"ceiling": 600.0},  # a ceiling alone gives no run more time
+    ],
+)
+async def test_a_run_keeps_the_ordinary_limit(
+    tmp_path: Path, limits: dict[str, Any]
+) -> None:
+    execution = Stalled(29.0, 2.0)
+    assert (await stalled_run(tmp_path, execution, **limits))[1] == "timeout"
+    assert execution.survived == [29.0]
+
+
+@pytest.mark.parametrize("limits", [{"timeout_ms": 601_000}, {"declared": 601.0}])
+async def test_more_than_the_operator_allows_is_refused_when_the_jobs_are_built(
+    tmp_path: Path, limits: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError, match="run-import declares 601 .* allows 600"):
+        await build(tmp_path, ceiling=600.0, **limits)

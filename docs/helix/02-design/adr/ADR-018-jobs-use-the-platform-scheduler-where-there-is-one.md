@@ -76,7 +76,8 @@ signed in, cannot.
 - Semantics differ slightly by backend: Databricks reports concurrency overflow after the
   fact; it cannot express a cron restricting both day-of-month and weekday; it does not
   recheck access at firing.
-- Local runs are bounded by the host's per-call timeout.
+- A run has the time of an ordinary call unless the operator sets a ceiling for jobs
+  (CONTRACT-021).
 - The Databricks entry point exists (`batten-databricks job`) and extends admission: the
   application declares `jobs`/`schedules`, the host binds them with one service principal.
   It asks the workspace who it is signed in as and refuses, before it opens the database or

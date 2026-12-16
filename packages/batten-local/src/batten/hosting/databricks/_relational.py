@@ -69,6 +69,10 @@ class DataBinding:
         """Whether this binding is the `TablePort` provider (`HostedTables`)."""
         return self.provider == HOSTED
 
+    @property
+    def placement(self) -> str:
+        return "in-process" if self.tables else "child-process"
+
 
 def data_binding(provider: object, settings: object) -> DataBinding:
     """The binding's provider and settings, or a refusal. Exact fields only."""
