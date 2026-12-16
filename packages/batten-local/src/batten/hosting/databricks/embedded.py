@@ -21,8 +21,9 @@ installed does not open."""
 from __future__ import annotations
 
 import os
+import sys
 import uuid
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -37,6 +38,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import BaseRoute, Route, Router
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from ._agent_operator import AgentOperator
 from ._capabilities import DatabricksBindings
 from ._deployment import EMBEDDED, Deployment
 from ._environment import (
@@ -50,6 +52,8 @@ from ._environment import (
     verifier_from_environment,
 )
 from ._gate import NO_STORE, RequestGate
+from ._job_command import job_command
+from ._model_serving import serving_alias
 from ._realtime import realtime_route
 from ._relational import ConnectionBudget, connection_for
 from ._routes import (
@@ -60,6 +64,7 @@ from ._routes import (
 )
 from ._server import serve
 from ._serving import Limits, Running, Serving, agent_routes, hostname_of
+from ._unreached import run_command
 from .identity import DatabricksIdentities, TokenVerifier
 
 if TYPE_CHECKING:
@@ -373,4 +378,28 @@ def _person(request: Request) -> Actor:
     return cast(Actor, actor)
 
 
-__all__ = ["EmbeddedHost", "Limits", "Readiness"]
+def job_main(
+    bindings: Callable[[], DatabricksBindings], argv: Sequence[str] | None = None
+) -> None:
+    """Run one declared job function with the application's own bindings, as the bound service
+    principal. Call it from a wheel entry point of the application; the arguments are those
+    `job-definitions --entry-point PACKAGE:NAME` prints.
+
+    Everything `batten-databricks job` enforces holds here too. `bindings` is called once the
+    job's settings are in the environment and the workspace has named the bound principal.
+    It returns when the function succeeded, else it raises `SystemExit` (1 for a run that did
+    not succeed, 2 for a refusal)."""
+    given = list(sys.argv[1:] if argv is None else argv)
+    run_command("job", lambda arguments: job_command(arguments, bindings), given)
+
+
+# With what an application binds, so that it imports no private module.
+__all__ = [
+    "AgentOperator",
+    "DatabricksBindings",
+    "EmbeddedHost",
+    "Limits",
+    "Readiness",
+    "job_main",
+    "serving_alias",
+]

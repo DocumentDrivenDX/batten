@@ -95,7 +95,7 @@ def test_an_unsound_authorization_is_refused(
         table_deployment(tmp_path, authorization={**AUTHORIZATION, **declared})
 
 
-def test_jobs_are_refused_until_the_host_can_write_as_the_batch_role(
+def test_table_commands_are_no_job_functions(
     tmp_path: Path,
 ) -> None:
     people = roster()
@@ -103,8 +103,14 @@ def test_jobs_are_refused_until_the_host_can_write_as_the_batch_role(
     cast("list[object]", people["identityBindings"]).append(principal)
     jobs = {**JOBS, "jobs": [{"id": "nightly", "function": "submit_request"}]}
     jobs.pop("schedules", None)
-    with pytest.raises(ValueError, match="cannot write as the batch role yet"):
+    with pytest.raises(ValueError, match="declares its own operations"):
         table_deployment(tmp_path, people=people, jobs=jobs)
+
+
+def test_a_prepared_worker_has_no_batch_tables(tmp_path: Path) -> None:
+    declared = {"batch_tables": {"reads": ["list_requests"]}}
+    with pytest.raises(ValueError, match="batch_tables needs a deployment that serves"):
+        build(tmp_path, None, identities(service=False), declared)
 
 
 def test_each_provider_takes_its_own_kind_of_bundle(tmp_path: Path) -> None:

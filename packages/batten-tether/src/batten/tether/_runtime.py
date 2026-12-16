@@ -46,8 +46,9 @@ from ._identity import Token, tether_actor
 from ._model import AliasModel, Capture
 from ._policy import Authorize, BattenPolicy, Guard, SessionActors
 from ._provider import BattenProvider
+from ._reads import Reader
 from ._session import Held, HeldScopes, SessionClient, checked
-from ._span import Attributes
+from ._span import AgentCall, Attributes
 from ._states import Fact, States, state_digest
 from ._store import STORE_ACTOR, TURN_ENTRIES, turn_entries
 from ._tools import operation_tools
@@ -59,9 +60,10 @@ VOLATILE_ENTRIES = 1_000
 """What Tether's process-only store reads, which nothing can raise."""
 LOST = ("undelivered", "dropped_full", "dropped_bytes", "failed")
 """Tether's counts of audit records that were not written: given up on, refused by a full queue,
-too large, and refused by the host's own capture. Tether writes a record after the step it
-describes, so a failed write fails no call and only these counts show it. A write that Tether
-cancelled is in both `undelivered` and `failed`."""
+too large, and refused by the host's own capture. The last includes the frames that
+`ObservationsAudit` writes later and Tether does not see fail. Such a write comes after the step
+it describes, so it fails no call and only these counts show it. A write that Tether cancelled is
+in both `undelivered` and `failed`."""
 
 
 @dataclass(frozen=True)
@@ -143,11 +145,12 @@ class AgentRuntime:
         capture: Capture,
         timeout_seconds: float,
         settle_seconds: float,
+        audit: ObservationsAudit,
     ) -> None:
-        self._host, self.agents = host, agents
+        self._host, self.agents, self._audit = host, agents, audit
         self._policy, self._scopes, self._capture = policy, scopes, capture
         self._timeout, self._settle = timeout_seconds, settle_seconds
-        self._loss_reported = False
+        self._reported: dict[str, int] = {}
 
     @classmethod
     async def open(
@@ -172,11 +175,16 @@ class AgentRuntime:
         facts = dict(facts or {})
         declared = {a.id for a in aliases} & set(model.aliases)
         check_agents(agents, tuple(operations), declared, set(facts))
+        reader = Reader(host, operations)
+        authorize = None if authorize is None else reader.reading(authorize)
+        if attributes is not None:
+            attributes = reader.reading(attributes, in_turn=True)
         actors, declared = SessionActors(), host.entitlements
         entitlements = (
             None if declared is None else SessionEntitlements(declared, operations)
         )
         states = States(host, tuple(operations), facts, binding.fact_timeout_seconds)
+        limits = binding.execution_limits or ExecutionLimits()
         provider = BattenProvider(
             agents,
             actors=actors,
@@ -185,9 +193,27 @@ class AgentRuntime:
             guard=guard,
             authorize=authorize,
             entitlements=entitlements,
+            attributes=attributes,
+            attributes_seconds=binding.fact_timeout_seconds,
+            hook_seconds=limits.hook_timeout_seconds,
+        )
+        audit = ObservationsAudit(
+            capture,
+            attributes,
+            binding.fact_timeout_seconds,
+            actors=actors,
+            operations={(a.id, t.name): t.operation for a in agents for t in a.tools},
         )
         scopes = HeldScopes()
-        policy = BattenPolicy(actors, guard, authorize, scopes, entitlements, capture)
+        policy = BattenPolicy(
+            actors,
+            guard,
+            authorize,
+            scopes,
+            entitlements,
+            audit.refused,
+            audit.followed,
+        )
         storage = binding.storage if binding.storage is not None else VolatileSettings()
         default = VOLATILE_ENTRIES if binding.storage is None else TURN_ENTRIES
         entries = turn_entries(binding.client_limits, default)
@@ -220,7 +246,7 @@ class AgentRuntime:
         seconds = max(1.0, client_limits.shutdown_timeout_seconds)
         ports = ClientPorts(
             providers=(provider,),
-            audit=ObservationsAudit(capture),
+            audit=audit,
             execution_limits=binding.execution_limits,
             telemetry_limits=TelemetryLimits(
                 delivery_timeout_seconds=seconds, shutdown_timeout_seconds=seconds
@@ -242,6 +268,7 @@ class AgentRuntime:
             capture,
             timeout,
             binding.settle_timeout_seconds,
+            audit,
         )
 
     async def start_session(
@@ -266,9 +293,19 @@ class AgentRuntime:
             await self._readable(owner, f"owner:{owner.id}", scope)
             session_id = await self._scopes.create(owner, agent, scope, ref, title)
             await self._readable(owner, session_id, scope)
-            await self._capture.capture(
-                actor, f"agent:session:{agent}", session_id, "session_started", False
-            )
+        # Outside the limit: the session exists, and a slow lookup must not refuse its start.
+        described = await self._audit.describing(
+            AgentCall(actor, agent, session_id, None)
+        )
+        async with asyncio.timeout(self._timeout):
+            with described:
+                await self._capture.capture(
+                    actor,
+                    f"agent:session:{agent}",
+                    session_id,
+                    "session_started",
+                    False,
+                )
         return session_id
 
     async def _readable(self, actor: TetherActor, resource: str, held: Held) -> None:
@@ -295,26 +332,43 @@ class AgentRuntime:
 
     async def aclose(self) -> None:
         """Cancel the running turns and wait until each is recorded, so that the caller may
-        then close the store and the observations. Raises RuntimeError when they have not
-        settled in time; those two are then still in use. A later call waits again.
-
-        Also raises, once, when an audit record of Tether's was lost while this was open, with
-        `LOST`'s counts. Nothing is in use then, and a later call returns. A caller that closes
-        the host next does so in a `finally`, whichever error this raises."""
-        if not await self._host.aclose():
-            # Tether's own limit passed, and its cleanup goes on in the background, or it lost
-            # audit records, which `wait_closed` does not report.
-            settled = False
-            with suppress(TimeoutError):
-                async with asyncio.timeout(self._settle):
-                    settled = await self._host.wait_closed()
-            if not settled:
-                raise RuntimeError(
-                    "agent turns still ending; their resources are in use"
-                )
-        stats = self._host.audit_stats
-        lost = {name: getattr(stats, name) for name in LOST}
-        if any(lost.values()) and not self._loss_reported:
-            self._loss_reported = True
+        then close the store and the observations. Raises one RuntimeError that names everything
+        that went wrong: turns that have not ended in time, agent frames still being written, and
+        audit records that were lost, with `LOST`'s counts. In the first two cases the store or
+        the observations are still in use, and a later call waits again. A loss is raised once;
+        a later call raises it again only when the counts have changed. A caller that closes the
+        host next does so in a `finally`."""
+        settled = written = False
+        try:
+            settled = await self._settled()
+        finally:
+            # Tether delivers its last records as it closes, so the waiting ones come after.
+            written = await self._audit.aclose()
+        wrong: list[str] = []
+        if not settled:
+            wrong.append("agent turns still ending; their resources are in use")
+        if not written:
+            wrong.append("agent frames still being written; the log is in use")
+        lost = self._lost()
+        if any(lost.values()) and lost != self._reported:
+            self._reported = lost
             counts = " ".join(f"{name}={count}" for name, count in lost.items())
-            raise RuntimeError(f"agent audit records were lost: {counts}")
+            wrong.append(f"agent audit records were lost: {counts}")
+        if wrong:
+            raise RuntimeError("; ".join(wrong))
+
+    async def _settled(self) -> bool:
+        if await self._host.aclose():
+            return True
+        # Tether's own limit passed, and its cleanup goes on in the background, or it lost
+        # audit records, which `wait_closed` does not report.
+        with suppress(TimeoutError):
+            async with asyncio.timeout(self._settle):
+                return await self._host.wait_closed()
+        return False
+
+    def _lost(self) -> dict[str, int]:
+        stats = self._host.audit_stats
+        lost = {name: int(getattr(stats, name)) for name in LOST}
+        lost["failed"] += self._audit.failed
+        return lost

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import replace
 
 import pytest
@@ -15,8 +16,9 @@ from agent_support import (
     desk_host,
 )
 from batten.contracts import Actor
-from batten.tether import AgentRuntime
+from batten.tether import AgentCall, AgentRuntime, _audit
 from batten.tether._runtime import LOST
+from test_agent_sessions import Stubborn
 from tether.client import ClientHost, DeliveryStats, ModelResponse
 from tether.models.testing import ScriptedModel
 
@@ -103,3 +105,64 @@ async def test_an_audit_write_may_take_longer_than_tethers_own_second() -> None:
     async with agent_runtime(host, frames, model, agent_settings()) as runtime:
         await one_turn(runtime)
     assert "turn_ended" in frames.of("agent:turn:desk-assistant")[-1][3]
+
+
+class HeldFrames(Frames):
+    """A log that refuses its first agent frame and holds the second until `release`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.held, self.release, self.seen = asyncio.Event(), asyncio.Event(), 0
+
+    async def capture(
+        self, actor: Actor, operation: str, invocation: str, status: str, mutation: bool
+    ) -> None:
+        if operation.startswith("agent:") and status != "session_started":
+            self.seen += 1
+            if self.seen == 1:
+                raise OSError("fabricated refusal")
+            if self.seen == 2:
+                self.held.set()
+                await self.release.wait()
+        await super().capture(actor, operation, invocation, status, mutation)
+
+
+async def area(_asked: AgentCall) -> Mapping[str, object]:
+    return {"area": "A-1"}
+
+
+async def test_one_error_names_everything_that_went_wrong(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A turn that does not end, a frame still being written and a frame that was refused.
+    With `attributes`, frames are written in the background, where Tether sees no refusal."""
+    monkeypatch.setattr(_audit, "CLOSE_SECONDS", 0.0)
+    frames, model, config = HeldFrames(), Stubborn(), binding()
+    limits = config.client_limits.model_copy(update={"shutdown_timeout_seconds": 0.01})
+    config = replace(
+        config,
+        client_limits=limits,
+        settle_timeout_seconds=0.01,
+        fact_timeout_seconds=0.1,
+    )
+    host = await desk_host(Desk(), frames, ["alex"])
+    async with agent_runtime(
+        host, frames, model, agent_settings(), config=config, attributes=area
+    ) as runtime:
+        client = runtime.client(ALEX)
+        session = await client.create(spec="desk-assistant")
+        await client.send(session.id, "What waits?")
+        await model.running.wait()
+        await frames.held.wait()
+        with pytest.raises(RuntimeError) as raised:
+            await runtime.aclose()
+        message = str(raised.value)
+        assert "agent turns still ending" in message
+        assert "agent frames still being written" in message
+        assert "agent audit records were lost: " in message and "failed=1" in message
+        model.release.set()
+        frames.release.set()
+        runtime._settle = 60
+        monkeypatch.setattr(_audit, "CLOSE_SECONDS", 60.0)
+        await runtime.aclose()  # everything has ended, and the loss was already raised
+    assert "stop_reason=cancelled" in frames.of("agent:turn:desk-assistant")[-1][3]

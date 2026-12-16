@@ -1,6 +1,7 @@
 {
   "batten.hosting.local.artifacts": [
     "DrainingServer",
+    "TABLES",
     "LocalObservations",
     "TableRelease",
     "may_call",
@@ -9,7 +10,8 @@
     "refusal_notice",
     "release_operations",
     "table_release",
-    "warn_refused"
+    "warn_refused",
+    "with_operations"
   ],
   "batten.umf_postgres.local.hosted_worker": [
     "HostedWorkerPostgres",
@@ -197,9 +199,13 @@
     "main"
   ],
   "batten.hosting.databricks.embedded": [
+    "AgentOperator",
+    "DatabricksBindings",
     "EmbeddedHost",
     "Limits",
-    "Readiness"
+    "Readiness",
+    "job_main",
+    "serving_alias"
   ],
   "batten.hosting.databricks.identity": [
     "DatabricksIdentities",
@@ -1052,6 +1058,7 @@
     "EntitlementSource",
     "Entitlements",
     "Kind",
+    "check_operations",
     "parse_entitlements"
   ]
 }

@@ -16,8 +16,9 @@ class AgentOperator:
 
     `binding` holds Tether's limits and the models' context sizes; leave its `storage` None,
     because the host uses the agent schema of the stores binding. `facts` are the application's
-    state facts and `authorize` its resource rules (CONTRACT-033 Policy composition). `attributes` says what each model call's
-    audit frames and span carry, such as the workflow a session belongs to."""
+    state facts and `authorize` its resource rules (CONTRACT-033 Policy composition). `attributes`
+    says what each of an agent's audit frames and its model calls' spans carry, such as the
+    workflow a session belongs to."""
 
     binding: AgentBindingConfig
     facts: Mapping[str, Fact] = field(default_factory=dict)
