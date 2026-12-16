@@ -91,6 +91,8 @@ upgrades (`plan_upgrade`, then `apply_upgrade` with the digest the operator saw)
 `--approve-digest` and `--expected-head` options. An upgrade may change the installed
 configuration only in UMF's three tolerated lists, in a migration that does nothing else
 (`tolerated_change`); `describe_prepared_upgrade` shows the names before anyone approves.
+`prepare_install` builds the files a prepared install takes, without a database
+(`batten-databricks tables-prepare`), and refuses a model with seed sets (`refuse_seed_sets`).
 
 ## Generated routes
 

@@ -4,13 +4,14 @@ the runtime login only."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from batten.umf_postgres.hosted_tables import read_installation
 from psycopg import sql
 
-from ._prepared_tables import accepted_change, store, tolerated_change
+from ._prepared_tables import accepted_change, refuse_seed_sets, store, tolerated_change
 from ._prepared_tables import apply_upgrade as apply_prepared_upgrade
 from ._prepared_tables import describe_upgrade as describe_prepared_upgrade
 from ._prepared_tables import install as install_prepared_tables
@@ -42,6 +43,27 @@ def install_tables(
         login=login,
         after=lambda connection, metadata: store(connection, metadata, login),
     )
+
+
+def prepare_install(source: bytes, configuration: Any) -> tuple[bytes, bytes, str]:
+    """What `install_prepared_tables` takes for this model: the prepared initial migration,
+    its table binding and the digest of the plan to approve. Reaches no database."""
+    try:
+        from umf_access.build.migrations import prepare_table_migrations
+        from umf_access.lifecycle.catalog import CatalogError
+
+        from ._deployment import compile_source, raw_binding
+    except ImportError:
+        raise ValueError(
+            "install novirhyza-batten-local[authoring] to prepare a migration"
+        ) from None
+    bundle, plan = compile_source(source.decode(), configuration)
+    refuse_seed_sets([plan], plan["digest"])
+    try:
+        migration = prepare_table_migrations([plan])
+    except CatalogError as error:
+        raise ValueError(str(error)) from None
+    return migration, json.dumps(raw_binding(bundle)).encode(), str(plan["digest"])
 
 
 def grant_batch(admin: Any, login: str) -> str:
@@ -172,5 +194,7 @@ __all__ = [
     "install_prepared_tables",
     "install_tables",
     "plan_upgrade",
+    "prepare_install",
+    "refuse_seed_sets",
     "tolerated_change",
 ]

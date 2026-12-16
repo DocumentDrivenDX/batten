@@ -89,6 +89,19 @@ def accepted_change(
     return changes
 
 
+def refuse_seed_sets(plans: list[dict[str, Any]], approved: str) -> None:
+    """UMF's prepared path runs no seed rows and says only that an effect is unsupported. Every
+    other fault of the artifact is left to UMF."""
+    for plan in plans:
+        seeds = plan["seedExecution"]
+        if plan["digest"] == approved and isinstance(seeds, dict):
+            raise ValueError(
+                f"the model has seed rows, which a prepared migration cannot install: "
+                f"{', '.join(seeds['sets'])}. Prepare it from a model without seed sets and "
+                "add the rows through the application's operations"
+            )
+
+
 def store(
     admin: Any,
     metadata: dict[str, Any],

@@ -8,10 +8,10 @@ from dataclasses import replace
 
 import httpx2 as httpx
 import pytest
+from _databricks_place import Endpoint, Person, Place, cohort, http, place
 from agent_support import binding
 from batten.hosting.databricks._agent_operator import AgentOperator
 from batten.hosting.databricks._capabilities import DatabricksBindings
-from test_databricks_agents import Endpoint, Person, Place, cohort, http, place
 
 pytestmark = pytest.mark.integration
 __all__ = ["cohort", "http", "place"]  # fixtures

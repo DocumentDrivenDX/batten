@@ -1,5 +1,6 @@
 {
   "batten.hosting.local.artifacts": [
+    "DrainingServer",
     "TABLES",
     "LocalObservations",
     "TableRelease",
@@ -993,6 +994,8 @@
     "install_prepared_tables",
     "install_tables",
     "plan_upgrade",
+    "prepare_install",
+    "refuse_seed_sets",
     "tolerated_change"
   ],
   "batten.postgres.platform": [

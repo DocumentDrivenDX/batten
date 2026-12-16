@@ -27,7 +27,7 @@ from PUBLIC and gives it to the runtime role ([vector search](vector-search.md))
 
 ## Roles and schema
 
-`migrate(admin_conninfo, schema, logins, components, *, password=None, adopt_roles=False, private_extensions=False)`
+`migrate(admin_conninfo, schema, logins, components, *, password=None, adopt_roles=False, private_extensions=False, platform_extensions=())`
 is the operator's step. In one transaction it takes an advisory lock (two concurrent runs
 serialize), creates `<schema>_owner` and `<schema>_runtime` as `NOLOGIN` roles without
 `SUPERUSER`, `BYPASSRLS`, `CREATEDB`, `CREATEROLE` or `REPLICATION` (with `adopt_roles` it
@@ -45,9 +45,10 @@ then installs triggers that refuse updates and deletes and grants the runtime ro
 requests and receipts, and the service binding store's `service_bindings` and
 `service_activations` are such tables).
 
-PostgreSQL 18 is required. The store trigger functions are executable by `PUBLIC`, so UMF
-tables cannot share a database with the store family until that grant is revoked (recorded
-in `docs/services.json`).
+PostgreSQL 18 is required. Each run takes EXECUTE on the store trigger function away from
+`PUBLIC`, so UMF tables can share the database. `platform_extensions` names extensions whose
+functions stay open because the platform owns them ([vector search](vector-search.md)); the
+names are kept in `store_platform_extensions`, and `prepare` logs them.
 
 ## The connection source
 

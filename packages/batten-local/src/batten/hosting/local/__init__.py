@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import math
 import uuid
 from collections.abc import Callable, Mapping
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -60,6 +60,7 @@ from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initial
 from starlette.applications import Starlette
 from starlette.routing import BaseRoute
 
+from ._audiences import AUDIENCES_FILE, read_audiences, write_audiences
 from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
 from ._jobs import LocalJobs
@@ -67,35 +68,8 @@ from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
 from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
-from ._server import ReadyServer
+from ._server import GRACE_SECONDS, Drain, ReadyServer
 from .graphql import GraphqlExposure, GraphqlOperation
-
-AUDIENCES_FILE = "realtime-audiences.json"
-
-
-def read_audiences(path: Path) -> dict[str, Audience]:
-    """`{"audiences": {"<channel>": "everyone" | ["<subject>", ...]}}`; errors name no values."""
-    document = json.loads(path.read_text(encoding="utf-8"))
-    found = document.get("audiences") if isinstance(document, dict) else None
-    if not isinstance(found, dict) or set(document) != {"audiences"}:
-        raise ValueError("realtime audiences file must hold only an audiences object")
-    audiences: dict[str, Audience] = {}
-    for channel, who in found.items():
-        if who == "everyone":
-            audiences[str(channel)] = "everyone"
-        elif isinstance(who, list) and all(isinstance(s, str) for s in who):
-            audiences[str(channel)] = frozenset(who)
-        else:
-            raise ValueError(f"realtime audience of {channel} is not valid")
-    return audiences
-
-
-def write_audiences(path: Path, audiences: Mapping[str, Audience]) -> None:
-    shown = {
-        channel: who if who == "everyone" else sorted(who)
-        for channel, who in audiences.items()
-    }
-    path.write_text(json.dumps({"audiences": shown}, indent=2) + "\n", encoding="utf-8")
 
 
 @dataclass(frozen=True)
@@ -271,6 +245,7 @@ class LocalRuntime:
         gate.bind(self.host)
         self.jobs = self._build_jobs()
         self._mounted: list[BaseRoute] = []
+        self._drains: list[Drain] = []
 
     def _entitlements(self) -> EntitlementSource | None:
         """The declared entitlements, with rows from the application's own tables and the
@@ -288,10 +263,14 @@ class LocalRuntime:
             },
         )
 
-    def mount(self, *routes: BaseRoute) -> None:
+    def mount(self, *routes: BaseRoute, drain: Drain | None = None) -> None:
         """Add routes to the application's app before it is built, for example the agent API
-        a `batten.tether.AgentRuntime` serves (`mount_api`). The caller owns their lifetime."""
+        a `batten.tether.AgentRuntime` serves (`mount_api`). The caller owns their lifetime.
+        `drain`, safe to call twice, ends their event streams before the host waits for open
+        connections: for an agent API, the runtime's `aclose`, which cancels its turns."""
         self._mounted.extend(routes)
+        if drain is not None:
+            self._drains.append(drain)
 
     def _browser_binding(self) -> BrowserBindingConfig | None:
         """Chromium configuration is verified against its pin and attested here, so the host
@@ -463,22 +442,34 @@ class LocalRuntime:
                 proxy_headers=False,
                 access_log=False,
                 log_level="warning",
+                timeout_graceful_shutdown=GRACE_SECONDS,
             ),
-            None if self._broker is None else self._broker.aclose,
+            self.drain,
         )
         await server.serve()
 
+    async def drain(self) -> None:
+        """End the realtime streams, then what each mount gave as its `drain`. Each one runs,
+        also when another has failed."""
+        async with AsyncExitStack() as ends:
+            for drain in reversed(self._drains):
+                ends.push_async_callback(drain)
+            if self._broker is not None:
+                await self._broker.aclose()
+
     async def aclose(self) -> None:
-        if self._broker is not None:
-            await self._broker.aclose()  # open streams end before the host drains
-        if self.jobs is not None:
-            await self.jobs.aclose()
-        report = await self.host.aclose()
-        if report.state != "closed":
-            raise RuntimeError("local host still draining; resources retained")
-        await self._close_storage()
-        await self.tables.aclose()
-        await self.observations.aclose()
+        """Close everything, then raise what a mount's `drain` raised."""
+        try:
+            await self.drain()  # open streams end before the host drains
+        finally:
+            if self.jobs is not None:
+                await self.jobs.aclose()
+            report = await self.host.aclose()
+            if report.state != "closed":
+                raise RuntimeError("local host still draining; resources retained")
+            await self._close_storage()
+            await self.tables.aclose()
+            await self.observations.aclose()
 
 
 __all__ = [
