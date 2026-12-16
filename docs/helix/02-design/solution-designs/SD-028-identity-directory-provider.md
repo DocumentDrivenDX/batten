@@ -64,7 +64,7 @@ The design follows three existing ports:
 
 | Module | Package | Holds | May import |
 | --- | --- | --- | --- |
-| `batten.directory` | `packages/batten` | The value types, the `Backend` protocol, the `Directory` client, errors, declaration parsing | `contracts` |
+| `batten.directory` | `packages/batten` | The value types, the `Backend` protocol, the `IdentityDirectory` client, errors, declaration parsing | `contracts` |
 | `batten.directory.memory` | `packages/batten` | The fixture provider | `directory` |
 | `batten.directory.databricks` | `packages/batten` | The Databricks provider, with the standard library only | `directory` |
 
@@ -74,12 +74,13 @@ to import them. The hosts bind the providers and the portable modules import no 
 is `batten.directory/1`. A new contract, with the next free number, is written in slice 1.
 
 A Python hook reaches the port through its context, as it reaches every other capability:
-`context.directory()`.
+`context.directory()`. The client is named `IdentityDirectory`, because `batten.notify` already has a
+`Directory` and a `MemoryDirectory`.
 
 ### 2.2 The methods
 
 The owner named eight calls. `ListUserIdentities()` and `ListUserIdentities(groupId=...)` are one
-Python method with an optional argument, so there are seven methods.
+Python method with an optional `group_id`, so there are seven methods. The owner accepts this.
 
 | Asked for | Method | Answer |
 | --- | --- | --- |
@@ -149,8 +150,10 @@ or other profile fields; the total number of matches; the platform's raw answer.
 
 Two rules matter most:
 
-- **A refusal is never an empty page.** "You may not see this" is `permission_denied`, and "no match"
-  is an empty page. Otherwise an application would take a missing permission for an empty group.
+- **A refusal the directory reports is never turned into an empty page.** It is `permission_denied`.
+  Otherwise an application would take a missing permission for an empty group. A directory may also
+  leave people out without saying so, and a provider cannot detect that. An empty page therefore
+  means "nothing was shown to this person", not "there is nothing".
 - **`None` from `get_user_by_id` means "not shown to this person".** It does not prove that the
   person does not exist. An application must not remove access because of it.
 
@@ -164,7 +167,7 @@ its own about who may see whom.
 | Fixture | Each fixture person is declared with a view of `self` or `all`, and `self` is the default. With `self` they see their own identity and their own groups, and every other read is `permission_denied`, the same for an id that exists and one that does not |
 | Databricks | Every read is sent with that person's own token, so the workspace decides. The provider keeps nothing between calls, so one person's answer can never reach another |
 
-If the workspace filters a listing silently, the provider cannot tell. Section 8 asks whether it does.
+Whether the workspace refuses or silently leaves entries out is not known. Section 8 asks.
 
 Two other checks run before the directory is asked. The application's operation has its own roles
 (deny by default, CONTRACT-035 rule 7), so the application decides who may open its admin view. The
@@ -228,19 +231,24 @@ before any provider is asked. A job that needs to know whether a person is still
 | Page size (`limit`) | 1 to 100, default 50. Anything else is `invalid_request`, not a silent cut |
 | One call | One page, and at most 3 requests to the directory |
 | One listing, over all its pages | 1,000 entries. The last page has `truncated=True` and no cursor |
-| One invocation of an operation | 10 directory calls and 500 entries, then `limit_reached` |
+| One invocation of an operation | 10 directory calls and 500 entries. A call made after either is used up is `limit_reached` |
 | One answer from the directory | 1 MiB, with a 5 second deadline for the whole call |
 | An id | 1 to 256 printable characters |
 
 - There is no "read all" method. A person is expected to search, not to page through a directory.
 - The count for an invocation belongs to its context. A second `context.directory()` in the same hook
   does not start a new count.
+- **A page never crosses the 500 entries.** The client lowers `limit` to what is left before it asks.
+  After 480 entries, a call for 50 asks for 20 and returns them with a cursor. The next call in that
+  invocation is `limit_reached`, and a later invocation can go on from the cursor.
 - A page may hold fewer items than `limit` and still have a cursor. Only a missing cursor means the
   end.
 - **The cursor is opaque to the application.** It holds the method, a digest of the arguments and a
-  position, and is at most 512 bytes. A cursor used with another method or other arguments is
-  `invalid_request`. It carries no authority, because each page is read as the current person and
-  checked again. It therefore needs no signature, and any instance of the host can take it.
+  position, and is at most 512 bytes. A cursor that is malformed, names a position outside the
+  listing's 1,000 entries, or is used with another method or other arguments is `invalid_request`.
+  It carries no authority, because each page is read as the current person and checked again. It
+  therefore has no signature, and any instance of the host can take it. Somebody who edits the
+  position of a cursor only moves within a listing they can already read, and this is not detected.
 - A person added or removed between two pages may be missed or shown twice. The port promises no
   snapshot.
 
@@ -257,16 +265,25 @@ Nothing is cached in version 1.
 ### 6.1 What an application declares
 
 ```json
-"directory": {"read": ["self", "people", "groups"]}
+"directory": {"read": ["self", "people", "groups", "members"]}
 ```
 
-| Declared | Permission key | Risk | Allows |
-| --- | --- | --- | --- |
-| `self` | `directory/read/self` | data | `get_current_user_identity` |
-| `people` | `directory/read/people` | data | `list_user_identities`, `find_user_identities`, `get_user_by_id` |
-| `groups` | `directory/read/groups` | data | `list_groups`, `find_groups`, `get_groups_by_user_id` |
+**One rule: each call needs exactly one grant, named for what the call shows.** No grant includes
+another.
 
-`list_user_identities(group_id=...)` shows who is in a group, so it needs both `people` and `groups`.
+| Declared | Permission key | Risk | Shows | Calls |
+| --- | --- | --- | --- | --- |
+| `self` | `directory/read/self` | data | The current person and their own groups | `get_current_user_identity`; `get_groups_by_user_id` with their own id |
+| `people` | `directory/read/people` | data | Other people | `list_user_identities` without a group, `find_user_identities`, `get_user_by_id` |
+| `groups` | `directory/read/groups` | data | Which groups exist | `list_groups`, `find_groups` |
+| `members` | `directory/read/members` | data | Who is in which group | `list_user_identities(group_id=...)`; `get_groups_by_user_id` with anyone else's id |
+
+Membership is the same fact from either side, so both calls that show it need the same grant.
+
+The client has to know whether an id is the current person's own before it picks the grant. The host
+gives it that id when it binds the call, without asking the directory. On Databricks it is the
+workspace user id already checked against `Me`, and locally it is the actor's subject. If the host
+has no such id, the call counts as one about somebody else and needs `members`.
 
 The operator approves these in the permission ledger (CONTRACT-027) before the application starts.
 The ledger is asked again at every call, so revoking a grant stops the next one. As for other
@@ -281,9 +298,21 @@ gets no result. Refusals are recorded too.
 
 | In the frame | Not in the frame |
 | --- | --- |
-| The person who asked, and the request id | The search text |
-| The method and the kind of read: `directory:find_user_identities:people` | The id that was asked about |
-| `ok items=12 truncated=false`, or the error code | Any id, name or login that came back |
+| The person who asked, as the frame's actor, and the request id | The search text |
+| The grant and the method: `directory:read:people:find_user_identities` | The id of the person or group asked about |
+| `ok items=12 truncated=false`, or the error code | The id, subject, name or login of any person or group returned |
+
+The right-hand column is about the people and groups asked about or returned. It does not cover the
+asker: on Databricks the actor's subject is `user:<email>`, and every frame batten writes names its
+actor.
+
+The operation name follows `people:read:roster` (#144), with the method added at the end. The
+permission guard takes the key from the third part, so `directory:read:people:...` is checked as
+`directory/read/people`.
+
+`recorded` passes its outcome callback only the error, not the result. The client therefore keeps the
+count and `truncated` in a variable that the call sets and the callback reads. `recorded` does not
+change.
 
 The search text stays out because it is often a person's name, and the audit record is kept longer
 and read by more people than the answer. The ids stay out for the same reason, as #144 does for the
@@ -292,7 +321,7 @@ application's own assigning operation records that, under its own audit attribut
 
 ## 7. The fixture provider
 
-`MemoryDirectory` in `batten.directory.memory` takes a frozen fixture: people, groups, who belongs to
+`MemoryIdentityDirectory` in `batten.directory.memory` takes a frozen fixture: people, groups, who belongs to
 which group, and each person's view. It does no I/O. Tests and the local host use the same class.
 
 The local host fills it from what is already declared:
@@ -341,7 +370,7 @@ administrator and one not, and fabricated groups. An administrator has to create
 | # | Question | Why it matters |
 | --- | --- | --- |
 | 1 | Which scope must the App declare for the forwarded token to list users, read one user, list groups and read one group? Can an App ask for it, and does it need an administrator's consent? | Without it the recommendation in section 4 does not work |
-| 2 | What does a non-administrator get from each of those four reads: everything, some fields, only themselves, or a refusal? Is a short list marked as short? | Decides who can use an admin view, and which fields may be `None` |
+| 2 | What does a non-administrator get from each of those four reads: everything, some fields, only themselves, or a refusal? Does it say when it has left people out? | Decides who can use an admin view, and which fields may be `None` |
 | 3 | Can a person read the groups of **another** person, and the members of a group they are not in? Are nested members included? | `get_groups_by_user_id` and `list_user_identities(group_id=...)` |
 | 4 | Do a group's members come with a login, or only with an id and a name? | If only ids come back, a page of members may not fit in 3 requests |
 | 5 | Is a group's id in a listing the same as its id in that member's `Me`, for workspace groups and for account groups? | Entitlements match on the `Me` id. If they differ, a row written from the directory matches nobody |
@@ -351,7 +380,10 @@ administrator and one not, and fabricated groups. An administrator has to create
 | 9 | What are the rate limits, per person or per workspace, and does a refusal say when to try again? | The bounds in section 5. The host's own `Me` reads may share the limit |
 | 10 | How large is the answer for a group with many members, and can the members be left out or paged? | The 1 MiB cap |
 
-The provider is not built until 1 to 5 are answered. If the workspace cannot answer one method within
+The provider is not built until 1 to 6 are answered. Question 6 is among them because a wrong
+`subject` fails silently, for an allow row and for a deny row. If the answer is that no safe rule
+exists, the provider returns `subject=None` for everyone, and an application can then assign groups
+but not people. If the workspace cannot answer one method within
 the bounds, that method raises `unavailable` there and the service inventory lists it as a gap. The
 provider does not approximate.
 
@@ -367,18 +399,19 @@ parametrized fixture.
 - **`tests/directory/conftest.py`** builds each provider from that fixture. The Databricks one runs
   against a fake workspace filled from the same people, as the storage suite runs against a fake
   Files API.
-- **`tests/directory/test_conformance.py`** is the suite. It calls through the `Directory` client, so
+- **`tests/directory/test_conformance.py`** is the suite. It calls through the `IdentityDirectory` client, so
   it covers the checks and the audit as well as the provider.
 
 | Area | What every implementation must show |
 | --- | --- |
 | The eight calls | Each answers correctly from the fixture. A person's groups and a group's members agree. A field that was not reported is `None`. Nothing beyond section 2.3 is returned |
 | Subjects | A returned `subject` equals `Actor.subject` for that person, and a returned group id equals the one the host reports for a member |
-| Paging | Every item appears once over the pages of an unchanged directory. Limits of 0 and 101 are refused. A listing stops at 1,000 with `truncated`. The 11th call and the 501st entry in one invocation are `limit_reached`, also through a second `context.directory()`. A changed cursor, or one from another method or other arguments, is refused |
+| Paging | Every item appears once over the pages of an unchanged directory. Limits of 0 and 101 are refused. A listing stops at 1,000 with `truncated`. The 11th call in one invocation, and any call after 500 entries, are `limit_reached`, also through a second `context.directory()`. A page that would cross 500 is cut to what is left and has a cursor. A cursor that is malformed, out of range, or from another method or other arguments is refused |
 | Find | Case is ignored. One character, 65 characters, and quotes are refused. Filter syntax is taken as plain text |
-| A person without rights | They see themselves and get `permission_denied` for everyone else. It is never an empty page. One person's answer is never given to another, also when both ask at once. A cursor from a person with rights gives a person without them nothing |
+| A person without rights | They see themselves and their own groups, and nothing about anyone else. A refusal the directory reports is `permission_denied`, never an empty page. The fixture provider always refuses. A provider whose directory filters silently returns only what that person may see. One person's answer is never given to another, also when both ask at once. A cursor from a person with rights gives a person without them nothing |
+| Grants | Each call is refused without its one grant, and works with that grant alone. `get_groups_by_user_id` needs `self` for the caller's own id and `members` for any other |
 | Refusals | Batch and service actors get `no_person`. Undeclared, revoked, ended scope, and a directory that fails, is late or answers nonsense each give their own code, and the provider is not asked where the refusal comes first |
-| Audit | Each call records the person, the method and the count. Each refusal is recorded. No frame holds the search text, an id, a name or a login. When audit fails there is no result |
+| Audit | Each call records the person, the method and the count. Each refusal is recorded. Apart from the asker as the frame's actor, no frame holds the search text, or an id, subject, name or login of anyone asked about or returned. When audit fails there is no result |
 
 The Databricks provider has more tests of its own: the token goes only to the workspace host, a
 redirect is refused, a missing or ended token sends nothing, and the token appears in no error, log
@@ -451,14 +484,14 @@ Databricks does not offer assignments that cannot take effect.
 ## 12. Slices
 
 1. **The port, the fixture provider and the conformance suite.** Includes the contract, the
-   declaration, the three permission keys, audit and `context.directory()`. Done when the fixture
+   declaration, the four permission keys, audit and `context.directory()`. Done when the fixture
    provider passes the whole suite.
 2. **The local host.** Fills the fixture provider from `people` and `memberships`, or from fixture
    actors, with the optional `directory: "all"`. Done when an example test writes an entitlement row
    from a found person and a found group, and `decide` follows both.
 3. **The workspace check** in section 8, run by a person on the dev workspace. Its answers go into
    this record.
-4. **The Databricks provider**, only if slice 3 answers questions 1 to 5. Done when it passes the same
+4. **The Databricks provider**, only if slice 3 answers questions 1 to 6. Done when it passes the same
    suite against a fake written from slice 3, and then runs as an App with two people.
 5. **TypeScript hooks on the bundled local host.**
 
@@ -474,8 +507,8 @@ fields; agent tools that read the directory directly.
    again with that evidence.
 2. **May `UserIdentity` carry `subject` as well as `id`?** Recommended: yes. Entitlement rows match on
    the subject, and a wrong value fails silently.
-3. **Should showing who is in a group need both the `people` and the `groups` grant?** Recommended:
-   yes.
+3. **Should who is in which group be a grant of its own, `members`?** Recommended: yes. An operator
+   can then let an application find people and groups without showing who belongs where.
 4. **Should the audit record leave out the search text and the id asked about?** Recommended: yes. The
    cost is that the record cannot show whom somebody looked up.
 5. **Are the bounds right: 100 to a page, 1,000 to a listing, 10 calls and 500 entries to an
