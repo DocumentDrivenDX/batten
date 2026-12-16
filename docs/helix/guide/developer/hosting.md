@@ -639,8 +639,9 @@ The operator accepts them by name in the UMF deployment configuration, the same 
   still runs when the platform's event trigger fires, also during the install.
 - **An ordinary upgrade keeps the list.** It uses the installed list and refuses another one. If the
   platform later adds a function that every role can execute, the next upgrade is refused until you
-  [change the list](#change-the-tolerated-lists-later). The running
-  application is not affected: a start and a call do not repeat this check.
+  [change the list](#change-the-tolerated-lists-later). A new function does not stop the application:
+  neither a start nor a call looks at functions. A new grant on its tables does
+  ([below](#change-the-tolerated-lists-later)).
 
 - **Not enough on Lakebase yet.** These functions run during the install and grant Lakebase's own roles
   rights on the new schema, tables and sequences. UMF refuses grants it did not make, so the tables
@@ -741,6 +742,10 @@ map of people:
 `toleratedFunctions`, `toleratedGrantees` (the platform's roles) and `toleratedExtensions` say what an
 installation accepts of the platform. A migration of its own changes them, and nothing else: the model
 and every other setting must stay as installed.
+
+**Change them soon after the platform grants rights on your tables to a role you have not listed.** A host
+that is running goes on, but no host starts until the list names that role: a restart, a deployment or a
+new instance fails with `head-view-catalog-mismatch`. A new function or extension stops only upgrades.
 
 1. Move every host and tool that uses this database to the new UMF release first. 0.10.20 refuses a
    database with such a change in its history.

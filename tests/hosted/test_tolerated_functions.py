@@ -23,7 +23,7 @@ from batten.asgi import LocalIdentities
 from batten.contracts import OperationCall, OperationOutcome
 from batten.hosting.databricks import _data_commands
 from batten.umf_postgres.hosted import HostedConnection
-from batten.umf_postgres.hosted_tables import HostedTables
+from batten.umf_postgres.hosted_tables import HostedTables, read_installation
 from batten.umf_postgres.local._deployment import compile_model, raw_binding
 from batten.umf_postgres.local.tables import (
     apply_upgrade,
@@ -255,6 +255,73 @@ async def test_a_prepared_install_carries_the_names(desk: Desk, tmp_path: Path) 
     await tables.open()
     assert await desk.titles(tables) == []
     await tables.aclose()
+
+
+def digested(body: dict[str, Any], key: str) -> dict[str, Any]:
+    """The body with its digest, as UMF writes it for such JSON."""
+    body = {name: value for name, value in body.items() if name != key}
+    text = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return {**body, key: sha256(text.encode()).hexdigest()}
+
+
+@pytest.mark.usefixtures("migration_runtime")
+@pytest.mark.parametrize("changed", ["the next bundle", "every bundle"])
+def test_a_prepared_upgrade_with_another_list_is_refused(
+    desk: Desk,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    changed: str,
+) -> None:
+    """An ordinary upgrade whose digests are all right, but whose list is not the installed
+    one: only in the step to apply, or in the history it claims too."""
+    document = json.loads(MODEL.read_text())
+    document["modules"][0]["extensions"]["umf.tables"]["seedSets"] = []
+    model = tmp_path / "unseeded.umf.json"
+    model.write_text(json.dumps(document))
+    desk.install_prepared(model, NAMES)
+    other = desk.configuration(NAMES[:2])
+    _, first = compile_model(
+        model, other if changed == "every bundle" else desk.configuration(NAMES)
+    )
+    bundle, plan = compile_model(model, other)
+    second = digested(
+        {
+            **plan,
+            "id": "002",
+            "predecessor": {"id": first["id"], "digest": first["digest"]},
+            "previous": first["next"],
+            "fromBundleDigest": first["toBundleDigest"],
+        },
+        "digest",
+    )
+    # The digests are UMF's own, so nothing but the list is wrong.
+    assert digested(plan, "digest") == plan
+    with desk.operator() as db:
+        before = read_installation(db)
+    files = {
+        "--prepared-migration": ("--artifact-sha256", prepared_artifact(first, second)),
+        "--binding": ("--binding-sha256", json.dumps(raw_binding(bundle)).encode()),
+    }
+    argv = ["bundle", "deployment", "--login", APP]
+    for option, (pin, content) in files.items():
+        path = tmp_path / option.strip("-")
+        path.write_bytes(content)
+        argv += [option, str(path), pin, sha256(content).hexdigest()]
+    dsn = desk.fake.provisioning_dsn(desk.database)
+    monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda _: dsn)
+    admitted: Any = SimpleNamespace(data=SimpleNamespace(tables=True))
+    reason = {
+        "the next bundle": "migration-artifact-refused",
+        "every bundle": "differs from the installed head",
+    }[changed]
+    apply = ["--approve-digest", second["digest"]]
+    apply += ["--expected-head", before["reference"]["headDigest"]]
+    for options in ([*argv[:8], "--plan"], [*argv, *apply]):
+        assert _data_commands.tables_command(options, lambda *_: admitted) == 2
+        assert reason in capsys.readouterr().out
+    with desk.operator() as db:
+        assert read_installation(db) == before
 
 
 @pytest.mark.usefixtures("migration_runtime")

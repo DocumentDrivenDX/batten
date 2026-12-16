@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING, Any
 from batten.umf_postgres.hosted_tables import read_installation
 from psycopg import sql
 
+from ._prepared_tables import accepted_change, store, tolerated_change
 from ._prepared_tables import apply_upgrade as apply_prepared_upgrade
 from ._prepared_tables import describe_upgrade as describe_prepared_upgrade
 from ._prepared_tables import install as install_prepared_tables
-from ._prepared_tables import store, tolerated_change
 
 if TYPE_CHECKING:
     from ._deployment import JSON
@@ -141,7 +141,7 @@ def apply_upgrade(
         raise ValueError("approved digest differs from the plan")
     installed = read_installation(admin)
     people: dict[str, str] = installed["people"]
-    tolerated_change(installed["bundle"]["configuration"], new["configuration"])
+    accepted_change(installed["bundle"], new)
     owner = installed["bundle"]["configuration"]["ownerRole"]
     with admin.transaction():
         admin.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(owner)))

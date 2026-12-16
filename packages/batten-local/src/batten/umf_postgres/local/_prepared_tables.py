@@ -76,6 +76,19 @@ def tolerated_change(
     return changes
 
 
+def accepted_change(
+    installed: dict[str, Any], bundle: dict[str, Any]
+) -> dict[str, dict[str, list[str]]]:
+    """`tolerated_change` between two bundles, where a change of a list must be alone: the
+    operator approves either a model or what the platform may do, never both at once."""
+    changes = tolerated_change(installed["configuration"], bundle["configuration"])
+    if changes and bundle["sourceDigest"] != installed["sourceDigest"]:
+        raise ValueError(
+            "a migration changes the model or the tolerated lists, not both"
+        )
+    return changes
+
+
 def store(
     admin: Any,
     metadata: dict[str, Any],
@@ -261,9 +274,7 @@ def describe_upgrade(
     return {
         "digest": digest,
         "head": installed["reference"]["headDigest"],
-        "tolerated": tolerated_change(
-            installed["bundle"]["configuration"], selected["bundle"]["configuration"]
-        ),
+        "tolerated": accepted_change(installed["bundle"], selected["bundle"]),
     }
 
 
@@ -300,7 +311,7 @@ def apply_upgrade(
             or (replay and installed["binding"] != binding)
         ):
             raise ValueError("prepared table migration differs from the installed head")
-        tolerated_change(installed["bundle"]["configuration"], configuration)
+        accepted_change(installed["bundle"], bundle)
         result = apply_as_owner(
             admin,
             configuration["ownerRole"],
