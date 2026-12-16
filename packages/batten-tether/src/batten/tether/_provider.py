@@ -1,8 +1,8 @@
 """The batten Tether provider (the public `Provider` protocol, no engine import).
 
 It supplies each tool its session reference, checks the agent and tool grants and the
-agent's roles, enforces workflow states, and runs the application's record-level hook before
-every dispatch. Tether namespaces its refusals as `x.batten.<reason>`."""
+agent's roles, enforces workflow states, and runs the entitlement check and the application's
+record-level hook before every dispatch. Tether namespaces its refusals as `x.batten.<reason>`."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import asyncio
 from collections.abc import Mapping, Sequence
 
 from batten.agent import AgentDeclaration, ToolEntry
-from batten.contracts import audited
+from batten.contracts import audit_facts, audited
 
 from tether.client import (
     Actor,
@@ -23,6 +23,7 @@ from tether.client import (
     ToolCall,
 )
 
+from ._entitlements import Refused, SessionEntitlements
 from ._identity import HostCredential
 from ._policy import AgentRequest, Authorize, Guard, SessionActors
 from ._span import AgentCall, Attributes, Capture, described
@@ -34,7 +35,7 @@ async def _deny(operation: str) -> bool:
     return False
 
 
-class Refused(Exception):
+class StepRefused(Exception):
     """A step refused before the model is called; Tether ends the turn with
     `x.batten.provider_error` and the batten reason is in the audit frame."""
 
@@ -52,6 +53,7 @@ class BattenProvider:
         capture: Capture | None = None,
         guard: Guard | None = None,
         authorize: Authorize | None = None,
+        entitlements: SessionEntitlements | None = None,
         attributes: Attributes | None = None,
         attributes_seconds: float = 2.0,
         hook_seconds: float = ExecutionLimits().hook_timeout_seconds,
@@ -66,7 +68,7 @@ class BattenProvider:
         self._actors = actors or SessionActors()
         self._states, self._capture = states, capture
         self._guard: Guard = guard or _deny
-        self._authorize = authorize
+        self._authorize, self._entitlements = authorize, entitlements
         self._attributes, self._seconds = attributes, attributes_seconds
         self._hook_seconds = hook_seconds
         self._entered = Entered()
@@ -103,6 +105,10 @@ class BattenProvider:
         left = by - asyncio.get_running_loop().time()
         call = AgentCall(credential.actor, agent.id, session, None, operation)
         facts = await described(self._attributes, call, min(self._seconds, left))
+        known = audit_facts()  # the resource an entitlement refusal names
+        if known is not None:
+            facts.attributes = {**facts.attributes, **known.attributes}
+            facts.omitted = (*facts.omitted, *known.omitted)
         with audited(facts):
             await self._capture.capture(*frame)
 
@@ -114,7 +120,7 @@ class BattenProvider:
             return None
         credential = self._actors.get(session.id, session.owner)
         if credential is None:
-            raise Refused("session_actor_unknown")
+            raise StepRefused("session_actor_unknown")
         return agent, credential
 
     async def _admitted(
@@ -136,7 +142,7 @@ class BattenProvider:
         refused = await self._admitted(agent, credential)
         if refused is not None:
             await self._audit(credential, "refusal", agent, session.id, refused, by)
-            raise Refused(refused)
+            raise StepRefused(refused)
         if not agent.states or self._states is None:
             return None
         try:
@@ -182,18 +188,43 @@ class BattenProvider:
             audit = reason
         except StateUnavailable as error:
             reason, audit = "state_unavailable", error.audit
+        named = entry.operation if entry is not None else None
+        if reason is None and entry is not None:
+            refused = await self._entitled(credential, session, call, entry.operation)
+            if refused is not None:
+                status = f"{refused.reason} tool={call.name}"
+                with audited(refused.facts):
+                    await self._audit(
+                        credential, "refusal", agent, session.id, status, by, named
+                    )
+                told = "policy_unavailable" if refused.unavailable else "denied"
+                return Refusal(reason=f"x.batten.{told}")
+            reason = audit = await self._application(
+                agent, credential, session, call, entry.operation
+            )
         if reason is not None:
+            status = f"{audit} tool={call.name}"
             await self._audit(
-                credential,
-                "refusal",
-                agent,
-                session.id,
-                f"{audit} tool={call.name}",
-                by,
-                entry.operation if entry is not None else None,
+                credential, "refusal", agent, session.id, status, by, named
             )
             return Refusal(reason=f"x.batten.{reason}")
         return None
+
+    async def _entitled(
+        self,
+        credential: HostCredential,
+        session: SessionState,
+        call: ToolCall,
+        operation: str,
+    ) -> Refused | None:
+        """The held scope again, because it may have been revoked since the `call_tool` gate,
+        then the record the call names."""
+        if self._entitlements is None:
+            return None
+        actor, held = credential.actor, session.held
+        return await self._entitlements.held(
+            actor, held
+        ) or await self._entitlements.record(actor, held, operation, call.arguments)
 
     async def _call_refusal(
         self,
@@ -214,7 +245,7 @@ class BattenProvider:
             )
             if call.name not in state.tools:
                 return "state_tool_not_offered"
-        return await self._application(agent, credential, session, call, operation)
+        return None
 
     async def _application(
         self,

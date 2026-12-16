@@ -304,6 +304,36 @@ async def test_an_operation_limit_is_capped_by_the_operator(
         assert (await host.invoke(call("write"))).status == "uncertain"
 
 
+async def test_only_a_batch_actor_may_ask_for_a_jobs_deadline() -> None:
+    host = Host(
+        HostConfig(ARTIFACT, OPERATIONS, 2, 30.0, max_job_seconds=600.0),
+        HostServices(
+            Identity(), Observations(), Execution(), "owned", monotonic=lambda: 100.0
+        ),
+    )
+    worker = Actor("worker", "session-2", "batch")
+    async with host:
+        assert await host.admit(ARTIFACT)
+        for actor, asked, given in (
+            (ALEX, 1000.0, 130.0),
+            (worker, 400.0, 400.0),
+            (worker, 1000.0, 700.0),
+            (worker, None, 130.0),  # it did not ask
+        ):
+            scope = await host.open_scope(actor, "r", deadline_monotonic=asked)
+            assert scope.deadline_monotonic == given
+            await host.close_scope(scope)
+
+
+@pytest.mark.parametrize("ceiling", [0, 29.0, float("inf")])
+def test_an_unusable_job_ceiling_is_rejected(ceiling: float) -> None:
+    with pytest.raises(ValueError, match="limits"):
+        Host(
+            HostConfig(ARTIFACT, OPERATIONS, 2, 30.0, max_job_seconds=ceiling),
+            HostServices(Identity(), Observations(), Execution(), "owned"),
+        )
+
+
 async def test_a_scope_deadline_still_ends_a_long_operation() -> None:
     host, execution = limited(5.0, 5.0)
     execution.delay = 1.0
