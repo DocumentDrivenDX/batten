@@ -167,7 +167,9 @@ def test_a_local_entry_with_malformed_roles_is_refused(roles: object):
 
 def test_a_local_entry_names_only_declared_roles():
     people = {"alex": {"profile": {}, "operations": [], "roles": ["admin"]}}
-    with pytest.raises(ValueError, match="undeclared roles in people: admin"):
+    with pytest.raises(
+        ValueError, match="people: admin; name them in LocalApplication.roles"
+    ):
         LocalIdentities(people, max_sessions=1, ttl_seconds=1, roles=["member"])
     LocalIdentities(people, max_sessions=1, ttl_seconds=1, roles=["member", "admin"])
 

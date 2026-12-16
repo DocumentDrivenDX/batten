@@ -35,7 +35,10 @@ class LocalIdentities:
             if not isinstance(held, list) or any(type(r) is not str for r in held):
                 raise ValueError("a person's roles must be a list of names")
             if undeclared := sorted(set(held) - set(roles)):
-                raise ValueError(f"undeclared roles in people: {', '.join(undeclared)}")
+                raise ValueError(
+                    f"undeclared roles in people: {', '.join(undeclared)};"
+                    " name them in LocalApplication.roles"
+                )
         self.max_sessions, self.ttl = max_sessions, ttl_seconds
         self.sessions: dict[str, tuple[str, float]] = {}
         self._service: dict[str, str] = {}
