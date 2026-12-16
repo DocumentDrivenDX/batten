@@ -9,6 +9,7 @@ from typing import Any, cast
 from batten.contracts import ArtifactRef, Operation
 from batten.entitlements import EntitlementSettings
 from batten.hosting.local.artifacts import (
+    TABLES,
     parse_json,
     prepare_release,
     release_operations,
@@ -26,7 +27,7 @@ MAX_ARCHIVE = 4 * 1024 * 1024
 @dataclass(frozen=True)
 class Release:
     """`command`, `worker` and `ddl` belong to a prepared worker; tables have none. `roles`
-    are the ones the application declares."""
+    are the ones the application declares. `own_operations`: its own code answers them."""
 
     artifact: ArtifactRef
     title: str
@@ -38,6 +39,7 @@ class Release:
     command: PreparedCommand | None = None
     worker: bytes = b""
     ddl: tuple[str, ...] = ()
+    own_operations: bool = False
     entitlements: EntitlementSettings | None = None
 
 
@@ -90,7 +92,7 @@ def read_release(
         command,
         worker,
         read_install_plan(command, installation),
-        entitled.settings,
+        entitlements=entitled.settings,
     )
 
 
@@ -107,7 +109,9 @@ def _tables(archived: bytes, pages: Pins, approved: tuple[object, object]) -> Re
         found.source,
         tuple(operation.id for operation in found.operations),
         found.operations,
-        # The table port asks again, for the table operation under its own name.
-        {**found.grants, **{f"tables.{n}": held for n, held in found.grants.items()}},
+        # The table port asks again, for the table command under a name of its own.
+        {**found.grants, **{TABLES + n: held for n, held in found.tables.items()}},
         roles,
+        own_operations=found.own,
+        entitlements=found.entitlements,
     )

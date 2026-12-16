@@ -164,7 +164,8 @@ def app_data(
 @dataclass(frozen=True)
 class Deployment:
     """An admitted deployment. `command`, `worker` and `ddl` belong to a prepared worker; a
-    deployment that serves installed UMF tables has none."""
+    deployment that serves installed UMF tables has none. With `own_operations` the
+    application's own code answers the operations (`DatabricksBindings.execution`)."""
 
     artifact: ArtifactRef
     command: PreparedCommand | None
@@ -185,6 +186,7 @@ class Deployment:
     group_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
     mode: str = STANDALONE
     operations: tuple[Operation, ...] = ()
+    own_operations: bool = False
     entitlements: EntitlementSettings | None = None
 
     def __post_init__(self) -> None:
@@ -269,12 +271,14 @@ def declared_hooks(value: object, operations: tuple[str, ...]) -> tuple[str, ...
         object_fields(item, "operation", "hook declaration")["operation"]
         for item in value
     ]
-    if (
-        any(not isinstance(n, str) for n in names)
-        or len(set(names)) != len(names)
-        or not set(names) <= set(operations)
-    ):
-        raise ValueError("hook names an operation the application does not declare")
+    if any(not isinstance(n, str) for n in names) or len(set(names)) != len(names):
+        raise ValueError("unsupported application composition")
+    unknown = sorted(set(names) - set(operations))
+    if unknown:
+        raise ValueError(
+            "hook names an operation the application does not declare: "
+            + ", ".join(unknown)
+        )
     return tuple(names)
 
 
@@ -397,6 +401,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         group_roles(env, release.roles),
         host["mode"],
         release.operations,
+        release.own_operations,
         release.entitlements,
     )
 

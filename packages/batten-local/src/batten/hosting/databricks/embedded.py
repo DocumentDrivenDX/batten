@@ -37,6 +37,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import BaseRoute, Route, Router
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from ._agent_operator import AgentOperator
 from ._capabilities import DatabricksBindings
 from ._deployment import EMBEDDED, Deployment
 from ._environment import (
@@ -50,6 +51,7 @@ from ._environment import (
     verifier_from_environment,
 )
 from ._gate import NO_STORE, RequestGate
+from ._model_serving import serving_alias
 from ._realtime import realtime_route
 from ._relational import ConnectionBudget, connection_for
 from ._routes import (
@@ -376,4 +378,12 @@ def _person(request: Request) -> Actor:
     return cast(Actor, actor)
 
 
-__all__ = ["EmbeddedHost", "Limits", "Readiness"]
+# With what an application binds, so that it imports no private module.
+__all__ = [
+    "AgentOperator",
+    "DatabricksBindings",
+    "EmbeddedHost",
+    "Limits",
+    "Readiness",
+    "serving_alias",
+]

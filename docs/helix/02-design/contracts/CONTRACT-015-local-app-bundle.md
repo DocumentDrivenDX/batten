@@ -72,6 +72,23 @@ The Databricks hosts read it when they serve installed UMF tables (CONTRACT-001)
 several tables and the kinds read, insert, update and delete. The local runner above does not read
 it and refuses a manifest that holds it.
 
+### An application's own operations
+
+Instead of `authorization`, the manifest of a `batten.bundle/1` release may hold `operations`
+([SD-012](../solution-designs/SD-012-application-operations-on-databricks.md)): a list of
+`{id, mutation, roles, timeout_seconds?, attributes?, resource?, job?}`, the operations that the application's
+own code answers. `roles` is required, and an empty list allows nobody. The model's table commands
+are then not operations: a call that names one is refused as undeclared, even when the caller holds
+every role. Only the application's code reaches them, as the person who called, under UMF's row
+rules. A manifest with both members is refused. So is an id that starts with `tables.`, which is
+how the table port names its commands.
+
+With `operations`, the manifest may also hold `entitlements`, the settings of
+[CONTRACT-035](CONTRACT-035-resource-entitlements.md). An operation that names a `resource` needs
+them, and a kind's `resolve` is one of the operations. The host reads the rows from the installed
+tables as the application's batch role. The Databricks hosts read both members; the local runner
+above refuses them.
+
 ## Lifecycle and verification
 
 The optional local package supplies `batten run FILE`. Startup requires an
