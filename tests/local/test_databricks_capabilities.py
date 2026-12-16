@@ -202,8 +202,16 @@ def test_capabilities_this_host_does_not_wire_are_refused(name: str) -> None:
         "required": True,
         "settings": {name: []},
     }
-    with pytest.raises(ValueError, match="unsupported requirement"):
+    with pytest.raises(ValueError, match=f"unsupported requirement: {name}$"):
         job_requirements([REQUIREMENT, entry])
+
+
+def test_preparing_a_deployment_that_declares_a_directory_is_refused(
+    tmp_path: Path,
+) -> None:
+    declared = {**CAPABILITIES, "directory": {"read": ["self"]}}
+    with pytest.raises(ValueError, match="unsupported capabilities file: directory$"):
+        deploy(tmp_path, declared)
 
 
 def test_hook_declarations_name_an_operation_and_nothing_else(tmp_path: Path) -> None:

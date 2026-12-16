@@ -32,8 +32,9 @@ ddx:
 **Related**: [SD-028](../solution-designs/SD-028-identity-directory-provider.md) (the reasons),
 [CONTRACT-027](CONTRACT-027-permission-requests.md) (grants),
 [CONTRACT-035](CONTRACT-035-resource-entitlements.md) (access records)
-**Status**: The port, the in-memory provider and the conformance suite are built and tested. No host
-binds a directory by itself yet, and no Databricks provider exists.
+**Status**: The port, the in-memory provider and the conformance suite are built and tested, and the
+local host binds that provider. No Databricks provider exists, so the Databricks hosts refuse an
+application that declares `directory`.
 
 ## Purpose
 
@@ -123,6 +124,19 @@ position only moves within what they can read.
 | `batten.directory.memory.MemoryIdentityDirectory` | Built. It answers from declared people and groups. Each person sees `self` (themselves and their own groups, the default) or `all` |
 | Databricks | Not built. It waits for the workspace check in SD-028 section 8 |
 
+The local host binds the in-memory provider, filled from what it already has:
+
+| Directory field | `LocalApplication` | A prepared release |
+| --- | --- | --- |
+| `id`, `subject` and `login` | The key in `people` | The fixture actor's `id` |
+| `display_name` | `profile.name` | The actor's `name` |
+| `active` | `true`, and `false` once the host has revoked the person | The same |
+| A group's `id` and `display_name` | The key in `memberships` | Each name in an actor's `groups` |
+| What the person sees | `"directory": "self"` or `"all"` on the entry, `self` when absent | The same on the actor |
+
+The `job_subject` is not a person there and is not listed. Any other value of `directory` refuses the
+start. A prepared release may declare `directory`, but its TypeScript hooks cannot call it yet.
+
 A host binds one with `DirectoryBindingConfig(backend, own_id)`. `own_id` gives the directory's id for
 an actor without asking the directory. Without it, a person's question about their own groups needs
 `members`.
@@ -145,6 +159,7 @@ An error never carries a name, an id or the search text.
 ## Conformance
 
 `tests/directory/test_directory_conformance.py` runs over every provider, built from the fabricated
-people and groups in `tests/directory/directory_people.py`. It covers the calls, the values that
+people and groups in `tests/directory/directory_people.py`, and over the in-memory provider as the
+local host fills it, from `people` and from fixture actors. It covers the calls, the values that
 access records match on, paging and bounds, Find, a person without rights, grants and refusals, and
 audit. A new provider adds its factory to the suite's `kit` fixture.

@@ -74,12 +74,11 @@ designed but not built. Nothing here is a claim about the current release.
   (`groupRoles` in the environment). Group-based admission, group claims on the local
   host and a general identity provider are not built.
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current
-  person, other people and groups, an in-memory provider for tests, and a conformance suite for every
-  provider (CONTRACT-036, slice 1 of
+  person, other people and groups, an in-memory provider that the local host fills from its own people
+  and groups, and a conformance suite for every provider (CONTRACT-036, slices 1 and 2 of
   [SD-028](docs/helix/02-design/solution-designs/SD-028-identity-directory-provider.md)). Not built: the
-  local host filling a directory from its own people, the Databricks provider, which waits for a
-  workspace check and for admission by group, and the port for TypeScript hooks. Until a host binds a
-  directory, both hosts refuse to start an application that declares one.
+  Databricks provider, which waits for a workspace check and for admission by group, and the port for
+  TypeScript hooks. Until then the Databricks hosts refuse an application that declares a directory.
 - **More example apps.** Four examples exist: the approval desk, the
   declarative time tracker (`examples/time-tracker`), `examples/capability-lab`
   and `examples/permission-approval`. Twelve more were specified

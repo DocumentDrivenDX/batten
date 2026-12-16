@@ -257,7 +257,7 @@ def job_requirements(requires: object) -> dict[str, dict[str, Any]]:
             or not isinstance(entry["settings"], dict)
             or (name not in JOBS_REQUIREMENTS and set(entry["settings"]) != {name})
         ):
-            raise ValueError("unsupported requirement")
+            raise ValueError(f"unsupported requirement: {name}")
         extras[name] = entry
     return extras
 

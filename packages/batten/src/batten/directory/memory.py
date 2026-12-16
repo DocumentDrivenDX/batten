@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass, replace
 from typing import TypeVar
 
 from batten.contracts import Actor
@@ -44,12 +44,19 @@ def _holds(text: str | None, *names: str | None) -> bool:
 class MemoryIdentityDirectory:
     """A `batten.directory.Backend` over a fixture that does not change. It does no I/O.
 
+    `revoked` holds the subjects whose access has ended. It may change: each call reads it, and
+    reports those people as not active.
+
     A person with the view `self` is refused every other read, the same for an id that exists
     and one that does not. Listings are ordered by display name, then id."""
 
     def __init__(
-        self, people: Iterable[FixturePerson], groups: Iterable[GroupIdentity]
+        self,
+        people: Iterable[FixturePerson],
+        groups: Iterable[GroupIdentity],
+        revoked: Collection[str] = (),
     ) -> None:
+        self._revoked = revoked
         listed, known = list(people), list(groups)
         self._people = {p.identity.id: p for p in listed}
         self._groups = {g.id: g for g in known}
@@ -72,12 +79,12 @@ class MemoryIdentityDirectory:
         return None if found is None else found.identity.id
 
     async def current(self, actor: Actor) -> UserIdentity:
-        return self._caller(actor).identity
+        return self._identity(self._caller(actor))
 
     async def user(self, actor: Actor, id: str) -> UserIdentity | None:
         self._seen(actor, id)
         found = self._people.get(id)
-        return None if found is None else found.identity
+        return None if found is None else self._identity(found)
 
     async def users(
         self,
@@ -90,7 +97,7 @@ class MemoryIdentityDirectory:
     ) -> Found[UserIdentity]:
         self._seen(actor)
         found = [
-            p.identity
+            self._identity(p)
             for p in self._people.values()
             if (group_id is None or group_id in p.groups)
             and _holds(text, p.identity.display_name, p.identity.login)
@@ -115,6 +122,10 @@ class MemoryIdentityDirectory:
             if (user_id is None or g.id in held) and _holds(text, g.display_name)
         ]
         return _page(sorted(found, key=_order), start, count)
+
+    def _identity(self, person: FixturePerson) -> UserIdentity:
+        found = person.identity
+        return replace(found, active=False) if found.subject in self._revoked else found
 
     def _caller(self, actor: Actor) -> FixturePerson:
         found = self._callers.get(actor.subject)

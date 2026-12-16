@@ -19,43 +19,27 @@ from batten.directory._values import make_cursor
 from batten.permissions import LOCAL_POLICY, Ledger, default_allow
 from batten.permissions._local import LOCAL_APPROVER
 from batten.permissions.sqlite import SqliteEventStore
-from directory_kit import ALL, WRONG, Kit, memory
-from directory_people import ADA, BARE, GROUPS, KIM, NAMED, SAM, TWIN, actor
+from directory_kit import (
+    ALL,
+    CALLS,
+    WRONG,
+    Call,
+    Kit,
+    local_actors,
+    local_people,
+    memory,
+)
+from directory_people import actor
 
-Call = Callable[[IdentityDirectory], Awaitable[Any]]
-SAM_ID, ADA_ID = SAM.identity.id, ADA.identity.id
-CALLS: dict[str, tuple[str, str, Call]] = {
-    "current": (
-        "self",
-        "get_current_user_identity",
-        lambda d: d.get_current_user_identity(),
-    ),
-    "everyone": ("people", "list_user_identities", lambda d: d.list_user_identities()),
-    "members": (
-        "members",
-        "list_user_identities",
-        lambda d: d.list_user_identities(group_id="g-200"),
-    ),
-    "find people": (
-        "people",
-        "find_user_identities",
-        lambda d: d.find_user_identities("plain"),
-    ),
-    "by id": ("people", "get_user_by_id", lambda d: d.get_user_by_id(KIM.identity.id)),
-    "every group": ("groups", "list_groups", lambda d: d.list_groups()),
-    "find groups": ("groups", "find_groups", lambda d: d.find_groups("review")),
-    "groups of another": (
-        "members",
-        "get_groups_by_user_id",
-        lambda d: d.get_groups_by_user_id(KIM.identity.id),
-    ),
-}
 each_call = pytest.mark.parametrize(
     ("kind", "method", "call"), CALLS.values(), ids=list(CALLS)
 )
 
 
-@pytest.fixture(params=[memory], ids=["memory"])
+@pytest.fixture(
+    params=[memory, local_people, local_actors],
+    ids=["memory", "local people", "local actors"],
+)
 def kit(request: pytest.FixtureRequest) -> Kit:
     """A provider built from the shared fixture. Add a new provider's factory to the list."""
     built: Kit = request.param()
@@ -77,7 +61,7 @@ async def through(kit: Kit, ask: Callable[[IdentityDirectory, str | None], Any])
     found: list[str] = []
     cursor = None
     while True:
-        page = await ask(kit.invocation(actor(ADA)).directory(), cursor)
+        page = await ask(kit.invocation(actor(kit.ada)).directory(), cursor)
         found += ids(page)
         cursor = page.next_cursor
         if cursor is None:
@@ -88,42 +72,47 @@ async def through(kit: Kit, ask: Callable[[IdentityDirectory, str | None], Any])
 
 
 async def test_each_call_answers_from_the_fixture(kit: Kit) -> None:
-    directory = kit.invocation(actor(ADA)).directory()
-    assert await directory.get_current_user_identity() == ADA.identity
-    assert await directory.get_user_by_id(KIM.identity.id) == KIM.identity
+    directory = kit.invocation(actor(kit.ada)).directory()
+    assert await directory.get_current_user_identity() == kit.ada.identity
+    kim = kit.cast.kim.identity
+    assert await directory.get_user_by_id(kim.id) == kim
     assert await directory.get_user_by_id("nobody") is None
-    assert (await directory.find_user_identities("plain")).items == (SAM.identity,)
-    assert set((await directory.list_groups()).items) == set(GROUPS)
-    assert set(ids(await directory.find_groups("review"))) == {"g-200", "g-400"}
+    assert (await directory.find_user_identities("plain")).items == (kit.sam.identity,)
+    assert set((await directory.list_groups()).items) == set(kit.cast.groups)
+    boards = {g for g in kit.cast.groups if "Review" in str(g.display_name)}
+    assert set((await directory.find_groups("review")).items) == boards
     assert len((await directory.list_user_identities()).items) == 50
 
 
 async def test_a_persons_groups_and_a_groups_members_agree(kit: Kit) -> None:
-    for group in ("g-100", "g-200", "g-300", "g-400"):
-        directory = kit.invocation(actor(ADA)).directory()
+    for group in kit.cast.group_ids[:-1]:
+        directory = kit.invocation(actor(kit.ada)).directory()
         members = set(ids(await directory.list_user_identities(group_id=group)))
-        assert members == {p.identity.id for p in NAMED if group in p.groups}
-        for one in NAMED:
+        assert members == {p.identity.id for p in kit.cast.named if group in p.groups}
+        for one in kit.cast.named:
             found = await directory.get_groups_by_user_id(one.identity.id)
             assert (group in ids(found)) is (one.identity.id in members)
 
 
 async def test_what_the_directory_did_not_report_is_none(kit: Kit) -> None:
-    directory = kit.invocation(actor(ADA)).directory()
-    found = await directory.get_user_by_id(BARE.identity.id)
-    assert found == UserIdentity(BARE.identity.id, None, None, None, None)
+    directory = kit.invocation(actor(kit.ada)).directory()
+    found = await directory.get_user_by_id(kit.cast.bare.identity.id)
+    assert found == kit.cast.bare.identity
+    assert found is not None and found.display_name is None
 
 
 async def test_a_person_and_a_group_with_one_id_stay_apart(kit: Kit) -> None:
-    directory = kit.invocation(actor(ADA)).directory()
-    assert await directory.get_user_by_id("g-300") == TWIN.identity
-    assert ids(await directory.get_groups_by_user_id("g-300")) == ["g-200"]
-    members = await directory.list_user_identities(group_id="g-300")
-    assert set(ids(members)) == {ADA_ID, SAM_ID}
+    shared = kit.cast.group_ids[2]
+    assert shared == kit.cast.twin.identity.id
+    directory = kit.invocation(actor(kit.ada)).directory()
+    assert await directory.get_user_by_id(shared) == kit.cast.twin.identity
+    assert ids(await directory.get_groups_by_user_id(shared)) == [kit.cast.group_ids[1]]
+    members = await directory.list_user_identities(group_id=shared)
+    assert set(ids(members)) == {kit.ada.identity.id, kit.sam.identity.id}
 
 
 async def test_a_result_names_what_the_host_matches_access_records_on(kit: Kit) -> None:
-    for one in (ADA, SAM):
+    for one in (kit.ada, kit.sam):
         caller = actor(one)
         directory = kit.invocation(caller).directory()
         found = await directory.get_current_user_identity()
@@ -138,12 +127,17 @@ async def test_a_result_names_what_the_host_matches_access_records_on(kit: Kit) 
 
 async def test_pages_hold_every_entry_once(kit: Kit) -> None:
     found, truncated = await through(
-        kit, lambda d, c: d.list_user_identities(group_id="g-200", limit=1, cursor=c)
+        kit,
+        lambda d, c: d.list_user_identities(
+            group_id=kit.cast.group_ids[1], limit=1, cursor=c
+        ),
     )
-    assert sorted(found) == sorted(p.identity.id for p in (SAM, KIM, TWIN, BARE))
+    assert sorted(found) == sorted(
+        p.identity.id for p in (kit.sam, kit.cast.kim, kit.cast.twin, kit.cast.bare)
+    )
     assert not truncated
     groups, _ = await through(kit, lambda d, c: d.list_groups(limit=2, cursor=c))
-    assert sorted(groups) == [g.id for g in GROUPS]
+    assert sorted(groups) == sorted(kit.cast.group_ids)
 
 
 async def test_a_listing_stops_at_a_thousand_and_says_so(kit: Kit) -> None:
@@ -156,24 +150,24 @@ async def test_a_listing_stops_at_a_thousand_and_says_so(kit: Kit) -> None:
 
 @pytest.mark.parametrize("limit", [0, 101, -1, True, 5.0, "5", None])
 async def test_a_limit_outside_the_bounds_is_refused(kit: Kit, limit: Any) -> None:
-    directory = kit.invocation(actor(ADA)).directory()
+    directory = kit.invocation(actor(kit.ada)).directory()
     assert await refused(directory.list_groups(limit=limit)) == "invalid_request"
     assert kit.backend.asked == 0
 
 
 async def test_the_eleventh_call_of_an_invocation_is_refused(kit: Kit) -> None:
-    context = kit.invocation(actor(ADA))
+    context = kit.invocation(actor(kit.ada))
     for _ in range(10):
         await context.directory().get_current_user_identity()
     again = context.directory()
     assert await refused(again.get_current_user_identity()) == "limit_reached"
     assert kit.backend.asked == 10
     assert kit.capture.frames[-1][2] == "limit_reached"
-    await kit.invocation(actor(ADA)).directory().get_current_user_identity()
+    await kit.invocation(actor(kit.ada)).directory().get_current_user_identity()
 
 
 async def test_a_page_is_cut_to_what_the_invocation_may_still_read(kit: Kit) -> None:
-    context = kit.invocation(actor(ADA))
+    context = kit.invocation(actor(kit.ada))
     cursor = None
     for size in (100, 100, 100, 100, 80):
         page = await context.directory().list_user_identities(limit=size, cursor=cursor)
@@ -182,13 +176,13 @@ async def test_a_page_is_cut_to_what_the_invocation_may_still_read(kit: Kit) -> 
     assert len(cut.items) == 20 and cut.next_cursor is not None and not cut.truncated
     more = context.directory().list_groups(limit=1)
     assert await refused(more) == "limit_reached"
-    later = kit.invocation(actor(ADA)).directory()
+    later = kit.invocation(actor(kit.ada)).directory()
     page = await later.list_user_identities(limit=10, cursor=cut.next_cursor)
     assert len(page.items) == 10 and not set(page.items) & set(cut.items)
 
 
 async def test_calls_made_at_once_cannot_pass_the_ceiling_together(kit: Kit) -> None:
-    directory = kit.invocation(actor(ADA)).directory()
+    directory = kit.invocation(actor(kit.ada)).directory()
     pages = await asyncio.gather(
         *(directory.list_user_identities(limit=100) for _ in range(8)),
         return_exceptions=True,
@@ -200,15 +194,16 @@ async def test_calls_made_at_once_cannot_pass_the_ceiling_together(kit: Kit) -> 
 
 
 async def test_a_cursor_works_only_for_its_own_listing(kit: Kit) -> None:
-    directory = kit.invocation(actor(ADA)).directory()
-    page = await directory.list_user_identities(group_id="g-200", limit=1)
+    _, group, other, *_ = kit.cast.group_ids
+    directory = kit.invocation(actor(kit.ada)).directory()
+    page = await directory.list_user_identities(group_id=group, limit=1)
     cursor = page.next_cursor
     assert cursor is not None and len(cursor) <= 512
     wrong = [
         directory.list_user_identities(cursor=cursor),
-        directory.list_user_identities(group_id="g-300", cursor=cursor),
-        directory.find_user_identities("g-200", cursor=cursor),
-        directory.get_groups_by_user_id("g-200", cursor=cursor),
+        directory.list_user_identities(group_id=other, cursor=cursor),
+        directory.find_user_identities(group, cursor=cursor),
+        directory.get_groups_by_user_id(group, cursor=cursor),
     ]
     for call in wrong:
         assert await refused(call) == "invalid_request"
@@ -232,7 +227,7 @@ async def test_a_cursor_works_only_for_its_own_listing(kit: Kit) -> None:
 async def test_a_malformed_or_out_of_range_cursor_is_refused(
     kit: Kit, cursor: Any
 ) -> None:
-    directory = kit.invocation(actor(ADA)).directory()
+    directory = kit.invocation(actor(kit.ada)).directory()
     assert await refused(directory.list_groups(cursor=cursor)) == "invalid_request"
     assert kit.backend.asked == 0
 
@@ -241,10 +236,10 @@ async def test_a_malformed_or_out_of_range_cursor_is_refused(
 
 
 async def test_find_ignores_case_and_reads_names_and_logins(kit: Kit) -> None:
-    directory = kit.invocation(actor(ADA)).directory()
+    directory = kit.invocation(actor(kit.ada)).directory()
     for text in ("SAM PLAIN", "  plain ", "sam@EXAMPLE"):
-        assert ids(await directory.find_user_identities(text)) == [SAM_ID]
-    assert ids(await directory.find_groups("ADMIN")) == ["g-100"]
+        assert ids(await directory.find_user_identities(text)) == [kit.sam.identity.id]
+    assert ids(await directory.find_groups("ADMIN")) == [kit.cast.group_ids[0]]
     assert (await directory.find_groups("g-100")).items == ()
 
 
@@ -252,7 +247,7 @@ async def test_find_ignores_case_and_reads_names_and_logins(kit: Kit) -> None:
     "text", ["", "a", " a ", "a" * 65, 'sa"m', "sa\\m", "sa\nm", "sa\0m", None, 12]
 )
 async def test_text_outside_the_bounds_is_refused(kit: Kit, text: Any) -> None:
-    directory = kit.invocation(actor(ADA)).directory()
+    directory = kit.invocation(actor(kit.ada)).directory()
     assert await refused(directory.find_user_identities(text)) == "invalid_request"
     assert await refused(directory.find_groups(text)) == "invalid_request"
     assert kit.backend.asked == 0
@@ -260,7 +255,7 @@ async def test_text_outside_the_bounds_is_refused(kit: Kit, text: Any) -> None:
 
 @pytest.mark.parametrize("text", ["s*m", "%%", "userName co sam", "' or 1 eq 1"])
 async def test_filter_syntax_is_plain_text(kit: Kit, text: str) -> None:
-    directory = kit.invocation(actor(ADA)).directory()
+    directory = kit.invocation(actor(kit.ada)).directory()
     assert (await directory.find_user_identities(text)).items == ()
 
 
@@ -268,20 +263,20 @@ async def test_filter_syntax_is_plain_text(kit: Kit, text: str) -> None:
 
 
 async def test_a_person_without_rights_sees_themselves(kit: Kit) -> None:
-    directory = kit.invocation(actor(SAM)).directory()
-    assert await directory.get_current_user_identity() == SAM.identity
-    own = await directory.get_groups_by_user_id(SAM_ID)
-    assert set(ids(own)) == set(SAM.groups)
+    directory = kit.invocation(actor(kit.sam)).directory()
+    assert await directory.get_current_user_identity() == kit.sam.identity
+    own = await directory.get_groups_by_user_id(kit.sam.identity.id)
+    assert set(ids(own)) == set(kit.sam.groups)
 
 
 async def test_a_person_without_rights_sees_nobody_else(kit: Kit) -> None:
     """A refusal, or only what they may see when a directory filters without saying so."""
-    mine = {SAM_ID, *SAM.groups}
+    mine = {kit.sam.identity.id, *kit.sam.groups}
     for name, (_, _, call) in CALLS.items():
         if name == "current":
             continue
         try:
-            answer = await call(kit.invocation(actor(SAM)).directory())
+            answer = await call(kit.invocation(actor(kit.sam)).directory(), kit.cast)
         except DirectoryError as error:
             assert error.code == "permission_denied"
         else:
@@ -291,9 +286,11 @@ async def test_a_person_without_rights_sees_nobody_else(kit: Kit) -> None:
 
 async def test_absent_and_hidden_people_read_the_same(kit: Kit) -> None:
     told = []
-    for id in (ADA_ID, "nobody"):
+    for id in (kit.ada.identity.id, "nobody"):
         try:
-            told.append(await kit.invocation(actor(SAM)).directory().get_user_by_id(id))
+            told.append(
+                await kit.invocation(actor(kit.sam)).directory().get_user_by_id(id)
+            )
         except DirectoryError as error:
             told.append(error.code)
     assert told[0] == told[1]
@@ -304,19 +301,21 @@ async def test_one_persons_answer_never_reaches_another(kit: Kit) -> None:
         directory = kit.invocation(actor(of)).directory()
         return await directory.get_current_user_identity()
 
-    asked = [ADA, SAM] * 10
+    asked = [kit.ada, kit.sam] * 10
     assert await asyncio.gather(*map(who, asked)) == [p.identity for p in asked]
 
 
 async def test_a_cursor_carries_no_rights(kit: Kit) -> None:
-    page = await kit.invocation(actor(ADA)).directory().list_user_identities(limit=1)
-    directory = kit.invocation(actor(SAM)).directory()
+    page = (
+        await kit.invocation(actor(kit.ada)).directory().list_user_identities(limit=1)
+    )
+    directory = kit.invocation(actor(kit.sam)).directory()
     try:
         answer = await directory.list_user_identities(cursor=page.next_cursor)
     except DirectoryError as error:
         assert error.code == "permission_denied"
     else:
-        assert set(ids(answer)) <= {SAM_ID}
+        assert set(ids(answer)) <= {kit.sam.identity.id}
 
 
 # Grants and refusals
@@ -327,20 +326,28 @@ async def test_each_call_needs_its_one_grant(
     kit: Kit, kind: str, method: str, call: Call
 ) -> None:
     others = tuple(k for k in ALL if k != kind)
-    directory = kit.invocation(actor(ADA), others).directory()
-    assert await refused(call(directory)) == "not_declared"
+    directory = kit.invocation(actor(kit.ada), others).directory()
+    assert await refused(call(directory, kit.cast)) == "not_declared"
     assert kit.backend.asked == 0
-    await call(kit.invocation(actor(ADA), (kind,)).directory())
+    await call(kit.invocation(actor(kit.ada), (kind,)).directory(), kit.cast)
     assert kit.capture.frames[-1][1] == f"directory:read:{kind}:{method}"
 
 
 async def test_a_persons_own_groups_need_only_self(kit: Kit) -> None:
-    directory = kit.invocation(actor(ADA), ("self",)).directory()
-    assert set(ids(await directory.get_groups_by_user_id(ADA_ID))) == set(ADA.groups)
-    assert await refused(directory.get_groups_by_user_id(SAM_ID)) == "not_declared"
+    directory = kit.invocation(actor(kit.ada), ("self",)).directory()
+    assert set(ids(await directory.get_groups_by_user_id(kit.ada.identity.id))) == set(
+        kit.ada.groups
+    )
+    assert (
+        await refused(directory.get_groups_by_user_id(kit.sam.identity.id))
+        == "not_declared"
+    )
     kit.own_id = lambda _: None  # a host that does not know the person's own id
-    unknown = kit.invocation(actor(ADA), ("self",)).directory()
-    assert await refused(unknown.get_groups_by_user_id(ADA_ID)) == "not_declared"
+    unknown = kit.invocation(actor(kit.ada), ("self",)).directory()
+    assert (
+        await refused(unknown.get_groups_by_user_id(kit.ada.identity.id))
+        == "not_declared"
+    )
 
 
 async def test_a_revoked_grant_stops_the_next_call(kit: Kit, tmp_path: Path) -> None:
@@ -352,13 +359,13 @@ async def test_a_revoked_grant_stops_the_next_call(kit: Kit, tmp_path: Path) -> 
     assert {d.risk for d in drafts} == {"data"}
     grants = await default_allow(ledger, "admin", "r1", "a" * 64, drafts)
     binding = PermissionBindingConfig(ledger, "admin", "r1", grants)
-    directory = kit.invocation(actor(ADA), ALL, binding).directory()
+    directory = kit.invocation(actor(kit.ada), ALL, binding).directory()
     await directory.list_groups()
     (asked,) = (i.request for i in grants.items if i.key == "directory/read/groups")
     granted = ledger._state.granted[asked]
     await ledger.revoke(granted, "no longer needed", LOCAL_APPROVER)
     assert await refused(directory.list_groups()) == "permission_denied"
-    assert await directory.get_current_user_identity() == ADA.identity
+    assert await directory.get_current_user_identity() == kit.ada.identity
     assert kit.backend.asked == 2
 
 
@@ -367,14 +374,14 @@ async def test_a_revoked_grant_stops_the_next_call(kit: Kit, tmp_path: Path) -> 
 async def test_a_job_has_no_person(
     kit: Kit, kind: str, method: str, call: Call, who: Literal["batch", "service"]
 ) -> None:
-    job = Actor(actor(ADA).subject, kind=who)  # even with a person's own subject
-    assert await refused(call(kit.invocation(job).directory())) == "no_person"
+    job = Actor(actor(kit.ada).subject, kind=who)  # even with a person's own subject
+    assert await refused(call(kit.invocation(job).directory(), kit.cast)) == "no_person"
     assert kit.backend.asked == 0
     assert kit.capture.frames == [(job, f"directory:read:{kind}:{method}", "no_person")]
 
 
 async def test_an_ended_scope_is_refused(kit: Kit) -> None:
-    directory = kit.invocation(actor(ADA)).directory()
+    directory = kit.invocation(actor(kit.ada)).directory()
     kit.gate.live = False
     assert await refused(directory.list_groups()) == "permission_denied"
     assert kit.backend.asked == 0
@@ -382,7 +389,7 @@ async def test_an_ended_scope_is_refused(kit: Kit) -> None:
 
 @pytest.mark.parametrize("id", ["", "x" * 257, "a\nb", None, 7])
 async def test_a_bad_id_is_refused(kit: Kit, id: Any) -> None:
-    directory = kit.invocation(actor(ADA)).directory()
+    directory = kit.invocation(actor(kit.ada)).directory()
     assert await refused(directory.get_user_by_id(id)) == "invalid_request"
     assert await refused(directory.get_groups_by_user_id(id)) == "invalid_request"
     if id is not None:
@@ -399,9 +406,9 @@ async def test_a_refusal_by_the_directory_is_not_an_empty_answer(
         raise DirectoryError("permission_denied", "Ada")
 
     kit.backend.instead = deny
-    directory = kit.invocation(actor(ADA)).directory()
+    directory = kit.invocation(actor(kit.ada)).directory()
     with pytest.raises(DirectoryError) as error:
-        await call(directory)
+        await call(directory, kit.cast)
     assert error.value.code == "permission_denied"
     assert "Ada" not in error.value.detail
 
@@ -418,8 +425,8 @@ async def test_a_directory_that_fails_is_unavailable(
 
     for instead in (fail, odd):
         kit.backend.instead = instead
-        directory = kit.invocation(actor(ADA)).directory()
-        assert await refused(call(directory)) == "unavailable"
+        directory = kit.invocation(actor(kit.ada)).directory()
+        assert await refused(call(directory, kit.cast)) == "unavailable"
         assert kit.capture.frames[-1][2] == "unavailable"
 
 
@@ -429,7 +436,7 @@ async def test_an_answer_out_of_shape_is_unavailable(kit: Kit, answer: Any) -> N
         return answer
 
     kit.backend.instead = wrong
-    directory = kit.invocation(actor(ADA)).directory()
+    directory = kit.invocation(actor(kit.ada)).directory()
     everyone = directory.list_user_identities(limit=100)
     assert await refused(everyone) == "unavailable"
     assert await refused(directory.list_groups(limit=100)) == "unavailable"
@@ -443,8 +450,8 @@ async def test_an_answer_out_of_shape_is_unavailable(kit: Kit, answer: Any) -> N
 async def test_each_call_records_the_person_the_method_and_the_count(
     kit: Kit, kind: str, method: str, call: Call
 ) -> None:
-    caller = actor(ADA)
-    answer = await call(kit.invocation(caller).directory())
+    caller = actor(kit.ada)
+    answer = await call(kit.invocation(caller).directory(), kit.cast)
     count = len(answer.items) if hasattr(answer, "items") else 1
     name = f"directory:read:{kind}:{method}"
     assert kit.capture.frames == [
@@ -454,18 +461,18 @@ async def test_each_call_records_the_person_the_method_and_the_count(
 
 
 async def test_the_audit_names_nobody_but_the_person_asking(kit: Kit) -> None:
-    for of in (ADA, SAM):
+    for of in (kit.ada, kit.sam):
         for _, _, call in CALLS.values():
             try:
-                await call(kit.invocation(actor(of)).directory())
+                await call(kit.invocation(actor(of)).directory(), kit.cast)
             except DirectoryError:
                 continue
     text = " ".join(f"{name} {status}" for _, name, status in kit.capture.frames)
-    for one in NAMED:
+    for one in kit.cast.named:
         who = one.identity
         known = (who.subject, who.login, who.display_name, who.id)
         assert not any(value in text for value in known if value)
-    assert not any(value in text for value in ("plain", "review", "g-200", "Admins"))
+    assert not any(value in text for value in ("plain", "review", *kit.cast.group_ids))
 
 
 @each_call
@@ -474,6 +481,6 @@ async def test_without_audit_there_is_no_result(
     kit: Kit, kind: str, method: str, call: Call, lost: str, asked: int
 ) -> None:
     kit.capture.fail = lost
-    directory = kit.invocation(actor(ADA)).directory()
-    assert await refused(call(directory)) == "audit_unavailable"
+    directory = kit.invocation(actor(kit.ada)).directory()
+    assert await refused(call(directory, kit.cast)) == "audit_unavailable"
     assert kit.backend.asked == asked
