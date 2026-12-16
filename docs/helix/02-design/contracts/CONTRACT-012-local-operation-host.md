@@ -129,7 +129,8 @@ An operation may declare `timeout_seconds`. It replaces the host's default for t
 calls and for the scope opened for them. The operator's `max_operation_seconds` caps it; without
 that setting the host's default is the cap, so an application alone can only ask for less. A scope
 opened with an earlier deadline still wins. A mutation that times out stays `uncertain`. Agent turns
-keep their own limits (CONTRACT-033).
+keep their own limits (CONTRACT-033). A job's run has its own ceiling, `max_job_seconds`
+(CONTRACT-021), which only a batch actor's scope can use.
 
 ### Streamed outcomes (specified, not built)
 

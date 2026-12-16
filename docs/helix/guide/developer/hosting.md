@@ -109,7 +109,7 @@ transfers.
 
 Set `timeout_seconds` on the `Operation`, and raise the operator's ceiling with
 `LocalSettings.max_operation_seconds`. Without that ceiling an operation can only ask for less than
-the host's default. A transfer runs under the limit of the operation that issued its token.
+the host's default. A job has a ceiling of its own ([jobs](jobs.md#how-long-a-run-may-take)). A transfer runs under the limit of the operation that issued its token.
 
 ## Run a standalone service
 
