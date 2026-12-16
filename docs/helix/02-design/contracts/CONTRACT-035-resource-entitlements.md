@@ -120,7 +120,7 @@ call of its own.
 | Answer | Meaning |
 | --- | --- |
 | `succeeded` with `id`, and `parent_id` when the kind has a parent | The record. `parent_id` is null for a record with no parent; leaving it out refuses `entitlement_unavailable`, because an exclusion on the parent would be missed. An `id` that differs from the one asked for refuses `not_entitled` |
-| `not_found` or `denied` | `not_entitled`. This also holds for a parent the caller cannot read |
+| `not_found` or `denied` | `not_entitled`. This also holds for a parent the caller cannot read, when that parent's kind has a parent of its own. A top container reached as a parent is not resolved, because nothing above it could exclude the caller, so whether the caller can read it does not matter |
 | Anything else | `entitlement_unavailable` |
 
 **Where it is declared.**
@@ -150,9 +150,9 @@ batch actor; people never read it directly.
 The columns have these names. The record's policy must let the batch role `select`, and the login
 of a hosted database must be allowed to `SET ROLE` to that role. For UMF tables no install grants
 it: an operator runs `tables-migrate --grant-batch` once, and a host that declares entitlements does
-not start without it. Provisioning a prepared release grants it for the worker's own batch role. In
-a prepared release the worker reads every record as one role, so its own code must not return these
-rows to a person.
+not start without it. Provisioning a prepared release grants it for the worker's own batch role,
+and only when the release declares entitlements. In a prepared release the worker reads every
+record as one role, so its own code must not return these rows to a person.
 
 A row that names an undeclared kind, action or effect refuses each call it might apply to with
 `entitlement_unavailable`, because it may be an exclusion with a misspelled name. Check constraints
