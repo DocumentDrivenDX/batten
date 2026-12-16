@@ -32,7 +32,9 @@ from tether.client import (
     ExecutionLimits,
     ModelExecutionLimits,
     ProvidedStorage,
+    SessionStore,
     TokenEstimator,
+    UnknownSession,
     VolatileSettings,
 )
 
@@ -46,7 +48,14 @@ from ._reads import Reader
 from ._session import Held, HeldScopes, SessionClient, checked
 from ._span import AgentCall, Attributes
 from ._states import Fact, States, state_digest
+from ._store import STORE_ACTOR, TURN_ENTRIES, turn_entries
 from ._tools import operation_tools
+
+LOOKUP_ENTRIES = (100, 10_000)
+"""The first fits a turn with one tool call. The second is as many changes as Tether keeps
+for a follower to replay."""
+VOLATILE_ENTRIES = 1_000
+"""What Tether's process-only store reads, which nothing can raise."""
 
 
 @dataclass(frozen=True)
@@ -56,7 +65,11 @@ class AgentBindingConfig:
     `storage` is Tether's PostgreSQL store (`tether.client.postgres.PostgresResources`
     `.storage`) in its own schema, migrated by a provisioning identity, never here (ADR-021).
     None is Tether's process-only store, for tests and a host that declares itself
-    single-process and volatile. `context` holds Tether's model limits per alias."""
+    single-process and volatile. `context` holds Tether's model limits per alias.
+
+    `client_limits.max_lookup_entries` is how many stored entries one turn may have for its
+    result to be read, from 100 to 10,000: 2,000 when not set, or 1,000 with the process-only
+    store, which reads no more. Give `agent_store` the same `client_limits`."""
 
     context: ContextConfig
     estimator: TokenEstimator
@@ -65,6 +78,28 @@ class AgentBindingConfig:
     storage: ProvidedStorage | None = None
     execution_limits: ExecutionLimits | None = None
     fact_timeout_seconds: float = 2.0
+
+    def __post_init__(self) -> None:
+        low, high = LOOKUP_ENTRIES
+        if not low <= self.client_limits.max_lookup_entries <= high:
+            raise ValueError(
+                f"client_limits.max_lookup_entries must be from {low} to {high}"
+            )
+
+
+async def _check_store(store: SessionStore, entries: int) -> None:
+    """Refuse a store that cannot read as many entries as the clients ask of it, which would
+    fail every turn."""
+    try:
+        await store.for_actor(STORE_ACTOR).lookup(
+            "none", STORE_ACTOR.id, kind="key", value="none", limit=entries
+        )
+    except UnknownSession:
+        return
+    except ValueError:
+        raise ValueError(
+            f"client_limits.max_lookup_entries is {entries}, more than the agent store reads"
+        ) from None
 
 
 def agent_spec(agent: AgentDeclaration) -> AgentSpec:
@@ -159,6 +194,11 @@ class AgentRuntime:
         scopes = HeldScopes()
         policy = BattenPolicy(actors, guard, authorize, scopes, entitlements, capture)
         storage = binding.storage if binding.storage is not None else VolatileSettings()
+        default = VOLATILE_ENTRIES if binding.storage is None else TURN_ENTRIES
+        entries = turn_entries(binding.client_limits, default)
+        client_limits = binding.client_limits.model_copy(
+            update={"max_lookup_entries": entries}
+        )
         settings_ = ClientSettings(
             model=AliasModel(
                 model,
@@ -170,7 +210,7 @@ class AgentRuntime:
             ),
             storage=storage,
             policy=policy,
-            client_limits=binding.client_limits,
+            client_limits=client_limits,
             model_limits=binding.model_limits,
             context_config=binding.context,
             estimator=binding.estimator,
@@ -186,6 +226,11 @@ class AgentRuntime:
             execution_limits=binding.execution_limits,
         )
         opened = await ClientHost.from_ports(settings_, ports=ports)
+        try:
+            await _check_store(opened.store, entries)
+        except BaseException:
+            await opened.aclose()
+            raise
         scopes.store = opened.store
         timeout = binding.client_limits.read_timeout_seconds
         return cls(opened, agents, policy, scopes, capture, timeout, audit)
