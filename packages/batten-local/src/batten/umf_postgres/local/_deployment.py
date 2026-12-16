@@ -107,15 +107,17 @@ def install(
     after: Any = None,
 ) -> JSON:
     """Create the roles and the schema and apply migration 001 on an autocommit connection
-    to an empty database. `login` (a hosted runtime role) may `SET ROLE` to each person
+    to an empty database, in one transaction: a refused install leaves nothing behind. `login` (a hosted runtime role) may `SET ROLE` to each person
     role but inherits nothing. `after(admin, metadata)` runs in the same transaction."""
     bundle, plan = compile_model(model, configuration)
     binding = raw_binding(bundle)
     if admin.info.server_version // 10000 != 18:
         raise ValueError("PostgreSQL 18 required")
     configuration = bundle["configuration"]
-    provision_table_roles(admin, configuration, people, memberships, adopt=adopt_roles)
     with admin.transaction():
+        provision_table_roles(
+            admin, configuration, people, memberships, adopt=adopt_roles
+        )
         admin.execute(
             sql.SQL("SET LOCAL ROLE {}").format(
                 sql.Identifier(configuration["ownerRole"])
