@@ -10,8 +10,10 @@ from typing import cast
 
 from batten.contracts import (
     ExecutionScope,
+    Operation,
     OperationCall,
     OperationOutcome,
+    Resource,
     SelectedKey,
     Selection,
 )
@@ -28,7 +30,24 @@ OPERATIONS = {
     "edit": "edit_request",
     "decide": "decide_request",
 }
+# The same declaration for every host: the local one takes it as it is, and the Databricks
+# preparation writes it into the bundle.
 QUERIES = {"list", "get", "locate"}
+DECLARED = tuple(
+    Operation(
+        name,
+        name not in QUERIES,
+        {"list": ("connection",), "get": ("get_many",)}.get(name, ()),
+        resource=Resource("request", "id", "decide") if name == "decide" else None,
+    )
+    for name in OPERATIONS
+)
+# Who may decide a request is data: rows of the `entitlements` record. The model seeds one,
+# which lets the reviewers decide every request.
+ENTITLEMENTS: dict[str, object] = {
+    "kinds": [{"id": "request", "resolve": "locate"}],
+    "actions": ["decide"],
+}
 REQUIRED: dict[str, set[str]] = {
     "list": set(),
     "get": {"id"},

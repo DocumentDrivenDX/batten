@@ -158,6 +158,15 @@ async def test_an_undeclared_call_stays_refused_when_it_cannot_be_recorded():
     assert port.calls == []
 
 
+async def test_a_write_without_a_key_is_invalid_and_recorded():
+    port, capture = Port(written()), Capture()
+    with pytest.raises(BatchTablesError) as refused:
+        await tables(port, capture=capture).write("put_row", {}, key="")
+    assert refused.value.code == "invalid"
+    assert port.calls == []
+    assert capture.frames[-1] == ("sam", "tables:batch:put_row", "invalid")
+
+
 async def test_an_ended_call_never_reaches_the_provider():
     port, gate = Port(written()), Gate()
     batch = tables(port, gate)

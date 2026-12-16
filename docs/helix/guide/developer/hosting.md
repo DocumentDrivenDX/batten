@@ -210,8 +210,8 @@ bindings = DatabricksBindings(
 )
 ```
 
-`serving_alias` is in `batten.hosting.databricks._model_serving` and `AgentOperator` in
-`_agent_operator`. Install the `serving` extra of `novirhyza-batten-local`.
+`serving_alias`, `AgentOperator` and `DatabricksBindings` are in
+`batten.hosting.databricks.embedded`. Install the `serving` extra of `novirhyza-batten-local`.
 
 - **Sessions** need an agent schema in the stores binding, `"agent": {"schema": "batten_agent"}`.
   `stores-migrate` creates it. List `model` in `components` too, so every instance shares one budget.
@@ -319,8 +319,8 @@ release uses them:
 {"audit": {"save": {"engagement": "engagement_id"}}}
 ```
 
-An agent's model calls have no input fields. Give the host a function that looks up what the
-session belongs to:
+An agent's frames (turns, model and tool calls, approvals, state changes and refusals) have no
+input fields to name. Give the host a function that looks up what the session belongs to:
 
 ```python
 async def attributes(call: AgentCall) -> dict[str, object]:
@@ -329,9 +329,32 @@ async def attributes(call: AgentCall) -> dict[str, object]:
 AgentOperator(agent_binding, facts=FACTS, attributes=attributes)
 ```
 
-`AgentCall` comes from `batten.tether` and names the `actor`, `agent`, `session` and `turn`. A
-function that fails or takes longer than `fact_timeout_seconds` does not stop the call. The
-frame then lists `attributes` in `omitted`.
+`AgentCall` comes from `batten.tether` and names the `actor`, `agent`, `session`, `turn` and, for
+a tool call or its refusal, the `operation`. `agent` and `turn` are None for a check made outside a
+turn. The function is asked for each frame, tens of times in a turn, so keep what it looks up in
+memory. One that fails or takes longer than `fact_timeout_seconds` does not stop the call or
+lose the frame, which then lists `attributes` in `omitted`.
+
+Both this function and `authorize` can read a record with `await call.query("get", {"id": ...})`.
+It runs one of your operations that do not change data, as the session's person, inside the
+function's time limit, and it is recorded like any call. A query that does not succeed leaves
+`attributes` omitted and makes `authorize` a denial. The queries of
+`attributes` run one at a time, and waiting counts in the limit, so keep what they return in memory.
+
+A person who follows a session, as a chat page does, has one audit row for each event they are
+given and one as the stream opens. Plan for this before you go live:
+
+- **Each event waits for one audit write.** On local PostgreSQL 18 that took about 1 ms, and 95 of
+  100 took less than 2 ms. A database across a network takes longer. An `attributes` function is
+  asked for each of these rows, and the event waits for it too.
+- **No row, no event.** If the row cannot be written, the stream ends with a `stream_failed` event,
+  reason `audit_unavailable`. The turn goes on. A browser's `EventSource` then connects again by
+  itself; close it on `stream_failed` if you want to tell the person instead.
+- **A streamed piece of text is three events**, so it makes three rows, and a fourth for the turn's
+  own check.
+- **What the record does not show:** each separate check of one event (two to four are made), checks
+  for an event that was never sent, and the checks of a heartbeat every 15 seconds. A refused check
+  is always recorded.
 
 A client that sends a W3C `traceparent` header joins its own trace to these records. The
 header is never used as identity. Requests to your declared connections and to model providers
@@ -447,6 +470,7 @@ async def exclude_reader(call, context, proceed):
 - **`write`** returns the number of rows changed, which may be 0. It raises `BatchTablesError`.
   `uncertain` means the change may have been made; the same key asks again safely. Give each
   write of one command in a call its own key, for example one derived from `call.key` and the row.
+  An empty key is `invalid`.
 - **`read`** returns `rows` and a `cursor`. It sees what the batch role sees, which may be more than
   the caller sees, so compute with it and do not return it as it is.
 - **Order.** Each batch write commits by itself. Remove access first and record a grant first, so a
@@ -459,8 +483,8 @@ async def exclude_reader(call, context, proceed):
   `BatchTablesBindingConfig(tables.batch)`. Hand an execution `tables.provider`, never
   `tables.batch`, which checks nothing about the caller. Its login must be allowed to act as the batch
   role: an operator runs `batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE
-  --grant-batch` once, and the tables do not open without it. The Databricks hosts do not serve
-  `HostedTables` yet, and refuse an application that declares `batch_tables`.
+  --grant-batch` once, and the tables do not open without it. The Databricks hosts bind it when the
+  deployment serves UMF tables and its capability settings hold `batch_tables`.
 
 ## Relational data on Lakebase
 
@@ -486,9 +510,14 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   token for 45 minutes (5 minutes of margin under the documented hour) and asks for it again on
   every new connection; Lakebase checks expiry at login only. The token never reaches a log,
   error or audit frame.
+- **Operator commands.** Every command that takes `BUNDLE DEPLOYMENT` checks the deployment document
+  first. Set `BATTEN_ENVIRONMENT_SHA256` to its reviewed digest and `BATTEN_POSTGRES_RESOURCE` to the
+  PostgreSQL resource it names, or the command is refused.
 - **TLS.** Only `sslmode=verify-full`, trusting the operating system store
   (`sslrootcert=system`) or the CA file in `BATTEN_LAKEBASE_CA_FILE`. There is no downgrade.
   Run `batten-databricks lakebase-probe BUNDLE DEPLOYMENT` to learn which verifies.
+  The probe connects as the App does, so it also needs the App's variables: `PGHOST`, `PGDATABASE`,
+  `PGUSER`, `ENDPOINT_NAME` and `DATABRICKS_CLIENT_ID`.
 - **Scale to zero.** A connection that fails before any statement is retried three times
   (about 250 ms, then 1 s) and then reported as `unavailable`, for a write too, because nothing
   was sent. A failure after the first statement stays `uncertain`; recover by key with
@@ -503,7 +532,9 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   stores. Each step logs in with a password asked for at that moment. Set
   `BATTEN_PROVISION_DATABASE_URL` to a DSN, or on Lakebase set `BATTEN_PROVISION_USER` to the
   provisioning role and log in to the workspace as that identity; not both. `stores-migrate`
-  runs the stores and agent steps alone, for a later release. `--provision ROLE --check` reports
+  runs the stores and agent steps alone, for a later release. Give it one `--login` for the App and
+  another for the role that runs `batten-databricks permissions`; without the second, that command
+  answers `store role membership missing`. `--provision ROLE --check` reports
   what the provisioner may do as codes; `--create-login-role CLIENT_ID` makes the service
   principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
@@ -519,7 +550,9 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   --binding-sha256 B --approve-digest D` to `tables-migrate BUNDLE DEPLOYMENT --login ROLE`.
   For initial installation, add `--install --config FILE --config-sha256 C`. The config
   contains `people` and `memberships`, and the runtime login already exists. For upgrades,
-  add `--expected-head H`. Use independently reviewed hashes for the files and plan.
+  add `--expected-head H`. A model with seed rows is refused, and the refusal names the seed set:
+  prepare the migration from a model without seed sets and add the rows through the application's
+  operations. Use independently reviewed hashes for the files and plan.
   Both paths commit the installation reference in the database transaction. A retry
   after losing the response requires the known committed head in `--expected-replay-head`.
   On Lakebase the configuration must also name the platform's own functions (below).
@@ -553,7 +586,9 @@ deployment pins the whole bundle by digest, so a grant can come only from a new 
 is not accepted here, because no worker would decide it.
 
 1. Prepare with `scripts/prepare_databricks_app.py`, and the `batten.umf_postgres.hosted` binding in
-   the host document.
+   the host document. Preparation prints the deployment's digest. Set `BATTEN_ENVIRONMENT_SHA256` to
+   it and `BATTEN_POSTGRES_RESOURCE` to the resource you gave preparation, for the commands below
+   and for the host. Each refuses a deployment that does not match.
 2. Run `stores-migrate` when the deployment has a stores binding. Do this first: it closes the
    functions of pgvector, which would stop the next step.
 3. Run `tables-migrate --install` (above). The keys of `people` are the subjects the host gives
@@ -567,10 +602,10 @@ model is not the release's. Each call uses one connection from the application's
 A change needs a UUID as its key. The same key again returns the first result. An update or delete
 that finds no row the person may change is `precondition_failed` with the code `no_row`.
 
-- **No jobs.** A deployment with UMF tables and jobs is refused: the host cannot yet write as the
-  batch role.
-- **Not run on Lakebase.** Every role there can execute three of Lakebase's own functions, so the
-  configuration must name them (next section).
+- **Jobs need operations of your own.** A deployment with UMF tables and jobs is refused unless its
+  release [declares its own operations](#jobs-over-umf-tables).
+- **Not on Lakebase yet.** Every role there can execute three of Lakebase's own functions. Naming them
+  in the configuration is needed but not enough (next section).
 - **pgvector.** Only the owner of the extension's functions can close them. `stores-migrate` refuses
   a deployment with UMF tables when the provisioning login is not the owner. Who owns them on
   Lakebase is not known. If it is the platform, UMF tables and `vector` cannot share a database there.
@@ -606,7 +641,97 @@ The operator accepts them by name in the UMF deployment configuration, the same 
   platform later adds a function that every role can execute, the next upgrade is refused. The running
   application is not affected: a start and a call do not repeat this check.
 
-This is tested on local PostgreSQL 18 with the three functions recreated. It has not run on Lakebase.
+- **Not enough on Lakebase yet.** These functions run during the install and grant Lakebase's own roles
+  rights on the new schema, tables and sequences. UMF refuses grants it did not make, so the tables
+  install is still refused there until UMF can accept named grantees.
+
+This is tested on local PostgreSQL 18 with the three functions recreated with empty bodies, so without
+those grants. It has not passed on Lakebase.
+
+### Run an application's own operations
+
+An application whose operations are Python code over the table port gives the Databricks host what
+it gives `LocalApplication`: its `operations` and its `execution`. The release declares the
+operations, the code you run supplies the execution, and the host does not start unless both are
+there.
+
+Write the operations into the bundle when you prepare it. `--operations` names the tuple the local
+host takes, in an installed module, and the roles file says who may call each:
+
+```sh
+uv run python scripts/prepare_databricks_app.py app.bab deployment identities.json \
+  postgres:example/app --embedded --data-binding data.json --capabilities capabilities.json \
+  --operations approval_desk.operations:DECLARED --operation-roles roles.json \
+  --entitlements approval_desk.operations:ENTITLEMENTS
+```
+
+```json
+{"list": ["member"], "get": ["member"], "locate": ["member"], "submit": ["member"], "decide": ["reviewer"]}
+```
+
+This writes `deployment/application.bab`, a copy of the bundle whose manifest holds `operations`.
+Deploy that file; `app.bab` does not change. Preparation prints the copy's path and digest, and
+names every operation that nobody may call. The deployment pins the bundle by digest, so an
+operator cannot add an operation or a role.
+
+```python
+from batten.hosting.databricks.embedded import DatabricksBindings, EmbeddedHost
+
+batten = EmbeddedHost.from_environment(
+    Path("deployment/application.bab"), Path("deployment"),
+    bindings=DatabricksBindings(execution=ApprovalOperations),
+)
+```
+
+- **What the execution gets.** The host calls it once as it starts, with the table port and a map
+  from each native database role to its person. Everyone uses the App's login, but UMF runs each
+  call in the person's own role, so an owner stored in a row is still one of those roles. The map
+  holds everyone `tables-migrate` installed. Someone in the roster who was not installed owns no
+  row, and their table calls are `unavailable`.
+- **Table commands are not operations.** A browser, a GraphQL query or an agent tool that names
+  one is refused, whatever roles the person holds. An operation may have the same name as a
+  command; the application's code answers it.
+- **Roles and rows.** The roles decide who may call an operation. What its code then reads or
+  writes is decided by UMF's row rules for that person. Table commands have no roles of their own
+  here, so the code must not run a command for a person who should not cause it.
+- **Time limits.** An operation's `timeout_seconds` may shorten the host's limit of 30 seconds
+  (`Limits.timeout_seconds`), not extend it.
+- **Which records.** An operation may name a `resource`, and then the bundle needs the
+  application's [entitlement settings](entitlements.md) (`--entitlements`; leave it out when no
+  operation names one). The host needs token verification, to read a person's groups. Run
+  `tables-migrate --grant-batch` once, so the host can read the rows as the batch role. It does
+  not start when it cannot read them.
+- **Not there yet.** GraphQL selections
+  (`selection_kinds` is left out of the bundle). The standalone command line takes no bindings, so
+  such an application is embedded.
+
+`batten.hosting.databricks.embedded` also exports `AgentOperator` and `serving_alias`. This ran on
+local PostgreSQL 18 only.
+
+### Jobs over UMF tables
+
+Name each operation that may run as a job function with `--job-operation` when you prepare the
+release. The manifest then holds `job: true` for it. A job or schedule with any other function is
+refused at load, by name. The function also needs a role that the jobs' service principal holds, as
+any caller does. A job's `function` may hold only lowercase letters, digits and hyphens, so name such
+an operation that way.
+
+Start the run from [your own entry point](jobs.md), with the bindings the App gets, `execution`
+included. The function then runs as the application's batch actor, in the same code and with the same
+map of people:
+
+- **It reaches tables only from a hook**, through `context.batch_tables()` and the commands you
+  [declare there](#access-records-an-application-writes-while-it-runs). Nobody is signed in to a
+  job: its process can open no database session as a person, and the table port given to the
+  execution refuses every call, whoever the code names.
+- **Entitlements do not apply to it.** `job: true` and its role decide, so a function that names a
+  `resource` runs without an entitlement row.
+- **A retry is safe** when the hook derives each write's key from `call.key`, which is the same for the
+  same run key.
+- **The secrets.** Besides `BATTEN_LEDGER_KEY`, your `bindings` function must set
+  `BATTEN_HOST_MATERIAL`, to the App's value. Neither may be a task parameter.
+- **The login.** An installation has one runtime login, so run the jobs as the App's own service
+  principal. An operator runs `tables-migrate --login ROLE --grant-batch` for it once.
 
 ## Reference
 

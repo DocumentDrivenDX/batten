@@ -12,6 +12,7 @@ from ._values import (
     EntitlementSettings,
     EntitlementSource,
     Kind,
+    check_operations,
     parse_entitlements,
 )
 
@@ -23,5 +24,6 @@ __all__ = [
     "EntitlementSource",
     "Entitlements",
     "Kind",
+    "check_operations",
     "parse_entitlements",
 ]
