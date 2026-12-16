@@ -63,14 +63,13 @@ from ._routes import (
     session_reply,
 )
 from ._server import serve
-from ._serving import Limits, Running, Serving, agent_routes, end_streams, hostname_of
+from ._serving import Limits, Running, Serving, agent_routes, hostname_of
 from ._unreached import run_command
 from .identity import DatabricksIdentities, TokenVerifier
 
 if TYPE_CHECKING:
     from tether.client.postgres import PostgresResources
 
-DRAIN_SECONDS = 10  # an App has 15 s between SIGTERM and SIGKILL
 UNAVAILABLE = {"status": "unavailable", "code": "unavailable"}
 
 
@@ -364,14 +363,12 @@ class EmbeddedHost:
         running go on until the host closes; an agent turn is cancelled."""
         self._draining = True
         if self._started is not None:
-            await end_streams(self._started.live)
-            if self._started.runtime is not None:
-                await self._started.runtime.aclose()
+            await self._started.drain()
 
     def serve(self, app: ASGIApp) -> None:
         """Serve the application on the port Databricks gives it, and drain on SIGTERM."""
         port = int(os.environ["DATABRICKS_APP_PORT"])
-        serve(app, port, self.drain, timeout_graceful_shutdown=DRAIN_SECONDS)
+        serve(app, port, self.drain)
 
 
 def _person(request: Request) -> Actor:

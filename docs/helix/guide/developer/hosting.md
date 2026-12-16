@@ -232,7 +232,9 @@ bindings = DatabricksBindings(
 - **Two instances.** A person can read and follow a session from any instance. Only the
   instance that runs the turn streams the answer as it is written; the others show each step once
   it is saved.
-- **Stopping.** SIGTERM cancels a running turn. If an instance dies, its turns become `interrupted`
+- **Stopping.** SIGTERM ends the event streams and cancels a running turn, which is recorded as
+  `cancelled`. An operator who builds the standalone app with bindings serves it with
+  `serve(app, port, app.state.drain)`, from `batten.hosting.databricks._server`. If an instance dies, its turns become `interrupted`
   within about 30 seconds of their lease ending, the next time the person uses the app, and can be
   resumed.
 
@@ -319,8 +321,8 @@ release uses them:
 {"audit": {"save": {"engagement": "engagement_id"}}}
 ```
 
-An agent's model calls have no input fields. Give the host a function that looks up what the
-session belongs to:
+An agent's frames (turns, model and tool calls, approvals, state changes and refusals) have no
+input fields to name. Give the host a function that looks up what the session belongs to:
 
 ```python
 async def attributes(call: AgentCall) -> dict[str, object]:
@@ -329,9 +331,32 @@ async def attributes(call: AgentCall) -> dict[str, object]:
 AgentOperator(agent_binding, facts=FACTS, attributes=attributes)
 ```
 
-`AgentCall` comes from `batten.tether` and names the `actor`, `agent`, `session` and `turn`. A
-function that fails or takes longer than `fact_timeout_seconds` does not stop the call. The
-frame then lists `attributes` in `omitted`.
+`AgentCall` comes from `batten.tether` and names the `actor`, `agent`, `session`, `turn` and, for
+a tool call or its refusal, the `operation`. `agent` and `turn` are None for a check made outside a
+turn. The function is asked for each frame, tens of times in a turn, so keep what it looks up in
+memory. One that fails or takes longer than `fact_timeout_seconds` does not stop the call or
+lose the frame, which then lists `attributes` in `omitted`.
+
+Both this function and `authorize` can read a record with `await call.query("get", {"id": ...})`.
+It runs one of your operations that do not change data, as the session's person, inside the
+function's time limit, and it is recorded like any call. A query that does not succeed leaves
+`attributes` omitted and makes `authorize` a denial. The queries of
+`attributes` run one at a time, and waiting counts in the limit, so keep what they return in memory.
+
+A person who follows a session, as a chat page does, has one audit row for each event they are
+given and one as the stream opens. Plan for this before you go live:
+
+- **Each event waits for one audit write.** On local PostgreSQL 18 that took about 1 ms, and 95 of
+  100 took less than 2 ms. A database across a network takes longer. An `attributes` function is
+  asked for each of these rows, and the event waits for it too.
+- **No row, no event.** If the row cannot be written, the stream ends with a `stream_failed` event,
+  reason `audit_unavailable`. The turn goes on. A browser's `EventSource` then connects again by
+  itself; close it on `stream_failed` if you want to tell the person instead.
+- **A streamed piece of text is three events**, so it makes three rows, and a fourth for the turn's
+  own check.
+- **What the record does not show:** each separate check of one event (two to four are made), checks
+  for an event that was never sent, and the checks of a heartbeat every 15 seconds. A refused check
+  is always recorded.
 
 A client that sends a W3C `traceparent` header joins its own trace to these records. The
 header is never used as identity. Requests to your declared connections and to model providers
@@ -596,7 +621,8 @@ another machine than the install.
 
 6. Install, where the `umf-migration-runtime` wheel is installed, as the provisioning identity
    (`BATTEN_PROVISION_DATABASE_URL`, or on Lakebase `BATTEN_PROVISION_USER`). If the deployment has a
-   stores binding, run `stores-migrate` first.
+   stores binding, run `stores-migrate` first, or after this step with `--platform-extension`
+   ([which order](#serve-umf-tables)).
 
    ```sh
    batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE --install \
@@ -681,7 +707,10 @@ is not accepted here, because no worker would decide it.
    it and `BATTEN_POSTGRES_RESOURCE` to the resource you gave preparation, for the commands below
    and for the host. Each refuses a deployment that does not match.
 2. Run `stores-migrate` when the deployment has a stores binding. Do this first: it closes the
-   functions of pgvector, which would stop the next step.
+   functions of pgvector, which would stop the next step. With `--platform-extension` it leaves them
+   open, so then do it after the next step. Either order works if the UMF configuration names the
+   extension in `toleratedExtensions` from the first install; that needs the UMF change below, which is
+   not released.
 3. [Install the tables](#install-umf-tables). The keys of `people` are the subjects the host gives
    people, `user:<email>`. A person in the roster but not there gets `unavailable`.
 4. Set `BATTEN_HOST_MATERIAL` from a secret, the same value on every instance. A cursor made under
@@ -697,9 +726,12 @@ that finds no row the person may change is `precondition_failed` with the code `
   release [declares its own operations](#jobs-over-umf-tables).
 - **Not on Lakebase yet.** Every role there can execute three of Lakebase's own functions. Naming them
   in the configuration is needed but not enough (next section).
-- **pgvector.** Only the owner of the extension's functions can close them. `stores-migrate` refuses
-  a deployment with UMF tables when the provisioning login is not the owner. Who owns them on
-  Lakebase is not known. If it is the platform, UMF tables and `vector` cannot share a database there.
+- **pgvector.** Only the owner of the extension's functions can close them, and on Lakebase that is
+  the platform. `stores-migrate` then refuses a deployment with UMF tables, unless you pass
+  `--platform-extension vector` ([what that accepts](vector-search.md)). UMF tables and the
+  extension in one database also need a UMF change that accepts the members of a named extension
+  (DocumentDrivenDX/umf#235); it is in work and not released. Until then, install the tables first and expect a table upgrade to be
+  refused.
 
 This ran on local PostgreSQL 18 only, with the stores and agent schemas in the same database.
 
