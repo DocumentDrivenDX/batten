@@ -192,7 +192,15 @@ class AgentRuntime:
             operations={(a.id, t.name): t.operation for a in agents for t in a.tools},
         )
         scopes = HeldScopes()
-        policy = BattenPolicy(actors, guard, authorize, scopes, entitlements, capture)
+        policy = BattenPolicy(
+            actors,
+            guard,
+            authorize,
+            scopes,
+            entitlements,
+            audit.refused,
+            audit.followed,
+        )
         storage = binding.storage if binding.storage is not None else VolatileSettings()
         default = VOLATILE_ENTRIES if binding.storage is None else TURN_ENTRIES
         entries = turn_entries(binding.client_limits, default)

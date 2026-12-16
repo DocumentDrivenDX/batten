@@ -17,11 +17,12 @@ from pydantic import JsonValue
 from tether.client import AuditContext
 
 from ._policy import SessionActors
-from ._span import AgentCall, Attributes, Capture, described, undescribed
+from ._span import AgentCall, Attributes, Capture, described, joined, undescribed
 
 LOG = logging.getLogger("batten.tether")
 BACKLOG = 256
 CLOSE_SECONDS = 5.0
+WRITE_SECONDS = 5.0
 Frame = tuple[HostActor, str, str, str, bool]
 KINDS = {
     "authorization": "agent:authorization",
@@ -73,6 +74,17 @@ def status_of(kind: str, detail: Mapping[str, JsonValue]) -> str:
     return " ".join(parts)
 
 
+def _followed(kind: str, detail: Mapping[str, JsonValue]) -> bool:
+    """An allowed gate of a follower's stream (`FOLLOWED`), which has rows of its own. Tether
+    says `other` for that reason, and batten allows with no other reason Tether does not know."""
+    return (
+        kind == "authorization"
+        and detail.get("origin") == "client"
+        and detail.get("allowed") is True
+        and detail.get("reason") == "other"
+    )
+
+
 class ObservationsAudit:
     """`tether.client.AuditSink` over the host's required capture.
 
@@ -110,7 +122,7 @@ class ObservationsAudit:
         self, *, context: AuditContext, kind: str, detail: dict[str, JsonValue]
     ) -> None:
         operation = KINDS.get(kind)
-        if operation is None:
+        if operation is None or _followed(kind, detail):
             return
         spec = context.spec_id or "unknown"
         actor = HostActor(context.principal or context.actor)
@@ -120,11 +132,56 @@ class ObservationsAudit:
         if self._attributes is None:
             await self._capture.capture(*frame)
             return
-        call = self._call(actor, context, detail)
-        asking = asyncio.create_task(described(self._attributes, call, self._seconds))
+        await self._queue(self._attributes, self._call(actor, context, detail), frame)
+
+    async def followed(
+        self, actor: HostActor, resource: str, session: str | None, what: str
+    ) -> None:
+        """The row of a follower's stream, written before this returns, or an error. It stands
+        for the checks the stream made, so it has their name and takes one lookup."""
+        call = AgentCall(actor, None, session, None) if session is not None else None
+        status = f"authorization action=read_session allowed=true reason=allowed {what}"
+        with audited(await described(self._attributes, call, self._seconds)):
+            async with asyncio.timeout(WRITE_SECONDS):
+                await self._capture.capture(
+                    actor,
+                    "agent:authorization:unknown",
+                    session or resource,
+                    status,
+                    False,
+                )
+
+    async def refused(
+        self,
+        actor: HostActor,
+        resource: str,
+        session: str | None,
+        status: str,
+        facts: AuditFacts,
+    ) -> None:
+        """The frame of a policy gate that refuses. A gate has a time limit of Tether's, and one
+        that ran out would hide the refusal, so a lookup never holds the gate up. `facts` name
+        the refused resource and are kept beside the attributes."""
+        # The request names no agent.
+        frame = (actor, "agent:refusal:unknown", session or resource, status, False)
+        if self._attributes is None:
+            with audited(facts):
+                await self._capture.capture(*frame)
+            return
+        call = AgentCall(actor, None, session, None) if session is not None else None
+        await self._queue(self._attributes, call, frame, facts)
+
+    async def _queue(
+        self,
+        attributes: Attributes,
+        call: AgentCall | None,
+        frame: Frame,
+        known: AuditFacts | None = None,
+    ) -> None:
+        asking = asyncio.create_task(described(attributes, call, self._seconds))
         self._asking.add(asking)
         asking.add_done_callback(self._asking.discard)
-        writing = asyncio.create_task(self._write(self._last, asking, frame))
+        writing = asyncio.create_task(self._write(self._last, asking, frame, known))
         self._writing.add(writing)
         writing.add_done_callback(self._writing.discard)
         self._last = writing
@@ -155,10 +212,12 @@ class ObservationsAudit:
         before: asyncio.Task[None] | None,
         asking: asyncio.Task[AuditFacts],
         frame: Frame,
+        known: AuditFacts | None,
     ) -> None:
         await asyncio.wait({asking} if before is None else {asking, before})
+        facts = undescribed() if asking.cancelled() else asking.result()
         try:
-            with audited(undescribed() if asking.cancelled() else asking.result()):
+            with audited(joined(facts, known)):
                 await self._capture.capture(*frame)
         except Exception as error:
             LOG.warning("agent frame not recorded: %s", type(error).__name__)

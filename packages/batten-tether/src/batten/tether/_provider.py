@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 
 from batten.agent import AgentDeclaration, ToolEntry
-from batten.contracts import audit_facts, audited
+from batten.contracts import AuditFacts, audited
 
 from tether.client import (
     Actor,
@@ -26,7 +27,7 @@ from tether.client import (
 from ._entitlements import Refused, SessionEntitlements
 from ._identity import HostCredential
 from ._policy import AgentRequest, Authorize, Guard, SessionActors
-from ._span import AgentCall, Attributes, Capture, described
+from ._span import AgentCall, Attributes, Capture, described, joined
 from ._states import Entered, States, StateUnavailable
 from ._tools import SessionRef
 
@@ -95,21 +96,20 @@ class BattenProvider:
         status: str,
         by: float,
         operation: str | None = None,
+        facts: AuditFacts | None = None,
     ) -> None:
+        """`facts` name the resource an entitlement refusal is about."""
         if self._capture is None:
             return
         frame = (credential.actor, f"agent:{kind}:{agent.id}", session, status, False)
         if self._attributes is None:
-            await self._capture.capture(*frame)
+            with nullcontext() if facts is None else audited(facts):
+                await self._capture.capture(*frame)
             return
         left = by - asyncio.get_running_loop().time()
         call = AgentCall(credential.actor, agent.id, session, None, operation)
-        facts = await described(self._attributes, call, min(self._seconds, left))
-        known = audit_facts()  # the resource an entitlement refusal names
-        if known is not None:
-            facts.attributes = {**facts.attributes, **known.attributes}
-            facts.omitted = (*facts.omitted, *known.omitted)
-        with audited(facts):
+        found = await described(self._attributes, call, min(self._seconds, left))
+        with audited(joined(found, facts)):
             await self._capture.capture(*frame)
 
     def _bound(
@@ -193,10 +193,16 @@ class BattenProvider:
             refused = await self._entitled(credential, session, call, entry.operation)
             if refused is not None:
                 status = f"{refused.reason} tool={call.name}"
-                with audited(refused.facts):
-                    await self._audit(
-                        credential, "refusal", agent, session.id, status, by, named
-                    )
+                await self._audit(
+                    credential,
+                    "refusal",
+                    agent,
+                    session.id,
+                    status,
+                    by,
+                    named,
+                    refused.facts,
+                )
                 told = "policy_unavailable" if refused.unavailable else "denied"
                 return Refusal(reason=f"x.batten.{told}")
             reason = audit = await self._application(

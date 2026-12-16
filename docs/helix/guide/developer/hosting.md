@@ -341,6 +341,21 @@ function's time limit, and it is recorded like any call. A query that does not s
 `attributes` omitted and makes `authorize` a denial. The queries of
 `attributes` run one at a time, and waiting counts in the limit, so keep what they return in memory.
 
+A person who follows a session, as a chat page does, has one audit row for each event they are
+given and one as the stream opens. Plan for this before you go live:
+
+- **Each event waits for one audit write.** On local PostgreSQL 18 that took about 1 ms, and 95 of
+  100 took less than 2 ms. A database across a network takes longer. An `attributes` function is
+  asked for each of these rows, and the event waits for it too.
+- **No row, no event.** If the row cannot be written, the stream ends with a `stream_failed` event,
+  reason `audit_unavailable`. The turn goes on. A browser's `EventSource` then connects again by
+  itself; close it on `stream_failed` if you want to tell the person instead.
+- **A streamed piece of text is three events**, so it makes three rows, and a fourth for the turn's
+  own check.
+- **What the record does not show:** each separate check of one event (two to four are made), checks
+  for an event that was never sent, and the checks of a heartbeat every 15 seconds. A refused check
+  is always recorded.
+
 A client that sends a W3C `traceparent` header joins its own trace to these records. The
 header is never used as identity. Requests to your declared connections and to model providers
 carry a `traceparent` of their own, so a service that records it can be matched to the call.
