@@ -40,9 +40,10 @@ ddx:
 cases 1 to 5 and 8 to 11 are tested on local PostgreSQL 18, on the local hosts and on the
 standalone and embedded Databricks hosts. The binding to agent sessions, with cases 6 and 7, is
 tested with rows in memory. An application can declare the row-level backstop of rule 6 in its UMF
-model and keep it current while it runs (`batch_tables`). None of it has run on a workspace.
-A release of an application's own operations declares them in its
-manifest ([SD-012](../solution-designs/SD-012-application-operations-on-databricks.md)).
+model and keep it current while it runs (`batch_tables`), tested on `LocalTables` and
+`HostedTables`. None of it has run on a workspace. A release of an application's own operations
+declares them in its manifest
+([SD-012](../solution-designs/SD-012-application-operations-on-databricks.md)).
 
 ## Purpose
 
@@ -305,7 +306,7 @@ refuses the turn and any dispatch at once. The application's own hook is still a
      access.
    - An update that meets no visible row is `applied` with a count of 0. The operation must read
      the count.
-   - Proved on UMF 0.10.19 for `LocalTables` and `HostedTables` (`tests/relational/test_row_rules.py`).
+   - Proved on UMF 0.10.20 for `LocalTables` and `HostedTables` (`tests/relational/test_row_rules.py`).
      A `jsonb` column is guarded with its row, but no rule can look inside it, so a scope key needs
      a column of its own. The pinned table operations cannot carry a `json` field at all, and the
      install refuses one; keep the document in a text field until they can.

@@ -131,6 +131,8 @@ actor nothing it may do. With `operations` it has:
   name.
 - It runs as the application's batch actor through the same execution. The batch actor's table
   access is #114's: only the commands listed in `batch_tables`, through a hook.
+- The batch actor must hold one of the operation's `roles`, as any actor must. `job: true` adds a
+  condition and removes none.
 - A read listed in `batch_tables` stays available to people through the execution, each under
   their own row rules. A listed write stays refused to every person. This changes #114, which
   refuses both; a page and a scheduled run may then share one read command.
