@@ -44,6 +44,8 @@ ROOTS = {
         "network.egress",
         "network.egress.address",
     ),
+    "directory": ("contracts",),
+    "directory.memory": ("contracts", "directory"),
     "permissions": ("contracts",),
     "permissions.sqlite": ("permissions",),
     "services": ("contracts",),
@@ -187,6 +189,7 @@ ROOTS = {
     "ontology.arras_http": ("contracts", "ontology", "network.egress"),
     "capabilities": (
         "contracts",
+        "directory",
         "agent",
         "secrets",
         "network.egress",

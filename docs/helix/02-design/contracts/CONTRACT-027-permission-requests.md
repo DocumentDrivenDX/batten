@@ -84,6 +84,7 @@ digest, never to a display name or free text.
 | Governed data | `governed/table/<table>` | data | columns, operations | data owner |
 | Governed data | `governed/statement/<id>` | data | exact text, tables, parameters, limit | data owner |
 | Platform assets | `platform/requirement/<id>` | data | access, release | resource owner |
+| Identity directory | `directory/read/<self, people, groups or members>` | data | none | operator |
 | Services | `services/use/<requirement>` | data | export | provider owner |
 | Messaging, vector, graph | `<cap>/resource/<id>` | routine | quota | operator |
 

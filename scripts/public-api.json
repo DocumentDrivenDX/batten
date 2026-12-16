@@ -396,6 +396,7 @@
     "Capture",
     "Context",
     "ContextFactory",
+    "DirectoryBindingConfig",
     "EgressBinding",
     "GovernedBindingConfig",
     "GraphBindingConfig",
@@ -493,6 +494,22 @@
     "JsonFactories",
     "SdkFactories",
     "run_state"
+  ],
+  "batten.directory": [
+    "Authority",
+    "Backend",
+    "DirectoryError",
+    "Found",
+    "GroupIdentity",
+    "IdentityDirectory",
+    "Page",
+    "UserIdentity",
+    "create_directory",
+    "parse_directory"
+  ],
+  "batten.directory.memory": [
+    "FixturePerson",
+    "MemoryIdentityDirectory"
   ],
   "batten.notify": [
     "Authority",
