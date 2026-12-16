@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 
 import pytest
 from agent_support import (
@@ -12,13 +13,23 @@ from agent_support import (
     Frames,
     agent_runtime,
     agent_settings,
+    binding,
     desk_host,
+    unhurried,
 )
 from approval_desk.agent import SETTINGS
 from batten.contracts import Actor
 from batten.tether import AgentRequest, FactContext
 from pydantic import JsonValue
-from tether.client import Answer, ExecutionDenied, ModelResponse, TokenUsage, ToolCall
+from tether.client import (
+    Answer,
+    ExecutionDenied,
+    ModelRequest,
+    ModelResponse,
+    StreamItem,
+    TokenUsage,
+    ToolCall,
+)
 from tether.models.testing import ScriptedModel
 
 ALEX, SAM = Actor("alex", "cookie-a"), Actor("sam", "cookie-s")
@@ -429,3 +440,41 @@ async def test_a_fact_that_runs_out_of_time_is_audited_as_a_timeout() -> None:
         assert (
             refused.value.audit == f"state_unavailable fact=awaiting_me cause={cause}"
         )
+
+
+class Stubborn:
+    """A model whose call, once cancelled, ends only when the test lets it."""
+
+    provider = "fabricated-stubborn"
+
+    def __init__(self) -> None:
+        self.running, self.release = asyncio.Event(), asyncio.Event()
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[StreamItem]:
+        self.running.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await unhurried(self.release.wait())
+        yield  # ty: ignore[invalid-yield]
+
+
+async def test_a_close_says_when_a_turn_has_not_ended_and_waits_again() -> None:
+    frames, model, config = Frames(), Stubborn(), binding()
+    limits = config.client_limits.model_copy(update={"shutdown_timeout_seconds": 0.01})
+    config = replace(config, client_limits=limits, settle_timeout_seconds=0.01)
+    host = await desk_host(Desk(), frames, ["alex"])
+    async with agent_runtime(
+        host, frames, model, agent_settings(), config=config
+    ) as runtime:
+        client = runtime.client(ALEX)
+        session = await client.create(spec="desk-assistant")
+        await client.send(session.id, SECRET)
+        await model.running.wait()
+        with pytest.raises(RuntimeError, match="still ending"):
+            await runtime.aclose()
+        model.release.set()
+        runtime._settle = 60
+        await runtime.aclose()
+        ended = frames.of("agent:turn:desk-assistant")[-1]
+        assert "stop_reason=cancelled" in ended[3]

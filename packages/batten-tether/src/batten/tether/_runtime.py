@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Self, cast
 
@@ -66,6 +67,8 @@ class AgentBindingConfig:
     `.storage`) in its own schema, migrated by a provisioning identity, never here (ADR-021).
     None is Tether's process-only store, for tests and a host that declares itself
     single-process and volatile. `context` holds Tether's model limits per alias.
+    `settle_timeout_seconds` is how much longer than `client_limits.shutdown_timeout_seconds`
+    a close waits for turns that are slow to stop.
 
     `client_limits.max_lookup_entries` is how many stored entries one turn may have for its
     result to be read, from 100 to 10,000: 2,000 when not set, or 1,000 with the process-only
@@ -78,6 +81,7 @@ class AgentBindingConfig:
     storage: ProvidedStorage | None = None
     execution_limits: ExecutionLimits | None = None
     fact_timeout_seconds: float = 2.0
+    settle_timeout_seconds: float = 5.0
 
     def __post_init__(self) -> None:
         low, high = LOOKUP_ENTRIES
@@ -133,11 +137,12 @@ class AgentRuntime:
         scopes: HeldScopes,
         capture: Capture,
         timeout_seconds: float,
+        settle_seconds: float,
         audit: ObservationsAudit,
     ) -> None:
         self._host, self.agents, self._audit = host, agents, audit
         self._policy, self._scopes, self._capture = policy, scopes, capture
-        self._timeout = timeout_seconds
+        self._timeout, self._settle = timeout_seconds, settle_seconds
 
     @classmethod
     async def open(
@@ -241,7 +246,16 @@ class AgentRuntime:
             raise
         scopes.store = opened.store
         timeout = binding.client_limits.read_timeout_seconds
-        return cls(opened, agents, policy, scopes, capture, timeout, audit)
+        return cls(
+            opened,
+            agents,
+            policy,
+            scopes,
+            capture,
+            timeout,
+            binding.settle_timeout_seconds,
+            audit,
+        )
 
     async def start_session(
         self,
@@ -302,11 +316,26 @@ class AgentRuntime:
     ) -> ClientProtocol:
         return self.clients(tether_actor(actor, roles=roles, token=token))
 
-    async def aclose(self) -> bool:
-        """True when Tether and the agent frames it had delivered ended in time."""
-        written = False
+    async def aclose(self) -> None:
+        """Cancel the running turns and wait until each is recorded, so that the caller may
+        then close the store and the observations. Raises RuntimeError when they, or the agent
+        frames they left, have not settled in time; those two are then still in use. A later
+        call waits again."""
+        settled = written = False
         try:
-            closed = await self._host.aclose()
+            settled = await self._settled()
         finally:
             written = await self._audit.aclose()
-        return closed and written
+        if not settled:
+            raise RuntimeError("agent turns still ending; their resources are in use")
+        if not written:
+            raise RuntimeError("agent frames still being written; the log is in use")
+
+    async def _settled(self) -> bool:
+        if await self._host.aclose():
+            return True
+        # Tether's own limit passed, and its cleanup goes on in the background.
+        with suppress(TimeoutError):
+            async with asyncio.timeout(self._settle):
+                return await self._host.wait_closed()
+        return False

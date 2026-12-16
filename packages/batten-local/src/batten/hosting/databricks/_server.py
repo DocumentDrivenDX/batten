@@ -2,32 +2,16 @@
 
 from __future__ import annotations
 
-import socket
 import sys
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import Any
 
 import uvicorn
+from batten.hosting.local.artifacts import DrainingServer
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ._unreached import STATUS, UNREACHED, unreached
-
-
-class DrainingServer(uvicorn.Server):
-    """uvicorn waits for open connections before it stops the app, and an event stream never
-    finishes by itself, so `drain` (end every stream) runs first on shutdown. Apps must exit
-    within 15 s of SIGTERM."""
-
-    def __init__(
-        self, config: uvicorn.Config, drain: Callable[[], Awaitable[None]]
-    ) -> None:
-        super().__init__(config)
-        self._drain = drain
-
-    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
-        await self._drain()
-        await super().shutdown(sockets)
 
 
 class _Watched:
@@ -63,7 +47,7 @@ def serve(
         access_log=False,
         **options,
     )
-    server = uvicorn.Server(config) if drain is None else DrainingServer(config, drain)
+    server = DrainingServer(config, drain)
     try:
         with suppress(KeyboardInterrupt):
             server.run()
