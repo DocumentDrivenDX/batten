@@ -294,10 +294,12 @@ refuses the turn and any dispatch at once. The application's own hook is still a
      record's policy inside the rule. Only the batch identity writes it.
    - The application writes it while it runs. It lists the table commands in the capability
      setting `batch_tables` (`{"writes": [...], "reads": [...]}`), and a hook runs them with
-     `context.batch_tables()`. A listed command is refused to every caller of the table port, so
-     a person's call never reaches it. An unlisted command never runs as the batch identity.
-     Each use and each refusal is recorded as `tables:batch:<command>` under the caller whose operation ran the
-     hook. The next read sees the change.
+     `context.batch_tables()`. A listed write is refused to every caller of the table port, so
+     a person's call never reaches it. A listed read stays available there, and runs as the
+     person under their own row rules, never as the batch identity. An unlisted command
+     never runs as the batch identity. Each use and each refusal is recorded as
+     `tables:batch:<command>` under the caller whose operation ran the hook. The next read sees
+     the change.
    - The batch write commits apart from the operation's own write. To stay closed when one of
      them fails, remove access before recording an exclusion, and record a grant before adding
      access.

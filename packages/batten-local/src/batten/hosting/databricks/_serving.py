@@ -194,7 +194,10 @@ class Serving:
                         limits.store_connections,
                     ) as family,
                     opened_agent_store(
-                        deployment, hosted, limits.agent_connections
+                        deployment,
+                        hosted,
+                        limits.agent_connections,
+                        None if self.bindings is None else self.bindings.agents,
                     ) as agents,
                 ):
                     log.durable = durable_audit(deployment, family)

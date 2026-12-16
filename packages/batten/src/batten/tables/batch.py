@@ -1,7 +1,8 @@
 """Table commands an application runs as its own batch actor instead of as the caller.
 
-An application lists the commands by name. Only a hook it runs can reach them, through the
-call's context; the same command asked for as a person is refused."""
+An application lists the commands by name. Only a hook it runs can run them as that actor,
+through the call's context. Asked for as a person, a listed write is refused, and a listed read
+runs under that person's own row rules."""
 
 from __future__ import annotations
 
