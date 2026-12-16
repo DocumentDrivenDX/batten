@@ -21,7 +21,7 @@ from psycopg import sql
 
 from . import NativeBinding, UmfTableProvider, create_umf_provider
 from .batch import UmfBatchTables
-from .entitlement_rows import read_as_batch
+from .entitlement_rows import APPLICATION, read_as_batch
 from .hosted import HostedConnection
 
 if TYPE_CHECKING:
@@ -66,6 +66,10 @@ async def _settled(work: Callable[[], T]) -> T:
 
 
 class HostedTables:
+    """`people=False` is for a process that nobody signs in to, such as a job (ADR-018). UMF
+    then knows no person, so no session can be opened as one, and the login must be allowed to
+    act as the batch role."""
+
     def __init__(
         self,
         connection: HostedConnection,
@@ -75,6 +79,7 @@ class HostedTables:
         batch: BatchDeclaration | None = None,
         *,
         entitlements: bool = False,
+        people: bool = True,
     ):
         """`batch` lists the table commands that run as the batch role. `entitlements` is True
         when the application declares them (CONTRACT-035); only then may the host read their
@@ -82,6 +87,7 @@ class HostedTables:
         if len(material) != 64:
             raise ValueError("invalid host material")
         self.connection, self.model, self._material = connection, model, material
+        self._people = people
         self._session: AsyncSession | None = None
         self._entitled = entitlements
         self.metadata: dict[str, Any] = {}
@@ -99,7 +105,9 @@ class HostedTables:
             raise RuntimeError("native session was not prepared")
         await observe_table_head_async(
             self._session,
-            SessionIdentity("person", next(iter(self.metadata["people"]))),
+            SessionIdentity("person", next(iter(self.metadata["people"])))
+            if self._people
+            else SessionIdentity("batch", APPLICATION),
             self.metadata["bundle"],
             self.metadata["reference"],
         )
@@ -109,7 +117,7 @@ class HostedTables:
             if db.info.server_version // 10000 != 18:
                 raise ValueError("PostgreSQL 18 required")
             self.metadata = read_installation(db)
-            for role in self.batch.registry(self.metadata, self._entitled).values():
+            for role in self._batch_roles().values():
                 if db.execute(
                     "SELECT pg_has_role(current_user, %s, 'SET')", (role,)
                 ).fetchone() != (True,):
@@ -129,6 +137,10 @@ class HostedTables:
         ) as connection:
             yield connection
 
+    def _batch_roles(self) -> dict[str, str]:
+        """The batch registry. A host that knows no people acts as the batch role itself."""
+        return self.batch.registry(self.metadata, self._entitled or not self._people)
+
     def _native(self) -> NativeBinding:
         from umf_access.unified import AsyncSession, NativeTableBinding, SessionPolicy
 
@@ -136,8 +148,8 @@ class HostedTables:
         session = AsyncSession(
             self._connect,
             SessionPolicy(
-                metadata["people"],
-                self.batch.registry(metadata, self._entitled),
+                metadata["people"] if self._people else {},
+                self._batch_roles(),
                 metadata["bundle"]["configuration"]["schema"],
                 catalog_only=True,
             ),

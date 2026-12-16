@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
 import re
 from collections.abc import Awaitable, Callable, Sequence
@@ -20,6 +21,7 @@ from psycopg import AsyncConnection, AsyncCursor, errors, sql
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from ._model import (
+    PLATFORM_TABLE,
     Component,
     StoreUnavailable,
     check_component,
@@ -30,6 +32,7 @@ from ._model import (
 )
 
 T = TypeVar("T")
+LOG = logging.getLogger("batten.postgres")
 ATTEMPTS = 3
 UNKNOWN = StoreUnavailable().code
 RETRYABLE = (
@@ -217,6 +220,7 @@ class ConnectionSource:
         installed = {(r[0], r[1]): (r[2], r[3]) for r in await cur.fetchall()}
         for component in components:
             _check_installed(component, installed)
+        await _report_platform(cur, schema)
 
     async def run(
         self, work: Callable[[AsyncCursor[Any]], Awaitable[T]], *, retry: bool = True
@@ -296,6 +300,22 @@ class StoreFamily:
     def __post_init__(self) -> None:
         if not SCOPE.fullmatch(self.scope):
             raise ValueError("unsupported store scope")
+
+
+async def _report_platform(cur: AsyncCursor[Any], schema: str) -> None:
+    """Say at each start what the operator accepted with `--platform-extension`. A schema an
+    older release migrated has no such table."""
+    table = sql.Identifier(schema, PLATFORM_TABLE)
+    await cur.execute("SELECT to_regclass(%s)", (table.as_string(cur),))
+    if await cur.fetchone() == (None,):
+        return
+    await cur.execute(sql.SQL("SELECT extension FROM {} ORDER BY 1").format(table))
+    for row in await cur.fetchall():
+        LOG.warning(
+            "every database role can execute the functions of extension %s; the operator "
+            "accepted this",
+            row[0],
+        )
 
 
 def _check_installed(

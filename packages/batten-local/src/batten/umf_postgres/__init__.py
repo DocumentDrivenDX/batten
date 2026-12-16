@@ -93,7 +93,10 @@ class UmfTableProvider:
     """The `TablePort` an application's execution holds: it only ever acts as a person.
     The commands in `reserved`, the writes of the application's batch actor, are refused here
     for every actor. `LocalTables.batch` and `HostedTables.batch` run them, for the host to
-    bind. A read the batch actor also uses is not reserved: here it runs as the person."""
+    bind. A read the batch actor also uses is not reserved: here it runs as the person.
+
+    A local job's actor is of kind `batch` and names a declared person, so it acts as that
+    person. One that names nobody here, such as the application's batch actor, is refused."""
 
     def __init__(
         self,
@@ -128,7 +131,7 @@ class UmfTableProvider:
         native = self._native
         if native is None:
             raise RuntimeError("provider is not prepared")
-        from umf_access.unified import SessionIdentity
+        from umf_access.unified import SessionError, SessionIdentity
 
         request = table_request(
             native,
@@ -140,9 +143,13 @@ class UmfTableProvider:
             cursor=cursor,
             size=size,
         )
-        return await native.for_identity(
-            SessionIdentity("person", actor.subject)
-        ).execute(request)
+        try:
+            person = native.for_identity(SessionIdentity("person", actor.subject))
+        except SessionError:
+            if actor.kind != "batch":
+                raise
+            return {"error": {"code": "DENIED"}}
+        return await person.execute(request)
 
     async def aclose(self) -> None:
         self._native = None

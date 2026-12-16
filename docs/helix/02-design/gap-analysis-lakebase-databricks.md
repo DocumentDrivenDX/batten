@@ -94,8 +94,8 @@ contract amendments.
 | OAuth token connection, TLS, rotation | Built; Lakebase checks expiry at login only | **Partial**: the two static-DSN paths above |
 | Pooling | Store pool of 8, connections retired at 45 min. The prepared worker opens a connection per call, 8 at most. `HostedTables` opens one per call **with no limit** | **Partial**: cap the async table path; no total across pools and instances. Lakebase's PgBouncer endpoint is untested with `SET LOCAL ROLE` |
 | Migrations under a non-owner runtime role | Built for `batten_store`; PR #82 does the same for `batten_agent` | **Partial**: three commands, no single ordered step |
-| UMF application tables | Refused on Lakebase | **Partial**: both hosts serve them (local PostgreSQL). The install needs UMF's `toleratedFunctions` (umf PR 207) |
-| Three schemas in one database | `store_refuse_change()` is executable by PUBLIC, which UMF's check also refuses | **Built**: revoked. pgvector's functions trip the same check, so `stores-migrate` closes them when its login owns them; who owns them on Lakebase is unproved |
+| UMF application tables | Refused on Lakebase | **Partial**: both hosts serve them, and UMF 0.10.21 accepts the platform's functions, roles and extensions by name; both tested on local PostgreSQL. A recorded workspace run remains |
+| Three schemas in one database | `store_refuse_change()` is executable by PUBLIC, which UMF's check also refuses | **Built**: revoked. pgvector's functions trip the same check, so `stores-migrate` closes them when its login owns them. On Lakebase the platform does: the operator accepts them with `--platform-extension vector` and in UMF's `toleratedExtensions` |
 | Branch and endpoint | The endpoint is pinned in the host document. Role names are fixed, so one branch per application | **Covered** for one application per branch |
 | Rows enforced per person | UMF row policy with the person as session identity, under the service principal's login | **Partial**: no per-person database login. The `related` rule is unproved here |
 
