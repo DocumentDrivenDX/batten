@@ -88,7 +88,7 @@ def _followed(kind: str, detail: Mapping[str, JsonValue]) -> bool:
 class ObservationsAudit:
     """`tether.client.AuditSink` over the host's required capture.
 
-    Tether delivers one record at a time and gives up on it after a second, so a slow
+    Tether delivers one record at a time and gives up on it after a time limit, so a slow
     `attributes` must not hold a delivery: the frame would be lost. Each frame is described in
     the background, all at once, and written in the order Tether gave it. When `BACKLOG`
     frames wait, the questions still open are dropped (`attributes` omitted), so frames can
@@ -111,6 +111,7 @@ class ObservationsAudit:
         self._asking: set[asyncio.Task[AuditFacts]] = set()
         self._writing: set[asyncio.Task[None]] = set()
         self._last: asyncio.Task[None] | None = None
+        self.failed = 0  # background writes that the log refused
 
     async def describing(self, call: AgentCall) -> AbstractContextManager[None]:
         """The context to write one frame in, for a frame the binding writes itself."""
@@ -220,6 +221,7 @@ class ObservationsAudit:
             with audited(joined(facts, known)):
                 await self._capture.capture(*frame)
         except Exception as error:
+            self.failed += 1
             LOG.warning("agent frame not recorded: %s", type(error).__name__)
 
     async def aclose(self) -> bool:

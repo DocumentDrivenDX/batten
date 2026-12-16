@@ -251,7 +251,19 @@ re-recorded.
 - The host mounts `tether_web_api.create_api(clients=..., authenticator=..., settings=...)` under
   `/apps/<slug>/api/agent` (`batten.tether.mount_api`, a `Mount("/api")` with Tether's
   `api_prefix="/agent"`, added last so it shadows no other `/api` route;
-  `LocalRuntime.mount` adds it on the local host). That serves:
+  `LocalRuntime.mount` adds it on the local host, with `drain=runtime.aclose` so that stopping
+  the host ends its event streams and records a running turn as `cancelled`).
+  `AgentRuntime.aclose` ends the turns, closes Tether, writes the frames that wait, and then
+  raises one error that names everything that went wrong: turns that have not ended within the
+  binding's limits, frames still being written, and audit records that were lost. Of those it
+  gives Tether's counts: `undelivered`, `dropped_full`, `dropped_bytes` and `failed`. The last is
+  the host's own capture refusing the record, at once or in the background (Audit, below). A
+  record is written after the step it describes, so that refusal fails no call, and only the
+  close reports it. In the first two cases the store or the log is still in use, and a later
+  call waits again; a loss is raised again only when the counts have changed. A caller that
+  closes the host after the agents does so in a `finally`. Tether may take
+  `client_limits.shutdown_timeout_seconds`, and at least one second, for each audit write.
+  That serves:
   - `GET` and `POST /sessions`;
   - `POST /sessions/{id}/turns`;
   - confirmations, resume, cancel and close;
