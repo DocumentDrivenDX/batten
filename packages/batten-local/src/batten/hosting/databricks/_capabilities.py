@@ -15,6 +15,7 @@ from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 
+from batten.asgi import Transfers
 from batten.capabilities import (
     BrowserBindingConfig,
     EgressBinding,
@@ -70,7 +71,7 @@ from ._notify import notify_binding
 from ._platform import PlatformOperator, platform_binding
 from ._services import ServicesBinding
 from ._stage import batch_tables
-from ._stores_binding import check_stores
+from ._stores_binding import check_stores, check_transfers
 
 REQUESTED_BY = "databricks-host"
 
@@ -140,6 +141,8 @@ class DatabricksBindings:
     sources and, only when the Apps container cannot run the browser sandbox, the explicit
     `allow_nosandbox` approval. The child environment is scrubbed in every case.
 
+    `transfers` is what hooks issue tokens from; it needs stores `transfers` and `storage`.
+
     `egress` should come from `egress_binding()` in `_egress.py`; `check_bindings` refuses a
     transport that does not report the public-address policy (`address_policy`).
     `person_exchange` lets a declared connection carry the signed-in person's own token.
@@ -152,9 +155,8 @@ class DatabricksBindings:
     when the bundle declares `operations`."""
 
     ledger: Store | None = None
-    host_ledger: bool = field(
-        default=False, init=False
-    )  # the host built `ledger` from the stores binding
+    # the host built `ledger` from the stores binding
+    host_ledger: bool = field(default=False, init=False)
     authors: tuple[str, ...] = ()
     policy: Policy = field(default_factory=Policy)
     hooks: Mapping[str, Hook] = field(default_factory=dict)
@@ -166,9 +168,8 @@ class DatabricksBindings:
     agents: AgentOperator | None = None
     governed: Executor | None = None
     realtime: RealtimeBindingConfig | None = None
-    host_realtime: bool = field(
-        default=False, init=False
-    )  # the host built `realtime` from the stores binding
+    # the host built `realtime` from the stores binding
+    host_realtime: bool = field(default=False, init=False)
     jobs_api: object | None = None
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
     storage: StorageBindingConfig | None = None
@@ -178,6 +179,7 @@ class DatabricksBindings:
     messaging: MessagingOperator | None = None
     platform: PlatformOperator | None = None
     browser: BrowserOperator | None = None
+    transfers: Transfers | None = None
     execution: Callable[[TablePort, Mapping[str, str]], Execution] | None = None
 
 
@@ -279,8 +281,14 @@ def one_broker(deployment: Deployment, bindings: DatabricksBindings) -> None:
 
 def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     """Refuse early, before the app serves, anything that would leave a gate open."""
-    if not deployment.composed:
-        return
+    if bindings is not None:  # also for a release with no hooks or settings
+        given, storage = bindings.transfers, bindings.storage
+        check_transfers(given, storage, deployment.settings, deployment.stores)
+    if deployment.composed:
+        _composed(deployment, bindings)
+
+
+def _composed(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     if bindings is None:
         raise ValueError(
             "deployment declares hooks or capabilities; operator bindings required"

@@ -10,6 +10,9 @@ from typing import Generic, Protocol, TypeVar, cast
 from batten.contracts import ExecutionScope
 from batten.directory import IdentityDirectory
 from batten.storage import (
+    Absent,
+    Any,
+    AssignedObjects,
     ObjectStore,
     ProviderProfile,
     StorageError,
@@ -73,7 +76,21 @@ class StorageWiring:
             if not covers(spec, provider.profile):
                 raise StorageError("unsupported")
 
-    def build(self, scope: ExecutionScope, resource: str) -> ObjectStore:
+    def transfer(self, scope: ExecutionScope) -> TransferStores:
+        """For the host's transfer route, never for a hook: it can write assigned objects."""
+        return TransferStores(self, scope)
+
+    def create_condition(self, resource: str) -> Absent | Any:
+        """How the host creates an object in its own namespace: create-only where the store
+        enforces it. Elsewhere the namespace alone keeps an object from being replaced."""
+        provider = self._binding.resources.get(resource) if self._binding else None
+        if provider is None:
+            raise StorageError("denied")
+        return Absent() if "create_only" in provider.profile.features else Any()
+
+    def build(
+        self, scope: ExecutionScope, resource: str, *, assigned: bool = False
+    ) -> ObjectStore:
         spec = self._specs.get(resource)
         provider = (
             None if self._binding is None else self._binding.resources.get(resource)
@@ -81,9 +98,28 @@ class StorageWiring:
         if spec is None or provider is None:
             raise StorageError("denied")
         authority = StorageAuthority(
-            self._gate, scope, self._capture, spec, profile_revision(provider.profile)
+            self._gate,
+            scope,
+            self._capture,
+            spec,
+            profile_revision(provider.profile),
+            assigned,
         )
         return provider.bind(authority)
+
+
+class TransferStores:
+    """The stores of one transfer. Only the host has this: it alone writes assigned objects."""
+
+    def __init__(self, stores: StorageWiring, scope: ExecutionScope) -> None:
+        self._stores, self._scope = stores, scope
+
+    def open(self, resource: str, assigned: bool) -> tuple[ObjectStore, Absent | Any]:
+        """The store, and the condition an upload to it is written with."""
+        store = self._stores.build(self._scope, resource, assigned=assigned)
+        if not assigned:
+            return store, Absent()
+        return store, self._stores.create_condition(resource)
 
 
 class _Owner(Protocol):
@@ -116,6 +152,18 @@ class ScopedClients(Generic[OwnerT]):
             lambda scope: self._owner.stores.build(scope, resource),
         )
 
+    def assigned(self, resource: str) -> AssignedObjects:
+        """Objects uploaded under an id the host assigned, by that id. They cannot be written
+        here, and `storage` cannot reach them."""
+        if self._closed:
+            raise StorageError("denied")
+        return self._once(
+            f"storage:assigned:{resource}",
+            lambda scope: AssignedObjects(
+                self._owner.stores.build(scope, resource, assigned=True)
+            ),
+        )
+
     def batch_tables(self) -> BatchTables:
         return self._once("batch_tables", self._owner.tables.build)
 
@@ -131,6 +179,6 @@ class ScopedClients(Generic[OwnerT]):
             if not name.startswith("storage:"):
                 continue
             try:
-                await cast(ObjectStore, client).aclose()
+                await cast(ObjectStore | AssignedObjects, client).aclose()
             except Exception:
                 LOG.warning("capability.storage outcome=close_failed")

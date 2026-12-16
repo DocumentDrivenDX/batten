@@ -49,7 +49,14 @@ from ._receipts_cli import receipts_prune_command
 from ._relational import ConnectionBudget, connection_for, provisioning_connection
 from ._routes import credentials_reply, operation_reply, session_reply
 from ._server import serve
-from ._serving import Limits, Running, Serving, agent_routes, hostname_of
+from ._serving import (
+    Limits,
+    Running,
+    Serving,
+    agent_routes,
+    hostname_of,
+    transfer_routes,
+)
 from ._stores import (
     migrate_arguments,
     provision_stores,
@@ -146,7 +153,7 @@ def create_app(
     `bindings` with a durable permission ledger, or this refuses to build. With a `verifier`,
     a request is admitted only when its forwarded token belongs to the forwarded person.
     Declared realtime channels are served as server-sent events at `/api/realtime/<channel>`,
-    and declared agents at `/api/agent`.
+    declared agents at `/api/agent`, and uploads and downloads at `/api/transfers`.
     A stores binding with `permissions` builds the ledger and needs `ledger_key`; `authors`
     are recorded on every request the host submits. `store_connections` is the size of the
     stores' pool and `agent_connections` of the agent store's, when the binding names an
@@ -191,6 +198,7 @@ def create_app(
                     started.live, given, realtime_keepalive, lambda: started.log
                 )
             )
+            app.router.routes.extend(transfer_routes(started, "/api/transfers"))
             app.router.routes.extend(agent_routes(started, identities, origin, "/api"))
             app.state.host, app.state.scoped = started.host, deployment.composed
             app.state.purposes = started.purposes

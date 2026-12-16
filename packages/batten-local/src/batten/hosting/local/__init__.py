@@ -59,6 +59,7 @@ from batten.tables import TablePort
 from batten.tables.batch import parse_batch_tables
 from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initialize
 from starlette.applications import Starlette
+from starlette.requests import Request
 from starlette.routing import BaseRoute
 
 from ._agent_store import LocalAgentStore
@@ -407,11 +408,14 @@ class LocalRuntime:
         )
 
     def _transfer_routes(self) -> tuple[BaseRoute, ...]:
-        given = self.application.transfers
+        given, stores = self.application.transfers, self.capabilities.stores.transfer
         if given is None:
             return ()
-        stores = self.capabilities.context
-        return (transfer_route(given, self.host, self.identities, stores),)
+
+        def person(request: Request) -> Actor | None:
+            return self.identities.resolve(request.cookies.get("batten_local"))
+
+        return (transfer_route(given, self.host, person, stores),)
 
     def _realtime_routes(self) -> tuple[BaseRoute, ...]:
         if self._broker is None:
