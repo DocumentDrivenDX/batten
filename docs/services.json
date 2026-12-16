@@ -40,9 +40,10 @@
       "package": "novirhyza-batten",
       "imports": [
         "batten.tables",
+        "batten.tables.batch",
         "batten.tables.execution"
       ],
-      "summary": "TablePort provides prepare, execute and aclose. TableExecution dispatches declared host operations through that port.",
+      "summary": "TablePort provides prepare, execute and aclose. TableExecution dispatches declared host operations through that port. BatchTables runs the table commands an application declares as its own batch actor, from a hook.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -228,6 +229,7 @@
         "batten.umf_postgres.local",
         "batten.umf_postgres.local.consumer",
         "batten.umf_postgres.generated",
+        "batten.umf_postgres.batch",
         "batten.umf_postgres.generated_batch",
         "batten.umf_postgres.generated_command",
         "batten.umf_postgres.generated_read",
@@ -635,10 +637,10 @@
       "tests": [
         "tests/entitlements",
         "tests/local/test_desk_entitlements.py",
-        "tests/local/test_release_entitlements.py"
+        "tests/local/test_release_entitlements.py",
+        "tests/agent/test_session_entitlements.py"
       ],
       "gaps": [
-        "The check at an agent session's gates (`outside_scope`) is not built",
         "Tested on local PostgreSQL 18, also for the Databricks hosts; not run on a workspace"
       ]
     },

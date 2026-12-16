@@ -28,8 +28,15 @@ def test_the_service_principal_becomes_a_role_in_the_tutorial_order() -> None:
 
 
 def test_the_runtime_membership_does_not_inherit() -> None:
+    """Only a release with entitlements needs the batch role."""
     db = Recorder()
     grant_runtime(cast(Connection[Any], db), "client-1")
+    grant_runtime(cast(Connection[Any], db), "client-1", entitlements=True)
+    plain, entitled = (
+        '"batten_guard_runner"',
+        '"batten_guard_runner", "batten_guard_batch"',
+    )
     assert db.statements == [
-        'GRANT batten_guard_runner, batten_guard_batch TO "client-1" WITH INHERIT FALSE, SET TRUE'
+        f'GRANT {roles} TO "client-1" WITH INHERIT FALSE, SET TRUE'
+        for roles in (plain, entitled)
     ]

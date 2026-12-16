@@ -119,6 +119,7 @@ from ._hooks import (
 from ._permissions import PermissionBindingConfig, PermissionRuntime
 from ._services import ServicesBindingConfig, ServicesWiring
 from ._storage import ScopedClients, StorageWiring
+from ._tables import BatchTablesBindingConfig, BatchTablesWiring
 
 SETTINGS_KEYS = frozenset({
     "secrets",
@@ -137,6 +138,7 @@ SETTINGS_KEYS = frozenset({
     "browser",
     "service_binding",
     "storage",
+    "batch_tables",
     "agents",  # served by batten.tether, which validates it at admission
 })
 
@@ -216,6 +218,7 @@ class HostCapabilities:
         browser: BrowserBindingConfig | None = None,
         services: ServicesBindingConfig | None = None,
         storage: StorageBindingConfig | None = None,
+        batch_tables: BatchTablesBindingConfig | None = None,
         permissions: PermissionBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
@@ -237,9 +240,9 @@ class HostCapabilities:
         self._ontology_binding = ontology
         self._jobs_binding, self._governed_binding = jobs, governed
         self._notify_binding = notify
-        self._graph_binding = graph
-        self._messaging_binding = messaging
+        self._graph_binding, self._messaging_binding = graph, messaging
         self.stores = StorageWiring(settings.get("storage"), storage, gate, capture)
+        self.tables = BatchTablesWiring(settings, batch_tables, gate, capture)
         self.service_binding = ServicesWiring(
             settings.get("service_binding"), services, gate, capture
         )
@@ -330,6 +333,7 @@ class HostCapabilities:
                 raise error("capability_unavailable")
         self._admit_channels()
         self.stores.admit()
+        self.tables.admit()
         if self._realtime_specs:
             if self._realtime_binding is None:
                 raise RealtimeError("capability_unavailable")
@@ -461,6 +465,7 @@ class HostCapabilities:
 
 
 __all__ = [
+    "BatchTablesBindingConfig",
     "BrowserBindingConfig",
     "Capture",
     "Context",

@@ -37,6 +37,7 @@ from tether.client import (
 )
 
 from ._audit import ObservationsAudit
+from ._entitlements import EntitledHost, SessionEntitlements
 from ._identity import Token, tether_actor
 from ._model import AliasModel, Capture
 from ._policy import Authorize, BattenPolicy, Guard, SessionActors
@@ -45,7 +46,7 @@ from ._reads import Reader
 from ._session import Held, HeldScopes, SessionClient, checked
 from ._span import AgentCall, Attributes
 from ._states import Fact, States, state_digest
-from ._tools import InvokingHost, operation_tools
+from ._tools import operation_tools
 
 
 @dataclass(frozen=True)
@@ -107,7 +108,7 @@ class AgentRuntime:
     async def open(
         cls,
         *,
-        host: InvokingHost,
+        host: EntitledHost,
         application: str,
         operations: Sequence[Operation],
         settings: object,
@@ -130,7 +131,10 @@ class AgentRuntime:
         authorize = None if authorize is None else reader.reading(authorize)
         if attributes is not None:
             attributes = reader.reading(attributes, in_turn=True)
-        actors = SessionActors()
+        actors, declared = SessionActors(), host.entitlements
+        entitlements = (
+            None if declared is None else SessionEntitlements(declared, operations)
+        )
         states = States(host, tuple(operations), facts, binding.fact_timeout_seconds)
         limits = binding.execution_limits or ExecutionLimits()
         provider = BattenProvider(
@@ -140,6 +144,7 @@ class AgentRuntime:
             capture=capture,
             guard=guard,
             authorize=authorize,
+            entitlements=entitlements,
             attributes=attributes,
             attributes_seconds=binding.fact_timeout_seconds,
             hook_seconds=limits.hook_timeout_seconds,
@@ -152,7 +157,7 @@ class AgentRuntime:
             operations={(a.id, t.name): t.operation for a in agents for t in a.tools},
         )
         scopes = HeldScopes()
-        policy = BattenPolicy(actors, guard, authorize, scopes)
+        policy = BattenPolicy(actors, guard, authorize, scopes, entitlements, capture)
         storage = binding.storage if binding.storage is not None else VolatileSettings()
         settings_ = ClientSettings(
             model=AliasModel(

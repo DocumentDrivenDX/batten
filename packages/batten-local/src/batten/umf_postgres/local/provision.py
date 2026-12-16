@@ -102,13 +102,16 @@ def create_guard_roles(connection: psycopg.Connection[Any], *, adopt: bool) -> N
             )
 
 
-def grant_runtime(connection: psycopg.Connection[Any], login: str) -> None:
-    """The runtime login may `SET ROLE` to the runner, and to the batch role the host reads
-    entitlement rows as, but inherits nothing from either."""
+def grant_runtime(
+    connection: psycopg.Connection[Any], login: str, *, entitlements: bool = False
+) -> None:
+    """The runtime login may `SET ROLE` to the runner but inherits nothing from it. With
+    `entitlements` the same holds for the batch role, as which the host reads their rows."""
+    roles = ["batten_guard_runner", *(["batten_guard_batch"] if entitlements else [])]
     connection.execute(
-        sql.SQL(
-            "GRANT batten_guard_runner, batten_guard_batch TO {} WITH INHERIT FALSE, SET TRUE"
-        ).format(sql.Identifier(login))
+        sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
+            sql.SQL(", ").join(map(sql.Identifier, roles)), sql.Identifier(login)
+        )
     )
 
 
