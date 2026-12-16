@@ -97,7 +97,7 @@ async def store(pg_server: PgServer) -> str:
 
 @asynccontextmanager
 async def desk(
-    path: Path, store: str, mode: str, stopping: float = 0
+    path: Path, store: str, mode: str, stopping: float = 0, *lose: str
 ) -> AsyncGenerator[Desk]:
     assets = path / "assets"
     assets.mkdir()
@@ -109,6 +109,7 @@ async def desk(
         str(CHILD),
         *(str(path / "data"), str(port), str(assets), store, SCHEMA, mode),
         str(stopping),
+        *lose,
         env={"PYTHONPATH": os.pathsep.join(child_path())},
         stdout=asyncio.subprocess.PIPE,
     )
@@ -197,3 +198,14 @@ async def test_ctrl_c_ends_the_host_under_streams_it_does_not_own(
     ):
         await running.interrupt()
     await cancelled_and_usable(store, running)
+
+
+@pytest.mark.parametrize("mode", ["drained", "undrained"])
+async def test_a_lost_audit_record_fails_the_exit_after_everything_is_closed(
+    tmp_path: Path, store: str, mode: str
+) -> None:
+    """`drained` raises as the server stops, `undrained` in the caller's own cleanup."""
+    async with desk(tmp_path, store, mode, 0, "lose") as running:
+        running.process.send_signal(signal.SIGINT)
+        await said(running.process, "local closed")
+        assert await asyncio.wait_for(running.process.wait(), HUNG) == 1

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import uuid
 from collections.abc import Callable, Mapping
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -448,22 +449,27 @@ class LocalRuntime:
         await server.serve()
 
     async def drain(self) -> None:
-        """End the realtime streams, then what each mount gave as its `drain`."""
-        if self._broker is not None:
-            await self._broker.aclose()
-        for drain in self._drains:
-            await drain()
+        """End the realtime streams, then what each mount gave as its `drain`. Each one runs,
+        also when another has failed."""
+        async with AsyncExitStack() as ends:
+            for drain in reversed(self._drains):
+                ends.push_async_callback(drain)
+            if self._broker is not None:
+                await self._broker.aclose()
 
     async def aclose(self) -> None:
-        await self.drain()  # open streams end before the host drains
-        if self.jobs is not None:
-            await self.jobs.aclose()
-        report = await self.host.aclose()
-        if report.state != "closed":
-            raise RuntimeError("local host still draining; resources retained")
-        await self._close_storage()
-        await self.tables.aclose()
-        await self.observations.aclose()
+        """Close everything, then raise what a mount's `drain` raised."""
+        try:
+            await self.drain()  # open streams end before the host drains
+        finally:
+            if self.jobs is not None:
+                await self.jobs.aclose()
+            report = await self.host.aclose()
+            if report.state != "closed":
+                raise RuntimeError("local host still draining; resources retained")
+            await self._close_storage()
+            await self.tables.aclose()
+            await self.observations.aclose()
 
 
 __all__ = [

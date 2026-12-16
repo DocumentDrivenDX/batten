@@ -57,6 +57,11 @@ LOOKUP_ENTRIES = (100, 10_000)
 for a follower to replay."""
 VOLATILE_ENTRIES = 1_000
 """What Tether's process-only store reads, which nothing can raise."""
+LOST = ("undelivered", "dropped_full", "dropped_bytes", "failed")
+"""Tether's counts of audit records that were not written: given up on, refused by a full queue,
+too large, and refused by the host's own capture. Tether writes a record after the step it
+describes, so a failed write fails no call and only these counts show it. A write that Tether
+cancelled is in both `undelivered` and `failed`."""
 
 
 @dataclass(frozen=True)
@@ -293,19 +298,23 @@ class AgentRuntime:
         then close the store and the observations. Raises RuntimeError when they have not
         settled in time; those two are then still in use. A later call waits again.
 
-        Also raises, once, when Tether gave up on audit records. Nothing is in use then, and a
-        later call returns, so that the caller's cleanup can go on."""
-        if await self._host.aclose():
-            return
-        # Tether's own limit passed, and its cleanup goes on in the background, or it lost
-        # audit records. `wait_closed` does not report the second.
-        settled = False
-        with suppress(TimeoutError):
-            async with asyncio.timeout(self._settle):
-                settled = await self._host.wait_closed()
-        if not settled:
-            raise RuntimeError("agent turns still ending; their resources are in use")
-        lost = self._host.audit_stats.undelivered
-        if lost and not self._loss_reported:
+        Also raises, once, when an audit record of Tether's was lost while this was open, with
+        `LOST`'s counts. Nothing is in use then, and a later call returns. A caller that closes
+        the host next does so in a `finally`, whichever error this raises."""
+        if not await self._host.aclose():
+            # Tether's own limit passed, and its cleanup goes on in the background, or it lost
+            # audit records, which `wait_closed` does not report.
+            settled = False
+            with suppress(TimeoutError):
+                async with asyncio.timeout(self._settle):
+                    settled = await self._host.wait_closed()
+            if not settled:
+                raise RuntimeError(
+                    "agent turns still ending; their resources are in use"
+                )
+        stats = self._host.audit_stats
+        lost = {name: getattr(stats, name) for name in LOST}
+        if any(lost.values()) and not self._loss_reported:
             self._loss_reported = True
-            raise RuntimeError(f"{lost} agent audit records were not written")
+            counts = " ".join(f"{name}={count}" for name, count in lost.items())
+            raise RuntimeError(f"agent audit records were lost: {counts}")

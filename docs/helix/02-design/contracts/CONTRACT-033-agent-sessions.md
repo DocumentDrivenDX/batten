@@ -254,9 +254,13 @@ re-recorded.
   `LocalRuntime.mount` adds it on the local host, with `drain=runtime.aclose` so that stopping
   the host ends its event streams and records a running turn as `cancelled`).
   `AgentRuntime.aclose` returns only when every turn has ended, and raises if that takes longer
-  than the binding's limits. It also raises, once, when Tether gave up on audit records. Nothing
-  is in use then, and a later call returns so that the host's cleanup can go on. Tether may take
-  `client_limits.shutdown_timeout_seconds`, and at least one second, for each audit write.
+  than the binding's limits. It also raises, once, when an audit record of Tether's was lost,
+  with Tether's counts: `undelivered`, `dropped_full`, `dropped_bytes` and `failed`. The last is
+  the host's own capture refusing the record. Tether writes a record after the step it describes,
+  so that refusal fails no call, and only the close reports it. Nothing is in use then, and a
+  later call returns. A caller that closes the host after the agents does so in a `finally`.
+  Tether may take `client_limits.shutdown_timeout_seconds`, and at least one second, for each
+  audit write.
   That serves:
   - `GET` and `POST /sessions`;
   - `POST /sessions/{id}/turns`;

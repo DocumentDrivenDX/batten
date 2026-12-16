@@ -3,7 +3,8 @@ a realtime channel and a route whose stream never ends.
 
 Arguments: data directory, port, assets, agent store conninfo, agent schema, `drained` to hand
 the host the agent runtime's close or `undrained` for a caller that does not, and the seconds
-the model takes to stop once it is cancelled."""
+the model takes to stop once it is cancelled. `lose` as the last one refuses the audit record
+of the turn's end."""
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from batten.agent import parse_agents
 from batten.capabilities import ModelBindingConfig
 from batten.contracts import Actor
 from batten.hosting.local import LocalRuntime, LocalSettings
+from batten.hosting.local._observations import LocalObservations
 from batten.model import AliasBinding, Budget, parse_aliases
 from batten.tether import (
     AgentRuntime,
@@ -57,6 +59,20 @@ class SilentModel:
         yield  # ty: ignore[invalid-yield]
 
 
+class Refusing:
+    """The host's observations, which refuse the record of a turn's end."""
+
+    def __init__(self, inner: LocalObservations) -> None:
+        self._inner = inner
+
+    async def capture(
+        self, actor: Actor, operation: str, invocation: str, status: str, mutation: bool
+    ) -> None:
+        if status.startswith("turn_ended"):
+            raise RuntimeError("required capture unavailable")
+        await self._inner.capture(actor, operation, invocation, status, mutation)
+
+
 async def unowned(_request: Request) -> StreamingResponse:
     async def endless() -> AsyncIterator[bytes]:
         yield b": open\n\n"
@@ -73,6 +89,7 @@ async def main(
     schema: str,
     mode: str,
     stopping: str,
+    lose: str = "",
 ) -> None:
     aliases = parse_aliases(MODEL_SETTINGS)
     models = ModelBindingConfig({
@@ -110,7 +127,7 @@ async def main(
             settings=SETTINGS,
             model=models,
             aliases=aliases,
-            capture=local.observations,
+            capture=Refusing(local.observations) if lose else local.observations,
             binding=replace(config, storage=store.storage),
             guard=declared_grants(parse_agents(SETTINGS), aliases),
             facts=FACTS,
@@ -130,10 +147,13 @@ async def main(
         try:
             await local.serve()
         finally:
-            await runtime.aclose()
-            await local.aclose()
+            try:
+                await runtime.aclose()
+            finally:
+                await local.aclose()
+                print("local closed", flush=True)
     print("closed", flush=True)
 
 
 if __name__ == "__main__":
-    asyncio.run(main(*sys.argv[1:8]))
+    asyncio.run(main(*sys.argv[1:9]))
