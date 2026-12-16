@@ -137,6 +137,7 @@ designed but not built. Nothing here is a claim about the current release.
   [SD-032](docs/helix/02-design/solution-designs/SD-032-managing-groups-and-members.md) (proposed) designs
   four UMF actions for the local host, which change the table that is its identity store. Not built.
   Changing groups in Entra ID is parked: no safe credential for it is known for a Databricks App.
+- **An application's own server as a companion.** An application's own server process can't call its host as itself on Databricks: a service principal is admitted only as a job's batch actor. [SD-023](docs/helix/02-design/solution-designs/SD-023-an-applications-own-server-as-a-companion.md) proposes a declared companion identity, served on a private socket with a token the host issues at each start, limited to the operations the release lists for it. Not built.
 - **More example apps.** Four examples exist: the approval desk, the
   declarative time tracker (`examples/time-tracker`), `examples/capability-lab`
   and `examples/permission-approval`. Twelve more were specified
