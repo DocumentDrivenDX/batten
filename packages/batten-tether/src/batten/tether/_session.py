@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import OrderedDict
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import AsyncIterator, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Literal, cast
@@ -20,12 +20,15 @@ from tether.client import (
     Actor,
     Answer,
     AuthzRequest,
+    Change,
     ClientProtocol,
     SessionInit,
     SessionStore,
     SessionSummary,
     TurnHandle,
 )
+
+from ._follow import followed
 
 Held = dict[str, tuple[str, ...]]
 KIND = re.compile(r"[a-z][a-z0-9_]{0,62}")
@@ -60,6 +63,11 @@ class SessionClient:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._client, name)
+
+    def follow(
+        self, *, session_id: str | None = None, since: int | None = None
+    ) -> AsyncIterator[Change]:
+        return followed(self._client.follow(session_id=session_id, since=since))
 
     async def send(self, session_id: str, text: str, **given: Any) -> TurnHandle:
         with _within(session_id):

@@ -16,7 +16,7 @@ from batten.entitlements import EntitlementRow
 from batten.tables.batch import BatchDeclaration
 from batten.umf_postgres import NativeBinding, UmfTableProvider, create_umf_provider
 from batten.umf_postgres.batch import UmfBatchTables
-from batten.umf_postgres.entitlement_rows import batch_subjects, read_as_batch
+from batten.umf_postgres.entitlement_rows import read_as_batch
 from opentelemetry.trace import TracerProvider
 from pgserver.postgres_server import get_server
 
@@ -126,21 +126,13 @@ class LocalTables:
         finally:
             await connection.close()
 
-    def _batch_roles(self) -> dict[str, str]:
-        """Who may run as the batch role: `batch_tables` and the entitlement reads, each
-        only when declared."""
-        return {
-            **self.batch.registry(self.metadata["bundle"]),
-            **batch_subjects(self.metadata, self._entitled),
-        }
-
     def _native(self) -> NativeBinding:
         from umf_access.unified import AsyncSession, NativeTableBinding, SessionPolicy
 
         metadata = self.metadata
         settings = SessionPolicy(
             metadata["people"],
-            self._batch_roles(),
+            self.batch.registry(metadata, self._entitled),
             metadata["bundle"]["configuration"]["schema"],
             catalog_only=True,
         )
@@ -167,6 +159,8 @@ class LocalTables:
         self, table: str, subjects: Collection[str], ids: Collection[str]
     ) -> list[EntitlementRow]:
         """Rows of the application's entitlement record, read as its batch role."""
+        if not self._entitled:  # the batch role may be there for `batch_tables` alone
+            raise RuntimeError("the application declares no entitlements")
         return await read_as_batch(self._session, self.metadata, table, subjects, ids)
 
     @property
