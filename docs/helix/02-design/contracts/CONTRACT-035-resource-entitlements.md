@@ -304,7 +304,7 @@ refuses the turn and any dispatch at once. The application's own hook is still a
      access.
    - An update that meets no visible row is `applied` with a count of 0. The operation must read
      the count.
-   - Proved on UMF 0.10.19 for `LocalTables` and `HostedTables` (`tests/relational/test_row_rules.py`).
+   - Proved on UMF 0.10.20 for `LocalTables` and `HostedTables` (`tests/relational/test_row_rules.py`).
      A `jsonb` column is guarded with its row, but no rule can look inside it, so a scope key needs
      a column of its own. The pinned table operations cannot carry a `json` field at all, and the
      install refuses one; keep the document in a text field until they can.
