@@ -228,10 +228,19 @@ case; both are checked before any directory is named. Any other declared capabil
 refuses start.
 
 `capabilities.json` may also hold `audit`, the attribute slots of each action (CONTRACT-001).
-It may also hold `entitlements` and `resources`, who may act on which record (CONTRACT-035). None
-of these is a capability or needs a binding. A deployed Databricks host refuses a release that
-carries hooks or capability settings, but it admits one whose `capabilities.json` holds only
-these.
+It may also hold `entitlements` and `resources`, who may act on which record (CONTRACT-035), and
+`companions`, the application's own servers that may call the host and the operations each may
+call (SD-023):
+
+```json
+"companions": [{"id": "studio-server", "operations": ["snapshot", "register_app"]}]
+```
+
+A companion's `id` is lowercase letters, digits and hyphens, starting with a letter, at most 63
+characters. Each operation must be one the release declares, or `snapshot`. None of these is a
+capability. A companion is served only when the operator binds it to a socket; a binding the
+release doesn't declare refuses start. A deployed Databricks host refuses a release that carries
+hooks or capability settings, but it admits one whose `capabilities.json` holds only these.
 
 Everything that can refuse the release (storage names, profile, hooks, composition) runs
 before the store is admitted to it: a refused release preserves the admitted digest,

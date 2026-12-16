@@ -20,7 +20,10 @@ ddx:
 
 # SD-023: An application's own server calling its host as a companion
 
-**Status**: Proposed. Nothing in it is built.
+**Status**: Slices 1 and 2 are built for the local host and the standalone Databricks host, and
+tested on one machine. Slice 3, the workspace run, is not done. The embedded host is unchanged: an
+application in the same process calls in directly. Section 8 lists where the build differs from
+this design.
 
 ## 1. Why
 
@@ -185,3 +188,23 @@ rate-limited, as `IngressDenials` does for the public route. The token never app
    a crash?
 3. Is one declared list of operations enough, or should a companion also be limited to reads
    unless the operator allows writes?
+
+## 8. As built
+
+- **Local host.** `batten run BUNDLE --companion ID=SOCKET` binds a companion. Its identity is the
+  fixture actor of the same id, with that actor's roles, because the local worker knows people
+  only as fixtures. Its subject is therefore `<id>`, not `companion:<id>`. A companion with no
+  fixture of its id refuses start.
+- **Databricks host, standalone.** The environment's `companions` binds each companion, and its
+  roles come from the `roles` assignments that name `companion:<id>`. A bound companion with no
+  role refuses start. `prepare_databricks_app.py` copies `companions` from the identities file
+  into the environment. The socket answers `503 unavailable` until the host has started.
+- **The embedded host** is not changed, and there is no launcher for two processes in the deploy
+  guide yet.
+- **The socket** answers `404 not_found` for any other path or method. A socket path must be
+  absolute and at most 100 bytes. A path that exists and isn't a socket refuses start; a stale
+  socket is replaced.
+- **The companion's email is empty**, so a records rule keyed on the user's email never matches
+  it. Name it by subject or role.
+- **No `--check` listing.** A declared companion the operator doesn't bind is not served, and
+  nothing lists it yet.

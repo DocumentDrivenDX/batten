@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 
 import uvicorn
-from batten.hosting.local.artifacts import DrainingServer
+from batten.hosting.local.artifacts import (
+    CompanionListener,
+    DrainingServer,
+    serve_alongside,
+)
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ._unreached import STATUS, UNREACHED, unreached
@@ -35,11 +40,13 @@ def serve(
     app: ASGIApp,
     port: int,
     drain: Callable[[], Awaitable[None]] | None = None,
+    companions: Sequence[CompanionListener] = (),
 ) -> None:
     """Serve until SIGTERM, then run `drain`, which ends the host's event streams, and wait at
     most `DRAIN_SECONDS` for the responses still open. A host that could not reach its database
     as it started leaves with status 2 and a code; any other failed start leaves with uvicorn's
-    own status, 3."""
+    own status, 3. Each bound companion (SD-023) is served on its own socket once the host has
+    started, and stops with it."""
     watched = _Watched(app)
     config = uvicorn.Config(
         watched,
@@ -52,7 +59,10 @@ def serve(
     server = DrainingServer(config, drain)
     try:
         with suppress(KeyboardInterrupt):
-            server.run()
+            if companions:
+                asyncio.run(serve_alongside(server, companions))
+            else:
+                server.run()
     except SystemExit:  # uvicorn logged why the application did not start
         if server.started or watched.failure is None:
             raise

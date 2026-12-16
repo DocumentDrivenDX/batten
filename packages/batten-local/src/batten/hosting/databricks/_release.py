@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -43,6 +44,7 @@ class Release:
     own_operations: bool = False
     jobs: frozenset[str] | None = None
     entitlements: EntitlementSettings | None = None
+    companions: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 Pins = list[dict[str, str]]
@@ -66,8 +68,8 @@ def read_release(
     pages = [pin(name, raw) for name, raw in renderer.items()]
     if tables:
         return _tables(archived, pages, approved)
-    artifact, command, title, source, grants, slots, entitled = prepare_release(
-        archived
+    artifact, command, title, source, grants, slots, entitled, companions = (
+        prepare_release(archived)
     )
     worker = bounded(directory / "worker.mjs", MAX_ARCHIVE)
     installation = bounded(directory / INSTALL_PLAN, MAX_ARCHIVE)
@@ -95,6 +97,7 @@ def read_release(
         worker,
         read_install_plan(command, installation),
         entitlements=entitled.settings,
+        companions=companions,
     )
 
 

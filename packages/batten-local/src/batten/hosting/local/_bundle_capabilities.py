@@ -21,6 +21,7 @@ from batten.storage import Limits, StorageError, StorageProvider, parse_requirem
 from batten.storage.local import create_store, initialize
 
 from ._bundle import HOOK, SETTINGS, parse_json
+from ._companions import declared_companions
 from ._operations import Slots, parse_slots
 from ._profile import load_profile
 from ._release_entitlements import ReleaseEntitlements
@@ -57,12 +58,14 @@ STORAGE_LIMITS = Limits(**{f.name: _STORAGE[f.name] for f in fields(Limits)})
 @dataclass(frozen=True)
 class BundleCapabilities:
     """What a release carries beyond the worker: hook modules, declared settings, and audit
-    attributes and entitlements, which need no binding."""
+    attributes, entitlements and companions (SD-023), which need no capability binding.
+    `companions` maps each declared companion to the operations it may call."""
 
     hooks: Mapping[str, tuple[bytes, str]]
     settings: Mapping[str, object]
     slots: Slots = field(default_factory=dict)
     entitled: ReleaseEntitlements = field(default_factory=ReleaseEntitlements)
+    companions: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
     @classmethod
     def read(
@@ -76,6 +79,7 @@ class BundleCapabilities:
         settings: Mapping[str, object] = {}
         slots: Slots = {}
         entitled = ReleaseEntitlements()
+        companions: dict[str, frozenset[str]] = {}
         if SETTINGS in files:
             parsed = parse_json(files[SETTINGS].decode("utf-8"))
             if not isinstance(parsed, dict):
@@ -83,12 +87,13 @@ class BundleCapabilities:
             settings = dict(cast(dict[str, object], parsed))
             slots = parse_slots(settings.pop("audit", {}))
             entitled = ReleaseEntitlements.take(settings)
+            companions = declared_companions(settings)
             unbound = sorted(set(settings) - BINDABLE)
             if unbound:
                 raise ValueError(
                     f"the bundled host cannot bind declared capabilities yet: {', '.join(unbound)}"
                 )
-        return cls(hooks, settings, slots, entitled)
+        return cls(hooks, settings, slots, entitled, companions)
 
     def write_hooks(
         self, root: Path, *, allow_ungated_network: bool = False
