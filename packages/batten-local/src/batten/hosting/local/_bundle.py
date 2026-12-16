@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO, cast
-from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
-from batten.contracts import ArtifactRef, Operation
+from batten.contracts import ArtifactRef, Operation, attribute_slots
+from batten.entitlements import (
+    EntitlementSettings,
+    check_operations,
+    parse_entitlements,
+)
 
-from ._grants import Grants, role_grant
+from ._grants import Grants, named_roles, role_grant
+from ._release_entitlements import parse_resource
 
 _MAX_BYTES = 4 * 1024 * 1024
 _MANIFEST = "manifest.json"
@@ -66,6 +74,7 @@ def _name(value: object) -> str:
     return value
 
 
+TABLES = "tables."  # how the table port names a command when it asks for a grant
 READ = ("statement", "none")
 WRITE = ("transaction", "caller-key-required")
 
@@ -206,14 +215,145 @@ def load_bundle(path: Path) -> Bundle:
 
 @dataclass(frozen=True)
 class TableRelease:
-    """A table-only bundle for a host that serves installed UMF tables. `grants` is the
-    manifest's `authorization`, with the meaning it has for a prepared release's actions."""
+    """A table-only bundle for a host that serves installed UMF tables. `grants` says who may
+    call each operation: the manifest's `authorization` of the table commands or, when `own`,
+    the roles of the application's own `operations`. `tables` is what the table port allows,
+    by table command. `jobs` are the own operations the batch actor may run as job functions."""
 
     artifact: ArtifactRef
     source: bytes
     title: str
     operations: tuple[Operation, ...]
     grants: Grants
+    tables: Grants
+    own: bool = False
+    jobs: frozenset[str] = frozenset()
+    entitlements: EntitlementSettings | None = None
+
+
+def _own_operations(
+    declared: object,
+) -> tuple[tuple[Operation, ...], Grants, frozenset[str]]:
+    """The manifest's `operations` (SD-012): what the application's own code answers, who may
+    call it, and which of them the batch actor may run as a job function."""
+    operations: list[Operation] = []
+    grants: Grants = {}
+    jobs: set[str] = set()
+    for item in _array(declared):
+        entry = _object(item)
+        required = {"id", "mutation", "roles"}
+        optional = {"timeout_seconds", "attributes", "resource", "job"}
+        if not required <= set(entry) <= required | optional:
+            raise ValueError("an operation needs id, mutation and roles")
+        name, mutation = _name(entry["id"]), entry["mutation"]
+        if name.startswith(TABLES):
+            raise ValueError(f"operation {name} has a name of the table port")
+        timeout = entry.get("timeout_seconds", 1)
+        if (
+            not isinstance(mutation, bool)
+            or not isinstance(entry.get("job", False), bool)
+            or isinstance(timeout, bool)
+            or not isinstance(timeout, int | float)
+            or not 0 < timeout < math.inf
+        ):
+            raise ValueError(f"operation {name} is not declared correctly")
+        operations.append(
+            Operation(
+                name,
+                mutation,
+                attributes=attribute_slots(entry.get("attributes", {})),
+                timeout_seconds=timeout if "timeout_seconds" in entry else None,
+                resource=parse_resource(entry["resource"])
+                if "resource" in entry
+                else None,
+            )
+        )
+        if roles := named_roles(entry["roles"]):  # absent: nobody may call it
+            grants[name] = roles
+        if entry.get("job", False):
+            jobs.add(name)
+    if len({operation.id for operation in operations}) != len(operations):
+        raise ValueError("an operation is declared twice")
+    return tuple(operations), grants, frozenset(jobs)
+
+
+def _entitlements(
+    declared: object, operations: tuple[Operation, ...]
+) -> EntitlementSettings | None:
+    """The manifest's `entitlements`, which must cover every `resource` (CONTRACT-035)."""
+    if declared is None:
+        if named := [o.id for o in operations if o.resource is not None]:
+            raise ValueError(
+                f"operations name a resource without entitlements: {', '.join(named)}"
+            )
+        return None
+    settings = parse_entitlements(declared)
+    check_operations(settings, {operation.id: operation for operation in operations})
+    return settings
+
+
+def with_operations(
+    raw: bytes,
+    operations: Sequence[Operation],
+    roles: Mapping[str, Collection[str]],
+    *,
+    entitlements: Mapping[str, object] | None = None,
+    jobs: Collection[str] = (),
+) -> bytes:
+    """The table-only bundle `raw` with the manifest's `operations` written from the ones the
+    application gives its local host, and from who may call each. An operation that `roles`
+    leaves out is for nobody. `entitlements` are the settings of CONTRACT-035, as the local
+    host takes them. `jobs` names the operations the batch actor may run as job functions; it
+    needs one of their roles too. `selection_kinds` is left out: these hosts take no selections."""
+    unknown = sorted(set(roles) - {operation.id for operation in operations})
+    if unknown:
+        raise ValueError(
+            f"roles name operations that are not declared: {', '.join(unknown)}"
+        )
+    strange = sorted(set(jobs) - {operation.id for operation in operations})
+    if strange:
+        raise ValueError(
+            f"job operations are not declared operations: {', '.join(strange)}"
+        )
+    if any(isinstance(held, str) for held in roles.values()):
+        raise ValueError("each operation needs a list of roles")
+    files = _archive_contents(BytesIO(raw))
+    manifest = _object(parse_json(files[_MANIFEST].decode("utf-8")))
+    manifest["operations"] = [
+        {
+            "id": operation.id,
+            "mutation": operation.mutation,
+            "roles": sorted(roles.get(operation.id, ())),
+            **(
+                {}
+                if operation.timeout_seconds is None
+                else {"timeout_seconds": operation.timeout_seconds}
+            ),
+            **(
+                {"attributes": dict(operation.attributes)}
+                if operation.attributes
+                else {}
+            ),
+            **({"job": True} if operation.id in jobs else {}),
+            **(
+                {}
+                if operation.resource is None
+                else {"resource": asdict(operation.resource)}
+            ),
+        }
+        for operation in operations
+    ]
+    manifest.pop("entitlements", None)
+    if entitlements is not None:
+        manifest["entitlements"] = dict(entitlements)
+    files[_MANIFEST] = (json.dumps(manifest, indent=2) + "\n").encode()
+    written = BytesIO()
+    with ZipFile(written, "w") as archive:
+        for name in sorted(files):  # one date, so the same release has the same digest
+            entry = ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+            archive.writestr(entry, files[name], ZIP_DEFLATED)
+    table_release(written.getvalue())
+    return written.getvalue()
 
 
 def table_release(raw: bytes) -> TableRelease:
@@ -223,7 +363,11 @@ def table_release(raw: bytes) -> TableRelease:
         raise ValueError("bundle archive exceeds size limit")
     files = _archive_contents(BytesIO(raw))
     manifest = _object(parse_json(files[_MANIFEST].decode("utf-8")))
-    declared = _object(manifest.pop("authorization", {}))
+    own = "operations" in manifest
+    if own and "authorization" in manifest:
+        raise ValueError("a bundle has operations or authorization, never both")
+    declared = manifest.pop("operations" if own else "authorization", {})
+    entitled = manifest.pop("entitlements", None) if own else None
     if (
         set(manifest) != {"format", "application"}
         or manifest["format"] != "batten.bundle/1"
@@ -238,12 +382,30 @@ def table_release(raw: bytes) -> TableRelease:
         raise ValueError("exactly one UMF module required")
     extensions = _object(_object(modules[0]).get("extensions"))
     tables = _object(extensions.get("umf.tables"))
+    title = _title(artifact, document)
+    if own:
+        operations, grants, jobs = _own_operations(declared)
+        # The application's code calls the commands as the person, under UMF's row rules.
+        commands: Grants = {
+            _name(_object(command).get("id")): None
+            for command in _array(tables.get("commands"))
+        }
+        return TableRelease(
+            artifact,
+            source,
+            title,
+            operations,
+            grants,
+            commands,
+            own=True,
+            jobs=jobs,
+            entitlements=_entitlements(entitled, operations),
+        )
     operations = _operations(tables, frozenset({"insert", "update", "delete"}))
-    if not set(declared) <= {operation.id for operation in operations}:
+    authorization = _object(declared)
+    if not set(authorization) <= {operation.id for operation in operations}:
         raise ValueError(
             "authorization names an operation the release does not declare"
         )
-    grants: Grants = {name: role_grant(value) for name, value in declared.items()}
-    return TableRelease(
-        artifact, source, _title(artifact, document), operations, grants
-    )
+    allowed: Grants = {n: role_grant(value) for n, value in authorization.items()}
+    return TableRelease(artifact, source, title, operations, allowed, allowed)
