@@ -134,8 +134,17 @@ def test_entitlements_need_the_operators_grant(
             argv = ["bundle", "deployment", "--login", login, "--grant-batch", *more]
             return _data_commands.tables_command(argv, lambda *_: admitted)
 
-        assert grant(APP, "--install") == 2
-        assert "--grant-batch runs alone" in capsys.readouterr().out
+        for more in (
+            ["--install"],
+            ["--plan"],
+            ["--adopt-roles"],
+            ["--previous-model", "old.json"],
+            ["--expected-head", "a" * 64],
+        ):
+            assert grant(APP, *more) == 2
+            assert "--grant-batch runs alone" in capsys.readouterr().out
+        with pytest.raises(ValueError, match="--grant-batch"):
+            asyncio.run(rows(True))  # nothing was granted
         assert grant("absent_login") == 2  # the server's own text would name the roles
         assert "".join(capsys.readouterr()) == (
             "tables-migrate refused: batch_grant_refused (SQLSTATE 42704)\n"
