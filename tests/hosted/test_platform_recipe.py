@@ -107,9 +107,15 @@ def test_the_documented_order_installs_tables_beside_pgvector(
         "toleratedGrantees": [ADMIN, GATEWAY, READER],
         "toleratedExtensions": ["vector"],
     }
-    for number, missing in enumerate(lists):
+    refused = {
+        "toleratedFunctions": "external-authority-present",
+        "toleratedGrantees": "privilege-mismatch",
+        "toleratedExtensions": "external-authority-present",
+    }
+    for missing, reason in refused.items():
         fewer = {key: names for key, names in lists.items() if key != missing}
-        assert tables(*prepare(tmp_path / str(number), fewer)) == 2
+        assert tables(*prepare(tmp_path / missing, fewer)) == 2
+        assert capsys.readouterr().out.strip() == f"tables-migrate refused: {reason}"
     assert tables(*prepare(tmp_path / "all", lists)) == 0
     assert tables("--grant-batch") == 0
     assert command.stores_migrate_command(stores) == 0

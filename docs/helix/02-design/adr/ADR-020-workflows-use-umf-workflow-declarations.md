@@ -68,7 +68,7 @@ That is Batten's position exactly: UMF declares, Batten runs it under the operat
    effects (action identity, revision pin, durable intent, outcomes) rather than invent a second
    effect language. Each bound effect is a permission request in the ledger, as in CONTRACT-030.
 4. **Pin UMF 0.10.13 or later.** Done: `umf-core`, `umf-codegen` and `umf-access` are pinned at
-   0.10.20.
+   0.10.21.
 
 ## Fit with the reference application, and what is unverified
 
