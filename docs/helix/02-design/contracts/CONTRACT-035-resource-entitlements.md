@@ -281,13 +281,14 @@ and any dispatch, any new turn and any other read at once.
 **The result of a turn.** `TurnHandle.result()` waits for the turn and then asks many read gates
 from outside it. The gates of one call may reuse a decision under the same rules. Each call starts
 with nothing and shares nothing with the turn, with a stream or with another call. A call that
-waited one second or more decides again after the wait. A revoked row therefore refuses a call that is already
-running at its first gate one second or more later, and a new call at once.
+waited one second or more decides again after the wait. A revoked row therefore refuses a call that
+is already running at its first gate one second or more later, and a new call at once.
 
 **A follower's stream.** Tether asks several read gates for every event it shows a person who
 follows a session, so those gates may reuse a decision:
 - only for `read_session`, asked for an in-process `follow` or the `/events` route. It shares
-  nothing with a turn, and every dispatch and every other read decides again each time;
+  nothing with a turn or with a read of its result. Every dispatch decides again each time, and so
+  does every read other than these three;
 - only an allowed decision. A refusal or `entitlement_unavailable` is never reused;
 - for less than one second from when the decision was asked. Reusing it does not extend it;
 - for the same actor, session, held resource and stream. A new stream starts with nothing.

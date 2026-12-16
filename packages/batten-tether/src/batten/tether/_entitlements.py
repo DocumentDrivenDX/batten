@@ -3,8 +3,9 @@
 When the host declares `batten.entitlements`, batten asks its `decide` ahead of the
 application's own hook: at every gate, whether the person still holds every resource the session
 is about; at dispatch, also whether the record the call names is one of those resources or lies
-below one, and whether the person may act on it. The gates of one turn, of one
-read of its result and of one follower's stream may reuse an allowed answer for one second. A dispatch always asks."""
+below one, and whether the person may act on it. The gates of one turn, of one read of its
+result and of one follower's stream may reuse an allowed answer for one second. A dispatch
+always asks."""
 
 from __future__ import annotations
 

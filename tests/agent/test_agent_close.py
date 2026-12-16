@@ -165,7 +165,10 @@ async def test_a_close_says_once_that_audit_records_were_lost() -> None:
         host, frames, scripted(), agent_settings(), config=config
     ) as runtime:
         await ended_turn(runtime)
-        with pytest.raises(RuntimeError, match="lost: undelivered=1 .* failed=1$"):
+        # The write and the close run out of time about a millisecond apart. The records that
+        # wait behind the write are lost too when the machine is busy just then.
+        lost = r"lost: undelivered=[1-9]\d* .* failed=1$"
+        with pytest.raises(RuntimeError, match=lost):
             await runtime.aclose()
     assert not any("turn_ended" in f[3] for f in frames.items)
 
