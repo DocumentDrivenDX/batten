@@ -5,7 +5,7 @@ record holds and who can see it."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Collection, Sequence
+from collections.abc import AsyncGenerator, Callable, Collection, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
 
@@ -73,6 +73,7 @@ class Application:
         self.frames: list[tuple[str, str, AuditFacts]] = []
         self.rows_error: Exception | None = None
         self.answer: OperationOutcome | None = None
+        self.on_locate: Callable[[], None] | None = None
 
     async def check(self, actor: Actor, operation: str) -> bool:
         return operation not in self.denied
@@ -100,6 +101,8 @@ class Application:
         if call.operation != "locate":
             self.ran.append(call)
             return OperationOutcome("succeeded", call.key or "", {})
+        if self.on_locate is not None:
+            self.on_locate()
         id = call.inputs["id"]
         self.resolved.append((call.actor.subject, id))
         if self.answer is not None:

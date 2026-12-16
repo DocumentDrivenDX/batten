@@ -337,6 +337,42 @@ A client that sends a W3C `traceparent` header joins its own trace to these reco
 header is never used as identity. Requests to your declared connections and to model providers
 carry a `traceparent` of their own, so a service that records it can be matched to the call.
 
+### Let an agent take longer turns
+
+Tether reads a turn's result from its stored entries, at most `max_lookup_entries` of them: 2,000
+unless you set it. That fits the default `max_steps` with one tool call in each step. A turn
+past that does its work, but the API answers 500 when its result is read. Each step stores more
+entries than the one before. With one tool call in each step, measured on a small fabricated turn:
+
+| Steps with a tool call | Entries | Bytes |
+| --- | --- | --- |
+| 13 | 899 | 0.35 MB |
+| 14 | 1,008 | 0.39 MB |
+| 19 (the default `max_steps` of 20) | 1,643 | 0.62 MB |
+| 19, two calls in each step | 2,327 | 0.85 MB |
+| 19, three calls in each step | 3,011 | 1.09 MB |
+| 40 | 5,948 | 2.1 MB |
+
+Raise it in the operator's binding, up to 10,000:
+
+```python
+ClientLimits(max_lookup_entries=3_000, max_read_bytes=2 * 1024 * 1024)
+```
+
+Batten raises nothing else with it, so check these too:
+
+- `client_limits.max_read_bytes` bounds the bytes of the same read (1 MiB in Tether). Entries about as
+  small as those above reach it near 2,700, and near 2,400 when names and ids are long. The
+  messages of the result, tool results included, must fit in the same number of bytes. The store reads at most 4 MiB at once, whatever you set.
+- A follower can replay the last 10,000 changes of a person, across their sessions. A turn makes nearly
+  one change for each entry, so a follower that reconnects late in a very long turn may have to
+  read the session again.
+- `max_steps`, the model's context size and the alias's token budget still end a turn at their
+  own limits.
+
+On a host you compose yourself, give the store the same limits:
+`agent_store(conninfo, client_limits=binding.client_limits)`.
+
 ## Choose execution placement separately
 
 The design distinguishes in-process execution, child processes and remote workers. Each selected provider must support its placement; a mismatch refuses instead of silently relocating work.
@@ -471,7 +507,8 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   what the provisioner may do as codes; `--create-login-role CLIENT_ID` makes the service
   principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
-  to `batten_guard_runner` and `batten_guard_batch` but inherits nothing from either.
+  to `batten_guard_runner` but inherits nothing from it. The same holds for `batten_guard_batch`
+  when the release declares entitlements, and only then.
 - **Agent sessions.** `"agent": {"schema": "batten_agent"}` in the stores binding's settings keeps
   Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
   `tether` extra. The host opens it at start, refuses one that is missing or at another revision,
@@ -515,7 +552,9 @@ deployment pins the whole bundle by digest, so a grant can come only from a new 
 is not accepted here, because no worker would decide it.
 
 1. Prepare with `scripts/prepare_databricks_app.py`, and the `batten.umf_postgres.hosted` binding in
-   the host document.
+   the host document. Preparation prints the deployment's digest. Set `BATTEN_ENVIRONMENT_SHA256` to
+   it and `BATTEN_POSTGRES_RESOURCE` to the resource you gave preparation, for the commands below
+   and for the host. Each refuses a deployment that does not match.
 2. Run `stores-migrate` when the deployment has a stores binding. Do this first: it closes the
    functions of pgvector, which would stop the next step.
 3. Run `tables-migrate --install` (above). The keys of `people` are the subjects the host gives

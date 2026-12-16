@@ -312,7 +312,8 @@ class Host:
                 self.services.observations.scope(call.actor, operation.id, invocation),
             )
             if failure is not None:
-                return failure
+                # A scope that ended while the check read is what refused its reads.
+                return self._scope_limits(call)[1] or failure
         if self.state != "running" or not self.admitted:
             return "denied", "not_admitted"
         return self._full()
