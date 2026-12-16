@@ -121,7 +121,7 @@ cannot tell which record the call is about. It can therefore reach records outsi
 `authorize` hook.
 
 A running turn asks about each of the session's resources once a second at most, not at every
-gate, and so does the stream of a person who is following the session. After a row is revoked, the
-turn may therefore go on, and the person may go on seeing it, for up to one second. A tool call
-always asks again, so it is refused at once, and so are a new turn and any other read. Your
-`authorize` hook is still asked at every gate.
+gate, and so do one `result()` call on the turn and the stream of a person who is following the
+session. After a row is revoked, the turn may therefore go on, and the person may go on seeing it,
+for up to one second. A tool call always asks again, so it is refused at once, and so are a new
+turn, a new `result()` call and any other read. Your `authorize` hook is still asked at every gate.

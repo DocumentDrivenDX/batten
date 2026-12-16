@@ -232,12 +232,13 @@ async def test_a_turn_is_refused_at_its_first_gate_a_second_after_a_revocation(
     world.on_hook = revoke
     async with world.stored() as (runtime, _):
         session = await runtime.start_session(ADA, AGENT, A)
-        turn = await runtime.client(ADA).send(session, "hello")
-        with pytest.raises(ExecutionDenied, match="policy_denied"):
-            await turn.result()
+        await runtime.client(ADA).send(session, "hello")
+        async with asyncio.timeout(5):  # nothing but the turn asks a gate meanwhile
+            while len(world.model.requests) < 2 and not world.refusals(GATE):
+                await asyncio.sleep(0)
+        assert len(world.model.requests) == steps
         with pytest.raises(ExecutionDenied, match="policy_denied"):
             await runtime.client(ADA).send(session, "again")  # a new turn starts empty
-    assert len(world.model.requests) == steps
     assert world.refusals(GATE)[0].startswith("not_entitled gate=")
 
 

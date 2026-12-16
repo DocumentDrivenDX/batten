@@ -2,8 +2,8 @@
 
 Tether asks several read gates for every piece of streamed text a follower is shown, and each
 would resolve and decide every held resource again. A stream therefore keeps what it was allowed
-for one second (CONTRACT-035). A turn keeps its own answers in the same way, in a `Reuse` that
-no stream sees (`_session.py`). A dispatch reuses nothing.
+for one second (CONTRACT-035). A turn, and a read of its result, keep their own answers in
+the same way, each in a `Reuse` that no stream sees (`_session.py`). A dispatch reuses nothing.
 
 Those gates are asked up to four times for each event. Every one is still asked and a refusal is
 recorded as any other, but an allowed one writes nothing. The stream writes one row as it opens
@@ -40,7 +40,7 @@ Record = Callable[[HostActor, str, str | None, str], Awaitable[None]]
 
 
 class Reuse:
-    """What one stream or turn was allowed, and when each question was asked. Never a
+    """What one stream, turn or read of a result was allowed, and when each question was asked. Never a
     refusal."""
 
     def __init__(self) -> None:

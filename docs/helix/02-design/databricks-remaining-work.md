@@ -313,5 +313,6 @@ named.
 ### Decisions
 
 Answered since section 4 was written: a follower's read gates may reuse an allowed decision for
-one second (#116), and so may a turn's own gates (#169); UMF 0.10.20 could be published. Still open: 1 to 5 of section 4, the Tether
-0.4.0 tag, and the answer a job may get about a person.
+one second (#116), and so may a turn's own gates (#169) and those of one read of its
+result; UMF 0.10.20 could be published. Still open: 1 to 5 of section 4, the Tether 0.4.0 tag, and
+the answer a job may get about a person.
