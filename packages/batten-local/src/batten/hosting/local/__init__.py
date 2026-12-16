@@ -144,6 +144,7 @@ class LocalSettings:
     max_sessions: int
     session_ttl_seconds: float
     max_operation_seconds: float | None = None
+    max_job_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if any(
@@ -256,6 +257,7 @@ class LocalRuntime:
                 settings.timeout_seconds,
                 pins,
                 settings.max_operation_seconds,
+                settings.max_job_seconds,
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
             self._entitlements(),
