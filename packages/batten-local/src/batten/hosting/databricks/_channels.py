@@ -22,12 +22,13 @@ def profile_of(command: PreparedCommand) -> str:
 
 def declared_settings(
     extras: Mapping[str, dict[str, Any]],
-    command: PreparedCommand,
+    command: PreparedCommand | None,
     stores: StoresPlan | None,
 ) -> dict[str, object]:
     """The declared capability settings, after checking the worker's channels against them."""
     settings = {name: entry["settings"][name] for name, entry in extras.items()}
-    _check_channels(command.value.get("channels") or {}, settings, stores)
+    if command is not None:
+        _check_channels(command.value.get("channels") or {}, settings, stores)
     return settings
 
 

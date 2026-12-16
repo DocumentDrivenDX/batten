@@ -11,14 +11,15 @@ from collections.abc import (
     Sequence,
 )
 from contextlib import asynccontextmanager
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from batten.entitlements import EntitlementRow
 from batten.tether import AgentRequest, AgentRuntime, HostAuthenticator, mount_api
-from batten.tether._follow import streaming
+from batten.tether._follow import reuse_for, streaming
 from entitled import ADA
-from starlette.routing import Router
+from starlette.routing import Mount, Router
 from test_session_entitlements import AGENT, GATE, REFUSAL, A, World, change
 from tether.client import Change, ExecutionDenied, ProvidedStorage, SessionPatch
 from tether.client.testing import fabricated_storage
@@ -277,3 +278,31 @@ async def test_the_event_route_reuses_for_its_own_stream_only(clock: Clock) -> N
         finally:
             stream.cancel()
             await asyncio.gather(stream, return_exceptions=True)
+
+
+@pytest.mark.parametrize(
+    ("path", "reuses"),
+    [
+        ("events", True),
+        ("sessions/by-ref/x/agent/events", False),
+        ("sessions/events", False),
+        ("events/", False),
+    ],
+)
+@pytest.mark.parametrize("above", ["", "/apps/desk"])
+async def test_only_the_event_route_is_a_stream(
+    monkeypatch: pytest.MonkeyPatch, path: str, reuses: bool, above: str
+) -> None:
+    found: list[bool] = []
+    gate = cast(Any, SimpleNamespace(action="read_session"))
+
+    async def tether(*_: Any) -> None:
+        found.append(reuse_for(gate) is not None)
+
+    monkeypatch.setattr("batten.tether._api.create_api", lambda **_: tether)
+    runtime = cast(AgentRuntime, SimpleNamespace(clients=None))
+    api = mount_api(runtime, HostAuthenticator(lambda _: ADA), origin=ORIGIN)
+    wire = Wire(Router([Mount(above, routes=[api])]), path)
+    wire.scope["path"] = above + wire.scope["path"]
+    await wire.run()
+    assert found == [reuses]

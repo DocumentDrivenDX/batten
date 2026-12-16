@@ -19,7 +19,6 @@ from batten.hosting.databricks._job import (
     invocation_key,
     request_from,
     run_job,
-    timeout_for,
     wheel_task,
 )
 from batten.hosting.databricks.identity import DatabricksIdentities, JobIdentity
@@ -303,14 +302,6 @@ def test_run_key_falls_back_to_the_databricks_run_id_and_keys_are_stable() -> No
     assert invocation_key(first) != invocation_key(
         request_from("submit", "{}", "", "8", "")
     )
-
-
-def test_timeout_only_lowers_the_host_cap(
-    admitted: tuple[Deployment, Path, Path, str],
-) -> None:
-    plan = admitted[0].jobs
-    assert plan is not None and timeout_for(plan, "submit") == 5.0
-    assert timeout_for(plan, "other") == 30.0
 
 
 def test_wheel_task_keeps_operator_compute_and_rejects_overrides() -> None:

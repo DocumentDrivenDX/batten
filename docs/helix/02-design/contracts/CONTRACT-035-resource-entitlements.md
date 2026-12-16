@@ -39,7 +39,9 @@ ddx:
 **Status**: Built. The declaration, the rows, `decide`, the check in `Host.invoke` and conformance
 cases 1 to 5 and 8 to 11 are tested on local PostgreSQL 18, on the local hosts and on the
 standalone and embedded Databricks hosts. The binding to agent sessions, with cases 6 and 7, is
-tested with rows in memory. None of it has run on a workspace.
+tested with rows in memory. An application can declare the row-level backstop of rule 6 in its UMF
+model and keep it current while it runs (`batch_tables`), tested on `LocalTables` and
+`HostedTables`. None of it has run on a workspace.
 
 ## Purpose
 
@@ -117,7 +119,7 @@ call of its own.
 | Answer | Meaning |
 | --- | --- |
 | `succeeded` with `id`, and `parent_id` when the kind has a parent | The record. `parent_id` is null for a record with no parent; leaving it out refuses `entitlement_unavailable`, because an exclusion on the parent would be missed. An `id` that differs from the one asked for refuses `not_entitled` |
-| `not_found` or `denied` | `not_entitled`. This also holds for a parent the caller cannot read |
+| `not_found` or `denied` | `not_entitled`. This also holds for a parent the caller cannot read, when that parent's kind has a parent of its own. A top container reached as a parent is not resolved, because nothing above it could exclude the caller, so whether the caller can read it does not matter |
 | Anything else | `entitlement_unavailable` |
 
 **Where it is declared.**
@@ -147,9 +149,9 @@ batch actor; people never read it directly.
 The columns have these names. The record's policy must let the batch role `select`, and the login
 of a hosted database must be allowed to `SET ROLE` to that role. For UMF tables no install grants
 it: an operator runs `tables-migrate --grant-batch` once, and a host that declares entitlements does
-not start without it. Provisioning a prepared release grants it for the worker's own batch role. In
-a prepared release the worker reads every record as one role, so its own code must not return these
-rows to a person.
+not start without it. Provisioning a prepared release grants it for the worker's own batch role,
+and only when the release declares entitlements. In a prepared release the worker reads every
+record as one role, so its own code must not return these rows to a person.
 
 A row that names an undeclared kind, action or effect refuses each call it might apply to with
 `entitlement_unavailable`, because it may be an exclusion with a misspelled name. Check constraints
@@ -289,6 +291,17 @@ refuses the turn and any dispatch at once. The application's own hook is still a
      group row would readmit a member who is excluded.
    - The person needs `select` on their own access rows, because PostgreSQL applies the access
      record's policy inside the rule. Only the batch identity writes it.
+   - The application writes it while it runs. It lists the table commands in the capability
+     setting `batch_tables` (`{"writes": [...], "reads": [...]}`), and a hook runs them with
+     `context.batch_tables()`. A listed write is refused to every caller of the table port, so
+     a person's call never reaches it. A listed read stays available there, and runs as the
+     person under their own row rules, never as the batch identity. An unlisted command
+     never runs as the batch identity. Each use and each refusal is recorded as
+     `tables:batch:<command>` under the caller whose operation ran the hook. The next read sees
+     the change.
+   - The batch write commits apart from the operation's own write. To stay closed when one of
+     them fails, remove access before recording an exclusion, and record a grant before adding
+     access.
    - An update that meets no visible row is `applied` with a count of 0. The operation must read
      the count.
    - Proved on UMF 0.10.20 for `LocalTables` and `HostedTables` (`tests/relational/test_row_rules.py`).

@@ -18,6 +18,7 @@ from batten.asgi import (
     transfer_route,
 )
 from batten.capabilities import (
+    BatchTablesBindingConfig,
     BrowserBindingConfig,
     EgressBinding,
     GovernedBindingConfig,
@@ -54,6 +55,7 @@ from batten.realtime.sse import audit_to, events_route
 from batten.runtime import create_host
 from batten.storage import StorageProvider
 from batten.tables import TablePort
+from batten.tables.batch import parse_batch_tables
 from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initialize
 from starlette.applications import Starlette
 from starlette.routing import BaseRoute
@@ -144,6 +146,7 @@ class LocalSettings:
     max_sessions: int
     session_ttl_seconds: float
     max_operation_seconds: float | None = None
+    max_job_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if any(
@@ -203,11 +206,14 @@ class LocalRuntime:
             application.artifact.id,
             timeout_ms=int(settings.timeout_seconds * 1000),
         )
+        declared = application.capability_settings.get("batch_tables")
+        batch = None if declared is None else parse_batch_tables(declared)
         self.tables = LocalTables(
             settings.data,
             application.model,
             self.identities,
             self.observations.provider,
+            batch,
             entitlements=self._entitled is not None,
         )
         subjects = {
@@ -237,6 +243,7 @@ class LocalRuntime:
                 permissions=application.permissions,
                 browser=self._browser_binding(),
                 storage=application.storage,
+                batch_tables=BatchTablesBindingConfig(self.tables.batch),
             ),
             execution,
             application.hooks,
@@ -256,6 +263,7 @@ class LocalRuntime:
                 settings.timeout_seconds,
                 pins,
                 settings.max_operation_seconds,
+                settings.max_job_seconds,
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
             self._entitlements(),

@@ -59,6 +59,19 @@ requires a key. An unconfirmed mutation is uncertain and an unconfirmed read is
 unavailable. Hosts may reuse this adapter with any provider that implements the
 port and the table result envelope.
 
+### Authorization of table operations
+
+The manifest of a `batten.bundle/1` release may hold `authorization`, a map from a declared table
+operation to `{"kind": "roles", "roles": [...]}`. Only a caller who holds one of the roles passes. An
+operation with no entry is refused for everyone, and an absent or empty map allows nothing. A
+`policy` entry, an empty role list and an operation the model does not declare refuse the release.
+The map is in the manifest because the application's owner publishes that and the operator pins the
+bundle by digest: an operator cannot add a grant to a deployment.
+
+The Databricks hosts read it when they serve installed UMF tables (CONTRACT-001). They accept
+several tables and the kinds read, insert, update and delete. The local runner above does not read
+it and refuses a manifest that holds it.
+
 ## Lifecycle and verification
 
 The optional local package supplies `batten run FILE`. Startup requires an
