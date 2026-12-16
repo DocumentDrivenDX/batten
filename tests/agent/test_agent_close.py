@@ -1,9 +1,11 @@
-"""What closing the agents says about audit records that were not written."""
+"""CONTRACT-033: `AgentRuntime.aclose` ends the turns, then writes the frames they left, and
+raises one error that names everything that went wrong."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import replace
 
 import pytest
@@ -19,10 +21,112 @@ from batten.contracts import Actor
 from batten.tether import AgentCall, AgentRuntime, _audit
 from batten.tether._runtime import LOST
 from test_agent_sessions import Stubborn
-from tether.client import ClientHost, DeliveryStats, ModelResponse
+from tether.client import (
+    ClientHost,
+    DeliveryStats,
+    ModelPort,
+    ModelRequest,
+    ModelResponse,
+    StreamItem,
+)
 from tether.models.testing import ScriptedModel
 
 ALEX = Actor("alex", "cookie-a")
+TURN = "agent:turn:desk-assistant"
+
+
+class HeldLog(Frames):
+    """A log that takes a turn's frames only once `open` is set, and then slowly."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.open = asyncio.Event()
+
+    async def capture(
+        self, actor: Actor, operation: str, invocation: str, status: str, mutation: bool
+    ) -> None:
+        if operation == TURN:
+            await self.open.wait()
+            await asyncio.sleep(0.05)
+        await super().capture(actor, operation, invocation, status, mutation)
+
+
+class Endless:
+    """A model whose call ends only when it is cancelled."""
+
+    provider = "fabricated-endless"
+
+    def __init__(self) -> None:
+        self.running = asyncio.Event()
+
+    async def stream(self, request: ModelRequest) -> AsyncIterator[StreamItem]:
+        self.running.set()
+        await asyncio.Event().wait()
+        yield  # ty: ignore[invalid-yield]
+
+
+async def described(call: AgentCall) -> Mapping[str, object]:
+    """With attributes, Tether's frames wait in the background to be written."""
+    return {"area": "fabricated"}
+
+
+@asynccontextmanager
+async def opened(log: HeldLog, model: ModelPort) -> AsyncGenerator[AgentRuntime]:
+    host = await desk_host(Desk(), log, ["alex"])
+    async with agent_runtime(
+        host, log, model, agent_settings(), attributes=described
+    ) as runtime:
+        yield runtime
+
+
+async def ended_turn(runtime: AgentRuntime) -> None:
+    client = runtime.client(ALEX)
+    session = await client.create(spec="desk-assistant")
+    result = await (await client.send(session.id, "fabricated question")).result()
+    assert result.stop_reason == "final"
+
+
+def scripted() -> ScriptedModel:
+    return ScriptedModel([ModelResponse(content="Done.", finish_reason="stop")])
+
+
+async def test_frames_still_unwritten_at_close_are_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("batten.tether._audit.CLOSE_SECONDS", 0.0)
+    log = HeldLog()
+    async with opened(log, scripted()) as runtime:
+        await ended_turn(runtime)
+        with monkeypatch.context() as short:
+            short.setattr(runtime._audit, "_seconds", 0.01)
+            with pytest.raises(RuntimeError) as late:
+                await runtime.aclose()
+        assert str(late.value) == "agent frames still being written; the log is in use"
+        assert not log.of(TURN)
+        log.open.set()
+
+
+async def test_a_close_writes_the_waiting_frames_of_turns_that_ended() -> None:
+    log = HeldLog()
+    async with opened(log, scripted()) as runtime:
+        await ended_turn(runtime)
+        assert not log.of(TURN)
+        log.open.set()
+        await runtime.aclose()
+        assert "stop_reason=final" in log.of(TURN)[-1][3]
+
+
+async def test_a_close_ends_the_turns_before_it_writes_the_frames() -> None:
+    """The frame of a turn's end exists only once the close has ended the turn."""
+    log, model = HeldLog(), Endless()
+    log.open.set()
+    async with opened(log, model) as runtime:
+        client = runtime.client(ALEX)
+        session = await client.create(spec="desk-assistant")
+        await client.send(session.id, "fabricated question")
+        await model.running.wait()
+        await runtime.aclose()
+        assert "stop_reason=cancelled" in log.of(TURN)[-1][3]
 
 
 class SlowFrames(Frames):
@@ -51,24 +155,16 @@ class RefusingFrames(Frames):
         await super().capture(actor, operation, invocation, status, mutation)
 
 
-async def one_turn(runtime: AgentRuntime) -> None:
-    client = runtime.client(ALEX)
-    session = await client.create(spec="desk-assistant")
-    result = await (await client.send(session.id, "What waits?")).result()
-    assert result.stop_reason == "final"
-
-
 async def test_a_close_says_once_that_audit_records_were_lost() -> None:
     """The resources are free by then, so a later close lets the caller's cleanup go on."""
     frames, config = SlowFrames(3600), binding()
     limits = config.client_limits.model_copy(update={"shutdown_timeout_seconds": 1})
     config = replace(config, client_limits=limits)
     host = await desk_host(Desk(), frames, ["alex"])
-    model = ScriptedModel([ModelResponse(content="Done.", finish_reason="stop")])
     async with agent_runtime(
-        host, frames, model, agent_settings(), config=config
+        host, frames, scripted(), agent_settings(), config=config
     ) as runtime:
-        await one_turn(runtime)
+        await ended_turn(runtime)
         with pytest.raises(RuntimeError, match="lost: undelivered=1 .* failed=1$"):
             await runtime.aclose()
     assert not any("turn_ended" in f[3] for f in frames.items)
@@ -77,9 +173,8 @@ async def test_a_close_says_once_that_audit_records_were_lost() -> None:
 async def test_a_record_the_host_refused_fails_no_call_so_the_close_says_it() -> None:
     frames = RefusingFrames()
     host = await desk_host(Desk(), frames, ["alex"])
-    model = ScriptedModel([ModelResponse(content="Done.", finish_reason="stop")])
-    async with agent_runtime(host, frames, model, agent_settings()) as runtime:
-        await one_turn(runtime)
+    async with agent_runtime(host, frames, scripted(), agent_settings()) as runtime:
+        await ended_turn(runtime)
         with pytest.raises(RuntimeError, match="lost: undelivered=0 .* failed=1$"):
             await runtime.aclose()
 
@@ -101,10 +196,9 @@ async def test_every_way_a_record_is_lost_is_counted(
 async def test_an_audit_write_may_take_longer_than_tethers_own_second() -> None:
     frames = SlowFrames(1.5)
     host = await desk_host(Desk(), frames, ["alex"])
-    model = ScriptedModel([ModelResponse(content="Done.", finish_reason="stop")])
-    async with agent_runtime(host, frames, model, agent_settings()) as runtime:
-        await one_turn(runtime)
-    assert "turn_ended" in frames.of("agent:turn:desk-assistant")[-1][3]
+    async with agent_runtime(host, frames, scripted(), agent_settings()) as runtime:
+        await ended_turn(runtime)
+    assert "turn_ended" in frames.of(TURN)[-1][3]
 
 
 class HeldFrames(Frames):
@@ -127,10 +221,6 @@ class HeldFrames(Frames):
         await super().capture(actor, operation, invocation, status, mutation)
 
 
-async def area(_asked: AgentCall) -> Mapping[str, object]:
-    return {"area": "A-1"}
-
-
 async def test_one_error_names_everything_that_went_wrong(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -147,7 +237,7 @@ async def test_one_error_names_everything_that_went_wrong(
     )
     host = await desk_host(Desk(), frames, ["alex"])
     async with agent_runtime(
-        host, frames, model, agent_settings(), config=config, attributes=area
+        host, frames, model, agent_settings(), config=config, attributes=described
     ) as runtime:
         client = runtime.client(ALEX)
         session = await client.create(spec="desk-assistant")
@@ -165,4 +255,4 @@ async def test_one_error_names_everything_that_went_wrong(
         runtime._settle = 60
         monkeypatch.setattr(_audit, "CLOSE_SECONDS", 60.0)
         await runtime.aclose()  # everything has ended, and the loss was already raised
-    assert "stop_reason=cancelled" in frames.of("agent:turn:desk-assistant")[-1][3]
+    assert "stop_reason=cancelled" in frames.of(TURN)[-1][3]
