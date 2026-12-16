@@ -41,7 +41,9 @@ cases 1 to 5 and 8 to 11 are tested on local PostgreSQL 18, on the local hosts a
 standalone and embedded Databricks hosts. The binding to agent sessions, with cases 6 and 7, is
 tested with rows in memory. An application can declare the row-level backstop of rule 6 in its UMF
 model and keep it current while it runs (`batch_tables`), tested on `LocalTables` and
-`HostedTables`. None of it has run on a workspace.
+`HostedTables`. None of it has run on a workspace. A release of an application's own operations
+declares them in its manifest
+([SD-012](../solution-designs/SD-012-application-operations-on-databricks.md)).
 
 ## Purpose
 
@@ -271,6 +273,7 @@ follows a session, so those gates may reuse a decision:
 
 A revoked row therefore ends a follower's stream at its first event one second or more later, and
 refuses the turn and any dispatch at once. The application's own hook is still asked at every gate.
+What the stream records is in [CONTRACT-033](CONTRACT-033-agent-sessions.md#audit).
 
 ### Rules
 

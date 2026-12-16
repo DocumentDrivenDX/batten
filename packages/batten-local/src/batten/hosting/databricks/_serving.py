@@ -17,7 +17,6 @@ from batten.postgres import StoreFamily
 from batten.postgres.permissions import LedgerKeys
 from batten.runtime import Host, create_host
 from batten.umf_postgres.hosted import HostedConnection, connected
-from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 from starlette.routing import BaseRoute
 
 from ._agent_store import opened_agent_store
@@ -33,7 +32,7 @@ from ._capabilities import (
 from ._composition import hosted_composition
 from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment
-from ._stage import stage, stage_tables
+from ._stage import check_execution, entitlement_source, stage, stage_tables
 from ._stores import durable_audit, store_family, with_settings
 from .identity import DatabricksIdentities
 
@@ -160,6 +159,8 @@ class Serving:
         self.bindings = effective_bindings(deployment, bindings, authors)
         check_bindings(deployment, self.bindings)
         check_agents(deployment, self.bindings)
+        self._own = None if self.bindings is None else self.bindings.execution
+        check_execution(deployment, self._own)
         if deployment.entitlements is not None and not identities.verifies_tokens:
             raise ValueError("entitlements need token verification to read groups")
         self._database, self._audit = database, audit
@@ -172,7 +173,7 @@ class Serving:
     ) -> AbstractContextManager[tuple[Execution, Path]]:
         if self._material is not None and self.deployment.data.tables:
             return stage_tables(
-                self.deployment, hosted, self.identities, self._material
+                self.deployment, hosted, self.identities, self._material, self._own
             )
         return stage(self.deployment, hosted, self.identities.effective_people)
 
@@ -231,8 +232,8 @@ class Serving:
                             limits.timeout_seconds,
                         ),
                         HostServices(self.identities, log, execution, "owned"),
-                        worker_entitlements(
-                            deployment.entitlements, provider, self.identities.groups
+                        entitlement_source(
+                            deployment, provider, self.identities.groups
                         ),
                     )
                     gate.bind(host)

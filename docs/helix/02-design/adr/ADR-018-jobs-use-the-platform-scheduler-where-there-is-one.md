@@ -85,6 +85,9 @@ signed in, cannot.
   or owns the job is refused, so the record never names a principal that did not act. The
   printed job definitions set `run_as` to that principal. It ran as one on the dev workspace
   on 2026-12-15, started by hand and by the schedule.
+- The stock entry point has no operator bindings, so it refuses a release with hooks. An
+  application that embeds the host starts such a job from its own entry point (`job_main`), which
+  hands over its bindings and goes through the same checks.
 - The printed definitions carry the approved, non-secret settings as task parameters, because
   serverless compute has no environment variables. A secret is refused there.
 
