@@ -187,7 +187,7 @@ One PR each, in the repository named, with CI tests on fabricated data.
 | Slice | PR | Tests in CI |
 | --- | --- | --- |
 | R1 | batten | CONTRACT-035 conformance 1 to 5 and 8 to 10 on the approval desk |
-| R2 | batten, and Tether if needed | Conformance 6 and 7: a session held to `A` refuses a record of `B` (`outside_scope`) for a person entitled to both; removing the allow row ends the session's access at the next gate |
+| R2 | batten, and Tether if needed | Conformance 6 and 7: a session held to `A` refuses a record of `B` (`outside_scope`) for a person entitled to both; removing the allow row ends the session's access at the next gate, or within one second inside a running turn |
 | R3 | batten | A declared operation changes an access record as the batch role; a person's call cannot; the change is visible to the next read, on local PostgreSQL |
 | R4 | umf PR 207, then a release PR | Already in the PR |
 | R5 | batten | Local PostgreSQL 18 with the three Lakebase functions recreated and a real UMF install beside both batten schemas |
@@ -313,5 +313,6 @@ named.
 ### Decisions
 
 Answered since section 4 was written: a follower's read gates may reuse an allowed decision for
-one second (#116); UMF 0.10.20 could be published. Still open: 1 to 5 of section 4, the Tether
-0.4.0 tag, and the answer a job may get about a person.
+one second (#116), and so may a turn's own gates (#169) and those of one read of its
+result; UMF 0.10.20 could be published. Still open: 1 to 5 of section 4, the Tether 0.4.0 tag, and
+the answer a job may get about a person.

@@ -26,6 +26,7 @@ from tether.client import (
     SessionStore,
     SessionSummary,
     TurnHandle,
+    TurnResult,
 )
 
 from ._follow import Reuse, followed, stream_for
@@ -37,7 +38,8 @@ NAMED = frozenset({"read_session", "read_call_payload", "resume", "link_history"
 _current: ContextVar[tuple[str, Reuse | None] | None] = ContextVar(
     "batten_agent_session", default=None
 )
-"""The session a command works in, and what the turn it starts was allowed."""
+"""The session a command works in, and what the turn it starts, or the read of its result, was
+allowed."""
 
 
 @contextmanager
@@ -59,14 +61,35 @@ def session_of(request: AuthzRequest) -> str | None:
 
 
 def reuse_for(request: AuthzRequest) -> Reuse | None:
-    """What this gate may reuse: its follower's stream's answers, or those of the turn it is
-    asked in when it is about that turn's own session. Any other gate reuses nothing."""
+    """What this gate may reuse: its follower's stream's answers, or those of the turn or the
+    read of a turn's result it is asked in, when it is about that turn's own session. Any other
+    gate reuses nothing."""
     stream, current = stream_for(request), _current.get()
     if stream is not None:
         return stream
     if current is None or current[0] != session_of(request):
         return None
     return current[1]
+
+
+class ResultHandle:
+    """A turn's handle. Tether asks many read gates for one result, so each call of `result` has
+    a `Reuse` of its own, which begins empty and goes with the call. A call that waits for a long
+    turn asks again after it, because what it was allowed is then too old."""
+
+    def __init__(self, handle: TurnHandle, session_id: str) -> None:
+        self._handle, self._session_id = handle, session_id
+
+    @property
+    def turn_id(self) -> str:
+        return self._handle.turn_id
+
+    async def result(self) -> TurnResult:
+        with _within(self._session_id, Reuse()):
+            return await self._handle.result()
+
+    async def cancel(self) -> None:
+        await self._handle.cancel()
 
 
 class SessionClient:
@@ -87,17 +110,20 @@ class SessionClient:
 
     async def send(self, session_id: str, text: str, **given: Any) -> TurnHandle:
         with _within(session_id, Reuse()):
-            return await self._client.send(session_id, text, **given)
+            handle = await self._client.send(session_id, text, **given)
+        return ResultHandle(handle, session_id)
 
     async def confirm(
         self, session_id: str, invocation_id: str, answer: Answer
     ) -> TurnHandle | None:
         with _within(session_id, Reuse()):
-            return await self._client.confirm(session_id, invocation_id, answer)
+            handle = await self._client.confirm(session_id, invocation_id, answer)
+        return None if handle is None else ResultHandle(handle, session_id)
 
     async def resume(self, session_id: str) -> TurnHandle:
         with _within(session_id, Reuse()):
-            return await self._client.resume(session_id)
+            handle = await self._client.resume(session_id)
+        return ResultHandle(handle, session_id)
 
     async def resolve(
         self,
