@@ -253,13 +253,14 @@ Only a batch actor may ask: a person's call is `permission_denied`, also when th
 same hook. A use the application did not declare is `not_declared`. With a permission ledger the
 declaration is the request `people/read/roster` (risk class `data`), and revoking it stops the next
 call. The audit has `people:read:roster` with the outcome, and never who was asked about or their
-roles. The answer is not an actor and gives no access. Do not build an `Actor` from it: that would
-act as the person.
+roles. The identity the run acts as (`job_subject`, or the service principal) is not a person, so
+asking about it gives `None`. The answer is not an actor and gives no access. Do not build an
+`Actor` from it: that would act as the person.
 
 **Local.** The answer comes from `people` without the revoked. An entry lists operations, not
-roles, so it may have an optional `roles` list of names, which only this call reads. Without it
-`roles` is empty and `roles_complete` is false. The job's own subject is an entry in `people` too,
-so it counts as admitted.
+roles, so it may have an optional `roles` list, which only this call reads. Without it `roles` is empty and
+`roles_complete` is false. Name every role the application has in `LocalApplication(roles=...)`: an
+entry with any other role is refused when the host is built.
 
 **Databricks.** The answer comes from the roster in the pinned environment, for subjects of the form
 `user:<email>`. Nothing is read from the workspace and no person's token is needed.

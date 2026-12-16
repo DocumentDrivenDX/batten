@@ -77,6 +77,7 @@ address or credential.
    is audited without the subject or the answer. "Not admitted", "admitted, with these roles, which
    may be incomplete" and "no answer" are three different results. The last one is an error and
    is never reported as "not admitted". An answer gives no authority.
+   The identity a run acts as is not a person: every host answers "not admitted" for it.
 
 ## Error Semantics
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "batten.identity.settings",
   "title": "batten.identity/1 requirement settings",
-  "description": "`operations: [\"read\"]` asks to read the roster: a job may then ask whether a person is still admitted (`context.person`). Without it the requirement takes no settings.",
+  "description": "`operations: [\"read\"]` asks to read the roster: a job may then ask whether a person is still admitted (`context.person`). An application that does not ask declares no requirement, because the host checks every call either way.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -12,5 +12,8 @@
         "read"
       ]
     }
-  }
+  },
+  "required": [
+    "operations"
+  ]
 }

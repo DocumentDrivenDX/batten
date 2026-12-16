@@ -384,7 +384,7 @@ async def bindings_for(
     sam = {"sam": {"profile": {}, "operations": []}}
     roster = LocalIdentities(sam, max_sessions=1, ttl_seconds=60)
     return {
-        "people": PeopleBindingConfig(LocalRoster(roster)),
+        "people": PeopleBindingConfig(LocalRoster(roster, None)),
         "secrets": SecretsBinding(
             {name: name for name in OPERATOR["secrets"]}, Source()
         ),

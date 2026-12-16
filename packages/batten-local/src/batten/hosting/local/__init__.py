@@ -29,7 +29,6 @@ from batten.capabilities import (
     ModelBindingConfig,
     NotifyBindingConfig,
     OntologyBindingConfig,
-    PeopleBindingConfig,
     PermissionBindingConfig,
     PlatformBindingConfig,
     RealtimeBindingConfig,
@@ -66,7 +65,7 @@ from ._graphql_route import graphql_routes
 from ._jobs import LocalJobs
 from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
-from ._people import LocalRoster
+from ._people import bind_people
 from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
 from ._server import ReadyServer
@@ -136,6 +135,7 @@ class LocalApplication:
     graphql: GraphqlExposure | None = None
     transfers: Transfers | None = None
     entitlements: Mapping[str, object] | None = None
+    roles: frozenset[str] = frozenset()  # what `people` entries may name
 
 
 @dataclass(frozen=True)
@@ -202,6 +202,7 @@ class LocalRuntime:
             application.people,
             max_sessions=settings.max_sessions,
             ttl_seconds=settings.session_ttl_seconds,
+            roles=application.roles,
         )
         self.observations = LocalObservations(
             settings.data,
@@ -245,7 +246,7 @@ class LocalRuntime:
                 permissions=application.permissions,
                 browser=self._browser_binding(),
                 storage=application.storage,
-                people=PeopleBindingConfig(LocalRoster(self.identities)),
+                people=bind_people(self.identities, application.job_subject),
                 batch_tables=BatchTablesBindingConfig(self.tables.batch),
             ),
             execution,
