@@ -114,6 +114,11 @@ def test_entitlements_need_the_operators_grant(
         with pytest.raises(ValueError, match="run tables-migrate --grant-batch"):
             asyncio.run(rows(True))
 
+        # Nor does a job open, which knows no people, though it declares neither.
+        job = HostedTables(hosted, MODEL, identities, os.urandom(64), people=False)
+        with pytest.raises(ValueError, match="run tables-migrate --grant-batch"):
+            asyncio.run(job.open())
+
         monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda data: admin_dsn)
         admitted: Any = SimpleNamespace(data=SimpleNamespace(tables=True))
 
@@ -121,8 +126,17 @@ def test_entitlements_need_the_operators_grant(
             argv = ["bundle", "deployment", "--login", login, "--grant-batch", *more]
             return _data_commands.tables_command(argv, lambda *_: admitted)
 
-        assert grant(APP, "--install") == 2
-        assert "--grant-batch runs alone" in capsys.readouterr().out
+        for more in (
+            ["--install"],
+            ["--plan"],
+            ["--adopt-roles"],
+            ["--previous-model", "old.json"],
+            ["--expected-head", "a" * 64],
+        ):
+            assert grant(APP, *more) == 2
+            assert "--grant-batch runs alone" in capsys.readouterr().out
+        with pytest.raises(ValueError, match="--grant-batch"):
+            asyncio.run(rows(True))  # nothing was granted
         assert grant("absent_login") == 2  # the server's own text would name the roles
         assert "".join(capsys.readouterr()) == (
             "tables-migrate refused: batch_grant_refused (SQLSTATE 42704)\n"

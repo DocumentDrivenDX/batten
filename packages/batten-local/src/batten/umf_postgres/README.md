@@ -49,6 +49,7 @@ carry, such as `json`.
 
 UMF keeps one registry of native roles for people and one for batches. Both classes leave the
 batch registry empty unless they are opened with one of two declarations, and both use its one entry.
+(`HostedTables(people=False)`, for a job, fills it too, and leaves the other registry empty.)
 
 `batch=` (`batten.tables.batch.BatchDeclaration`) lists the table commands the application runs as
 itself. Then `provider` refuses the listed writes to every actor, and `tables.batch` runs the listed

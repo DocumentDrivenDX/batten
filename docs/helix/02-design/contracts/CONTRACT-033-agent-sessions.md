@@ -229,6 +229,17 @@ re-recorded.
 - Tether's in-memory store is for tests, and for a host that declares itself single-process and
   volatile. `AgentBindingConfig.storage` is the store (`tether.client.postgres.PostgresResources`
   `.storage`); None is the in-memory store.
+- `AgentBindingConfig.client_limits.max_lookup_entries` is how many stored entries one turn may
+  have for its result to be read: 2,000 unless the operator sets it, from 100 to 10,000. Any other
+  value is refused by name when the binding is built. The default fits a turn that uses the default
+  `max_steps` with one tool call in each step. With the in-memory store it is 1,000, which is all
+  that store reads.
+  - A turn that passes it is not stopped. Its changes are made and its entries are kept, but reading
+    its result fails with Tether's `lookup_limit` (HTTP 500 `internal_error`). A host started
+    with a higher limit reads the same turn.
+  - The store must read as many. The Databricks hosts open it so; another host gives
+    `agent_store` the same `client_limits`. A store that reads fewer, such as the in-memory one
+    above 1,000, is refused when the runtime opens.
 - Tether requires `resume="off"` for a store it does not own, so recovery is explicit: after a
   restart the host calls `PostgresResources.recover_owner(actor)`, which marks the actor's
   expired turns `interrupted`, and a client resumes them (`POST /sessions/{id}/resume`).
@@ -278,6 +289,24 @@ what Tether's request cannot name. The first refusal wins:
    - before every dispatch, with action `dispatch`, the agent, the operation and the validated
      arguments, so a record-level rule reads the record as the actor (SD-010 section 4);
 5. deny on anything that raises.
+
+**Queries of the application's functions.** `AgentRequest` (`authorize`) and `AgentCall`
+(`attributes`, under Audit) have the `query` method a fact has, on every request the runtime makes:
+- It runs a declared operation that does not change data. Any other raises `query_not_read_only`
+  and nothing is invoked.
+- It runs through `Host.invoke` as the actor the function is asked about, never as the application, so
+  the host's identity check and the row policies apply and the host records it like any call.
+- It needs no web request and no token of the person. The host checks the actor each time, so a query
+  made after the request ended works while the person is still admitted, and is refused after.
+- A query that raised, was cancelled or did not end `succeeded` leaves no answer, even when the function
+  ignored it: `authorize` is a denial (`policy_unavailable`) and `attributes` are omitted. A read that
+  succeeds with no rows is an answer, and the function decides what it means.
+- Its time counts in the function's own limit: Tether's `hook_timeout_seconds` for `authorize`
+  during a turn and `read_timeout_seconds` outside one, and `fact_timeout_seconds` for `attributes`.
+- The queries of `attributes` run one at a time, so describing frames takes at most one place of the
+  host's `max_concurrency`. A query of `authorize` takes a place like any call; with none free it
+  is refused and the request is denied.
+- It ends with the function. A request that is kept and queried later raises `query_after_return`.
 
 A policy that raises is a denial. Without an application hook, what the ledger and roles allow is
 allowed. The host gate and the operation's own identity check still apply at `Host.invoke`.

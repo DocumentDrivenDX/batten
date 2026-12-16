@@ -136,7 +136,10 @@ def tables_command(argv: list[str], admit: Admit) -> int:
         if not data.tables:
             raise ValueError("deployment does not bind the TablePort provider")
         if args.grant_batch:
-            if args.install or args.plan or args.prepared_migration is not None:
+            own = {"bundle", "deployment", "login", "grant_batch"}
+            if any(
+                v not in (None, False) for k, v in vars(args).items() if k not in own
+            ):
                 raise ValueError("--grant-batch runs alone")
             return grant_batch_command(data, args.login)
         if args.prepared_migration is not None:
@@ -203,6 +206,19 @@ def read_pinned(path: Path, expected: str) -> bytes:
     return raw
 
 
+def refuse_seed_sets(migration: bytes, approved: str) -> None:
+    """UMF's prepared path runs no seed rows and says only that an effect is unsupported. Every
+    other fault of the artifact is left to UMF."""
+    for plan in json.loads(migration)["plans"]:
+        seeds = plan["seedExecution"]
+        if plan["digest"] == approved and isinstance(seeds, dict):
+            raise ValueError(
+                f"the model has seed rows, which a prepared migration cannot install: "
+                f"{', '.join(seeds['sets'])}. Prepare it from a model without seed sets and "
+                "add the rows through the application's operations"
+            )
+
+
 def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
     from batten.umf_postgres.local.tables import (
         apply_prepared_upgrade,
@@ -234,6 +250,7 @@ def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
     ):
         raise ValueError("prepared upgrade requires an expected predecessor head")
     migration = read_pinned(args.prepared_migration, args.artifact_sha256)
+    refuse_seed_sets(migration, args.approve_digest)
     binding = json.loads(read_pinned(args.binding, args.binding_sha256))
     pins = dict(
         artifact_digest=args.artifact_sha256,

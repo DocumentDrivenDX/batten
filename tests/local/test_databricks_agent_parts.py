@@ -193,6 +193,7 @@ def release(schema: str | None = "batten_agent", **agent: object) -> Any:
     return SimpleNamespace(
         settings={"agents": {"agents": [{**AGENT, **agent}]}},
         stores=SimpleNamespace(agent_schema=schema),
+        operations=(),
     )
 
 

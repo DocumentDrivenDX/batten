@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import pkgutil
 import sys
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from batten.contracts import ArtifactRef, Operation
 from batten.hosting.databricks._channels import profile_of
 from batten.hosting.databricks._deployment import (
     CAPABILITIES_MODULE,
@@ -38,9 +41,17 @@ from batten.hosting.databricks._stores_binding import (
     STORES_PROVIDER,
     STORES_REQUIREMENT,
 )
-from batten.hosting.local.artifacts import parse_json, prepare_release, refusal_notice
+from batten.hosting.local.artifacts import (
+    parse_json,
+    prepare_release,
+    refusal_notice,
+    table_release,
+    with_operations,
+)
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, write_install_plan
 from prepare_postgres_install import compile_install_statements
+
+OWN_BUNDLE = "application.bab"
 
 
 def write_descriptor(directory: Path, kind: str, payload: dict[str, Any]) -> bytes:
@@ -107,6 +118,22 @@ def read_capabilities(path: Path | None) -> dict[str, Any]:
     return value
 
 
+def named(name: str | None) -> Any:
+    return None if name is None else pkgutil.resolve_name(name)
+
+
+def read_roles(path: Path | None) -> dict[str, list[str]] | None:
+    """Who may call each of the application's own operations."""
+    if path is None:
+        return None
+    value = parse_json(bounded(path).decode())
+    if not isinstance(value, dict) or not all(
+        isinstance(held, list) for held in value.values()
+    ):
+        raise ValueError("the roles file maps each operation to a list of roles")
+    return value
+
+
 def capability_requirements(declared: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         {
@@ -139,6 +166,65 @@ def stores_binding(
     ]
 
 
+def release_artifacts(
+    archive: bytes, folder: Path, mode: str, *, tables: bool
+) -> tuple[ArtifactRef, list[dict[str, str]]]:
+    """Pin what the release is made of, and warn about operations nobody may call. A prepared
+    worker also gets its installation plan; tables are installed by `tables-migrate`."""
+    pages = [pin(name, bounded(folder / name, MAX_ARCHIVE)) for name in RENDERER[mode]]
+    if tables:
+        found = table_release(archive)
+        warn([operation.id for operation in found.operations], found.grants)
+        return found.artifact, [
+            pin(found.artifact.id, found.source),
+            pin("bundle", archive),
+            *pages,
+        ]
+    artifact, command, _, source, grants, *_ = prepare_release(archive)
+    warn(command.value["operations"], grants)
+    installation = write_install_plan(command, compile_install_statements(command))
+    (folder / INSTALL_PLAN).write_bytes(installation)
+    return artifact, [
+        pin(artifact.id, source),
+        pin("bundle", archive),
+        pin(profile_of(command), bounded(folder / "worker.mjs", MAX_ARCHIVE)),
+        *pages,
+        pin(INSTALL_PLAN, installation),
+    ]
+
+
+def write_operations(
+    bundle: Path,
+    folder: Path,
+    operations: Sequence[Operation],
+    roles: Mapping[str, Collection[str]],
+    *,
+    entitlements: Mapping[str, object] | None = None,
+    jobs: Collection[str] = (),
+) -> Path:
+    """The bundle to deploy, with the application's operations in its manifest. It is a new
+    file beside the descriptors, so `bundle` and its digest stay as they were."""
+    written = folder / OWN_BUNDLE
+    if written.resolve() == bundle.resolve():
+        raise ValueError(f"{OWN_BUNDLE} is written here: give another bundle")
+    raw = with_operations(
+        bounded(bundle, MAX_ARCHIVE),
+        operations,
+        roles,
+        entitlements=entitlements,
+        jobs=jobs,
+    )
+    written.write_bytes(raw)
+    print(f"deploy {written} (sha256 {digest(raw)})", file=sys.stderr)
+    return written
+
+
+def warn(operations: Sequence[str], grants: Mapping[str, object]) -> None:
+    notice = refusal_notice(operations, grants)
+    if notice is not None:
+        print(f"warning: {notice}", file=sys.stderr)
+
+
 def prepare(
     bundle: Path,
     folder: Path,
@@ -148,18 +234,39 @@ def prepare(
     capabilities_file: Path | None = None,
     data: DataBinding | None = None,
     mode: str = STANDALONE,
+    operations: Sequence[Operation] | None = None,
+    roles: Mapping[str, Collection[str]] | None = None,
+    *,
+    entitlements: Mapping[str, object] | None = None,
+    job_operations: Collection[str] = (),
 ) -> str:
     """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
-    `embedded` deployment has no renderer files: the application serves its own pages."""
+    `embedded` deployment has no renderer files: the application serves its own pages.
+    `operations` are the ones the application gives its local host, and `roles` who may call
+    each. They are written into a copy of the bundle, `folder / OWN_BUNDLE`, which is then the
+    one to deploy, with `entitlements`, the settings of the local host, and `job: true` on the
+    ones in `job_operations`: only those may be job functions."""
     data = data or DataBinding()
+    if (operations is None) != (roles is None):
+        raise ValueError("operations and the roles that may call them go together")
+    if entitlements is not None and operations is None:
+        raise ValueError("entitlements need the application's own operations")
+    if job_operations and operations is None:
+        raise ValueError("job operations need the application's own operations")
+    if operations is not None and roles is not None:
+        if not data.tables:
+            raise ValueError("an application's own operations need UMF tables")
+        bundle = write_operations(
+            bundle,
+            folder,
+            operations,
+            roles,
+            entitlements=entitlements,
+            jobs=job_operations,
+        )
     archive = bounded(bundle, MAX_ARCHIVE)
-    artifact, command, _, source, grants, *_ = prepare_release(archive)
-    notice = refusal_notice(command.value["operations"], grants)
-    if notice is not None:
-        print(f"warning: {notice}", file=sys.stderr)
-    installation = write_install_plan(command, compile_install_statements(command))
-    (folder / INSTALL_PLAN).write_bytes(installation)
-    release = pin(artifact.id, source)
+    artifact, artifacts = release_artifacts(archive, folder, mode, tables=data.tables)
+    release = artifacts[0]
     declared = read_jobs(jobs_file)
     extras = job_requirements(declared)
     capabilities = read_capabilities(capabilities_file)
@@ -172,13 +279,6 @@ def prepare(
         + (" groupRoles" if isinstance(given, dict) and "groupRoles" in given else ""),
         "operator identity map",
     )
-    artifacts = [
-        release,
-        pin("bundle", archive),
-        pin(profile_of(command), bounded(folder / "worker.mjs", MAX_ARCHIVE)),
-        *(pin(name, bounded(folder / name, MAX_ARCHIVE)) for name in RENDERER[mode]),
-        pin(INSTALL_PLAN, installation),
-    ]
     consumer = pin(
         f"{artifact.id}.composition",
         write_descriptor(
@@ -223,13 +323,13 @@ def prepare(
                 ],
                 "identity": IDENTITY,
                 "limits": {"bytes": 1_048_576, "items": 1000, "depth": 32},
-                "cohort": installed_cohort(data.pin is not None),
+                "cohort": installed_cohort(data.pin is not None, data.tables),
                 "bindings": [
                     {
                         "consumer": consumer,
                         "requirement": "app-data",
                         "provider": data.provider,
-                        "placement": "child-process",
+                        "placement": data.placement,
                         "ownership": "borrowed",
                         "resource": resource,
                         "settings": binding_settings(data),
@@ -299,6 +399,29 @@ def main() -> None:
         help="for an application that embeds the host and serves its own pages; "
         "the stores in --capabilities must list audit",
     )
+    parser.add_argument(
+        "--operations",
+        metavar="MODULE:NAME",
+        help="the application's own tuple of Operation, in an installed module; written into "
+        f"DIRECTORY/{OWN_BUNDLE}, the bundle to deploy. Needs --operation-roles",
+    )
+    parser.add_argument(
+        "--operation-roles",
+        type=Path,
+        help='JSON {"<operation>": ["<role>", ...]}; an operation left out is for nobody',
+    )
+    parser.add_argument(
+        "--job-operation",
+        action="append",
+        default=[],
+        metavar="OPERATION",
+        help="one of --operations that may run as a job function; repeat for each",
+    )
+    parser.add_argument(
+        "--entitlements",
+        metavar="MODULE:NAME",
+        help="the application's own `batten.entitlements` settings, written beside the operations",
+    )
     args = parser.parse_args()
     chosen = None
     if args.data_binding is not None:
@@ -315,6 +438,10 @@ def main() -> None:
             args.capabilities,
             chosen,
             EMBEDDED if args.embedded else STANDALONE,
+            named(args.operations),
+            read_roles(args.operation_roles),
+            entitlements=named(args.entitlements),
+            job_operations=args.job_operation,
         )
     )
 
