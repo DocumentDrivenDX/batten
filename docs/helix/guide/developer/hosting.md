@@ -486,9 +486,14 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   token for 45 minutes (5 minutes of margin under the documented hour) and asks for it again on
   every new connection; Lakebase checks expiry at login only. The token never reaches a log,
   error or audit frame.
+- **Operator commands.** Every command that takes `BUNDLE DEPLOYMENT` checks the deployment document
+  first. Set `BATTEN_ENVIRONMENT_SHA256` to its reviewed digest and `BATTEN_POSTGRES_RESOURCE` to the
+  PostgreSQL resource it names, or the command is refused.
 - **TLS.** Only `sslmode=verify-full`, trusting the operating system store
   (`sslrootcert=system`) or the CA file in `BATTEN_LAKEBASE_CA_FILE`. There is no downgrade.
   Run `batten-databricks lakebase-probe BUNDLE DEPLOYMENT` to learn which verifies.
+  The probe connects as the App does, so it also needs the App's variables: `PGHOST`, `PGDATABASE`,
+  `PGUSER`, `ENDPOINT_NAME` and `DATABRICKS_CLIENT_ID`.
 - **Scale to zero.** A connection that fails before any statement is retried three times
   (about 250 ms, then 1 s) and then reported as `unavailable`, for a write too, because nothing
   was sent. A failure after the first statement stays `uncertain`; recover by key with
@@ -503,7 +508,9 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   stores. Each step logs in with a password asked for at that moment. Set
   `BATTEN_PROVISION_DATABASE_URL` to a DSN, or on Lakebase set `BATTEN_PROVISION_USER` to the
   provisioning role and log in to the workspace as that identity; not both. `stores-migrate`
-  runs the stores and agent steps alone, for a later release. `--provision ROLE --check` reports
+  runs the stores and agent steps alone, for a later release. Give it one `--login` for the App and
+  another for the role that runs `batten-databricks permissions`; without the second, that command
+  answers `store role membership missing`. `--provision ROLE --check` reports
   what the provisioner may do as codes; `--create-login-role CLIENT_ID` makes the service
   principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
@@ -519,7 +526,9 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   --binding-sha256 B --approve-digest D` to `tables-migrate BUNDLE DEPLOYMENT --login ROLE`.
   For initial installation, add `--install --config FILE --config-sha256 C`. The config
   contains `people` and `memberships`, and the runtime login already exists. For upgrades,
-  add `--expected-head H`. Use independently reviewed hashes for the files and plan.
+  add `--expected-head H`. A model with seed rows is refused, and the refusal names the seed set:
+  prepare the migration from a model without seed sets and add the rows through the application's
+  operations. Use independently reviewed hashes for the files and plan.
   Both paths commit the installation reference in the database transaction. A retry
   after losing the response requires the known committed head in `--expected-replay-head`.
   On Lakebase the configuration must also name the platform's own functions (below).
@@ -569,8 +578,8 @@ that finds no row the person may change is `precondition_failed` with the code `
 
 - **No jobs.** A deployment with UMF tables and jobs is refused: the host cannot yet write as the
   batch role.
-- **Not run on Lakebase.** Every role there can execute three of Lakebase's own functions, so the
-  configuration must name them (next section).
+- **Not on Lakebase yet.** Every role there can execute three of Lakebase's own functions. Naming them
+  in the configuration is needed but not enough (next section).
 - **pgvector.** Only the owner of the extension's functions can close them. `stores-migrate` refuses
   a deployment with UMF tables when the provisioning login is not the owner. Who owns them on
   Lakebase is not known. If it is the platform, UMF tables and `vector` cannot share a database there.
@@ -606,7 +615,12 @@ The operator accepts them by name in the UMF deployment configuration, the same 
   platform later adds a function that every role can execute, the next upgrade is refused. The running
   application is not affected: a start and a call do not repeat this check.
 
-This is tested on local PostgreSQL 18 with the three functions recreated. It has not run on Lakebase.
+- **Not enough on Lakebase yet.** These functions run during the install and grant Lakebase's own roles
+  rights on the new schema, tables and sequences. UMF refuses grants it did not make, so the tables
+  install is still refused there until UMF can accept named grantees.
+
+This is tested on local PostgreSQL 18 with the three functions recreated with empty bodies, so without
+those grants. It has not passed on Lakebase.
 
 ## Reference
 
