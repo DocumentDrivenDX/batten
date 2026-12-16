@@ -119,5 +119,8 @@ cannot tell which record the call is about. It can therefore reach records outsi
 `resource` on every operation that acts on a record, or refuse the call in the application's
 `authorize` hook.
 
-A person who is following the session may go on seeing it for up to
-one second after a row is revoked; the turn and its tool calls stop at once.
+A running turn asks about each of the session's resources once a second at most, not at every
+gate, and so does the stream of a person who is following the session. After a row is revoked, the
+turn may therefore go on, and the person may go on seeing it, for up to one second. A tool call
+always asks again, so it is refused at once, and so are a new turn and any other read. Your
+`authorize` hook is still asked at every gate.
