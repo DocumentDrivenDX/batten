@@ -34,6 +34,7 @@ from tether.client import (
     ModelExecutionLimits,
     ProvidedStorage,
     SessionStore,
+    TelemetryLimits,
     TokenEstimator,
     UnknownSession,
     VolatileSettings,
@@ -141,6 +142,7 @@ class AgentRuntime:
         self._host, self.agents = host, agents
         self._policy, self._scopes, self._capture = policy, scopes, capture
         self._timeout, self._settle = timeout_seconds, settle_seconds
+        self._loss_reported = False
 
     @classmethod
     async def open(
@@ -208,10 +210,16 @@ class AgentRuntime:
             resume="off",
             default_spec=agents[0].id,
         )
+        # Tether cancels an audit write after its limit, one second by default. A write to a
+        # database can take longer.
+        seconds = max(1.0, client_limits.shutdown_timeout_seconds)
         ports = ClientPorts(
             providers=(provider,),
             audit=ObservationsAudit(capture),
             execution_limits=binding.execution_limits,
+            telemetry_limits=TelemetryLimits(
+                delivery_timeout_seconds=seconds, shutdown_timeout_seconds=seconds
+            ),
         )
         opened = await ClientHost.from_ports(settings_, ports=ports)
         try:
@@ -283,13 +291,21 @@ class AgentRuntime:
     async def aclose(self) -> None:
         """Cancel the running turns and wait until each is recorded, so that the caller may
         then close the store and the observations. Raises RuntimeError when they have not
-        settled in time; those two are then still in use. A later call waits again."""
+        settled in time; those two are then still in use. A later call waits again.
+
+        Also raises, once, when Tether gave up on audit records. Nothing is in use then, and a
+        later call returns, so that the caller's cleanup can go on."""
         if await self._host.aclose():
             return
-        # Tether's own limit passed, and its cleanup goes on in the background.
+        # Tether's own limit passed, and its cleanup goes on in the background, or it lost
+        # audit records. `wait_closed` does not report the second.
         settled = False
         with suppress(TimeoutError):
             async with asyncio.timeout(self._settle):
                 settled = await self._host.wait_closed()
         if not settled:
             raise RuntimeError("agent turns still ending; their resources are in use")
+        lost = self._host.audit_stats.undelivered
+        if lost and not self._loss_reported:
+            self._loss_reported = True
+            raise RuntimeError(f"{lost} agent audit records were not written")

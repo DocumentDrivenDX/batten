@@ -25,7 +25,7 @@ designed but not built. Nothing here is a claim about the current release.
   tables, so relational and ontology data stay separate stores.
 - **Truss graph storage.** The Truss store (`batten.truss.graph`) and the Databricks host binding are built against Truss's graph interface (DocumentDrivenDX/truss#69). The `truss` extra of `novirhyza-batten-local` declares `umf-truss==0.0.58` with `umf-weft==0.4.59` (0.4.57 is refused by Truss); the dev group pins the pair and the native CI job runs the Truss graph tests. On Lakebase (PostgreSQL 18.7) Truss's install is refused with `third_party_grant` for the platform roles Lakebase's event triggers grant to; `provision_graph(tolerate_lakebase_platform_grantees=True)` (off by default; accepts exactly the four platform roles; trade-off in the graph guide) installs it, and `scripts/workspace_graph.py` (2026-12-10) ran provisioning, graph operations and the Databricks binding as a non-owner role there. Not built or shown: a deployed host serving a graph, an App service principal as the runtime role, an idempotent re-provision (a second call is refused with `already_installed`).
 - **Tether agent execution, remaining work.** `batten.tether` (wheel `novirhyza-batten-tether`,
-  Tether 0.3.2) ships SD-010 slices 1 to 3 and the API half of slice 4: agent model calls through
+  Tether 0.4.0) ships SD-010 slices 1 to 3 and the API half of slice 4: agent model calls through
   a declared alias, declared operations as Tether tools, agent sessions with workflow states,
   policy composition, Tether's PostgreSQL store with restart recovery, and Tether's web API
   mounted behind the local host's gate, the desk's assistant page, and the evaluation runner over
