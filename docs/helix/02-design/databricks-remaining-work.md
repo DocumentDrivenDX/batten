@@ -224,19 +224,19 @@ No slice above waits for these.
 
 ## 5. State on 2026-12-16
 
-Written against main `419d280c`. "In review" means the pull request is open with CI green and is
+Written against main `88154989`. "In review" means the pull request is open with CI green and is
 not merged. "Approved" means it is reviewed and waits for its turn to merge. A rehearsal is a run
 on the dev workspace from branches that were not merged; it is not a recorded result, and no
 recorded workspace run of the consumer exists yet.
 
 ### What changed
 
-- **Everything on the path is merged except the UMF pin.** Entitlements, session scope, access
+- **Everything in batten on the path is merged.** Entitlements, session scope, access
   records at run time, attributes on agent frames, UMF tables served by both hosts, and the three
   slices of [SD-012](solution-designs/SD-012-application-operations-on-databricks.md) are on main.
 - **Two rehearsals found what Lakebase itself does.** Its event triggers grant three of its own
   roles rights on every new table, and it owns pgvector's functions. UMF refused both. UMF 0.10.21
-  (released 2026-12-16) accepts named grantees and named extensions; #165 moves the pin, and
+  (released 2026-12-16) accepts named grantees and named extensions; #165 moved the pin, and
   `stores-migrate --platform-extension` (#149, #159) accepts the extension for the stores.
 - **The operator has public commands for the whole install.** `tables-prepare` (#151) builds the
   files, `tables-migrate` installs, upgrades and changes the tolerated lists (#162). #161 adds the
@@ -259,7 +259,7 @@ recorded workspace run of the consumer exists yet.
 | R5 UMF tables served by both hosts; named platform functions | #119, #125 | Merged |
 | R5 the platform's extension accepted for the stores | #149, #159 | Merged |
 | R5 public commands: prepare the install, name a refused seed set, change the tolerated lists | #151, #150, #162 | Merged |
-| R5 UMF 0.10.21: named grantees and extensions | umf PRs 235 to 237; #165 | Released. The pin is in review |
+| R5 UMF 0.10.21: named grantees and extensions | umf PRs 235 to 237; #165 | Released and pinned |
 | R5 files for an upgrade | #161 | Approved |
 | A refused install leaves nothing behind | #148 | Approved |
 | SD-012 slices 1 to 3; entitlement settings in the manifest | #130, #132, #133, #131 | Merged |
@@ -276,7 +276,7 @@ recorded workspace run of the consumer exists yet.
 
 ### Critical path
 
-#165 → the consumer pins that commit of main → a recorded run of the first workflow on the dev
+The consumer pins main `88154989`, the merge of #165 → a recorded run of the first workflow on the dev
 workspace → company research and topic watch on Databricks. Scheduled topic watch also needs #144
 and #160.
 
