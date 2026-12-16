@@ -39,7 +39,9 @@ ddx:
 **Status**: Built. The declaration, the rows, `decide`, the check in `Host.invoke` and conformance
 cases 1 to 5 and 8 to 11 are tested on local PostgreSQL 18, on the local hosts and on the
 standalone and embedded Databricks hosts. The binding to agent sessions, with cases 6 and 7, is
-tested with rows in memory. None of it has run on a workspace.
+tested with rows in memory. An application can declare the row-level backstop of rule 6 in its UMF
+model and keep it current while it runs (`batch_tables`), tested on `LocalTables` and
+`HostedTables`. None of it has run on a workspace.
 
 ## Purpose
 
@@ -289,6 +291,15 @@ refuses the turn and any dispatch at once. The application's own hook is still a
      group row would readmit a member who is excluded.
    - The person needs `select` on their own access rows, because PostgreSQL applies the access
      record's policy inside the rule. Only the batch identity writes it.
+   - The application writes it while it runs. It lists the table commands in the capability
+     setting `batch_tables` (`{"writes": [...], "reads": [...]}`), and a hook runs them with
+     `context.batch_tables()`. A listed command is refused to every caller of the table port, so
+     a person's call never reaches it. An unlisted command never runs as the batch identity.
+     Each use and each refusal is recorded as `tables:batch:<command>` under the caller whose operation ran the
+     hook. The next read sees the change.
+   - The batch write commits apart from the operation's own write. To stay closed when one of
+     them fails, remove access before recording an exclusion, and record a grant before adding
+     access.
    - An update that meets no visible row is `applied` with a count of 0. The operation must read
      the count.
    - Proved on UMF 0.10.19 for `LocalTables` and `HostedTables` (`tests/relational/test_row_rules.py`).
