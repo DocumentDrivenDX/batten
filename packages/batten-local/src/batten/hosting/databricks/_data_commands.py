@@ -136,7 +136,10 @@ def tables_command(argv: list[str], admit: Admit) -> int:
         if not data.tables:
             raise ValueError("deployment does not bind the TablePort provider")
         if args.grant_batch:
-            if args.install or args.plan or args.prepared_migration is not None:
+            own = {"bundle", "deployment", "login", "grant_batch"}
+            if any(
+                v not in (None, False) for k, v in vars(args).items() if k not in own
+            ):
                 raise ValueError("--grant-batch runs alone")
             return grant_batch_command(data, args.login)
         if args.prepared_migration is not None:
