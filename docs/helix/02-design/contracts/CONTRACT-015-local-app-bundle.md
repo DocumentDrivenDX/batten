@@ -222,9 +222,10 @@ later); `--allow-ungated-network` is a local-development opt-in for Node 22.13 o
 without egress containment at the process boundary. A hook naming an operation the app
 does not declare refuses start. The host binds each declared storage resource to a local
 object store under the app's store (`storage/<resource>`), and secrets and connections
-from the operator's profile layers (`--profile`, repeatable; later wins). A resource name
-must be a valid storage resource name (never a path) and names may not differ only by
-case; both are checked before any directory is named. Any other declared capability
+from the operator's profile layers (`--profile`, repeatable; later wins). It fills a declared
+`directory` from the release's fixture actors (CONTRACT-036); TypeScript hooks cannot call it
+yet. A resource name must be a valid storage resource name (never a path) and names may not
+differ only by case; both are checked before any directory is named. Any other declared capability
 refuses start.
 
 `capabilities.json` may also hold `audit`, the attribute slots of each action (CONTRACT-001).

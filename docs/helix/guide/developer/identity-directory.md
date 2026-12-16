@@ -5,10 +5,10 @@
 who the current person is and, as far as that person may see, which other people and groups there are.
 An admin view uses it to find whom to give access to. It only reads.
 
-**What exists today.** The port and an in-memory provider for tests ship. The local host does not fill
-a directory from its own people yet, and no Databricks provider exists. Both hosts refuse to start an
-application that declares `directory`. Use it in tests, with `HostCapabilities` as shown below, until
-a host binds it.
+**What exists today.** The local host serves a directory of the people and groups it already has, so an
+admin view runs and can be tested without a workspace. No Databricks provider exists: the Databricks
+hosts refuse an application that declares `directory`, and the refusal names it. Only Python hooks
+reach the port.
 
 ## Declare
 
@@ -58,6 +58,37 @@ characters.
 
 `DirectoryError.code` is `not_declared`, `permission_denied`, `no_person`, `invalid_request`,
 `limit_reached`, `unavailable`, `capability_unavailable` or `audit_unavailable`.
+
+## Run it on the local host
+
+Declare `directory` in `capability_settings`, and say who may see everyone:
+
+```python
+LocalApplication(
+    ...,
+    people={
+        "ana": {"profile": {"name": "Ana"}, "operations": ["find"], "directory": "all"},
+        "ben": {"profile": {"name": "Ben"}, "operations": ["find"]},
+    },
+    memberships={"reviewers": ["ben"]},
+    capability_settings={"directory": {"read": ["self", "people", "groups"]}},
+    hooks={"find": find_people},
+)
+```
+
+Ana sees everyone. Ben sees only their own entry and groups and is refused the rest, so sign in as
+each to test the view and its refusal. The names in `memberships` are the groups, and the entitlement check
+uses the same ones, so an access record written from a result is decided on the next call. Somebody
+the host has revoked is listed with `active` false. The `job_subject` is not listed.
+
+Here a person's `id`, `subject` and `login` are one value, and a group's `id` is its name. An
+application that stores the wrong one works locally and fails elsewhere, so also test with a fixture
+whose values differ, as below.
+
+A prepared release declares `directory` in `capabilities.json`. `batten run` fills it from the fixture
+actors: `id`, `name`, `groups`, and `"directory": "all"` on an actor who may see everyone. The
+release starts, but its TypeScript hooks cannot call the port yet. Whether your authoring tool keeps
+the extra field on an actor is for you to check.
 
 ## Test with the in-memory provider
 

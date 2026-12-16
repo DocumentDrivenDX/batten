@@ -24,10 +24,10 @@ ddx:
 
 # SD-028: An identity directory provider
 
-**Status**: Accepted (owner, 2026-12-16; section 13). Slice 1 is built: the port, the in-memory
-provider and the conformance suite, with [CONTRACT-036](../contracts/CONTRACT-036-identity-directory.md)
-as the contract. No host binds a directory yet, no Databricks provider exists, and nothing has run on a
-workspace. Section 14 lists what building slice 1 changed here.
+**Status**: Accepted (owner, 2026-12-16; section 13). Slices 1 and 2 are built: the port, the
+in-memory provider, the conformance suite and the local host, with
+[CONTRACT-036](../contracts/CONTRACT-036-identity-directory.md) as the contract. No Databricks provider
+exists, and nothing has run on a workspace. Section 14 lists what building them changed here.
 
 ## 1. Why
 
@@ -329,7 +329,7 @@ application's own assigning operation records that, under its own audit attribut
 ## 7. The fixture provider
 
 `MemoryIdentityDirectory` in `batten.directory.memory` takes a frozen fixture: people, groups, who belongs to
-which group, and each person's view. A person is a `FixturePerson`. Listings are ordered by display
+which group, and each person's view. It can also take the set of revoked subjects, which may change. A person is a `FixturePerson`. Listings are ordered by display
 name, then id. An id that nobody has gives an empty page or `None` to a person who sees `all`. It does no I/O. Tests and the local host use the same class.
 
 The local host fills it from what is already declared:
@@ -338,7 +338,7 @@ The local host fills it from what is already declared:
 | --- | --- | --- |
 | A person's `id`, `subject` and `login` | The actor's `id` | The key in `people` |
 | `display_name` | The actor's `name` | `profile.name`, if there is one |
-| `active` | `true` | `false` once revoked |
+| `active` | `true`, and `false` once revoked | The same |
 | A group's `id` and `display_name` | Each name in an actor's `groups`, as `fixture_groups` reads it | Each key of `memberships` |
 | The person's view | A new optional `directory: "all"` on the actor. Absent means `self` | A new optional `directory: "all"` on the entry |
 
@@ -355,7 +355,8 @@ its refusal without a workspace.
 
 **A bundled application cannot call the port from its own code yet.** A bundle's hooks are
 TypeScript, they reach only the capabilities in the hook's table (`batten.nodehook`), and the bundled
-local host binds only storage, secrets and connections. Slice 5 adds it there. Until then the port
+local host gives that table nothing for a directory. A release that declares one starts. Slice 5 adds
+the calls. Until then the port
 serves Python hooks. TypeScript hooks are not admitted on the Databricks host at all (SD-007).
 
 ## 8. The Databricks provider: what must be checked
@@ -495,7 +496,7 @@ Databricks does not offer assignments that cannot take effect.
 1. **The port, the fixture provider and the conformance suite.** Built. Includes the contract, the
    declaration, the four permission keys, audit and `context.directory()`. Done when the fixture
    provider passes the whole suite.
-2. **The local host.** Fills the fixture provider from `people` and `memberships`, or from fixture
+2. **The local host.** Built. Fills the fixture provider from `people` and `memberships`, or from fixture
    actors, with the optional `directory: "all"`. Done when an example test writes an entitlement row
    from a found person and a found group, and `decide` follows both.
 3. **The workspace check** in section 8, run by a person on the dev workspace. Its answers go into
@@ -532,7 +533,9 @@ were not answered one by one; slice 1 is built as recommended. Question 7 is ope
 7. **Who supplies an administrator and a second person for the workspace check?** The login used so far
    cannot create groups. Recommended: name them before slice 3 starts, and share the run with SD-022.
 
-## 14. What building slice 1 changed here
+## 14. What building the slices changed here
+
+Slice 1:
 
 - **Section 2.1**: the providers also import `contracts`, for `Actor`. The hosts gain their import
   permission when they bind a provider, not in slice 1.
@@ -543,3 +546,15 @@ were not answered one by one; slice 1 is built as recommended. Question 7 is ope
 - **Section 9**: the test files have other names, because pytest here needs test module names that are
   unique across directories. A directory that fails and one that answers nonsense have the same code,
   `unavailable`, as section 2.4 already said; this section had said that each has its own.
+
+Slice 2:
+
+- **Section 7**: the provider reads the revoked subjects at each call, because a person can be revoked
+  while the host runs. The column for fixture actors said that `active` is always `true`; both kinds of
+  local application use the same revocation, so both report it.
+- **Section 7**: an unknown value of `directory` on a person refuses the start.
+- **Section 9**: the suite also runs over the provider as the local host fills it, once from `people` and
+  once from fixture actors. There an id, a subject and a login are one value, so the suite takes the
+  expected people and groups from each provider's kit. Fixture actors cannot declare an empty group.
+- **Databricks**: the hosts refused an application that declares `directory` before, but not every
+  refusal named it. Now each does.

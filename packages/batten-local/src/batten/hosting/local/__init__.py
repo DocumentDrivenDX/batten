@@ -61,6 +61,7 @@ from starlette.applications import Starlette
 from starlette.routing import BaseRoute
 
 from ._audiences import AUDIENCES_FILE, read_audiences, write_audiences
+from ._directory import people_directory
 from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
 from ._jobs import LocalJobs
@@ -218,6 +219,12 @@ class LocalRuntime:
                 browser=self._browser_binding(),
                 storage=application.storage,
                 batch_tables=BatchTablesBindingConfig(self.tables.batch),
+                directory=people_directory(
+                    application.people,
+                    application.memberships,
+                    application.job_subject,
+                    self.identities.revoked,
+                ),
             ),
             execution,
             application.hooks,

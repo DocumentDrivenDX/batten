@@ -137,6 +137,8 @@ ROOTS = {
         "tables.execution",
         "umf_postgres.local",
         "capabilities",
+        "directory",
+        "directory.memory",
         "secrets",
         "secrets.file",
         "secrets.databricks",
