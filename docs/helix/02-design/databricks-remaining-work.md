@@ -224,7 +224,7 @@ No slice above waits for these.
 
 ## 5. State at the end of 2026-12-15
 
-Written against main after #111 merged. "In review" means the pull request is open with CI green
+Written against main `471e78d7`. "In review" means the pull request is open with CI green
 and is not merged. "Draft" means it is built and waits for the pull requests it stands on. Nothing
 below ran on a workspace.
 
@@ -238,8 +238,11 @@ below ran on a workspace.
 - **Tether loses queued audit records on close without saying so** (tether issue 105). The fix
   (tether PRs 106 and 107) needs a Tether release, planned as 0.4.0, and then a batten pin move
   and a check of the undelivered count in the host's close path.
-- **Review is the limit, not building.** Four pull requests of this program are merged (#109,
-  #110, #111, #127). Twenty-two are open, three of them drafts.
+- **A model with seed rows cannot be installed as UMF tables on Databricks.** The install is a
+  prepared migration, and UMF refuses one that seeds rows. A consumer installs a model without
+  seed sets and loads rows through its own operations.
+- **Review and merging are the limit, not building.** Each merge makes the changelog of the pull
+  requests behind it conflict, so they merge one at a time.
 
 ### Pieces and pull requests
 
@@ -247,10 +250,13 @@ below ran on a workspace.
 | --- | --- | --- |
 | R1 entitlements | #111 | Merged |
 | R2 session scope | #110 | Merged |
-| R2 checks at agent gates; follower reuse of one second | #113, #116 | In review |
+| R2 checks at agent gates; follower reuse of one second | #113, #116 | Merged. #146 narrows the reuse to the exact event route, in review |
+| R1 follow-up: the batch role is granted only when entitlements are declared | #143 | Merged |
 | R3 access records at run time | #114 | In review |
 | A read listed for the batch actor stays available to people | #128 | In review, stacked on #114 |
-| R16 attributes on agent frames; pgserver 18.7.0 | #112, #115 | In review |
+| Refusals on the batch path; a local job acts on real tables | #145 | In review, stacked on #128 |
+| R16 attributes on agent frames | #112 | In review |
+| pgserver 18.7.0 | #115 | Merged |
 | R5 UMF tables served by both hosts | #119 | In review |
 | R5 UMF 0.10.20 and named platform functions | #125 | In review |
 | R6 fixes from the workspace runs | #105 | Merged |
@@ -258,32 +264,32 @@ below ran on a workspace.
 | Local host stops on Ctrl-C; standalone host stops on SIGTERM | #118, #122 | In review |
 | Evaluation cases get their session | #120 | In review |
 | Local host creates and recovers agent sessions | #121 | In review |
-| Steadier tests, native job in 11 minutes | #123 | In review |
-| A job takes the time it declares, up to a ceiling | #124 | In review |
-| An embedding application starts a job with its own bindings | #126 | In review, stacked on #124 |
+| Steadier tests, native job in 13 minutes | #123 | Merged |
+| A job takes the time it declares, up to a ceiling | #124 | Merged |
+| An embedding application starts a job with its own bindings | #126 | In review |
 | SD-012 design | #127 | Merged |
 | SD-012 slice 1, own operations | #130 | Draft. Needs #119 and #114 |
 | SD-012 slice 1, entitlement settings in the manifest | #132 | Draft, stacked on #130 |
 | SD-012 slice 2, jobs on such a release | #133 | Draft, stacked on #130. Needs #128 and #126 |
-| SD-012 slice 3, agent function queries | #131 | In review, stacked on #112 |
+| SD-012 slice 3, agent function queries | #131 | In review, after #112 |
 | An agent turn of the size the application declares | #142 | In review |
-| A job asks whether a person is still admitted | none yet | In work. Without it a scheduled run cannot tell that its owner is still active |
-| Change the tolerated list of an installed application | UMF, none yet | In work, below the path |
+| A job asks whether a person is still admitted | #144 | In review. On Databricks it is reached through the embedded job entry of #126 |
+| Change the tolerated list of an installed application | umf PR 232 | In review, below the path. No release without the owner |
+| An empty argument string in a streamed tool call | tether PR 110 | In review. Ships in Tether 0.4.0 |
 | R11 group admission; R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
 
 ### Critical path
 
-#111 (merged) → SD-012 slice 1, #130 and #132 (which also need #119 and #114) → Quoin as an App → company research and
-topic watch on Databricks. Scheduled topic watch also needs #124, #126, SD-012 slice 2 (#133) and the
-answer about a person.
+#119 and #114 → SD-012 slice 1 (#130 and #132) → Quoin as an App → company research and topic
+watch on Databricks. Scheduled topic watch also needs #126, SD-012 slice 2 (#133) and #144.
 
 Building SD-012 takes about three working days. Each pull request on the path must also be
 reviewed and merged before the one stacked on it can be, so the date of the first deployment is
 set by review. With a review on the day a pull request is ready, the first deployment is on about
 day 8 counted from the morning of 2026-12-15, and all three workflows on about day 12.
 
-Review order that shortens the path most: #111, #119, #114, #123, #125, #113, #116, #112, #124,
-#126, then the rest.
+Merge order that shortens the path most: #119, #125, #114, #128, #130, #132, then #112, #131,
+#126, #133 and #144, then the rest.
 
 ### Before a consumer goes live on Lakebase
 
@@ -298,6 +304,8 @@ named.
 | On Volumes, an upload does not replace an object only because the host assigns the key. A writer outside the host is not bound | #117 |
 | Frames described in the background are lost if the host dies first | #112 |
 | Tether 0.3.2 can drop queued audit records on close without reporting it | tether issue 105 |
+| A model with seed rows, or an index step that forbids a transaction, is refused at install. Rows are loaded through the application's operations | UMF |
+| A prepared release that starts to declare entitlements has a new digest and cannot be provisioned into the database of the old one. It needs a new database until release migrations exist | #143 |
 | A stop that takes longer than the platform's 15 seconds is killed; a turn that ignores cancellation can use 10 of them | #122 |
 | A job asking about a person will know the pinned roster only: not workspace groups, and not a person the workspace deactivated | In work |
 | The lintel extra cannot be installed from an index, because UMF's generated executor is not published | UMF |
