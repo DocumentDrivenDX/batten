@@ -72,7 +72,8 @@
       "gaps": [
         "PostgreSQL 18 via pgserver is the released provider. The prepared Note/Task D1 candidate runs in CI against local sqlite3 only; the managed Workers replay is manual and unqualified.",
         "Databricks: HostedTables and the prepared worker are built for Lakebase and external PostgreSQL, and no Databricks provider is recorded. The install is refused on Lakebase (dev workspace, 2026-12-08, from a serverless job): UMF reports `external-authority-present` because PUBLIC can execute `public.grant_all_on_new_sequences`, `public.grant_select_on_new_objects` and `public.grant_usage_on_new_schema`, so a new role holds authority outside its schema. Needs a UMF decision (accept Lakebase's system functions): DocumentDrivenDX/umf#201. The runtime cases past the install have not run there",
-        "The PostgreSQL store trigger functions (e.g. `store_refuse_change`) are also executable by PUBLIC, so UMF tables cannot share a database with the store family until that grant is revoked"
+        "Both Databricks hosts serve HostedTables; tested on local PostgreSQL 18 beside the stores and agent schemas. Jobs are refused on such a release until the host can write as the batch role",
+        "pgvector's functions are executable by PUBLIC, which UMF also refuses. `stores-migrate` closes them when the provisioning login owns them. Who owns them on Lakebase is unproved: if the platform does, UMF tables and the vector store cannot share a database there"
       ],
       "interface": {
         "id": "batten.data.relational",

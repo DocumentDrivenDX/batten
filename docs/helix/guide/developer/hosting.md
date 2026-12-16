@@ -512,7 +512,7 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
 - **Agent sessions.** `"agent": {"schema": "batten_agent"}` in the stores binding's settings keeps
   Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
   `tether` extra. The host opens it at start, refuses one that is missing or at another revision,
-  and never migrates it. It does not serve the agent API yet.
+  and never migrates it.
 - **Tables (`HostedTables`).** Build the migration and its matching table binding
   in the authoring environment. Install the pinned `umf-migration-runtime` wheel in the
   operator environment. Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
@@ -523,12 +523,58 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   Both paths commit the installation reference in the database transaction. A retry
   after losing the response requires the known committed head in `--expected-replay-head`.
   The host material (cursor and outcome secrets, 64 bytes) comes from
-  `BATTEN_HOST_MATERIAL`, base64url.
+  `BATTEN_HOST_MATERIAL`, base64url. Serving them is described below.
 - **One Lakebase branch per Batten application.** The guard role names are fixed and roles are
   shared by every database of a branch.
 - **No permission key.** Nothing here can be requested by an application; minting a credential
   is host plumbing and the endpoint is approved by pinning the host document.
 
+### Serve UMF tables
+
+With the provider `batten.umf_postgres.hosted`, the standalone and the embedded host answer the
+model's own table operations: read, insert, update and delete, with UMF's row policies. There is
+no worker. The standalone host still needs the page files `app.js` and `app.css`. The release is a table-only `.bab` (`batten.bundle/1`), and its manifest
+says who may call what:
+
+```json
+{
+  "format": "batten.bundle/1",
+  "application": {"id": "...", "sha256": "...", "path": "application.umf.json"},
+  "authorization": {
+    "list_requests": {"kind": "roles", "roles": ["requester", "approver"]},
+    "submit_request": {"kind": "roles", "roles": ["requester"]}
+  }
+}
+```
+
+An operation with no entry is refused for everyone, and preparation and start both name it. The
+deployment pins the whole bundle by digest, so a grant can come only from a new release. `policy`
+is not accepted here, because no worker would decide it.
+
+1. Prepare with `scripts/prepare_databricks_app.py`, and the `batten.umf_postgres.hosted` binding in
+   the host document.
+2. Run `stores-migrate` when the deployment has a stores binding. Do this first: it closes the
+   functions of pgvector, which would stop the next step.
+3. Run `tables-migrate --install` (above). The keys of `people` are the subjects the host gives
+   people, `user:<email>`. A person in the roster but not there gets `unavailable`.
+4. Set `BATTEN_HOST_MATERIAL` from a secret, the same value on every instance. A cursor made under
+   one value is refused under another.
+
+The host never installs or upgrades. It does not start when the tables are missing or the installed
+model is not the release's. Each call uses one connection from the application's share of the limit.
+
+A change needs a UUID as its key. The same key again returns the first result. An update or delete
+that finds no row the person may change is `precondition_failed` with the code `no_row`.
+
+- **No jobs.** A deployment with UMF tables and jobs is refused: the host cannot yet write as the
+  batch role.
+- **Not on Lakebase yet.** UMF refuses to install there, because every role can execute three of
+  Lakebase's own functions (DocumentDrivenDX/umf#201).
+- **pgvector.** Only the owner of the extension's functions can close them. `stores-migrate` refuses
+  a deployment with UMF tables when the provisioning login is not the owner. Who owns them on
+  Lakebase is not known. If it is the platform, UMF tables and `vector` cannot share a database there.
+
+This ran on local PostgreSQL 18 only, with the stores and agent schemas in the same database.
 
 ## Reference
 
