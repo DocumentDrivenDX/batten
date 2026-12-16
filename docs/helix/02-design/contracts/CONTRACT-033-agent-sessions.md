@@ -241,7 +241,8 @@ re-recorded.
   - A turn that passes it is not stopped. Its changes are made and its entries are kept, but reading
     its result fails with Tether's `lookup_limit` (HTTP 500 `internal_error`). A host started
     with a higher limit reads the same turn.
-  - The store must read as many. The Databricks hosts open it so; another host gives
+  - The store must read as many. The Databricks hosts open it so, and the local host does with
+    `LocalApplication.agent_client_limits`; another host gives
     `agent_store` the same `client_limits`. A store that reads fewer, such as the in-memory one
     above 1,000, is refused when the runtime opens.
 - Tether requires `resume="off"` for a store it does not own, so recovery is explicit: after a

@@ -408,6 +408,10 @@ Raise it in the operator's binding, up to 10,000:
 ClientLimits(max_lookup_entries=3_000, max_read_bytes=2 * 1024 * 1024)
 ```
 
+The Databricks hosts open the agent store to match. On the local host, give the same limits to the
+application, `LocalApplication(agent_schema=..., agent_client_limits=limits)`. Without them the
+store reads 2,000 entries of a turn, and a binding that asks for more is refused at start.
+
 Batten raises nothing else with it, so check these too:
 
 - `client_limits.max_read_bytes` bounds the bytes of the same read (1 MiB in Tether). Entries about as

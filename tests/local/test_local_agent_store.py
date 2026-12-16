@@ -18,24 +18,33 @@ import psycopg
 import pytest
 from _agent_store_process import MODEL, SCHEMA
 from _stream import free_port
+from agent_support import Desk, Frames, agent_runtime, agent_settings, desk_host
 from approval_desk.cli import application
 from batten.hosting.local import LocalRuntime, LocalSettings
 from batten.hosting.local._agent_store import LOGIN
+from batten.tether import AgentBindingConfig, AgentRuntime
 from pgserver.utils import PostmasterInfo
 from pgsupport import q
 from test_agent_restart_native import child_path
+from test_session_scope import AGENT, ALEX
+from test_turn_entries import reading, turn
+from tether.client import ClientLimits
 
 CHILD = Path(__file__).with_name("_agent_store_process.py")
 HUNG = 60
 
 
-def desk(path: Path, schema: str | None = SCHEMA) -> LocalRuntime:
+def desk(
+    path: Path, schema: str | None = SCHEMA, limits: ClientLimits | None = None
+) -> LocalRuntime:
     assets = path / "assets"
     assets.mkdir(exist_ok=True)
     (assets / "index.html").write_text("<h1>app</h1>")
     (assets / "thumbnail.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
     settings = LocalSettings(path / "data", free_port(), 4, 60.0, 65536, 16, 600.0)
-    definition = replace(application(MODEL, assets), agent_schema=schema)
+    definition = replace(
+        application(MODEL, assets), agent_schema=schema, agent_client_limits=limits
+    )
     return LocalRuntime(definition, settings)
 
 
@@ -194,3 +203,49 @@ async def test_a_killed_turn_is_interrupted_after_a_restart_and_can_be_resumed(
                 await asyncio.sleep(0.05)
         assert result.json()["stop_reason"] == "final"
         assert result.json()["messages"][-1]["content"] == "Nothing waits for you."
+
+
+@pytest.mark.integration
+async def test_the_store_reads_as_many_entries_of_a_turn_as_the_application_says(
+    tmp_path: Path,
+) -> None:
+    """The default of 2,000 refuses a runtime that asks for more. A raised limit starts, up to
+    that limit and not past it, and reads a turn of more than 2,000 entries."""
+    raised = reading(3_000)
+
+    @asynccontextmanager
+    async def opened(
+        config: AgentBindingConfig, limits: ClientLimits | None
+    ) -> AsyncGenerator[AgentRuntime]:
+        local = desk(tmp_path, limits=limits)
+        await local.open()
+        try:
+            store = local.agent_store
+            assert store is not None
+            frames = Frames()
+            async with agent_runtime(
+                await desk_host(Desk(), frames, ["alex"]),
+                frames,
+                turn(23),
+                agent_settings(max_steps=24),
+                storage=store.storage,
+                config=config,
+            ) as runtime:
+                yield runtime
+        finally:
+            await local.aclose()
+
+    await desk(tmp_path).initialize()
+    for asked, limits in ((2_001, None), (3_001, raised.client_limits)):
+        with pytest.raises(ValueError, match=f"is {asked}, more than"):
+            async with opened(reading(asked), limits):
+                pass
+    async with opened(raised, raised.client_limits) as runtime:
+        client = runtime.client(ALEX)
+        session = (await client.create(spec=AGENT)).id
+        handle = await client.send(session, "hello")
+        assert (await handle.result()).stop_reason == "final"
+        assert (await client.get(session)).summary.entry_count > 2_000
+    highest = reading(10_000)
+    async with opened(highest, highest.client_limits):
+        pass
