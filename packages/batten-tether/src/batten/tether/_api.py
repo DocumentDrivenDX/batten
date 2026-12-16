@@ -72,7 +72,9 @@ def mount_api(
 
     async def served(scope: Scope, receive: Receive, send: Send) -> None:
         # Tether's event route reads the session again for every event it sends.
-        stream = scope["type"] == "http" and scope["path"].endswith(f"{prefix}/events")
+        # The whole path is compared, as another route's parameter may end the same way.
+        events = f"{scope.get('root_path', '')}{prefix}/events"
+        stream = scope["type"] == "http" and scope["path"] == events
         with streaming() if stream else nullcontext():
             await api(scope, receive, send)
 

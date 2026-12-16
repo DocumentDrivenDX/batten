@@ -109,7 +109,7 @@ transfers.
 
 Set `timeout_seconds` on the `Operation`, and raise the operator's ceiling with
 `LocalSettings.max_operation_seconds`. Without that ceiling an operation can only ask for less than
-the host's default. A transfer runs under the limit of the operation that issued its token.
+the host's default. A job has a ceiling of its own ([jobs](jobs.md#how-long-a-run-may-take)). A transfer runs under the limit of the operation that issued its token.
 
 ## Run a standalone service
 
@@ -337,6 +337,42 @@ A client that sends a W3C `traceparent` header joins its own trace to these reco
 header is never used as identity. Requests to your declared connections and to model providers
 carry a `traceparent` of their own, so a service that records it can be matched to the call.
 
+### Let an agent take longer turns
+
+Tether reads a turn's result from its stored entries, at most `max_lookup_entries` of them: 2,000
+unless you set it. That fits the default `max_steps` with one tool call in each step. A turn
+past that does its work, but the API answers 500 when its result is read. Each step stores more
+entries than the one before. With one tool call in each step, measured on a small fabricated turn:
+
+| Steps with a tool call | Entries | Bytes |
+| --- | --- | --- |
+| 13 | 899 | 0.35 MB |
+| 14 | 1,008 | 0.39 MB |
+| 19 (the default `max_steps` of 20) | 1,643 | 0.62 MB |
+| 19, two calls in each step | 2,327 | 0.85 MB |
+| 19, three calls in each step | 3,011 | 1.09 MB |
+| 40 | 5,948 | 2.1 MB |
+
+Raise it in the operator's binding, up to 10,000:
+
+```python
+ClientLimits(max_lookup_entries=3_000, max_read_bytes=2 * 1024 * 1024)
+```
+
+Batten raises nothing else with it, so check these too:
+
+- `client_limits.max_read_bytes` bounds the bytes of the same read (1 MiB in Tether). Entries about as
+  small as those above reach it near 2,700, and near 2,400 when names and ids are long. The
+  messages of the result, tool results included, must fit in the same number of bytes. The store reads at most 4 MiB at once, whatever you set.
+- A follower can replay the last 10,000 changes of a person, across their sessions. A turn makes nearly
+  one change for each entry, so a follower that reconnects late in a very long turn may have to
+  read the session again.
+- `max_steps`, the model's context size and the alias's token budget still end a turn at their
+  own limits.
+
+On a host you compose yourself, give the store the same limits:
+`agent_store(conninfo, client_limits=binding.client_limits)`.
+
 ## Choose execution placement separately
 
 The design distinguishes in-process execution, child processes and remote workers. Each selected provider must support its placement; a mismatch refuses instead of silently relocating work.
@@ -383,6 +419,49 @@ app. The effective roles (roster plus group-granted) reach the hosted worker's i
 input, its receipts and `/session`, so a `policy` authorization sees them; a receipt
 records the roles held at the call, so a retry after a group change is a different identity.
 
+## Access records an application writes while it runs
+
+A row rule can let a person read a record only when an access record names them (CONTRACT-035
+rule 6). People must not write that record, so the application writes it as its own batch actor.
+Declare the UMF table commands that may run that way, then call them from a hook:
+
+```python
+settings = {"batch_tables": {"writes": ["grant_access", "revoke_access"], "reads": ["list_grants"]}}
+
+async def exclude_reader(call, context, proceed):
+    # Check here that this caller may exclude this reader.
+    batch = context.batch_tables()
+    removed = await batch.write("revoke_access", {
+        "document": {"string": call.inputs["document"]},
+        "role": {"string": role_of(call.inputs["reader"])},
+    }, key=call.key)
+    return await proceed()   # record the exclusion as the caller
+```
+
+- **What it can do.** Only the listed commands. The model's batch policy still applies to each. A
+  listed write is refused to anyone who calls it as an operation or through `TablePort`, whatever
+  they are granted. The hook decides who may cause the write.
+- **A read can serve both.** A listed read stays available to people as an operation or through
+  `TablePort`: each needs the usual grant and gets only the rows their own row rules allow. The same
+  command through `context.batch_tables()` gets the batch actor's rows.
+- **`write`** returns the number of rows changed, which may be 0. It raises `BatchTablesError`.
+  `uncertain` means the change may have been made; the same key asks again safely. Give each
+  write of one command in a call its own key, for example one derived from `call.key` and the row.
+- **`read`** returns `rows` and a `cursor`. It sees what the batch role sees, which may be more than
+  the caller sees, so compute with it and do not return it as it is.
+- **Order.** Each batch write commits by itself. Remove access first and record a grant first, so a
+  failure between the two leaves a person with less access, not more.
+- **Audit and permission.** Each use, and each refusal, is recorded as
+  `tables:batch:<command>` under the caller. With a
+  permission ledger, each command is a request of its own, `tables/batch/<command>`.
+- **Where.** `LocalRuntime` reads the setting from `capability_settings`. A host that builds
+  `HostedTables` itself passes `batch=parse_batch_tables(settings["batch_tables"])` and binds
+  `BatchTablesBindingConfig(tables.batch)`. Hand an execution `tables.provider`, never
+  `tables.batch`, which checks nothing about the caller. Its login must be allowed to act as the batch
+  role: an operator runs `batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE
+  --grant-batch` once, and the tables do not open without it. The Databricks hosts do not serve
+  `HostedTables` yet, and refuse an application that declares `batch_tables`.
+
 ## Relational data on Lakebase
 
 The prepared worker ran on a workspace, as an App under its service principal, past one token's
@@ -428,7 +507,8 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   what the provisioner may do as codes; `--create-login-role CLIENT_ID` makes the service
   principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
-  to `batten_guard_runner` and `batten_guard_batch` but inherits nothing from either.
+  to `batten_guard_runner` but inherits nothing from it. The same holds for `batten_guard_batch`
+  when the release declares entitlements, and only then.
 - **Agent sessions.** `"agent": {"schema": "batten_agent"}` in the stores binding's settings keeps
   Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
   `tether` extra. The host opens it at start, refuses one that is missing or at another revision,
