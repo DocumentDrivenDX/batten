@@ -24,7 +24,6 @@ from batten.umf_postgres.hosted_tables import HostedTables, read_installation
 from batten.umf_postgres.local.tables import install_tables
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
-from umf_access.lifecycle.catalog import CatalogError
 from workspace_support import conninfo, credential, load, setting
 
 pytestmark = pytest.mark.workspace
@@ -89,36 +88,17 @@ def hosted() -> HostedConnection:
     )
 
 
-INSTALLED: list[BaseException] = []
-EXTERNAL_REASON = (
-    "UMF refuses the install: every Lakebase role can execute functions outside its schema "
-    "(public.grant_* are executable by PUBLIC), which UMF reports as external-authority-present"
-)
-
-
-def external_authority(error: BaseException) -> bool:
-    return isinstance(error, CatalogError) and "external-authority-present" in str(
-        error
-    )
-
-
-def refused(error: BaseException) -> None:
-    """Report a known Lakebase refusal as an expected failure, anything else as itself."""
-    if external_authority(error):
-        pytest.xfail(EXTERNAL_REASON)
-    if isinstance(error, psycopg.errors.DuplicateObject) and any(
-        map(external_authority, INSTALLED)
-    ):  # the refused attempt left its roles behind
-        pytest.xfail(EXTERNAL_REASON)
-    pytest.fail(f"install failed: {error!r}")
+# What every Lakebase role can execute, as the probe below listed on 2026-12-08.
+PLATFORM_FUNCTIONS = [
+    "public.grant_all_on_new_sequences()",
+    "public.grant_select_on_new_objects()",
+    "public.grant_usage_on_new_schema()",
+]
 
 
 @pytest.fixture
 def installed(tmp_path: Path) -> None:
-    """Install once per database (a second job run finds the tables already there). A failed
-    install is reported by every test alike instead of as a half-made role."""
-    if INSTALLED:
-        refused(INSTALLED[0])
+    """Install once per database (a second job run finds the tables already there)."""
     app, _, _ = people(tmp_path)
     with psycopg.connect(
         make_conninfo(conninfo(), password=credential()), autocommit=True
@@ -126,19 +106,14 @@ def installed(tmp_path: Path) -> None:
         try:
             read_installation(admin)
         except psycopg.Error:
-            try:
-                install_tables(
-                    admin,
-                    MODEL,
-                    app.database,
-                    app.native_people,
-                    app.memberships,
-                    setting("USER"),
-                )
-            except Exception as error:
-                INSTALLED.append(error)
-                refused(error)
-                raise
+            install_tables(
+                admin,
+                MODEL,
+                {**app.database, "toleratedFunctions": PLATFORM_FUNCTIONS},
+                app.native_people,
+                app.memberships,
+                setting("USER"),
+            )
 
 
 EXTERNAL: dict[str, LiteralString] = {
