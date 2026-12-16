@@ -23,7 +23,7 @@ from . import LocalApplication, LocalRuntime, LocalSettings
 from ._app_cli import run_bundled_app
 from ._bundle import Bundle, archive_files, load_bundle, parse_json, read_application
 from ._prepared_cli import run_prepared
-from ._server import ReadyServer
+from ._server import GRACE_SECONDS, ReadyServer
 
 _SUBJECT = "local"
 
@@ -95,7 +95,9 @@ async def _serve(runtime: LocalRuntime) -> int:
             proxy_headers=False,
             access_log=False,
             log_level="warning",
-        )
+            timeout_graceful_shutdown=GRACE_SECONDS,
+        ),
+        runtime.drain,
     )
     await server.serve()
     return 0

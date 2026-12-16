@@ -49,7 +49,7 @@ from ._receipts_cli import receipts_prune_command
 from ._relational import ConnectionBudget, connection_for, provisioning_connection
 from ._routes import credentials_reply, operation_reply, session_reply
 from ._server import serve
-from ._serving import Limits, Serving, agent_routes, hostname_of
+from ._serving import Limits, Running, Serving, agent_routes, hostname_of
 from ._stores import (
     migrate_arguments,
     provision_stores,
@@ -152,7 +152,9 @@ def create_app(
     stores' pool and `agent_connections` of the agent store's, when the binding names an
     agent schema; `database` carries the limit for the application's own calls.
     `token_seconds` is the longest a person's own token is held for one request.
-    `host_material` is needed when the deployment serves UMF tables."""
+    `host_material` is needed when the deployment serves UMF tables.
+    Serve it with `serve(app, port, app.state.drain)`, so that it ends its event streams and
+    its running agent turns on SIGTERM."""
     hostname = hostname_of(origin)
     if deployment.mode != STANDALONE:
         raise ValueError("an embedded deployment is served by its own application")
@@ -173,9 +175,15 @@ def create_app(
     def recording(log: LocalObservations) -> None:
         app.state.log = log
 
+    async def drain() -> None:
+        started: Running | None = getattr(app.state, "started", None)
+        if started is not None:
+            await started.drain()
+
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncGenerator[None, None]:
         async with serving.running(recording) as started:
+            app.state.started = started
             app.state.root, app.state.agent_store = started.root, started.agents
             app.state.assets = assets_for(deployment, started.root)
             app.router.routes.extend(
@@ -192,7 +200,7 @@ def create_app(
         lifespan=lifespan,
         routes=app_routes(given, realtime_keepalive, lambda: app.state.log),
     )
-    app.state.identities = identities
+    app.state.identities, app.state.drain = identities, drain
     app.add_middleware(
         RequestGate,
         identities=identities,
@@ -215,6 +223,7 @@ def stores_migrate_command(argv: list[str]) -> int:
                 provisioning_connection(admitted.data),
                 args.login,
                 adopt_roles=args.adopt_roles,
+                platform_extensions=args.platform_extension,
             )
         )
         print(json.dumps(done, sort_keys=True))
@@ -310,7 +319,7 @@ def main() -> None:
                 token_seconds=token_seconds_from_environment(),
                 host_material=material_from_environment(admitted),
             )
-            serve(app, int(os.environ["DATABRICKS_APP_PORT"]))
+            serve(app, int(os.environ["DATABRICKS_APP_PORT"]), app.state.drain)
     except UNREACHED as error:
         parser.exit(STATUS, f"deployment {unreached(error)}\n")
     except (KeyError, OSError, ValueError) as error:

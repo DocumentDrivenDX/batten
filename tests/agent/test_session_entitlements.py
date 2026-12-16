@@ -12,7 +12,7 @@ from dataclasses import replace
 import pytest
 from agent_support import Frames, agent_runtime, agent_settings
 from batten.contracts import Actor, audit_facts
-from batten.tether import AgentRequest, AgentRuntime
+from batten.tether import AgentBindingConfig, AgentRequest, AgentRuntime, Attributes
 from entitled import ADA, OPERATIONS, Application, row
 from pydantic import JsonValue
 from tether.client import ExecutionDenied, ModelResponse, ProvidedStorage, ToolCall
@@ -69,6 +69,8 @@ class World:
         self.hook: list[AgentRequest] = []
         self.on_hook: Callable[[AgentRequest], bool] = lambda _: True
         self.before_dispatch: Callable[[], None] = lambda: None
+        self.attributes: Attributes | None = None
+        self.config: AgentBindingConfig | None = None
 
     async def guard(self, operation: str) -> bool:
         """The tool's ledger check runs inside Tether's `before_call`, after its last gate
@@ -97,6 +99,8 @@ class World:
                 guard=self.guard,
                 authorize=self.authorize,
                 storage=storage,
+                attributes=self.attributes,
+                config=self.config,
             ) as runtime,
         ):
             yield runtime
