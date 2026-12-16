@@ -637,8 +637,9 @@ The operator accepts them by name in the UMF deployment configuration, the same 
   directly. pgvector's functions cannot be named.
 - **What you are trusting.** UMF does not check what a named function does or who changes it later. It
   still runs when the platform's event trigger fires, also during the install.
-- **The list is fixed at install.** An upgrade uses the installed list and refuses another one. If the
-  platform later adds a function that every role can execute, the next upgrade is refused. The running
+- **An ordinary upgrade keeps the list.** It uses the installed list and refuses another one. If the
+  platform later adds a function that every role can execute, the next upgrade is refused until you
+  [change the list](#change-the-tolerated-lists-later). The running
   application is not affected: a start and a call do not repeat this check.
 
 - **Not enough on Lakebase yet.** These functions run during the install and grant Lakebase's own roles
@@ -732,6 +733,40 @@ map of people:
   `BATTEN_HOST_MATERIAL`, to the App's value. Neither may be a task parameter.
 - **The login.** An installation has one runtime login, so run the jobs as the App's own service
   principal. An operator runs `tables-migrate --login ROLE --grant-batch` for it once.
+
+### Change the tolerated lists later
+
+**Needs a UMF release after 0.10.20.** With the 0.10.20 that Batten pins, the steps below are refused.
+
+`toleratedFunctions`, `toleratedGrantees` (the platform's roles) and `toleratedExtensions` say what an
+installation accepts of the platform. A migration of its own changes them, and nothing else: the model
+and every other setting must stay as installed.
+
+1. Move every host and tool that uses this database to the new UMF release first. 0.10.20 refuses a
+   database with such a change in its history.
+2. See what would change. Give `tables-migrate --plan` the whole new configuration in its `--config`
+   file, beside `model`, with the same model as `--previous-model` and a new `--migration-id`:
+
+   ```json
+   {"model": "application.umf.json", "configuration": {"schema": "...", "toleratedExtensions": ["vector"]}}
+   ```
+
+   It prints the plan's `digest`, the installed `head` and, under `tolerated`, the names each list
+   gains and loses.
+3. Prepare the artifact in the authoring environment with UMF's `prepare_table_migrations`. It takes
+   every plan of this installation so far, then this one. Batten has no command for this step.
+4. Read the artifact against the database. This changes nothing:
+
+   ```sh
+   batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE --plan \
+     --prepared-migration FILE --artifact-sha256 A
+   ```
+
+5. Apply it as any upgrade, with `--approve-digest` and `--expected-head` from step 4.
+6. Restart every host. One that was running answers `unavailable` after the change.
+
+A name can be removed only when the platform no longer has what it covered. This is tested on local
+PostgreSQL 18 against UMF's main branch and not in CI until the pin moves. It has not run on Lakebase.
 
 ## Reference
 

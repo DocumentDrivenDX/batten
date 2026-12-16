@@ -47,13 +47,13 @@ NAMES = [
 ]
 
 
-def prepared_artifact(plan: dict[str, Any]) -> bytes:
+def prepared_artifact(*plans: dict[str, Any]) -> bytes:
     return json.dumps({
         "version": "umf.prepared-table-migrations/2",
         "issuer": "umf-access-build",
         "buildVersion": "fabricated",
         "target": {"profile": "postgresql18", "major": 18},
-        "plans": [plan],
+        "plans": plans,
     }).encode()
 
 
@@ -110,7 +110,9 @@ class Desk:
 
     def install_prepared(self, model: Path, named: list[str] | None) -> None:
         """What `tables-migrate --install` does with the artifact an operator approved."""
-        bundle, plan = compile_model(model, self.configuration(named))
+        self.install_bundle(*compile_model(model, self.configuration(named)))
+
+    def install_bundle(self, bundle: dict[str, Any], plan: dict[str, Any]) -> None:
         artifact = prepared_artifact(plan)
         with self.operator() as db:
             install_prepared_tables(

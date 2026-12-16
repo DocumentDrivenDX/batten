@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from batten.umf_postgres.hosted_tables import META_SCHEMA, read_installation
@@ -44,6 +45,35 @@ else:
             return describe(*args, **kwargs)
         except CatalogError as error:
             raise ValueError(str(error)) from None
+
+
+# What an operator accepts of the platform. UMF changes these lists, and nothing else of an
+# installed configuration, with a migration that does only that.
+TOLERATED_LISTS = ("toleratedFunctions", "toleratedGrantees", "toleratedExtensions")
+
+
+def tolerated_change(
+    installed: dict[str, Any], configuration: dict[str, Any]
+) -> dict[str, dict[str, list[str]]]:
+    """The names a new configuration adds to and removes from each of the lists, without
+    the lists that stay. Any other difference is refused."""
+    before, after = (
+        {key: value for key, value in c.items() if key not in TOLERATED_LISTS}
+        for c in (installed, configuration)
+    )
+    if before != after:
+        raise ValueError(
+            "only the tolerated lists of the installed configuration can change"
+        )
+    changes = {}
+    for key in TOLERATED_LISTS:
+        old, new = installed.get(key, []), configuration.get(key, [])
+        if old != new:
+            changes[key] = {
+                "add": [name for name in new if name not in old],
+                "remove": [name for name in old if name not in new],
+            }
+    return changes
 
 
 def store(
@@ -215,6 +245,28 @@ def apply_as_owner(
     return result
 
 
+def describe_upgrade(
+    admin: Any, migration: bytes, *, artifact_digest: str
+) -> dict[str, Any]:
+    """What `apply_upgrade` would do with this artifact: the digest to approve, the head it
+    must follow and the names it adds to and removes from the tolerated lists. Changes
+    nothing, and does not check the database as the upgrade itself will."""
+    digest = json.loads(migration)["plans"][-1]["digest"]
+    selected = describe_prepared_table_migration(
+        migration, trusted_artifact_digest=artifact_digest, approved_digest=digest
+    )
+    installed = read_installation(admin)
+    if selected["fromBundleDigest"] != installed["bundle"]["bundleDigest"]:
+        raise ValueError("prepared table migration differs from the installed head")
+    return {
+        "digest": digest,
+        "head": installed["reference"]["headDigest"],
+        "tolerated": tolerated_change(
+            installed["bundle"]["configuration"], selected["bundle"]["configuration"]
+        ),
+    }
+
+
 def apply_upgrade(
     admin: Any,
     migration: bytes,
@@ -245,10 +297,10 @@ def apply_upgrade(
         if (
             expected_bundle != installed["bundle"]["bundleDigest"]
             or (installed_head != head and not replay)
-            or installed["bundle"]["configuration"] != configuration
             or (replay and installed["binding"] != binding)
         ):
             raise ValueError("prepared table migration differs from the installed head")
+        tolerated_change(installed["bundle"]["configuration"], configuration)
         result = apply_as_owner(
             admin,
             configuration["ownerRole"],

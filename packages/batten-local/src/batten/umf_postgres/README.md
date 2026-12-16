@@ -88,7 +88,9 @@ service-principal login (`create_login_role`) and reports what provisioning need
 without creating anything (`preflight`). `local.tables` installs (`install_tables`) and
 upgrades (`plan_upgrade`, then `apply_upgrade` with the digest the operator saw).
 `batten-databricks tables-migrate` drives these; see the command's `--install`, `--plan`,
-`--approve-digest` and `--expected-head` options.
+`--approve-digest` and `--expected-head` options. An upgrade may change the installed
+configuration only in UMF's three tolerated lists, in a migration that does nothing else
+(`tolerated_change`); `describe_prepared_upgrade` shows the names before anyone approves.
 
 ## Generated routes
 

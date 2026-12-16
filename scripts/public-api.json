@@ -988,10 +988,12 @@
   "batten.umf_postgres.local.tables": [
     "apply_prepared_upgrade",
     "apply_upgrade",
+    "describe_prepared_upgrade",
     "grant_batch",
     "install_prepared_tables",
     "install_tables",
-    "plan_upgrade"
+    "plan_upgrade",
+    "tolerated_change"
   ],
   "batten.postgres.platform": [
     "COMPONENT",
