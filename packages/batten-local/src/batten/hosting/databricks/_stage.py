@@ -1,22 +1,25 @@
 """Stage an admitted release into a private temporary directory: its source, with the prepared
-worker or the installed UMF tables that answer its operations."""
+worker, the installed UMF tables or the application's own code that answers its operations."""
 
 from __future__ import annotations
 
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from batten.contracts import Identity
+from batten.contracts import Execution, Identity, OperationCall, OperationOutcome
 from batten.postgres.messaging import StageTarget
+from batten.tables import TablePort
 from batten.tables.execution import TableExecution
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
 
 from ._deployment import Deployment
+
+Build = Callable[[TablePort, Mapping[str, str]], Execution]
 
 
 @contextmanager
@@ -74,17 +77,61 @@ class ServedTables(TableExecution):
         await self._tables.aclose()
 
 
+class ServedApplication:
+    """The application's own code over the installed tables, built when the host starts: the
+    people are read from the database. It gets what a local host gives it, the table port and
+    the person behind each native role."""
+
+    def __init__(self, tables: HostedTables, build: Build) -> None:
+        self._tables, self._build = tables, build
+        self._execution: Execution | None = None
+
+    async def prepare(self) -> None:
+        await self._tables.open()
+        self._execution = self._build(self._tables.provider, self._tables.subjects)
+        await self._execution.prepare()
+
+    async def invoke(self, call: OperationCall) -> OperationOutcome:
+        if self._execution is None:
+            raise RuntimeError("the application's execution is not prepared")
+        return await self._execution.invoke(call)
+
+    async def aclose(self) -> None:
+        try:
+            if self._execution is not None:
+                await self._execution.aclose()
+        finally:
+            await self._tables.aclose()
+
+
+def check_execution(deployment: Deployment, build: Build | None) -> None:
+    """The release declares the operations and the operator's code answers them: both or
+    neither."""
+    if deployment.own_operations and build is None:
+        raise ValueError(
+            "the release declares its own operations; the operator must bind `execution`"
+        )
+    if build is not None and not deployment.own_operations:
+        raise ValueError(
+            "`execution` is bound but the release declares no operations of its own"
+        )
+
+
 @contextmanager
 def stage_tables(
     deployment: Deployment,
     database: HostedConnection,
     authority: Identity,
     material: bytes,
-) -> Generator[tuple[ServedTables, Path], None, None]:
+    build: Build | None = None,
+) -> Generator[tuple[Execution, Path], None, None]:
     """Each call opens one of `database`'s connections, within its limit, as the person."""
     with TemporaryDirectory(prefix="batten-databricks-") as directory:
         root = Path(directory)
         source = root / "application.umf.json"
         source.write_bytes(deployment.source)
         tables = HostedTables(database, source, authority, material)
-        yield ServedTables(deployment, tables), root
+        if build is None:
+            yield ServedTables(deployment, tables), root
+        else:
+            yield ServedApplication(tables, build), root

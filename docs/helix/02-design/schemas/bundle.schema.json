@@ -92,6 +92,52 @@
         },
         "additionalProperties": false
       }
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "mutation",
+          "roles"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$",
+            "not": {
+              "pattern": "^tables\\."
+            }
+          },
+          "mutation": {
+            "type": "boolean"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "timeout_seconds": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "attributes": {
+            "type": "object",
+            "maxProperties": 8,
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "job": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
     }
   },
   "additionalProperties": false,
@@ -113,15 +159,34 @@
       "prepared"
     ],
     "not": {
-      "required": [
-        "authorization"
+      "anyOf": [
+        {
+          "required": [
+            "authorization"
+          ]
+        },
+        {
+          "required": [
+            "operations"
+          ]
+        }
       ]
     }
   },
   "else": {
     "not": {
-      "required": [
-        "prepared"
+      "anyOf": [
+        {
+          "required": [
+            "prepared"
+          ]
+        },
+        {
+          "required": [
+            "authorization",
+            "operations"
+          ]
+        }
       ]
     }
   }

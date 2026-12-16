@@ -18,6 +18,7 @@ import psycopg
 import pytest
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
+from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._deployment import Deployment
 from batten.hosting.databricks._relational import HOSTED, DataBinding
 from batten.hosting.databricks._stores import COMPONENTS, provision_stores
@@ -78,14 +79,25 @@ def install(fake: LakebaseFake, database: str, model: Path = MODEL) -> None:
 class Place:
     """One database with the three schemas, and the deployment that serves it."""
 
-    def __init__(self, fake: LakebaseFake, database: str, path: Path, mode: str):
+    def __init__(
+        self,
+        fake: LakebaseFake,
+        database: str,
+        path: Path,
+        mode: str,
+        bindings: DatabricksBindings | None = None,
+        **declared: Any,
+    ):
+        self.bindings = bindings
         self.fake, self.database, self.path = fake, database, path
         pin = LakebasePin(fake.host, database, ENDPOINT)
+        given: dict[str, Any] = {"stores": {"stores": STORES, "messaging": []}}
+        given.update(declared)
         self.deployment: Deployment = table_deployment(
             path / "deployment",
             DataBinding(HOSTED, pin),
             mode=mode,
-            stores={"stores": STORES, "messaging": []},
+            **given,
         )[0]
 
     async def provision(self) -> None:
@@ -107,6 +119,7 @@ class Place:
             "verifier": None,
             "ledger_key": KEY,
             "host_material": os.urandom(64),
+            "bindings": self.bindings,
         }
         if self.deployment.mode == "standalone":
             return create_app(

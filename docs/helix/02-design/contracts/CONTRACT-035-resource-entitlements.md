@@ -42,6 +42,9 @@ standalone and embedded Databricks hosts. The binding to agent sessions, with ca
 tested with rows in memory. An application can declare the row-level backstop of rule 6 in its UMF
 model and keep it current while it runs (`batch_tables`), tested on `LocalTables` and
 `HostedTables`. None of it has run on a workspace.
+Not built: the check for a release of an application's own operations
+([SD-012](../solution-designs/SD-012-application-operations-on-databricks.md)), which refuses a
+`resource`.
 
 ## Purpose
 
