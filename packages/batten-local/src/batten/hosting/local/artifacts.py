@@ -10,6 +10,13 @@ from ._bundle import (
     table_release,
     with_operations,
 )
+from ._companions import (
+    Companion,
+    CompanionListener,
+    bind_companions,
+    check_operations,
+    serve_alongside,
+)
 from ._grants import may_call, refusal_notice, warn_refused
 from ._observations import LocalObservations
 from ._operations import release_operations
@@ -28,20 +35,34 @@ def prepare_release(raw: bytes):
             + ", ".join(sorted(carried))
         )
     source = files["application.umf.json"]
-    return artifact, command, title, source, grants, extras.slots, extras.entitled
+    return (
+        artifact,
+        command,
+        title,
+        source,
+        grants,
+        extras.slots,
+        extras.entitled,
+        extras.companions,
+    )
 
 
 __all__ = [
     "ArgumentParser",
+    "Companion",
+    "CompanionListener",
     "DrainingServer",
     "TABLES",
     "LocalObservations",
     "TableRelease",
+    "bind_companions",
+    "check_operations",
     "may_call",
     "parse_json",
     "prepare_release",
     "refusal_notice",
     "release_operations",
+    "serve_alongside",
     "table_release",
     "warn_refused",
     "with_operations",

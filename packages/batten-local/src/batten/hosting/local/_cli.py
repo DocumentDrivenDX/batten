@@ -124,6 +124,7 @@ def _refuse_worker_options(args: argparse.Namespace) -> None:
         (args.profile, "--profile"),
         (args.allow_ungated_network, "--allow-ungated-network"),
         (args.max_request_bytes is not None, "--max-request-bytes"),
+        (getattr(args, "companion", None), "--companion"),
     ):
         if given:
             raise ValueError(f"{flag} applies only to a bundle with a prepared worker")
@@ -298,6 +299,13 @@ def main() -> None:
         type=Path,
         help="serve the bundle's operations as MCP tools on stdio, as the local person "
         "(needs the mcp extra; the file is a batten.mcp/1 catalog)",
+    )
+    run.add_argument(
+        "--companion",
+        action="append",
+        metavar="ID=SOCKET",
+        help="serve a companion the release declares on a Unix socket at this absolute path "
+        "(SD-023); its token is written beside the socket at each start (repeatable)",
     )
     run.add_argument("--actor")
     run.add_argument("--operation")

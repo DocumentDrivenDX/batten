@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import secrets
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -382,6 +383,17 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             if deployment.jobs is None
             else JobIdentity(deployment, deployment.jobs)
         )
+        self._companions = {c.principal: c.operations for c in deployment.companions}
+        self._started: dict[str, str] = {}
+
+    def companion_actor(self, companion: str) -> Actor:
+        """The actor of a bound companion (SD-023) for a new start: a service actor whose
+        session is the start's id. A new start replaces the last one's."""
+        subject = f"companion:{companion}"
+        if subject not in self._companions:
+            raise ValueError(f"companion {companion} is not bound")
+        self._started[subject] = secrets.token_hex(16)
+        return Actor(subject, session=self._started[subject], kind="service")
 
     def batch_actor(self) -> Actor:
         if self._jobs is None:
@@ -391,7 +403,24 @@ class DatabricksIdentities(DatabricksPersonIdentities):
     async def check(self, actor: Actor, operation: str) -> bool:
         if actor.kind == "batch":
             return self._jobs is not None and await self._jobs.check(actor, operation)
+        if actor.kind == "service":
+            return self._companion_may(actor, operation)
         return await super().check(actor, operation)
+
+    def _companion_may(self, actor: Actor, operation: str) -> bool:
+        """This start's companion, an operation its release lists, and roles that pass."""
+        listed = self._companions.get(actor.subject)
+        started = self._started.get(actor.subject)
+        entry = self.people.get(actor.subject)
+        return (
+            listed is not None
+            and started is not None
+            and entry is not None
+            and actor.session is not None
+            and hmac.compare_digest(actor.session.encode(), started.encode())
+            and operation in listed
+            and self._granted(entry, operation)
+        )
 
     def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
         return (self._worker and operation == SNAPSHOT) or super()._granted(

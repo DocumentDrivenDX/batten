@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Mapping, Set
+from collections.abc import Iterable, Mapping, Sequence, Set
 from pathlib import Path
 from typing import Any, cast
 
@@ -46,8 +46,15 @@ def pin(identifier: str, raw: bytes) -> dict[str, str]:
 
 
 def principals(
-    env: dict[str, Any], declared: Set[str], *, admitting: bool = False
+    env: dict[str, Any],
+    declared: Set[str],
+    companions: Sequence[str] = (),
+    *,
+    admitting: bool = False,
 ) -> dict[str, dict[str, Any]]:
+    """The roster: each identity binding, and each bound companion (SD-023) as principal
+    `companion:<id>`, with the roles the environment assigns them. With `admitting`, a group
+    admits people too, so it may name nobody."""
     given = env["access"]
     invited = (
         " invitations" if isinstance(given, dict) and "invitations" in given else ""
@@ -91,6 +98,15 @@ def principals(
         }
     if sorted(p for p in people if p.startswith("user:")) != sorted(entries):
         raise ValueError("identity bindings must match allowed users")
+    for principal in companions:
+        name = principal.removeprefix("companion:")
+        people[principal] = {
+            "id": principal,
+            "key": name,
+            "email": "",
+            "name": name,
+            "roles": [],
+        }
     assign_roles(people, declared, env["roles"])
     if any(not p["roles"] for p in people.values()):
         raise ValueError("allowed user has no declared role")
