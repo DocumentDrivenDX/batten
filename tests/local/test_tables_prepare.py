@@ -258,7 +258,10 @@ def test_an_upgrade_from_something_else_is_refused(
     operator.configuration.write_text(
         json.dumps({**CONFIGURATION, "ownerRole": "another_owner"})
     )
-    assert "role configuration" in refused()
+    assert "only the tolerated lists" in refused()
+    named = {**CONFIGURATION, "toleratedExtensions": ["vector"]}
+    operator.configuration.write_text(json.dumps(named))
+    assert "changes the model or the tolerated lists, not both" in refused()
     operator.configuration.write_text(json.dumps(CONFIGURATION))
     operator.installed.write_text('{"plans": []}')
     assert refused().startswith("tables-prepare refused: ")

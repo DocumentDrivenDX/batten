@@ -216,7 +216,8 @@ def tables_command(argv: list[str], admit: Admit) -> int:
                 raise ValueError("--grant-batch runs alone")
             return grant_batch_command(data, args.login)
         if args.prepared_migration is not None:
-            return prepared_migration(args, data)
+            run = prepared_plan if args.plan else prepared_migration
+            return run(args, data)
         if (
             args.install
             or args.approve_digest is not None
@@ -227,20 +228,30 @@ def tables_command(argv: list[str], admit: Admit) -> int:
             )
         if args.config is None:
             raise ValueError("source planning requires --config")
-        from batten.umf_postgres.local.tables import plan_upgrade
-
-        config = json.loads(args.config.read_text())
-        admin = provisioning_dsn(data)
-        with connect_once(admin, autocommit=True) as db:
-            model = Path(config["model"])
-            plan, _, head = plan_upgrade(
-                db, args.previous_model, model, args.migration_id or ""
-            )
-            print(json.dumps({"digest": plan["digest"], "head": head}))
-            return 0
+        return source_plan(args, data)
     except (KeyError, OSError, ValueError, TypeError) as error:
         print(f"tables-migrate refused: {error}")
         return 2
+
+
+def source_plan(args: argparse.Namespace, data: DataBinding) -> int:
+    """The plan from the installed model to the one `--config` names. Changes nothing."""
+    from batten.umf_postgres.local.tables import plan_upgrade, tolerated_change
+
+    config = json.loads(args.config.read_text())
+    with connect_once(provisioning_dsn(data), autocommit=True) as db:
+        plan, _, head = plan_upgrade(
+            db,
+            args.previous_model,
+            Path(config["model"]),
+            args.migration_id or "",
+            config.get("configuration"),
+        )
+    tolerated = tolerated_change(
+        plan["previous"]["configuration"], plan["next"]["configuration"]
+    )
+    print(json.dumps({"digest": plan["digest"], "head": head, "tolerated": tolerated}))
+    return 0
 
 
 def grant_batch_command(data: DataBinding, login: str) -> int:
@@ -277,6 +288,25 @@ def read_pinned(path: Path, expected: str) -> bytes:
     return raw
 
 
+def prepared_plan(args: argparse.Namespace, data: DataBinding) -> int:
+    """`--plan` with a prepared upgrade: what approving it means. Changes nothing."""
+    from batten.umf_postgres.local.tables import describe_prepared_upgrade
+
+    own = {"bundle", "deployment", "login", "plan"}
+    own |= {"prepared_migration", "artifact_sha256"}
+    if not args.artifact_sha256 or any(
+        v not in (None, False) for k, v in vars(args).items() if k not in own
+    ):
+        raise ValueError("a prepared plan takes the artifact and its digest only")
+    migration = read_pinned(args.prepared_migration, args.artifact_sha256)
+    with connect_once(provisioning_dsn(data), autocommit=True) as db:
+        shown = describe_prepared_upgrade(
+            db, migration, artifact_digest=args.artifact_sha256
+        )
+    print(json.dumps(shown))
+    return 0
+
+
 def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
     from batten.umf_postgres.local.tables import (
         apply_prepared_upgrade,
@@ -285,8 +315,7 @@ def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
     )
 
     if (
-        args.plan
-        or args.previous_model is not None
+        args.previous_model is not None
         or args.migration_id is not None
         or not all((
             args.artifact_sha256,
