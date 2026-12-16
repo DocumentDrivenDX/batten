@@ -107,8 +107,10 @@ async def main(data: Path, port: int, assets: Path) -> None:
     try:
         await local.serve()
     finally:
-        await runtime.aclose()
-        await local.aclose()
+        try:
+            await runtime.aclose()
+        finally:
+            await local.aclose()
 
 
 if __name__ == "__main__":

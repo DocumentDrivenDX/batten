@@ -124,7 +124,7 @@ dev = [
     { name = "grpcio", specifier = "==1.86.1" },
     { name = "hatchling", specifier = "==1.33.0" },
     { name = "httpx2", specifier = "==2.16.0" },
-    { name = "novirhiza-tether", extras = ["openai"], specifier = "==0.3.2" },
+    { name = "novirhiza-tether", extras = ["openai"], specifier = "==0.4.0" },
     { name = "opentelemetry-instrumentation-psycopg", specifier = "==0.66b2" },
     { name = "opentelemetry-proto", specifier = "==1.45.2" },
     { name = "opentelemetry-sdk", specifier = "==1.45.2" },
@@ -616,16 +616,16 @@ wheels = [
 
 [[package]]
 name = "novirhiza-tether"
-version = "0.3.2"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "pydantic" },
     { name = "pydantic-ai-slim" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/83/aa/28b33db492c816e6c0ffa120f98a3ecc89c1baec26432f0c4b82ce7584bd/novirhiza_tether-0.3.2.tar.gz", hash = "sha256:8ba2db8ab23ff7db2b8c2a82e7ae844b53fe3be28d153d08daa08bab08c42fb3", size = 1231518, upload-time = "2026-11-09T02:27:13.795Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/02/9d/385631494f434c52ebd1b6059a0871111b939a6f32ad73b280845b00fb24/novirhiza_tether-0.4.0.tar.gz", hash = "sha256:6583bb2b63f0487a2f8ada258d47a3cdb08821c9315ad81691231e8e601f26f5", size = 1498719, upload-time = "2026-12-16T01:05:08.9Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/35/40/7834ea8bf4d7f689f18e7071ba1f4d5ed1852248e6f2c8c18a96aa3a3edd/novirhiza_tether-0.3.2-py3-none-any.whl", hash = "sha256:3b2ed3e4a0be1ffb073173e3502e5146c1c4e725ccb71cf074956242e05972e5", size = 365898, upload-time = "2026-11-09T02:27:12.294Z" },
+    { url = "https://files.pythonhosted.org/packages/15/0a/e713f035494d7898aa5400896e517ffb51de02eca2b4fa0bad3bb13b3d68/novirhiza_tether-0.4.0-py3-none-any.whl", hash = "sha256:d1ff2885a303ab6ec1e351dcca9b6e9f80a90450df9c32a6343a6bafecc6e838", size = 408893, upload-time = "2026-12-16T01:05:07.332Z" },
 ]
 
 [package.optional-dependencies]
@@ -640,15 +640,15 @@ postgres = [
 
 [[package]]
 name = "novirhiza-tether-web-api"
-version = "0.3.2"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi" },
     { name = "novirhiza-tether" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4f/95/bac613c324076946e9df539a07fc1fac783c8d21ef16d759179ac26c4243/novirhiza_tether_web_api-0.3.2.tar.gz", hash = "sha256:c5782af367e9a537b90ab364db0c4a440815e99582ba4c559eec3afc91f321bc", size = 25400, upload-time = "2026-11-09T02:28:02.184Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ca/92/74e928637fb45518d43c0b111fec7ff5c49930f0311dab6976b8c924dfb1/novirhiza_tether_web_api-0.4.0.tar.gz", hash = "sha256:518f7fff5725e72312a9818fa86f3555f450090a75e4c822675e61d3097b5f9d", size = 25400, upload-time = "2026-12-16T01:06:20.079Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/23/85/472a2e82a9ad374369678e89a5b1d654e4e10223592a7832580855b3a9c8/novirhiza_tether_web_api-0.3.2-py3-none-any.whl", hash = "sha256:bf0312f3dbcdf48ec857cb33ec88148785104e277ca4c8240d650bda1faa536a", size = 34439, upload-time = "2026-11-09T02:28:01.034Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/b7/aecda896f665dec1a56cf5c7e8c6eaf6d704dc65eb054ff6b2007cf7b8a4/novirhiza_tether_web_api-0.4.0-py3-none-any.whl", hash = "sha256:c4c9203c020f3b05c70e72e674700edce64b6cd1002f7ac3b2a24eb24055ce38", size = 34439, upload-time = "2026-12-16T01:06:18.96Z" },
 ]
 
 [[package]]
@@ -704,10 +704,10 @@ postgres = [
 
 [package.metadata]
 requires-dist = [
-    { name = "novirhiza-tether", specifier = "==0.3.2" },
-    { name = "novirhiza-tether", extras = ["openai"], marker = "extra == 'openai'", specifier = "==0.3.2" },
-    { name = "novirhiza-tether", extras = ["postgres"], marker = "extra == 'postgres'", specifier = "==0.3.2" },
-    { name = "novirhiza-tether-web-api", specifier = "==0.3.2" },
+    { name = "novirhiza-tether", specifier = "==0.4.0" },
+    { name = "novirhiza-tether", extras = ["openai"], marker = "extra == 'openai'", specifier = "==0.4.0" },
+    { name = "novirhiza-tether", extras = ["postgres"], marker = "extra == 'postgres'", specifier = "==0.4.0" },
+    { name = "novirhiza-tether-web-api", specifier = "==0.4.0" },
     { name = "novirhyza-batten", editable = "packages/batten" },
 ]
 provides-extras = ["postgres", "openai"]
