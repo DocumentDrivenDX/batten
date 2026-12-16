@@ -7,7 +7,7 @@ import asyncio
 import hashlib
 import json
 import shutil
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -40,6 +40,7 @@ from ._bundle_capabilities import (
     bindings,
     bundle_storage,
 )
+from ._directory import actors_directory
 from ._grants import Grants, action_grants, may_call, warn_refused
 from ._observations import LocalObservations
 from ._operations import release_operations
@@ -321,6 +322,9 @@ async def _run(
     stores = bundle_storage(data, extras.resources())
     bound = await asyncio.to_thread(bindings, args.profile or [], stores.binding)
     identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
+    if "directory" in extras.settings:
+        directory = actors_directory(command.actors, identities.revoked)
+        bound = replace(bound, directory=directory)
     observations = LocalObservations(data, artifact.id, timeout_ms=30_000)
     host = _hooked_host(
         artifact,

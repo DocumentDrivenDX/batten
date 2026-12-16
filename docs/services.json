@@ -397,7 +397,7 @@
         "tests/directory"
       ],
       "gaps": [
-        "The in-memory provider is for tests: no host fills it from its own people yet"
+        "The in-memory provider serves the local host and tests only; nothing has run against a real directory"
       ]
     },
     {
@@ -1400,7 +1400,7 @@
       ],
       "gaps": [
         "No Databricks provider exists; it waits for a workspace check (SD-028 section 8)",
-        "The provider listed as local is for tests. No host binds a directory yet: the local host and the Databricks hosts refuse to start an application that declares one",
+        "The Databricks hosts refuse an application that declares a directory",
         "Reached from Python hooks only, not from TypeScript hooks"
       ],
       "interface": {

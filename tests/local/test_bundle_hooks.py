@@ -101,7 +101,7 @@ def test_hooks_need_a_prepared_worker() -> None:
         _archive_contents(archive({**plain, "hooks/save.mjs": b"x"}))
 
 
-@pytest.mark.parametrize("name", ["model", "directory"])
+@pytest.mark.parametrize("name", ["model", "browser"])
 def test_capabilities_the_bundled_host_cannot_bind_are_refused(name: str) -> None:
     files = {"capabilities.json": json.dumps({name: []}).encode()}
     with pytest.raises(
@@ -383,11 +383,13 @@ def test_the_databricks_host_refuses_hooks_and_capabilities_in_a_release() -> No
     from batten.hosting.local.artifacts import prepare_release
 
     assert prepare_release(release({}))[1].value["operations"] == ["save"]
-    for extra in (
-        {"hooks/save.mjs": b"x"},
-        {"capabilities.json": json.dumps(NOTES).encode()},
+    directory = {"directory": {"read": ["self"]}}
+    for extra, name in (
+        ({"hooks/save.mjs": b"x"}, "hooks/save.mjs"),
+        ({"capabilities.json": json.dumps(NOTES).encode()}, "storage"),
+        ({"capabilities.json": json.dumps(directory).encode()}, "directory"),
     ):
-        with pytest.raises(ValueError, match="does not admit"):
+        with pytest.raises(ValueError, match=f"does not admit .* yet: {name}$"):
             prepare_release(release(extra))
 
 

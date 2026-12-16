@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from batten.capabilities import (
@@ -14,11 +14,50 @@ from batten.capabilities import (
     PermissionBindingConfig,
 )
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
-from batten.directory import Backend, Found, UserIdentity
-from batten.directory.memory import MemoryIdentityDirectory
-from directory_people import GROUPS, PEOPLE
+from batten.directory import Backend, Found, IdentityDirectory, UserIdentity
+from batten.directory.memory import FixturePerson, MemoryIdentityDirectory
+from batten.hosting.local._directory import actors_directory, people_directory
+from batten.hosting.local._release_entitlements import fixture_groups
+from directory_people import GROUPS, LOCAL, LOCAL_PEOPLE, PEOPLE, SHARED, Cast
 
 ALL = ("self", "people", "groups", "members")
+
+Call = Callable[[IdentityDirectory, Cast], Awaitable[Any]]
+CALLS: dict[str, tuple[str, str, Call]] = {
+    "current": (
+        "self",
+        "get_current_user_identity",
+        lambda d, _: d.get_current_user_identity(),
+    ),
+    "everyone": (
+        "people",
+        "list_user_identities",
+        lambda d, _: d.list_user_identities(),
+    ),
+    "members": (
+        "members",
+        "list_user_identities",
+        lambda d, c: d.list_user_identities(group_id=c.group_ids[1]),
+    ),
+    "find people": (
+        "people",
+        "find_user_identities",
+        lambda d, _: d.find_user_identities("plain"),
+    ),
+    "by id": (
+        "people",
+        "get_user_by_id",
+        lambda d, c: d.get_user_by_id(c.kim.identity.id),
+    ),
+    "every group": ("groups", "list_groups", lambda d, _: d.list_groups()),
+    "find groups": ("groups", "find_groups", lambda d, _: d.find_groups("review")),
+    "groups of another": (
+        "members",
+        "get_groups_by_user_id",
+        lambda d, c: d.get_groups_by_user_id(c.kim.identity.id),
+    ),
+}
+"""Each call with its grant and its method. The second argument says who is who."""
 
 WRONG: dict[str, Any] = {
     "nothing": None,
@@ -94,8 +133,19 @@ class Kit:
     own_id: Callable[[Actor], str | None]
     reported_groups: Callable[[Actor], set[str]]
     """The group ids the host's identity provider reports for a person."""
+    cast: Cast = SHARED
     gate: Gate = field(default_factory=Gate)
     capture: Capture = field(default_factory=Capture)
+
+    @property
+    def ada(self) -> FixturePerson:
+        """Sees everyone."""
+        return self.cast.ada
+
+    @property
+    def sam(self) -> FixturePerson:
+        """Sees only themselves and their own groups."""
+        return self.cast.sam
 
     def invocation(
         self,
@@ -120,3 +170,51 @@ def memory() -> Kit:
     directory = MemoryIdentityDirectory(PEOPLE, GROUPS)
     held = {p.identity.subject: set(p.groups) for p in PEOPLE}
     return Kit(Watched(directory), directory.own_id, lambda a: held[a.subject])
+
+
+def local_people() -> Kit:
+    """As `LocalRuntime` builds it. Kim is revoked, which is what not active means there."""
+    people = {
+        p.identity.id: {
+            "profile": {"name": p.identity.display_name},
+            **({"directory": "all"} if p.view == "all" else {}),
+        }
+        for p in LOCAL_PEOPLE
+    }
+    people["worker"] = {"profile": {"name": "Plain worker"}}  # what jobs run as
+    memberships: dict[str, list[str]] = {g.id: [] for g in LOCAL.groups}
+    for p in LOCAL_PEOPLE:
+        for group in p.groups:
+            memberships[group].append(p.identity.id)
+    memberships[LOCAL.groups[1].id].append("worker")
+    revoked = {LOCAL.kim.identity.id}
+    return _local(
+        people_directory(people, memberships, "worker", revoked),
+        lambda a: {g for g, held in memberships.items() if a.subject in held},
+    )
+
+
+def local_actors() -> Kit:
+    """As `batten run` builds it for a prepared release, where no group can be empty."""
+    actors: dict[str, dict[str, Any]] = {
+        p.identity.id: {
+            "id": p.identity.id,
+            "name": p.identity.display_name,
+            "roles": [],
+            "groups": list(p.groups),
+            **({"directory": "all"} if p.view == "all" else {}),
+        }
+        for p in LOCAL_PEOPLE
+    }
+    binding = actors_directory(actors, {LOCAL.kim.identity.id})
+    kit = _local(binding, lambda a: set(fixture_groups(actors, a)))
+    held = {g for p in LOCAL_PEOPLE for g in p.groups}
+    kit.cast = replace(LOCAL, groups=tuple(g for g in LOCAL.groups if g.id in held))
+    return kit
+
+
+def _local(
+    binding: DirectoryBindingConfig, reported: Callable[[Actor], set[str]]
+) -> Kit:
+    assert binding.own_id is not None
+    return Kit(Watched(binding.backend), binding.own_id, reported, cast=LOCAL)
