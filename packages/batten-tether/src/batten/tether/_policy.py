@@ -15,10 +15,10 @@ from dataclasses import dataclass, field
 from batten.contracts import Actor as HostActor
 from batten.contracts import AuditFacts
 
-from tether.client import AuthzRequest, Decision
+from tether.client import AuthzRequest, Decision, ExecutionDenied
 
 from ._entitlements import SessionEntitlements
-from ._follow import reuse_for
+from ._follow import FOLLOWED, Record, stream_for
 from ._identity import HostCredential, host_credential
 from ._session import HeldScopes, session_of
 
@@ -90,10 +90,12 @@ class BattenPolicy:
         scopes: HeldScopes | None = None,
         entitlements: SessionEntitlements | None = None,
         refusal: RefusalFrame | None = None,
+        followed: Record | None = None,
     ) -> None:
         self._actors, self._guard, self._authorize = actors, guard, authorize
         self._scopes = scopes or HeldScopes()
         self._entitlements, self._refusal = entitlements, refusal
+        self._followed = followed
 
     async def authorize(self, request: AuthzRequest) -> Decision:
         credential = host_credential(request.actor)
@@ -111,7 +113,20 @@ class BattenPolicy:
             "owner:"
         ):
             self._actors.remember(request.resource, credential)
-        return Decision(allowed=True, reason="allowed")
+        return await self._allowed(request, credential.actor)
+
+    async def _allowed(self, request: AuthzRequest, actor: HostActor) -> Decision:
+        """A follower's stream writes its own rows: one as it opens, then one for each event."""
+        stream = stream_for(request)
+        if stream is None or not stream.following or self._followed is None:
+            return Decision(allowed=True, reason="allowed")
+        if not stream.opened:
+            session = session_of(request)
+            try:
+                await stream.open(actor, request.resource, session, self._followed)
+            except ExecutionDenied:
+                return Decision(allowed=False, reason="policy_unavailable")
+        return Decision(allowed=True, reason=FOLLOWED)
 
     async def _resources(self, request: AuthzRequest, actor: HostActor) -> str | None:
         """The entitlement check on the held scope, then the application's hook."""
@@ -123,7 +138,7 @@ class BattenPolicy:
             held = await self._scopes.of(session_id, request.actor)
         if self._entitlements is not None:
             refused = await self._entitlements.held(
-                actor, held, session_id or "", reuse_for(request)
+                actor, held, session_id or "", stream_for(request)
             )
             if refused is not None:
                 if self._refusal is not None:

@@ -271,6 +271,7 @@ follows a session, so those gates may reuse a decision:
 
 A revoked row therefore ends a follower's stream at its first event one second or more later, and
 refuses the turn and any dispatch at once. The application's own hook is still asked at every gate.
+What the stream records is in [CONTRACT-033](CONTRACT-033-agent-sessions.md#audit).
 
 ### Rules
 

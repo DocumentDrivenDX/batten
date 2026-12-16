@@ -312,6 +312,25 @@ codes and ids (`source_turn_id`, `phase_turn_id`, `model_call_id`, `invocation_i
 call's token counts (`in=`, `out=`), so it correlates with the `model:stream:<alias>` frame of
 the same `model_call_id`.
 
+**A person who follows a session** has one row for each event they are given. Tether asks its read
+gates two to four times for each event. All of them are asked, but an allowed one writes no row.
+- *What is written.* An `agent:authorization:unknown` row, because Tether's read gates name no
+  agent: one with `stream=opened` as Tether starts to read the feed, and one with `event=<name>` for
+  each event, after its last gate and before it is handed over. The names are those of the HTTP
+  route (`reply_text`, `entries_appended`, `session_updated`), for an in-process `follow` too.
+- *The row is required.* Batten writes it itself, not through Tether's queue, which may drop a
+  record. If it cannot be written, or takes longer than 5 seconds, the event is not delivered and
+  the stream ends with an error: the route's last event is `stream_failed` with the reason
+  `audit_unavailable`, and an in-process `follow` raises `ExecutionDenied("audit_unavailable")`.
+  The turn goes on.
+- *A refusal* in the stream is recorded as any other and ends it. Over HTTP that is Tether's
+  ordinary end, with no `stream_failed`.
+- *A heartbeat* is checked and is not an event, so it has no row.
+- *What is not recorded:* each separate check of one event, a check for an event that was never
+  sent, and a heartbeat's checks.
+- *Outside the stream* nothing changes. That includes the two checks of the HTTP request that asks
+  for the stream of one session, so a request for another person's session still leaves its rows.
+
 Every frame named above, except the host's own for an operation, the `session_started` frame and
 the span of a model call also carry the attributes that the operator's function returns for it (`Attributes`). The
 binding has no session field for an engagement or a case, so the application keeps that relation
@@ -326,10 +345,8 @@ and the function reads it.
   a slot of the same name.
 - *When it is asked.* Once for each frame, and once for both frames of a model call, so tens of
   times in a turn and several at once. A frame with no session, such as the check before one is
-  created, is written without asking. A follower is checked about four times for every piece of
-  text it is shown, and each check is a frame, `agent:authorization:unknown` because Tether's read
-  gates name no agent. A follower of all the person's sessions is also checked on the list itself,
-  which names no session and so has no attributes.
+  created, is written without asking. A follower's stream asks once for each row it writes, and the
+  event waits for the answer, up to `fact_timeout_seconds`.
 - *What it cannot do.* It describes a frame and never decides a call. If it fails, takes longer than
   `fact_timeout_seconds` or returns an invalid slot, the call goes on and the frame is written
   with `attributes` in `omitted`. A refusal or a state change is written inside Tether's provider
@@ -373,8 +390,11 @@ These are CI tests with Tether's scripted model, on the approval desk (SD-010).
 6. A failing fact ends the step with `state_unavailable` and offers no tool.
 7. A turn killed mid-step is recovered as `interrupted` (native PostgreSQL).
 8. Audit frames contain no message, argument or result text.
+9. A follower has exactly one row for each event delivered, over HTTP and in process. An event whose
+   row is not written is not delivered.
 
 Where they run: `tests/agent/test_agent_sessions.py` (1 to 6 and 8, unit, in-memory store),
+`tests/agent/test_follower_records.py` (9, the same store),
 `tests/agent/test_agent_restart_native.py` (7, a killed child process, with CONTRACT-032
 conformance 4: the resumed call sends the same key and the row changes once) and
 `tests/agent/test_agent_api_native.py` (the HTTP surface on the real desk: a turn, the `/events`

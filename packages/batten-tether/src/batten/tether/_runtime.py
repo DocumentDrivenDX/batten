@@ -153,7 +153,13 @@ class AgentRuntime:
         )
         scopes = HeldScopes()
         policy = BattenPolicy(
-            actors, guard, authorize, scopes, entitlements, audit.refused
+            actors,
+            guard,
+            authorize,
+            scopes,
+            entitlements,
+            audit.refused,
+            audit.followed,
         )
         storage = binding.storage if binding.storage is not None else VolatileSettings()
         settings_ = ClientSettings(

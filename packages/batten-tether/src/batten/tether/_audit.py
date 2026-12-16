@@ -22,6 +22,7 @@ from ._span import AgentCall, Attributes, Capture, described, joined, undescribe
 LOG = logging.getLogger("batten.tether")
 BACKLOG = 256
 CLOSE_SECONDS = 5.0
+WRITE_SECONDS = 5.0
 Frame = tuple[HostActor, str, str, str, bool]
 KINDS = {
     "authorization": "agent:authorization",
@@ -73,6 +74,17 @@ def status_of(kind: str, detail: Mapping[str, JsonValue]) -> str:
     return " ".join(parts)
 
 
+def _followed(kind: str, detail: Mapping[str, JsonValue]) -> bool:
+    """An allowed gate of a follower's stream (`FOLLOWED`), which has rows of its own. Tether
+    says `other` for that reason, and batten allows with no other reason Tether does not know."""
+    return (
+        kind == "authorization"
+        and detail.get("origin") == "client"
+        and detail.get("allowed") is True
+        and detail.get("reason") == "other"
+    )
+
+
 class ObservationsAudit:
     """`tether.client.AuditSink` over the host's required capture.
 
@@ -110,7 +122,7 @@ class ObservationsAudit:
         self, *, context: AuditContext, kind: str, detail: dict[str, JsonValue]
     ) -> None:
         operation = KINDS.get(kind)
-        if operation is None:
+        if operation is None or _followed(kind, detail):
             return
         spec = context.spec_id or "unknown"
         actor = HostActor(context.principal or context.actor)
@@ -121,6 +133,23 @@ class ObservationsAudit:
             await self._capture.capture(*frame)
             return
         await self._queue(self._attributes, self._call(actor, context, detail), frame)
+
+    async def followed(
+        self, actor: HostActor, resource: str, session: str | None, what: str
+    ) -> None:
+        """The row of a follower's stream, written before this returns, or an error. It stands
+        for the checks the stream made, so it has their name and takes one lookup."""
+        call = AgentCall(actor, None, session, None) if session is not None else None
+        status = f"authorization action=read_session allowed=true reason=allowed {what}"
+        with audited(await described(self._attributes, call, self._seconds)):
+            async with asyncio.timeout(WRITE_SECONDS):
+                await self._capture.capture(
+                    actor,
+                    "agent:authorization:unknown",
+                    session or resource,
+                    status,
+                    False,
+                )
 
     async def refused(
         self,
