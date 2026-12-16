@@ -45,8 +45,8 @@ def install_tables(
 
 def grant_batch(admin: Any, login: str) -> str:
     """Let the runtime login `SET ROLE` to the installed batch role, inheriting nothing.
-    Only an application that declares something for that role to do, such as entitlements,
-    needs it, so no install grants it.
+    Only an application that declares something for that role to do, entitlements or
+    `batch_tables`, needs it, so no install grants it.
     Safe to repeat; returns the role."""
     role: str = read_installation(admin)["bundle"]["configuration"]["batchRole"]
     admin.execute(
