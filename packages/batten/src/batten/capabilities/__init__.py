@@ -15,12 +15,7 @@ from batten.browser import Browser
 from batten.contracts import Actor, ExecutionScope
 from batten.governed import Catalog, GovernedError, parse_statements
 from batten.governed import parse_settings as parse_governed
-from batten.graph import (
-    Graph,
-    GraphError,
-    GraphSpec,
-    parse_graph,
-)
+from batten.graph import Graph, GraphError, GraphSpec, parse_graph
 from batten.jobs import (
     Jobs,
     JobsError,
@@ -32,12 +27,7 @@ from batten.jobs import (
 )
 from batten.messaging import Messaging, MessagingError, Requirement
 from batten.messaging import parse_requirements as parse_messaging
-from batten.model import (
-    AliasSpec,
-    ModelError,
-    Models,
-    parse_aliases,
-)
+from batten.model import AliasSpec, ModelError, Models, parse_aliases
 from batten.network.egress import Authority as EgressAuthority
 from batten.network.egress import (
     Egress,
@@ -108,6 +98,7 @@ from ._bindings import (
 )
 from ._browser import BrowserBindingConfig, BrowserWiring
 from ._declared import Declared, drafts_from, parse_declared, permission_drafts
+from ._directory import DirectoryBindingConfig, DirectoryWiring
 from ._hooks import (
     Context,
     ContextFactory,
@@ -139,6 +130,7 @@ SETTINGS_KEYS = frozenset({
     "service_binding",
     "storage",
     "batch_tables",
+    "directory",
     "agents",  # served by batten.tether, which validates it at admission
 })
 
@@ -219,6 +211,7 @@ class HostCapabilities:
         services: ServicesBindingConfig | None = None,
         storage: StorageBindingConfig | None = None,
         batch_tables: BatchTablesBindingConfig | None = None,
+        directory: DirectoryBindingConfig | None = None,
         permissions: PermissionBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
@@ -239,10 +232,11 @@ class HostCapabilities:
         self._secrets_binding, self._egress_binding = secrets, egress
         self._ontology_binding = ontology
         self._jobs_binding, self._governed_binding = jobs, governed
-        self._notify_binding = notify
-        self._graph_binding, self._messaging_binding = graph, messaging
+        self._notify_binding, self._graph_binding = notify, graph
+        self._messaging_binding, self._vector_binding = messaging, vector
         self.stores = StorageWiring(settings.get("storage"), storage, gate, capture)
         self.tables = BatchTablesWiring(settings, batch_tables, gate, capture)
+        self.directory = DirectoryWiring(settings, directory, gate, capture)
         self.service_binding = ServicesWiring(
             settings.get("service_binding"), services, gate, capture
         )
@@ -255,7 +249,6 @@ class HostCapabilities:
         self._messages: tuple[Requirement, ...] = (
             parse_messaging(settings["messaging"]) if "messaging" in settings else ()
         )
-        self._vector_binding = vector
         self._collections: tuple[CollectionSpec, ...] = (
             parse_collections(settings["vector_search"])
             if "vector_search" in settings
@@ -334,6 +327,7 @@ class HostCapabilities:
         self._admit_channels()
         self.stores.admit()
         self.tables.admit()
+        self.directory.admit()
         if self._realtime_specs:
             if self._realtime_binding is None:
                 raise RealtimeError("capability_unavailable")
@@ -470,6 +464,7 @@ __all__ = [
     "Capture",
     "Context",
     "ContextFactory",
+    "DirectoryBindingConfig",
     "Hook",
     "HookedExecution",
     "Proceed",

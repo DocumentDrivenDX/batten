@@ -24,7 +24,10 @@ ddx:
 
 # SD-028: An identity directory provider
 
-**Status**: Proposed. Nothing in it is built, and nothing in it has run on a workspace.
+**Status**: Accepted (owner, 2026-12-16; section 13). Slice 1 is built: the port, the in-memory
+provider and the conformance suite, with [CONTRACT-036](../contracts/CONTRACT-036-identity-directory.md)
+as the contract. No host binds a directory yet, no Databricks provider exists, and nothing has run on a
+workspace. Section 14 lists what building slice 1 changed here.
 
 ## 1. Why
 
@@ -65,12 +68,12 @@ The design follows three existing ports:
 | Module | Package | Holds | May import |
 | --- | --- | --- | --- |
 | `batten.directory` | `packages/batten` | The value types, the `Backend` protocol, the `IdentityDirectory` client, errors, declaration parsing | `contracts` |
-| `batten.directory.memory` | `packages/batten` | The fixture provider | `directory` |
-| `batten.directory.databricks` | `packages/batten` | The Databricks provider, with the standard library only | `directory` |
+| `batten.directory.memory` | `packages/batten` | The fixture provider | `contracts`, `directory` |
+| `batten.directory.databricks` | `packages/batten` | The Databricks provider, with the standard library only | `contracts`, `directory` |
 
 Each module is a new entry in `ROOTS` (`scripts/boundary_model.py`), and its public names go in
-`scripts/public-api.json`. `capabilities`, `hosting.local` and `hosting.databricks` gain permission
-to import them. The hosts bind the providers and the portable modules import no host. The interface
+`scripts/public-api.json`. `capabilities` gains permission to import the port in slice 1, and
+`hosting.local` and `hosting.databricks` in the slice that binds a provider there. The hosts bind the providers and the portable modules import no host. The interface
 is `batten.directory/1`. A new contract, with the next free number, is written in slice 1.
 
 A Python hook reaches the port through its context, as it reaches every other capability:
@@ -164,7 +167,7 @@ its own about who may see whom.
 
 | Implementation | How it guarantees this |
 | --- | --- |
-| Fixture | Each fixture person is declared with a view of `self` or `all`, and `self` is the default. With `self` they see their own identity and their own groups, and every other read is `permission_denied`, the same for an id that exists and one that does not |
+| Fixture | Each fixture person is declared with a view of `self` or `all`, and `self` is the default. With `self` they see their own identity, also by its id, and their own groups. Every other read is `permission_denied`, the same for an id that exists and one that does not |
 | Databricks | Every read is sent with that person's own token, so the workspace decides. The provider keeps nothing between calls, so one person's answer can never reach another |
 
 Whether the workspace refuses or silently leaves entries out is not known. Section 8 asks.
@@ -196,7 +199,7 @@ else:
 | If a non-administrator sees little | The admin view works only for people with enough rights in the workspace | The view works for anyone the application lets in |
 | In the platform's own logs | The person | The application |
 
-**Recommendation: the person's forwarded token, and only that.** The owner asked for results that
+**Decided (owner, 2026-12-16): the person's forwarded token, and only that.** The owner asked for results that
 depend on the person's permissions, and only this choice gets them from the system that holds those
 permissions. The host already holds this token for the length of the request (`TokenVault`) and
 already sends it to the workspace for `Me`.
@@ -241,6 +244,9 @@ before any provider is asked. A job that needs to know whether a person is still
 - **A page never crosses the 500 entries.** The client lowers `limit` to what is left before it asks.
   After 480 entries, a call for 50 asks for 20 and returns them with a cursor. The next call in that
   invocation is `limit_reached`, and a later invocation can go on from the cursor.
+- A call takes its share of the 500 before it asks and gives back what it did not use. Calls made at
+  once therefore cannot pass the ceiling together, and one may be `limit_reached` although an earlier
+  one later gives some back. A call that is refused before it reaches the directory does not count.
 - A page may hold fewer items than `limit` and still have a cursor. Only a missing cursor means the
   end.
 - **The cursor is opaque to the application.** It holds the method, a digest of the arguments and a
@@ -294,7 +300,8 @@ capabilities, a local host with no ledger bound still requires the declaration. 
 
 Every call writes audit frames through the shared `recorded` helper: `started`, then how it ended. If
 the first cannot be written the directory is not asked. If the last cannot be written the application
-gets no result. Refusals are recorded too.
+gets no result. Refusals are recorded too. A call refused before it is admitted has one frame, with the
+code. `limit_reached` is decided after admission, so it follows `started`.
 
 | In the frame | Not in the frame |
 | --- | --- |
@@ -322,7 +329,8 @@ application's own assigning operation records that, under its own audit attribut
 ## 7. The fixture provider
 
 `MemoryIdentityDirectory` in `batten.directory.memory` takes a frozen fixture: people, groups, who belongs to
-which group, and each person's view. It does no I/O. Tests and the local host use the same class.
+which group, and each person's view. A person is a `FixturePerson`. Listings are ordered by display
+name, then id. An id that nobody has gives an empty page or `None` to a person who sees `all`. It does no I/O. Tests and the local host use the same class.
 
 The local host fills it from what is already declared:
 
@@ -393,14 +401,15 @@ Every implementation must pass one suite. It follows `tests/storage/test_conform
 `tests/identity/test_identity_conformance.py`: the same tests, run over each provider by a
 parametrized fixture.
 
-- **`tests/directory/people.py`** holds the shared fixture: fabricated people and groups, with one
+- **`tests/directory/directory_people.py`** holds the shared fixture: fabricated people and groups, with one
   person who sees `all`, one who sees `self`, one inactive person, a person and a group with the same
   id, an empty group, and more than 1,000 generated people for the bounds.
-- **`tests/directory/conftest.py`** builds each provider from that fixture. The Databricks one runs
+- **`tests/directory/directory_kit.py`** builds each provider from that fixture and gives a test the
+  context a hook would get. The suite's `kit` fixture lists the providers. The Databricks one will run
   against a fake workspace filled from the same people, as the storage suite runs against a fake
   Files API.
-- **`tests/directory/test_conformance.py`** is the suite. It calls through the `IdentityDirectory` client, so
-  it covers the checks and the audit as well as the provider.
+- **`tests/directory/test_directory_conformance.py`** is the suite. It calls through the
+  `IdentityDirectory` client, so it covers the checks and the audit as well as the provider.
 
 | Area | What every implementation must show |
 | --- | --- |
@@ -410,7 +419,7 @@ parametrized fixture.
 | Find | Case is ignored. One character, 65 characters, and quotes are refused. Filter syntax is taken as plain text |
 | A person without rights | They see themselves and their own groups, and nothing about anyone else. A refusal the directory reports is `permission_denied`, never an empty page. The fixture provider always refuses. A provider whose directory filters silently returns only what that person may see. One person's answer is never given to another, also when both ask at once. A cursor from a person with rights gives a person without them nothing |
 | Grants | Each call is refused without its one grant, and works with that grant alone. `get_groups_by_user_id` needs `self` for the caller's own id and `members` for any other |
-| Refusals | Batch and service actors get `no_person`. Undeclared, revoked, ended scope, and a directory that fails, is late or answers nonsense each give their own code, and the provider is not asked where the refusal comes first |
+| Refusals | Batch and service actors get `no_person`. An undeclared read is `not_declared`, and a revoked grant or an ended scope is `permission_denied`. A directory that fails or answers nonsense is `unavailable`; the client's own tests cover a late one, because the client holds the deadline. The provider is not asked where the refusal comes first |
 | Audit | Each call records the person, the method and the count. Each refusal is recorded. Apart from the asker as the frame's actor, no frame holds the search text, or an id, subject, name or login of anyone asked about or returned. When audit fails there is no result |
 
 The Databricks provider has more tests of its own: the token goes only to the workspace host, a
@@ -483,7 +492,7 @@ Databricks does not offer assignments that cannot take effect.
 
 ## 12. Slices
 
-1. **The port, the fixture provider and the conformance suite.** Includes the contract, the
+1. **The port, the fixture provider and the conformance suite.** Built. Includes the contract, the
    declaration, the four permission keys, audit and `context.directory()`. Done when the fixture
    provider passes the whole suite.
 2. **The local host.** Fills the fixture provider from `people` and `memberships`, or from fixture
@@ -500,21 +509,37 @@ account administration; admitting anyone to a host; deciding access; synchronisi
 service principals as entries; inviting a person who is not in the directory; photos and other profile
 fields; agent tools that read the directory directly.
 
-## 13. Open questions for the owner
+## 13. Questions for the owner
 
-1. **Is the person's forwarded token the only credential on Databricks?** Recommended: yes, with no
+The owner answered questions 1, 3 and 5 on 2026-12-16 and left 6 to the recommendation. Questions 2 and 4
+were not answered one by one; slice 1 is built as recommended. Question 7 is open.
+
+1. **Is the person's forwarded token the only credential on Databricks?** *Answered: yes*, with no
    fallback. If the check shows that the people who manage access cannot read the directory, decide
    again with that evidence.
-2. **May `UserIdentity` carry `subject` as well as `id`?** Recommended: yes. Entitlement rows match on
+2. **May `UserIdentity` carry `subject` as well as `id`?** Recommended: yes, and built so. Entitlement rows match on
    the subject, and a wrong value fails silently.
-3. **Should who is in which group be a grant of its own, `members`?** Recommended: yes. An operator
+3. **Should who is in which group be a grant of its own, `members`?** *Answered: yes.* An operator
    can then let an application find people and groups without showing who belongs where.
-4. **Should the audit record leave out the search text and the id asked about?** Recommended: yes. The
-   cost is that the record cannot show whom somebody looked up.
+4. **Should the audit record leave out the search text and the id asked about?** Recommended: yes, and
+   built so. The cost is that the record cannot show whom somebody looked up.
 5. **Are the bounds right: 100 to a page, 1,000 to a listing, 10 calls and 500 entries to an
-   invocation, and 2 characters to search?** Recommended: start with these. They are chosen, not
-   measured.
-6. **Should R11 come before the Databricks provider?** Recommended: yes, and R11 should first say what
+   invocation, and 2 characters to search?** *Answered: start there.* The answer named 100, 1,000, 10
+   calls and 2 characters. The 500 entries are built as recommended. They are chosen, not measured.
+6. **Should R11 come before the Databricks provider?** *Decided by the recommendation: yes.* It holds back
+   only that provider, and slices 1 and 2 do not wait for it. R11 should first say what
    `context.person` answers for someone admitted only by a group.
 7. **Who supplies an administrator and a second person for the workspace check?** The login used so far
    cannot create groups. Recommended: name them before slice 3 starts, and share the run with SD-022.
+
+## 14. What building slice 1 changed here
+
+- **Section 2.1**: the providers also import `contracts`, for `Actor`. The hosts gain their import
+  permission when they bind a provider, not in slice 1.
+- **Section 3 and section 7**: a person with the view `self` may also read themselves by id. What an
+  unknown id gives is now stated.
+- **Section 5**: how calls made at once share the 500 entries, and that a refused call does not count.
+- **Section 6.2**: which refusals have one audit frame and which have two.
+- **Section 9**: the test files have other names, because pytest here needs test module names that are
+  unique across directories. A directory that fails and one that answers nonsense have the same code,
+  `unavailable`, as section 2.4 already said; this section had said that each has its own.

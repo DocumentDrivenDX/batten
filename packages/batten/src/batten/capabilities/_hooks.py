@@ -31,8 +31,10 @@ from batten.services import Services
 from batten.tables.batch import BatchTables
 from batten.vector import Vectors
 
+from ._directory import DirectoryContext
 
-class Context(Protocol):
+
+class Context(DirectoryContext, Protocol):
     """What a hook may use: secrets and outbound calls bound to the call's scope."""
 
     def secrets(self) -> Secrets: ...
