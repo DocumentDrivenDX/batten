@@ -16,6 +16,8 @@ from ._prepared_tables import install as install_prepared_tables
 from ._prepared_tables import refuse_seed_sets, store
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ._deployment import JSON
 
 
@@ -47,6 +49,48 @@ def install_tables(
 def prepare_install(source: bytes, configuration: Any) -> tuple[bytes, bytes, str]:
     """What `install_prepared_tables` takes for this model: the prepared initial migration,
     its table binding and the digest of the plan to approve. Reaches no database."""
+    return _prepare(source, configuration, lambda _bundle, initial: [initial])
+
+
+def prepare_upgrade(
+    source: bytes,
+    configuration: Any,
+    previous: bytes,
+    previous_migration: bytes,
+    migration_id: str,
+) -> tuple[bytes, bytes, str]:
+    """What `apply_prepared_upgrade` takes to bring tables from the model `previous` to
+    `source`. UMF applies a migration only with every earlier one in the same file, so this
+    adds to `previous_migration`, the file of the last install or upgrade."""
+
+    def following(bundle: JSON, _initial: JSON) -> list[JSON]:
+        from umf_codegen import compile_table_migration
+
+        from ._deployment import compile_source
+
+        *earlier, last = json.loads(previous_migration)["plans"]
+        old, _ = compile_source(previous.decode(), last["next"]["configuration"])
+        if old != last["next"]:
+            raise ValueError(
+                "the previous migration does not end at the previous model"
+            )
+        compiled = compile_table_migration(
+            migration_id=migration_id,
+            predecessor={"id": last["id"], "digest": last["digest"]},
+            previous_bundle=old,
+            next_bundle=bundle,
+        )
+        if compiled["status"] != "compiled":
+            reasons = (f"{d['message']} ({d['path']})" for d in compiled["diagnostics"])
+            raise ValueError(f"UMF table migration refused: {'; '.join(reasons)}")
+        return [*earlier, last, compiled["plan"]]
+
+    return _prepare(source, configuration, following)
+
+
+def _prepare(
+    source: bytes, configuration: Any, chain: Callable[[JSON, JSON], list[JSON]]
+) -> tuple[bytes, bytes, str]:
     try:
         from umf_access.build.migrations import prepare_table_migrations
         from umf_access.lifecycle.catalog import CatalogError
@@ -56,13 +100,15 @@ def prepare_install(source: bytes, configuration: Any) -> tuple[bytes, bytes, st
         raise ValueError(
             "install novirhyza-batten-local[authoring] to prepare a migration"
         ) from None
-    bundle, plan = compile_source(source.decode(), configuration)
-    refuse_seed_sets([plan], plan["digest"])
+    bundle, initial = compile_source(source.decode(), configuration)
+    plans = chain(bundle, initial)
+    approve = str(plans[-1]["digest"])
+    refuse_seed_sets(plans, approve)
     try:
-        migration = prepare_table_migrations([plan])
+        migration = prepare_table_migrations(plans)
     except CatalogError as error:
         raise ValueError(str(error)) from None
-    return migration, json.dumps(raw_binding(bundle)).encode(), str(plan["digest"])
+    return migration, json.dumps(raw_binding(bundle)).encode(), approve
 
 
 def grant_batch(admin: Any, login: str) -> str:
@@ -160,5 +206,6 @@ __all__ = [
     "install_tables",
     "plan_upgrade",
     "prepare_install",
+    "prepare_upgrade",
     "refuse_seed_sets",
 ]

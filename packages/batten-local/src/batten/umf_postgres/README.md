@@ -89,8 +89,9 @@ without creating anything (`preflight`). `local.tables` installs (`install_table
 upgrades (`plan_upgrade`, then `apply_upgrade` with the digest the operator saw).
 `batten-databricks tables-migrate` drives these; see the command's `--install`, `--plan`,
 `--approve-digest` and `--expected-head` options.
-`prepare_install` builds the files a prepared install takes, without a database
-(`batten-databricks tables-prepare`), and refuses a model with seed sets (`refuse_seed_sets`).
+`prepare_install` and `prepare_upgrade` build the files a prepared install and a prepared upgrade
+take, without a database (`batten-databricks tables-prepare`), and refuse a model with seed sets
+(`refuse_seed_sets`).
 
 ## Generated routes
 
