@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,13 +16,24 @@ import pytest
 from approval_desk.cli import application
 from batten.asgi import LocalIdentities
 from batten.entitlements import EntitlementRow
-from batten.hosting.databricks import _data_commands
+from batten.hosting.databricks import _data_commands, _deployment
+from batten.hosting.databricks._data_commands import data_commands
+from batten.hosting.databricks._environment import admit
+from batten.tables.batch import parse_batch_tables
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables, host_material
 from batten.umf_postgres.local.tables import apply_upgrade, install_tables, plan_upgrade
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
-from umf_access.unified import SessionError
+from table_deployment import (
+    CONFIGURATION,
+    MEMBERSHIPS,
+    PEOPLE,
+    RESOURCE,
+    table_deployment,
+    unseeded,
+)
+from umf_access.lifecycle import prepared
 
 pytestmark = pytest.mark.integration
 
@@ -88,12 +101,23 @@ def test_entitlements_need_the_operators_grant(
             credentials.invalidate,
         )
 
-        async def rows(declared: bool) -> list[EntitlementRow]:
+        batch = parse_batch_tables({"reads": ["list_requests"]})
+
+        async def rows(declared: bool, commands: bool = False) -> list[EntitlementRow]:
             tables = HostedTables(
-                hosted, MODEL, identities, os.urandom(64), entitlements=declared
+                hosted,
+                MODEL,
+                identities,
+                os.urandom(64),
+                batch if commands else None,
+                entitlements=declared,
             )
             await tables.open()
             try:
+                if not commands:  # entitlements alone run no table command
+                    assert await tables.batch.execute(
+                        "list_requests", {}, key=None, mutation=False
+                    ) == {"error": {"code": "DENIED"}}
                 return await tables.entitlement_rows(
                     "entitlements", {"reviewers"}, {"*"}
                 )
@@ -103,6 +127,11 @@ def test_entitlements_need_the_operators_grant(
         with pytest.raises(ValueError, match="run tables-migrate --grant-batch"):
             asyncio.run(rows(True))
 
+        # Nor does a job open, which knows no people, though it declares neither.
+        job = HostedTables(hosted, MODEL, identities, os.urandom(64), people=False)
+        with pytest.raises(ValueError, match="run tables-migrate --grant-batch"):
+            asyncio.run(job.open())
+
         monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda data: admin_dsn)
         admitted: Any = SimpleNamespace(data=SimpleNamespace(tables=True))
 
@@ -110,19 +139,91 @@ def test_entitlements_need_the_operators_grant(
             argv = ["bundle", "deployment", "--login", login, "--grant-batch", *more]
             return _data_commands.tables_command(argv, lambda *_: admitted)
 
-        assert grant(APP, "--install") == 2
-        assert "--grant-batch runs alone" in capsys.readouterr().out
+        for more in (
+            ["--install"],
+            ["--plan"],
+            ["--adopt-roles"],
+            ["--previous-model", "old.json"],
+            ["--expected-head", "a" * 64],
+        ):
+            assert grant(APP, *more) == 2
+            assert "--grant-batch runs alone" in capsys.readouterr().out
+        with pytest.raises(ValueError, match="--grant-batch"):
+            asyncio.run(rows(True))  # nothing was granted
         assert grant("absent_login") == 2  # the server's own text would name the roles
         assert "".join(capsys.readouterr()) == (
             "tables-migrate refused: batch_grant_refused (SQLSTATE 42704)\n"
         )
         assert [grant(APP), grant(APP)] == [0, 0]
-        assert asyncio.run(rows(True)) == [
-            EntitlementRow("group", "reviewers", "decide", "request", "*", "allow")
-        ]
-        # Without the declaration the host has no batch identity, whatever the login may do.
-        with pytest.raises(SessionError):
-            asyncio.run(rows(False))
+        # `batch_tables` and entitlements share the one batch identity and the one grant.
+        for commands in (False, True):
+            assert asyncio.run(rows(True, commands)) == [
+                EntitlementRow("group", "reviewers", "decide", "request", "*", "allow")
+            ]
+        # Without the declaration the host reads no rows, whatever the login may do, and
+        # whether or not `batch_tables` gives it the batch identity.
+        for commands in (False, True):
+            with pytest.raises(RuntimeError, match="declares no entitlements"):
+                asyncio.run(rows(False, commands))
+
+
+def test_what_tables_prepare_writes_installs(
+    lakebase_fake: LakebaseFake,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The operator's sequence, with the digests each command is given taken from the last."""
+    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    # UMF builds the wheel an operator installs from this module of `umf-access`.
+    monkeypatch.setitem(sys.modules, "umf_migration_runtime", prepared)
+    release = tmp_path / "release"
+    _, archive, approval = table_deployment(release, source=unseeded())
+    monkeypatch.setenv("BATTEN_ENVIRONMENT_SHA256", approval)
+    monkeypatch.setenv("BATTEN_POSTGRES_RESOURCE", RESOURCE)
+    configuration, roles = tmp_path / "configuration.json", tmp_path / "roles.json"
+    configuration.write_text(json.dumps(CONFIGURATION))
+    roles.write_text(json.dumps({"people": PEOPLE, "memberships": MEMBERSHIPS}))
+    files = [
+        f"--prepared-migration={tmp_path / 'migration.json'}",
+        f"--binding={tmp_path / 'binding.json'}",
+    ]
+
+    def run(command: str, *more: str) -> dict[str, str]:
+        capsys.readouterr()
+        code = data_commands(admit)[command]([str(archive), str(release), *more])
+        said = capsys.readouterr().out
+        assert code == 0, said
+        printed: dict[str, str] = json.loads(said)
+        return printed
+
+    pins = run("tables-prepare", f"--configuration={configuration}", *files)
+    with lakebase_fake.database() as name:
+        monkeypatch.setenv(
+            "BATTEN_PROVISION_DATABASE_URL", lakebase_fake.provisioning_dsn(name)
+        )
+        done = run(
+            "tables-migrate",
+            "--install",
+            f"--login={APP}",
+            *files,
+            *(f"--{flag}={value}" for flag, value in pins.items()),
+            f"--config={roles}",
+            f"--config-sha256={sha256(roles.read_bytes()).hexdigest()}",
+        )
+        credentials = lakebase_fake.credentials()
+        hosted = HostedConnection(
+            lakebase_fake.conninfo(name, APP),
+            credentials.password_sync,
+            credentials.invalidate,
+        )
+        model = tmp_path / "released.umf.json"
+        model.write_bytes(unseeded())
+        identities = LocalIdentities({}, max_sessions=8, ttl_seconds=60.0)
+        tables = HostedTables(hosted, model, identities, os.urandom(64))
+        asyncio.run(tables.open())  # refuses a model that is not the installed one
+        assert tables.metadata["reference"]["headDigest"] == done["head"]
+        asyncio.run(tables.aclose())
 
 
 def test_the_login_cannot_inherit_person_privileges(

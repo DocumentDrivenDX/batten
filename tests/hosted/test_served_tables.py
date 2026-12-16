@@ -1,0 +1,324 @@
+"""Both Databricks hosts serve UMF tables that are installed beside `batten_store` and
+`batten_agent` in one database, on a PostgreSQL 18 cluster that imitates Lakebase (TLS, password
+tokens). Fabricated people and headers; nothing here ran on a workspace."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, cast
+from uuid import NAMESPACE_URL, uuid5
+
+import httpx2 as httpx
+import psycopg
+import pytest
+from batten.hosting.databricks import _deployment
+from batten.hosting.databricks.__main__ import create_app
+from batten.hosting.databricks._capabilities import DatabricksBindings
+from batten.hosting.databricks._deployment import Deployment
+from batten.hosting.databricks._relational import HOSTED, DataBinding
+from batten.hosting.databricks._stores import COMPONENTS, provision_stores
+from batten.hosting.databricks.embedded import EmbeddedHost
+from batten.hosting.databricks.identity import TokenVerifier
+from batten.lakebase import LakebasePin
+from batten.umf_postgres.hosted import HostedConnection
+from batten.umf_postgres.local.tables import install_tables
+from hosted_fixtures import lakebase_fake
+from lakebase_fake import APP, ENDPOINT, LakebaseFake
+from pgsupport import q
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Mount, Route
+from table_deployment import (
+    ANA,
+    BEN,
+    CAM,
+    CONFIGURATION,
+    MEMBERSHIPS,
+    MODEL,
+    ORIGIN,
+    PEOPLE,
+    headers,
+    table_deployment,
+)
+
+pytestmark = pytest.mark.integration
+
+LIMIT = 2
+KEY = b"k" * 32
+# Every component but pgvector's, which `test_extension_functions.py` covers.
+STORES = {
+    "schema": "batten_store",
+    "components": [name for name in COMPONENTS if name != "vector"],
+    "sharesApplicationData": True,
+    "agent": {"schema": "batten_agent"},
+}
+
+
+@pytest.fixture(autouse=True)
+def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+
+
+def install(fake: LakebaseFake, database: str, model: Path = MODEL) -> None:
+    with psycopg.connect(fake.provisioning_dsn(database), autocommit=True) as db:
+        install_tables(db, model, CONFIGURATION, PEOPLE, MEMBERSHIPS, APP)
+
+
+class Place:
+    """One database with the three schemas, and the deployment that serves it."""
+
+    def __init__(
+        self,
+        fake: LakebaseFake,
+        database: str,
+        path: Path,
+        mode: str,
+        bindings: DatabricksBindings | None = None,
+        verifier: TokenVerifier | None = None,
+        **declared: Any,
+    ):
+        self.bindings, self.verifier = bindings, verifier
+        self.fake, self.database, self.path = fake, database, path
+        pin = LakebasePin(fake.host, database, ENDPOINT)
+        given: dict[str, Any] = {"stores": {"stores": STORES, "messaging": []}}
+        given.update(declared)
+        self.deployment: Deployment = table_deployment(
+            path / "deployment",
+            DataBinding(HOSTED, pin),
+            mode=mode,
+            **given,
+        )[0]
+
+    async def provision(self) -> None:
+        admin = HostedConnection(self.fake.provisioning_dsn(self.database))
+        await provision_stores(self.deployment, admin, [APP])
+
+    def connection(self) -> HostedConnection:
+        credentials = self.fake.credentials()
+        return HostedConnection(
+            self.fake.conninfo(self.database, APP),
+            credentials.password_sync,
+            credentials.invalidate,
+            max_concurrent=LIMIT,
+        )
+
+    def app(self) -> Starlette:
+        settings: dict[str, Any] = {
+            "audit": self.path / "audit",
+            "verifier": self.verifier,
+            "ledger_key": KEY,
+            "host_material": os.urandom(64),
+            "bindings": self.bindings,
+        }
+        if self.deployment.mode == "standalone":
+            return create_app(
+                self.deployment, self.connection(), origin=ORIGIN, **settings
+            )
+        return embedding(
+            EmbeddedHost(self.deployment, self.connection(), origin=ORIGIN, **settings)
+        )
+
+    def sql(self, statement: str) -> list[tuple[Any, ...]]:
+        with psycopg.connect(
+            self.fake.admin + f" dbname={self.database}", autocommit=True
+        ) as db:
+            return db.execute(q(statement)).fetchall()
+
+
+def embedding(host: EmbeddedHost) -> Starlette:
+    """An application with one route of its own over a table operation."""
+
+    async def mine(request: Request) -> Response:
+        found = await host.invoke(request, "list_requests", {})
+        rows = cast("list[dict[str, str]]", found.result["rows"])
+        return JSONResponse([row["title"] for row in rows])
+
+    @asynccontextmanager
+    async def lifespan(_app: Starlette) -> AsyncGenerator[None]:
+        async with host.open():
+            yield
+
+    app = Starlette(
+        lifespan=lifespan,
+        routes=[Route("/mine", mine), Mount("/api", app=host.api)],
+    )
+    app.add_middleware(host.gate)
+    return app
+
+
+@asynccontextmanager
+async def running(app: Starlette) -> AsyncGenerator[httpx.AsyncClient]:
+    app.middleware_stack = (
+        app.build_middleware_stack()
+    )  # as a server does, before lifespan
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=ORIGIN
+        ) as client,
+    ):
+        yield client
+
+
+async def post(
+    client: httpx.AsyncClient,
+    person: str,
+    operation: str,
+    key: str | None = None,
+    **inputs: str,
+) -> httpx.Response:
+    return await client.post(
+        f"/api/operations/{operation}",
+        headers=headers(person),
+        json={
+            "inputs": {name: {"string": value} for name, value in inputs.items()},
+            "key": None if key is None else uuid5(NAMESPACE_URL, key).hex,
+        },
+    )
+
+
+def submit(client: httpx.AsyncClient, person: str, name: str) -> Any:
+    return post(
+        client,
+        person,
+        "submit_request",
+        f"key-{name}",
+        id=name,
+        title=name,
+        revision="1",
+    )
+
+
+async def listed(client: httpx.AsyncClient, person: str) -> list[str]:
+    answer = await post(client, person, "list_requests")
+    assert answer.status_code == 200, answer.text
+    return [row["id"] for row in answer.json()["result"]["rows"]]
+
+
+@pytest.fixture(params=["standalone", "embedded"])
+async def place(
+    request: pytest.FixtureRequest, lakebase_fake: LakebaseFake, tmp_path: Path
+) -> AsyncGenerator[Place, None]:
+    with lakebase_fake.database() as database:
+        found = Place(lakebase_fake, database, tmp_path, request.param)
+        await found.provision()
+        install(lakebase_fake, database)
+        yield found
+
+
+async def test_people_call_their_tables_through_the_host(place: Place) -> None:
+    async with running(place.app()) as client:
+        first = await submit(client, ANA, "laptop")
+        assert (first.status_code, first.json()["result"]) == (
+            200,
+            {"status": "applied"},
+        )
+        again = await submit(client, ANA, "laptop")
+        assert again.json()["result"] == {"status": "recovered"}
+        assert (await submit(client, CAM, "chair")).status_code == 200
+        # The row policy decides what each person sees: the owner's rows, or all to a reviewer.
+        assert await listed(client, ANA) == ["laptop"]
+        assert await listed(client, BEN) == ["chair", "laptop"]
+        if place.deployment.mode == "embedded":
+            own = await client.get("/mine", headers=headers(CAM))
+            assert own.json() == ["chair"]
+
+        decision = {
+            "id": "laptop",
+            "state": "approved",
+            "revision": "2",
+            "expected_revision": "1",
+        }
+        refused = await post(client, ANA, "decide_request", "d1", **decision)
+        assert (refused.status_code, refused.json()["status"]) == (403, "denied")
+        done = await post(client, BEN, "decide_request", "d2", **decision)
+        assert done.status_code == 200, done.text
+        stale = await post(client, BEN, "decide_request", "d3", **decision)
+        assert (stale.status_code, stale.json()["code"]) == (409, "no_row")
+        # The bundle gives `edit_request` to nobody.
+        edit = await post(client, BEN, "edit_request", "e1", id="laptop", title="x")
+        assert (edit.status_code, edit.json()["status"]) == (403, "denied")
+    record = place.sql(
+        "SELECT operation, status FROM batten_store.audit_events"
+        " WHERE operation = 'submit_request' ORDER BY seq"
+    )
+    assert (
+        record == [("submit_request", "started"), ("submit_request", "succeeded")] * 3
+    )
+
+
+async def test_table_calls_stay_inside_the_connection_budget(place: Place) -> None:
+    most, done = 0, asyncio.Event()
+
+    async def watch() -> None:
+        nonlocal most
+        async with await psycopg.AsyncConnection.connect(
+            place.fake.admin, autocommit=True
+        ) as db:
+            while not done.is_set():
+                row = await (
+                    await db.execute(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = %s"
+                        " AND application_name LIKE 'batten.approval.%%'",
+                        (place.database,),
+                    )
+                ).fetchone()
+                assert row is not None
+                most = max(most, int(row[0]))
+
+    async with running(place.app()) as client:
+        watcher = asyncio.create_task(watch())
+        try:
+            for start in range(0, 12, 4):  # the host runs four calls at once
+                answers = await asyncio.gather(
+                    *(submit(client, ANA, f"r{n:02}") for n in range(start, start + 4))
+                )
+                assert [a.status_code for a in answers] == [200] * 4
+        finally:
+            done.set()
+        await watcher
+        assert len(await listed(client, ANA)) == 12
+    assert (
+        1 <= most <= LIMIT + 1
+    )  # a closed session can linger in the view for a moment
+
+
+async def refusal(app: Starlette) -> str:
+    with pytest.raises((ValueError, psycopg.Error)) as refused:
+        async with running(app):
+            pytest.fail("the host started")
+    return str(refused.value)
+
+
+async def test_the_host_never_installs_or_accepts_another_model(
+    lakebase_fake: LakebaseFake, tmp_path: Path
+) -> None:
+    with lakebase_fake.database() as database:
+        place = Place(lakebase_fake, database, tmp_path, "standalone")
+        await place.provision()
+        assert "batten_tables" in await refusal(place.app())
+        install(lakebase_fake, database)
+        place.deployment = replace(
+            place.deployment, source=place.deployment.source + b"\n"
+        )
+        assert "installed model differs" in await refusal(place.app())
+
+
+async def test_a_person_without_a_database_role_is_not_served(place: Place) -> None:
+    """The roster admits Cam, but the installation made no role for Cam."""
+    place.sql(
+        "UPDATE batten_tables.installation SET metadata ="
+        f" metadata #- '{{people,{CAM}}}' RETURNING 1"
+    )
+    async with running(place.app()) as client:
+        answer = await post(client, CAM, "list_requests")
+        assert (answer.status_code, answer.json()["result"]) == (503, {}), answer.text
+
+
+__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures

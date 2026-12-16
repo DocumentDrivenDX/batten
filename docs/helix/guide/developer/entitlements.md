@@ -64,6 +64,10 @@ misspelled name.
 | A prepared release, with `batten run` | `entitlements` in `capabilities.json` | `resources` in `capabilities.json` | each fixture actor's `groups` |
 | The same release on Databricks, standalone or embedded | the same | the same | the workspace's group ids, read with the person's token |
 
+An application's own operations on Databricks have no `capabilities.json`. Preparation writes the
+settings and each `Operation(resource=...)` into the bundle's manifest; see
+"Run an application's own operations" in [hosting](hosting.md). Its groups are the workspace's too.
+
 ```json
 {
   "entitlements": {"kinds": [{"id": "item", "resolve": "locate_item"}], "actions": ["change"]},
@@ -105,8 +109,19 @@ between two decisions, so a changed row takes effect at the next call.
 
 `batten.tether` asks the same question for agents. An application can start a session about some
 resources ([Run agents on Databricks](hosting.md#run-agents-on-databricks)). At every gate the
-person must still be allowed `held_action` (`read` unless declared) on each of them. A tool call on
-a record is refused as `outside_scope` unless the record, or one of its parents, is one of those
-resources, and as above when the person may not act on it. The model sees only `x.batten.denied`;
-the audit frame has the reason. A person who is following the session may go on seeing it for up to
-one second after a row is revoked; the turn and its tool calls stop at once.
+person must still be allowed `held_action` (`read` unless declared) on each of them; a running turn
+may reuse an allowed answer for less than one second (below). A tool call on a record is refused as
+`outside_scope` unless the record, or one of its parents, is one of those resources, and as above
+when the person may not act on it. The model sees only `x.batten.denied`; the audit frame has the
+reason.
+
+A tool whose operation declares no `resource` is not compared with the session's resources: batten
+cannot tell which record the call is about. It can therefore reach records outside them. Declare
+`resource` on every operation that acts on a record, or refuse the call in the application's
+`authorize` hook.
+
+A running turn asks about each of the session's resources once a second at most, not at every
+gate, and so do one `result()` call on the turn and the stream of a person who is following the
+session. After a row is revoked, the turn may therefore go on, and the person may go on seeing it,
+for up to one second. A tool call always asks again, so it is refused at once, and so are a new
+turn, a new `result()` call and any other read. Your `authorize` hook is still asked at every gate.

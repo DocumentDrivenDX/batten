@@ -18,7 +18,8 @@ ddx:
 
 # What is left before an agent application runs on Databricks
 
-**Status**: Analysis and plan, 2026-12-15, against main `ec4f6b3`. Nothing here is built by this
+**Status**: Analysis and plan, 2026-12-15, against main `ec4f6b3`. Section 5 gives the state on
+2026-12-16 and replaces the estimates in section 2. Nothing here is built by this
 record. It follows the [gap analysis](gap-analysis-lakebase-databricks.md), whose slices 1 to 6
 and 8 are merged (PRs #93 to #104). PR #105, merged on 2026-12-15, holds the fixes and results of
 their workspace runs; where this record says "ran", it means in that PR.
@@ -90,7 +91,7 @@ Owner is the repository that changes. "Path" says whether the goal waits for it.
 | A session whose held scope was revoked still shows its title in the person's list | batten | Not built |
 | `pgserver-pg18` is pinned at 18.6.1 from a GitHub release; 18.7.0 is on PyPI and the consumer pins it | batten | Moved with R16 if the native suite passes |
 | `receipts-prune` on a schedule; approver notifications; a requests table | batten | Not built |
-| One recorded access check for each event delivered to a follower | Tether | Kept by owner decision |
+| One audit row, and one write to wait for, for each event sent to a follower | batten | Kept by owner decision (#152) |
 
 ### By area
 
@@ -110,29 +111,40 @@ An arrow means the target needs the source.
 
 ```mermaid
 graph LR
-  R1[R1 entitlements] --> R2[R2 session scope]
+  R1[R1 entitlements #111] --> R2B[R2 checks at agent gates #113]
+  R2B --> R2C[follower reuse #116]
   R1 --> QA[Quoin: first workflow, local PostgreSQL]
-  R2 --> QA
-  R3[R3 access records at run time] --> QA
-  R2 --> R16[R16 attributes on agent frames]
-  R16 --> QA
-  GIT[batten pinned by git commit, wiring merged] --> QA
-  R4[R4 umf PR 207 and release] --> R5[R5 UMF tables on Lakebase]
-  R5 --> DEP[Quoin: App on Databricks]
+  R2B --> QA
+  R3[R3 access records at run time #114] --> QA
+  R16[R16 attributes on agent frames #112] --> QA
+  R5A[R5 UMF tables served #119] --> S1[SD-012 slice 1: own operations]
+  R3 --> S1
+  R1 --> S1
+  R5B[R5 UMF 0.10.20 and named functions #125] --> DEP[Quoin: App on Databricks]
+  R5A --> DEP
+  S1 --> DEP
+  S3[SD-012 slice 3: agent function queries] --> DEP
   QA --> DEP
-  R9[R9 Tether browser packages] -.-> WEB[Quoin: web application, later stage]
-  R8[R8 batten release with R1 R2 R3 R5 R16] --> REL[Quoin: first release]
-  DEP --> REL
-  DEP --> CR[Quoin: company research]
-  CR --> TW[Quoin: topic watch]
+  S1 --> S2[SD-012 slice 2: jobs on such a release]
+  JL[job time limits #124] --> JE[embedded job entry #126]
+  JE --> S2
+  PER[ask about a person from a job, awaits the owner] --> TW[Quoin: scheduled topic watch on Databricks]
+  S2 --> TW
+  DEP --> CR[Quoin: company research on Databricks]
+  DEP --> TW
   DEP --> GOAL[All three workflows deployed]
+  CR --> GOAL
   TW --> GOAL
+  R8[R8 batten release] --> REL[Quoin: first release]
+  TA[Tether 0.4.0 with audit fix] --> REL
+  DEP --> REL
+  R9[R9 Tether browser packages] -.-> WEB[Quoin: web application, later stage]
   R11[R11 group admission] -.-> DEP
-  R12[R12 file transfer] -.-> CR
+  R12[R12 file transfer #117] -.-> CR
   R13[R13 corpus search] -.-> CR
 ```
 
-A dotted arrow is a need that has a workaround or belongs to a later stage: a roster for R11, no
+Numbers after `#` are batten pull requests; section 5 has their state. A dotted arrow is a need that has a workaround or belongs to a later stage: a roster for R11, no
 uploads for R12, pgvector for R13, and the prototype's authored page for R9.
 
 **weft is not on the path.** The batten runtime does not import it. It comes in through two
@@ -175,7 +187,7 @@ One PR each, in the repository named, with CI tests on fabricated data.
 | Slice | PR | Tests in CI |
 | --- | --- | --- |
 | R1 | batten | CONTRACT-035 conformance 1 to 5 and 8 to 10 on the approval desk |
-| R2 | batten, and Tether if needed | Conformance 6 and 7: a session held to `A` refuses a record of `B` (`outside_scope`) for a person entitled to both; removing the allow row ends the session's access at the next gate |
+| R2 | batten, and Tether if needed | Conformance 6 and 7: a session held to `A` refuses a record of `B` (`outside_scope`) for a person entitled to both; removing the allow row ends the session's access at the next gate, or within one second inside a running turn |
 | R3 | batten | A declared operation changes an access record as the batch role; a person's call cannot; the change is visible to the next read, on local PostgreSQL |
 | R4 | umf PR 207, then a release PR | Already in the PR |
 | R5 | batten | Local PostgreSQL 18 with the three Lakebase functions recreated and a real UMF install beside both batten schemas |
@@ -209,3 +221,105 @@ No slice above waits for these.
    them on every stores migration, which works when the provisioner owns them. Whether it does on
    Lakebase is unproved. Recommended: wait for the workspace check. If the platform owns them, the
    choice is two databases or a UMF allow-list by extension name.
+
+## 5. State on 2026-12-16
+
+Written against main `88154989`, the commit the consumer pins, and it also records #169 and #171,
+which merged after it. "In review" means the pull request is open with CI green and is
+not merged. "Approved" means a reviewer outside GitHub approved it and it waits for its turn to
+merge; GitHub shows no review for these. A rehearsal is a run
+on the dev workspace from branches that were not merged; it is not a recorded result, and no
+recorded workspace run of the consumer exists yet.
+
+### What changed
+
+- **Everything in batten on the path is merged.** Entitlements, session scope, access
+  records at run time, attributes on agent frames, UMF tables served by both hosts, and the three
+  slices of [SD-012](solution-designs/SD-012-application-operations-on-databricks.md) are on main.
+- **Two rehearsals found what Lakebase itself does.** Its event triggers grant three of its own
+  roles rights on every new table, and it owns pgvector's functions. UMF refused both. UMF 0.10.21
+  (released 2026-12-16) accepts named grantees and named extensions; #165 moved the pin, and
+  `stores-migrate --platform-extension` (#149, #159) accepts the extension for the stores.
+- **The operator has public commands for the whole install.** `tables-prepare` (#151) builds the
+  files, `tables-migrate` installs, upgrades and changes the tolerated lists (#162). The
+  files for an upgrade are still built with UMF's own function; #161 would add a command for
+  them and is not merged.
+- **Tether 0.4.0 is released and pinned** (#154): queued audit records are no longer lost on close
+  without a report, and an empty argument string in a streamed tool call is an empty object.
+- **A follower's access is recorded once for each event sent** (#152), in place of one check for
+  each event. The same session wrote 299 audit rows where it wrote 910.
+- **A model with seed rows cannot be installed as UMF tables on Databricks.** The consumer deploys
+  a model without seed sets and loads rows through its own operations.
+
+### Pieces and pull requests
+
+| Piece | Pull request | State |
+| --- | --- | --- |
+| R1 entitlements; the batch role only with entitlements | #111, #143 | Merged |
+| R2 session scope, with a session started about named resources; checks at agent gates; follower reuse on the exact event route | #110, #113, #116, #146 | Merged |
+| R3 access records at run time; reads for the batch actor; refusals on the batch path | #114, #128, #145 | Merged |
+| R16 attributes on agent frames, a policy gate's refusal included | #112, #147 | Merged |
+| R5 UMF tables served by both hosts; named platform functions | #119, #125 | Merged |
+| R5 the platform's extension accepted for the stores | #149, #159 | Merged |
+| R5 public commands: prepare the install, name a refused seed set, change the tolerated lists | #151, #150, #162 | Merged |
+| R5 UMF 0.10.21: named grantees and extensions | umf PRs 235 to 237; #165 | Released and pinned |
+| R5 files for an upgrade | #161 | Approved |
+| A refused install leaves nothing behind | #148 | Approved |
+| SD-012 slices 1 to 3; entitlement settings in the manifest | #130, #132, #133, #131 | Merged |
+| Job time limits; a job started with the application's bindings | #124, #126 | Merged |
+| An agent turn of the size the application declares | #142 | Merged |
+| A follower's access recorded once for each event sent | #152 | Merged |
+| A turn's own gates reuse an allowed answer about the session for one second | #169, #171 | Merged after the pin; not in the consumer's pinned commit |
+| Tether 0.4.0 | tether PRs 106 to 111; #154 | Released and pinned |
+| Hosts stop on Ctrl-C and SIGTERM | #118, #122 | Merged |
+| A job asks whether a person is still admitted; every refusal audited | #144, #160 | Approved |
+| R12 file transfer on the Databricks hosts | #117 | Approved |
+| Evaluation cases get their session | #120 | Approved |
+| Local host creates and recovers agent sessions | #121 | Approved |
+| R11 group admission; R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
+
+### Critical path
+
+The consumer pins main `88154989`, the merge of #165 → a recorded run of the first workflow on the dev
+workspace → company research and topic watch on Databricks. Scheduled topic watch also needs #144
+and #160.
+
+The recorded run needs, in the consumer: a model without seed sets and an operation that loads its
+rows, a session started about its engagement, and the roles of its operations. It needs two people
+who sign in themselves: the owner, and the second person, named by the owner. It also proves on a
+workspace what only rehearsals and local tests have shown: the install in both orders with
+Batten's own commands, a tool call with empty arguments on a served Claude endpoint, a session
+held to its resource, and an approval by a second person.
+
+### Before a consumer goes live on Lakebase
+
+Limits a consumer's readiness check must record. Each is stated in the guide by the pull request
+named.
+
+| Limit | From |
+| --- | --- |
+| The platform's superuser role holds every right, with grant option, on the application's tables. It can change audit rows and empty a table. Its gateway and reader roles can read them | #165 |
+| Every role of the database can execute the functions of a platform-owned extension that the operator names, also those an update adds | #149, #165 |
+| UMF does not check what a named function does, and does not report a right the platform later adds for a named role | #125, #165 |
+| A grant to a role that is not named lets a running host continue and stops every host start, until the lists are changed | #165 |
+| After a change of the tolerated lists a running host answers `unavailable` until it is restarted. A host serves only the installed model its release names, so a table upgrade is an outage from the upgrade until the hosts run the new release | #162, #119 |
+| The function and extension checks run at install and upgrade, not at start or per call | #125 |
+| A follower's access is recorded once for each event sent, and each event waits for that one audit write | #152 |
+| Inside a running turn, and during one read of its result, the removal of a person's access takes effect within one second, not at the next gate | #169, #171 |
+| On Volumes, an upload does not replace an object only because the host assigns the key. A writer outside the host is not bound | #117 |
+| Frames described in the background are lost if the host dies first | #112 |
+| A model with seed rows, or an index step that forbids a transaction, is refused at install | UMF |
+| A prepared release that starts to declare entitlements has a new digest and cannot be provisioned into the database of the old one | #143 |
+| A stop that takes longer than the platform's 15 seconds is killed; a turn that ignores cancellation can use 10 of them | #122 |
+| A job asking about a person knows the pinned roster only: not workspace groups, and not a person the workspace deactivated | #144 |
+| Lakebase is reached only from inside the workspace, so the operator's database steps run as a job there. On ARM machines they need `SSL_CERT_FILE` set to the system bundle | #165 |
+| The lintel extra cannot be installed from an index, because UMF's generated executor is not published | UMF |
+
+### Decisions
+
+Answered since section 4 was written: a follower's read gates may reuse an allowed decision for
+one second (#116), and so may a turn's own gates (#169) and those of one read of its
+result (#171); one required audit row for each event sent to a follower (#152); UMF 0.10.20
+and 0.10.21 and Tether 0.4.0 could be published; a job may ask whether a person is still admitted
+(#144); the first deployment uses the dev workspace, two identities and batten wheels built from
+one pinned commit. Still open: 1 to 5 of section 4.

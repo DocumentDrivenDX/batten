@@ -1,12 +1,17 @@
 {
   "batten.hosting.local.artifacts": [
+    "DrainingServer",
+    "TABLES",
     "LocalObservations",
+    "TableRelease",
     "may_call",
     "parse_json",
     "prepare_release",
     "refusal_notice",
     "release_operations",
-    "warn_refused"
+    "table_release",
+    "warn_refused",
+    "with_operations"
   ],
   "batten.umf_postgres.local.hosted_worker": [
     "HostedWorkerPostgres",
@@ -30,9 +35,11 @@
     "load_prepared"
   ],
   "batten.storage": [
+    "ASSIGNED_NAMESPACE",
     "AbortReceipt",
     "Absent",
     "Any",
+    "AssignedObjects",
     "Authority",
     "Condition",
     "DeleteReceipt",
@@ -59,7 +66,10 @@
     "UploadRef",
     "WriteCondition",
     "WriteReceipt",
+    "assigned_key",
     "for_resource",
+    "in_assigned_namespace",
+    "new_assigned_id",
     "parse_requirements"
   ],
   "batten.storage.local": [
@@ -92,6 +102,14 @@
   ],
   "batten.tables": [
     "TablePort"
+  ],
+  "batten.tables.batch": [
+    "BatchDeclaration",
+    "BatchRows",
+    "BatchTablePort",
+    "BatchTables",
+    "BatchTablesError",
+    "parse_batch_tables"
   ],
   "batten.tables.execution": [
     "TableExecution"
@@ -165,6 +183,10 @@
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",
+    "TransferLimits",
+    "TransferStores",
+    "TransferTicket",
+    "TransferTokens",
     "Transfers",
     "create_app",
     "create_registry",
@@ -186,9 +208,13 @@
     "main"
   ],
   "batten.hosting.databricks.embedded": [
+    "AgentOperator",
+    "DatabricksBindings",
     "EmbeddedHost",
     "Limits",
-    "Readiness"
+    "Readiness",
+    "job_main",
+    "serving_alias"
   ],
   "batten.hosting.databricks.identity": [
     "DatabricksIdentities",
@@ -204,7 +230,8 @@
   ],
   "batten.runtime": [
     "Host",
-    "create_host"
+    "create_host",
+    "job_limit"
   ],
   "batten.contracts": [
     "Actor",
@@ -373,10 +400,12 @@
     "unqualified"
   ],
   "batten.capabilities": [
+    "BatchTablesBindingConfig",
     "BrowserBindingConfig",
     "Capture",
     "Context",
     "ContextFactory",
+    "DirectoryBindingConfig",
     "EgressBinding",
     "GovernedBindingConfig",
     "GraphBindingConfig",
@@ -474,6 +503,22 @@
     "JsonFactories",
     "SdkFactories",
     "run_state"
+  ],
+  "batten.directory": [
+    "Authority",
+    "Backend",
+    "DirectoryError",
+    "Found",
+    "GroupIdentity",
+    "IdentityDirectory",
+    "Page",
+    "UserIdentity",
+    "create_directory",
+    "parse_directory"
+  ],
+  "batten.directory.memory": [
+    "FixturePerson",
+    "MemoryIdentityDirectory"
   ],
   "batten.notify": [
     "Authority",
@@ -920,6 +965,10 @@
     "COMPONENT",
     "PostgresSettings"
   ],
+  "batten.postgres.transfers": [
+    "COMPONENT",
+    "PostgresTransferTokens"
+  ],
   "batten.postgres.vector": [
     "COMPONENT",
     "PostgresVectorStore"
@@ -935,6 +984,9 @@
     "NodeRun",
     "PROTOCOL",
     "node_hook"
+  ],
+  "batten.umf_postgres.batch": [
+    "UmfBatchTables"
   ],
   "batten.umf_postgres.hosted": [
     "ConnectionSlots",
@@ -967,10 +1019,14 @@
   "batten.umf_postgres.local.tables": [
     "apply_prepared_upgrade",
     "apply_upgrade",
+    "describe_prepared_upgrade",
     "grant_batch",
     "install_prepared_tables",
     "install_tables",
-    "plan_upgrade"
+    "plan_upgrade",
+    "prepare_install",
+    "refuse_seed_sets",
+    "tolerated_change"
   ],
   "batten.postgres.platform": [
     "COMPONENT",
@@ -1036,6 +1092,7 @@
     "EntitlementSource",
     "Entitlements",
     "Kind",
+    "check_operations",
     "parse_entitlements"
   ]
 }

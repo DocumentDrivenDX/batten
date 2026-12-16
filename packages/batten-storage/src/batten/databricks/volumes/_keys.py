@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from urllib.parse import quote
 
-from batten.storage import Limits, StorageError
+from batten.storage import ASSIGNED_NAMESPACE, Limits, StorageError
 
 RESERVED = ".batten-uploads"
 ROOT = re.compile(r"/Volumes/[^/]+/[^/]+/[^/]+(/[^/]+)*")
@@ -17,7 +17,7 @@ def check_root(root: str) -> str:
     parts = root.split("/")[1:]
     if (
         not ROOT.fullmatch(root)
-        or any(p in {"", ".", ".."} for p in parts)
+        or any(p in {"", ".", "..", ASSIGNED_NAMESPACE} for p in parts)
         or _FORBIDDEN.search(root)
     ):
         raise StorageError("invalid_request")

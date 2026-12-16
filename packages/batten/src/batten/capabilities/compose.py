@@ -11,8 +11,10 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from batten.capabilities import (
+    BatchTablesBindingConfig,
     BrowserBindingConfig,
     Capture,
+    DirectoryBindingConfig,
     EgressBinding,
     GovernedBindingConfig,
     GraphBindingConfig,
@@ -73,6 +75,8 @@ class CapabilityBindings:
     permissions: PermissionBindingConfig | None = None
     browser: BrowserBindingConfig | None = None
     storage: StorageBindingConfig | None = None
+    batch_tables: BatchTablesBindingConfig | None = None
+    directory: DirectoryBindingConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -116,6 +120,8 @@ def compose(
         permissions=bindings.permissions,
         browser=bindings.browser,
         storage=bindings.storage,
+        batch_tables=bindings.batch_tables,
+        directory=bindings.directory,
     )
     wrapped = with_hooks(execution, hooks, capabilities) if hooks else execution
     return Composition(capabilities, wrapped)

@@ -4,15 +4,17 @@ the runtime login only."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from batten.umf_postgres.hosted_tables import read_installation
 from psycopg import sql
 
+from ._prepared_tables import accepted_change, refuse_seed_sets, store, tolerated_change
 from ._prepared_tables import apply_upgrade as apply_prepared_upgrade
+from ._prepared_tables import describe_upgrade as describe_prepared_upgrade
 from ._prepared_tables import install as install_prepared_tables
-from ._prepared_tables import store
 
 if TYPE_CHECKING:
     from ._deployment import JSON
@@ -43,10 +45,31 @@ def install_tables(
     )
 
 
+def prepare_install(source: bytes, configuration: Any) -> tuple[bytes, bytes, str]:
+    """What `install_prepared_tables` takes for this model: the prepared initial migration,
+    its table binding and the digest of the plan to approve. Reaches no database."""
+    try:
+        from umf_access.build.migrations import prepare_table_migrations
+        from umf_access.lifecycle.catalog import CatalogError
+
+        from ._deployment import compile_source, raw_binding
+    except ImportError:
+        raise ValueError(
+            "install novirhyza-batten-local[authoring] to prepare a migration"
+        ) from None
+    bundle, plan = compile_source(source.decode(), configuration)
+    refuse_seed_sets([plan], plan["digest"])
+    try:
+        migration = prepare_table_migrations([plan])
+    except CatalogError as error:
+        raise ValueError(str(error)) from None
+    return migration, json.dumps(raw_binding(bundle)).encode(), str(plan["digest"])
+
+
 def grant_batch(admin: Any, login: str) -> str:
     """Let the runtime login `SET ROLE` to the installed batch role, inheriting nothing.
-    Only an application that declares something for that role to do, such as entitlements,
-    needs it, so no install grants it.
+    Only an application that declares something for that role to do, entitlements or
+    `batch_tables`, needs it, so no install grants it.
     Safe to repeat; returns the role."""
     role: str = read_installation(admin)["bundle"]["configuration"]["batchRole"]
     admin.execute(
@@ -58,10 +81,16 @@ def grant_batch(admin: Any, login: str) -> str:
 
 
 def plan_upgrade(
-    admin: Any, previous: Path, upgrade: Path, migration_id: str
+    admin: Any,
+    previous: Path,
+    upgrade: Path,
+    migration_id: str,
+    configuration: JSON | None = None,
 ) -> tuple[JSON, JSON, str]:
     """The plan from the installed model to `upgrade`, the new bundle and the head digest
-    the plan must be applied after. Reads the installed state; changes nothing."""
+    the plan must be applied after. Reads the installed state; changes nothing. A
+    `configuration` may differ from the installed one in the tolerated lists only, and then
+    the model must stay the same."""
     from umf_access.lifecycle import inspect_table_history
     from umf_codegen import compile_table_migration
 
@@ -69,30 +98,56 @@ def plan_upgrade(
 
     installed = read_installation(admin)
     people: dict[str, str] = installed["people"]
-    old, _ = compile_model(previous, installed["bundle"]["configuration"])
+    current = installed["bundle"]["configuration"]
+    configuration = current if configuration is None else configuration
+    changes = tolerated_change(current, configuration)
+    old, _ = compile_model(previous, current)
     if old["bundleDigest"] != installed["bundle"]["bundleDigest"]:
         raise ValueError("the previous model is not the installed one")
     with admin.transaction():
         admin.execute(
-            sql.SQL("SET LOCAL ROLE {}").format(
-                sql.Identifier(installed["bundle"]["configuration"]["ownerRole"])
-            )
+            sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(current["ownerRole"]))
         )
         admin.execute("SET LOCAL search_path=pg_catalog")
-        history: dict[str, Any] = dict(
-            inspect_table_history(admin, old, person_roles=tuple(people.values()))
-        )
-    last = history["entries"][-1]
-    new, _ = compile_model(upgrade, installed["bundle"]["configuration"])
+        if changes:
+            head, last = _recorded_head(admin, installed)
+        else:
+            history: dict[str, Any] = dict(
+                inspect_table_history(admin, old, person_roles=tuple(people.values()))
+            )
+            head, last = history["headDigest"], history["entries"][-1]
+    new, _ = compile_model(upgrade, configuration)
     compiled = compile_table_migration(
         migration_id=migration_id,
         predecessor={"id": last["migrationId"], "digest": last["planDigest"]},
         previous_bundle=old,
         next_bundle=new,
+        options={"version": "umf.table-migration-options/0.8", **changes}
+        if changes
+        else None,
     )
     if compiled["status"] != "compiled":
         raise ValueError("UMF table migration refused")
-    return compiled["plan"], new, str(history["headDigest"])
+    return compiled["plan"], new, str(head)
+
+
+def _recorded_head(admin: Any, installed: JSON) -> tuple[str, JSON]:
+    """The head and its entry from Batten's record. UMF's own inspection checks the
+    database under the installed lists, which may be why they must change; applying the
+    plan checks everything under the new ones."""
+    reference = installed["reference"]
+    row = admin.execute(
+        sql.SQL(
+            "SELECT migration_id FROM {}.umf_lifecycle_history WHERE entry_digest = %s"
+        ).format(sql.Identifier(installed["bundle"]["configuration"]["schema"])),
+        (reference["headDigest"],),
+    ).fetchone()
+    if row is None:
+        raise ValueError("the installation record differs from the installed head")
+    return reference["headDigest"], {
+        "migrationId": row[0],
+        "planDigest": reference["planDigest"],
+    }
 
 
 def apply_upgrade(
@@ -108,6 +163,7 @@ def apply_upgrade(
         raise ValueError("approved digest differs from the plan")
     installed = read_installation(admin)
     people: dict[str, str] = installed["people"]
+    accepted_change(installed["bundle"], new)
     owner = installed["bundle"]["configuration"]["ownerRole"]
     with admin.transaction():
         admin.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(owner)))
@@ -133,8 +189,12 @@ def apply_upgrade(
 __all__ = [
     "apply_prepared_upgrade",
     "apply_upgrade",
+    "describe_prepared_upgrade",
     "grant_batch",
     "install_prepared_tables",
     "install_tables",
     "plan_upgrade",
+    "prepare_install",
+    "refuse_seed_sets",
+    "tolerated_change",
 ]

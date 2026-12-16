@@ -13,21 +13,23 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
 from batten.contracts import Actor as HostActor
-from batten.contracts import audited
+from batten.contracts import AuditFacts
 
-from tether.client import AuthzRequest, Decision
+from tether.client import AuthzRequest, Decision, ExecutionDenied
 
 from ._entitlements import SessionEntitlements
-from ._follow import reuse_for
+from ._follow import FOLLOWED, Record, stream_for
 from ._identity import HostCredential, host_credential
-from ._model import Capture
-from ._session import HeldScopes, session_of
+from ._reads import Asked
+from ._session import HeldScopes, reuse_for, session_of
 
 Guard = Callable[[str], Awaitable[bool]]
+# Writes a refused gate's frame: actor, resource, session, status, the refused resource.
+RefusalFrame = Callable[[HostActor, str, str | None, str, AuditFacts], Awaitable[None]]
 
 
 @dataclass(frozen=True)
-class AgentRequest:
+class AgentRequest(Asked):
     """What the application's hook sees: the host actor, Tether's action and resource, the
     session and its held scope, and for a tool dispatch (`action == "dispatch"`) the agent,
     the operation and the validated arguments, so a record-level rule can read the record as
@@ -35,7 +37,10 @@ class AgentRequest:
 
     `session_id` is None only where no session exists yet or the person's own list is read
     (the resource is `owner:<subject>`). `held` is what `AgentRuntime.start_session` set, and
-    is empty for a session a client created."""
+    is empty for a session a client created.
+
+    `query` reads a record as `actor`, at every gate. A query that does not succeed makes
+    the decision a denial."""
 
     actor: HostActor
     action: str
@@ -88,11 +93,13 @@ class BattenPolicy:
         authorize: Authorize | None = None,
         scopes: HeldScopes | None = None,
         entitlements: SessionEntitlements | None = None,
-        capture: Capture | None = None,
+        refusal: RefusalFrame | None = None,
+        followed: Record | None = None,
     ) -> None:
         self._actors, self._guard, self._authorize = actors, guard, authorize
         self._scopes = scopes or HeldScopes()
-        self._entitlements, self._capture = entitlements, capture
+        self._entitlements, self._refusal = entitlements, refusal
+        self._followed = followed
 
     async def authorize(self, request: AuthzRequest) -> Decision:
         credential = host_credential(request.actor)
@@ -110,7 +117,20 @@ class BattenPolicy:
             "owner:"
         ):
             self._actors.remember(request.resource, credential)
-        return Decision(allowed=True, reason="allowed")
+        return await self._allowed(request, credential.actor)
+
+    async def _allowed(self, request: AuthzRequest, actor: HostActor) -> Decision:
+        """A follower's stream writes its own rows: one as it opens, then one for each event."""
+        stream = stream_for(request)
+        if stream is None or not stream.following or self._followed is None:
+            return Decision(allowed=True, reason="allowed")
+        if not stream.opened:
+            session = session_of(request)
+            try:
+                await stream.open(actor, request.resource, session, self._followed)
+            except ExecutionDenied:
+                return Decision(allowed=False, reason="policy_unavailable")
+        return Decision(allowed=True, reason=FOLLOWED)
 
     async def _resources(self, request: AuthzRequest, actor: HostActor) -> str | None:
         """The entitlement check on the held scope, then the application's hook."""
@@ -125,15 +145,11 @@ class BattenPolicy:
                 actor, held, session_id or "", reuse_for(request)
             )
             if refused is not None:
-                if self._capture is not None:
-                    with audited(refused.facts):
-                        await self._capture.capture(
-                            actor,
-                            "agent:refusal:unknown",  # the request names no agent
-                            session_id or request.resource,
-                            f"{refused.reason} gate={request.action}",
-                            False,
-                        )
+                if self._refusal is not None:
+                    status = f"{refused.reason} gate={request.action}"
+                    await self._refusal(
+                        actor, request.resource, session_id, status, refused.facts
+                    )
                 return "policy_unavailable" if refused.unavailable else "policy_denied"
         if self._authorize is None:
             return None

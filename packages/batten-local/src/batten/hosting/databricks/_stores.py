@@ -31,6 +31,7 @@ from batten.postgres.realtime import COMPONENT as REALTIME
 from batten.postgres.services import COMPONENT as SERVICES
 from batten.postgres.settings import COMPONENT as SETTINGS
 from batten.postgres.settings import PostgresSettings
+from batten.postgres.transfers import COMPONENT as TRANSFERS
 from batten.postgres.vector import COMPONENT as VECTOR
 from batten.umf_postgres.hosted import HostedConnection, connected
 
@@ -53,6 +54,7 @@ COMPONENTS: Mapping[str, Component] = {
     "settings": SETTINGS,
     "audit": AUDIT,
     "model": MODEL,
+    "transfers": TRANSFERS,
 }
 MIN_KEY_BYTES = 32
 
@@ -159,6 +161,7 @@ async def provision_stores(
     logins: Sequence[str],
     *,
     adopt_roles: bool = False,
+    platform_extensions: Sequence[str] = (),
 ) -> dict[str, int]:
     """Create or upgrade the schema, roles and tables the stores binding declares, as the
     provisioning identity, with a password asked for when it connects. `logins` may then
@@ -174,6 +177,8 @@ async def provision_stores(
         components_of(deployment),
         password=admin.async_password,
         adopt_roles=adopt_roles,
+        private_extensions=deployment.data.tables,
+        platform_extensions=platform_extensions,
     )
     await provision_agent_schema(deployment, admin, logins)
     return installed
@@ -185,4 +190,12 @@ def migrate_arguments(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("deployment", type=Path)
     parser.add_argument("--login", action="append", default=[], required=True)
     parser.add_argument("--adopt-roles", action="store_true")
+    parser.add_argument(
+        "--platform-extension",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="the platform owns this extension's functions: leave every role able to "
+        "execute them",
+    )
     return parser.parse_args(argv)

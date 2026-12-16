@@ -40,9 +40,10 @@
       "package": "novirhyza-batten",
       "imports": [
         "batten.tables",
+        "batten.tables.batch",
         "batten.tables.execution"
       ],
-      "summary": "TablePort provides prepare, execute and aclose. TableExecution dispatches declared host operations through that port.",
+      "summary": "TablePort provides prepare, execute and aclose. TableExecution dispatches declared host operations through that port. BatchTables runs the table commands an application declares as its own batch actor, from a hook.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-001-public-host-api.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -70,8 +71,10 @@
       ],
       "gaps": [
         "PostgreSQL 18 via pgserver is the released provider. The prepared Note/Task D1 candidate runs in CI against local sqlite3 only; the managed Workers replay is manual and unqualified.",
-        "Databricks: HostedTables and the prepared worker are built for Lakebase and external PostgreSQL, and no Databricks provider is recorded. The install is refused on Lakebase (dev workspace, 2026-12-08, from a serverless job): UMF reports `external-authority-present` because PUBLIC can execute `public.grant_all_on_new_sequences`, `public.grant_select_on_new_objects` and `public.grant_usage_on_new_schema`, so a new role holds authority outside its schema. Needs a UMF decision (accept Lakebase's system functions): DocumentDrivenDX/umf#201. The runtime cases past the install have not run there",
-        "The PostgreSQL store trigger functions (e.g. `store_refuse_change`) are also executable by PUBLIC, so UMF tables cannot share a database with the store family until that grant is revoked"
+        "Databricks: HostedTables and the prepared worker are built for Lakebase and external PostgreSQL, and no Databricks provider is recorded. On Lakebase the install was refused (dev workspace, 2026-12-08, from a serverless job) because every role can execute three of the platform's functions and those grant the platform's roles rights on every new object. UMF 0.10.21 accepts the functions, roles and extensions the operator names; tested on local PostgreSQL with the platform imitated, and rehearsed on Lakebase. A recorded workspace run remains",
+        "Both Databricks hosts serve HostedTables, as table operations or behind an application's own operations (SD-012); tested on local PostgreSQL 18 beside the stores and agent schemas. A release with operations of its own takes jobs, which run as the batch actor and reach tables only from a hook; a release that only serves table operations takes none",
+        "On Lakebase the platform's superuser role holds every right with grant option on the application's tables, so it can change audit rows. Its gateway and reader roles can read them. UMF accepts this when the operator names the roles and does not report a later increase",
+        "pgvector's functions are executable by PUBLIC. `stores-migrate` closes them when the provisioning login owns them. On Lakebase the platform owns them, so the operator passes `--platform-extension vector` and names the extension in UMF's `toleratedExtensions`; every database role can then execute the extension's functions. Tested on local PostgreSQL and rehearsed on Lakebase; a recorded workspace run remains"
       ],
       "interface": {
         "id": "batten.data.relational",
@@ -166,7 +169,7 @@
       "imports": [
         "batten.asgi"
       ],
-      "summary": "Loopback ASGI operation transport, local identities and sessions, and the app registry.",
+      "summary": "Loopback ASGI operation transport, local identities and sessions, the app registry, and the upload and download route (`Transfers`, `transfer_route`) that the local and Databricks hosts share.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -228,6 +231,7 @@
         "batten.umf_postgres.local",
         "batten.umf_postgres.local.consumer",
         "batten.umf_postgres.generated",
+        "batten.umf_postgres.batch",
         "batten.umf_postgres.generated_batch",
         "batten.umf_postgres.generated_command",
         "batten.umf_postgres.generated_read",
@@ -301,7 +305,8 @@
         "The deployed host ran as an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) on a Lakebase project with the permission ledger, the realtime relay and the send ledger, behind the approval app: it submitted its requests, refused to start while they were pending and served after approval. The Studio worker was a stand-in, so no operation was invoked in this run. The run found and fixed three defects the fakes had not shown (the host-built permission ledger and the host-built realtime broker were each refused as a second one, and the identity token limit above). The Apps runtime does not set `ENDPOINT_NAME` for a database resource, so `app.yaml` must; and an App keeps its virtual environment between deployments, so a local wheel of an unchanged version is not reinstalled",
         "CONTRACT-004 is proposed (0.1.0): the host validates the `app-data` binding and the stores binding only; only `child-process` placement is admitted, and there is no generic profile validator",
         "The embedded host (`batten.hosting.databricks.embedded`, `examples/embedded-host`) is tested on local PostgreSQL 18 with fabricated forwarded headers and a stand-in worker (`tests/local/test_databricks_embedded.py`). The example ran as an App on Lakebase with a stand-in worker (dev workspace, 2026-12-15): it served past one hour, and the audit record continued after the App was stopped and started",
-        "A person's own token is held for the whole response, up to an operator ceiling, and missing user API scopes are reported at `/api/credentials` (`tests/local/test_databricks_credentials.py`, a fake clock and fabricated tokens). Databricks documents neither the token's lifetime nor how it lists scopes. An App with the `sql` and `model-serving` scopes reported both as granted and used both as the signed-in person (dev workspace, 2026-12-15)"
+        "A person's own token is held for the whole response, up to an operator ceiling, and missing user API scopes are reported at `/api/credentials` (`tests/local/test_databricks_credentials.py`, a fake clock and fabricated tokens). Databricks documents neither the token's lifetime nor how it lists scopes. An App with the `sql` and `model-serving` scopes reported both as granted and used both as the signed-in person (dev workspace, 2026-12-15)",
+        "Uploads and downloads (`/api/transfers`) with single-use tokens shared by every instance are tested on local PostgreSQL 18, standalone and embedded, with two host instances in one process, a stand-in worker and fabricated headers (`tests/local/test_databricks_transfers.py`). They have not run on a workspace"
       ]
     },
     {
@@ -374,6 +379,25 @@
         "The HTTPS backend is tested against a fake transport only; no vendor's request schema was checked",
         "SMTP is tested against a local sink, not a real relay",
         "No notification was delivered through a composed host binding on a workspace (the host admitted channels over the send ledger in an App, 2026-12-09, `scripts/workspace_host.py`)"
+      ]
+    },
+    {
+      "id": "directory",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.directory",
+        "batten.directory.memory"
+      ],
+      "summary": "Reads the current person, other people and groups as the person asking: seven calls with one grant each, page and invocation bounds, opaque cursors, audit without names, and an in-memory provider over declared people and groups.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-036-identity-directory.md",
+      "guide": "docs/helix/guide/developer/identity-directory.md",
+      "tests": [
+        "tests/directory"
+      ],
+      "gaps": [
+        "The in-memory provider serves the local host and tests only; nothing has run against a real directory"
       ]
     },
     {
@@ -1363,6 +1387,41 @@
       ]
     },
     {
+      "id": "identity-directory",
+      "status": "shipped",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An application names people and groups, as far as the current person may see them, to manage access for them. A result gives an id and no authority.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-036-identity-directory.md",
+      "guide": "docs/helix/guide/developer/identity-directory.md",
+      "tests": [
+        "tests/directory"
+      ],
+      "gaps": [
+        "No Databricks provider exists; it waits for a workspace check (SD-028 section 8)",
+        "The Databricks hosts refuse an application that declares a directory",
+        "Reached from Python hooks only, not from TypeScript hooks"
+      ],
+      "interface": {
+        "id": "batten.directory",
+        "version": "1"
+      },
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.directory.memory",
+          "majors": [
+            1
+          ]
+        }
+      ],
+      "settings_schema": "docs/helix/02-design/schemas/identity-directory.schema.json",
+      "implemented_by": [
+        "directory"
+      ]
+    },
+    {
       "id": "vector-search",
       "status": "shipped",
       "kind": "capability",
@@ -1375,6 +1434,7 @@
         "tests/vector"
       ],
       "gaps": [
+        "On Lakebase every database role can execute pgvector's functions: the platform owns them and the operator accepts it with `stores-migrate --platform-extension vector`. Whoever owns the extension can add a function to it with `ALTER EXTENSION ... ADD FUNCTION`, and on Lakebase that is the provisioning login, so the provisioning login can widen what every role may execute. The option is tested on local PostgreSQL only",
         "Ranking is exact on both providers (a scan of the collection per query), so it suits corpora of tens of thousands of items; no approximate index exists",
         "The pgvector provider (batten.postgres.vector) is the Databricks provider: its store tests ran on the dev workspace's Lakebase (PostgreSQL 18, 2026-12-09) in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`) and as a Databricks App's service principal (`scripts/workspace_apps.py --pytest`; it connects with a minted credential, clones a template database the operator provisioned, and was granted CREATEDB through the Lakebase role API), with the `vector` extension created in the template database by the workspace identity (Lakebase PostgreSQL 18 also offers `lakebase_vector`; the provider uses `vector`); whether an App's principal may create it in a database that lacks it is not established. The deployed Databricks host serving vector search has not run on a workspace",
         "The SQLite provider is single-machine; the PostgreSQL provider has no per-collection item cap",
@@ -1451,9 +1511,10 @@
         "batten.postgres.settings",
         "batten.postgres.audit",
         "batten.postgres.model",
+        "batten.postgres.transfers",
         "batten.postgres.vector"
       ],
-      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, a person's settings (the warehouse choice), the notification send ledger, the append-only audit record, model spend, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
+      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, a person's settings (the warehouse choice), the notification send ledger, the append-only audit record, model spend, pending transfer tokens, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
       "guide": "docs/helix/guide/developer/postgres-services.md",
