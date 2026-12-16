@@ -109,10 +109,11 @@ between two decisions, so a changed row takes effect at the next call.
 
 `batten.tether` asks the same question for agents. An application can start a session about some
 resources ([Run agents on Databricks](hosting.md#run-agents-on-databricks)). At every gate the
-person must still be allowed `held_action` (`read` unless declared) on each of them. A tool call on
-a record is refused as `outside_scope` unless the record, or one of its parents, is one of those
-resources, and as above when the person may not act on it. The model sees only `x.batten.denied`;
-the audit frame has the reason.
+person must still be allowed `held_action` (`read` unless declared) on each of them; a running turn
+may reuse an allowed answer for less than one second (below). A tool call on a record is refused as
+`outside_scope` unless the record, or one of its parents, is one of those resources, and as above
+when the person may not act on it. The model sees only `x.batten.denied`; the audit frame has the
+reason.
 
 A tool whose operation declares no `resource` is not compared with the session's resources: batten
 cannot tell which record the call is about. It can therefore reach records outside them. Declare

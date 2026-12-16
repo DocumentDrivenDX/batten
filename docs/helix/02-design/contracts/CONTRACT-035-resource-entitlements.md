@@ -239,7 +239,8 @@ How a refusal reads depends on the gate that detects it:
   `x.batten.denied`, or `x.batten.policy_unavailable` when the check raised.
 
 A revoked held scope is normally detected at the turn's first policy gate one second or more after
-the revocation, if not sooner, but it can first be detected at dispatch, which always asks. Either way the audit frame carries `not_entitled`.
+the revocation, if not sooner, but it can first be detected at dispatch, which always asks. Either
+way the audit frame carries `not_entitled`.
 
 **The record, at dispatch only.** For a tool whose operation declares `resource`, the check:
 1. reads the id from the arguments;

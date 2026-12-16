@@ -329,7 +329,9 @@ audit frame carries the batten reason either way.
 
 When the application declares resource entitlements (CONTRACT-035), batten runs their check ahead
 of the application's hook: the held scope at every gate, and at dispatch also the record the call
-names. Otherwise resource rules belong to the application's hook and to its row policies.
+names. The gates of one turn, and those of one follower's stream, may reuse an allowed answer about
+the held scope for less than one second, so a revoked row stops a running turn at its first policy
+gate one second or more later. A dispatch always asks. Otherwise resource rules belong to the application's hook and to its row policies.
 
 ### Audit
 

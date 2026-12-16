@@ -241,6 +241,61 @@ async def test_a_turn_is_refused_at_its_first_gate_a_second_after_a_revocation(
     assert world.refusals(GATE)[0].startswith("not_entitled gate=")
 
 
+async def test_a_turn_does_not_reuse_what_a_follower_beside_it_was_allowed(
+    clock: Clock,
+) -> None:
+    """The turn asked at 100 s and the follower at 100.5 s. The row is gone at 101 s."""
+    world = Reading(change("one"))
+    dispatched, go_on = asyncio.Event(), asyncio.Event()
+
+    async def pause(request: AgentRequest) -> bool:
+        if request.action == "dispatch":
+            dispatched.set()
+            await go_on.wait()
+        return True
+
+    world.authorize = pause
+    async with world.stored() as (runtime, _), asyncio.timeout(5):
+        session = await runtime.start_session(ADA, AGENT, A)
+        client = runtime.client(ADA)
+        await client.send(session, "hello")
+        await dispatched.wait()
+        clock.now += 0.5
+        stream = client.follow(session_id=session, since=0)
+        await anext(stream)
+        world.revoke()
+        clock.now += 0.5
+        go_on.set()
+        while not world.refusals(GATE):  # nothing but the turn asks a gate meanwhile
+            await asyncio.sleep(0)
+        assert len(world.model.requests) == 1
+        await anext(stream)  # the follower's own answer is half a second old
+
+
+async def test_an_answer_is_as_old_as_its_question(clock: Clock) -> None:
+    """Reading the rows takes half a second, and that half counts."""
+
+    class Slow(Reading):
+        async def read(
+            self, subjects: Collection[str], ids: Collection[str]
+        ) -> Sequence[EntitlementRow]:
+            found = await super().read(subjects, ids)
+            clock.now += 0.5
+            return found
+
+    world = Slow()
+    async with world.stored() as (runtime, _):
+        session = await runtime.start_session(ADA, AGENT, A)
+        client, counts = runtime.client(ADA), list[int]()
+        world.reads = 0
+        with _within(session, Reuse()):
+            for later in (0, 0.25, 0.25):  # 0, 0.75 and 1 s after the question
+                clock.now += later
+                await client.get(session)
+                counts.append(world.reads)
+    assert counts == [1, 1, 2]
+
+
 async def test_a_turn_asks_again_after_a_refusal_and_for_any_other_session(
     clock: Clock,
 ) -> None:
