@@ -120,12 +120,12 @@ batten-databricks stores-migrate BUNDLE DEPLOYMENT --login ROLE --platform-exten
   EXTENSION ... ADD FUNCTION`. On Lakebase the provisioning login owns the extension, so it can widen
   what every role may execute. The next run closes such a function only if the login still owns it.
 - **UMF tables in the same database.** UMF accepts these functions when its configuration names the
-  extension too: run `stores-migrate` with the option first, then install the tables with
-  `"toleratedExtensions": ["vector"]` ([the order](hosting.md#install-umf-tables)). For tables that are
-  installed already, [change the list](hosting.md#change-the-tolerated-lists-later).
+  extension too, in `"toleratedExtensions": ["vector"]`. Run `stores-migrate` with the option before the
+  tables are installed, or after it and then [change the
+  list](hosting.md#change-the-tolerated-lists-later) ([both orders](hosting.md#install-umf-tables)).
 
-This is tested on local PostgreSQL 18 with another role as the owner. A recorded
-workspace run remains.
+This is tested on local PostgreSQL 18 with another role as the owner. In a rehearsal on Lakebase the option
+passed before and after the tables install, without a vector query. A recorded workspace run remains.
 
 Keyword search needs migration 2 of the `vector` component. Run `stores-migrate` before starting
 hosts with this version: they refuse an older schema. An older host still runs against the new
