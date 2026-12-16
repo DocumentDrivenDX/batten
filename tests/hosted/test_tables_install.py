@@ -114,6 +114,11 @@ def test_entitlements_need_the_operators_grant(
         with pytest.raises(ValueError, match="run tables-migrate --grant-batch"):
             asyncio.run(rows(True))
 
+        # Nor does a job open, which knows no people, though it declares neither.
+        job = HostedTables(hosted, MODEL, identities, os.urandom(64), people=False)
+        with pytest.raises(ValueError, match="run tables-migrate --grant-batch"):
+            asyncio.run(job.open())
+
         monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda data: admin_dsn)
         admitted: Any = SimpleNamespace(data=SimpleNamespace(tables=True))
 

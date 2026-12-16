@@ -98,9 +98,9 @@ Accepted in #78. SD-010 slices 1 to 5 are built (above).
   [CONTRACT-024](docs/helix/02-design/contracts/CONTRACT-024-ai-model.md) routes agent tool and
   stream calls through an alias, with a per-alias identity mode (built).
 - [CONTRACT-035](docs/helix/02-design/contracts/CONTRACT-035-resource-entitlements.md): resource
-  entitlements, checked in `Host.invoke` and in an agent session (built). Row rules on an access
-  record that the application writes while it runs (`batch_tables`) are built on `LocalTables` and
-  `HostedTables`; no Databricks host serves `HostedTables` yet.
+  entitlements, checked in `Host.invoke` and in an agent session (built). An application can also
+  write an access record for its row rules while it runs (`batch_tables`), in the App and in a job
+  on the Databricks hosts.
 
 Small items found in the same
 review, each its own change:

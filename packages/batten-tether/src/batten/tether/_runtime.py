@@ -44,8 +44,9 @@ from ._identity import Token, tether_actor
 from ._model import AliasModel, Capture
 from ._policy import Authorize, BattenPolicy, Guard, SessionActors
 from ._provider import BattenProvider
+from ._reads import Reader
 from ._session import Held, HeldScopes, SessionClient, checked
-from ._span import Attributes
+from ._span import AgentCall, Attributes
 from ._states import Fact, States, state_digest
 from ._store import STORE_ACTOR, TURN_ENTRIES, turn_entries
 from ._tools import operation_tools
@@ -132,8 +133,9 @@ class AgentRuntime:
         scopes: HeldScopes,
         capture: Capture,
         timeout_seconds: float,
+        audit: ObservationsAudit,
     ) -> None:
-        self._host, self.agents = host, agents
+        self._host, self.agents, self._audit = host, agents, audit
         self._policy, self._scopes, self._capture = policy, scopes, capture
         self._timeout = timeout_seconds
 
@@ -160,11 +162,16 @@ class AgentRuntime:
         facts = dict(facts or {})
         declared = {a.id for a in aliases} & set(model.aliases)
         check_agents(agents, tuple(operations), declared, set(facts))
+        reader = Reader(host, operations)
+        authorize = None if authorize is None else reader.reading(authorize)
+        if attributes is not None:
+            attributes = reader.reading(attributes, in_turn=True)
         actors, declared = SessionActors(), host.entitlements
         entitlements = (
             None if declared is None else SessionEntitlements(declared, operations)
         )
         states = States(host, tuple(operations), facts, binding.fact_timeout_seconds)
+        limits = binding.execution_limits or ExecutionLimits()
         provider = BattenProvider(
             agents,
             actors=actors,
@@ -173,9 +180,27 @@ class AgentRuntime:
             guard=guard,
             authorize=authorize,
             entitlements=entitlements,
+            attributes=attributes,
+            attributes_seconds=binding.fact_timeout_seconds,
+            hook_seconds=limits.hook_timeout_seconds,
+        )
+        audit = ObservationsAudit(
+            capture,
+            attributes,
+            binding.fact_timeout_seconds,
+            actors=actors,
+            operations={(a.id, t.name): t.operation for a in agents for t in a.tools},
         )
         scopes = HeldScopes()
-        policy = BattenPolicy(actors, guard, authorize, scopes, entitlements, capture)
+        policy = BattenPolicy(
+            actors,
+            guard,
+            authorize,
+            scopes,
+            entitlements,
+            audit.refused,
+            audit.followed,
+        )
         storage = binding.storage if binding.storage is not None else VolatileSettings()
         default = VOLATILE_ENTRIES if binding.storage is None else TURN_ENTRIES
         entries = turn_entries(binding.client_limits, default)
@@ -205,7 +230,7 @@ class AgentRuntime:
         )
         ports = ClientPorts(
             providers=(provider,),
-            audit=ObservationsAudit(capture),
+            audit=audit,
             execution_limits=binding.execution_limits,
         )
         opened = await ClientHost.from_ports(settings_, ports=ports)
@@ -216,7 +241,7 @@ class AgentRuntime:
             raise
         scopes.store = opened.store
         timeout = binding.client_limits.read_timeout_seconds
-        return cls(opened, agents, policy, scopes, capture, timeout)
+        return cls(opened, agents, policy, scopes, capture, timeout, audit)
 
     async def start_session(
         self,
@@ -240,9 +265,19 @@ class AgentRuntime:
             await self._readable(owner, f"owner:{owner.id}", scope)
             session_id = await self._scopes.create(owner, agent, scope, ref, title)
             await self._readable(owner, session_id, scope)
-            await self._capture.capture(
-                actor, f"agent:session:{agent}", session_id, "session_started", False
-            )
+        # Outside the limit: the session exists, and a slow lookup must not refuse its start.
+        described = await self._audit.describing(
+            AgentCall(actor, agent, session_id, None)
+        )
+        async with asyncio.timeout(self._timeout):
+            with described:
+                await self._capture.capture(
+                    actor,
+                    f"agent:session:{agent}",
+                    session_id,
+                    "session_started",
+                    False,
+                )
         return session_id
 
     async def _readable(self, actor: TetherActor, resource: str, held: Held) -> None:
@@ -268,4 +303,10 @@ class AgentRuntime:
         return self.clients(tether_actor(actor, roles=roles, token=token))
 
     async def aclose(self) -> bool:
-        return await self._host.aclose()
+        """True when Tether and the agent frames it had delivered ended in time."""
+        written = False
+        try:
+            closed = await self._host.aclose()
+        finally:
+            written = await self._audit.aclose()
+        return closed and written

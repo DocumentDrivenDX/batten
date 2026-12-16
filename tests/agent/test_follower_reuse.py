@@ -17,7 +17,7 @@ from typing import Any, cast
 import pytest
 from batten.entitlements import EntitlementRow
 from batten.tether import AgentRequest, AgentRuntime, HostAuthenticator, mount_api
-from batten.tether._follow import reuse_for, streaming
+from batten.tether._follow import stream_for, streaming
 from entitled import ADA
 from starlette.routing import Mount, Router
 from test_session_entitlements import AGENT, GATE, REFUSAL, A, World, change
@@ -297,7 +297,7 @@ async def test_only_the_event_route_is_a_stream(
     gate = cast(Any, SimpleNamespace(action="read_session"))
 
     async def tether(*_: Any) -> None:
-        found.append(reuse_for(gate) is not None)
+        found.append(stream_for(gate) is not None)
 
     monkeypatch.setattr("batten.tether._api.create_api", lambda **_: tether)
     runtime = cast(AgentRuntime, SimpleNamespace(clients=None))
