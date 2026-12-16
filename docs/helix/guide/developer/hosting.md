@@ -319,8 +319,8 @@ release uses them:
 {"audit": {"save": {"engagement": "engagement_id"}}}
 ```
 
-An agent's model calls have no input fields. Give the host a function that looks up what the
-session belongs to:
+An agent's frames (turns, model and tool calls, approvals, state changes and refusals) have no
+input fields to name. Give the host a function that looks up what the session belongs to:
 
 ```python
 async def attributes(call: AgentCall) -> dict[str, object]:
@@ -329,9 +329,17 @@ async def attributes(call: AgentCall) -> dict[str, object]:
 AgentOperator(agent_binding, facts=FACTS, attributes=attributes)
 ```
 
-`AgentCall` comes from `batten.tether` and names the `actor`, `agent`, `session` and `turn`. A
-function that fails or takes longer than `fact_timeout_seconds` does not stop the call. The
-frame then lists `attributes` in `omitted`.
+`AgentCall` comes from `batten.tether` and names the `actor`, `agent`, `session`, `turn` and, for
+a tool call or its refusal, the `operation`. `agent` and `turn` are None for a check made outside a
+turn. The function is asked for each frame, tens of times in a turn, so keep what it looks up in
+memory. One that fails or takes longer than `fact_timeout_seconds` does not stop the call or
+lose the frame, which then lists `attributes` in `omitted`.
+
+Both this function and `authorize` can read a record with `await call.query("get", {"id": ...})`.
+It runs one of your operations that do not change data, as the session's person, inside the
+function's time limit, and it is recorded like any call. A query that does not succeed leaves
+`attributes` omitted and makes `authorize` a denial. The queries of
+`attributes` run one at a time, and waiting counts in the limit, so keep what they return in memory.
 
 A client that sends a W3C `traceparent` header joins its own trace to these records. The
 header is never used as identity. Requests to your declared connections and to model providers
