@@ -187,7 +187,7 @@ One PR each, in the repository named, with CI tests on fabricated data.
 | Slice | PR | Tests in CI |
 | --- | --- | --- |
 | R1 | batten | CONTRACT-035 conformance 1 to 5 and 8 to 10 on the approval desk |
-| R2 | batten, and Tether if needed | Conformance 6 and 7: a session held to `A` refuses a record of `B` (`outside_scope`) for a person entitled to both; removing the allow row ends the session's access at the next gate |
+| R2 | batten, and Tether if needed | Conformance 6 and 7: a session held to `A` refuses a record of `B` (`outside_scope`) for a person entitled to both; removing the allow row ends the session's access at the next gate, or within one second inside a running turn |
 | R3 | batten | A declared operation changes an access record as the batch role; a person's call cannot; the change is visible to the next read, on local PostgreSQL |
 | R4 | umf PR 207, then a release PR | Already in the PR |
 | R5 | batten | Local PostgreSQL 18 with the three Lakebase functions recreated and a real UMF install beside both batten schemas |
@@ -266,6 +266,7 @@ recorded workspace run of the consumer exists yet.
 | Job time limits; a job started with the application's bindings | #124, #126 | Merged |
 | An agent turn of the size the application declares | #142 | Merged |
 | A follower's access recorded once for each event sent | #152 | Merged |
+| A turn's own gates reuse an allowed answer about the session for one second | #169, #171 | Merged after the pin; not in the consumer's pinned commit |
 | Tether 0.4.0 | tether PRs 106 to 111; #154 | Released and pinned |
 | Hosts stop on Ctrl-C and SIGTERM | #118, #122 | Merged |
 | A job asks whether a person is still admitted; every refusal audited | #144, #160 | Approved |
@@ -301,6 +302,7 @@ named.
 | After a change of the tolerated lists a running host answers `unavailable` until it is restarted. A host serves only the installed model its release names, so a table upgrade is an outage from the upgrade until the hosts run the new release | #162, #119 |
 | The function and extension checks run at install and upgrade, not at start or per call | #125 |
 | A follower's access is recorded once for each event sent, and each event waits for that one audit write | #152 |
+| Inside a running turn, and during one read of its result, the removal of a person's access takes effect within one second, not at the next gate | #169, #171 |
 | On Volumes, an upload does not replace an object only because the host assigns the key. A writer outside the host is not bound | #117 |
 | Frames described in the background are lost if the host dies first | #112 |
 | A model with seed rows, or an index step that forbids a transaction, is refused at install | UMF |
@@ -313,7 +315,8 @@ named.
 ### Decisions
 
 Answered since section 4 was written: a follower's read gates may reuse an allowed decision for
-one second (#116); one required audit row for each event sent to a follower (#152); UMF 0.10.20
+one second (#116), and so may a turn's own gates (#169) and those of one read of its
+result (#171); one required audit row for each event sent to a follower (#152); UMF 0.10.20
 and 0.10.21 and Tether 0.4.0 could be published; a job may ask whether a person is still admitted
 (#144); the first deployment uses the dev workspace, two identities and batten wheels built from
 one pinned commit. Still open: 1 to 5 of section 4.

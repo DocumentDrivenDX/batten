@@ -190,10 +190,11 @@ decide(actor, action, kind, id) -> Decision(allowed, reason)
    - Otherwise: refused, `not_entitled`. **Deny is the default.**
 5. **Failure.** A failed resolve or row read refuses with `entitlement_unavailable`. It never
    allows.
-6. **No caching beyond one invocation, with one exception.** A revoked or added row takes effect at
-   the next call. The exception (owner, 2026-12-15) is a person following an agent session: the
-   read gates of that stream may reuse an allowed decision for at most one second (Binding to
-   Tether, below).
+6. **No caching beyond one invocation, with three exceptions.** A revoked or added row takes effect
+   at the next call. The exceptions are in an agent session: the read gates of a person's stream
+   that follows it (owner, 2026-12-15), a turn's own gates, and the read gates of a turn's result
+   (both owner, 2026-12-16). Each may reuse an allowed decision on a held resource for less than one
+   second (Binding to Tether, below).
 
 ### Enforcement at `Host.invoke`
 
@@ -238,8 +239,9 @@ How a refusal reads depends on the gate that detects it:
 - **At dispatch** (the provider's `before_call`, after Tether's `call_tool` gate), it reads
   `x.batten.denied`, or `x.batten.policy_unavailable` when the check raised.
 
-A revoked held scope is normally detected at the next policy gate, but it can first be detected at
-dispatch. Either way the audit frame carries `not_entitled`.
+A revoked held scope is normally detected at the turn's first policy gate one second or more after
+the revocation, if not sooner, but it can first be detected at dispatch, which always asks. Either
+way the audit frame carries `not_entitled`.
 
 **The record, at dispatch only.** For a tool whose operation declares `resource`, the check:
 1. reads the id from the arguments;
@@ -261,18 +263,39 @@ is `agent:refusal:unknown`, because Tether's request does not name the agent. `H
 the same record again if the call goes ahead.
 
 The binding reads the entitlements from the host itself, so an application cannot leave the check
-out. Each gate resolves and decides every held resource again, except in a follower's stream.
+out. Each gate resolves and decides every held resource again, except in a running turn, in a
+read of its result and in a follower's stream.
+
+**A turn's own gates.** Tether asks many policy gates in one turn, so those gates may reuse a
+decision on a held resource:
+- only a policy gate about the turn's own session, asked inside the turn or by the `send`,
+  `confirm` or `resume` that starts it;
+- only an allowed decision. A refusal or `entitlement_unavailable` is never reused;
+- for less than one second from when the decision was asked. Reusing it does not extend it;
+- for the same actor, session, held resource and turn. A new turn starts with nothing.
+
+A dispatch reuses nothing: it decides every held resource and the record the call names each time.
+A revoked row therefore refuses a running turn at its first policy gate one second or more later,
+and any dispatch, any new turn and any other read at once.
+
+**The result of a turn.** `TurnHandle.result()` waits for the turn and then asks many read gates
+from outside it. The gates of one call may reuse a decision under the same rules. Each call starts
+with nothing and shares nothing with the turn, with a stream or with another call. A call that
+waited one second or more decides again after the wait. A revoked row therefore refuses a call that is already
+running at its first gate one second or more later, and a new call at once.
 
 **A follower's stream.** Tether asks several read gates for every event it shows a person who
 follows a session, so those gates may reuse a decision:
-- only for `read_session`, asked for an in-process `follow` or the `/events` route. The gates of a
-  turn, every dispatch and every other read decide again each time;
+- only for `read_session`, asked for an in-process `follow` or the `/events` route. It shares
+  nothing with a turn, and every dispatch and every other read decides again each time;
 - only an allowed decision. A refusal or `entitlement_unavailable` is never reused;
 - for less than one second from when the decision was asked. Reusing it does not extend it;
 - for the same actor, session, held resource and stream. A new stream starts with nothing.
 
-A revoked row therefore ends a follower's stream at its first event one second or more later, and
-refuses the turn and any dispatch at once. The application's own hook is still asked at every gate.
+A revoked row therefore ends a follower's stream at its first event one second or more later.
+
+In all three cases the application's own hook is still asked, and Tether still records its decision,
+at every gate.
 What the stream records is in [CONTRACT-033](CONTRACT-033-agent-sessions.md#audit).
 
 ### Rules
@@ -359,12 +382,15 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
    - a tool call on an item in `A` that has a deny row of its own is refused at dispatch with
      `x.batten.denied` (audit `excluded`), while the session goes on.
 7. **Held-scope revocation.** After the allow row on `A` is removed:
-   - the next policy gate (a model step, or Tether's `call_tool` gate) is refused `policy_denied`;
+   - a new turn is refused `policy_denied` at once, and a running turn at its first policy gate (a
+     model step, or Tether's `call_tool` gate) one second or more after the removal;
    - a revocation first detected at dispatch (removed after the `call_tool` gate passed, before
      `before_call`) is refused `x.batten.denied`, and nothing is invoked;
    - in both cases the audit frame carries `not_entitled`.
    - a person following the session sees no event that comes one second or more after the removal,
-     while the turn, a dispatch and any other read are refused at once.
+     while a dispatch, a new read of the turn's result and any other read are refused at once.
+   - a turn with many gates inside one second resolves each held resource once for all of them, and
+     again at each dispatch. One read of the turn's result inside one second resolves it once.
 8. **Subject kinds.** A person whose subject equals the id of a group with an allow row is refused
    `not_entitled`.
 9. **Plain call.** The same operation called from the browser, with no held scope, is decided by

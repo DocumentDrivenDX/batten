@@ -21,7 +21,7 @@ from ._entitlements import SessionEntitlements
 from ._follow import FOLLOWED, Record, stream_for
 from ._identity import HostCredential, host_credential
 from ._reads import Asked
-from ._session import HeldScopes, session_of
+from ._session import HeldScopes, reuse_for, session_of
 
 Guard = Callable[[str], Awaitable[bool]]
 # Writes a refused gate's frame: actor, resource, session, status, the refused resource.
@@ -142,7 +142,7 @@ class BattenPolicy:
             held = await self._scopes.of(session_id, request.actor)
         if self._entitlements is not None:
             refused = await self._entitlements.held(
-                actor, held, session_id or "", stream_for(request)
+                actor, held, session_id or "", reuse_for(request)
             )
             if refused is not None:
                 if self._refusal is not None:
