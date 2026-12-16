@@ -253,8 +253,8 @@ re-recorded.
   `api_prefix="/agent"`, added last so it shadows no other `/api` route;
   `LocalRuntime.mount` adds it on the local host, with `drain=runtime.aclose` so that stopping
   the host ends its event streams and records a running turn as `cancelled`).
-  `AgentRuntime.aclose` returns only when every turn has ended, and raises if that takes longer
-  than the binding's limits. That serves:
+  `AgentRuntime.aclose` returns only when every turn has ended and the agent frames that wait are
+  written, and raises if either takes longer than its limit. That serves:
   - `GET` and `POST /sessions`;
   - `POST /sessions/{id}/turns`;
   - confirmations, resume, cancel and close;
