@@ -38,6 +38,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import BaseRoute, Route, Router
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from ._agent_operator import AgentOperator
 from ._capabilities import DatabricksBindings
 from ._deployment import EMBEDDED, Deployment
 from ._environment import (
@@ -52,6 +53,7 @@ from ._environment import (
 )
 from ._gate import NO_STORE, RequestGate
 from ._job_command import job_command
+from ._model_serving import serving_alias
 from ._realtime import realtime_route
 from ._relational import ConnectionBudget, connection_for
 from ._routes import (
@@ -394,4 +396,13 @@ def job_main(
     run_command("job", lambda arguments: job_command(arguments, bindings), given)
 
 
-__all__ = ["DatabricksBindings", "EmbeddedHost", "Limits", "Readiness", "job_main"]
+# With what an application binds, so that it imports no private module.
+__all__ = [
+    "AgentOperator",
+    "DatabricksBindings",
+    "EmbeddedHost",
+    "Limits",
+    "Readiness",
+    "job_main",
+    "serving_alias",
+]

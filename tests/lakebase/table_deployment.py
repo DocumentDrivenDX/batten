@@ -5,14 +5,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
 
+from batten.contracts import Operation
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._relational import HOSTED, DataBinding
-from prepare_databricks_app import prepare
+from prepare_databricks_app import OWN_BUNDLE, prepare
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
@@ -79,6 +80,9 @@ def table_deployment(
     people: dict[str, object] | None = None,
     stores: dict[str, Any] | None = None,
     jobs: Mapping[str, object] | None = None,
+    operations: Sequence[Operation] | None = None,
+    may_call: Mapping[str, Sequence[str]] | None = None,
+    entitlements: Mapping[str, object] | None = None,
 ) -> tuple[Deployment, Path, str]:
     """The admitted deployment, its bundle and the digest the operator approved."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -101,7 +105,12 @@ def table_deployment(
         given["stores"],
         data or DataBinding(HOSTED),
         mode,
+        operations,
+        may_call,
+        entitlements=entitlements,
     )
+    if operations is not None:
+        archive = folder / OWN_BUNDLE
     return load(folder, archive, approval), archive, approval
 
 
