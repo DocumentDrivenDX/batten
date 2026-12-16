@@ -154,7 +154,9 @@ def test_table_mutation_requires_prepared_pins_before_connect(
             ["bundle", "deployment", "--login", "runtime", *flags],
             lambda *_: cast(
                 _deployment.Deployment,
-                SimpleNamespace(data=SimpleNamespace(tables=True)),
+                SimpleNamespace(
+                    data=SimpleNamespace(tables=True), source=b'{"modules": []}'
+                ),
             ),
         )
         == 2

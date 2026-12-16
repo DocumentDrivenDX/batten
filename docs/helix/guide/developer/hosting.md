@@ -522,6 +522,7 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   add `--expected-head H`. Use independently reviewed hashes for the files and plan.
   Both paths commit the installation reference in the database transaction. A retry
   after losing the response requires the known committed head in `--expected-replay-head`.
+  On Lakebase the configuration must also name the platform's own functions (below).
   The host material (cursor and outcome secrets, 64 bytes) comes from
   `BATTEN_HOST_MATERIAL`, base64url. Serving them is described below.
 - **One Lakebase branch per Batten application.** The guard role names are fixed and roles are
@@ -545,8 +546,8 @@ another machine than the install.
    ```
 
 2. Write the UMF deployment configuration, for example `configuration.json`. `groupRoles` has one
-   entry for each group the model declares. Batten passes this object to UMF unchanged. UMF refuses a
-   setting it does not know.
+   entry for each group the model declares. Batten passes this object to UMF unchanged. On Lakebase it
+   must also [name the platform's functions](#name-the-platforms-functions-for-umf).
 
    ```json
    {
@@ -637,13 +638,44 @@ that finds no row the person may change is `precondition_failed` with the code `
 
 - **No jobs.** A deployment with UMF tables and jobs is refused: the host cannot yet write as the
   batch role.
-- **Not on Lakebase yet.** UMF refuses to install there, because every role can execute three of
-  Lakebase's own functions (DocumentDrivenDX/umf#201).
+- **Not run on Lakebase.** Every role there can execute three of Lakebase's own functions, so the
+  configuration must name them (next section).
 - **pgvector.** Only the owner of the extension's functions can close them. `stores-migrate` refuses
   a deployment with UMF tables when the provisioning login is not the owner. Who owns them on
   Lakebase is not known. If it is the platform, UMF tables and `vector` cannot share a database there.
 
 This ran on local PostgreSQL 18 only, with the stores and agent schemas in the same database.
+
+### Name the platform's functions for UMF
+
+UMF refuses to install tables (`external-authority-present`) in a database where its roles can
+execute a function outside their schema. Every role on Lakebase can execute three of Lakebase's own.
+The operator accepts them by name in the UMF deployment configuration, the same object that holds
+`schema` and `ownerRole`:
+
+```json
+"toleratedFunctions": [
+  "public.grant_all_on_new_sequences()",
+  "public.grant_select_on_new_objects()",
+  "public.grant_usage_on_new_schema()"
+]
+```
+
+- **Where it goes.** For `tables-migrate`, put it in the file given to `tables-prepare --configuration`.
+  It is then inside the artifact whose digest you approve, under `next.configuration` of the plan, so
+  read it there first. For `batten tables-install`, put it in `configuration` in the `--config` file too.
+- **Exact names only.** Write each name as PostgreSQL prints it, with its argument types, in ascending
+  order. A pattern, an empty list, or a name with no such function is refused. Batten has no default
+  list and adds no name.
+- **What can be named.** Only `plpgsql` functions that return `event_trigger`, which cannot be called
+  directly. pgvector's functions cannot be named.
+- **What you are trusting.** UMF does not check what a named function does or who changes it later. It
+  still runs when the platform's event trigger fires, also during the install.
+- **The list is fixed at install.** An upgrade uses the installed list and refuses another one. If the
+  platform later adds a function that every role can execute, the next upgrade is refused. The running
+  application is not affected: a start and a call do not repeat this check.
+
+This is tested on local PostgreSQL 18 with the three functions recreated. It has not run on Lakebase.
 
 ## Reference
 
