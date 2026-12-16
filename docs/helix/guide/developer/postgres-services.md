@@ -22,11 +22,12 @@ Eight components share one connection source, one schema and one migration runne
 
 Each module exports a `COMPONENT`: its name, ordered migrations and the extensions it needs
 (`vector` needs the `vector` extension, or Lakebase's `lakebase_vector` where the database
-offers that instead).
+offers that instead). On every run the migration takes EXECUTE on an extension's functions away
+from PUBLIC and gives it to the runtime role ([vector search](vector-search.md)).
 
 ## Roles and schema
 
-`migrate(admin_conninfo, schema, logins, components, *, password=None, adopt_roles=False)`
+`migrate(admin_conninfo, schema, logins, components, *, password=None, adopt_roles=False, private_extensions=False)`
 is the operator's step. In one transaction it takes an advisory lock (two concurrent runs
 serialize), creates `<schema>_owner` and `<schema>_runtime` as `NOLOGIN` roles without
 `SUPERUSER`, `BYPASSRLS`, `CREATEDB`, `CREATEROLE` or `REPLICATION` (with `adopt_roles` it

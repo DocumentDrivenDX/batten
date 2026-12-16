@@ -80,6 +80,8 @@ ROOTS = {
         "asgi",
         "runtime",
         "hosting.local",
+        "tables.execution",
+        "umf_postgres",
         "umf_postgres.hosted",
         "umf_postgres.local",
         "lakebase",

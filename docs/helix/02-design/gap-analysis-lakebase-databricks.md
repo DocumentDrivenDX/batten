@@ -65,8 +65,8 @@ means tests only. For this record, the 373 unit tests for these areas were run a
 
 Found while reading, and not recorded elsewhere:
 
-- **`HostedTables` is admitted but never served.** The binding parses (`hosting/databricks/_relational.py`),
-  but `stage` (`_stage.py`) always builds the prepared worker. Only tests construct `HostedTables`.
+- **`HostedTables` is served since slice 7's first part**, by both hosts, on local PostgreSQL only. UMF
+  still refuses to install on Lakebase.
 - **A slow governed write can be applied and reported as retryable.** `DatabricksSql._call` waits
   30 s once. A recognised permission error becomes `permission_denied`. Every other state except
   `SUCCEEDED`, including still running, becomes `unavailable`, which CONTRACT-017 marks
@@ -94,8 +94,8 @@ contract amendments.
 | OAuth token connection, TLS, rotation | Built; Lakebase checks expiry at login only | **Partial**: the two static-DSN paths above |
 | Pooling | Store pool of 8, connections retired at 45 min. The prepared worker opens a connection per call, 8 at most. `HostedTables` opens one per call **with no limit** | **Partial**: cap the async table path; no total across pools and instances. Lakebase's PgBouncer endpoint is untested with `SET LOCAL ROLE` |
 | Migrations under a non-owner runtime role | Built for `batten_store`; PR #82 does the same for `batten_agent` | **Partial**: three commands, no single ordered step |
-| UMF application tables | Refused on Lakebase | **Missing**: needs UMF's `toleratedFunctions` (umf PR 207, open with merge conflicts), then host serving |
-| Three schemas in one database | `store_refuse_change()` is executable by PUBLIC, which UMF's check also refuses | **Missing**: revoke it. Whether pgvector's own functions trip the same check is unproved |
+| UMF application tables | Refused on Lakebase | **Partial**: both hosts serve them, and UMF 0.10.20 has `toleratedFunctions` for the install; both tested on local PostgreSQL. A workspace run remains |
+| Three schemas in one database | `store_refuse_change()` is executable by PUBLIC, which UMF's check also refuses | **Built**: revoked. pgvector's functions trip the same check, so `stores-migrate` closes them when its login owns them; who owns them on Lakebase is unproved |
 | Branch and endpoint | The endpoint is pinned in the host document. Role names are fixed, so one branch per application | **Covered** for one application per branch |
 | Rows enforced per person | UMF row policy with the person as session identity, under the service principal's login | **Partial**: no per-person database login. The `related` rule is unproved here |
 

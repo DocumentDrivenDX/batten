@@ -4,7 +4,7 @@ release, the observation log and the server that ends its streams as it stops.""
 from io import BytesIO
 
 from ._app_cli import _prepared
-from ._bundle import _archive_contents, parse_json
+from ._bundle import TableRelease, _archive_contents, parse_json, table_release
 from ._grants import may_call, refusal_notice, warn_refused
 from ._observations import LocalObservations
 from ._operations import release_operations
@@ -27,10 +27,12 @@ def prepare_release(raw: bytes):
 __all__ = [
     "DrainingServer",
     "LocalObservations",
+    "TableRelease",
     "may_call",
     "parse_json",
     "prepare_release",
     "refusal_notice",
     "release_operations",
+    "table_release",
     "warn_refused",
 ]

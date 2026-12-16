@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Set
 from pathlib import Path
 from typing import Any, cast
 
@@ -32,7 +33,7 @@ def pin(identifier: str, raw: bytes) -> dict[str, str]:
     return {"id": identifier, "sha256": digest(raw)}
 
 
-def principals(env: dict[str, Any], app: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def principals(env: dict[str, Any], declared: Set[str]) -> dict[str, dict[str, Any]]:
     access = object_fields(env["access"], "use manage", "access policy")
     entries = access["use"]
     if (
@@ -47,7 +48,6 @@ def principals(env: dict[str, Any], app: dict[str, Any]) -> dict[str, dict[str, 
         raise ValueError("invalid identity bindings or roles")
     people: dict[str, dict[str, Any]] = {}
     seen_subjects: set[str] = set()
-    roles = {role["id"] for role in app["roles"]}
     for item in keys:
         binding = object_fields(item, "principal subject key", "identity binding")
         principal, subject, key = (binding[k] for k in ("principal", "subject", "key"))
@@ -73,13 +73,13 @@ def principals(env: dict[str, Any], app: dict[str, Any]) -> dict[str, dict[str, 
         }
     if sorted(p for p in people if p.startswith("user:")) != sorted(entries):
         raise ValueError("identity bindings must match allowed users")
-    assign_roles(people, roles, env["roles"])
+    assign_roles(people, declared, env["roles"])
     if any(not p["roles"] for p in people.values()):
         raise ValueError("allowed user has no declared role")
     return people
 
 
-def group_roles(env: dict[str, Any], declared: set[str]) -> dict[str, frozenset[str]]:
+def group_roles(env: dict[str, Any], declared: Set[str]) -> dict[str, frozenset[str]]:
     """Roles a workspace group grants its members: `groupRoles`, an optional list of
     `{group, roles}` in the approved environment. `group` is the workspace group's SCIM id,
     which a rename does not change. A group grants only declared roles, and is named once."""
@@ -112,7 +112,7 @@ def _identity_form(principal: str, subject: str) -> bool:
 
 
 def assign_roles(
-    people: dict[str, dict[str, Any]], declared: set[str], assignments: list[Any]
+    people: dict[str, dict[str, Any]], declared: Set[str], assignments: list[Any]
 ) -> None:
     assigned: set[str] = set()
     for item in assignments:
