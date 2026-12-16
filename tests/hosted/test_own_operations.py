@@ -32,12 +32,13 @@ from test_served_tables import STORES, Place, install, running
 
 pytestmark = pytest.mark.integration
 
-# `edit_request` is also a command of the model. The execution does not know `forgotten`. Such a
-# release cannot hold a `resource` yet.
+# `edit_request` is also a command of the model. The execution does not know the two
+# `forgotten` ones. Such a release cannot hold a `resource` yet.
 OPERATIONS = (
     *(replace(operation, resource=None) for operation in DECLARED),
     Operation("edit_request", False),
     Operation("forgotten", False),
+    Operation("forgotten_change", True),
 )
 MAY_CALL = {
     "list": ["member"],
@@ -46,6 +47,7 @@ MAY_CALL = {
     "decide": ["reviewer"],
     "edit_request": ["member"],
     "forgotten": ["member"],
+    "forgotten_change": ["member"],
 }
 
 
@@ -65,7 +67,7 @@ class Desk(ApprovalOperations):
         self.seen.append(call.operation)
         if call.operation == "edit_request":
             return OperationOutcome("succeeded", "", {"answered_by": "application"})
-        if call.operation == "forgotten":
+        if call.operation.startswith("forgotten"):
             raise KeyError(call.operation)
         return await super().invoke(call, page_size)
 
@@ -162,6 +164,9 @@ async def test_people_call_the_applications_own_code(place: Place) -> None:
         edited = {"id": row["id"], "title": "x", "revision": row["revision"]}
         assert (await call(client, BEN, "edit", **edited))[0] == 403
         assert (await call(client, ANA, "forgotten"))[1]["status"] == "unavailable"
+        # The host cannot tell whether a change was written.
+        _, changed = await call(client, ANA, "forgotten_change", title="x")
+        assert changed["status"] == "uncertain"
     (desk,) = Desk.made  # called once, with every person who has a native role
     assert desk.subjects == {role: person for person, role in PEOPLE.items()}
     record = place.sql(
