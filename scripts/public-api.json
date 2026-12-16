@@ -203,6 +203,7 @@
     "EmbeddedHost",
     "Limits",
     "Readiness",
+    "job_main",
     "serving_alias"
   ],
   "batten.hosting.databricks.identity": [

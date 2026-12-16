@@ -200,6 +200,7 @@ def write_operations(
     roles: Mapping[str, Collection[str]],
     *,
     entitlements: Mapping[str, object] | None = None,
+    jobs: Collection[str] = (),
 ) -> Path:
     """The bundle to deploy, with the application's operations in its manifest. It is a new
     file beside the descriptors, so `bundle` and its digest stay as they were."""
@@ -207,7 +208,11 @@ def write_operations(
     if written.resolve() == bundle.resolve():
         raise ValueError(f"{OWN_BUNDLE} is written here: give another bundle")
     raw = with_operations(
-        bounded(bundle, MAX_ARCHIVE), operations, roles, entitlements=entitlements
+        bounded(bundle, MAX_ARCHIVE),
+        operations,
+        roles,
+        entitlements=entitlements,
+        jobs=jobs,
     )
     written.write_bytes(raw)
     print(f"deploy {written} (sha256 {digest(raw)})", file=sys.stderr)
@@ -233,22 +238,31 @@ def prepare(
     roles: Mapping[str, Collection[str]] | None = None,
     *,
     entitlements: Mapping[str, object] | None = None,
+    job_operations: Collection[str] = (),
 ) -> str:
     """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
     `embedded` deployment has no renderer files: the application serves its own pages.
     `operations` are the ones the application gives its local host, and `roles` who may call
     each. They are written into a copy of the bundle, `folder / OWN_BUNDLE`, which is then the
-    one to deploy, with `entitlements`, the settings of the local host."""
+    one to deploy, with `entitlements`, the settings of the local host, and `job: true` on the
+    ones in `job_operations`: only those may be job functions."""
     data = data or DataBinding()
     if (operations is None) != (roles is None):
         raise ValueError("operations and the roles that may call them go together")
     if entitlements is not None and operations is None:
         raise ValueError("entitlements need the application's own operations")
+    if job_operations and operations is None:
+        raise ValueError("job operations need the application's own operations")
     if operations is not None and roles is not None:
         if not data.tables:
             raise ValueError("an application's own operations need UMF tables")
         bundle = write_operations(
-            bundle, folder, operations, roles, entitlements=entitlements
+            bundle,
+            folder,
+            operations,
+            roles,
+            entitlements=entitlements,
+            jobs=job_operations,
         )
     archive = bounded(bundle, MAX_ARCHIVE)
     artifact, artifacts = release_artifacts(archive, folder, mode, tables=data.tables)
@@ -397,6 +411,13 @@ def main() -> None:
         help='JSON {"<operation>": ["<role>", ...]}; an operation left out is for nobody',
     )
     parser.add_argument(
+        "--job-operation",
+        action="append",
+        default=[],
+        metavar="OPERATION",
+        help="one of --operations that may run as a job function; repeat for each",
+    )
+    parser.add_argument(
         "--entitlements",
         metavar="MODULE:NAME",
         help="the application's own `batten.entitlements` settings, written beside the operations",
@@ -420,6 +441,7 @@ def main() -> None:
             named(args.operations),
             read_roles(args.operation_roles),
             entitlements=named(args.entitlements),
+            job_operations=args.job_operation,
         )
     )
 

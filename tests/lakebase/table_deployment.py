@@ -98,6 +98,8 @@ def table_deployment(
     source: bytes | None = None,
     operations: Sequence[Operation] | None = None,
     may_call: Mapping[str, Sequence[str]] | None = None,
+    job_operations: Sequence[str] = (),
+    source: bytes | None = None,
     entitlements: Mapping[str, object] | None = None,
 ) -> tuple[Deployment, Path, str]:
     """The admitted deployment, its bundle and the digest the operator approved."""
@@ -124,6 +126,7 @@ def table_deployment(
         operations,
         may_call,
         entitlements=entitlements,
+        job_operations=job_operations,
     )
     if operations is not None:
         archive = folder / OWN_BUNDLE

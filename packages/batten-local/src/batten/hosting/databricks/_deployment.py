@@ -66,6 +66,7 @@ CAPABILITY_REQUIREMENTS = {
     "messaging": "batten.messaging.channels",
     "platform_assets": "batten.platform.assets",
     "browser": "batten.browser",
+    "batch_tables": "batten.tables.batch",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 HOST_TIMEOUT_SECONDS = 30.0
@@ -296,7 +297,8 @@ def parse_plan(
         raise ValueError("invalid jobs declaration") from None
     functions = {job.function for job in jobs} | {s.function for s in schedules}
     if not functions <= set(operations):
-        raise ValueError("job function is not an application operation")
+        unknown = ", ".join(sorted(functions - set(operations)))
+        raise ValueError(f"job function is not an application operation: {unknown}")
     return jobs, schedules
 
 
@@ -356,11 +358,8 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     count = 1 + len(jobs_extras)
     _declared_bindings(host["bindings"], count, composed or host["mode"] == EMBEDDED)
     resource, data = app_data(host, consumer, env)
-    if data.tables and jobs_extras:
-        raise ValueError(
-            "a deployment that serves UMF tables takes no jobs: the host cannot write as "
-            "the batch role yet"
-        )
+    if "batch_tables" in extras and not data.tables:
+        raise ValueError("batch_tables needs a deployment that serves UMF tables")
     renderer = {
         name: bounded(directory / name, MAX_ARCHIVE) for name in RENDERER[host["mode"]]
     }
@@ -371,10 +370,16 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         (env["release"], app["artifacts"]),
         tables=data.tables,
     )
+    if data.tables and jobs_extras and not release.own_operations:
+        raise ValueError(
+            "a deployment that serves UMF tables takes jobs only when the release declares "
+            "its own operations"
+        )
     people = principals(env, release.roles)
     operations = release.names
     bindings = host["bindings"]
     plan = _jobs_plan(bindings[1:count], jobs_extras, consumer, operations, people)
+    _check_functions(plan, release.jobs)
     stores = check_declared(
         set(extras),
         stores_plan(bindings[count:], consumer, resource),
@@ -444,6 +449,17 @@ def _jobs_plan(
     ):
         raise ValueError("unsupported jobs binding")
     return JobsPlan(jobs, schedules, prefix, run_as, resource, ceiling)
+
+
+def _check_functions(plan: JobsPlan | None, allowed: frozenset[str] | None) -> None:
+    """A release with operations of its own says which of them may run as a job."""
+    if plan is None or allowed is None:
+        return
+    refused = sorted(plan.functions - allowed)
+    if refused:
+        raise ValueError(
+            "job function without `job: true` in the release: " + ", ".join(refused)
+        )
 
 
 def _declared_bindings(bindings: object, count: int, stores: bool) -> None:
