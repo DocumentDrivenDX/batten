@@ -513,7 +513,9 @@ deployment pins the whole bundle by digest, so a grant can come only from a new 
 is not accepted here, because no worker would decide it.
 
 1. Prepare with `scripts/prepare_databricks_app.py`, and the `batten.umf_postgres.hosted` binding in
-   the host document.
+   the host document. Preparation prints the deployment's digest. Set `BATTEN_ENVIRONMENT_SHA256` to
+   it and `BATTEN_POSTGRES_RESOURCE` to the resource you gave preparation, for the commands below
+   and for the host. Each refuses a deployment that does not match.
 2. Run `stores-migrate` when the deployment has a stores binding. Do this first: it closes the
    functions of pgvector, which would stop the next step.
 3. Run `tables-migrate --install` (above). The keys of `people` are the subjects the host gives
