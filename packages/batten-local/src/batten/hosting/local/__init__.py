@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import uuid
 from collections.abc import Callable, Mapping
@@ -18,6 +17,7 @@ from batten.asgi import (
     transfer_route,
 )
 from batten.capabilities import (
+    BatchTablesBindingConfig,
     BrowserBindingConfig,
     EgressBinding,
     GovernedBindingConfig,
@@ -54,10 +54,12 @@ from batten.realtime.sse import audit_to, events_route
 from batten.runtime import create_host
 from batten.storage import StorageProvider
 from batten.tables import TablePort
+from batten.tables.batch import parse_batch_tables
 from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initialize
 from starlette.applications import Starlette
 from starlette.routing import BaseRoute
 
+from ._audiences import AUDIENCES_FILE, read_audiences, write_audiences
 from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
 from ._jobs import LocalJobs
@@ -67,33 +69,6 @@ from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
 from ._server import GRACE_SECONDS, Drain, ReadyServer
 from .graphql import GraphqlExposure, GraphqlOperation
-
-AUDIENCES_FILE = "realtime-audiences.json"
-
-
-def read_audiences(path: Path) -> dict[str, Audience]:
-    """`{"audiences": {"<channel>": "everyone" | ["<subject>", ...]}}`; errors name no values."""
-    document = json.loads(path.read_text(encoding="utf-8"))
-    found = document.get("audiences") if isinstance(document, dict) else None
-    if not isinstance(found, dict) or set(document) != {"audiences"}:
-        raise ValueError("realtime audiences file must hold only an audiences object")
-    audiences: dict[str, Audience] = {}
-    for channel, who in found.items():
-        if who == "everyone":
-            audiences[str(channel)] = "everyone"
-        elif isinstance(who, list) and all(isinstance(s, str) for s in who):
-            audiences[str(channel)] = frozenset(who)
-        else:
-            raise ValueError(f"realtime audience of {channel} is not valid")
-    return audiences
-
-
-def write_audiences(path: Path, audiences: Mapping[str, Audience]) -> None:
-    shown = {
-        channel: who if who == "everyone" else sorted(who)
-        for channel, who in audiences.items()
-    }
-    path.write_text(json.dumps({"audiences": shown}, indent=2) + "\n", encoding="utf-8")
 
 
 @dataclass(frozen=True)
@@ -144,6 +119,7 @@ class LocalSettings:
     max_sessions: int
     session_ttl_seconds: float
     max_operation_seconds: float | None = None
+    max_job_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if any(
@@ -203,11 +179,14 @@ class LocalRuntime:
             application.artifact.id,
             timeout_ms=int(settings.timeout_seconds * 1000),
         )
+        declared = application.capability_settings.get("batch_tables")
+        batch = None if declared is None else parse_batch_tables(declared)
         self.tables = LocalTables(
             settings.data,
             application.model,
             self.identities,
             self.observations.provider,
+            batch,
             entitlements=self._entitled is not None,
         )
         subjects = {
@@ -237,6 +216,7 @@ class LocalRuntime:
                 permissions=application.permissions,
                 browser=self._browser_binding(),
                 storage=application.storage,
+                batch_tables=BatchTablesBindingConfig(self.tables.batch),
             ),
             execution,
             application.hooks,
@@ -256,6 +236,7 @@ class LocalRuntime:
                 settings.timeout_seconds,
                 pins,
                 settings.max_operation_seconds,
+                settings.max_job_seconds,
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
             self._entitlements(),

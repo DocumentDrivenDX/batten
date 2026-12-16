@@ -33,14 +33,13 @@ Local identities are loopback development stubs, not production authentication.
 
 ## Install and run the example
 
-Needs Python 3.11 to 3.13 on Linux or macOS arm64. `pgserver-pg18` is not on PyPI
-yet, so the install points pip at its GitHub release.
+Needs Python 3.11 to 3.13 on Linux or macOS arm64.
 
 <!-- quickstart -->
 ```sh
 python -m venv .venv
 . .venv/bin/activate
-pip install --pre --find-links https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2 novirhyza-batten-approval-desk
+pip install --pre novirhyza-batten-approval-desk
 batten-approval init
 batten-approval call --actor alex --operation list
 batten-approval serve

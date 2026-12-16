@@ -13,6 +13,7 @@ import pytest
 from _relay_fake import MemoryRelayBus
 from batten.browser import Job, Limits, SourceBinding
 from batten.capabilities import (
+    BatchTablesBindingConfig,
     BrowserBindingConfig,
     EgressBinding,
     GovernedBindingConfig,
@@ -132,6 +133,15 @@ class Sandbox:
 class Tokens:
     async def credential(self, actor):
         return {"sam": "tok-sam"}.get(actor.subject)
+
+
+class BatchPort:
+    """Stands in for a table provider opened with the lab's batch commands."""
+
+    operations = frozenset({"put_reader", "list_readers"})
+
+    async def execute(self, operation, inputs, *, key, mutation, cursor=None):
+        return {"table": {"rows": [], "cursor": None}}
 
 
 class Column:
@@ -413,6 +423,7 @@ async def bindings_for(
             {"review-json-v1": JsonUtf8Codec()},
             frozenset(OPERATOR["messaging"]["reasons"]),
         ),
+        "batch_tables": BatchTablesBindingConfig(BatchPort()),
         "storage": StorageBindingConfig({OPERATOR["storage"]["resource"]: provider}),
         "platform": await platform(tmp_path, platform_host),
         "services": ServicesBindingConfig(
