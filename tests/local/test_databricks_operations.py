@@ -22,6 +22,7 @@ from batten.hosting.databricks._relational import DataBinding
 from batten.hosting.databricks.embedded import DatabricksBindings, EmbeddedHost
 from batten.hosting.databricks.identity import DatabricksIdentities, TokenVerifier
 from batten.hosting.local.artifacts import table_release, with_operations
+from job_release import SP, SP_ID, with_jobs
 from table_deployment import (
     ANA,
     AUTHORIZATION,
@@ -225,6 +226,45 @@ def test_preparation_refuses_what_does_not_agree(
         deploy(tmp_path, **more)
 
 
+async def test_only_an_operation_declared_as_a_job_runs_as_one(tmp_path: Path) -> None:
+    given: dict[str, Any] = {
+        "may_call": {**MAY_CALL, "submit": ["worker"], "edit": ["member"]},
+        "job_operations": ["submit", "edit", "decide"],
+    }
+    deployment = deploy(tmp_path / "a", **given, **with_jobs("submit", "edit"))
+    declared = manifest(tmp_path / "a" / prepare_databricks_app.OWN_BUNDLE)[
+        "operations"
+    ]
+    assert [o["id"] for o in declared if o.get("job")] == ["submit", "edit", "decide"]
+    identity = DatabricksIdentities(deployment)
+    batch = identity.batch_actor()
+    assert batch == Actor(SP, session=SP_ID, kind="batch")
+    assert await identity.check(batch, "submit")
+    # A job, but for members; no job of this release; a table command; a person's name.
+    for name in ("edit", "decide", "list", "tables.submit_request"):
+        assert not await identity.check(batch, name)
+    assert not await identity.check(Actor(SP, session=SP_ID), "submit")
+
+    with pytest.raises(
+        ValueError, match="without `job: true` in the release: get, list$"
+    ):
+        deploy(tmp_path / "b", **given, **with_jobs("submit", "list", "get"))
+    with pytest.raises(ValueError, match="not an application operation: sweep"):
+        deploy(tmp_path / "c", **given, **with_jobs("sweep"))
+    # The name of a job function takes no underscore, though an operation's does.
+    named: dict[str, Any] = {
+        "operations": (*DECLARED, Operation("close_request", True)),
+        "may_call": {**MAY_CALL, "close_request": ["worker"]},
+        "job_operations": ["close_request"],
+    }
+    assert deploy(tmp_path / "e", **named)
+    with pytest.raises(ValueError, match="invalid jobs declaration"):
+        deploy(tmp_path / "f", **named, **with_jobs("close_request"))
+    given["job_operations"] = ["erase"]
+    with pytest.raises(ValueError, match="not declared operations: erase"):
+        deploy(tmp_path / "d", **given)
+
+
 async def nobody(token: str) -> None:
     """A token verifier that knows no one."""
 
@@ -328,17 +368,20 @@ def test_the_command_line_takes_the_applications_own_tuple(
         "approval_desk.operations:DECLARED",
         "--operation-roles",
         str(tmp_path / "roles.json"),
+        "--job-operation",
+        "submit",
         "--entitlements",
         "approval_desk.operations:ENTITLEMENTS",
     ]
     monkeypatch.setattr(sys, "argv", line)
     prepare_databricks_app.main()
     written = tmp_path / prepare_databricks_app.OWN_BUNDLE
-    release = manifest(written)
-    roles = {o["id"]: o["roles"] for o in release["operations"]}
+    made = manifest(written)
+    roles = {o["id"]: o["roles"] for o in made["operations"]}
     assert roles == {**MAY_CALL, "edit": []}
-    assert release["entitlements"] == ENTITLEMENTS
-    resources = [o["resource"] for o in release["operations"] if "resource" in o]
+    assert [o["id"] for o in made["operations"] if "job" in o] == ["submit"]
+    assert made["entitlements"] == ENTITLEMENTS
+    resources = [o["resource"] for o in made["operations"] if "resource" in o]
     assert resources == [{"kind": "request", "input": "id", "action": "decide"}]
     # The bundle that was given keeps its digest; the operator is told which one to deploy.
     assert archive.read_bytes() == given

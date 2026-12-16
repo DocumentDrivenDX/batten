@@ -218,7 +218,7 @@ class TableRelease:
     """A table-only bundle for a host that serves installed UMF tables. `grants` says who may
     call each operation: the manifest's `authorization` of the table commands or, when `own`,
     the roles of the application's own `operations`. `tables` is what the table port allows,
-    by table command."""
+    by table command. `jobs` are the own operations the batch actor may run as job functions."""
 
     artifact: ArtifactRef
     source: bytes
@@ -227,14 +227,18 @@ class TableRelease:
     grants: Grants
     tables: Grants
     own: bool = False
+    jobs: frozenset[str] = frozenset()
     entitlements: EntitlementSettings | None = None
 
 
-def _own_operations(declared: object) -> tuple[tuple[Operation, ...], Grants]:
-    """The manifest's `operations` (SD-012): what the application's own code answers, and who
-    may call it. `job` is only checked here, because no job runs on such a release yet."""
+def _own_operations(
+    declared: object,
+) -> tuple[tuple[Operation, ...], Grants, frozenset[str]]:
+    """The manifest's `operations` (SD-012): what the application's own code answers, who may
+    call it, and which of them the batch actor may run as a job function."""
     operations: list[Operation] = []
     grants: Grants = {}
+    jobs: set[str] = set()
     for item in _array(declared):
         entry = _object(item)
         required = {"id", "mutation", "roles"}
@@ -266,9 +270,11 @@ def _own_operations(declared: object) -> tuple[tuple[Operation, ...], Grants]:
         )
         if roles := named_roles(entry["roles"]):  # absent: nobody may call it
             grants[name] = roles
+        if entry.get("job", False):
+            jobs.add(name)
     if len({operation.id for operation in operations}) != len(operations):
         raise ValueError("an operation is declared twice")
-    return tuple(operations), grants
+    return tuple(operations), grants, frozenset(jobs)
 
 
 def _entitlements(
@@ -292,15 +298,22 @@ def with_operations(
     roles: Mapping[str, Collection[str]],
     *,
     entitlements: Mapping[str, object] | None = None,
+    jobs: Collection[str] = (),
 ) -> bytes:
     """The table-only bundle `raw` with the manifest's `operations` written from the ones the
     application gives its local host, and from who may call each. An operation that `roles`
     leaves out is for nobody. `entitlements` are the settings of CONTRACT-035, as the local
-    host takes them. `selection_kinds` is left out: these hosts take no selections."""
+    host takes them. `jobs` names the operations the batch actor may run as job functions; it
+    needs one of their roles too. `selection_kinds` is left out: these hosts take no selections."""
     unknown = sorted(set(roles) - {operation.id for operation in operations})
     if unknown:
         raise ValueError(
             f"roles name operations that are not declared: {', '.join(unknown)}"
+        )
+    strange = sorted(set(jobs) - {operation.id for operation in operations})
+    if strange:
+        raise ValueError(
+            f"job operations are not declared operations: {', '.join(strange)}"
         )
     if any(isinstance(held, str) for held in roles.values()):
         raise ValueError("each operation needs a list of roles")
@@ -321,6 +334,7 @@ def with_operations(
                 if operation.attributes
                 else {}
             ),
+            **({"job": True} if operation.id in jobs else {}),
             **(
                 {}
                 if operation.resource is None
@@ -370,7 +384,7 @@ def table_release(raw: bytes) -> TableRelease:
     tables = _object(extensions.get("umf.tables"))
     title = _title(artifact, document)
     if own:
-        operations, grants = _own_operations(declared)
+        operations, grants, jobs = _own_operations(declared)
         # The application's code calls the commands as the person, under UMF's row rules.
         commands: Grants = {
             _name(_object(command).get("id")): None
@@ -383,8 +397,9 @@ def table_release(raw: bytes) -> TableRelease:
             operations,
             grants,
             commands,
-            True,
-            _entitlements(entitled, operations),
+            own=True,
+            jobs=jobs,
+            entitlements=_entitlements(entitled, operations),
         )
     operations = _operations(tables, frozenset({"insert", "update", "delete"}))
     authorization = _object(declared)

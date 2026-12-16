@@ -27,7 +27,8 @@ MAX_ARCHIVE = 4 * 1024 * 1024
 @dataclass(frozen=True)
 class Release:
     """`command`, `worker` and `ddl` belong to a prepared worker; tables have none. `roles`
-    are the ones the application declares. `own_operations`: its own code answers them."""
+    are the ones the application declares. `own_operations`: its own code answers them, and
+    only those in `jobs` may be job functions. A prepared worker's may all be: `jobs` is None."""
 
     artifact: ArtifactRef
     title: str
@@ -40,6 +41,7 @@ class Release:
     worker: bytes = b""
     ddl: tuple[str, ...] = ()
     own_operations: bool = False
+    jobs: frozenset[str] | None = None
     entitlements: EntitlementSettings | None = None
 
 
@@ -113,5 +115,6 @@ def _tables(archived: bytes, pages: Pins, approved: tuple[object, object]) -> Re
         {**found.grants, **{TABLES + n: held for n, held in found.tables.items()}},
         roles,
         own_operations=found.own,
+        jobs=found.jobs,
         entitlements=found.entitlements,
     )

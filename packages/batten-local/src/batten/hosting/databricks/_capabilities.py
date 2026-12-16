@@ -69,6 +69,7 @@ from ._egress import PersonExchange, with_person
 from ._notify import notify_binding
 from ._platform import PlatformOperator, platform_binding
 from ._services import ServicesBinding
+from ._stage import batch_tables
 from ._stores_binding import check_stores
 
 REQUESTED_BY = "databricks-host"
@@ -351,6 +352,7 @@ async def compose_capabilities(
             if bindings.governed is None
             else GovernedBindingConfig(bindings.governed, credentials),
             jobs=_jobs(deployment, bindings),
+            batch_tables=batch_tables(execution),
             storage=bindings.storage,
             graph=bindings.graph,
             vector=_vector(deployment, bindings, family),

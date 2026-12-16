@@ -26,11 +26,11 @@ from batten.contracts import (
 from batten.hosting.local.artifacts import parse_json, warn_refused
 from batten.postgres import StoreFamily
 from batten.runtime import create_host
-from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 
 from ._capabilities import DatabricksBindings, effective_bindings
 from ._composition import hosted_execution
 from ._deployment import EMBEDDED, Deployment
+from ._stage import entitlement_source
 from .identity import DatabricksIdentities
 
 PACKAGE = "novirhyza-batten-local"
@@ -116,9 +116,12 @@ def check_entry(deployment: Deployment, own: bool) -> None:
     if own:
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
-    elif deployment.composed and effective_bindings(deployment, None) is None:
+    elif deployment.own_operations or (
+        deployment.composed and effective_bindings(deployment, None) is None
+    ):
         raise ValueError(
-            "the release declares hooks or capabilities, which need operator bindings;"
+            "the release declares hooks, capabilities or operations of its own, which need"
+            " operator bindings;"
             " start its jobs from the application's own entry point with"
             " batten.hosting.databricks.embedded.job_main"
             " (job-definitions --entry-point PACKAGE:NAME)"
@@ -153,7 +156,7 @@ async def run_job(
         HostServices(identity, observations, execution, "owned"),
         # A job is decided by its declared grants, so it reads no rows; the actions that read
         # a record's id are reads here too.
-        worker_entitlements(deployment.entitlements, provider, identity.groups),
+        entitlement_source(deployment, provider, identity.groups),
     )
     gate.bind(host)
     async with host:
