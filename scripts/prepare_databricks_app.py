@@ -74,11 +74,12 @@ def write_descriptor(directory: Path, kind: str, payload: dict[str, Any]) -> byt
 
 
 def read_jobs(path: Path | None) -> dict[str, Any]:
-    """Declarations (`jobs`, `schedules`) plus where they are bound (`prefix`, `resource`)."""
+    """Declarations (`jobs`, `schedules`) plus where they are bound (`prefix`, `resource`) and,
+    optionally, the operator's ceiling for one run (`max_seconds`)."""
     if path is None:
         return {}
     value = parse_json(bounded(path).decode())
-    allowed = {"jobs", "schedules", "prefix", "resource"}
+    allowed = {"jobs", "schedules", "prefix", "resource", "max_seconds"}
     if not isinstance(value, dict) or not set(value) <= allowed:
         raise ValueError("unsupported jobs file")
     if not {"prefix", "resource"} <= set(value) or not set(value) & set(
@@ -277,6 +278,8 @@ def prepare(
         "prefix": declared.get("prefix"),
         "runAs": services[0] if services else None,
     }
+    if "max_seconds" in declared:
+        settings["maxSeconds"] = declared["max_seconds"]
     host = pin(
         f"{artifact.id}.databricks-apps",
         write_descriptor(
@@ -354,7 +357,7 @@ def main() -> None:
     parser.add_argument(
         "--jobs",
         type=Path,
-        help="declared jobs and schedules, with prefix and resource",
+        help="declared jobs and schedules, with prefix, resource and optionally max_seconds",
     )
     parser.add_argument(
         "--data-binding",

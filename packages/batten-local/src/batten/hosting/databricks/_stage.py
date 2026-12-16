@@ -56,6 +56,7 @@ def stage(
                 deployment.identities if people is None else people,
                 messaging,
                 ddl=deployment.ddl,
+                entitlements=deployment.entitlements is not None,
             ),
             root,
         )

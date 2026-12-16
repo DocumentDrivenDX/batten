@@ -48,7 +48,9 @@ The host reads the rows as the application's batch role, so the record's UMF pol
 A host that opens `HostedTables` itself passes `entitlements=True`. Its login must be allowed to
 act as the batch role, and no install grants that: an operator runs `batten-databricks
 tables-migrate BUNDLE DEPLOYMENT --login ROLE --grant-batch` once. Without it the tables do not
-open. A local host needs no grant, and for a prepared release `--provision` gives it.
+open. A local host needs no grant, and for a prepared release that declares
+entitlements `--provision` gives it. A prepared release that adds them is a new release, and a
+database holds one: provision a new database for it. A host does not start on the old one.
 
 Put check constraints on the columns with fixed values. A row that names an undeclared kind,
 action or effect refuses every call it might apply to, because it may be an exclusion with a

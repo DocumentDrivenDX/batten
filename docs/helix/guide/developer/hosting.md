@@ -109,7 +109,7 @@ transfers.
 
 Set `timeout_seconds` on the `Operation`, and raise the operator's ceiling with
 `LocalSettings.max_operation_seconds`. Without that ceiling an operation can only ask for less than
-the host's default. A transfer runs under the limit of the operation that issued its token.
+the host's default. A job has a ceiling of its own ([jobs](jobs.md#how-long-a-run-may-take)). A transfer runs under the limit of the operation that issued its token.
 
 ## Run a standalone service
 
@@ -468,7 +468,8 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   what the provisioner may do as codes; `--create-login-role CLIENT_ID` makes the service
   principal a role (Lakebase only); `--adopt-roles` verifies guard roles an operator created
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
-  to `batten_guard_runner` and `batten_guard_batch` but inherits nothing from either.
+  to `batten_guard_runner` but inherits nothing from it. The same holds for `batten_guard_batch`
+  when the release declares entitlements, and only then.
 - **Agent sessions.** `"agent": {"schema": "batten_agent"}` in the stores binding's settings keeps
   Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
   `tether` extra. The host opens it at start, refuses one that is missing or at another revision,
