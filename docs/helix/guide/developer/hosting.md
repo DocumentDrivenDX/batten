@@ -558,8 +558,8 @@ another machine than the install.
 
 2. Write the UMF deployment configuration, for example `configuration.json`. `groupRoles` has one
    entry for each group the model declares. Batten passes this object to UMF unchanged. On Lakebase it
-   must also [name the platform's functions](#name-the-platforms-functions-for-umf), and even then
-   the install is still refused there.
+   must also name the platform's functions ("Name the platform's functions for UMF", below), and even
+   then the install is still refused there.
 
    ```json
    {
