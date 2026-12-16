@@ -21,6 +21,14 @@ RESOURCE = "postgres:example/app"
 ANA, BEN, CAM = (f"user:{name}@example.org" for name in ("ana", "ben", "cam"))
 PEOPLE = {ANA: "approval_ana", BEN: "approval_ben", CAM: "approval_cam"}
 MEMBERSHIPS = {"reviewers": [BEN]}
+CONFIGURATION = {
+    "module": "approval",
+    "schema": "approval_app",
+    "ownerRole": "approval_owner",
+    "personRole": "approval_person",
+    "batchRole": "approval_batch",
+    "groupRoles": {"reviewers": "approval_reviewers"},
+}
 SUBJECTS = {person: f"{n}@456" for n, person in enumerate(PEOPLE, 1)}
 
 
@@ -55,6 +63,13 @@ def bundle(
         archive.writestr("manifest.json", json.dumps(manifest))
         archive.writestr("application.umf.json", source)
     return path
+
+
+def unseeded() -> bytes:
+    """The desk's model without its seed set, which a prepared install refuses."""
+    document = json.loads(MODEL.read_bytes())
+    document["modules"][0]["extensions"]["umf.tables"]["seedSets"] = []
+    return json.dumps(document).encode()
 
 
 def roster() -> dict[str, object]:

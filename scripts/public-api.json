@@ -992,7 +992,9 @@
     "grant_batch",
     "install_prepared_tables",
     "install_tables",
-    "plan_upgrade"
+    "plan_upgrade",
+    "prepare_install",
+    "refuse_seed_sets"
   ],
   "batten.postgres.platform": [
     "COMPONENT",
