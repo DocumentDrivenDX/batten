@@ -513,8 +513,8 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
   `tether` extra. The host opens it at start, refuses one that is missing or at another revision,
   and never migrates it.
-- **Tables (`HostedTables`).** Build the migration and its matching table binding
-  in the authoring environment. Install the pinned `umf-migration-runtime` wheel in the
+- **Tables (`HostedTables`).** `tables-prepare` builds the initial migration and its matching table
+  binding; [Install UMF tables](#install-umf-tables) has the whole sequence. Install the pinned `umf-migration-runtime` wheel in the
   operator environment. Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
   --binding-sha256 B --approve-digest D` to `tables-migrate BUNDLE DEPLOYMENT --login ROLE`.
   For initial installation, add `--install --config FILE --config-sha256 C`. The config
@@ -528,6 +528,75 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   shared by every database of a branch.
 - **No permission key.** Nothing here can be requested by an application; minting a credential
   is host plumbing and the endpoint is approved by pinning the host document.
+
+### Install UMF tables
+
+`tables-migrate --install` takes a prepared migration and a table binding. `tables-prepare` builds
+both from the admitted release. It reaches no database and reads no credential, so it can run on
+another machine than the install.
+
+1. Prepare the deployment with `scripts/prepare_databricks_app.py`. Every `batten-databricks` command
+   that takes `BUNDLE DEPLOYMENT` admits the release again, and needs the same two variables as the
+   App. Without one, it is refused and names the variable.
+
+   ```sh
+   export BATTEN_ENVIRONMENT_SHA256=...   # the digest the preparation script printed
+   export BATTEN_POSTGRES_RESOURCE=postgres:...   # the resource given to that script
+   ```
+
+2. Write the UMF deployment configuration, for example `configuration.json`. `groupRoles` has one
+   entry for each group the model declares. Batten passes this object to UMF unchanged. UMF refuses a
+   setting it does not know.
+
+   ```json
+   {
+     "module": "approval",
+     "schema": "approval_app",
+     "ownerRole": "approval_owner",
+     "personRole": "approval_person",
+     "batchRole": "approval_batch",
+     "groupRoles": {"reviewers": "approval_reviewers"}
+   }
+   ```
+
+3. Build the two files, where the `authoring` extra of `novirhyza-batten-local` is installed. A file
+   that exists is never replaced. The command prints `artifact-sha256`, `binding-sha256` and
+   `approve-digest`, named after the options they go to.
+
+   ```sh
+   batten-databricks tables-prepare BUNDLE DEPLOYMENT --configuration configuration.json \
+     --prepared-migration migration.json --binding binding.json
+   ```
+
+4. Have someone read `migration.json` before you use the digests. It holds the SQL that will run
+   (`steps` in its one plan) and the configuration (`next.configuration`).
+5. Write `roles.json` with exactly `people` and `memberships`, and take its SHA-256.
+   `people` gives each person a database role of their own; `memberships` lists the people in each group.
+
+   ```json
+   {
+     "people": {"user:ana@example.org": "approval_ana", "user:ben@example.org": "approval_ben"},
+     "memberships": {"reviewers": ["user:ben@example.org"]}
+   }
+   ```
+
+6. Install, where the `umf-migration-runtime` wheel is installed, as the provisioning identity
+   (`BATTEN_PROVISION_DATABASE_URL`, or on Lakebase `BATTEN_PROVISION_USER`). If the deployment has a
+   stores binding, run `stores-migrate` first.
+
+   ```sh
+   batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE --install \
+     --prepared-migration migration.json --artifact-sha256 A --binding binding.json \
+     --binding-sha256 B --approve-digest D --config roles.json --config-sha256 C
+   ```
+
+7. If the release declares entitlements or `batch_tables`, run `tables-migrate BUNDLE DEPLOYMENT
+   --login ROLE --grant-batch`.
+
+- **No seed sets.** UMF cannot load seed rows from a prepared migration, so both commands refuse a
+  release whose model declares a seed set, and name it. Release the model with `"seedSets": []`, then
+  load the rows through the application's operations.
+- **The first install only.** `tables-prepare` does not build an upgrade.
 
 ### Serve UMF tables
 
@@ -555,7 +624,7 @@ is not accepted here, because no worker would decide it.
    the host document.
 2. Run `stores-migrate` when the deployment has a stores binding. Do this first: it closes the
    functions of pgvector, which would stop the next step.
-3. Run `tables-migrate --install` (above). The keys of `people` are the subjects the host gives
+3. [Install the tables](#install-umf-tables). The keys of `people` are the subjects the host gives
    people, `user:<email>`. A person in the roster but not there gets `unavailable`.
 4. Set `BATTEN_HOST_MATERIAL` from a secret, the same value on every instance. A cursor made under
    one value is refused under another.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from batten.umf_postgres.hosted_tables import META_SCHEMA, read_installation
@@ -44,6 +45,25 @@ else:
             return describe(*args, **kwargs)
         except CatalogError as error:
             raise ValueError(str(error)) from None
+
+
+def refuse_seeds(source: bytes) -> None:
+    """UMF refuses to prepare or apply a migration that holds seed rows. Say so before
+    anything is built or reached, naming the sets."""
+    seeds = [
+        seed["id"]
+        for module in json.loads(source)["modules"]
+        for seed in module
+        .get("extensions", {})
+        .get("umf.tables", {})
+        .get("seedSets", [])
+    ]
+    if seeds:
+        raise ValueError(
+            f"the model declares seed sets ({', '.join(seeds)}), which a prepared "
+            "installation cannot load; release the model without seed sets, then load "
+            "the rows through the application's operations"
+        )
 
 
 def store(

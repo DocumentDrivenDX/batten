@@ -86,6 +86,8 @@ declares entitlements (`grant_runtime`), creates a Lakebase
 service-principal login (`create_login_role`) and reports what provisioning needs
 without creating anything (`preflight`). `local.tables` installs (`install_tables`) and
 upgrades (`plan_upgrade`, then `apply_upgrade` with the digest the operator saw).
+`prepare_install` builds the files a prepared install takes, without a database
+(`batten-databricks tables-prepare`), and refuses a model with seed sets (`refuse_seeds`).
 `batten-databricks tables-migrate` drives these; see the command's `--install`, `--plan`,
 `--approve-digest` and `--expected-head` options.
 

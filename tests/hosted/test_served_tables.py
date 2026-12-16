@@ -36,6 +36,7 @@ from table_deployment import (
     ANA,
     BEN,
     CAM,
+    CONFIGURATION,
     MEMBERSHIPS,
     MODEL,
     ORIGIN,
@@ -48,14 +49,6 @@ pytestmark = pytest.mark.integration
 
 LIMIT = 2
 KEY = b"k" * 32
-CONFIGURATION = {
-    "module": "approval",
-    "schema": "approval_app",
-    "ownerRole": "approval_owner",
-    "personRole": "approval_person",
-    "batchRole": "approval_batch",
-    "groupRoles": {"reviewers": "approval_reviewers"},
-}
 # Every component but pgvector's, which `test_extension_functions.py` covers.
 STORES = {
     "schema": "batten_store",

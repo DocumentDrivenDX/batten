@@ -12,12 +12,14 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+from batten.hosting.local.artifacts import parse_json
 from batten.lakebase import LakebaseCredentials, LakebaseError
 from batten.umf_postgres.hosted import connect_once
 from batten.umf_postgres.local.provision import create_login_role
 from psycopg.conninfo import conninfo_to_dict
 
 from ._deployment import Deployment
+from ._documents import bounded, digest
 from ._relational import (
     DataBinding,
     connection_for,
@@ -114,6 +116,59 @@ def probe_command(argv: list[str], admit: Admit) -> int:
         return 2
 
 
+def admit_tables(args: argparse.Namespace, admit: Admit) -> Deployment:
+    admitted = admit(args.bundle, args.deployment)
+    if not admitted.data.tables:
+        raise ValueError("deployment does not bind the TablePort provider")
+    return admitted
+
+
+def write_new(outputs: dict[Path, bytes]) -> None:
+    """Every file, or none of them. A path that exists is refused and left as it is."""
+    made: list[Path] = []
+    try:
+        for path, raw in outputs.items():
+            with path.open("xb") as stream:
+                made.append(path)
+                stream.write(raw)
+    except OSError:
+        for path in made:
+            path.unlink()
+        raise
+
+
+def prepare_command(argv: list[str], admit: Admit) -> int:
+    """`tables-prepare BUNDLE DEPLOYMENT --configuration FILE --prepared-migration OUT
+    --binding OUT`: build what `tables-migrate --install` takes from the admitted release
+    and the UMF deployment configuration. It reaches no database and reads no credential."""
+    parser = argparse.ArgumentParser(prog="batten-databricks tables-prepare")
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument("deployment", type=Path)
+    for name in ("--configuration", "--prepared-migration", "--binding"):
+        parser.add_argument(name, type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        from batten.umf_postgres.local.tables import prepare_install
+
+        source = admit_tables(args, admit).source
+        if args.prepared_migration == args.binding:
+            raise ValueError("the migration and the binding need a file each")
+        configuration = parse_json(bounded(args.configuration).decode())
+        migration, binding, plan = prepare_install(source, configuration)
+        write_new({args.prepared_migration: migration, args.binding: binding})
+    except (KeyError, OSError, ValueError, TypeError) as error:
+        print(f"tables-prepare refused: {error}")
+        return 2
+    print(
+        json.dumps({
+            "artifact-sha256": digest(migration),
+            "binding-sha256": digest(binding),
+            "approve-digest": plan,
+        })
+    )
+    return 0
+
+
 def tables_command(argv: list[str], admit: Admit) -> int:
     """Install or upgrade from prepared artifacts, or inspect a source plan."""
     parser = argparse.ArgumentParser(prog="batten-databricks tables-migrate")
@@ -132,14 +187,17 @@ def tables_command(argv: list[str], admit: Admit) -> int:
     prepared_arguments(parser)
     args = parser.parse_args(argv)
     try:
-        data = admit(args.bundle, args.deployment).data
-        if not data.tables:
-            raise ValueError("deployment does not bind the TablePort provider")
+        admitted = admit_tables(args, admit)
+        data = admitted.data
         if args.grant_batch:
             if args.install or args.plan or args.prepared_migration is not None:
                 raise ValueError("--grant-batch runs alone")
             return grant_batch_command(data, args.login)
         if args.prepared_migration is not None:
+            if args.install:
+                from batten.umf_postgres.local.tables import refuse_seeds
+
+                refuse_seeds(admitted.source)
             return prepared_migration(args, data)
         if (
             args.install
@@ -195,8 +253,6 @@ def prepared_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def read_pinned(path: Path, expected: str) -> bytes:
-    from ._documents import bounded, digest
-
     raw = bounded(path, 32 * 1024 * 1024)
     if not raw or digest(raw) != expected:
         raise ValueError("prepared table artifact digest differs")
@@ -271,5 +327,6 @@ def provision_arguments(parser: argparse.ArgumentParser) -> None:
 def data_commands(admit: Any) -> dict[str, Any]:
     return {
         "lakebase-probe": lambda argv: probe_command(argv, admit),
+        "tables-prepare": lambda argv: prepare_command(argv, admit),
         "tables-migrate": lambda argv: tables_command(argv, admit),
     }
