@@ -92,6 +92,13 @@ by the provisioning identity (`stores-migrate`), never at runtime; the store fin
 from `pg_extension` and qualifies every type and operator, because store transactions run with
 `search_path = pg_catalog`.
 
+Each `stores-migrate` run takes EXECUTE on the extension's functions away from PUBLIC and gives it
+to the stores' runtime role, because UMF refuses to install tables in a database where every role
+can execute them. Grant it yourself to any other role that uses the extension there. Run
+`stores-migrate` again after you update the extension, which can add functions. Only their owner
+can do this. If the provisioning login is not the owner, a deployment with UMF tables is refused and
+any other one gets a warning. Who owns them on Lakebase is not known.
+
 Keyword search needs migration 2 of the `vector` component. Run `stores-migrate` before starting
 hosts with this version: they refuse an older schema. An older host still runs against the new
 schema, but an item it replaces keeps its old words until a newer host upserts it.

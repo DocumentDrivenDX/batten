@@ -1,0 +1,112 @@
+"""Extensions a store component needs, and who may execute their functions.
+
+PostgreSQL lets PUBLIC execute an extension's functions. UMF refuses to install or upgrade
+tables in a database where its roles may execute a function outside their schema, so the stores
+migration takes that right away and gives it to the stores' runtime role. It does so on every
+run, because updating an extension can add functions."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from typing import Any
+
+from psycopg import AsyncConnection, errors, sql
+
+from ._model import Component, raw, runtime_role
+
+LOG = logging.getLogger("batten.postgres")
+FALLBACK_EXTENSIONS = {"vector": "lakebase_vector"}
+# The names come from `regprocedure`, which PostgreSQL quotes; `search_path` is `pg_catalog`.
+FUNCTIONS = """SELECT string_agg(p.oid::regprocedure::text, ', '),
+ bool_and(pg_has_role(current_user, p.proowner, 'USAGE')),
+ bool_and(has_function_privilege(%(runtime)s, p.oid, 'EXECUTE'))
+ FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid JOIN pg_proc p ON p.oid = d.objid
+ WHERE d.deptype = 'e' AND d.classid = 'pg_proc'::regclass
+ AND d.refclassid = 'pg_extension'::regclass AND e.extname = %(extension)s
+ AND (NOT has_function_privilege(%(runtime)s, p.oid, 'EXECUTE') OR EXISTS (SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+  WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'))"""
+WHERE = (
+    "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n"
+    " ON n.oid = e.extnamespace WHERE e.extname = %s"
+)
+
+
+async def install_extensions(
+    conn: AsyncConnection[Any],
+    schema: str,
+    components: Sequence[Component],
+    *,
+    private: bool,
+) -> dict[str, str]:
+    """Extensions are created by the provisioning identity, not the owner. Returns the
+    schema each lives in, for `{vector_schema}`. With `private`, an extension whose functions
+    stay executable by PUBLIC is refused."""
+    found: dict[str, str] = {}
+    for name in sorted({e for c in components for e in c.extensions}):
+        found[name] = await _extension(conn, schema, name, private)
+    return found
+
+
+async def _extension(
+    conn: AsyncConnection[Any], schema: str, name: str, private: bool
+) -> str:
+    installed = name
+    row = await (await conn.execute(WHERE, (name,))).fetchone()
+    if row is None:
+        candidates = [
+            name,
+            *([FALLBACK_EXTENSIONS[name]] if name in FALLBACK_EXTENSIONS else []),
+        ]
+        for candidate in candidates:
+            try:
+                async with conn.transaction():
+                    await conn.execute(
+                        sql.SQL(
+                            "CREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA {}"
+                        ).format(sql.Identifier(candidate), sql.Identifier(schema))
+                    )
+            except (errors.FeatureNotSupported, errors.UndefinedFile):
+                continue
+            row = await (await conn.execute(WHERE, (name,))).fetchone()
+            if row is None:
+                installed = candidate
+                row = await (await conn.execute(WHERE, (candidate,))).fetchone()
+            break
+    if row is None:
+        raise ValueError(f"store extension unavailable: {name}")
+    space: str = row[0]
+    runtime = runtime_role(schema)
+    await conn.execute(
+        sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
+            sql.Identifier(space), sql.Identifier(runtime)
+        )
+    )
+    await _close(conn, installed, runtime, private)
+    return space
+
+
+async def _close(
+    conn: AsyncConnection[Any], extension: str, runtime: str, private: bool
+) -> None:
+    """Only a function's owner can revoke PUBLIC, and PostgreSQL only warns anyone else.
+    Another stores schema may have closed the functions before: this runtime role still needs
+    its grant."""
+    given = {"extension": extension, "runtime": runtime}
+    row = await (await conn.execute(FUNCTIONS, given)).fetchone()
+    if row is None or row[0] is None:
+        return
+    functions, owned, usable = row
+    if not owned:
+        if private or not usable:
+            raise ValueError(f"store extension functions not owned: {extension}")
+        LOG.warning(
+            "PUBLIC can execute the functions of extension %s, and this login does not own "
+            "them: UMF tables cannot be installed in this database",
+            extension,
+        )
+        return
+    await conn.execute(raw(f"REVOKE EXECUTE ON ROUTINE {functions} FROM PUBLIC"))
+    await conn.execute(
+        raw(f"GRANT EXECUTE ON ROUTINE {functions} TO ") + sql.Identifier(runtime)
+    )

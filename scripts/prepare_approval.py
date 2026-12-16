@@ -11,7 +11,7 @@ from pathlib import Path
 PACKAGES = ("batten-storage", "batten", "batten-local")
 # The same commits the CI check job checks out. Do not move them here alone.
 LINTEL_COMMIT = "b4af3474e2f8c89bc4892d6587366a3fb013fefe"
-UMF_COMMIT = "63a45f6d9fe5847a0f9fe575ce28a87b1619e71a"
+UMF_COMMIT = "ec0baf41edad0e315d2346ea370f889adbfc3d06"
 
 
 def run(args: list[str], cwd: Path) -> None:
