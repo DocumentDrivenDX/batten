@@ -223,6 +223,7 @@ def stores_migrate_command(argv: list[str]) -> int:
                 provisioning_connection(admitted.data),
                 args.login,
                 adopt_roles=args.adopt_roles,
+                platform_extensions=args.platform_extension,
             )
         )
         print(json.dumps(done, sort_keys=True))

@@ -15,6 +15,7 @@ RESERVED_SCHEMAS = frozenset({"app_data", "batten_guard", "public"})
 TABLE = re.compile(r"[a-z][a-z0-9_]{0,62}")
 PRIVILEGES = frozenset({"SELECT", "INSERT", "UPDATE", "DELETE"})
 APPEND_ONLY_PRIVILEGES = ("SELECT", "INSERT")
+PLATFORM_TABLE = "store_platform_extensions"
 
 
 class StoreUnavailable(Exception):

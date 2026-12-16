@@ -592,7 +592,8 @@ is not accepted here, because no worker would decide it.
    it and `BATTEN_POSTGRES_RESOURCE` to the resource you gave preparation, for the commands below
    and for the host. Each refuses a deployment that does not match.
 2. Run `stores-migrate` when the deployment has a stores binding. Do this first: it closes the
-   functions of pgvector, which would stop the next step.
+   functions of pgvector, which would stop the next step. With `--platform-extension` it leaves them
+   open, so then do it after the next step.
 3. Run `tables-migrate --install` (above). The keys of `people` are the subjects the host gives
    people, `user:<email>`. A person in the roster but not there gets `unavailable`.
 4. Set `BATTEN_HOST_MATERIAL` from a secret, the same value on every instance. A cursor made under
@@ -608,9 +609,12 @@ that finds no row the person may change is `precondition_failed` with the code `
   release [declares its own operations](#jobs-over-umf-tables).
 - **Not on Lakebase yet.** Every role there can execute three of Lakebase's own functions. Naming them
   in the configuration is needed but not enough (next section).
-- **pgvector.** Only the owner of the extension's functions can close them. `stores-migrate` refuses
-  a deployment with UMF tables when the provisioning login is not the owner. Who owns them on
-  Lakebase is not known. If it is the platform, UMF tables and `vector` cannot share a database there.
+- **pgvector.** Only the owner of the extension's functions can close them, and on Lakebase that is
+  the platform. `stores-migrate` then refuses a deployment with UMF tables, unless you pass
+  `--platform-extension vector` ([what that accepts](vector-search.md)). UMF tables and the
+  extension in one database also need a UMF change that accepts the members of a named extension
+  (DocumentDrivenDX/umf#235); it is in work and not released. Until then, install the tables first and expect a table upgrade to be
+  refused.
 
 This ran on local PostgreSQL 18 only, with the stores and agent schemas in the same database.
 
