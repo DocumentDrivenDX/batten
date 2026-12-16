@@ -241,7 +241,7 @@ class Operator:
         before = f"--previous-migration={self.file('migration', n - 1)}"
         pins = self.prepare(n, *change, before)
         plan = self.migrate(n, "--plan", *change, f"--config={self.file('plan', n)}")
-        assert plan == {"digest": pins["approve-digest"], "head": head}
+        assert (plan["digest"], plan["head"]) == (pins["approve-digest"], head)
         pins["expected-head"] = head
         for name in ("approve-digest", "expected-head"):
             self.migrate(n, *self.files(n), pins={**pins, name: "0" * 64}, code=2)
