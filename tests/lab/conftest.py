@@ -14,6 +14,7 @@ from _relay_fake import MemoryRelayBus
 from batten.asgi import LocalIdentities
 from batten.browser import Job, Limits, SourceBinding
 from batten.capabilities import (
+    BatchTablesBindingConfig,
     BrowserBindingConfig,
     EgressBinding,
     GovernedBindingConfig,
@@ -135,6 +136,15 @@ class Sandbox:
 class Tokens:
     async def credential(self, actor):
         return {"sam": "tok-sam"}.get(actor.subject)
+
+
+class BatchPort:
+    """Stands in for a table provider opened with the lab's batch commands."""
+
+    operations = frozenset({"put_reader", "list_readers"})
+
+    async def execute(self, operation, inputs, *, key, mutation, cursor=None):
+        return {"table": {"rows": [], "cursor": None}}
 
 
 class Column:
@@ -371,9 +381,8 @@ async def bindings_for(
     catalog = SqliteCatalog(tmp_path / "catalog.db", gov["grants"])
     catalog.create_table(gov["table"], gov["columns"])
     alias = AliasBinding(mdl["model"], Model(), Budget(mdl["tokens"], 3600))
-    roster = LocalIdentities(
-        {"sam": {"profile": {}, "operations": []}}, max_sessions=1, ttl_seconds=60
-    )
+    sam = {"sam": {"profile": {}, "operations": []}}
+    roster = LocalIdentities(sam, max_sessions=1, ttl_seconds=60)
     return {
         "people": PeopleBindingConfig(LocalRoster(roster)),
         "secrets": SecretsBinding(
@@ -420,6 +429,7 @@ async def bindings_for(
             {"review-json-v1": JsonUtf8Codec()},
             frozenset(OPERATOR["messaging"]["reasons"]),
         ),
+        "batch_tables": BatchTablesBindingConfig(BatchPort()),
         "storage": StorageBindingConfig({OPERATOR["storage"]["resource"]: provider}),
         "platform": await platform(tmp_path, platform_host),
         "services": ServicesBindingConfig(

@@ -1,12 +1,16 @@
 {
   "batten.hosting.local.artifacts": [
+    "TABLES",
     "LocalObservations",
+    "TableRelease",
     "may_call",
     "parse_json",
     "prepare_release",
     "refusal_notice",
     "release_operations",
-    "warn_refused"
+    "table_release",
+    "warn_refused",
+    "with_operations"
   ],
   "batten.umf_postgres.local.hosted_worker": [
     "HostedWorkerPostgres",
@@ -92,6 +96,14 @@
   ],
   "batten.tables": [
     "TablePort"
+  ],
+  "batten.tables.batch": [
+    "BatchDeclaration",
+    "BatchRows",
+    "BatchTablePort",
+    "BatchTables",
+    "BatchTablesError",
+    "parse_batch_tables"
   ],
   "batten.tables.execution": [
     "TableExecution"
@@ -186,9 +198,13 @@
     "main"
   ],
   "batten.hosting.databricks.embedded": [
+    "AgentOperator",
+    "DatabricksBindings",
     "EmbeddedHost",
     "Limits",
-    "Readiness"
+    "Readiness",
+    "job_main",
+    "serving_alias"
   ],
   "batten.hosting.databricks.identity": [
     "DatabricksIdentities",
@@ -204,7 +220,8 @@
   ],
   "batten.runtime": [
     "Host",
-    "create_host"
+    "create_host",
+    "job_limit"
   ],
   "batten.contracts": [
     "Actor",
@@ -373,6 +390,7 @@
     "unqualified"
   ],
   "batten.capabilities": [
+    "BatchTablesBindingConfig",
     "BrowserBindingConfig",
     "Capture",
     "Context",
@@ -940,6 +958,9 @@
     "PROTOCOL",
     "node_hook"
   ],
+  "batten.umf_postgres.batch": [
+    "UmfBatchTables"
+  ],
   "batten.umf_postgres.hosted": [
     "ConnectionSlots",
     "DatabaseUnreachable",
@@ -1040,6 +1061,7 @@
     "EntitlementSource",
     "Entitlements",
     "Kind",
+    "check_operations",
     "parse_entitlements"
   ]
 }

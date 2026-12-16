@@ -114,7 +114,7 @@ in that release. Two operator paths share the ledger the host uses
 (`batten.postgres.permissions`, keyed by `BATTEN_LEDGER_KEY`):
 
 ```sh
-export BATTEN_DATABASE_URL=...   # TLS, the stores runtime login
+export BATTEN_DATABASE_URL=...   # TLS, a role `stores-migrate` was given with --login
 export BATTEN_LEDGER_KEY=...
 batten-databricks permissions list --status pending
 batten-databricks permissions approve <request id or prefix> --as user:ana@example.com

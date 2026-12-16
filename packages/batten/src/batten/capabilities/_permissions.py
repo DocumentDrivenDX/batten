@@ -25,6 +25,7 @@ GUARDED = {
     "browser": "browser/source",
     "storage": "storage/resource",
     "people": "people/read",
+    "tables": "tables/batch",
 }
 SINGLE = frozenset({"graph", "ontology", "services"})
 _CODES = {

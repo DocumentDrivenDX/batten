@@ -6,14 +6,17 @@ actor the host's gate already resolved, and the host's exact origin."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import nullcontext
 
 from batten.contracts import Actor as HostActor
 from starlette.requests import Request
 from starlette.routing import Mount
+from starlette.types import Receive, Scope, Send
 from tether_web_api import ApiFailure, ApiSettings, Authenticator, create_api
 
 from tether.client import Actor
 
+from ._follow import streaming
 from ._identity import Token, tether_actor
 from ._runtime import AgentRuntime
 from ._turns import Lend, lending
@@ -66,4 +69,13 @@ def mount_api(
         authenticator=authenticator,
         settings=ApiSettings(api_prefix=prefix, allowed_origins=(origin,)),
     )
-    return Mount(path, app=api)
+
+    async def served(scope: Scope, receive: Receive, send: Send) -> None:
+        # Tether's event route reads the session again for every event it sends.
+        # The whole path is compared, as another route's parameter may end the same way.
+        events = f"{scope.get('root_path', '')}{prefix}/events"
+        stream = scope["type"] == "http" and scope["path"] == events
+        with streaming() if stream else nullcontext():
+            await api(scope, receive, send)
+
+    return Mount(path, app=served)

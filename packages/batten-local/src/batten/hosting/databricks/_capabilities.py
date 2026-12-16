@@ -60,6 +60,7 @@ from batten.postgres.services import PostgresBindingStore
 from batten.postgres.vector import PostgresVectorStore
 from batten.realtime import AudienceAccess, Broker
 from batten.storage import StorageProvider
+from batten.tables import TablePort
 from batten.vector import Limits as VectorLimits
 
 from ._agent_operator import AgentOperator
@@ -70,6 +71,7 @@ from ._notify import notify_binding
 from ._people import PinnedRoster
 from ._platform import PlatformOperator, platform_binding
 from ._services import ServicesBinding
+from ._stage import batch_tables
 from ._stores_binding import check_stores
 
 REQUESTED_BY = "databricks-host"
@@ -146,7 +148,10 @@ class DatabricksBindings:
 
     `agents` (`_agent_operator.py`) is needed when the release declares agents, with a `model` whose
     aliases agents can use (`_model_serving.serving_alias`) and an agent schema in the stores
-    binding. Only a host that serves people runs agents; a job does not."""
+    binding. Only a host that serves people runs agents; a job does not.
+
+    `execution` is the application's own code (`LocalApplication.execution`), needed exactly
+    when the bundle declares `operations`."""
 
     ledger: Store | None = None
     host_ledger: bool = field(
@@ -175,6 +180,7 @@ class DatabricksBindings:
     messaging: MessagingOperator | None = None
     platform: PlatformOperator | None = None
     browser: BrowserOperator | None = None
+    execution: Callable[[TablePort, Mapping[str, str]], Execution] | None = None
 
 
 def effective_bindings(
@@ -348,6 +354,7 @@ async def compose_capabilities(
             if bindings.governed is None
             else GovernedBindingConfig(bindings.governed, credentials),
             jobs=_jobs(deployment, bindings),
+            batch_tables=batch_tables(execution),
             storage=bindings.storage,
             people=PeopleBindingConfig(PinnedRoster(deployment)),
             graph=bindings.graph,

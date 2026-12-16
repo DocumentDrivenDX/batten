@@ -20,6 +20,7 @@ from batten.hosting.databricks import __main__ as command
 from batten.hosting.databricks import (
     _data_commands,
     _graph,
+    _job_command,
     _platform_cli,
     _receipts_cli,
 )
@@ -76,9 +77,10 @@ def stopped(
 ) -> str:
     """What the command prints as it leaves with status 2."""
     admitted = SimpleNamespace(**{"stores": None, "data": data, **admits})
-    monkeypatch.setattr(command, "admit", lambda *_: admitted)
+    for module in (command, _job_command):
+        monkeypatch.setattr(module, "admit", lambda *_: admitted)
     monkeypatch.setattr(_data_commands, "stage", stage)
-    monkeypatch.setattr(command, "stage", stage)
+    monkeypatch.setattr(_job_command, "stage", stage)
     monkeypatch.setattr(sys, "argv", ["batten-databricks", *argv])
     with pytest.raises(SystemExit) as left:
         command.main()
@@ -170,7 +172,7 @@ def test_a_rejected_pooled_login_is_a_code_in_the_log_too(
             "r",
         ],
     }[name]
-    monkeypatch.setattr(command, "check_principal", principal)
+    monkeypatch.setattr(_job_command, "check_principal", principal)
     monkeypatch.setenv("BATTEN_AUDIT_DIRECTORY", str(tmp_path / "audit"))
     monkeypatch.setenv("BATTEN_LEDGER_KEY", b64encode(b"k" * 32).decode())
     with lakebase_fake.database() as database:
@@ -185,6 +187,7 @@ def test_a_rejected_pooled_login_is_a_code_in_the_log_too(
             artifact=ARTIFACT,
             jobs=object(),
             composed=False,
+            own_operations=False,
             hooks=None,
         )
     assert said == f"{name} {REJECTED}"

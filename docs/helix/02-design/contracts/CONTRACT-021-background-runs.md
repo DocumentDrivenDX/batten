@@ -39,7 +39,10 @@ Built as `batten.jobs` (guide: `guide/developer/jobs.md`). Differences from this
 
 - `Run.status`, `record` and `cancel` are coroutines; `Job.runs(limit)` lists history.
 - A run executes one declared operation as the application's batch service identity
-  (rule 2), so it is bounded by the host's per-call timeout. `timeout_ms` lowers it.
+  (rule 2). It has the time of an ordinary call unless the operator sets a ceiling for jobs
+  (`max_job_seconds` locally, `maxSeconds` in the Databricks jobs binding). Under that ceiling a
+  run may take what its operation or its `timeout_ms` declares, whichever is smaller. A
+  declaration above the ceiling is refused at load, with the operation named.
 - A running run is cancelled by flag: the supervisor stops it on its next tick, so
   `cancel` on a running run returns `running` until then.
 - `max_concurrency` refuses a new run with `backpressure` locally; on Databricks the
@@ -56,7 +59,7 @@ Built as `batten.jobs` (guide: `guide/developer/jobs.md`). Differences from this
 ### Declaration
 
 Place the settings at `CapabilityRequirement.settings` with parent interface
-`{id: batten.jobs.runs, version: '1'}`. `jobs` is a list of `{id, function, timeout_ms?, max_concurrency?}`. Limits can lower, never raise, the host's caps. The host binds each declared item under
+`{id: batten.jobs.runs, version: '1'}`. `jobs` is a list of `{id, function, timeout_ms?, max_concurrency?}`. Limits can lower, never raise, the operator's caps. The host binds each declared item under
 `binding.settings` through CONTRACT-004; the application never names a backend,
 address or credential.
 

@@ -229,6 +229,17 @@ re-recorded.
 - Tether's in-memory store is for tests, and for a host that declares itself single-process and
   volatile. `AgentBindingConfig.storage` is the store (`tether.client.postgres.PostgresResources`
   `.storage`); None is the in-memory store.
+- `AgentBindingConfig.client_limits.max_lookup_entries` is how many stored entries one turn may
+  have for its result to be read: 2,000 unless the operator sets it, from 100 to 10,000. Any other
+  value is refused by name when the binding is built. The default fits a turn that uses the default
+  `max_steps` with one tool call in each step. With the in-memory store it is 1,000, which is all
+  that store reads.
+  - A turn that passes it is not stopped. Its changes are made and its entries are kept, but reading
+    its result fails with Tether's `lookup_limit` (HTTP 500 `internal_error`). A host started
+    with a higher limit reads the same turn.
+  - The store must read as many. The Databricks hosts open it so; another host gives
+    `agent_store` the same `client_limits`. A store that reads fewer, such as the in-memory one
+    above 1,000, is refused when the runtime opens.
 - Tether requires `resume="off"` for a store it does not own, so recovery is explicit: after a
   restart the host calls `PostgresResources.recover_owner(actor)`, which marks the actor's
   expired turns `interrupted`, and a client resumes them (`POST /sessions/{id}/resume`).
@@ -286,9 +297,9 @@ Tether keeps only its fixed policy reasons, so a policy refusal reads `policy_de
 `policy_unavailable` there. A provider refusal keeps the batten reason as `x.batten.<reason>`. The
 audit frame carries the batten reason either way.
 
-When the application declares resource entitlements (CONTRACT-035), batten is to install their
-check as this hook, ahead of the application's own (not built; `Host.invoke` already checks them). Otherwise resource rules belong to the
-application's hook and to its row policies.
+When the application declares resource entitlements (CONTRACT-035), batten runs their check ahead
+of the application's hook: the held scope at every gate, and at dispatch also the record the call
+names. Otherwise resource rules belong to the application's hook and to its row policies.
 
 ### Audit
 
@@ -328,7 +339,7 @@ returns an invalid slot, the call goes on and the frame lists `attributes` in `o
 | Agent not approved in the ledger, or the actor lacks a role | model step | `permission_unbound` or `role_denied` in audit; Tether `x.batten.provider_error` |
 | Tool not approved in the ledger | dispatch | `x.batten.permission_unbound` |
 | Tool not offered by the current state | dispatch | `x.batten.state_tool_not_offered` |
-| Application hook refuses a dispatch, or raises | dispatch | `x.batten.denied`, `x.batten.policy_unavailable` |
+| The entitlement check or the application hook refuses a dispatch, or fails | dispatch | `x.batten.denied`, `x.batten.policy_unavailable` |
 | Fact failed | step or dispatch | `state_unavailable` in audit; `x.batten.state_unavailable` at dispatch |
 | Turn already running | Tether | `turn_in_progress` |
 | Store unavailable at start | host | `capability_unavailable` |

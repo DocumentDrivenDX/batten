@@ -373,6 +373,14 @@
           "max_steps": 4
         }
       ]
+    },
+    "batch_tables": {
+      "writes": [
+        "put_reader"
+      ],
+      "reads": [
+        "list_readers"
+      ]
     }
   }
 }

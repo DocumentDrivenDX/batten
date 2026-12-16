@@ -110,6 +110,7 @@ from ._people import PeopleBindingConfig, PeopleError, PeopleWiring, Person, Ros
 from ._permissions import PermissionBindingConfig, PermissionRuntime
 from ._services import ServicesBindingConfig, ServicesWiring
 from ._storage import ScopedClients, StorageWiring
+from ._tables import BatchTablesBindingConfig, BatchTablesWiring
 
 SETTINGS_KEYS = frozenset({
     "secrets",
@@ -129,6 +130,7 @@ SETTINGS_KEYS = frozenset({
     "service_binding",
     "storage",
     "people",
+    "batch_tables",
     "agents",  # served by batten.tether, which validates it at admission
 })
 
@@ -209,6 +211,7 @@ class HostCapabilities:
         services: ServicesBindingConfig | None = None,
         storage: StorageBindingConfig | None = None,
         people: PeopleBindingConfig | None = None,
+        batch_tables: BatchTablesBindingConfig | None = None,
         permissions: PermissionBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
@@ -230,8 +233,9 @@ class HostCapabilities:
         self._ontology_binding = ontology
         self._jobs_binding, self._governed_binding = jobs, governed
         self._notify_binding, self._graph_binding = notify, graph
-        self._messaging_binding = messaging
+        self._messaging_binding, self._vector_binding = messaging, vector
         self.stores = StorageWiring(settings.get("storage"), storage, gate, capture)
+        self.tables = BatchTablesWiring(settings, batch_tables, gate, capture)
         self.people = PeopleWiring(settings, people, gate, capture)
         self.service_binding = ServicesWiring(
             settings.get("service_binding"), services, gate, capture
@@ -245,7 +249,6 @@ class HostCapabilities:
         self._messages: tuple[Requirement, ...] = (
             parse_messaging(settings["messaging"]) if "messaging" in settings else ()
         )
-        self._vector_binding = vector
         self._collections: tuple[CollectionSpec, ...] = (
             parse_collections(settings["vector_search"])
             if "vector_search" in settings
@@ -324,6 +327,7 @@ class HostCapabilities:
                 raise error("capability_unavailable")
         self._admit_channels()
         self.stores.admit()
+        self.tables.admit()
         if self._realtime_specs:
             if self._realtime_binding is None:
                 raise RealtimeError("capability_unavailable")
@@ -455,6 +459,7 @@ class HostCapabilities:
 
 
 __all__ = [
+    "BatchTablesBindingConfig",
     "BrowserBindingConfig",
     "Capture",
     "Context",

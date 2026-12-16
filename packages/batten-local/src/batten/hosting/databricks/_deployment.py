@@ -8,21 +8,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
-from batten.contracts import ArtifactRef, Operation
+from batten.contracts import ArtifactRef, HostConfig, Operation
 from batten.entitlements import EntitlementSettings
-from batten.hosting.local.artifacts import (
-    parse_json,
-    prepare_release,
-    release_operations,
-)
+from batten.hosting.local.artifacts import parse_json
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
-from batten.umf_postgres.local.install_plan import INSTALL_PLAN, read_install_plan
+from batten.runtime import job_limit
 from batten.umf_postgres.local.prepared import PreparedCommand
 
 from ._channels import PROFILE as PROFILE
-from ._channels import declared_settings, profile_of
+from ._channels import declared_settings
 from ._documents import (
     SERVICE,
     bounded,
@@ -33,6 +29,8 @@ from ._documents import (
     principals,
 )
 from ._relational import DataBinding, binding_settings, data_binding
+from ._release import MAX_ARCHIVE as MAX_ARCHIVE
+from ._release import read_release
 from ._stores_binding import StoresPlan, check_declared, stores_plan
 
 MODULE = {"id": "batten.databricks.apps", "version": "0.1.0"}
@@ -69,9 +67,10 @@ CAPABILITY_REQUIREMENTS = {
     "platform_assets": "batten.platform.assets",
     "browser": "batten.browser",
     "people": "batten.identity",
+    "batch_tables": "batten.tables.batch",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
-MAX_ARCHIVE = 4 * 1024 * 1024
+HOST_TIMEOUT_SECONDS = 30.0
 # Who owns the HTTP app (CONTRACT-004): Batten, or an application that embeds the host.
 STANDALONE, EMBEDDED = "standalone", "embedded"
 RENDERER = {STANDALONE: ("app.js", "app.css"), EMBEDDED: ()}
@@ -105,9 +104,9 @@ def descriptor(root: Path, kind: str) -> tuple[bytes, dict[str, Any]]:
     return raw, ext
 
 
-def installed_cohort(lakebase: bool = False) -> dict[str, str]:
+def installed_cohort(lakebase: bool = False, tables: bool = False) -> dict[str, str]:
     """The pinned set of installed packages; a Lakebase deployment adds the SDK that mints
-    its database credential."""
+    its database credential, and one that serves UMF tables adds UMF's table access."""
     packages = (
         "novirhyza-batten",
         "novirhyza-batten-local",
@@ -119,17 +118,15 @@ def installed_cohort(lakebase: bool = False) -> dict[str, str]:
         "uvicorn",
         "opentelemetry-sdk",
     )
-    installed = {
-        name: version(name)
-        for name in (*packages, *(("databricks-sdk",) if lakebase else ()))
-    }
+    extra = (*(("databricks-sdk",) if lakebase else ()), *(("umf-access",) * tables))
+    installed = {name: version(name) for name in (*packages, *extra)}
     return pin(
         "batten.databricks.apps/0.1.0", json.dumps(installed, sort_keys=True).encode()
     )
 
 
 def check_cohort(cohort: object, data: DataBinding) -> None:
-    if cohort != installed_cohort(data.pin is not None):
+    if cohort != installed_cohort(data.pin is not None, data.tables):
         raise ValueError("unsupported Databricks host profile")
 
 
@@ -153,7 +150,7 @@ def app_data(
             "consumer": consumer,
             "requirement": "app-data",
             "provider": data.provider,
-            "placement": "child-process",
+            "placement": data.placement,
             "ownership": "borrowed",
             "resource": resource,
             "settings": binding_settings(data),
@@ -168,8 +165,12 @@ def app_data(
 
 @dataclass(frozen=True)
 class Deployment:
+    """An admitted deployment. `command`, `worker` and `ddl` belong to a prepared worker; a
+    deployment that serves installed UMF tables has none. With `own_operations` the
+    application's own code answers the operations (`DatabricksBindings.execution`)."""
+
     artifact: ArtifactRef
-    command: PreparedCommand
+    command: PreparedCommand | None
     operation_names: tuple[str, ...]
     identities: dict[str, dict[str, Any]]
     source: bytes
@@ -187,12 +188,36 @@ class Deployment:
     group_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
     mode: str = STANDALONE
     operations: tuple[Operation, ...] = ()
+    own_operations: bool = False
     entitlements: EntitlementSettings | None = None
+
+    def __post_init__(self) -> None:
+        for function in sorted(self.jobs.functions if self.jobs else ()):
+            self.job_seconds(function)  # refuses more than the operator allows
 
     @property
     def composed(self) -> bool:
         """Whether the host must build capabilities: hooks or declared capability settings."""
         return bool(self.hooks or set(self.settings) - set(JOBS_REQUIREMENTS))
+
+    @property
+    def job_config(self) -> HostConfig:
+        """The limits of the one-call host that a job process runs."""
+        return HostConfig(
+            self.artifact,
+            self.operations,
+            1,
+            HOST_TIMEOUT_SECONDS,
+            max_job_seconds=None if self.jobs is None else self.jobs.max_seconds,
+        )
+
+    def job_seconds(self, function: str) -> float:
+        """How long one run of `function` may take. A run knows its function and not which
+        job started it, so the smallest `timeout_ms` among the function's jobs counts."""
+        jobs = () if self.jobs is None else self.jobs.jobs
+        declared = [j.timeout_ms for j in jobs if j.function == function]
+        timeout_ms = min((ms for ms in declared if ms is not None), default=None)
+        return job_limit(self.job_config, function, timeout_ms)
 
 
 @dataclass(frozen=True)
@@ -204,6 +229,7 @@ class JobsPlan:
     prefix: str
     run_as: str
     resource: str
+    max_seconds: int | None = None  # the operator's ceiling for one run
 
     @property
     def functions(self) -> frozenset[str]:
@@ -247,12 +273,14 @@ def declared_hooks(value: object, operations: tuple[str, ...]) -> tuple[str, ...
         object_fields(item, "operation", "hook declaration")["operation"]
         for item in value
     ]
-    if (
-        any(not isinstance(n, str) for n in names)
-        or len(set(names)) != len(names)
-        or not set(names) <= set(operations)
-    ):
-        raise ValueError("hook names an operation the application does not declare")
+    if any(not isinstance(n, str) for n in names) or len(set(names)) != len(names):
+        raise ValueError("unsupported application composition")
+    unknown = sorted(set(names) - set(operations))
+    if unknown:
+        raise ValueError(
+            "hook names an operation the application does not declare: "
+            + ", ".join(unknown)
+        )
     return tuple(names)
 
 
@@ -270,7 +298,8 @@ def parse_plan(
         raise ValueError("invalid jobs declaration") from None
     functions = {job.function for job in jobs} | {s.function for s in schedules}
     if not functions <= set(operations):
-        raise ValueError("job function is not an application operation")
+        unknown = ", ".join(sorted(functions - set(operations)))
+        raise ValueError(f"job function is not an application operation: {unknown}")
     return jobs, schedules
 
 
@@ -330,56 +359,56 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     count = 1 + len(jobs_extras)
     _declared_bindings(host["bindings"], count, composed or host["mode"] == EMBEDDED)
     resource, data = app_data(host, consumer, env)
-    # Verify and parse the same bytes. Never extract or execute local archive members.
-    archived = bounded(archive, MAX_ARCHIVE)
-    artifact, command, title, source, grants, slots, entitled = prepare_release(
-        archived
-    )
-    release = pin(artifact.id, source)
-    worker = bounded(directory / "worker.mjs", MAX_ARCHIVE)
+    if "batch_tables" in extras and not data.tables:
+        raise ValueError("batch_tables needs a deployment that serves UMF tables")
     renderer = {
         name: bounded(directory / name, MAX_ARCHIVE) for name in RENDERER[host["mode"]]
     }
-    installation = bounded(directory / INSTALL_PLAN, MAX_ARCHIVE)
-    pins = [release, pin("bundle", archived), pin(profile_of(command), worker)]
-    pins += [pin(name, raw) for name, raw in renderer.items()]
-    pins.append(pin(INSTALL_PLAN, installation))
-    if env["release"] != release or app["artifacts"] != pins:
-        raise ValueError("release or hosted artifact pins differ")
-    doc = cast(dict[str, Any], parse_json(source.decode()))
-    people = principals(env, doc["extensions"]["umf.app"])
-    operations = tuple(command.value["operations"])
+    release = read_release(
+        bounded(archive, MAX_ARCHIVE),
+        directory,
+        renderer,
+        (env["release"], app["artifacts"]),
+        tables=data.tables,
+    )
+    if data.tables and jobs_extras and not release.own_operations:
+        raise ValueError(
+            "a deployment that serves UMF tables takes jobs only when the release declares "
+            "its own operations"
+        )
+    people = principals(env, release.roles)
+    operations = release.names
     bindings = host["bindings"]
     plan = _jobs_plan(bindings[1:count], jobs_extras, consumer, operations, people)
+    _check_functions(plan, release.jobs)
     stores = check_declared(
         set(extras),
         stores_plan(bindings[count:], consumer, resource),
         embedded=host["mode"] == EMBEDDED,
     )
-    settings = declared_settings(extras, command, stores)
+    settings = declared_settings(extras, release.command, stores)
     return Deployment(
-        artifact,
-        command,
+        release.artifact,
+        release.command,
         operations,
         people,
-        source,
-        worker,
+        release.source,
+        release.worker,
         renderer,
-        title,
+        release.title,
         resource,
-        read_install_plan(command, installation),
+        release.ddl,
         plan,
         settings,
         declared_hooks(app["hooks"], operations),
-        grants,
+        release.grants,
         stores,
         data,
-        group_roles(
-            env, {role["id"] for role in doc["extensions"]["umf.app"]["roles"]}
-        ),
+        group_roles(env, release.roles),
         host["mode"],
-        entitled.apply(release_operations(operations, slots)),
-        entitled.settings,
+        release.operations,
+        release.own_operations,
+        release.entitlements,
     )
 
 
@@ -401,19 +430,37 @@ def _jobs_plan(
         "consumer requirement provider placement ownership resource settings",
         "binding",
     )
-    settings = object_fields(first["settings"], "prefix runAs", "jobs settings")
+    limited = isinstance(first["settings"], dict) and "maxSeconds" in first["settings"]
+    settings = object_fields(
+        first["settings"],
+        "prefix runAs" + (" maxSeconds" if limited else ""),
+        "jobs settings",
+    )
+    ceiling = settings.get("maxSeconds")
     prefix, run_as, resource = settings["prefix"], settings["runAs"], first["resource"]
     if (
         not isinstance(prefix, str)
         or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", prefix)
         or run_as not in services
         or services != [run_as]
+        or (limited and (type(ceiling) is not int or ceiling < HOST_TIMEOUT_SECONDS))
         or not isinstance(resource, str)
         or not re.fullmatch(r"jobs:[\w./-]+", resource)
         or bindings != [jobs_binding(consumer, n, resource, settings) for n in extras]
     ):
         raise ValueError("unsupported jobs binding")
-    return JobsPlan(jobs, schedules, prefix, run_as, resource)
+    return JobsPlan(jobs, schedules, prefix, run_as, resource, ceiling)
+
+
+def _check_functions(plan: JobsPlan | None, allowed: frozenset[str] | None) -> None:
+    """A release with operations of its own says which of them may run as a job."""
+    if plan is None or allowed is None:
+        return
+    refused = sorted(plan.functions - allowed)
+    if refused:
+        raise ValueError(
+            "job function without `job: true` in the release: " + ", ".join(refused)
+        )
 
 
 def _declared_bindings(bindings: object, count: int, stores: bool) -> None:

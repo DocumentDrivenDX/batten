@@ -45,6 +45,15 @@ class Roster(Protocol):
         ...
 
 
+class PeopleContext(Protocol):
+    """The part of a hook's context that asks about a person."""
+
+    async def person(self, subject: str) -> Person | None:
+        """Whether the host still admits `subject`, for a batch actor only. None means the
+        roster does not admit them; `PeopleError` means there is no answer."""
+        ...
+
+
 @dataclass(frozen=True)
 class PeopleBindingConfig:
     """Host configuration: the roster that answers."""

@@ -27,6 +27,7 @@ from batten.realtime import parse_channels as parse_realtime
 from batten.secrets import SecretRequirement, parse_requirements
 from batten.storage import Requirement as StorageRequirement
 from batten.storage import parse_requirements as parse_storage
+from batten.tables.batch import BatchDeclaration, parse_batch_tables
 from batten.vector import CollectionSpec, parse_collections
 
 from ._people import parse_people
@@ -53,6 +54,7 @@ class Declared:
     storage: tuple[StorageRequirement, ...] = ()
     agents: tuple[AgentDeclaration, ...] = ()
     people: bool = False
+    batch: BatchDeclaration | None = None
 
 
 def _consumer(settings: Mapping[str, object]) -> str:
@@ -100,6 +102,9 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         parse_storage(settings["storage"]) if "storage" in settings else (),
         parse_agents(settings["agents"]) if "agents" in settings else (),
         "people" in settings and parse_people(settings["people"]),
+        parse_batch_tables(settings["batch_tables"])
+        if "batch_tables" in settings
+        else None,
     )
 
 
@@ -183,6 +188,22 @@ def _storage(requirement: StorageRequirement) -> Draft:
         True,
         risk,
     )
+
+
+def _batch(declared: Declared) -> list[Draft]:
+    """One request for each table command that runs as the application, not as the caller."""
+    batch = declared.batch
+    if batch is None:
+        return []
+    return [
+        Draft(
+            f"tables/batch/{name}",
+            {"access": "write" if name in batch.writes else "read"},
+            True,
+            "data",
+        )
+        for name in sorted(batch.operations)
+    ]
 
 
 def _agents(declared: Declared) -> list[Draft]:
@@ -283,7 +304,7 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
         )
         for c in declared.collections
     ]
-    found += [_storage(r) for r in declared.storage]
+    found += [_storage(r) for r in declared.storage] + _batch(declared)
     if declared.people:
         found.append(Draft("people/read/roster", {}, True, "data"))
     if declared.graph is not None:

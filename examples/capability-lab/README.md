@@ -3,8 +3,8 @@
 [capability-lab.settings.json](capability-lab.settings.json) declares one of everything an
 application can ask a Batten host for: secrets and egress, scheduled jobs (cron and interval),
 notifications, graph data, realtime channels, governed data, model aliases, vector search,
-messaging (queue and topic), object storage, platform assets, a headless browser source, an ontology, a service
-consumer and asking about a person. It is pure declaration: no application code, no hooks, no credentials, all
+messaging (queue and topic), object storage, platform assets, a headless browser source, an ontology, a
+service consumer, table commands run as the application and asking about a person. It is pure declaration: no application code, no hooks, no credentials, all
 names fabricated.
 
 [capability-lab.operator.json](capability-lab.operator.json) is the operator's side, also data: the
