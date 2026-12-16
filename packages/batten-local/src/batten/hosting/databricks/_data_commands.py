@@ -187,17 +187,12 @@ def tables_command(argv: list[str], admit: Admit) -> int:
     prepared_arguments(parser)
     args = parser.parse_args(argv)
     try:
-        admitted = admit_tables(args, admit)
-        data = admitted.data
+        data = admit_tables(args, admit).data
         if args.grant_batch:
             if args.install or args.plan or args.prepared_migration is not None:
                 raise ValueError("--grant-batch runs alone")
             return grant_batch_command(data, args.login)
         if args.prepared_migration is not None:
-            if args.install:
-                from batten.umf_postgres.local.tables import refuse_seeds
-
-                refuse_seeds(admitted.source)
             return prepared_migration(args, data)
         if (
             args.install
@@ -263,6 +258,7 @@ def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
     from batten.umf_postgres.local.tables import (
         apply_prepared_upgrade,
         install_prepared_tables,
+        refuse_seed_sets,
     )
 
     if (
@@ -290,6 +286,7 @@ def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
     ):
         raise ValueError("prepared upgrade requires an expected predecessor head")
     migration = read_pinned(args.prepared_migration, args.artifact_sha256)
+    refuse_seed_sets(json.loads(migration)["plans"], args.approve_digest)
     binding = json.loads(read_pinned(args.binding, args.binding_sha256))
     pins = dict(
         artifact_digest=args.artifact_sha256,

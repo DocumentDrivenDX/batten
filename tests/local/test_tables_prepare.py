@@ -57,6 +57,8 @@ def operator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Operator:
 def test_it_prints_the_digests_of_the_files_it_wrote(
     operator: Operator, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    named = {**CONFIGURATION, "toleratedFunctions": ["public.grant_example()"]}
+    operator.configuration.write_text(json.dumps(named))
     capsys.readouterr()
     assert operator.prepare() == 0
     migration = operator.migration.read_bytes()
@@ -66,24 +68,19 @@ def test_it_prints_the_digests_of_the_files_it_wrote(
         "binding-sha256": sha256(operator.binding.read_bytes()).hexdigest(),
         "approve-digest": plan["digest"],
     }
-    assert plan["next"]["configuration"] == CONFIGURATION
+    assert plan["next"]["configuration"] == named
     assert plan["next"]["source"]["utf8"].encode() == unseeded()
 
 
-def test_both_commands_refuse_seed_sets_first(
+def test_a_seed_set_is_named_and_nothing_is_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     operator = Operator(tmp_path, monkeypatch, None)
     capsys.readouterr()
     assert operator.prepare() == 2
-    absent = ["--login", "app", "--install", "--prepared-migration", "absent.json"]
-    assert operator.run("tables-migrate", *absent) == 2
-    said = (
-        "refused: the model declares seed sets (reviewers), which a prepared installation "
-        "cannot load; release the model without seed sets, then load the rows through the "
-        "application's operations\n"
-    )
-    assert capsys.readouterr().out == f"tables-prepare {said}tables-migrate {said}"
+    said = capsys.readouterr().out
+    assert said.startswith("tables-prepare refused: the model has seed rows")
+    assert ": reviewers. Prepare it from a model without seed sets" in said
     assert not operator.migration.exists() and not operator.binding.exists()
 
 

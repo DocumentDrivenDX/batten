@@ -12,6 +12,7 @@ from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import psycopg
@@ -20,14 +21,15 @@ from approval_desk.cli import application
 from approval_desk.operations import ApprovalOperations
 from batten.asgi import LocalIdentities
 from batten.contracts import OperationCall, OperationOutcome
+from batten.hosting.databricks import _data_commands
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables
+from batten.umf_postgres.local._deployment import compile_model, raw_binding
 from batten.umf_postgres.local.tables import (
     apply_upgrade,
     install_prepared_tables,
     install_tables,
     plan_upgrade,
-    prepare_install,
 )
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
@@ -43,6 +45,16 @@ NAMES = [
     "public.grant_select_on_new_objects()",
     "public.grant_usage_on_new_schema()",
 ]
+
+
+def prepared_artifact(plan: dict[str, Any]) -> bytes:
+    return json.dumps({
+        "version": "umf.prepared-table-migrations/2",
+        "issuer": "umf-access-build",
+        "buildVersion": "fabricated",
+        "target": {"profile": "postgresql18", "major": 18},
+        "plans": [plan],
+    }).encode()
 
 
 class Desk:
@@ -98,16 +110,15 @@ class Desk:
 
     def install_prepared(self, model: Path, named: list[str] | None) -> None:
         """What `tables-migrate --install` does with the artifact an operator approved."""
-        artifact, binding, approved = prepare_install(
-            model.read_bytes(), self.configuration(named)
-        )
+        bundle, plan = compile_model(model, self.configuration(named))
+        artifact = prepared_artifact(plan)
         with self.operator() as db:
             install_prepared_tables(
                 db,
                 artifact,
-                json.loads(binding),
+                raw_binding(bundle),
                 artifact_digest=sha256(artifact).hexdigest(),
-                approved=approved,
+                approved=plan["digest"],
                 login=APP,
                 people=self.app.native_people,
                 memberships=self.app.memberships,
@@ -242,6 +253,33 @@ async def test_a_prepared_install_carries_the_names(desk: Desk, tmp_path: Path) 
     await tables.open()
     assert await desk.titles(tables) == []
     await tables.aclose()
+
+
+@pytest.mark.usefixtures("migration_runtime")
+def test_the_command_names_the_seed_set_before_it_connects(
+    desk: Desk,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    bundle, plan = compile_model(MODEL, desk.configuration(NAMES))
+    roles = {"people": desk.app.native_people, "memberships": desk.app.memberships}
+    argv = ["bundle", "deployment", "--login", APP, "--install"]
+    for option, pin, content in (
+        ("--prepared-migration", "--artifact-sha256", prepared_artifact(plan)),
+        ("--binding", "--binding-sha256", json.dumps(raw_binding(bundle)).encode()),
+        ("--config", "--config-sha256", json.dumps(roles).encode()),
+    ):
+        path = tmp_path / option.strip("-")
+        path.write_bytes(content)
+        argv += [option, str(path), pin, sha256(content).hexdigest()]
+    admitted: Any = SimpleNamespace(data=SimpleNamespace(tables=True))
+    monkeypatch.setattr(_data_commands, "provisioning_dsn", lambda _: pytest.fail())
+    argv += ["--approve-digest", plan["digest"]]
+    assert _data_commands.tables_command(argv, lambda *_: admitted) == 2
+    said = capsys.readouterr().out
+    assert said.startswith("tables-migrate refused: the model has seed rows")
+    assert ": reviewers. Prepare it from a model without seed sets" in said
 
 
 __all__ = ["lakebase_fake"]

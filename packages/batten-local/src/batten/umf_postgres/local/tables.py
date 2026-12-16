@@ -13,7 +13,7 @@ from psycopg import sql
 
 from ._prepared_tables import apply_upgrade as apply_prepared_upgrade
 from ._prepared_tables import install as install_prepared_tables
-from ._prepared_tables import refuse_seeds, store
+from ._prepared_tables import refuse_seed_sets, store
 
 if TYPE_CHECKING:
     from ._deployment import JSON
@@ -47,7 +47,6 @@ def install_tables(
 def prepare_install(source: bytes, configuration: Any) -> tuple[bytes, bytes, str]:
     """What `install_prepared_tables` takes for this model: the prepared initial migration,
     its table binding and the digest of the plan to approve. Reaches no database."""
-    refuse_seeds(source)
     try:
         from umf_access.build.migrations import prepare_table_migrations
         from umf_access.lifecycle.catalog import CatalogError
@@ -58,6 +57,7 @@ def prepare_install(source: bytes, configuration: Any) -> tuple[bytes, bytes, st
             "install novirhyza-batten-local[authoring] to prepare a migration"
         ) from None
     bundle, plan = compile_source(source.decode(), configuration)
+    refuse_seed_sets([plan], plan["digest"])
     try:
         migration = prepare_table_migrations([plan])
     except CatalogError as error:
@@ -160,5 +160,5 @@ __all__ = [
     "install_tables",
     "plan_upgrade",
     "prepare_install",
-    "refuse_seeds",
+    "refuse_seed_sets",
 ]
