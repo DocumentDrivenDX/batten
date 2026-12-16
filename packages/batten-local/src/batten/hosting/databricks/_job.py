@@ -28,14 +28,15 @@ from batten.postgres import StoreFamily
 from batten.runtime import create_host
 from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 
-from ._capabilities import DatabricksBindings
+from ._capabilities import DatabricksBindings, effective_bindings
 from ._composition import hosted_execution
-from ._deployment import Deployment
+from ._deployment import EMBEDDED, Deployment
 from .identity import DatabricksIdentities
 
 PACKAGE = "novirhyza-batten-local"
 ENTRY_POINT = "batten-databricks"
 MAX_INPUT_BYTES = 8192
+ENTRY = re.compile(r"[A-Za-z0-9._-]+:[A-Za-z0-9._-]+")
 MILLISECONDS = re.compile(r"[0-9]{12,14}")  # longer than any date written in digits
 
 
@@ -95,6 +96,33 @@ def invocation_key(request: JobRequest) -> str:
     """The operation's idempotency key, so a retried Databricks run replays its receipt."""
     text = f"{request.function}:{request.run_key}"
     return hashlib.sha256(text.encode()).hexdigest()[:32]
+
+
+def own_entry(text: str) -> tuple[str, str] | None:
+    """`PACKAGE:NAME`, the wheel and the entry point of an application that starts its own
+    jobs; None when empty."""
+    if not text:
+        return None
+    if not ENTRY.fullmatch(text):
+        raise ValueError("--entry-point needs PACKAGE:NAME")
+    package, name = text.split(":")
+    return package, name
+
+
+def check_entry(deployment: Deployment, own: bool) -> None:
+    """Whether a job may start here. An application's own entry point needs an embedded
+    deployment, which always has the durable audit record; the stock command has no operator
+    bindings to give a release that needs them."""
+    if own:
+        if deployment.mode != EMBEDDED:
+            raise ValueError("the deployment was not prepared for an embedded host")
+    elif deployment.composed and effective_bindings(deployment, None) is None:
+        raise ValueError(
+            "the release declares hooks or capabilities, which need operator bindings;"
+            " start its jobs from the application's own entry point with"
+            " batten.hosting.databricks.embedded.job_main"
+            " (job-definitions --entry-point PACKAGE:NAME)"
+        )
 
 
 async def run_job(
@@ -164,8 +192,10 @@ def wheel_task(
     bundle: str,
     deployment: str,
     settings: Sequence[str] = (),
+    entry: tuple[str, str] | None = None,
 ) -> Callable[[str, str], dict[str, object]]:
-    """A task builder for `JsonFactories`: the operator's compute and libraries, our command.
+    """A task builder for `JsonFactories`: the operator's compute and libraries, and our
+    command or, with `entry` (package, name), the application's own.
 
     `template` carries what Batten cannot know (compute, libraries, environment) and must
     not set the task key or the wheel task. The command reads the job's parameters through
@@ -173,16 +203,18 @@ def wheel_task(
     """
     if {"task_key", "python_wheel_task"} & set(template):
         raise ValueError("task template must not set task_key or python_wheel_task")
+    package, name = entry or (PACKAGE, ENTRY_POINT)
+    command = [] if entry else ["job"]
 
-    def build(name: str, function: str) -> dict[str, object]:
+    def build(_name: str, _function: str) -> dict[str, object]:
         return {
             **template,
             "task_key": "run",
             "python_wheel_task": {
-                "package_name": PACKAGE,
-                "entry_point": ENTRY_POINT,
+                "package_name": package,
+                "entry_point": name,
                 "parameters": [
-                    "job",
+                    *command,
                     bundle,
                     deployment,
                     "--function",

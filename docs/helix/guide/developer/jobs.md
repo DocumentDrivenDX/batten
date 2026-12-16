@@ -133,6 +133,41 @@ service principal in the identities file as `service-principal:<id>`.
 creates them. The run key and function arrive as
 job parameters and the idempotency key is `sha256(function:run_key)[:32]`.
 
+**Jobs of a release with hooks.** `batten-databricks job` has no operator bindings, so it refuses a
+release that declares hooks, and most that declare capabilities. Prepare the release for an
+[embedded host](hosting.md#on-databricks) and start its jobs from an entry point in your own wheel:
+
+```python
+import os
+
+from batten.hosting.databricks.embedded import DatabricksBindings, job_main
+
+
+def bindings() -> DatabricksBindings:
+    os.environ["BATTEN_LEDGER_KEY"] = read_from_your_secret_scope()
+    return DatabricksBindings(hooks={"import": import_hook}, jobs_api=..., jobs_task=..., ...)
+
+
+def main() -> None:  # [project.scripts] my-job = "my_app.job:main"
+    job_main(bindings)
+```
+
+- Print the definitions with `batten-databricks job-definitions ... --entry-point my-app:my-job`
+  (the wheel's name, then the script's). List your wheel in the task template's libraries or
+  environment.
+- `bindings` takes nothing and is called after the `--setting` values are in the environment and the
+  workspace has said that the process is the bound service principal. The same function can serve
+  your App.
+- A release that declares jobs needs `jobs_api` and `jobs_task` in its bindings here too, as in the
+  App; a run without them is refused. With them a job function may start another declared job, as in
+  [a hook](#use-it-from-a-hook). An id that is not a declared job is refused with `unknown_job`. The
+  second run is started by the application's batch actor and runs as it. Derive its `run_key` from
+  the first run's (`call.key`), so that a retry starts it once. In Databricks the service principal
+  needs `CAN_MANAGE_RUN` on the job it starts.
+- The rules of the stock command hold: one declared function, as the application's batch actor and
+  never as a person, recorded before each effect and within the job's time limit. An embedded
+  deployment must have the durable audit record.
+
 **What the job's compute needs.** Serverless compute sets no environment variables, so
 `job-definitions` writes the approved values into the task's parameters as
 `--setting NAME=VALUE`: the environment SHA-256, the PostgreSQL resource, the audit directory
@@ -141,7 +176,7 @@ the service principal as the login. Add or replace one with `--setting` on `job-
 example `--setting BATTEN_LAKEBASE_CA_FILE=/etc/ssl/certs/ca-certificates.crt` on serverless.
 Anyone who can see a job can read its parameters, so a name that holds a secret is refused. A
 deployment that uses `BATTEN_DATABASE_URL` or the permission ledger's key therefore needs compute
-that sets those variables, not serverless.
+that sets those variables, not serverless, or an entry point of its own that reads them.
 
 The prepared worker also needs `node` on the path and the `pgserver-pg18` wheel. On serverless,
 list both in the job environment's `dependencies`: the PyPI package `nodejs-wheel` supplies
@@ -197,8 +232,8 @@ a person in its own tables. Do not build an `Actor` for the person to ask: that 
   declared schedule ran on serverless compute as their service principal, and Databricks fired the
   schedule itself. The service-principal identity carries an empty email; whether the generated
   hosted worker accepts that is unverified.
-- **Hooks on Databricks need operator bindings and the permission ledger** (see SD-002). The
-  `batten-databricks job` command takes no bindings, so it refuses a release that declares hooks.
+- **Hooks on Databricks need operator bindings and the permission ledger** (see SD-002). A job with
+  hooks starts from the application's own entry point, which has not run on a workspace.
 - **Owner confirmation of a schedule** (`confirmation_required`) is not built.
 - **Databricks schedules do not recheck access at firing**; they run as the job's own
   `run_as` principal. Pause the schedule to stop it.
