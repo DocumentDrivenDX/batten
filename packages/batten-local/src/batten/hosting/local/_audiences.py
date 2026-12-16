@@ -1,4 +1,4 @@
-"""The local host's realtime audiences, in a file of the data directory."""
+"""The file that keeps a local host's realtime audiences in its data directory."""
 
 from __future__ import annotations
 

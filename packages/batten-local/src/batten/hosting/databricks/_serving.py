@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from batten.capabilities import HostCapabilities
-from batten.contracts import HostConfig, HostServices
+from batten.contracts import Execution, HostConfig, HostServices
 from batten.hosting.local.artifacts import LocalObservations, warn_refused
 from batten.model import parse_aliases
 from batten.postgres import StoreFamily
 from batten.postgres.permissions import LedgerKeys
 from batten.runtime import Host, create_host
 from batten.umf_postgres.hosted import HostedConnection, connected
-from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 from starlette.routing import BaseRoute
 
 from ._agent_store import opened_agent_store
@@ -33,7 +32,7 @@ from ._capabilities import (
 from ._composition import hosted_composition
 from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment
-from ._stage import stage
+from ._stage import check_execution, entitlement_source, stage, stage_tables
 from ._stores import durable_audit, store_family, with_settings
 from .identity import DatabricksIdentities
 
@@ -114,6 +113,12 @@ class Running:
     capabilities: HostCapabilities | None
     purposes: frozenset[str]
 
+    async def drain(self) -> None:
+        """End every event stream and close the agents, which cancels a running turn."""
+        await end_streams(self.live)
+        if self.runtime is not None:
+            await self.runtime.aclose()
+
 
 def agent_routes(
     started: Running, identities: DatabricksIdentities, origin: str, path: str
@@ -145,17 +150,32 @@ class Serving:
         ledger_key: bytes | None,
         authors: tuple[str, ...],
         limits: Limits,
+        host_material: bytes | None = None,
     ) -> None:
+        if deployment.data.tables and host_material is None:
+            raise ValueError("serving UMF tables needs the host material")
+        self._material = host_material
         self.deployment, self.identities, self.limits = deployment, identities, limits
         self.bindings = effective_bindings(deployment, bindings, authors)
         check_bindings(deployment, self.bindings)
         check_agents(deployment, self.bindings)
+        self._own = None if self.bindings is None else self.bindings.execution
+        check_execution(deployment, self._own)
         if deployment.entitlements is not None and not identities.verifies_tokens:
             raise ValueError("entitlements need token verification to read groups")
         self._database, self._audit = database, audit
         self._keys = None if ledger_key is None else LedgerKeys(ledger_key)
         warn_refused(deployment.operation_names, deployment.grants)
         self._operations = deployment.operations
+
+    def _staged(
+        self, hosted: HostedConnection
+    ) -> AbstractContextManager[tuple[Execution, Path]]:
+        if self._material is not None and self.deployment.data.tables:
+            return stage_tables(
+                self.deployment, hosted, self.identities, self._material, self._own
+            )
+        return stage(self.deployment, hosted, self.identities.effective_people)
 
     @asynccontextmanager
     async def running(
@@ -165,8 +185,7 @@ class Serving:
         `recording` gets the audit log as soon as there is one. Nothing here migrates."""
         deployment, limits = self.deployment, self.limits
         hosted = connected(self._database)
-        people = self.identities.effective_people
-        with stage(deployment, hosted, people) as (provider, root):
+        with self._staged(hosted) as (provider, root):
             self._audit.mkdir(parents=True, exist_ok=True, mode=0o700)
             log = LocalObservations(
                 self._audit, deployment.artifact.id, timeout_ms=30_000
@@ -181,7 +200,10 @@ class Serving:
                         limits.store_connections,
                     ) as family,
                     opened_agent_store(
-                        deployment, hosted, limits.agent_connections
+                        deployment,
+                        hosted,
+                        limits.agent_connections,
+                        None if self.bindings is None else self.bindings.agents,
                     ) as agents,
                 ):
                     log.durable = durable_audit(deployment, family)
@@ -210,8 +232,8 @@ class Serving:
                             limits.timeout_seconds,
                         ),
                         HostServices(self.identities, log, execution, "owned"),
-                        worker_entitlements(
-                            deployment.entitlements, provider, self.identities.groups
+                        entitlement_source(
+                            deployment, provider, self.identities.groups
                         ),
                     )
                     gate.bind(host)

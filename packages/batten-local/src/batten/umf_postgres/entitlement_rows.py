@@ -39,7 +39,7 @@ def entitlement_rows(found: Sequence[Sequence[Any]]) -> list[EntitlementRow]:
 
 def batch_subjects(metadata: Mapping[str, Any], declared: bool) -> dict[str, str]:
     """The one batch identity of an installed application, and its native role. Nobody, when
-    the application declares no entitlements."""
+    the application `declared` nothing for it to do (entitlements or `batch_tables`)."""
     if not declared:
         return {}
     return {APPLICATION: metadata["bundle"]["configuration"]["batchRole"]}

@@ -124,11 +124,11 @@ dev = [
     { name = "grpcio", specifier = "==1.86.1" },
     { name = "hatchling", specifier = "==1.33.0" },
     { name = "httpx2", specifier = "==2.16.0" },
-    { name = "novirhiza-tether", extras = ["openai"], specifier = "==0.3.2" },
+    { name = "novirhiza-tether", extras = ["openai"], specifier = "==0.4.0" },
     { name = "opentelemetry-instrumentation-psycopg", specifier = "==0.66b2" },
     { name = "opentelemetry-proto", specifier = "==1.45.2" },
     { name = "opentelemetry-sdk", specifier = "==1.45.2" },
-    { name = "pgserver-pg18", specifier = "==18.6.1" },
+    { name = "pgserver-pg18", specifier = "==18.7.0" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.7" },
     { name = "psycopg-pool", specifier = "==3.3.3" },
     { name = "pydantic", specifier = "==2.14.2" },
@@ -137,9 +137,9 @@ dev = [
     { name = "ruff", specifier = "==0.17.3" },
     { name = "trustme", specifier = "==1.2.1" },
     { name = "ty", specifier = "==1.0.0" },
-    { name = "umf-access", specifier = "==0.10.19" },
-    { name = "umf-codegen", specifier = "==0.10.19" },
-    { name = "umf-core", specifier = "==0.10.19" },
+    { name = "umf-access", specifier = "==0.10.21" },
+    { name = "umf-codegen", specifier = "==0.10.21" },
+    { name = "umf-core", specifier = "==0.10.21" },
     { name = "umf-truss", specifier = "==0.0.58" },
     { name = "umf-weft", specifier = "==0.4.59" },
 ]
@@ -616,16 +616,16 @@ wheels = [
 
 [[package]]
 name = "novirhiza-tether"
-version = "0.3.2"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "pydantic" },
     { name = "pydantic-ai-slim" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/83/aa/28b33db492c816e6c0ffa120f98a3ecc89c1baec26432f0c4b82ce7584bd/novirhiza_tether-0.3.2.tar.gz", hash = "sha256:8ba2db8ab23ff7db2b8c2a82e7ae844b53fe3be28d153d08daa08bab08c42fb3", size = 1231518, upload-time = "2026-11-09T02:27:13.795Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/02/9d/385631494f434c52ebd1b6059a0871111b939a6f32ad73b280845b00fb24/novirhiza_tether-0.4.0.tar.gz", hash = "sha256:6583bb2b63f0487a2f8ada258d47a3cdb08821c9315ad81691231e8e601f26f5", size = 1498719, upload-time = "2026-12-16T01:05:08.9Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/35/40/7834ea8bf4d7f689f18e7071ba1f4d5ed1852248e6f2c8c18a96aa3a3edd/novirhiza_tether-0.3.2-py3-none-any.whl", hash = "sha256:3b2ed3e4a0be1ffb073173e3502e5146c1c4e725ccb71cf074956242e05972e5", size = 365898, upload-time = "2026-11-09T02:27:12.294Z" },
+    { url = "https://files.pythonhosted.org/packages/15/0a/e713f035494d7898aa5400896e517ffb51de02eca2b4fa0bad3bb13b3d68/novirhiza_tether-0.4.0-py3-none-any.whl", hash = "sha256:d1ff2885a303ab6ec1e351dcca9b6e9f80a90450df9c32a6343a6bafecc6e838", size = 408893, upload-time = "2026-12-16T01:05:07.332Z" },
 ]
 
 [package.optional-dependencies]
@@ -640,15 +640,15 @@ postgres = [
 
 [[package]]
 name = "novirhiza-tether-web-api"
-version = "0.3.2"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi" },
     { name = "novirhiza-tether" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4f/95/bac613c324076946e9df539a07fc1fac783c8d21ef16d759179ac26c4243/novirhiza_tether_web_api-0.3.2.tar.gz", hash = "sha256:c5782af367e9a537b90ab364db0c4a440815e99582ba4c559eec3afc91f321bc", size = 25400, upload-time = "2026-11-09T02:28:02.184Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ca/92/74e928637fb45518d43c0b111fec7ff5c49930f0311dab6976b8c924dfb1/novirhiza_tether_web_api-0.4.0.tar.gz", hash = "sha256:518f7fff5725e72312a9818fa86f3555f450090a75e4c822675e61d3097b5f9d", size = 25400, upload-time = "2026-12-16T01:06:20.079Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/23/85/472a2e82a9ad374369678e89a5b1d654e4e10223592a7832580855b3a9c8/novirhiza_tether_web_api-0.3.2-py3-none-any.whl", hash = "sha256:bf0312f3dbcdf48ec857cb33ec88148785104e277ca4c8240d650bda1faa536a", size = 34439, upload-time = "2026-11-09T02:28:01.034Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/b7/aecda896f665dec1a56cf5c7e8c6eaf6d704dc65eb054ff6b2007cf7b8a4/novirhiza_tether_web_api-0.4.0-py3-none-any.whl", hash = "sha256:c4c9203c020f3b05c70e72e674700edce64b6cd1002f7ac3b2a24eb24055ce38", size = 34439, upload-time = "2026-12-16T01:06:18.96Z" },
 ]
 
 [[package]]
@@ -704,10 +704,10 @@ postgres = [
 
 [package.metadata]
 requires-dist = [
-    { name = "novirhiza-tether", specifier = "==0.3.2" },
-    { name = "novirhiza-tether", extras = ["openai"], marker = "extra == 'openai'", specifier = "==0.3.2" },
-    { name = "novirhiza-tether", extras = ["postgres"], marker = "extra == 'postgres'", specifier = "==0.3.2" },
-    { name = "novirhiza-tether-web-api", specifier = "==0.3.2" },
+    { name = "novirhiza-tether", specifier = "==0.4.0" },
+    { name = "novirhiza-tether", extras = ["openai"], marker = "extra == 'openai'", specifier = "==0.4.0" },
+    { name = "novirhiza-tether", extras = ["postgres"], marker = "extra == 'postgres'", specifier = "==0.4.0" },
+    { name = "novirhiza-tether-web-api", specifier = "==0.4.0" },
     { name = "novirhyza-batten", editable = "packages/batten" },
 ]
 provides-extras = ["postgres", "openai"]
@@ -844,23 +844,23 @@ wheels = [
 
 [[package]]
 name = "pgserver-pg18"
-version = "18.6.1"
-source = { registry = "https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2" }
+version = "18.7.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fasteners" },
     { name = "platformdirs" },
     { name = "psutil" },
 ]
 wheels = [
-    { url = "https://github.com/DocumentDrivenDX/pgserver/releases/download/pg18.6-pgv0.8.6-r2/pgserver_pg18-18.6.1-cp311-cp311-macosx_14_0_arm64.whl" },
-    { url = "https://github.com/DocumentDrivenDX/pgserver/releases/download/pg18.6-pgv0.8.6-r2/pgserver_pg18-18.6.1-cp312-cp312-macosx_14_0_arm64.whl" },
-    { url = "https://github.com/DocumentDrivenDX/pgserver/releases/download/pg18.6-pgv0.8.6-r2/pgserver_pg18-18.6.1-cp313-cp313-macosx_14_0_arm64.whl" },
-    { url = "https://github.com/DocumentDrivenDX/pgserver/releases/download/pg18.6-pgv0.8.6-r2/pgserver_pg18-18.6.1-cp311-cp311-manylinux_2_17_aarch64.manylinux2014_aarch64.whl" },
-    { url = "https://github.com/DocumentDrivenDX/pgserver/releases/download/pg18.6-pgv0.8.6-r2/pgserver_pg18-18.6.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl" },
-    { url = "https://github.com/DocumentDrivenDX/pgserver/releases/download/pg18.6-pgv0.8.6-r2/pgserver_pg18-18.6.1-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl" },
-    { url = "https://github.com/DocumentDrivenDX/pgserver/releases/download/pg18.6-pgv0.8.6-r2/pgserver_pg18-18.6.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl" },
-    { url = "https://github.com/DocumentDrivenDX/pgserver/releases/download/pg18.6-pgv0.8.6-r2/pgserver_pg18-18.6.1-cp313-cp313-manylinux_2_17_aarch64.manylinux2014_aarch64.whl" },
-    { url = "https://github.com/DocumentDrivenDX/pgserver/releases/download/pg18.6-pgv0.8.6-r2/pgserver_pg18-18.6.1-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl" },
+    { url = "https://files.pythonhosted.org/packages/5a/c4/333e1a33bcccbff65aeda8c4815851ba6714247fc23679dfdba53a0410a9/pgserver_pg18-18.7.0-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:5c6afcc2db398ebeb3dbf9a4450f77ee2a045fd8578f1fbde57bbbb02abe7ab9", size = 10837794, upload-time = "2026-12-13T03:54:56.431Z" },
+    { url = "https://files.pythonhosted.org/packages/18/43/8d761a9f84b8513f85a41c658561bd5917f4e5fb6bcc6351e785f26e87a5/pgserver_pg18-18.7.0-cp311-cp311-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:720611381d1da2315c9f39168e283865a4d3dfa8d3afd7e07e712d0c8156f04b", size = 12446195, upload-time = "2026-12-13T03:54:58.564Z" },
+    { url = "https://files.pythonhosted.org/packages/82/7d/243a955f8b1dbe65328f056f11ee57326046a4d2e303a53641df7be82650/pgserver_pg18-18.7.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9b80e0234a93ef6993cc0e3c3024692310ec072ff51ff771ebd6d406fbcc3218", size = 12513299, upload-time = "2026-12-13T03:55:01.063Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/22/4207680841e7bedea5add57d3020b3b06d14150d1ab234c23dfcdbe99cd7/pgserver_pg18-18.7.0-cp312-cp312-macosx_14_0_arm64.whl", hash = "sha256:cefb24c46216f07ba47ff192e6f67637465044a2c0a11e29d6b4948dd9035733", size = 10837812, upload-time = "2026-12-13T03:55:03.41Z" },
+    { url = "https://files.pythonhosted.org/packages/55/66/8c6d5bbc870000e9d5f91b59ed646d29e4955e7dc5c31c26d5e070dda84b/pgserver_pg18-18.7.0-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:65fb9f583c11683ab032131c3324a206d15147543c867960965c6ecb738dce1c", size = 12446412, upload-time = "2026-12-13T03:55:05.75Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/4e/47d11c79357927f57cab0adf06adb3b8c1080db74c39fba5cf2d7fa18176/pgserver_pg18-18.7.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f5692f44a8a913fdbda18d41367d84bc243e47f7bdf7d9d918ac85c6b06cd82d", size = 12513502, upload-time = "2026-12-13T03:55:08.348Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/11/e2d56d5a69cc7fa79c24620cfe9d419a56d5bada74f6c1f2f883f0fe4ec0/pgserver_pg18-18.7.0-cp313-cp313-macosx_14_0_arm64.whl", hash = "sha256:94f7aed78e7698e5aa65da3526e0f3b7e3a53562004c86789d93c603344eb2f4", size = 10837811, upload-time = "2026-12-13T03:55:10.636Z" },
+    { url = "https://files.pythonhosted.org/packages/76/2a/1b6eafb11c45710babb0e74173effed93abf91a1e411dbd5864e54efdc1c/pgserver_pg18-18.7.0-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:5d4c83ecfd1ac3acb7a07c4223e80deee6b6dc974e46a24fd569de08871f7d74", size = 12446408, upload-time = "2026-12-13T03:55:12.862Z" },
+    { url = "https://files.pythonhosted.org/packages/07/b1/b35055ea2321abd3146260d2b6b6e5dc88e8bbe588892275347f84f31ed5/pgserver_pg18-18.7.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:800ca95850711a5c654380d0ccf177447ed47504c843ef6d74bd5fdb87e2c732", size = 12513493, upload-time = "2026-12-13T03:55:15.203Z" },
 ]
 
 [[package]]
@@ -1481,42 +1481,42 @@ wheels = [
 
 [[package]]
 name = "umf-access"
-version = "0.10.19"
+version = "0.10.21"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "typing-extensions" },
     { name = "umf-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/09/bb/ca60569f8e9588f54c10c43d79a935538156a6c8a08b8d83368ad2c81f72/umf_access-0.10.19.tar.gz", hash = "sha256:48ec903e2fb8ea40ca148e542f9f6c65f38480687d068c0cd27450204fae1f77", size = 596141, upload-time = "2026-12-13T02:45:15.618Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/83/75/9b5cabe38dd3e230adc1a84dff6426996351e84db5ef843b87c84f6d4d4a/umf_access-0.10.21.tar.gz", hash = "sha256:ad975eb84c4fba9bdc2236aeb6f37cef0ca8aa6e5b64c66dc020723c9fa6ba7d", size = 601022, upload-time = "2026-12-16T05:03:38.643Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bf/fb/9a08e9f6a361033e3f2b4f61121db318322146108f67f3735370b5b93308/umf_access-0.10.19-py3-none-any.whl", hash = "sha256:5a70287c11caca76ad4def966232d111d0c13ae985723930309a0b203ab28df1", size = 689251, upload-time = "2026-12-13T02:45:14.089Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/55/2c81a8a34a9c51d752c15c036751e0925b8cdac89a83a865349252f8bdf6/umf_access-0.10.21-py3-none-any.whl", hash = "sha256:374636c2610cbbcbba46b4f0632cd27dbb4717d4531d8e4ab388e49a1de0faac", size = 694689, upload-time = "2026-12-16T05:03:37.08Z" },
 ]
 
 [[package]]
 name = "umf-codegen"
-version = "0.10.19"
+version = "0.10.21"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "umf-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/32/28/b71596300e01a57745d86e2d4e7a44647e2f211f939aae22940d2f907faa/umf_codegen-0.10.19.tar.gz", hash = "sha256:67f4db8851930d1bb1a735c8c47a54fd120a864a380b2189cb746c1e4ab0cf04", size = 54134, upload-time = "2026-12-13T02:45:05.85Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d7/08/3a9cd280f493e02bfa1e122f0da47728b43f927c546dbd986227676939c8/umf_codegen-0.10.21.tar.gz", hash = "sha256:cd0a6410106aecea92eddc32df45d1f2ad12088c39e551395d0125ecbc2c89fb", size = 54151, upload-time = "2026-12-16T05:02:39.071Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/39/7f/347a5cd9d6934d96708ebdb64b049b075dac73dad1569d04b26da891b6d2/umf_codegen-0.10.19-py3-none-any.whl", hash = "sha256:cefa881a15d4f03157fcd7398a4f829a4deeffb8c95536617551816b8d314caa", size = 67281, upload-time = "2026-12-13T02:45:04.81Z" },
+    { url = "https://files.pythonhosted.org/packages/74/9d/ef97eb21826f02231c11877a8a82ae05669bb592b77fa0dc09cc51fb9cc9/umf_codegen-0.10.21-py3-none-any.whl", hash = "sha256:7e464c264c80e57c7893c9fb04993f817fb3cf1a8d944e9eaf67006df862c03b", size = 67282, upload-time = "2026-12-16T05:02:37.903Z" },
 ]
 
 [[package]]
 name = "umf-core"
-version = "0.10.19"
+version = "0.10.21"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a9/bc/5514301547ba3a82a48e2213604a97b56899c6f8aeaf5f27b5f2b1c36e78/umf_core-0.10.19.tar.gz", hash = "sha256:469cb8aad3ab460fb07227a6cfb77b62bca43590a43746ef3906fa33095ce2c4", size = 8985292, upload-time = "2026-12-13T02:45:27.21Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8a/9c/2b1c8f161ea07a0620cf3b6927416be3370ca4849682ffd12166d64ab032/umf_core-0.10.21.tar.gz", hash = "sha256:b4a36467130e7790f1435cac68f433b227f2452eb44588c7c3f555063280b666", size = 9038772, upload-time = "2026-12-16T05:01:43.765Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/15/18/fa052761414d71f208d5538dc301a02b54cc096772754e65895c9ddd72d2/umf_core-0.10.19-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:37095f51afe894a06c4866561bf3cb6e9d1a698e004d07518833c4f528612434", size = 32023091, upload-time = "2026-12-13T02:45:17.297Z" },
-    { url = "https://files.pythonhosted.org/packages/9b/88/40932eb40e0c43c801bf367a0b5601ea9b8021c9e63c15931e9e588db70e/umf_core-0.10.19-cp311-abi3-manylinux_2_34_aarch64.whl", hash = "sha256:8029568d01254f9a389289a30abc15c49200fe1d386f0adf847569b5a0c59772", size = 32871527, upload-time = "2026-12-13T02:45:21.099Z" },
-    { url = "https://files.pythonhosted.org/packages/0d/9e/a1774a4f59c80649091b98293cac45f6ea590dcd7bed941550d58535c224/umf_core-0.10.19-cp311-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:c0674053e4684830e0fc289ee4778ca8ebe457a412c9af7584c6f02bd6aac3e8", size = 35677159, upload-time = "2026-12-13T02:45:24.58Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/bb/ca53140264b49bc02740797e14439b6e475ccf8ab5952af30acd38aaa878/umf_core-0.10.21-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:65cb99e004a6a7a2f0d58a182158016ee3df8b636f0555fdceee765be6d64cee", size = 32157664, upload-time = "2026-12-16T05:01:34.265Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/6c/820f796215010516c08d03ac890d3dfb65ab029bc4886855778adcead7a4/umf_core-0.10.21-cp311-abi3-manylinux_2_34_aarch64.whl", hash = "sha256:9507c563ac3db3a57b0b29149cd75d612a6f4e1e9710e3ccafda5ba913c457ac", size = 33036082, upload-time = "2026-12-16T05:01:38.01Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/67/549876950469492272316b9fe079220930165d43daa9b8214ab5acceee8b/umf_core-0.10.21-cp311-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:5f89ba99ce4f85e94c3de97b194036d7881cb965c19ea27cc66247dbd753c27f", size = 35767575, upload-time = "2026-12-16T05:01:41.307Z" },
 ]
 
 [[package]]

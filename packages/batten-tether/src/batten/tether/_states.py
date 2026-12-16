@@ -17,8 +17,9 @@ from dataclasses import asdict, dataclass
 
 from batten.agent import AgentDeclaration, StateSpec
 from batten.contracts import Actor as HostActor
-from batten.contracts import Operation, OperationCall, OperationOutcome
+from batten.contracts import Operation, OperationOutcome
 
+from ._reads import Query, Reader
 from ._tools import InvokingHost
 
 
@@ -43,7 +44,7 @@ class FactContext:
     actor: HostActor
     session_id: str
     held: Mapping[str, tuple[str, ...]]
-    _query: Callable[[str, Mapping[str, object]], Awaitable[OperationOutcome]]
+    _query: Query
 
     async def query(
         self, operation: str, inputs: Mapping[str, object] | None = None
@@ -70,8 +71,8 @@ class States:
         facts: Mapping[str, Fact],
         timeout_seconds: float,
     ) -> None:
-        self._host, self._facts, self._timeout = host, dict(facts), timeout_seconds
-        self._reads = frozenset(op.id for op in operations if not op.mutation)
+        self._facts, self._timeout = dict(facts), timeout_seconds
+        self._reader = Reader(host, operations)
 
     def _context(
         self, actor: HostActor, session_id: str, held: Mapping[str, tuple[str, ...]]
@@ -79,11 +80,7 @@ class States:
         async def query(
             operation: str, inputs: Mapping[str, object]
         ) -> OperationOutcome:
-            if operation not in self._reads:
-                raise StateUnavailable("query_not_read_only")
-            return await self._host.invoke_scoped(
-                OperationCall(operation, inputs, actor)
-            )
+            return await self._reader.read(actor, operation, inputs)
 
         return FactContext(actor, session_id, dict(held), query)
 

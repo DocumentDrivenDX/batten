@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import math
 import shutil
 import uuid
 from collections.abc import Callable, Mapping
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -19,6 +19,7 @@ from batten.asgi import (
     transfer_route,
 )
 from batten.capabilities import (
+    BatchTablesBindingConfig,
     BrowserBindingConfig,
     EgressBinding,
     GovernedBindingConfig,
@@ -55,6 +56,7 @@ from batten.realtime.sse import audit_to, events_route
 from batten.runtime import create_host
 from batten.storage import StorageProvider
 from batten.tables import TablePort
+from batten.tables.batch import parse_batch_tables
 from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initialize
 from starlette.applications import Starlette
 from starlette.routing import BaseRoute
@@ -68,7 +70,8 @@ from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
 from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
-from ._server import ReadyServer
+from ._server import GRACE_SECONDS, Drain, ReadyServer
+from ._settings import LocalSettings
 from .graphql import GraphqlExposure, GraphqlOperation
 
 if TYPE_CHECKING:
@@ -114,48 +117,6 @@ class LocalApplication:
     agent_schema: str | None = None
 
 
-@dataclass(frozen=True)
-class LocalSettings:
-    data: Path
-    port: int
-    max_concurrency: int
-    timeout_seconds: float
-    max_body_bytes: int
-    max_sessions: int
-    session_ttl_seconds: float
-    max_operation_seconds: float | None = None
-
-    def __post_init__(self) -> None:
-        if any(
-            type(value) is not int
-            for value in (
-                self.port,
-                self.max_concurrency,
-                self.max_body_bytes,
-                self.max_sessions,
-            )
-        ):
-            raise ValueError("integer local limits required")
-        if any(
-            type(value) not in (int, float) or not math.isfinite(value)
-            for value in (self.timeout_seconds, self.session_ttl_seconds)
-        ):
-            raise ValueError("finite local deadlines required")
-        if not self.data.is_absolute() or not 1024 <= self.port <= 65535:
-            raise ValueError("absolute local data path and unprivileged port required")
-        if (
-            min(
-                self.max_concurrency,
-                self.timeout_seconds,
-                self.max_body_bytes,
-                self.max_sessions,
-                self.session_ttl_seconds,
-            )
-            <= 0
-        ):
-            raise ValueError("explicit positive local limits required")
-
-
 class LocalRuntime:
     def __init__(self, application: LocalApplication, settings: LocalSettings):
         if (
@@ -183,11 +144,14 @@ class LocalRuntime:
             application.artifact.id,
             timeout_ms=int(settings.timeout_seconds * 1000),
         )
+        declared = application.capability_settings.get("batch_tables")
+        batch = None if declared is None else parse_batch_tables(declared)
         self.tables = LocalTables(
             settings.data,
             application.model,
             self.identities,
             self.observations.provider,
+            batch,
             entitlements=self._entitled is not None,
         )
         self._agents = (
@@ -224,6 +188,7 @@ class LocalRuntime:
                 permissions=application.permissions,
                 browser=self._browser_binding(),
                 storage=application.storage,
+                batch_tables=BatchTablesBindingConfig(self.tables.batch),
             ),
             execution,
             application.hooks,
@@ -243,6 +208,7 @@ class LocalRuntime:
                 settings.timeout_seconds,
                 pins,
                 settings.max_operation_seconds,
+                settings.max_job_seconds,
             ),
             HostServices(self.identities, self.observations, execution, "owned"),
             self._entitlements(),
@@ -250,6 +216,7 @@ class LocalRuntime:
         gate.bind(self.host)
         self.jobs = self._build_jobs()
         self._mounted: list[BaseRoute] = []
+        self._drains: list[Drain] = []
 
     def _entitlements(self) -> EntitlementSource | None:
         """The declared entitlements, with rows from the application's own tables and the
@@ -267,10 +234,14 @@ class LocalRuntime:
             },
         )
 
-    def mount(self, *routes: BaseRoute) -> None:
+    def mount(self, *routes: BaseRoute, drain: Drain | None = None) -> None:
         """Add routes to the application's app before it is built, for example the agent API
-        a `batten.tether.AgentRuntime` serves (`mount_api`). The caller owns their lifetime."""
+        a `batten.tether.AgentRuntime` serves (`mount_api`). The caller owns their lifetime.
+        `drain`, safe to call twice, ends their event streams before the host waits for open
+        connections: for an agent API, the runtime's `aclose`, which cancels its turns."""
         self._mounted.extend(routes)
+        if drain is not None:
+            self._drains.append(drain)
 
     def _browser_binding(self) -> BrowserBindingConfig | None:
         """Chromium configuration is verified against its pin and attested here, so the host
@@ -465,24 +436,36 @@ class LocalRuntime:
                 proxy_headers=False,
                 access_log=False,
                 log_level="warning",
+                timeout_graceful_shutdown=GRACE_SECONDS,
             ),
-            None if self._broker is None else self._broker.aclose,
+            self.drain,
         )
         await server.serve()
 
+    async def drain(self) -> None:
+        """End the realtime streams, then what each mount gave as its `drain`. Each one runs,
+        also when another has failed."""
+        async with AsyncExitStack() as ends:
+            for drain in reversed(self._drains):
+                ends.push_async_callback(drain)
+            if self._broker is not None:
+                await self._broker.aclose()
+
     async def aclose(self) -> None:
-        if self._broker is not None:
-            await self._broker.aclose()  # open streams end before the host drains
-        if self.jobs is not None:
-            await self.jobs.aclose()
-        report = await self.host.aclose()
-        if report.state != "closed":
-            raise RuntimeError("local host still draining; resources retained")
-        await self._close_storage()
-        if self._agents is not None:
-            await self._agents.aclose()
-        await self.tables.aclose()
-        await self.observations.aclose()
+        """Close everything, then raise what a mount's `drain` raised."""
+        try:
+            await self.drain()  # open streams end before the host drains
+        finally:
+            if self.jobs is not None:
+                await self.jobs.aclose()
+            report = await self.host.aclose()
+            if report.state != "closed":
+                raise RuntimeError("local host still draining; resources retained")
+            await self._close_storage()
+            if self._agents is not None:
+                await self._agents.aclose()
+            await self.tables.aclose()
+            await self.observations.aclose()
 
 
 __all__ = [

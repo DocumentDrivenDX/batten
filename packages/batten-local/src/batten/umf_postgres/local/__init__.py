@@ -13,8 +13,10 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 import psycopg
 from batten.contracts import Identity
 from batten.entitlements import EntitlementRow
+from batten.tables.batch import BatchDeclaration
 from batten.umf_postgres import NativeBinding, UmfTableProvider, create_umf_provider
-from batten.umf_postgres.entitlement_rows import batch_subjects, read_as_batch
+from batten.umf_postgres.batch import UmfBatchTables
+from batten.umf_postgres.entitlement_rows import read_as_batch
 from opentelemetry.trace import TracerProvider
 from pgserver.postgres_server import get_server
 from psycopg import sql
@@ -81,6 +83,7 @@ class LocalTables:
         model: Path,
         authority: Identity,
         tracer_provider: TracerProvider | None = None,
+        batch: BatchDeclaration | None = None,
         *,
         entitlements: bool = False,
     ):
@@ -90,7 +93,8 @@ class LocalTables:
         self._session: AsyncSession | None = None
         self._entitled = entitlements
         self.metadata: dict[str, Any] = {}
-        self.provider = create_umf_provider(self._native, authority)
+        self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
+        self.provider = create_umf_provider(self._native, authority, self.batch.writes)
 
     async def open(self) -> None:
         from umf_access.unified import SessionIdentity, observe_table_head_async
@@ -168,7 +172,7 @@ class LocalTables:
         metadata = self.metadata
         settings = SessionPolicy(
             metadata["people"],
-            batch_subjects(metadata, self._entitled),
+            self.batch.registry(metadata, self._entitled),
             metadata["bundle"]["configuration"]["schema"],
             catalog_only=True,
         )
@@ -177,7 +181,7 @@ class LocalTables:
         material = (self.data / "host-material.bin").read_bytes()
         if len(material) != 64:
             raise ValueError("invalid local host material")
-        return cast(
+        native = cast(
             NativeBinding,
             NativeTableBinding(
                 session,
@@ -188,11 +192,15 @@ class LocalTables:
                 outcome_secret=material[32:],
             ),
         )
+        self.batch.bind(native)
+        return native
 
     async def entitlement_rows(
         self, table: str, subjects: Collection[str], ids: Collection[str]
     ) -> list[EntitlementRow]:
         """Rows of the application's entitlement record, read as its batch role."""
+        if not self._entitled:  # the batch role may be there for `batch_tables` alone
+            raise RuntimeError("the application declares no entitlements")
         return await read_as_batch(self._session, self.metadata, table, subjects, ids)
 
     @property
@@ -200,6 +208,7 @@ class LocalTables:
         return {role: subject for subject, role in self.metadata["people"].items()}
 
     async def aclose(self) -> None:
+        self.batch.bind(None)
         await self.provider.aclose()
         if self.server is not None:
             await settled(self.server.cleanup)

@@ -7,7 +7,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from batten.contracts import Actor, Operation, OperationOutcome, Resource
-from batten.entitlements import Decision, EntitlementRow, parse_entitlements
+from batten.entitlements import (
+    Decision,
+    EntitlementRow,
+    Entitlements,
+    parse_entitlements,
+)
 from batten.entitlements._values import check_operations
 from entitled import ADA, OPERATIONS, SETTINGS, Application, row
 
@@ -94,6 +99,31 @@ async def test_an_unreadable_record_reads_like_an_absent_one() -> None:
     app.hidden.add(("ada", "one"))
     hidden, absent = await decide(app), await decide(app, id="none")
     assert hidden == absent == Decision(False, "not_entitled")
+
+
+async def test_an_unreadable_parent_refuses_unless_it_is_the_top() -> None:
+    """What is above an unreadable folder may exclude the person. Nothing is above a
+    workspace, so it is not read."""
+    settings = {
+        "kinds": [
+            {"id": "workspace", "resolve": "locate"},
+            {"id": "folder", "parent": "workspace", "resolve": "locate"},
+            {"id": "item", "parent": "folder", "resolve": "locate"},
+        ],
+        "actions": ["change"],
+    }
+    app = Application(row("ada", "item", "*"))
+    app.parents |= {"one": "F", "F": "A", "A": None}
+    entitlements = Entitlements(
+        app.source(settings), {o.id: o for o in OPERATIONS}, app.invoke
+    )
+    app.hidden = {("ada", "A")}
+    assert (await entitlements.decide(ADA, "change", "item", "one")).allowed
+    assert app.resolved == [("ada", "one"), ("ada", "F")]
+    app.hidden = {("ada", "F")}
+    assert await entitlements.decide(ADA, "change", "item", "one") == Decision(
+        False, "not_entitled"
+    )
 
 
 async def test_an_id_the_record_does_not_spell_that_way_is_refused() -> None:

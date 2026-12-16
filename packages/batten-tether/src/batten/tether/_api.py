@@ -5,6 +5,7 @@ actor the host's gate already resolved, and the host's exact origin."""
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Callable
@@ -13,10 +14,12 @@ from typing import TYPE_CHECKING
 from batten.contracts import Actor as HostActor
 from starlette.requests import Request
 from starlette.routing import Mount
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from tether_web_api import ApiFailure, ApiSettings, Authenticator, create_api
 
-from tether.client import Actor
+from tether.client import Actor, ExecutionDenied
 
+from ._follow import UNRECORDED, streaming
 from ._identity import Token, tether_actor
 from ._runtime import AgentRuntime
 from ._turns import Lend, lending
@@ -29,6 +32,12 @@ RECOVERY_SECONDS = 30.0
 
 Resolve = Callable[[Request], HostActor | None]
 Roles = Callable[[HostActor], frozenset[str]]
+FAILED = (
+    b"event: stream_failed\n"
+    b'data: {"type":"stream_failed","reason":"audit_unavailable"}\n\n'
+)
+"""The last event of a stream that stopped because a row could not be written. Batten adds it, as
+Tether ends every stream in the same quiet way. It holds nothing of the session."""
 
 
 class HostAuthenticator:
@@ -108,4 +117,51 @@ def mount_api(
         else _Recovering(authenticator, store),
         settings=ApiSettings(api_prefix=prefix, allowed_origins=(origin,)),
     )
-    return Mount(path, app=api)
+
+    async def served(scope: Scope, receive: Receive, send: Send) -> None:
+        # Tether's event route reads the session again for every event it sends.
+        # The whole path is compared, as another route's parameter may end the same way.
+        events = f"{scope.get('root_path', '')}{prefix}/events"
+        if scope["type"] == "http" and scope["path"] == events:
+            await _follow(api, scope, receive, send)
+        else:
+            await api(scope, receive, send)
+
+    return Mount(path, app=served)
+
+
+async def _follow(api: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+    """Tether asks its last gate for an event and then sends it, so the event's row is written
+    here, between the two."""
+    with streaming() as stream:
+
+        async def recorded(message: Message) -> None:
+            if message["type"] == "http.response.body":
+                event = _event(message.get("body", b""))
+                if event is not None:
+                    await stream.sent(*event)
+                elif stream.unrecorded:  # the opening row failed
+                    raise ExecutionDenied(UNRECORDED)
+            await send(message)
+
+        try:
+            await api(scope, receive, recorded)
+        except Exception:
+            if not stream.unrecorded:
+                raise
+            await send({
+                "type": "http.response.body",
+                "body": FAILED,
+                "more_body": False,
+            })
+
+
+def _event(body: bytes) -> tuple[str, str | None] | None:
+    """The name and session of the one event Tether puts in a part of the body. A heartbeat is
+    a comment, not an event: its gates are asked and it has no row."""
+    if not body.startswith(b"event: "):
+        return None
+    lines = body.decode().split("\n")
+    data = json.loads(next(x for x in lines if x.startswith("data: "))[6:])
+    session = data.get("session_id") or data.get("summary", {}).get("id")
+    return lines[0].removeprefix("event: "), session
