@@ -71,6 +71,14 @@ async def _ask(attributes: Attributes, call: AgentCall) -> dict[str, object]:
     return dict(await attributes(call))
 
 
+def joined(facts: AuditFacts, known: AuditFacts | None) -> AuditFacts:
+    """`facts` with the slots the binding itself sets, which win."""
+    if known is not None:
+        facts.attributes = {**facts.attributes, **known.attributes}
+        facts.omitted = (*facts.omitted, *known.omitted)
+    return facts
+
+
 def undescribed() -> AuditFacts:
     return call_facts(((UNKNOWN, UNKNOWN),), {})
 

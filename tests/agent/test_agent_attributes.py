@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from agent_support import (
@@ -19,11 +19,26 @@ from agent_support import (
     desk_host,
 )
 from approval_desk.agent import SETTINGS
-from batten.contracts import Actor, audit_facts
+from batten.contracts import Actor, AuditFacts, audit_facts, audited
 from batten.tether import AgentCall, Attributes, FactContext, ObservationsAudit
 from batten.tether import _audit as audit_module
+from entitled import ADA
 from test_agent_sessions import ALEX, SAM, SECRET, call, denying, final
-from tether.client import AuditContext, ExecutionLimits
+from test_session_entitlements import (
+    AGENT,
+    GATE,
+    REFUSAL,
+    ResourceFrames,
+    World,
+    change,
+)
+from test_session_entitlements import A as HELD_A
+from tether.client import (
+    AuditContext,
+    ExecutionDenied,
+    ExecutionLimits,
+    ModelResponse,
+)
 from tether.models.testing import ScriptedModel
 
 KNOWN = {"area": "A-1", "revision": 3}
@@ -286,6 +301,96 @@ async def test_starting_a_session_about_a_resource_is_described_and_never_refuse
     assert started[2:] == expected
     assert AgentCall(ALEX, "desk-assistant", session, None) in asked
     assert "W-1" not in repr(asked) + repr(frames.items)
+
+
+def entitled(lookup: str, *script: ModelResponse) -> tuple[World, Described]:
+    """A host with entitlements, whose lookup answers, fails, or outlasts a gate's limit."""
+
+    async def attributes(asked: AgentCall) -> Mapping[str, object]:
+        # `resource_id` is the binding's own slot on a refusal: the application cannot hide it.
+        return {**KNOWN, "resource_id": "mine"}
+
+    world, frames, config = World(*script), Described(), binding()
+    world.frames = cast(ResourceFrames, frames)
+    world.attributes = {"known": attributes, "broken": broken, "slow": slow}[lookup]
+    world.config = replace(
+        config,
+        fact_timeout_seconds=1.0,
+        client_limits=config.client_limits.model_copy(
+            update={"read_timeout_seconds": 0.5}
+        ),
+    )
+    return world, frames
+
+
+@pytest.mark.parametrize("lookup", ["known", "broken", "slow"])
+async def test_an_entitlement_refusal_at_dispatch_keeps_its_resource_and_attributes(
+    lookup: str,
+) -> None:
+    world, frames = entitled(lookup, change("two"), change("one"))
+    assert await world.turn() == "final"
+    assert world.told() == "x.batten.denied" and world.changed == ["one"]
+    (refusal,) = [f for f in frames.agent() if f[0] == REFUSAL]
+    resource = {
+        "resource_kind": "item",
+        "resource_action": "change",
+        "resource_id": "two",
+    }
+    assert refusal[1:] == (
+        "outside_scope tool=change",
+        {**KNOWN, **resource} if lookup == "known" else resource,
+        () if lookup == "known" else ("attributes",),
+    )
+
+
+@pytest.mark.parametrize("lookup", ["known", "broken", "slow"])
+async def test_an_entitlement_refusal_at_a_gate_keeps_its_resource_and_attributes(
+    lookup: str,
+) -> None:
+    """A slow lookup takes longer than Tether gives the gate, and the refusal stays a refusal."""
+    world, frames = entitled(lookup)
+    async with world.open() as runtime:
+        session = await runtime.start_session(ADA, AGENT, HELD_A)
+        world.revoke()
+        with pytest.raises(ExecutionDenied, match="policy_denied"):
+            await runtime.client(ADA).send(session, SECRET)
+    (refusal,) = [f for f in frames.agent() if f[0] == GATE]
+    resource = {
+        "resource_kind": "workspace",
+        "resource_action": "read",
+        "resource_id": "A",
+    }
+    assert refusal[1:] == (
+        "not_entitled gate=read_session",
+        {**KNOWN, **resource} if lookup == "known" else resource,
+        () if lookup == "known" else ("attributes",),
+    )
+    assert frames.of(GATE)[0][2] == session
+
+
+async def test_a_turn_started_inside_another_call_takes_none_of_its_attributes() -> (
+    None
+):
+    """A turn runs in a copy of the context it was started in, so the facts of the call around
+    it reach the hook that refuses. The application refuses the second call."""
+    world, frames = entitled("known", change("two"), change("one"))
+    world.on_hook = lambda asked: asked.action != "dispatch"
+    with audited(AuditFacts({"outer": "theirs"}, ("outer_omitted",))):
+        assert await world.turn() == "final"
+    assert [f[0] for f in frames.agent()].count(REFUSAL) == 2
+    for _, _, found, omitted in frames.agent():
+        assert "outer" not in found and omitted == ()
+
+
+async def test_a_refused_start_names_its_resource_and_asks_for_no_attributes() -> None:
+    """There is no session yet to describe."""
+    world, frames = entitled("known")
+    world.revoke()
+    async with world.open() as runtime:
+        with pytest.raises(ExecutionDenied, match="policy_denied"):
+            await runtime.start_session(ADA, AGENT, HELD_A)
+    (refusal,) = [f for f in frames.agent() if f[0] == GATE]
+    assert refusal[2]["resource_id"] == "A" and "area" not in refusal[2]
 
 
 def record(n: int) -> dict[str, Any]:

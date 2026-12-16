@@ -13,17 +13,18 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 
 from batten.contracts import Actor as HostActor
-from batten.contracts import audited
+from batten.contracts import AuditFacts
 
 from tether.client import AuthzRequest, Decision
 
 from ._entitlements import SessionEntitlements
 from ._follow import reuse_for
 from ._identity import HostCredential, host_credential
-from ._model import Capture
 from ._session import HeldScopes, session_of
 
 Guard = Callable[[str], Awaitable[bool]]
+# Writes a refused gate's frame: actor, resource, session, status, the refused resource.
+RefusalFrame = Callable[[HostActor, str, str | None, str, AuditFacts], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -88,11 +89,11 @@ class BattenPolicy:
         authorize: Authorize | None = None,
         scopes: HeldScopes | None = None,
         entitlements: SessionEntitlements | None = None,
-        capture: Capture | None = None,
+        refusal: RefusalFrame | None = None,
     ) -> None:
         self._actors, self._guard, self._authorize = actors, guard, authorize
         self._scopes = scopes or HeldScopes()
-        self._entitlements, self._capture = entitlements, capture
+        self._entitlements, self._refusal = entitlements, refusal
 
     async def authorize(self, request: AuthzRequest) -> Decision:
         credential = host_credential(request.actor)
@@ -125,15 +126,11 @@ class BattenPolicy:
                 actor, held, session_id or "", reuse_for(request)
             )
             if refused is not None:
-                if self._capture is not None:
-                    with audited(refused.facts):
-                        await self._capture.capture(
-                            actor,
-                            "agent:refusal:unknown",  # the request names no agent
-                            session_id or request.resource,
-                            f"{refused.reason} gate={request.action}",
-                            False,
-                        )
+                if self._refusal is not None:
+                    status = f"{refused.reason} gate={request.action}"
+                    await self._refusal(
+                        actor, request.resource, session_id, status, refused.facts
+                    )
                 return "policy_unavailable" if refused.unavailable else "policy_denied"
         if self._authorize is None:
             return None

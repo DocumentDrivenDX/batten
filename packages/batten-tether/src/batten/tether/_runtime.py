@@ -152,7 +152,9 @@ class AgentRuntime:
             operations={(a.id, t.name): t.operation for a in agents for t in a.tools},
         )
         scopes = HeldScopes()
-        policy = BattenPolicy(actors, guard, authorize, scopes, entitlements, capture)
+        policy = BattenPolicy(
+            actors, guard, authorize, scopes, entitlements, audit.refused
+        )
         storage = binding.storage if binding.storage is not None else VolatileSettings()
         settings_ = ClientSettings(
             model=AliasModel(
