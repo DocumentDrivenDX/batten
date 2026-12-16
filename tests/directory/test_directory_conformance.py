@@ -285,7 +285,8 @@ async def test_a_person_without_rights_sees_nobody_else(kit: Kit) -> None:
         except DirectoryError as error:
             assert error.code == "permission_denied"
         else:
-            assert answer is None or set(ids(answer)) <= mine
+            shown = answer.items if hasattr(answer, "items") else [answer]
+            assert {one.id for one in shown if one is not None} <= mine
 
 
 async def test_absent_and_hidden_people_read_the_same(kit: Kit) -> None:

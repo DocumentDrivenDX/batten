@@ -1399,7 +1399,7 @@
       ],
       "gaps": [
         "No Databricks provider exists; it waits for a workspace check (SD-028 section 8)",
-        "No host binds a directory yet: the local host and the Databricks hosts refuse to start an application that declares one",
+        "The provider listed as local is for tests. No host binds a directory yet: the local host and the Databricks hosts refuse to start an application that declares one",
         "Reached from Python hooks only, not from TypeScript hooks"
       ],
       "interface": {

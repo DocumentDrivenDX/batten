@@ -101,10 +101,11 @@ def test_hooks_need_a_prepared_worker() -> None:
         _archive_contents(archive({**plain, "hooks/save.mjs": b"x"}))
 
 
-def test_capabilities_the_bundled_host_cannot_bind_are_refused() -> None:
-    files = {"capabilities.json": json.dumps({"model": []}).encode()}
+@pytest.mark.parametrize("name", ["model", "directory"])
+def test_capabilities_the_bundled_host_cannot_bind_are_refused(name: str) -> None:
+    files = {"capabilities.json": json.dumps({name: []}).encode()}
     with pytest.raises(
-        ValueError, match="cannot bind declared capabilities yet: model"
+        ValueError, match=f"cannot bind declared capabilities yet: {name}"
     ):
         BundleCapabilities.read(files, {})
 

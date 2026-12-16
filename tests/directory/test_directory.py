@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from pathlib import Path
 from typing import Any
@@ -57,7 +58,10 @@ def test_a_host_without_a_directory_refuses_an_application_that_declares_one() -
 
 
 async def test_a_late_directory_is_unavailable() -> None:
+    """Even when its answer, which comes too late, is a good one."""
     kit = memory()
+    directory = MemoryIdentityDirectory(PEOPLE, GROUPS)
+    assert inspect.signature(IdentityDirectory).parameters["deadline"].default == 5.0
 
     class Allowed:
         async def check(self, operation: str) -> None: ...
@@ -65,12 +69,51 @@ async def test_a_late_directory_is_unavailable() -> None:
             self, operation: str, outcome: str, mutation: bool
         ) -> None: ...
 
-    kit.backend.instead = lambda: asyncio.sleep(30)
-    directory = IdentityDirectory(
+    async def late() -> Any:
+        await asyncio.sleep(0.5)
+        return await directory.groups(actor(ADA), 0, 10)
+
+    kit.backend.instead = late
+    client = IdentityDirectory(
         frozenset(KINDS), kit.backend, actor(ADA), None, Allowed(), deadline=0.01
     )
     with pytest.raises(DirectoryError, match="unavailable"):
-        await directory.list_groups()
+        await client.list_groups()
+
+
+async def test_an_answer_about_somebody_else_is_unavailable() -> None:
+    kit = memory()
+
+    async def another() -> UserIdentity:
+        return SAM.identity
+
+    kit.backend.instead = another
+    directory = kit.invocation(actor(ADA)).directory()
+    assert await directory.get_user_by_id(SAM.identity.id) == SAM.identity
+    with pytest.raises(DirectoryError, match="unavailable"):
+        await directory.get_user_by_id(ADA.identity.id)
+
+
+async def test_a_call_gives_back_the_entries_it_did_not_use() -> None:
+    """Of the 500, three short pages use 15. A failed page and an absent person use none."""
+    kit = memory()
+    context = kit.invocation(actor(ADA))
+
+    async def fail() -> Any:
+        raise RuntimeError("down")
+
+    for _ in range(3):
+        assert len((await context.directory().list_groups(limit=100)).items) == 5
+    assert await context.directory().get_user_by_id("nobody") is None
+    kit.backend.instead = fail
+    with pytest.raises(DirectoryError, match="unavailable"):
+        await context.directory().list_user_identities(limit=100)
+    kit.backend.instead = None
+    sizes = [
+        len((await context.directory().list_user_identities(limit=100)).items)
+        for _ in range(5)
+    ]
+    assert sizes == [100, 100, 100, 100, 85]
 
 
 async def test_the_fixture_orders_by_name_and_refuses_the_rest() -> None:
