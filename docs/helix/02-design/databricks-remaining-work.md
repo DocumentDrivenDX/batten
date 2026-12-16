@@ -224,8 +224,10 @@ No slice above waits for these.
 
 ## 5. State on 2026-12-16
 
-Written against main `88154989`. "In review" means the pull request is open with CI green and is
-not merged. "Approved" means it is reviewed and waits for its turn to merge. A rehearsal is a run
+Written against main `88154989`, the commit the consumer pins, and it also records #169 and #171,
+which merged after it. "In review" means the pull request is open with CI green and is
+not merged. "Approved" means a reviewer outside GitHub approved it and it waits for its turn to
+merge; GitHub shows no review for these. A rehearsal is a run
 on the dev workspace from branches that were not merged; it is not a recorded result, and no
 recorded workspace run of the consumer exists yet.
 
@@ -239,8 +241,9 @@ recorded workspace run of the consumer exists yet.
   (released 2026-12-16) accepts named grantees and named extensions; #165 moved the pin, and
   `stores-migrate --platform-extension` (#149, #159) accepts the extension for the stores.
 - **The operator has public commands for the whole install.** `tables-prepare` (#151) builds the
-  files, `tables-migrate` installs, upgrades and changes the tolerated lists (#162). #161 adds the
-  files for an upgrade.
+  files, `tables-migrate` installs, upgrades and changes the tolerated lists (#162). The
+  files for an upgrade are still built with UMF's own function; #161 would add a command for
+  them and is not merged.
 - **Tether 0.4.0 is released and pinned** (#154): queued audit records are no longer lost on close
   without a report, and an empty argument string in a streamed tool call is an empty object.
 - **A follower's access is recorded once for each event sent** (#152), in place of one check for
