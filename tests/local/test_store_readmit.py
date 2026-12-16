@@ -377,6 +377,14 @@ def test_write_keeps_a_full_table_readable(tmp_path: Path) -> None:
         "CREATE TABLE app_data.extra (id text); SELECT 1",
         "CREATE TABLE app_data.stashed AS SELECT * FROM batten_previous_data.sharing",
         "CREATE TABLE app_data.stashed (id) AS SELECT (1) WHERE FALSE",
+        "COMMENT ON FUNCTION pg_catalog.now() IS 'clock'",
+        "COMMENT ON SCHEMA app_data IS 'data'",
+        "COMMENT ON TABLE batten_guard.receipts IS 'receipts'",
+        "COMMENT ON TABLE batten_previous_data.sharing IS 'previous'",
+        "COMMENT ON COLUMN batten_previous_data.sharing.id IS 'previous'",
+        "COMMENT ON TABLE app_data.sharing IS 'a'; SELECT 1",
+        "COMMENT ON TABLE app_data.sharing IS 'a' || current_user",
+        "COMMENT ON TABLE app_data.sharing IS E'a\\'; SELECT 1",
     ],
 )
 def test_readmission_refuses_statements_outside_install_ddl(
@@ -386,6 +394,34 @@ def test_readmission_refuses_statements_outside_install_ddl(
     result = run([*new, "--readmit", *pins])
     assert result.returncode == 1 and "install statement" in result.stderr
     assert snapshot(old) == [ROW]
+
+
+def test_readmission_accepts_table_and_field_descriptions(
+    tmp_path: Path, old: list[str]
+) -> None:
+    # The install compiler describes records and fields with COMMENT ON.
+    new, pins = release(
+        tmp_path,
+        "described",
+        FIELDS + ", note text",
+        """COMMENT ON TABLE "app_data"."sharing" IS E'Who it''s shared with\\nand why'""",
+        """COMMENT ON COLUMN "app_data"."sharing"."note" IS E'user:<email> or \\\\'""",
+        "COMMENT ON COLUMN app_data.sharing.id IS 'plain ''text'''",
+        "COMMENT ON COLUMN app_data.sharing.version IS NULL",
+        record_fields=("id", "version", "note"),
+    )
+    admitted = run([*new, "--readmit", *pins])
+    assert admitted.returncode == 0, admitted.stdout + admitted.stderr
+    assert 'ALTER TABLE "app_data"."sharing" ADD COLUMN "note"' in admitted.stdout
+    assert snapshot(new) == [{**ROW, "note": None}]
+    same, pins = release(
+        tmp_path,
+        "redescribed",
+        FIELDS + ", note text",
+        "COMMENT ON TABLE app_data.sharing IS 'Shared rows'",
+        record_fields=("id", "version", "note"),
+    )
+    assert snapshot([*same, "--readmit", *pins]) == [{**ROW, "note": None}]
 
 
 def test_legacy_readmission_cannot_reuse_the_old_tables_pin(
