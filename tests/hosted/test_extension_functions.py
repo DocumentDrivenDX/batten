@@ -1,15 +1,19 @@
 """pgvector and UMF tables in one database. PostgreSQL lets PUBLIC execute an extension's
 functions, and UMF then refuses to install; the stores migration takes that right away when the
-provisioning login owns the functions. Who owns them on Lakebase is not known."""
+provisioning login owns the functions. On Lakebase the platform owns them, and the operator can
+accept that for one extension by name."""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Generator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 
 import psycopg
 import pytest
+from batten.hosting.databricks import __main__ as command
 from batten.hosting.databricks._relational import HOSTED, DataBinding
 from batten.hosting.databricks._stores import provision_stores, store_family
 from batten.hosting.databricks._stores_binding import StoresPlan
@@ -110,6 +114,133 @@ async def test_functions_of_another_owner_are_refused_or_reported(
         with caplog.at_level(logging.WARNING, "batten.postgres"):
             await provision_stores(deployment(DataBinding()), admin, [APP])
         assert "UMF tables cannot be installed" in caplog.text
+
+
+@contextmanager
+def platform_database(fake: LakebaseFake) -> Generator[tuple[str, HostedConnection]]:
+    """A database where another role than the provisioning login owns pgvector's functions,
+    and one event trigger function of the platform is open too, as on Lakebase."""
+    with fake.database() as name:
+        with psycopg.connect(superuser(fake, name), autocommit=True) as db:
+            db.execute("CREATE EXTENSION vector")
+            db.execute("GRANT ALL ON SCHEMA public TO batten_provisioner")
+            db.execute(
+                "CREATE FUNCTION public.platform_hook() RETURNS event_trigger"
+                " LANGUAGE plpgsql AS 'BEGIN NULL; END'"
+            )
+        yield name, HostedConnection(fake.provisioning_dsn(name))
+
+
+async def test_the_operator_accepts_the_functions_of_one_named_extension(
+    lakebase_fake: LakebaseFake, caplog: pytest.LogCaptureFixture
+) -> None:
+    target = deployment(DataBinding(HOSTED))
+    with platform_database(lakebase_fake) as (name, admin):
+        before = open_functions(lakebase_fake, name)
+        # Twice: a later run needs the option again and then changes nothing.
+        for _ in range(2):
+            await provision_stores(target, admin, [APP], platform_extensions=["vector"])
+        assert open_functions(lakebase_fake, name) == before
+        with pytest.raises(ValueError, match="extension functions not owned: vector"):
+            await provision_stores(target, admin, [APP])
+        hosted = HostedConnection(
+            lakebase_fake.conninfo(name, APP), lakebase_fake.credentials().password_sync
+        )
+        with caplog.at_level(logging.WARNING, "batten.postgres"):
+            async with store_family(
+                target, hosted.conninfo, hosted.async_password
+            ) as family:
+                assert family is not None
+                store = PostgresVectorStore(family.source, family.scope)
+                spec = CollectionSpec("notes", 2, "cosine")
+                await store.upsert(spec, [Item("one", [1.0, 0.0], ["ana"], {})], "ana")
+                found = await store.query(spec, (1.0, 0.0), 5, {}, "ana")
+                assert [match.id for match in found] == ["one"]
+        assert "can execute the functions of extension vector" in caplog.text
+        # An extension update can add an open function. It belongs to the extension.
+        with psycopg.connect(superuser(lakebase_fake, name), autocommit=True) as db:
+            db.execute("CREATE FUNCTION public.added() RETURNS int RETURN 1")
+            with pytest.raises(ValueError, match=r"every role: public\.added\(\)"):
+                await provision_stores(
+                    target, admin, [APP], platform_extensions=["vector"]
+                )
+            db.execute("ALTER EXTENSION vector ADD FUNCTION public.added()")
+        await provision_stores(target, admin, [APP], platform_extensions=["vector"])
+
+
+def test_the_command_takes_the_option(
+    lakebase_fake: LakebaseFake,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target = deployment(DataBinding(HOSTED))
+    monkeypatch.setattr(command, "admit", lambda *_: target)
+    argv = ["bundle", "deployment", "--login", APP]
+    with platform_database(lakebase_fake) as (name, _):
+        dsn = lakebase_fake.provisioning_dsn(name)
+        monkeypatch.setenv("BATTEN_PROVISION_DATABASE_URL", dsn)
+        assert command.stores_migrate_command(argv) == 2
+        assert "functions not owned: vector" in capsys.readouterr().err
+        more = [*argv, "--platform-extension", "vector"]
+        assert command.stores_migrate_command(more) == 0
+        assert '"vector"' in capsys.readouterr().out
+
+
+async def test_a_refused_platform_extension_leaves_nothing_behind(
+    lakebase_fake: LakebaseFake,
+) -> None:
+    target = deployment(DataBinding(HOSTED))
+    with platform_database(lakebase_fake) as (name, admin):
+        with psycopg.connect(superuser(lakebase_fake, name), autocommit=True) as db:
+            db.execute("CREATE FUNCTION public.other() RETURNS int RETURN 1")
+            with pytest.raises(ValueError, match="executable by every role"):
+                await provision_stores(
+                    target, admin, [APP], platform_extensions=["vector"]
+                )
+            with pytest.raises(ValueError, match="extension not needed: other"):
+                await provision_stores(
+                    target, admin, [APP], platform_extensions=["vector", "other"]
+                )
+            found = db.execute("SELECT to_regnamespace('batten_store')").fetchone()
+            assert found == (None,)
+    with lakebase_fake.database() as name:
+        with pytest.raises(ValueError, match="not platform-owned: vector"):
+            await provision_stores(
+                target,
+                superuser(lakebase_fake, name),
+                [APP],
+                platform_extensions=["vector"],
+            )
+
+
+async def test_umf_still_refuses_tables_beside_an_accepted_extension(
+    lakebase_fake: LakebaseFake,
+) -> None:
+    with lakebase_fake.database() as name:
+        with psycopg.connect(superuser(lakebase_fake, name), autocommit=True) as db:
+            db.execute("CREATE EXTENSION vector")
+            db.execute("GRANT ALL ON SCHEMA public TO batten_provisioner")
+        admin = HostedConnection(lakebase_fake.provisioning_dsn(name))
+        await provision_stores(
+            deployment(DataBinding(HOSTED)),
+            admin,
+            [APP],
+            platform_extensions=["vector"],
+        )
+        with pytest.raises(CatalogError, match="external-authority-present"):
+            install(lakebase_fake, name)
+    with lakebase_fake.database() as name:
+        install(lakebase_fake, name)
+        with psycopg.connect(superuser(lakebase_fake, name), autocommit=True) as db:
+            db.execute("CREATE EXTENSION vector")
+            db.execute("GRANT ALL ON SCHEMA public TO batten_provisioner")
+        admin = HostedConnection(lakebase_fake.provisioning_dsn(name))
+        await provision_stores(
+            deployment(DataBinding(HOSTED)),
+            admin,
+            [APP],
+            platform_extensions=["vector"],
+        )
 
 
 __all__ = ["lakebase_fake"]

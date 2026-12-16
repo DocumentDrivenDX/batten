@@ -555,7 +555,8 @@ is not accepted here, because no worker would decide it.
 1. Prepare with `scripts/prepare_databricks_app.py`, and the `batten.umf_postgres.hosted` binding in
    the host document.
 2. Run `stores-migrate` when the deployment has a stores binding. Do this first: it closes the
-   functions of pgvector, which would stop the next step.
+   functions of pgvector, which would stop the next step. With `--platform-extension` it leaves them
+   open, so then do it after the next step.
 3. Run `tables-migrate --install` (above). The keys of `people` are the subjects the host gives
    people, `user:<email>`. A person in the roster but not there gets `unavailable`.
 4. Set `BATTEN_HOST_MATERIAL` from a secret, the same value on every instance. A cursor made under
@@ -571,9 +572,11 @@ that finds no row the person may change is `precondition_failed` with the code `
   batch role.
 - **Not run on Lakebase.** Every role there can execute three of Lakebase's own functions, so the
   configuration must name them (next section).
-- **pgvector.** Only the owner of the extension's functions can close them. `stores-migrate` refuses
-  a deployment with UMF tables when the provisioning login is not the owner. Who owns them on
-  Lakebase is not known. If it is the platform, UMF tables and `vector` cannot share a database there.
+- **pgvector.** Only the owner of the extension's functions can close them, and on Lakebase that is
+  the platform. `stores-migrate` then refuses a deployment with UMF tables, unless you pass
+  `--platform-extension vector` ([what that accepts](vector-search.md)). UMF still refuses to
+  install or upgrade tables while those functions are open, so install the tables first and expect
+  no table upgrade there yet.
 
 This ran on local PostgreSQL 18 only, with the stores and agent schemas in the same database.
 

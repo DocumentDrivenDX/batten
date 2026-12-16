@@ -3,7 +3,11 @@
 PostgreSQL lets PUBLIC execute an extension's functions. UMF refuses to install or upgrade
 tables in a database where its roles may execute a function outside their schema, so the stores
 migration takes that right away and gives it to the stores' runtime role. It does so on every
-run, because updating an extension can add functions."""
+run, because updating an extension can add functions.
+
+Only the owner of a function can take the right away. Where the platform owns an extension's
+functions, the operator can name that extension: its functions then stay open, and the run is
+refused if PUBLIC can execute anything else."""
 
 from __future__ import annotations
 
@@ -26,6 +30,16 @@ FUNCTIONS = """SELECT string_agg(p.oid::regprocedure::text, ', '),
  AND d.refclassid = 'pg_extension'::regclass AND e.extname = %(extension)s
  AND (NOT has_function_privilege(%(runtime)s, p.oid, 'EXECUTE') OR EXISTS (SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
   WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'))"""
+# System schemas are open by design. Nobody can call a plpgsql event trigger function.
+OPEN = """SELECT p.oid::regprocedure::text FROM pg_proc p
+ JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang
+ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+ AND has_function_privilege('public', p.oid, 'EXECUTE')
+ AND NOT (l.lanname = 'plpgsql' AND p.prorettype = 'event_trigger'::regtype)
+ AND NOT EXISTS (SELECT FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+  WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
+  AND d.refclassid = 'pg_extension'::regclass AND e.extname = ANY(%s))
+ ORDER BY 1 LIMIT 1"""
 WHERE = (
     "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n"
     " ON n.oid = e.extnamespace WHERE e.extname = %s"
@@ -38,18 +52,33 @@ async def install_extensions(
     components: Sequence[Component],
     *,
     private: bool,
+    platform: Sequence[str] = (),
 ) -> dict[str, str]:
     """Extensions are created by the provisioning identity, not the owner. Returns the
     schema each lives in, for `{vector_schema}`. With `private`, an extension whose functions
-    stay executable by PUBLIC is refused."""
+    stay executable by PUBLIC is refused, unless `platform` names it."""
+    needed = sorted({e for c in components for e in c.extensions})
+    unknown = sorted(set(platform) - set(needed))
+    if unknown:
+        raise ValueError(f"store platform extension not needed: {unknown[0]}")
     found: dict[str, str] = {}
-    for name in sorted({e for c in components for e in c.extensions}):
-        found[name] = await _extension(conn, schema, name, private)
+    for name in needed:
+        found[name] = await _extension(conn, schema, name, private, name in platform)
     return found
 
 
+async def check_open_functions(
+    conn: AsyncConnection[Any], platform: Sequence[str]
+) -> None:
+    """Refuse when PUBLIC can execute a function that is not a member of an extension in
+    `platform`."""
+    row = await (await conn.execute(OPEN, (list(platform),))).fetchone()
+    if row is not None:
+        raise ValueError(f"function executable by every role: {row[0]}")
+
+
 async def _extension(
-    conn: AsyncConnection[Any], schema: str, name: str, private: bool
+    conn: AsyncConnection[Any], schema: str, name: str, private: bool, platform: bool
 ) -> str:
     installed = name
     row = await (await conn.execute(WHERE, (name,))).fetchone()
@@ -73,7 +102,8 @@ async def _extension(
                 installed = candidate
                 row = await (await conn.execute(WHERE, (candidate,))).fetchone()
             break
-    if row is None:
+    # The operator accepted the functions of one extension, not those of its fallback.
+    if row is None or (platform and installed != name):
         raise ValueError(f"store extension unavailable: {name}")
     space: str = row[0]
     runtime = runtime_role(schema)
@@ -82,12 +112,16 @@ async def _extension(
             sql.Identifier(space), sql.Identifier(runtime)
         )
     )
-    await _close(conn, installed, runtime, private)
+    await _close(conn, installed, runtime, private, platform)
     return space
 
 
 async def _close(
-    conn: AsyncConnection[Any], extension: str, runtime: str, private: bool
+    conn: AsyncConnection[Any],
+    extension: str,
+    runtime: str,
+    private: bool,
+    platform: bool,
 ) -> None:
     """Only a function's owner can revoke PUBLIC, and PostgreSQL only warns anyone else.
     Another stores schema may have closed the functions before: this runtime role still needs
@@ -97,6 +131,10 @@ async def _close(
     if row is None or row[0] is None:
         return
     functions, owned, usable = row
+    if platform and usable:
+        if owned:
+            raise ValueError(f"store extension is not platform-owned: {extension}")
+        return
     if not owned:
         if private or not usable:
             raise ValueError(f"store extension functions not owned: {extension}")

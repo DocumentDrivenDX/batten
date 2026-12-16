@@ -97,7 +97,30 @@ to the stores' runtime role, because UMF refuses to install tables in a database
 can execute them. Grant it yourself to any other role that uses the extension there. Run
 `stores-migrate` again after you update the extension, which can add functions. Only their owner
 can do this. If the provisioning login is not the owner, a deployment with UMF tables is refused and
-any other one gets a warning. Who owns them on Lakebase is not known.
+any other one gets a warning.
+
+On Lakebase the platform owns them, also when your login created the extension (measured on a
+workspace, pgvector 0.8.7). You can accept that for one extension by name:
+
+```
+batten-databricks stores-migrate BUNDLE DEPLOYMENT --login ROLE --platform-extension vector
+```
+
+- **What you accept.** Every role of the database can execute the extension's functions. Batten does
+  not take that right away. They compute on values the caller already has.
+- **What is still refused.** Any other function that every role can execute, except a `plpgsql` event
+  trigger function, which nobody can call. Also an extension that is missing, that no listed
+  component needs, or whose functions your login does own.
+- **Name it on every run.** A run without the option is refused as before. The choice is kept in
+  `<schema>.store_platform_extensions`. The host reads it at start, logs it as a warning and starts.
+- **After an extension update.** Functions the update adds are part of the extension, so they are
+  open and accepted too. The host does not check them at start.
+- **UMF still refuses.** It does not install or upgrade tables while its roles can execute these
+  functions. Install the tables first, then run `stores-migrate` with the option; after that, no
+  table upgrade passes until UMF can accept an extension's functions.
+
+This is tested on local PostgreSQL 18 with another role as the owner. The option has not run on
+Lakebase.
 
 Keyword search needs migration 2 of the `vector` component. Run `stores-migrate` before starting
 hosts with this version: they refuse an older schema. An older host still runs against the new
