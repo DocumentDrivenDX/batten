@@ -585,8 +585,8 @@ that finds no row the person may change is `precondition_failed` with the code `
 - **pgvector.** Only the owner of the extension's functions can close them, and on Lakebase that is
   the platform. `stores-migrate` then refuses a deployment with UMF tables, unless you pass
   `--platform-extension vector` ([what that accepts](vector-search.md)). UMF tables and the
-  extension in one database also need a UMF change that accepts the members of a named extension; it
-  is in work and not released. Until then, install the tables first and expect a table upgrade to be
+  extension in one database also need a UMF change that accepts the members of a named extension
+  (DocumentDrivenDX/umf#235); it is in work and not released. Until then, install the tables first and expect a table upgrade to be
   refused.
 
 This ran on local PostgreSQL 18 only, with the stores and agent schemas in the same database.

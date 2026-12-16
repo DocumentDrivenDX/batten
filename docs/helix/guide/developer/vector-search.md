@@ -107,17 +107,21 @@ batten-databricks stores-migrate BUNDLE DEPLOYMENT --login ROLE --platform-exten
 ```
 
 - **What you accept.** Every role of the database can execute the extension's functions. Batten does
-  not take that right away. They compute on values the caller already has.
+  not take that right away. pgvector's compute on values the caller already has. If your login owns
+  some of the extension's functions, the run closes those as usual and leaves only the others open.
 - **What is still refused.** Any other function that every role can execute, except a `plpgsql` event
   trigger function, which nobody can call. Also an extension that is missing, that no listed
-  component needs, or whose functions your login does own.
+  component needs, or whose open functions your login all owns.
 - **Name it on every run.** A run without the option is refused as before. The choice is kept in
   `<schema>.store_platform_extensions`. The host reads it at start, logs it as a warning and starts.
 - **After an extension update.** Functions the update adds are part of the extension, so they are
   open and accepted too. The host does not check them at start.
+- **Who can widen it.** The owner of an extension can add a function they own to it with `ALTER
+  EXTENSION ... ADD FUNCTION`. On Lakebase the provisioning login owns the extension, so it can widen
+  what every role may execute. The next run closes such a function only if the login still owns it.
 - **UMF tables in the same database.** UMF does not install tables while its roles can execute these
-  functions. The two need a UMF change that accepts the members of a named extension; it is in work
-  and not released. Until then, install the tables first, then run `stores-migrate` with the option,
+  functions. The two need a UMF change that accepts the members of a named extension
+  (DocumentDrivenDX/umf#235); it is in work and not released. Until then, install the tables first, then run `stores-migrate` with the option,
   and expect a later table upgrade to be refused.
 
 This is tested on local PostgreSQL 18 with another role as the owner. The option has not run on

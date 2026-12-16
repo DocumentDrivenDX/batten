@@ -6,8 +6,8 @@ migration takes that right away and gives it to the stores' runtime role. It doe
 run, because updating an extension can add functions.
 
 Only the owner of a function can take the right away. Where the platform owns an extension's
-functions, the operator can name that extension: its functions then stay open, and the run is
-refused if PUBLIC can execute anything else."""
+functions, the operator can name that extension: the functions this login does not own then stay
+open, and the run is refused if PUBLIC can execute anything else."""
 
 from __future__ import annotations
 
@@ -22,9 +22,9 @@ from ._model import Component, raw, runtime_role
 LOG = logging.getLogger("batten.postgres")
 FALLBACK_EXTENSIONS = {"vector": "lakebase_vector"}
 # The names come from `regprocedure`, which PostgreSQL quotes; `search_path` is `pg_catalog`.
-FUNCTIONS = """SELECT string_agg(p.oid::regprocedure::text, ', '),
- bool_and(pg_has_role(current_user, p.proowner, 'USAGE')),
- bool_and(has_function_privilege(%(runtime)s, p.oid, 'EXECUTE'))
+FUNCTIONS = """SELECT p.oid::regprocedure::text,
+ pg_has_role(current_user, p.proowner, 'USAGE'),
+ has_function_privilege(%(runtime)s, p.oid, 'EXECUTE')
  FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid JOIN pg_proc p ON p.oid = d.objid
  WHERE d.deptype = 'e' AND d.classid = 'pg_proc'::regclass
  AND d.refclassid = 'pg_extension'::regclass AND e.extname = %(extension)s
@@ -125,18 +125,21 @@ async def _close(
 ) -> None:
     """Only a function's owner can revoke PUBLIC, and PostgreSQL only warns anyone else.
     Another stores schema may have closed the functions before: this runtime role still needs
-    its grant."""
+    its grant. With `platform`, what this login owns is closed and the rest stays open."""
     given = {"extension": extension, "runtime": runtime}
-    row = await (await conn.execute(FUNCTIONS, given)).fetchone()
-    if row is None or row[0] is None:
+    rows = await (await conn.execute(FUNCTIONS, given)).fetchall()
+    if not rows:
         return
-    functions, owned, usable = row
-    if platform and usable:
-        if owned:
+    owned = [name for name, mine, _ in rows if mine]
+    if platform:
+        if len(owned) == len(rows):
             raise ValueError(f"store extension is not platform-owned: {extension}")
-        return
-    if not owned:
-        if private or not usable:
+        if not all(usable for _, mine, usable in rows if not mine):
+            raise ValueError(f"store extension functions not owned: {extension}")
+        if not owned:
+            return
+    elif len(owned) < len(rows):
+        if private or not all(usable for _, _, usable in rows):
             raise ValueError(f"store extension functions not owned: {extension}")
         LOG.warning(
             "PUBLIC can execute the functions of extension %s, and this login does not own "
@@ -144,6 +147,7 @@ async def _close(
             extension,
         )
         return
+    functions = ", ".join(owned)
     await conn.execute(raw(f"REVOKE EXECUTE ON ROUTINE {functions} FROM PUBLIC"))
     await conn.execute(
         raw(f"GRANT EXECUTE ON ROUTINE {functions} TO ") + sql.Identifier(runtime)

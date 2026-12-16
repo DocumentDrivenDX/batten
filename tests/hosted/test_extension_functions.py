@@ -17,6 +17,7 @@ from batten.hosting.databricks import __main__ as command
 from batten.hosting.databricks._relational import HOSTED, DataBinding
 from batten.hosting.databricks._stores import provision_stores, store_family
 from batten.hosting.databricks._stores_binding import StoresPlan
+from batten.postgres import Component, _extensions, migrate
 from batten.postgres.vector import PostgresVectorStore
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.tables import install_tables
@@ -166,6 +167,83 @@ async def test_the_operator_accepts_the_functions_of_one_named_extension(
                 )
             db.execute("ALTER EXTENSION vector ADD FUNCTION public.added()")
         await provision_stores(target, admin, [APP], platform_extensions=["vector"])
+
+
+async def test_the_login_closes_the_functions_it_owns_in_a_named_extension(
+    lakebase_fake: LakebaseFake,
+) -> None:
+    target = deployment(DataBinding(HOSTED))
+    with platform_database(lakebase_fake) as (name, admin):
+        before = open_functions(lakebase_fake, name)
+        with psycopg.connect(superuser(lakebase_fake, name), autocommit=True) as db:
+            db.execute("CREATE FUNCTION public.mine() RETURNS int RETURN 1")
+            db.execute("ALTER FUNCTION public.mine() OWNER TO batten_provisioner")
+            db.execute("ALTER EXTENSION vector ADD FUNCTION public.mine()")
+            assert open_functions(lakebase_fake, name) == before + 1
+            for _ in range(2):
+                await provision_stores(
+                    target, admin, [APP], platform_extensions=["vector"]
+                )
+            assert open_functions(lakebase_fake, name) == before
+            may = "has_function_privilege('batten_store_runtime', 'public.mine()', 'EXECUTE')"
+            assert db.execute(q(f"SELECT {may}")).fetchone() == (True,)
+
+
+async def test_a_run_without_the_option_removes_the_recorded_name(
+    lakebase_fake: LakebaseFake, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Only a deployment without UMF tables passes without the option."""
+    target = deployment(DataBinding())
+    with platform_database(lakebase_fake) as (name, admin):
+        hosted = HostedConnection(
+            lakebase_fake.conninfo(name, APP), lakebase_fake.credentials().password_sync
+        )
+        for named in (["vector"], []):
+            await provision_stores(target, admin, [APP], platform_extensions=named)
+            with psycopg.connect(superuser(lakebase_fake, name)) as db:
+                kept = db.execute(
+                    "SELECT extension FROM batten_store.store_platform_extensions"
+                ).fetchall()
+            assert kept == [(extension,) for extension in named]
+            caplog.clear()
+            with caplog.at_level(logging.WARNING, "batten.postgres"):
+                async with store_family(target, hosted.conninfo, hosted.async_password):
+                    pass
+            assert ("the operator accepted this" in caplog.text) == bool(named)
+
+
+async def test_a_fallback_of_the_named_extension_is_refused(
+    lakebase_fake: LakebaseFake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """This PostgreSQL has no `lakebase_vector`, so pgvector plays the fallback of an
+    extension that is not available."""
+    monkeypatch.setitem(_extensions.FALLBACK_EXTENSIONS, "absent", "vector")
+    needs = [Component("example", (), ("absent",))]
+    with lakebase_fake.database() as name:
+        admin = superuser(lakebase_fake, name)
+        with pytest.raises(ValueError, match="extension unavailable: absent"):
+            await migrate(
+                admin, "batten_store", [APP], needs, platform_extensions=["absent"]
+            )
+        await migrate(admin, "batten_store", [APP], needs)
+
+
+async def test_only_plpgsql_event_trigger_functions_do_not_count(
+    lakebase_fake: LakebaseFake,
+) -> None:
+    with platform_database(lakebase_fake) as (name, admin):
+        with psycopg.connect(superuser(lakebase_fake, name), autocommit=True) as db:
+            db.execute(
+                "CREATE FUNCTION public.native_hook() RETURNS event_trigger"
+                " LANGUAGE internal AS 'int4pl'"
+            )
+        with pytest.raises(ValueError, match=r"every role: public\.native_hook\(\)"):
+            await provision_stores(
+                deployment(DataBinding(HOSTED)),
+                admin,
+                [APP],
+                platform_extensions=["vector"],
+            )
 
 
 def test_the_command_takes_the_option(
