@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Generic, Protocol, TypeVar, cast
 
 from batten.contracts import ExecutionScope
+from batten.directory import IdentityDirectory
 from batten.storage import (
     ObjectStore,
     ProviderProfile,
@@ -19,6 +20,7 @@ from batten.tables.batch import BatchTables
 
 from ._authority import Capture, ScopeGate, StorageAuthority
 from ._bindings import StorageBindingConfig
+from ._directory import DirectoryWiring
 from ._tables import BatchTablesWiring
 
 LOG = logging.getLogger("batten.capabilities")
@@ -87,6 +89,7 @@ class StorageWiring:
 class _Owner(Protocol):
     stores: StorageWiring
     tables: BatchTablesWiring
+    directory: DirectoryWiring
 
 
 OwnerT = TypeVar("OwnerT", bound=_Owner)
@@ -115,6 +118,9 @@ class ScopedClients(Generic[OwnerT]):
 
     def batch_tables(self) -> BatchTables:
         return self._once("batch_tables", self._owner.tables.build)
+
+    def directory(self) -> IdentityDirectory:
+        return self._once("directory", self._owner.directory.build)
 
     async def aclose(self) -> None:
         """Close every store this scope opened. A provider allows a limited number of open

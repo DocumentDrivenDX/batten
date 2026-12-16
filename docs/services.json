@@ -381,6 +381,25 @@
       ]
     },
     {
+      "id": "directory",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.directory",
+        "batten.directory.memory"
+      ],
+      "summary": "Reads the current person, other people and groups as the person asking: seven calls with one grant each, page and invocation bounds, opaque cursors, audit without names, and an in-memory provider over declared people and groups.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-036-identity-directory.md",
+      "guide": "docs/helix/guide/developer/identity-directory.md",
+      "tests": [
+        "tests/directory"
+      ],
+      "gaps": [
+        "The in-memory provider is for tests: no host fills it from its own people yet"
+      ]
+    },
+    {
       "id": "graph",
       "status": "shipped",
       "kind": "module",
@@ -1364,6 +1383,41 @@
       "settings_schema": null,
       "implemented_by": [
         "permissions-core"
+      ]
+    },
+    {
+      "id": "identity-directory",
+      "status": "shipped",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An application names people and groups, as far as the current person may see them, to manage access for them. A result gives an id and no authority.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-036-identity-directory.md",
+      "guide": "docs/helix/guide/developer/identity-directory.md",
+      "tests": [
+        "tests/directory"
+      ],
+      "gaps": [
+        "No Databricks provider exists; it waits for a workspace check (SD-028 section 8)",
+        "No host binds a directory yet: the local host and the Databricks hosts refuse to start an application that declares one",
+        "Reached from Python hooks only, not from TypeScript hooks"
+      ],
+      "interface": {
+        "id": "batten.directory",
+        "version": "1"
+      },
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.directory.memory",
+          "majors": [
+            1
+          ]
+        }
+      ],
+      "settings_schema": "docs/helix/02-design/schemas/identity-directory.schema.json",
+      "implemented_by": [
+        "directory"
       ]
     },
     {
