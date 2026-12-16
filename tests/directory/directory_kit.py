@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from batten.capabilities import (
     DirectoryBindingConfig,
@@ -14,11 +14,23 @@ from batten.capabilities import (
     PermissionBindingConfig,
 )
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
-from batten.directory import Backend
+from batten.directory import Backend, Found, UserIdentity
 from batten.directory.memory import MemoryIdentityDirectory
 from directory_people import GROUPS, PEOPLE
 
 ALL = ("self", "people", "groups", "members")
+
+WRONG: dict[str, Any] = {
+    "nothing": None,
+    "a list": [],
+    "another type": Found(("Ada",)),
+    "an empty id": Found((UserIdentity(""),)),
+    "too many": Found(tuple(UserIdentity(str(n)) for n in range(101))),
+    "no progress": Found((), 0),
+    "too far": Found((), 101),
+    "a person with a bad field": UserIdentity("1", active=cast(Any, "yes")),
+}
+"""Answers that no listing of at most 100 entries from the start can have."""
 
 
 @dataclass

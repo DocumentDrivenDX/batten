@@ -9,16 +9,17 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 import pytest
 from batten.capabilities import PermissionBindingConfig, permission_drafts
 from batten.contracts import Actor
-from batten.directory import DirectoryError, Found, IdentityDirectory, UserIdentity
+from batten.directory import DirectoryError, IdentityDirectory, UserIdentity
+from batten.directory._values import make_cursor
 from batten.permissions import LOCAL_POLICY, Ledger, default_allow
 from batten.permissions._local import LOCAL_APPROVER
 from batten.permissions.sqlite import SqliteEventStore
-from directory_kit import ALL, Kit, memory
+from directory_kit import ALL, WRONG, Kit, memory
 from directory_people import ADA, BARE, GROUPS, KIM, NAMED, SAM, TWIN, actor
 
 Call = Callable[[IdentityDirectory], Awaitable[Any]]
@@ -215,9 +216,22 @@ async def test_a_cursor_works_only_for_its_own_listing(kit: Kit) -> None:
 
 
 @pytest.mark.parametrize(
-    "cursor", ["", "x", "é", "e30=", "W10=", 5, b"W10=", "A" * 513]
+    "cursor",
+    [
+        "",
+        "x",
+        "é",
+        "e30=",
+        "W10=",
+        5,
+        b"W10=",
+        "A" * 513,
+        *(make_cursor("list_groups", None, n) for n in (-1, 0, 1000)),
+    ],
 )
-async def test_a_malformed_cursor_is_refused(kit: Kit, cursor: Any) -> None:
+async def test_a_malformed_or_out_of_range_cursor_is_refused(
+    kit: Kit, cursor: Any
+) -> None:
     directory = kit.invocation(actor(ADA)).directory()
     assert await refused(directory.list_groups(cursor=cursor)) == "invalid_request"
     assert kit.backend.asked == 0
@@ -406,18 +420,6 @@ async def test_a_directory_that_fails_is_unavailable(
         directory = kit.invocation(actor(ADA)).directory()
         assert await refused(call(directory)) == "unavailable"
         assert kit.capture.frames[-1][2] == "unavailable"
-
-
-WRONG: dict[str, Any] = {
-    "nothing": None,
-    "a list": [],
-    "another type": Found(("Ada",)),
-    "an empty id": Found((UserIdentity(""),)),
-    "too many": Found(tuple(UserIdentity(str(n)) for n in range(101))),
-    "no progress": Found((), 0),
-    "too far": Found((), 101),
-    "a person with a bad field": UserIdentity("1", active=cast(Any, "yes")),
-}
 
 
 @pytest.mark.parametrize("answer", WRONG.values(), ids=list(WRONG))
