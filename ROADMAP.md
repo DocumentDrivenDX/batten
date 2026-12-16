@@ -77,6 +77,11 @@ designed but not built. Nothing here is a claim about the current release.
   proposes a read-only port for the current person, other people and groups, with an in-memory
   fixture provider, a Databricks provider that reads as the signed-in person, and one conformance
   suite for both. A result gives an application an id and no authority. Not built.
+- **Row history an application's people read.** The audit record says what a call did, not which
+  rows it changed. [SD-029](docs/helix/02-design/solution-designs/SD-029-row-history-an-applications-people-read.md)
+  proposes that records an application declares keep each row change (before and after, by
+  declared fields) in the action's transaction, and a `history` read that answers only the roles
+  the declaration names and only rows the person may see now. Not built.
 - **More example apps.** Four examples exist: the approval desk, the
   declarative time tracker (`examples/time-tracker`), `examples/capability-lab`
   and `examples/permission-approval`. Twelve more were specified
