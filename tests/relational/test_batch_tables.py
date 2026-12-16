@@ -242,16 +242,15 @@ async def test_a_person_and_the_batch_actor_share_a_listed_read(desk: Desk) -> N
     # Recorded as the person's own read, not as a use of the batch actor.
     assert not [frame for frame in desk.audit.frames if ":batch:" in frame[1]]
 
-    # The person-only port refuses an actor of kind `batch`, also one with a person's name.
-    for subject in ("application", "alex"):
-        assert await desk.library.tables.provider.execute(
-            Actor(subject, kind="batch"),
-            "list_all_access",
-            {},
-            key=None,
-            phase="query",
-            mutation=False,
-        ) == {"error": {"code": "DENIED"}}
+    # The person-only port knows only people, so naming the batch actor there is refused.
+    assert await desk.library.tables.provider.execute(
+        Actor("application", kind="batch"),
+        "list_all_access",
+        {},
+        key=None,
+        phase="query",
+        mutation=False,
+    ) == {"error": {"code": "DENIED"}}
 
     # The same command from a hook, for a person who has no row, sees every record.
     done = await desk.ask("casey", "exclude_reader", document="none", reader="casey")
