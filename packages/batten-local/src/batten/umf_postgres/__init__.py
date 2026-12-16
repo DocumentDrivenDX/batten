@@ -91,8 +91,9 @@ def table_request(
 
 class UmfTableProvider:
     """The `TablePort` an application's execution holds: it only ever acts as a person.
-    The commands in `reserved` run as the application's batch actor and are refused here for
-    every actor; `LocalTables.batch` and `HostedTables.batch` run them, for the host to bind."""
+    The commands in `reserved`, the writes of the application's batch actor, are refused here
+    for every actor. `LocalTables.batch` and `HostedTables.batch` run them, for the host to
+    bind. A read the batch actor also uses is not reserved: here it runs as the person."""
 
     def __init__(
         self,

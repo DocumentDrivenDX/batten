@@ -33,6 +33,11 @@ class UmfBatchTables:
     def operations(self) -> frozenset[str]:
         return self._operations
 
+    @property
+    def writes(self) -> frozenset[str]:
+        """What a person may never run. A declared read stays theirs, under their own rows."""
+        return self._declared.writes if self._declared else frozenset()
+
     def registry(self, metadata: Mapping[str, Any], entitled: bool) -> dict[str, str]:
         """The installed application's one batch registry, for these commands and for
         entitlement rows (`entitled`); empty when it declares neither. Refuses a command the

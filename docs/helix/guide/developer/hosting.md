@@ -403,8 +403,11 @@ async def exclude_reader(call, context, proceed):
 ```
 
 - **What it can do.** Only the listed commands. The model's batch policy still applies to each. A
-  listed command is refused to anyone who calls it as an operation or through `TablePort`, whatever
+  listed write is refused to anyone who calls it as an operation or through `TablePort`, whatever
   they are granted. The hook decides who may cause the write.
+- **A read can serve both.** A listed read stays available to people as an operation or through
+  `TablePort`: each needs the usual grant and gets only the rows their own row rules allow. The same
+  command through `context.batch_tables()` gets the batch actor's rows.
 - **`write`** returns the number of rows changed, which may be 0. It raises `BatchTablesError`.
   `uncertain` means the change may have been made; the same key asks again safely. Give each
   write of one command in a call its own key, for example one derived from `call.key` and the row.

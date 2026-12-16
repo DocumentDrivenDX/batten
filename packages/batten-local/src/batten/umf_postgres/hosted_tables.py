@@ -87,7 +87,7 @@ class HostedTables:
         self.metadata: dict[str, Any] = {}
         self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
         self.provider: UmfTableProvider = create_umf_provider(
-            self._native, authority, self.batch.operations
+            self._native, authority, self.batch.writes
         )
 
     async def open(self) -> None:

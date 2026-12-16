@@ -62,6 +62,7 @@ from row_rule_library import (
     open_library,
 )
 from row_rule_model import CONFIGURATION, model
+from umf_access.unified import SessionError
 
 pytestmark = pytest.mark.integration
 
@@ -70,13 +71,15 @@ DECLARED = {
     "writes": ["grant_access", "revoke_access"],
     "reads": ["list_all_access"],
 }
-# `grant_access` is also a host operation here, so a person can ask for it by name.
+# `grant_access` and `list_all_access` are also host operations here, so a person can ask for
+# a listed write and a listed read by name.
 OPERATIONS = (
     Operation("admit_reader", True),
     Operation("exclude_reader", True),
     Operation("retitle_unlisted", True),
     Operation("grant_access", True),
     Operation("list_document", False),
+    Operation("list_all_access", False),
 )
 
 
@@ -204,12 +207,13 @@ async def test_a_declared_write_changes_what_a_person_reads_next(desk: Desk) -> 
     ]
 
 
-async def test_a_person_cannot_run_the_batch_command(desk: Desk) -> None:
+async def test_a_person_cannot_run_a_listed_write(desk: Desk) -> None:
     """By operation name through the host, or through the table port, even as a batch actor
     and with every grant: only the hook's context reaches the batch role."""
     before = desk.stored()
     outcome = await desk.ask("blake", "grant_access", **access("plan", "blake"))
     assert (outcome.status, outcome.code) == ("denied", "DENIED")
+    assert desk.audit.frames[-1] == ("blake", "grant_access", "denied", True)
     for actor in (Actor("blake"), Actor("application", kind="batch")):
         assert await desk.library.tables.provider.execute(
             actor,
@@ -221,6 +225,38 @@ async def test_a_person_cannot_run_the_batch_command(desk: Desk) -> None:
         ) == {"error": {"code": "DENIED"}}
     assert desk.stored() == before
     assert await desk.documents("blake") == ["guide"]
+
+
+async def test_a_person_and_the_batch_actor_share_a_listed_read(desk: Desk) -> None:
+    """One command, two actors: a person gets the rows that name them, the batch actor all."""
+    everything = desk.stored()
+    assert len(everything) == 3
+    for person, documents in (
+        ("alex", ["guide", "plan"]),
+        ("blake", ["guide"]),
+        ("casey", []),
+    ):
+        outcome = await desk.ask(person, "list_all_access")
+        assert outcome.status == "succeeded", outcome
+        own = [{"acc_document": d, "acc_role": PEOPLE[person]} for d in documents]
+        assert outcome.result["rows"] == own
+    # Recorded as the person's own read, not as a use of the batch actor.
+    assert not [frame for frame in desk.audit.frames if ":batch:" in frame[1]]
+
+    # The person-only port looks every actor up as a person, so naming the batch actor fails.
+    with pytest.raises(SessionError, match="no grant for this session kind"):
+        await desk.library.tables.provider.execute(
+            Actor("application", kind="batch"),
+            "list_all_access",
+            {},
+            key=None,
+            phase="query",
+            mutation=False,
+        )
+
+    # The same command from a hook, for a person who has no row, sees every record.
+    done = await desk.ask("casey", "exclude_reader", document="none", reader="casey")
+    assert done.result == {"changed": 0, "held": len(everything)}
 
 
 async def test_an_undeclared_write_is_refused(desk: Desk) -> None:
