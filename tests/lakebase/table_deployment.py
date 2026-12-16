@@ -95,7 +95,6 @@ def table_deployment(
     people: dict[str, object] | None = None,
     stores: dict[str, Any] | None = None,
     jobs: Mapping[str, object] | None = None,
-    source: bytes | None = None,
     operations: Sequence[Operation] | None = None,
     may_call: Mapping[str, Sequence[str]] | None = None,
     job_operations: Sequence[str] = (),
