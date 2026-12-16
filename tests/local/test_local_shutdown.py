@@ -74,11 +74,13 @@ class Desk:
 
 async def said(process: asyncio.subprocess.Process, marker: str) -> None:
     assert process.stdout is not None
+    seen = ""
     async with asyncio.timeout(HUNG):
         async for line in process.stdout:
+            seen += line.decode()
             if marker in line.decode():
                 return
-    raise AssertionError(f"the host ended before it said {marker!r}")
+    raise AssertionError(f"the host ended before it said {marker!r}: {seen}")
 
 
 @pytest.fixture
