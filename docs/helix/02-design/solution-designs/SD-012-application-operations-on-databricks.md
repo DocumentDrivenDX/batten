@@ -20,8 +20,9 @@ ddx:
 
 # SD-012: An application's own operations on the Databricks host
 
-**Status**: Proposed, 2026-12-15. Nothing here is built. It builds on PRs #114 (batch tables) and
-#119 (UMF tables served by both Databricks hosts), which are in review.
+**Status**: Proposed, 2026-12-15. Nothing here is on main. It builds on #111 (resource
+entitlements, merged) and on PRs #114 (batch tables) and #119 (UMF tables served by both Databricks
+hosts), which are in review.
 
 ## 1. Problem
 
@@ -127,6 +128,8 @@ actor nothing it may do. With `operations` it has:
   name.
 - It runs as the application's batch actor through the same execution. The batch actor's table
   access is #114's: only the commands listed in `batch_tables`, through a hook.
+- The batch actor must hold one of the operation's `roles`, as any actor must. `job: true` adds a
+  condition and removes none.
 - A read listed in `batch_tables` stays available to people through the execution, each under
   their own row rules. A listed write stays refused to every person. This changes #114, which
   refuses both; a page and a scheduled run may then share one read command.
