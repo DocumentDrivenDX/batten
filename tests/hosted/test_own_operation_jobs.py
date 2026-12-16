@@ -48,16 +48,18 @@ OPERATIONS = (
     Operation("admit", True),
     Operation("notify", True),
     Operation("close", True),
+    Operation("review", False),
     Operation("readers", False),
 )
 MAY_CALL = {
     "admit": ["worker", "reviewer"],
     "notify": ["worker"],
     "close": ["member"],  # a job function, but not for the jobs' principal
+    "review": ["worker"],
     "readers": ["member"],
 }
 BATCH_TABLES = {"writes": ["grant_access"], "reads": ["list_all_access"]}
-FUNCTIONS = ("admit", "notify", "close")
+FUNCTIONS = ("admit", "notify", "close", "review")
 
 
 def access(person: str) -> dict[str, object]:
@@ -101,6 +103,17 @@ class Desk:
                 await self.table(actor, "grant_access", access(CAM), "k-1"),
                 await self.table(actor, "list_all_access", {}, None),
             ]
+        if call.operation == "review":  # a read, with the key that every run has
+            self.answers.append(
+                await self.tables.execute(
+                    call.actor,
+                    "list_all_access",
+                    {},
+                    key=call.key,
+                    phase="invoke",
+                    mutation=False,
+                )
+            )
         if call.operation != "readers":
             return OperationOutcome("succeeded", str(call.key), {})
         found = await self.table(call.actor, "list_all_access", {}, None)
@@ -135,7 +148,7 @@ class Desks(Place):
             stores={
                 "stores": STORES,
                 "messaging": [],
-                "hooks": ["admit"],
+                "hooks": ["admit", "review"],
                 "batch_tables": BATCH_TABLES,
             },
             **jobs,
@@ -158,9 +171,17 @@ class Desks(Place):
                     raise
             return await proceed()
 
+        async def review(
+            call: OperationCall, context: Context, proceed: Proceed
+        ) -> OperationOutcome:
+            assert call.key is not None
+            found = await context.batch_tables().read("list_all_access", {})
+            self.held.append(len(found.rows))
+            return await proceed()
+
         return DatabricksBindings(
             execution=Desk,
-            hooks={"admit": admit},
+            hooks={"admit": admit, "review": review},
             jobs_api=self.jobs_api,
             jobs_task=lambda _name, _function: {},
         )
@@ -273,6 +294,28 @@ async def test_a_job_writes_as_the_batch_actor_and_people_read_the_change(
     assert desk.subjects == {role: person for person, role in PEOPLE.items()}
     assert [a for a in desk.answers[::2]] == [{"error": {"code": "DENIED"}}] * 8
     assert place.granted() == [("plan", PEOPLE[person]) for person in (ANA, BEN, CAM)]
+
+
+async def test_a_job_that_only_reads_gives_the_tables_no_key(place: Desks) -> None:
+    """UMF refuses a read with an idempotency key, and every run has one. The hook's read sends
+    none, and the execution's table port refuses the job before UMF is asked."""
+    place.grant()
+    await approve(place)
+    job_main(place.for_job, argv(place, "admit", reader=ANA))
+    place.held.clear()
+    Desk.made.clear()
+    job_main(place.for_job, argv(place, "review"))
+    job_main(place.for_job, argv(place, "review", "run-2"))
+    assert place.held == [1, 1]
+    for desk in Desk.made:
+        assert desk.calls[0].key is not None
+        assert desk.answers == [{"error": {"code": "DENIED"}}] * 5
+    assert place.recorded()[-4:] == [
+        ("review", "started"),
+        ("tables:batch:list_all_access", "started"),
+        ("tables:batch:list_all_access", "ok"),
+        ("review", "succeeded"),
+    ]
 
 
 async def test_a_job_opens_no_session_as_a_person(

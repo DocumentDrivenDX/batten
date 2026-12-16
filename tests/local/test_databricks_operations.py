@@ -249,6 +249,15 @@ async def test_only_an_operation_declared_as_a_job_runs_as_one(tmp_path: Path) -
         deploy(tmp_path / "b", **given, **with_jobs("submit", "list", "get"))
     with pytest.raises(ValueError, match="not an application operation: sweep"):
         deploy(tmp_path / "c", **given, **with_jobs("sweep"))
+    # The name of a job function takes no underscore, though an operation's does.
+    named: dict[str, Any] = {
+        "operations": (*DECLARED, Operation("close_request", True)),
+        "may_call": {**MAY_CALL, "close_request": ["worker"]},
+        "job_operations": ["close_request"],
+    }
+    assert deploy(tmp_path / "e", **named)
+    with pytest.raises(ValueError, match="invalid jobs declaration"):
+        deploy(tmp_path / "f", **named, **with_jobs("close_request"))
     given["job_operations"] = ["erase"]
     with pytest.raises(ValueError, match="not declared operations: erase"):
         deploy(tmp_path / "d", **given)
