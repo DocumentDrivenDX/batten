@@ -146,7 +146,7 @@ class ExecutionScope:
 
 ### `HostConfig`
 
-*frozen dataclass.* The artifact, its declared operations, `max_concurrency` and `timeout_seconds` (both must be positive; the host refuses otherwise) and optional `selected_capabilities` pins, which are copied into a read-only mapping. `max_operation_seconds` is the ceiling for an operation that declares its own limit; it cannot be below `timeout_seconds`, which is the ceiling when it is unset.
+*frozen dataclass.* The artifact, its declared operations, `max_concurrency` and `timeout_seconds` (both must be positive; the host refuses otherwise) and optional `selected_capabilities` pins, which are copied into a read-only mapping. `max_operation_seconds` is the ceiling for an operation that declares its own limit; it cannot be below `timeout_seconds`, which is the ceiling when it is unset. `max_job_seconds` is the same for a scope of the application's own batch actor, which must ask for it with `deadline_monotonic`.
 
 ```python
 class HostConfig:
@@ -156,6 +156,7 @@ class HostConfig:
     timeout_seconds: float
     selected_capabilities: Mapping[str, str] = field(default_factory=lambda: dict[str, str]())
     max_operation_seconds: float | None = None
+    max_job_seconds: float | None = None
 ```
 
 
@@ -433,7 +434,7 @@ async def readiness(self) -> str
 
 #### `Host.open_scope`
 
-Issues an `ExecutionScope` for an actor and request id. Raises `RuntimeError` when the host is not running and admitted, or when `max_concurrency` scopes are open, and `ValueError` for an empty request id or an unusable deadline. The deadline is the configured timeout from now (the limit of `operation` when it is named), or an earlier one passed in.
+Issues an `ExecutionScope` for an actor and request id. Raises `RuntimeError` when the host is not running and admitted, or when `max_concurrency` scopes are open, and `ValueError` for an empty request id or an unusable deadline. The deadline is the configured timeout from now (the limit of `operation` when it is named), or an earlier one passed in. A batch actor may pass a later one, up to `HostConfig.max_job_seconds`.
 
 ```python
 async def open_scope(self, actor: Actor, request_id: str, *, deadline_monotonic: float | None=None, api_digest: str | None=None, consistency: str | None=None, operation: str | None=None) -> ExecutionScope
@@ -492,4 +493,13 @@ Cancels running calls, waits up to the configured timeout, closes scope resource
 
 ```python
 async def aclose(self) -> ShutdownReport
+```
+
+
+### `job_limit`
+
+*function.* How many seconds one run of an operation may take as a job: the smaller of what the operation and the job declare, under `HostConfig.max_job_seconds`. Raises `ValueError`, naming the operation, for a declaration above that ceiling; without a ceiling it is at most an ordinary call's limit.
+
+```python
+def job_limit(config: HostConfig, function: str, timeout_ms: int | None=None) -> float
 ```

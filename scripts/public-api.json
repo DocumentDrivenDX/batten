@@ -94,6 +94,14 @@
   "batten.tables": [
     "TablePort"
   ],
+  "batten.tables.batch": [
+    "BatchDeclaration",
+    "BatchRows",
+    "BatchTablePort",
+    "BatchTables",
+    "BatchTablesError",
+    "parse_batch_tables"
+  ],
   "batten.tables.execution": [
     "TableExecution"
   ],
@@ -205,7 +213,8 @@
   ],
   "batten.runtime": [
     "Host",
-    "create_host"
+    "create_host",
+    "job_limit"
   ],
   "batten.contracts": [
     "Actor",
@@ -374,6 +383,7 @@
     "unqualified"
   ],
   "batten.capabilities": [
+    "BatchTablesBindingConfig",
     "BrowserBindingConfig",
     "Capture",
     "Context",
@@ -936,6 +946,9 @@
     "NodeRun",
     "PROTOCOL",
     "node_hook"
+  ],
+  "batten.umf_postgres.batch": [
+    "UmfBatchTables"
   ],
   "batten.umf_postgres.hosted": [
     "ConnectionSlots",

@@ -28,6 +28,7 @@ from batten.platform import Assets
 from batten.realtime import Realtime
 from batten.secrets import Secrets
 from batten.services import Services
+from batten.tables.batch import BatchTables
 from batten.vector import Vectors
 
 
@@ -58,6 +59,8 @@ class Context(Protocol):
     def jobs(self) -> Jobs: ...
 
     def notify(self) -> Notifications: ...
+
+    def batch_tables(self) -> BatchTables: ...
 
 
 @runtime_checkable

@@ -15,9 +15,11 @@ from batten.storage import (
     parse_requirements,
 )
 from batten.storage import Requirement as StorageRequirement
+from batten.tables.batch import BatchTables
 
 from ._authority import Capture, ScopeGate, StorageAuthority
 from ._bindings import StorageBindingConfig
+from ._tables import BatchTablesWiring
 
 LOG = logging.getLogger("batten.capabilities")
 T = TypeVar("T")
@@ -84,6 +86,7 @@ class StorageWiring:
 
 class _Owner(Protocol):
     stores: StorageWiring
+    tables: BatchTablesWiring
 
 
 OwnerT = TypeVar("OwnerT", bound=_Owner)
@@ -109,6 +112,9 @@ class ScopedClients(Generic[OwnerT]):
             f"storage:{resource}",
             lambda scope: self._owner.stores.build(scope, resource),
         )
+
+    def batch_tables(self) -> BatchTables:
+        return self._once("batch_tables", self._owner.tables.build)
 
     async def aclose(self) -> None:
         """Close every store this scope opened. A provider allows a limited number of open

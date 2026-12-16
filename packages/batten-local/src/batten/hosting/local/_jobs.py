@@ -11,15 +11,15 @@ from batten.asgi import LocalIdentities
 from batten.contracts import OperationCall
 from batten.jobs import JobSpec, RunRecord, ScheduleSpec, StoreBackend, Supervisor
 from batten.jobs.sqlite import SqliteStore
-from batten.runtime import Host
+from batten.runtime import Host, job_limit
 
 
 class HostExecutor:
     """Runs a job's function as one admitted operation under a batch service identity.
 
     The operation goes through the same admission, identity check, audit and timeout as a
-    request, so a run is bounded by the host's per-call timeout. The run id is the
-    operation's idempotency key.
+    request. A run may take as long as it declares, up to the operator's `max_job_seconds`
+    (`job_limit`). The run id is the operation's idempotency key.
     """
 
     def __init__(self, host: Host, identities: LocalIdentities, subject: str) -> None:
@@ -32,7 +32,13 @@ class HostExecutor:
         if actor is None:
             return "service_identity_unavailable"
         try:
-            scope = await self._host.open_scope(actor, record.run_id)
+            seconds = job_limit(self._host.config, spec.function, spec.timeout_ms)
+            scope = await self._host.open_scope(
+                actor,
+                record.run_id,
+                deadline_monotonic=self._host.services.monotonic() + seconds,
+                operation=spec.function,
+            )
             try:
                 outcome = await self._host.invoke(
                     OperationCall(
@@ -68,6 +74,10 @@ class LocalJobs:
         interval: float,
         permitted: Callable[[ScheduleSpec], Awaitable[bool]] | None = None,
     ) -> None:
+        """Refuses a job or schedule that declares more time than the operator allows."""
+        unlisted = {s.function for s in schedules} - {j.function for j in jobs}
+        for spec in (*jobs, *(JobSpec(name, name) for name in sorted(unlisted))):
+            job_limit(host.config, spec.function, spec.timeout_ms)
         self.store = store
         self.backend = StoreBackend(self.store)
         self._interval = interval
