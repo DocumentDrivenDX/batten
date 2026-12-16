@@ -28,7 +28,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: uv sync --frozen --all-packages --python 3.11
       - run: bun install --frozen-lockfile
-      - name: Check out the UMF 0.10.20 source for the generated Access executor
+      - name: Check out the UMF 0.10.21 source for the generated Access executor
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: DocumentDrivenDX/umf

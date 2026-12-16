@@ -491,7 +491,7 @@ async def exclude_reader(call, context, proceed):
 ## Relational data on Lakebase
 
 The prepared worker ran on a workspace, as an App under its service principal, past one token's
-lifetime (2026-12-15). `HostedTables` has not run on Lakebase: its install is refused there.
+lifetime (2026-12-15). No workspace run of `HostedTables` is recorded yet.
 Everything else below was exercised only against a PostgreSQL 18 cluster that imitates
 Lakebase (TLS, password tokens, a cold start).
 
@@ -517,6 +517,9 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   PostgreSQL resource it names, or the command is refused.
 - **TLS.** Only `sslmode=verify-full`, trusting the operating system store
   (`sslrootcert=system`) or the CA file in `BATTEN_LAKEBASE_CA_FILE`. There is no downgrade.
+  In a job on ARM machines, as Databricks serverless now uses, `sslrootcert=system` does not find the
+  system's certificates and fails with `certificate verify failed`. Set
+  `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt` for the database steps; verification stays on.
   Run `batten-databricks lakebase-probe BUNDLE DEPLOYMENT` to learn which verifies.
   The probe connects as the App does, so it also needs the App's variables: `PGHOST`, `PGDATABASE`,
   `PGUSER`, `ENDPOINT_NAME` and `DATABRICKS_CLIENT_ID`.
@@ -558,7 +561,7 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   operations. Use independently reviewed hashes for the files and plan.
   Both paths commit the installation reference in the database transaction. A retry
   after losing the response requires the known committed head in `--expected-replay-head`.
-  On Lakebase the configuration must also name the platform's own functions (below).
+  On Lakebase the configuration must also name what the platform owns (below).
   The host material (cursor and outcome secrets, 64 bytes) comes from
   `BATTEN_HOST_MATERIAL`, base64url. Serving them is described below.
 - **One Lakebase branch per Batten application.** The guard role names are fixed and roles are
@@ -583,8 +586,7 @@ another machine than the install.
 
 2. Write the UMF deployment configuration, for example `configuration.json`. `groupRoles` has one
    entry for each group the model declares. Batten passes this object to UMF unchanged. On Lakebase it
-   must also name the platform's functions ("Name the platform's functions for UMF", below), and even
-   then the install is still refused there.
+   must also [name what the platform owns](#name-what-the-platform-owns-for-umf).
 
    ```json
    {
@@ -636,6 +638,17 @@ another machine than the install.
   must be the release's, so release it with `"seedSets": []`.
 - **The first install only.** `tables-prepare` does not build an upgrade.
 
+On Lakebase, with `vector` in the stores binding, run the commands in this order:
+
+1. `stores-migrate BUNDLE DEPLOYMENT --login ROLE --platform-extension vector`
+   ([what that accepts](vector-search.md)).
+2. `tables-prepare`, with the platform's three functions, its three roles and
+   `"toleratedExtensions": ["vector"]` in the configuration.
+3. `tables-migrate --install`.
+4. `tables-migrate --grant-batch`, if the release needs it (step 7).
+
+Give `--platform-extension vector` to every later `stores-migrate` too.
+
 ### Serve UMF tables
 
 With the provider `batten.umf_postgres.hosted`, the standalone and the embedded host answer the
@@ -664,9 +677,7 @@ is not accepted here, because no worker would decide it.
    and for the host. Each refuses a deployment that does not match.
 2. Run `stores-migrate` when the deployment has a stores binding. Do this first: it closes the
    functions of pgvector, which would stop the next step. With `--platform-extension` it leaves them
-   open, so then do it after the next step. Either order works if the UMF configuration names the
-   extension in `toleratedExtensions` from the first install; that needs the UMF change below, which is
-   not released.
+   open, and the next step must name the extension.
 3. [Install the tables](#install-umf-tables). The keys of `people` are the subjects the host gives
    people, `user:<email>`. A person in the roster but not there gets `unavailable`.
 4. Set `BATTEN_HOST_MATERIAL` from a secret, the same value on every instance. A cursor made under
@@ -680,54 +691,59 @@ that finds no row the person may change is `precondition_failed` with the code `
 
 - **Jobs need operations of your own.** A deployment with UMF tables and jobs is refused unless its
   release [declares its own operations](#jobs-over-umf-tables).
-- **Not on Lakebase yet.** Every role there can execute three of Lakebase's own functions. Naming them
-  in the configuration is needed but not enough (next section).
-- **pgvector.** Only the owner of the extension's functions can close them, and on Lakebase that is
-  the platform. `stores-migrate` then refuses a deployment with UMF tables, unless you pass
-  `--platform-extension vector` ([what that accepts](vector-search.md)). UMF tables and the
-  extension in one database also need a UMF change that accepts the members of a named extension
-  (DocumentDrivenDX/umf#235); it is in work and not released. Until then, install the tables first and expect a table upgrade to be
-  refused.
+- **On Lakebase** the configuration must [name what the platform
+  owns](#name-what-the-platform-owns-for-umf), pgvector included.
 
 This ran on local PostgreSQL 18 only, with the stores and agent schemas in the same database.
 
-### Name the platform's functions for UMF
+### Name what the platform owns for UMF
 
-UMF refuses to install tables (`external-authority-present`) in a database where its roles can
-execute a function outside their schema. Every role on Lakebase can execute three of Lakebase's own.
-The operator accepts them by name in the UMF deployment configuration, the same object that holds
-`schema` and `ownerRole`:
+On Lakebase UMF refuses to install tables (`external-authority-present`, `privilege-mismatch`) until
+the operator accepts three things the platform does. Name them in the UMF deployment configuration, the
+object that holds `schema` and `ownerRole`. The role names here are made up:
 
 ```json
 "toleratedFunctions": [
   "public.grant_all_on_new_sequences()",
   "public.grant_select_on_new_objects()",
   "public.grant_usage_on_new_schema()"
-]
+],
+"toleratedGrantees": ["platform_admin", "platform_gateway", "platform_reader_16408"],
+"toleratedExtensions": ["vector"]
 ```
 
-- **Where it goes.** For `tables-migrate`, put it in the file given to `tables-prepare --configuration`.
-  It is then inside the artifact whose digest you approve, under `next.configuration` of the plan, so
-  read it there first. For `batten tables-install`, put it in `configuration` in the `--config` file too.
-- **Exact names only.** Write each name as PostgreSQL prints it, with its argument types, in ascending
-  order. A pattern, an empty list, or a name with no such function is refused. Batten has no default
-  list and adds no name.
-- **What can be named.** Only `plpgsql` functions that return `event_trigger`, which cannot be called
-  directly. pgvector's functions cannot be named.
-- **What you are trusting.** UMF does not check what a named function does or who changes it later. It
-  still runs when the platform's event trigger fires, also during the install.
-- **An ordinary upgrade keeps the list.** It uses the installed list and refuses another one. If the
-  platform later adds a function that every role can execute, the next upgrade is refused until you
-  [change the list](#change-the-tolerated-lists-later). A new function does not stop the application:
-  neither a start nor a call looks at functions. A new grant on its tables does
-  ([below](#change-the-tolerated-lists-later)).
+- **`toleratedFunctions`**: the platform's own functions that every role can execute. Only `plpgsql`
+  functions that return `event_trigger` can be named. Nobody can call them directly.
+- **`toleratedGrantees`**: the roles those functions grant rights to on every new object: on Lakebase its
+  superuser role, its gateway role and its reader role. **Read the names from the database each time**
+  (`SELECT rolname FROM pg_roles`). The reader role's name ends in the database's oid
+  (`SELECT oid FROM pg_database WHERE datname = current_database()`), so it differs per database.
+- **`toleratedExtensions`**: extensions whose functions every role can execute because the platform owns
+  them. Leave it out when the stores binding does not list `vector`. The extension must be there before
+  the install, so run `stores-migrate --platform-extension vector` first.
+- **Where it goes.** For `tables-migrate`, in the file given to `tables-prepare --configuration`. It is
+  then inside the artifact whose digest you approve, under `next.configuration` of the plan, so read it
+  there first. For `batten tables-install`, in `configuration` in the `--config` file too.
+- **Exact names only**, in ascending order; a function as PostgreSQL prints it, with its argument types.
+  A pattern, an empty list, or a name that does not exist is refused. Batten has no default list and adds
+  no name.
 
-- **Not enough on Lakebase yet.** These functions run during the install and grant Lakebase's own roles
-  rights on the new schema, tables and sequences. UMF refuses grants it did not make, so the tables
-  install is still refused there until UMF can accept named grantees.
+What you accept:
 
-This is tested on local PostgreSQL 18 with the three functions recreated with empty bodies, so without
-those grants. It has not passed on Lakebase.
+- **The platform's superuser role holds every right on the application's tables, with grant option.** It
+  can change UMF's audit rows, empty any table (row rules do not limit `TRUNCATE`) and let other roles do
+  so. Its gateway and reader roles can read the tables.
+- UMF does not check what a named function does or who changes it later, and does not report a right the
+  platform adds for a named role.
+- Every application role can execute the functions of a named extension, also those an update adds.
+
+An ordinary upgrade keeps the installed lists. When the platform later does more than they say, the next
+upgrade is refused until you [change the lists](#change-the-tolerated-lists-later). A new function or
+extension does not stop the host. A grant to a role that is not named does: a running host goes on, but
+no host starts.
+
+This is tested on local PostgreSQL 18 with the platform's functions, roles and extension imitated. A
+recorded workspace run remains.
 
 ### Run an application's own operations
 
@@ -816,8 +832,6 @@ map of people:
 
 ### Change the tolerated lists later
 
-**Needs a UMF release after 0.10.20.** With the 0.10.20 that Batten pins, the steps below are refused.
-
 `toleratedFunctions`, `toleratedGrantees` (the platform's roles) and `toleratedExtensions` say what an
 installation accepts of the platform. A migration of its own changes them, and nothing else: the model
 and every other setting must stay as installed.
@@ -826,7 +840,7 @@ and every other setting must stay as installed.
 that is running goes on, but no host starts until the list names that role: a restart, a deployment or a
 new instance fails with `head-view-catalog-mismatch`. A new function or extension stops only upgrades.
 
-1. Move every host and tool that uses this database to the new UMF release first. 0.10.20 refuses a
+1. Move every host and tool that uses this database to UMF 0.10.21 first. 0.10.20 refuses a
    database with such a change in its history.
 2. See what would change. Give `tables-migrate --plan` the whole new configuration in its `--config`
    file, beside `model`, with the same model as `--previous-model` and a new `--migration-id`:
@@ -850,7 +864,7 @@ new instance fails with `head-view-catalog-mismatch`. A new function or extensio
 6. Restart every host. One that was running answers `unavailable` after the change.
 
 A name can be removed only when the platform no longer has what it covered. This is tested on local
-PostgreSQL 18 against UMF's main branch and not in CI until the pin moves. It has not run on Lakebase.
+PostgreSQL 18. A recorded workspace run remains.
 
 ## Reference
 

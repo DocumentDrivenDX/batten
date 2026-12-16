@@ -31,16 +31,9 @@ from test_tolerated_functions import (
     migration_runtime,
     prepared_artifact,
 )
-from umf_access.lifecycle import ledger
 from umf_access.lifecycle.catalog import CatalogError
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(
-        not hasattr(ledger, "TOLERATED_CHANGE"),
-        reason="UMF 0.10.20 cannot change the lists of an installation; the pin decides",
-    ),
-]
+pytestmark = pytest.mark.integration
 LATER = "public.grant_later()"
 READER = "platform_reader_16408"
 WIDER = {
