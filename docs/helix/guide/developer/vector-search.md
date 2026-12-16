@@ -115,9 +115,10 @@ batten-databricks stores-migrate BUNDLE DEPLOYMENT --login ROLE --platform-exten
   `<schema>.store_platform_extensions`. The host reads it at start, logs it as a warning and starts.
 - **After an extension update.** Functions the update adds are part of the extension, so they are
   open and accepted too. The host does not check them at start.
-- **UMF still refuses.** It does not install or upgrade tables while its roles can execute these
-  functions. Install the tables first, then run `stores-migrate` with the option; after that, no
-  table upgrade passes until UMF can accept an extension's functions.
+- **UMF tables in the same database.** UMF does not install tables while its roles can execute these
+  functions. The two need a UMF change that accepts the members of a named extension; it is in work
+  and not released. Until then, install the tables first, then run `stores-migrate` with the option,
+  and expect a later table upgrade to be refused.
 
 This is tested on local PostgreSQL 18 with another role as the owner. The option has not run on
 Lakebase.
