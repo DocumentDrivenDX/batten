@@ -7,21 +7,20 @@ import hashlib
 import json
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
 
 import prepare_databricks_app
 import pytest
-from approval_desk.operations import DECLARED, ApprovalOperations
+from approval_desk.operations import DECLARED, ENTITLEMENTS, ApprovalOperations
 from batten.contracts import Actor, Operation
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._deployment import Deployment
 from batten.hosting.databricks._relational import DataBinding
 from batten.hosting.databricks.embedded import DatabricksBindings, EmbeddedHost
-from batten.hosting.databricks.identity import DatabricksIdentities
+from batten.hosting.databricks.identity import DatabricksIdentities, TokenVerifier
 from batten.hosting.local.artifacts import table_release, with_operations
 from table_deployment import (
     ANA,
@@ -37,8 +36,6 @@ from table_deployment import (
 
 DSN_SETTINGS = {"connection": "dsn"}
 DSN = "host=db.test sslmode=verify-full"
-# Such a release cannot hold a `resource` yet.
-OPERATIONS = tuple(replace(operation, resource=None) for operation in DECLARED)
 MAY_CALL: dict[str, Sequence[str]] = {
     "list": ["member"],
     "get": ["member"],
@@ -46,6 +43,7 @@ MAY_CALL: dict[str, Sequence[str]] = {
     "submit": ["member"],
     "decide": ["reviewer"],
 }
+RESOLVED_BY_A_CHANGE = {"id": "request", "resolve": "submit"}
 STORES = {
     "schema": "batten_store",
     "components": ["audit", "permissions"],
@@ -59,7 +57,12 @@ def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def deploy(folder: Path, **more: Any) -> Deployment:
-    given: dict[str, Any] = {"operations": OPERATIONS, "may_call": MAY_CALL, **more}
+    given: dict[str, Any] = {
+        "operations": DECLARED,
+        "may_call": MAY_CALL,
+        "entitlements": ENTITLEMENTS,
+        **more,
+    }
     return table_deployment(folder, authorization=None, **given)[0]
 
 
@@ -112,7 +115,7 @@ async def test_the_release_declares_exactly_the_applications_operations(
 
 
 async def test_snapshot_is_only_a_name_without_a_worker(tmp_path: Path) -> None:
-    operations = (*OPERATIONS, Operation("snapshot", False))
+    operations = (*DECLARED, Operation("snapshot", False))
     given = {**MAY_CALL, "snapshot": ["reviewer"]}
     people = DatabricksIdentities(
         deploy(tmp_path, operations=operations, may_call=given)
@@ -158,9 +161,10 @@ def test_the_manifest_carries_the_fields_of_an_operation(tmp_path: Path) -> None
         ({"surprise": 1}, "needs id, mutation and roles"),
         ({"id": "tables.list_requests"}, "a name of the table port"),
         ({"id": "a/b"}, "invalid bundle identifier"),
+        ({"resource": {"kind": "request"}}, "invalid resources"),
         (
-            {"resource": {"kind": "request", "input": "id", "action": "read"}},
-            "operation list declares a resource",
+            {"resource": {"kind": "request", "input": "id", "action": "decide"}},
+            "a resource without entitlements: list",
         ),
     ],
 )
@@ -177,7 +181,12 @@ def test_operations_and_authorization_exclude_each_other(tmp_path: Path) -> None
         with pytest.raises(ValueError, match="never both"):
             table_release(declared(tmp_path / "a.bab", entry(), authorization=given))
     with pytest.raises(ValueError, match="never both"):
-        table_deployment(tmp_path / "b", operations=OPERATIONS, may_call=MAY_CALL)
+        table_deployment(
+            tmp_path / "b",
+            operations=DECLARED,
+            may_call=MAY_CALL,
+            entitlements=ENTITLEMENTS,
+        )
     with pytest.raises(ValueError, match="declared twice"):
         table_release(declared(tmp_path / "c.bab", entry(), entry()))
 
@@ -188,9 +197,21 @@ def test_operations_and_authorization_exclude_each_other(tmp_path: Path) -> None
         ({"may_call": {"erase": ["member"]}}, "not declared: erase"),
         ({"may_call": {"list": "member"}}, "needs a list of roles"),
         ({"may_call": None}, "go together"),
-        ({"operations": None}, "go together"),
+        ({"operations": None, "entitlements": None}, "go together"),
+        (
+            {"operations": None, "may_call": None},
+            "need the application's own operations",
+        ),
+        ({"entitlements": None}, "without entitlements: decide"),
+        (
+            {"entitlements": {**ENTITLEMENTS, "actions": ["read"]}},
+            "undeclared kind or action",
+        ),
+        (
+            {"entitlements": {**ENTITLEMENTS, "kinds": [RESOLVED_BY_A_CHANGE]}},
+            "resolve submit is not a query",
+        ),
         ({"data": DataBinding()}, "need UMF tables"),
-        ({"operations": DECLARED}, "cannot check yet: decide"),
         (
             {"stores": {"hooks": ["list_requests"], "stores": STORES}},
             "does not declare: list_requests",
@@ -204,14 +225,22 @@ def test_preparation_refuses_what_does_not_agree(
         deploy(tmp_path, **more)
 
 
-def start(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
+async def nobody(token: str) -> None:
+    """A token verifier that knows no one."""
+
+
+def start(
+    deployment: Deployment,
+    bindings: DatabricksBindings | None,
+    verifier: TokenVerifier | None = nobody,
+) -> None:
     """Build the host of either kind, which checks the composition."""
     given: dict[str, Any] = {
         "origin": ORIGIN,
         "audit": Path("unused"),
         "bindings": bindings,
         "host_material": b"m" * 64,
-        "verifier": None,
+        "verifier": verifier,
     }
     if deployment.mode == "embedded":
         EmbeddedHost(deployment, DSN, **given)
@@ -230,6 +259,8 @@ def test_the_release_and_the_bindings_must_agree(tmp_path: Path, mode: str) -> N
     for missing in (None, DatabricksBindings()):
         with pytest.raises(ValueError, match="must bind `execution`"):
             start(own, missing)
+    with pytest.raises(ValueError, match="token verification to read groups"):
+        start(own, bound, None)
     served = table_deployment(tmp_path / "served", **more)[0]
     start(served, None)
     with pytest.raises(ValueError, match="no operations of its own"):
@@ -294,15 +325,21 @@ def test_the_command_line_takes_the_applications_own_tuple(
         "--data-binding",
         str(tmp_path / "data.json"),
         "--operations",
-        f"{__name__}:OPERATIONS",
+        "approval_desk.operations:DECLARED",
         "--operation-roles",
         str(tmp_path / "roles.json"),
+        "--entitlements",
+        "approval_desk.operations:ENTITLEMENTS",
     ]
     monkeypatch.setattr(sys, "argv", line)
     prepare_databricks_app.main()
     written = tmp_path / prepare_databricks_app.OWN_BUNDLE
-    roles = {o["id"]: o["roles"] for o in manifest(written)["operations"]}
+    release = manifest(written)
+    roles = {o["id"]: o["roles"] for o in release["operations"]}
     assert roles == {**MAY_CALL, "edit": []}
+    assert release["entitlements"] == ENTITLEMENTS
+    resources = [o["resource"] for o in release["operations"] if "resource" in o]
+    assert resources == [{"kind": "request", "input": "id", "action": "decide"}]
     # The bundle that was given keeps its digest; the operator is told which one to deploy.
     assert archive.read_bytes() == given
     digest = hashlib.sha256(written.read_bytes()).hexdigest()

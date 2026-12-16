@@ -118,6 +118,10 @@ def read_capabilities(path: Path | None) -> dict[str, Any]:
     return value
 
 
+def named(name: str | None) -> Any:
+    return None if name is None else pkgutil.resolve_name(name)
+
+
 def read_roles(path: Path | None) -> dict[str, list[str]] | None:
     """Who may call each of the application's own operations."""
     if path is None:
@@ -194,13 +198,17 @@ def write_operations(
     folder: Path,
     operations: Sequence[Operation],
     roles: Mapping[str, Collection[str]],
+    *,
+    entitlements: Mapping[str, object] | None = None,
 ) -> Path:
     """The bundle to deploy, with the application's operations in its manifest. It is a new
     file beside the descriptors, so `bundle` and its digest stay as they were."""
     written = folder / OWN_BUNDLE
     if written.resolve() == bundle.resolve():
         raise ValueError(f"{OWN_BUNDLE} is written here: give another bundle")
-    raw = with_operations(bounded(bundle, MAX_ARCHIVE), operations, roles)
+    raw = with_operations(
+        bounded(bundle, MAX_ARCHIVE), operations, roles, entitlements=entitlements
+    )
     written.write_bytes(raw)
     print(f"deploy {written} (sha256 {digest(raw)})", file=sys.stderr)
     return written
@@ -223,19 +231,25 @@ def prepare(
     mode: str = STANDALONE,
     operations: Sequence[Operation] | None = None,
     roles: Mapping[str, Collection[str]] | None = None,
+    *,
+    entitlements: Mapping[str, object] | None = None,
 ) -> str:
     """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
     `embedded` deployment has no renderer files: the application serves its own pages.
     `operations` are the ones the application gives its local host, and `roles` who may call
     each. They are written into a copy of the bundle, `folder / OWN_BUNDLE`, which is then the
-    one to deploy."""
+    one to deploy, with `entitlements`, the settings of the local host."""
     data = data or DataBinding()
     if (operations is None) != (roles is None):
         raise ValueError("operations and the roles that may call them go together")
+    if entitlements is not None and operations is None:
+        raise ValueError("entitlements need the application's own operations")
     if operations is not None and roles is not None:
         if not data.tables:
             raise ValueError("an application's own operations need UMF tables")
-        bundle = write_operations(bundle, folder, operations, roles)
+        bundle = write_operations(
+            bundle, folder, operations, roles, entitlements=entitlements
+        )
     archive = bounded(bundle, MAX_ARCHIVE)
     artifact, artifacts = release_artifacts(archive, folder, mode, tables=data.tables)
     release = artifacts[0]
@@ -382,6 +396,11 @@ def main() -> None:
         type=Path,
         help='JSON {"<operation>": ["<role>", ...]}; an operation left out is for nobody',
     )
+    parser.add_argument(
+        "--entitlements",
+        metavar="MODULE:NAME",
+        help="the application's own `batten.entitlements` settings, written beside the operations",
+    )
     args = parser.parse_args()
     chosen = None
     if args.data_binding is not None:
@@ -398,8 +417,9 @@ def main() -> None:
             args.capabilities,
             chosen,
             EMBEDDED if args.embedded else STANDALONE,
-            None if args.operations is None else pkgutil.resolve_name(args.operations),
+            named(args.operations),
             read_roles(args.operation_roles),
+            entitlements=named(args.entitlements),
         )
     )
 

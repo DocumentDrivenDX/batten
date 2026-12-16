@@ -23,6 +23,7 @@ from batten.hosting.databricks._deployment import Deployment
 from batten.hosting.databricks._relational import HOSTED, DataBinding
 from batten.hosting.databricks._stores import COMPONENTS, provision_stores
 from batten.hosting.databricks.embedded import EmbeddedHost
+from batten.hosting.databricks.identity import TokenVerifier
 from batten.lakebase import LakebasePin
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.tables import install_tables
@@ -86,9 +87,10 @@ class Place:
         path: Path,
         mode: str,
         bindings: DatabricksBindings | None = None,
+        verifier: TokenVerifier | None = None,
         **declared: Any,
     ):
-        self.bindings = bindings
+        self.bindings, self.verifier = bindings, verifier
         self.fake, self.database, self.path = fake, database, path
         pin = LakebasePin(fake.host, database, ENDPOINT)
         given: dict[str, Any] = {"stores": {"stores": STORES, "messaging": []}}
@@ -116,7 +118,7 @@ class Place:
     def app(self) -> Starlette:
         settings: dict[str, Any] = {
             "audit": self.path / "audit",
-            "verifier": None,
+            "verifier": self.verifier,
             "ledger_key": KEY,
             "host_material": os.urandom(64),
             "bindings": self.bindings,

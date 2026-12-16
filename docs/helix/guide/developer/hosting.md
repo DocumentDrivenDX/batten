@@ -638,11 +638,12 @@ host takes, in an installed module, and the roles file says who may call each:
 ```sh
 uv run python scripts/prepare_databricks_app.py app.bab deployment identities.json \
   postgres:example/app --embedded --data-binding data.json --capabilities capabilities.json \
-  --operations my_app.operations:DECLARED --operation-roles roles.json
+  --operations approval_desk.operations:DECLARED --operation-roles roles.json \
+  --entitlements approval_desk.operations:ENTITLEMENTS
 ```
 
 ```json
-{"list": ["member"], "get": ["member"], "submit": ["member"], "decide": ["reviewer"]}
+{"list": ["member"], "get": ["member"], "locate": ["member"], "submit": ["member"], "decide": ["reviewer"]}
 ```
 
 This writes `deployment/application.bab`, a copy of the bundle whose manifest holds `operations`.
@@ -672,7 +673,12 @@ batten = EmbeddedHost.from_environment(
   here, so the code must not run a command for a person who should not cause it.
 - **Time limits.** An operation's `timeout_seconds` may shorten the host's limit of 30 seconds
   (`Limits.timeout_seconds`), not extend it.
-- **Not there yet.** Jobs, a `resource` on an operation, and GraphQL selections
+- **Which records.** An operation may name a `resource`, and then the bundle needs the
+  application's [entitlement settings](entitlements.md) (`--entitlements`; leave it out when no
+  operation names one). The host needs token verification, to read a person's groups. Run
+  `tables-migrate --grant-batch` once, so the host can read the rows as the batch role. It does
+  not start when it cannot read them.
+- **Not there yet.** Jobs, and GraphQL selections
   (`selection_kinds` is left out of the bundle). The standalone command line takes no bindings, so
   such an application is embedded.
 

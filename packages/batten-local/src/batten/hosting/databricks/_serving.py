@@ -17,7 +17,6 @@ from batten.postgres import StoreFamily
 from batten.postgres.permissions import LedgerKeys
 from batten.runtime import Host, create_host
 from batten.umf_postgres.hosted import HostedConnection, connected
-from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 from starlette.routing import BaseRoute
 
 from ._agent_store import opened_agent_store
@@ -33,7 +32,7 @@ from ._capabilities import (
 from ._composition import hosted_composition
 from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment
-from ._stage import check_execution, stage, stage_tables
+from ._stage import check_execution, entitlement_source, stage, stage_tables
 from ._stores import durable_audit, store_family, with_settings
 from .identity import DatabricksIdentities
 
@@ -227,8 +226,8 @@ class Serving:
                             limits.timeout_seconds,
                         ),
                         HostServices(self.identities, log, execution, "owned"),
-                        worker_entitlements(
-                            deployment.entitlements, provider, self.identities.groups
+                        entitlement_source(
+                            deployment, provider, self.identities.groups
                         ),
                     )
                     gate.bind(host)

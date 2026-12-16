@@ -3,19 +3,28 @@ worker, the installed UMF tables or the application's own code that answers its 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Collection, Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from batten.contracts import Execution, Identity, OperationCall, OperationOutcome
+import psycopg
+from batten.contracts import (
+    Actor,
+    Execution,
+    Identity,
+    OperationCall,
+    OperationOutcome,
+)
+from batten.entitlements import EntitlementSettings, EntitlementSource
 from batten.postgres.messaging import StageTarget
 from batten.tables import TablePort
 from batten.tables.execution import TableExecution
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
+from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 
 from ._deployment import Deployment
 
@@ -82,14 +91,51 @@ class ServedApplication:
     people are read from the database. It gets what a local host gives it, the table port and
     the person behind each native role."""
 
-    def __init__(self, tables: HostedTables, build: Build) -> None:
-        self._tables, self._build = tables, build
+    def __init__(
+        self,
+        tables: HostedTables,
+        build: Build,
+        entitled: EntitlementSettings | None = None,
+    ) -> None:
+        self._tables, self._build, self._entitled = tables, build, entitled
         self._execution: Execution | None = None
 
     async def prepare(self) -> None:
         await self._tables.open()
+        await self._check_rows()
         self._execution = self._build(self._tables.provider, self._tables.subjects)
         await self._execution.prepare()
+
+    async def _check_rows(self) -> None:
+        """Entitlement rows that cannot be read stop the start."""
+        if self._entitled is None:
+            return
+        try:
+            await self._tables.entitlement_rows(self._entitled.grants, (), ())
+        except psycopg.errors.InsufficientPrivilege:
+            raise ValueError(
+                "the batch role may not read the entitlement rows: let `batch` select "
+                "them in the model"
+            ) from None
+        except psycopg.errors.UndefinedTable:
+            raise ValueError(
+                f"the model has no record {self._entitled.grants} for entitlement rows"
+            ) from None
+
+    def entitlements(
+        self, groups: Callable[[Actor], Collection[str] | None]
+    ) -> EntitlementSource | None:
+        """The declared entitlements, with their rows read as the application's batch role."""
+        settings = self._entitled
+        if settings is None:
+            return None
+        return EntitlementSource(
+            settings,
+            lambda subjects, ids: self._tables.entitlement_rows(
+                settings.grants, subjects, ids
+            ),
+            groups,
+        )
 
     async def invoke(self, call: OperationCall) -> OperationOutcome:
         if self._execution is None:
@@ -102,6 +148,18 @@ class ServedApplication:
                 await self._execution.aclose()
         finally:
             await self._tables.aclose()
+
+
+def entitlement_source(
+    deployment: Deployment,
+    provider: Execution,
+    groups: Callable[[Actor], Collection[str] | None],
+) -> EntitlementSource | None:
+    """What the host needs to check a declared `resource`: from the installed tables, or from
+    the prepared worker's store."""
+    if isinstance(provider, ServedApplication):
+        return provider.entitlements(groups)
+    return worker_entitlements(deployment.entitlements, provider, groups)
 
 
 def check_execution(deployment: Deployment, build: Build | None) -> None:
@@ -130,8 +188,14 @@ def stage_tables(
         root = Path(directory)
         source = root / "application.umf.json"
         source.write_bytes(deployment.source)
-        tables = HostedTables(database, source, authority, material)
+        tables = HostedTables(
+            database,
+            source,
+            authority,
+            material,
+            entitlements=deployment.entitlements is not None,
+        )
         if build is None:
             yield ServedTables(deployment, tables), root
         else:
-            yield ServedApplication(tables, build), root
+            yield ServedApplication(tables, build, deployment.entitlements), root
