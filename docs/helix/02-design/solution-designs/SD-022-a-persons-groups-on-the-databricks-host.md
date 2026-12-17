@@ -92,22 +92,26 @@ Not known: whether `Me` lists nested groups (documented, not observed), whether 
 how long the workspace takes to show a change of membership, and how often it lets one person call
 `Me`.
 
-### A finding on today's main: an open stream does not ask again
+### A finding on today's main: what asks again while a stream is open
 
-A person who follows an agent session is admitted when the stream opens, and never asked about again.
-Each gate asks the ledger, entitlements and the application's hook, where there are any
-(`batten.tether` `_policy.py`). None of them asks whether the host still admits the person. The gates
-of a turn have the same gap; only its tool calls are checked, by `Host.invoke`.
+Tests on main at `27d627a1`, with a controlled clock, showed the first two. The third is tested for
+following, and read from the code for a turn. The fourth is read from the code.
 
-- **On the local host this is a fault now.** A person revoked while the host runs (`LocalIdentities.revoke`)
-  keeps an open stream.
-- **On the local host a realtime channel has it too.** It asks every 15 seconds, but of `people`, which
-  still holds the revoked.
-- **On Databricks it does no harm yet.** The roster cannot change while the host runs. With admission
-  by group it would: someone who left the group would go on reading.
-
-Slice 3 fixes the agent gates and slice 4 the channel. Each can be built on today's main, before and
-without the rest of this design.
+- **The agent session stream over HTTP ends for a revoked person on the local host**
+  (`GET /api/agent/events`). Tether's event route runs the authenticator again for each event and each
+  15-second heartbeat. The first event after the revocation is not delivered, or the next heartbeat ends
+  the stream. This holds when the application's resolve function uses `identities.resolve`.
+- **A realtime channel does not end there.** It asks every 15 seconds, but of `people`, which still holds
+  the revoked. This is a fault on the local host now, and a pull request of its own fixes it.
+- **In the process, nothing asks.** `AgentRuntime.client(actor).follow` goes on delivering after a
+  revocation, and the gates of a running turn do the same. The gates ask the ledger, entitlements and the
+  application's hook, where there are any (`batten.tether` `_policy.py`). None asks whether the host still
+  admits the person. A turn's tool calls are checked, by `Host.invoke`. Slice 3 adds the gate.
+- **On Databricks the authenticator runs as often, and learns nothing new.** It does not call
+  `identities.check`. It returns the actor the gate stored on the request when the stream opened
+  (`agent_route` in `hosting/databricks/_agents.py`), and looks up that person's roles. That does no harm
+  today, because the roster cannot change while the host runs. With admission by group it would not
+  notice that someone has left the group. So slice 3 changes it too.
 
 ## 2. What does not change
 
@@ -284,15 +288,20 @@ no token, or a failed read, a person off the roster is refused.
 | --- | --- |
 | **An ordinary call** | The host checks again after the provider answers. It reads again if needed. If that is refused, a change reads `uncertain` with `authority_revoked`, as for any lost authority today |
 | **An agent turn** | The next check reads again, and the turn goes on. If the person has left the group, the first gate after the 60 seconds is refused and the turn ends. When the token is gone the turn can go on for up to 60 seconds, and then ends the same way. The person sends again in a new request |
-| **A followed session stream** | The same. Each event still has its one required row. The stream ends in Tether's ordinary way, with no `stream_failed`, and the page opens it again with a new request |
+| **A followed session stream** | Over HTTP the authenticator asks at each event and each 15-second heartbeat, so a quiet stream ends too. An event that is refused is not delivered. Each delivered event still has its one required row. The stream closes with no error frame, and the page opens it again with a new request. A follower inside the process is asked by the policy, at each event |
 | **A realtime channel** (`GET /api/realtime/{channel}`) | As the code is, they never get one. The channel asks whether the subject is in `deployment.identities`, the roster, when it opens and every 15 seconds. It never calls `identities.check` and never reads `Me`. Until slice 4, a release that declares `realtime` refuses to start with `admit`. With slice 4 it goes on and ends as a session stream does |
 | **A background run** | Nothing. It acts as the application's batch identity and not as the person who started it (CONTRACT-021 rule 2). It ends as it would have |
 
-Four details make this true:
+Five details make this true:
 
-- **The agent policy must ask** (the finding in section 1). `BattenPolicy` gets one more check, ahead of
-  the others at every gate: is this person still admitted? A batch actor is not asked about. Within 60
-  seconds it reads memory only. A refusal is `policy_denied`.
+- **The agent policy must ask**, for turns and for followers inside the process. `BattenPolicy` gets one
+  more check, ahead of the others at every gate: is this person still admitted? A batch actor is not asked
+  about. Within 60 seconds it reads memory only. A refusal is `policy_denied`.
+- **The authenticator on Databricks must ask too.** `agent_route` asks the same question before it returns
+  the stored actor, and reads `Me` again when the last read is too old. Without that, the lookup of the
+  person's roles would fail when their entry leaves the view below. That would end the stream after one or
+  two windows for everyone admitted by a group, also for those who are still in it. `HostAuthenticator`
+  takes a plain function today, so it needs an optional one that can wait for the answer.
 - **The realtime route must ask too.** Looking in the view below instead of the roster is not enough: the
   entry would run out, and the stream would end one or two windows after it opened. So the route asks
   the same question as the agent policy, for its actor, when it opens and at each 15-second recheck,
@@ -413,17 +422,19 @@ Slices 1 to 4 use a fake verifier and local PostgreSQL, and do not wait for the 
    another user id with a pinned login is refused, also after the first person left the roster; no audit
    row, no admission; a job never gets `None` for a person a group may admit, and its hook sees the code
    `not_known`, not `unavailable`; each refusal at start, with agents and with `realtime` among them.
-3. **Agent turns and session streams.** The check in the agent policy. **It can be built first and
-   alone**, on today's main, where it ends the open stream of a person the local host has revoked. Test
-   for that: revoke a person who follows a session and runs a turn; both end at the next gate, and
-   another person's go on. Tests with slice 2, with a short window: a turn and a stream go past it; both
-   end after the person leaves the group, and after the token is gone; each streamed event still has one
-   row.
-4. **Realtime channels.** The same check in the realtime route. **It can also be built alone**, and then
-   ends the channel of a person the local host has revoked. Tests with slice 2, with a short window: a
-   person admitted by a group subscribes and is still connected after two windows; the stream ends
-   with `revoked` after they leave the group, and after the token is gone; a person in no admitting
-   group never subscribes.
+3. **Agent turns and session streams.** The check in the agent policy, and in the authenticator on
+   Databricks. **The policy check can be built first and alone**, on today's main, where it ends a turn and
+   an in-process follower of a person the local host has revoked. Test for that: revoke a person who
+   follows through `AgentRuntime.client` and runs a turn; both end at the next gate, and another person's
+   go on. The HTTP stream already ends on the local host, and a test should keep it so. Tests with slice 2,
+   with a short window: a turn and an HTTP stream of a person still in the group go past two windows; both
+   end after the person leaves the group, and after the token is gone; a stream with no events ends at a
+   heartbeat; each streamed event still has one row.
+4. **Realtime channels on Databricks.** The same check in the realtime route. The fault on the local host
+   is fixed before this, in its own pull request. Tests with slice 2, with a short window: a person
+   admitted by a group subscribes and is still connected after two windows; the stream ends with
+   `revoked` after they leave the group, and after the token is gone; a person in no admitting group never
+   subscribes.
 5. **A workspace run** with `scripts/workspace_groups.py`, extended for the slices above. It needs an
    administrator to create groups, and a second person (SD-028, question 7). Its `--own-group` form
    covers part of it for a login that can't create groups. It also answers what section 1 lists as not
