@@ -37,6 +37,12 @@ designed but not built. Nothing here is a claim about the current release.
   start a session about named resources, which are checked at every gate, where a running turn may
   reuse an allowed answer for less than one second (CONTRACT-033, CONTRACT-035); the standalone
   Databricks host cannot start one.
+- **Faster agent turns, remaining work.** On a remote database a turn spends seconds on its permission gates,
+  each of which Tether commits to its journal.
+  [SD-030](docs/helix/02-design/solution-designs/SD-030-permission-gate-cost.md) measures where the time
+  goes. Its two changes in Batten are built and not run on a workspace; its three requests to Tether
+  ([#113](https://github.com/DocumentDrivenDX/tether/issues/113), [#114](https://github.com/DocumentDrivenDX/tether/issues/114),
+  [#115](https://github.com/DocumentDrivenDX/tether/issues/115)) are filed and not built.
 - **Arras discovery and validation module.** A proposed `batten.arras`: ontology validation plus the graph discovery that CONTRACT-009, CONTRACT-004 and ADR-013 expect a host to select. The ontology adapters ship (above); this module does not, and service-binding discovery through Arras is not built. Depends on Arras and the service catalog.
 - **MCP tools.** A proposed `batten.mcp`: operation-derived tools and resources with a local stdio transport. Depends on the operation contracts and the MCP SDK; the model gap on model-started writes depends on it.
 - **UMF validation.** A proposed `batten.umf`: native validation of application, module and UI UMF documents and projection of their metadata (CONTRACT-003). Service binding and platform assets check digests only.
@@ -76,15 +82,25 @@ designed but not built. Nothing here is a claim about the current release.
   (`groupRoles` in the environment). Group-based admission, group claims on the local
   host and a general identity provider are not built.
   [SD-022](docs/helix/02-design/solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md)
-  proposes passing the verified person's groups to a prepared worker as
-  `identity.attributes.groups` (their ids, and the names the operator allows), and admission by
-  group (R11) for deployments with a prepared worker. Proposed, not built.
+  designs admission by group (R11) on the Databricks host: being in a workspace group that the operator
+  marked as admitting lets a person in, and nobody has to be named. It is for deployments with a prepared
+  worker, and also passes the person's groups to that worker. Proposed, not built. A deployment that
+  serves UMF tables stays refused until UMF supports one shared database role with a signed person.
+- **People added after a table install.** An installed UMF table set keeps the people it was installed
+  with. Nothing adds one later, so a person who is new to the roster fails at every table call.
+  [SD-031](docs/helix/02-design/solution-designs/SD-031-people-added-after-a-table-install.md)
+  designed spare roles for it. The owner rejected that on 2026-12-17, and it is on hold. The way forward is
+  one shared database role with a signed person, which a UMF design has started on. Not built.
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current
   person, other people and groups, an in-memory provider that the local host fills from its own people
   and groups, and a conformance suite for every provider (CONTRACT-036, slices 1 and 2 of
   [SD-028](docs/helix/02-design/solution-designs/SD-028-identity-directory-provider.md)). Not built: the
   Databricks provider, which waits for a workspace check and for admission by group, and the port for
   TypeScript hooks. Until then the Databricks hosts refuse an application that declares a directory.
+- **Managing groups and their members.** No action creates or deletes a group, or adds or removes a member.
+  [SD-032](docs/helix/02-design/solution-designs/SD-032-managing-groups-and-members.md) (proposed) designs
+  four UMF actions for the local host, which change the table that is its identity store. Not built.
+  Changing groups in Entra ID is parked: no safe credential for it is known for a Databricks App.
 - **More example apps.** Four examples exist: the approval desk, the
   declarative time tracker (`examples/time-tracker`), `examples/capability-lab`
   and `examples/permission-approval`. Twelve more were specified

@@ -245,7 +245,16 @@ re-recorded.
   only opens and verifies the store. Both take `password`, asked for a credential on every new
   connection, and `lakebase_endpoint`, which a Lakebase database needs: Tether refuses a server
   whose durability settings it does not expect. A refusal is a `ValueError` with the store's
-  code. Both need the wheel's `postgres` extra; the base install has
+  code. A pooled connection is asked whether it is alive, one round trip, when it was last taken five
+  seconds ago or more. One taken more recently is asked only when its socket shows that the server
+  sent something or closed, so a connection that the server ended is replaced either way. One whose
+  peer vanished without closing it shows nothing. If it is taken within the five seconds, the call
+  that takes it fails with Tether's `CommitUnknown("database_commit_unknown")`, or for a read
+  `StoreError("database_unavailable")`. When the network reports the peer as gone, that is at once;
+  the connection is discarded and the next call opens another. When nothing answers at all, the call
+  fails after Tether's `StorageLimits.io_seconds` (30 by default), and the connection keeps its place
+  in the pool until the operating system gives it up; the next call uses another place. Asking first
+  would not help there, because the question waits in the same way. Both need the wheel's `postgres` extra; the base install has
   the in-memory store and imports no PostgreSQL driver. Recovery runs as the runtime role.
 - The local host keeps the store in its own cluster when the application names a schema
   (`LocalApplication.agent_schema`). `LocalRuntime.initialize` creates it, and
@@ -399,11 +408,42 @@ gates two to four times for each event. All of them are asked, but an allowed on
   The turn goes on.
 - *A refusal* in the stream is recorded as any other and ends it. Over HTTP that is Tether's
   ordinary end, with no `stream_failed`.
+- *Streamed text.* Text that the model sends while the gate of the text before it runs is joined, up
+  to 1,000 characters a piece, and handed over under one gate, which is asked after the text arrived
+  and before anyone can see it. The order of the text and of the journal's entries is kept, no text
+  waits for more to come, and a refusal delivers none of what waited. Each event sent still has its
+  row; there are fewer events. Text is never split: one piece of more than 1,000 characters from the
+  provider passes as it is, not joined.
+- *Text that is dropped.* Up to 64 items of the model's stream are read ahead and wait, and the reader
+  may hold one more. When the model call is closed before they are handed over, they are dropped:
+  no gate is asked for them, and no event, row or journal entry shows them. A follower has the text
+  delivered before. If the turn was cancelled or the model's time ran out, they also get `reply_reset`
+  with the reason `cancelled` or `outage`, which says to discard that text. If a gate refused, they get
+  no `reply_reset`, only the events of the turn's end. An error of the provider comes after the text
+  before it, so it drops none.
 - *A heartbeat* is checked and is not an event, so it has no row.
 - *What is not recorded:* each separate check of one event, a check for an event that was never
   sent, and a heartbeat's checks.
 - *Outside the stream* nothing changes. That includes the two checks of the HTTP request that asks
   for the stream of one session, so a request for another person's session still leaves its rows.
+
+**One check for one read-back.** A read-back is one load of stored messages of one session, for
+example when a model step loads the conversation. One recorded check may stand for all the messages
+of one read-back (owner, 2026-12-17). *Not built:* Tether 0.4.0 asks and records one check for each
+message, and batten writes one row for each. Both stay so until Tether asks one
+([tether #115](https://github.com/DocumentDrivenDX/tether/issues/115)) and batten pins that release. Then:
+- *What it says.* The row carries how many messages the check covers and the first and last position
+  of them in the session's journal. It never carries their text. It means that the person was
+  allowed to read the session just before that load, not that each message was decided separately.
+- *When it is allowed.* Only for `read_session`, for one person, one session and one load. The check
+  is asked and committed to Tether's journal before any message is read. The next load asks again,
+  and so does each request to the model after its last load.
+- *Deny by default.* If the check is refused or fails, nothing is read. If one message is missing or
+  does not match its digest, the whole read-back fails and none of its messages is used. A refusal
+  has its own row, as now.
+- *What it never covers.* A check of any other action, a dispatch, a piece of streamed text, or a
+  follower's event. Each event sent to a follower keeps its own required row.
+- *Who does it.* Tether asks the one check. Batten does not merge the rows of separate checks.
 
 Every frame named above, except the host's own for an operation, the `session_started` frame and
 the span of a model call also carry the attributes that the operator's function returns for it (`Attributes`). The
@@ -469,6 +509,8 @@ These are CI tests with Tether's scripted model, on the approval desk (SD-010).
 
 Where they run: `tests/agent/test_agent_sessions.py` (1 to 6 and 8, unit, in-memory store),
 `tests/agent/test_follower_records.py` (9, the same store),
+`tests/agent/test_read_ahead.py` (9 for text that is joined, and for its refusal and its loss),
+`tests/agent/test_store_checks.py` (the pool's check and a peer that vanished, native PostgreSQL),
 `tests/agent/test_agent_restart_native.py` (7, a killed child process, with CONTRACT-032
 conformance 4: the resumed call sends the same key and the row changes once),
 `tests/local/test_local_agent_store.py` (7 over HTTP, with the local host's own store and a

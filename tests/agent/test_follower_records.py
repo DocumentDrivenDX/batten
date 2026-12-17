@@ -4,6 +4,7 @@ delivers. The gates are all asked, and only a refused one has a row of its own."
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -19,7 +20,15 @@ from entitled import ADA, OPERATIONS
 from starlette.routing import Router
 from test_follower_reuse import ORIGIN, Wire
 from test_session_entitlements import AGENT, GATE, TOOLS, A, World, change
-from tether.client import ExecutionDenied, ModelRequest, ModelResponse, TextDelta
+from tether.client import (
+    ExecutionDenied,
+    ModelPort,
+    ModelRequest,
+    ModelResponse,
+    ReplyReset,
+    ReplyText,
+    TextDelta,
+)
 from tether.models.testing.scripted import observe_fixture, prepare_fixture
 from tether_web_api import ApiSettings
 
@@ -78,6 +87,8 @@ class Follower:
 
     def __init__(self, runtime: AgentRuntime, session: str | None, http: bool) -> None:
         self.names: list[str] = []
+        self.texts: list[str] = []
+        self.reasons: list[str] = []
         self.error: Exception | None = None
         self.wire: Wire | None = None
         if http:
@@ -95,6 +106,10 @@ class Follower:
             async for item in runtime.client(ADA).follow(session_id=session, since=0):
                 name = re.sub(r"(?<!^)(?=[A-Z])", "_", type(item).__name__)
                 self.names.append(name.lower())
+                if isinstance(item, ReplyText):
+                    self.texts.append(item.text)
+                if isinstance(item, ReplyReset):
+                    self.reasons.append(item.reason)
         except ExecutionDenied as error:
             self.error = error
 
@@ -104,6 +119,26 @@ class Follower:
             return self.names
         found = re.findall(rb"^event: (\w+)$", bytes(self.wire.chunks), re.MULTILINE)
         return [name.decode() for name in found]
+
+    @property
+    def said(self) -> str:
+        """The text of the reply that was delivered."""
+        if self.wire is None:
+            return "".join(self.texts)
+        return "".join(data["text"] for data in self._sent("reply_text"))
+
+    @property
+    def resets(self) -> list[str]:
+        """Why a reply that was begun was taken back."""
+        if self.wire is None:
+            return self.reasons
+        return [data["reason"] for data in self._sent("reply_reset")]
+
+    def _sent(self, name: str) -> list[Any]:
+        assert self.wire is not None
+        event = rf"^event: {name}\r?\ndata: (.*)$".encode()
+        found = re.findall(event, bytes(self.wire.chunks), re.MULTILINE)
+        return [json.loads(data) for data in found]
 
     @property
     def failed(self) -> bool:
@@ -117,6 +152,7 @@ class Spoken(World):
     def __init__(self, attributes: Any = None) -> None:
         super().__init__()
         self.log, self.attributes = Log(), attributes
+        self.talking: ModelPort = Talking()
 
     @asynccontextmanager
     async def started(self) -> AsyncGenerator[tuple[AgentRuntime, str]]:
@@ -125,13 +161,14 @@ class Spoken(World):
             agent_runtime(
                 host,
                 self.log,
-                Talking(),
+                self.talking,
                 agent_settings(tools=TOOLS),
                 operations=OPERATIONS,
                 facts={},
                 guard=self.guard,
                 authorize=self.authorize,
                 attributes=self.attributes,
+                config=self.config,
             ) as runtime,
         ):
             yield runtime, await runtime.start_session(ADA, AGENT, A)

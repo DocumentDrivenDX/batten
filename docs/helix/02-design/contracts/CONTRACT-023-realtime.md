@@ -55,7 +55,7 @@ address or credential.
 ### Rules
 
 1. A message is delivered at most once per connected subscriber and may be lost; correctness must not depend on it.
-2. A subscriber receives only messages its identity is allowed to see.
+2. A subscriber receives only messages its identity is allowed to see. The route asks who the viewer is and whether they may see the channel when it opens and at every keepalive, 15 seconds by default, also with a broker the application supplies. If it cannot find out who the viewer is, they are not admitted. A viewer the host no longer admits receives nothing after the next check.
 3. Payloads are typed; a value that fails its type is refused.
 4. Messages are not kept as history. A broker with a shared relay may hold a message for at most 30 seconds (the PostgreSQL relay, in the store schema) so the other instances can deliver it; a subscriber that connects later never receives it, and an instance that does not poll within that time never sees it. `publish` returns the viewers reached on the publishing instance, so 0 does not mean nobody is watching.
 

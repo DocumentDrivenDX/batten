@@ -195,6 +195,20 @@ def test_an_upgrade_adds_to_the_migrations_already_installed(
     assert json.loads(operator.binding.read_bytes())["modelJson"].encode() == THREE
 
 
+def test_a_change_of_the_tolerated_lists_is_built_for_the_same_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    operator = Upgrade(tmp_path / "op", monkeypatch, TWO, ONE, TWO)
+    named = {**CONFIGURATION, "toleratedExtensions": ["vector"]}
+    operator.configuration.write_text(json.dumps(named))
+    assert operator.upgrade() == 0
+    *_, before, change = json.loads(operator.migration.read_bytes())["plans"]
+    assert change["predecessor"] == {"id": "002", "digest": before["digest"]}
+    assert change["next"]["configuration"] == named
+    assert change["next"]["source"] == before["next"]["source"]
+    assert change["steps"] == []
+
+
 def seeded(source: bytes) -> bytes:
     document = json.loads(source)
     tables = document["modules"][0]["extensions"]["umf.tables"]

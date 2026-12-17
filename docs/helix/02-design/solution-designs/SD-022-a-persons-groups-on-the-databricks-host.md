@@ -30,11 +30,23 @@ ddx:
 
 # SD-022: A person's groups for a prepared worker, and admission by group, on the Databricks host
 
-**Status**: Proposed. Nothing in it is built. It adds to the group claims of
+**Status**: Proposed. The owner decided admission by group on 2026-12-17 (below). Nothing in it is built.
+It adds to the group claims of
 [CONTRACT-001](../contracts/CONTRACT-001-public-host-api.md) and covers R11 of the
 [remaining-work record](../databricks-remaining-work.md). It was first proposed in
 [#155](https://github.com/DocumentDrivenDX/batten/pull/155). This text revises that proposal against
-main at `27d627a1`.
+main at `307fb56a`, and holds what the owner decided on 2026-12-17.
+
+### What the owner decided
+
+| Decided on 2026-12-17 | What follows here |
+| --- | --- |
+| Being in a group in the identity store is what admits people | Admission by group (3.3) is the way to let people in |
+| Configuration binds an application's roles to groups | `groupRoles` in the approved environment. It also says which groups admit: without `admit` a group admits nobody |
+| Nobody is added by name | The roster may be empty. It stays for deployments that have one, and for those that serve UMF tables, where a group cannot admit yet |
+| An application's administrator does not admit people from inside the application, and does not manage the admitting group | There is no such call here, and [SD-032](SD-032-managing-groups-and-members.md) excludes every group in `groupRoles` from its actions |
+| Admission by group with UMF tables waits | Refused at start until UMF supports one shared database role with a signed person. A UMF design of that has started. It is not part of this design |
+| Spare database roles are rejected | [SD-031](SD-031-people-added-after-a-table-install.md) is on hold, and nothing here depends on it |
 
 ## 1. Why
 
@@ -77,33 +89,41 @@ Batten the worker must see them.
 
 ### What a workspace showed
 
-A check on the dev workspace on 2026-12-16 and 17 observed the following. No document in the
-repository records it yet. The pull request of the item 20 workspace check will.
+A check on the dev workspace with one person observed the following
+([SD-028, section 8.1](SD-028-identity-directory-provider.md#81-what-the-check-found)).
 
-- The token an App forwards can read the person's own `Me`. With any scope an App accepts, it can
+- The token an App forwards can read the person's own `Me`. With every scope the App accepted, it could
   read nothing about other people or other groups.
-- The forwarded email equals the workspace login exactly.
+- The forwarded email equals the workspace login exactly. Every login seen was lower case.
+- **The workspace's `Me` decides which groups are seen.** For that person it named two groups, and the
+  account's `Me` named seven, with one in common. The forwarded token cannot read the account's `Me`.
 
 Admission by group needs only the person's own groups, from `Me`. So it needs no scope beyond what
 `token` mode already uses, and no right to read the directory. The second observation supports
 comparing the two values exactly, as the host does now, with no change of letter case.
 
-Not known: whether `Me` lists nested groups (documented, not observed), whether it reports `active`,
-how long the workspace takes to show a change of membership, and how often it lets one person call
-`Me`.
+The third limits what can admit: **a group that the workspace's `Me` does not name admits nobody.** Before
+an operator marks a group, somebody in it should sign in and see that the workspace names it.
 
-### A finding on today's main: what asks again while a stream is open
+Not known: whether an account group appears in the workspace's `Me` once it is assigned to the workspace,
+whether `Me` lists nested groups (documented, not observed), whether it reports `active`, how long the
+workspace takes to show a change of membership, and how often it lets one person call `Me`.
 
-Tests on main at `27d627a1`, with a controlled clock, showed the first two. The third is tested for
-following, and read from the code for a turn. The fourth is read from the code.
+### A finding on main: what asks again while a stream is open
+
+Tests on main, with a controlled clock, show the first two. The third is tested for following, and read
+from the code for a turn. The fourth is read from the code.
 
 - **The agent session stream over HTTP ends for a revoked person on the local host**
   (`GET /api/agent/events`). Tether's event route runs the authenticator again for each event and each
   15-second heartbeat. The first event after the revocation is not delivered, or the next heartbeat ends
   the stream. This holds when the application's resolve function uses `identities.resolve`.
-- **A realtime channel does not end there.** It asks every 15 seconds, but of `people`, which still holds
-  the revoked. This is a fault on the local host now, and a pull request of its own fixes it.
-- **In the process, nothing asks.** `AgentRuntime.client(actor).follow` goes on delivering after a
+- **A realtime channel ends there too**, at the recheck every 15 seconds. It did not when this was first
+  written: #182 and #185 fixed it. The route now calls its `resolve` again. On Databricks that returns the
+  actor stored when the stream opened, so it learns nothing new, as in the fourth point.
+- **In the process, nothing asks.** A strict expected failure in
+  `tests/local/test_local_revoked_streams.py` records it, and slice 3 turns it into a passing test.
+  `AgentRuntime.client(actor).follow` goes on delivering after a
   revocation, and the gates of a running turn do the same. The gates ask the ledger, entitlements and the
   application's hook, where there are any (`batten.tether` `_policy.py`). None asks whether the host still
   admits the person. A turn's tool calls are checked, by `Host.invoke`. Slice 3 adds the gate.
@@ -237,7 +257,7 @@ chooses the group, and should choose one whose managers may decide that.
 admits. There, each person needs a PostgreSQL role of their own. The people and their roles are given
 when the tables are installed, and an upgrade keeps the same list. A person admitted by a group would
 pass the gate and then fail at every read. That includes every release that declares its own operations.
-Question 4 asks what to do about it.
+It stays refused until UMF supports one shared database role with a signed person (question 4).
 
 ### 3.4 What pins a person
 
@@ -255,10 +275,7 @@ host's other state, and every instance shares it. `admit` without a stores bindi
   written, the request is refused.
 - At start the host writes the roster's own pins. A roster entry replaces an older pin, because an
   operator approved it. A person who moves from the roster to a group therefore stays pinned.
-- The pin holds no database role. Where a deployment serves UMF tables, a role belongs to a login and a
-  user id together, and is recorded for good beside the tables
-  (SD-031, [#181](https://github.com/DocumentDrivenDX/batten/pull/181)). So a new user id gets another role,
-  whether the operator released the pin or a roster entry replaced it.
+- The pin holds no database role. A deployment where a group admits serves no UMF tables.
 - Nothing removes a pin by itself.
 
 **What the operator does when a login passes to another person**, also when the new person goes on the
@@ -295,7 +312,7 @@ no token, or a failed read, a person off the roster is refused.
 | **An ordinary call** | The host checks again after the provider answers. It reads again if needed. If that is refused, a change reads `uncertain` with `authority_revoked`, as for any lost authority today |
 | **An agent turn** | The next check reads again, and the turn goes on. If the person has left the group, the first gate after the 60 seconds is refused and the turn ends. When the token is gone the turn can go on for up to 60 seconds, and then ends the same way. The person sends again in a new request |
 | **A followed session stream** | Over HTTP the authenticator asks at each event and each 15-second heartbeat, so a quiet stream ends too. An event that is refused is not delivered. Each delivered event still has its one required row. The stream closes with no error frame, and the page opens it again with a new request. A follower inside the process is asked by the policy, at each event |
-| **A realtime channel** (`GET /api/realtime/{channel}`) | As the code is, they never get one. The channel asks whether the subject is in `deployment.identities`, the roster, when it opens and every 15 seconds. It never calls `identities.check` and never reads `Me`. Until slice 4, a release that declares `realtime` refuses to start with `admit`. With slice 4 it goes on and ends as a session stream does |
+| **A realtime channel** (`GET /api/realtime/{channel}`) | As the code is, they never get one. The channel asks whether the subject is in `deployment.identities`, the roster, when it opens and every 15 seconds. It never calls `identities.check` and never reads `Me`. It calls `resolve` again too, which returns the stored actor. Until slice 4, a release that declares `realtime` refuses to start with `admit`. With slice 4 it goes on and ends as a session stream does |
 | **A background run** | Nothing. It acts as the application's batch identity and not as the person who started it (CONTRACT-021 rule 2). It ends as it would have |
 
 Five details make this true:
@@ -414,7 +431,9 @@ ids of the admitting groups they are in. It never has a name.
 
 ## 6. Slices
 
-Slices 1 to 4 use a fake verifier and local PostgreSQL, and do not wait for the workspace run.
+Slices 1 to 4 use a fake verifier and local PostgreSQL, and do not wait for the workspace run. Slices 2
+to 4 do not need slice 1: admission, the pin and the second read use the ids the host already has. They are
+built first, because the owner asked for admission.
 
 1. **Groups for the worker.** `groupNames`, `attributes.groups` and receipts. Tests: a stored id
    matches on both hosts; a listed group also passes its name; an unlisted one passes its id alone;
@@ -438,7 +457,7 @@ Slices 1 to 4 use a fake verifier and local PostgreSQL, and do not wait for the 
    end after the person leaves the group, and after the token is gone; a stream with no events ends at a
    heartbeat; each streamed event still has one row.
 4. **Realtime channels on Databricks.** The same check in the realtime route. The fault on the local host
-   is fixed before this, in its own pull request. Tests with slice 2, with a short window: a person
+   is fixed (#182, #185). Tests with slice 2, with a short window: a person
    admitted by a group subscribes and is still connected after two windows; the stream ends with
    `revoked` after they leave the group, and after the token is gone; a person in no admitting group never
    subscribes.
@@ -453,6 +472,9 @@ jobs and hosting guides change with them.
 
 ## 7. Questions for the owner
 
+Question 4 is answered. The slices are built by the recommendation of the others until the owner says
+otherwise.
+
 1. **Should the `workspace` form take a prefix, such as `app-`, so it reveals fewer groups?**
    Recommended: no. An operator who wants to reveal less has the list form. Add a prefix when an
    application with typed names asks for it.
@@ -465,11 +487,9 @@ jobs and hosting guides change with them.
 3. **Should `attributes` later carry anything else from `Me`, such as the display name?** Recommended:
    no, not until an application needs it. Each addition is personal data in every call, and another
    value that can change a receipt.
-4. **Should a group admit people to a deployment that serves UMF tables?** Recommended: yes, but as a
-   design of its own, after this one. SD-031
-   ([#181](https://github.com/DocumentDrivenDX/batten/pull/181)) proposes it: the operator prepares spare
-   PostgreSQL roles, and the host gives one to each new person. Until it is built a group adds nobody
-   there. On main, not even an upgrade of the tables adds a person after installation, so it covers roster
-   people too.
+4. **Should a group admit people to a deployment that serves UMF tables?** *Answered on 2026-12-17: not
+   yet.* It stays refused until UMF supports one shared database role with a signed person. That is a
+   design in UMF, which has started. SD-031's spare roles are rejected. On main, not even an upgrade of
+   the tables adds a person after installation, so this covers roster people too.
 5. **Should `context.person` get the new code `not_known`?** Recommended: yes. Answering `None` removes
    too much, and `unavailable` looks like an outage, so one such person would fail a whole run.

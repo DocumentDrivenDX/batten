@@ -122,7 +122,7 @@ batten-databricks stores-migrate BUNDLE DEPLOYMENT --login ROLE --platform-exten
 - **UMF tables in the same database.** UMF accepts these functions when its configuration names the
   extension too, in `"toleratedExtensions": ["vector"]`. Run `stores-migrate` with the option before the
   tables are installed, or after it and then [change the
-  list](hosting.md#change-the-tolerated-lists-later) ([both orders](hosting.md#install-umf-tables)).
+  list](hosting.md#change-the-tolerated-lists-later) ([both orders](hosting.md#two-orders-on-lakebase)).
 
 This is tested on local PostgreSQL 18 with another role as the owner. In a rehearsal on Lakebase the option
 passed before and after the tables install, without a vector query. A recorded workspace run remains.

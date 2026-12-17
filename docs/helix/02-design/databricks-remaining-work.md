@@ -84,7 +84,7 @@ Owner is the repository that changes. "Path" says whether the goal waits for it.
 | A graph served by a deployed host; `umf-weft` 0.4.59 to 0.4.62 and `umf-truss` 0.0.58 to 0.1.1 | batten | Not shown; pins lag |
 | `umf-migration-runtime` is attached to the UMF GitHub release, not on PyPI | UMF | Works; an operator downloads it |
 | MCP tool sources | Tether | Deferred |
-| The local host never exits on Ctrl-C while a page is open | batten | In work |
+| Stopping a host while a page is open. The local host now exits on Ctrl-C (#118), and the standalone Databricks host on SIGTERM (#122). A turn that is slow to stop can still meet the platform's kill after 15 seconds | batten | Merged; the fixes were not run on a workspace |
 | The evaluation runner creates the session itself and its setup hook gets no session id; it has no checks for a refused tool, forbidden reply text or citations | batten | Not built; smallest step is to pass the session id to setup |
 | The local host does not provision Tether's store or recover interrupted turns as the deployed host does | batten | Not built; a consumer calls the public store functions itself |
 | The standalone Databricks host cannot start a session about named resources, because it runs no application code; the embedded host can | batten | Not built |
@@ -224,10 +224,9 @@ No slice above waits for these.
 
 ## 5. State on 2026-12-16
 
-Written against main `88154989`, the commit the consumer pins, and it also records #169 and #171,
-which merged after it. "In review" means the pull request is open with CI green and is
-not merged. "Approved" means a reviewer outside GitHub approved it and it waits for its turn to
-merge; GitHub shows no review for these. A rehearsal is a run
+Written against main `88154989`, the commit the consumer pins. It also records nine later
+merges: #117, #120, #121, #144, #148, #160, #161, #169 and #171. "Merged after the pin" means on main
+and not in the consumer's pinned commit. A rehearsal is a run
 on the dev workspace from branches that were not merged; it is not a recorded result, and no
 recorded workspace run of the consumer exists yet.
 
@@ -240,10 +239,9 @@ recorded workspace run of the consumer exists yet.
   roles rights on every new table, and it owns pgvector's functions. UMF refused both. UMF 0.10.21
   (released 2026-12-16) accepts named grantees and named extensions; #165 moved the pin, and
   `stores-migrate --platform-extension` (#149, #159) accepts the extension for the stores.
-- **The operator has public commands for the whole install.** `tables-prepare` (#151) builds the
-  files, `tables-migrate` installs, upgrades and changes the tolerated lists (#162). The
-  files for an upgrade are still built with UMF's own function; #161 would add a command for
-  them and is not merged.
+- **The operator has public commands for the whole install and for every upgrade.** `tables-prepare`
+  builds the files for an install (#151), for an upgrade and for a change of the tolerated lists
+  (#161, merged after the pin). `tables-migrate` installs, upgrades and changes the lists (#162).
 - **Tether 0.4.0 is released and pinned** (#154): queued audit records are no longer lost on close
   without a report, and an empty argument string in a streamed tool call is an empty object.
 - **A follower's access is recorded once for each event sent** (#152), in place of one check for
@@ -263,26 +261,28 @@ recorded workspace run of the consumer exists yet.
 | R5 the platform's extension accepted for the stores | #149, #159 | Merged |
 | R5 public commands: prepare the install, name a refused seed set, change the tolerated lists | #151, #150, #162 | Merged |
 | R5 UMF 0.10.21: named grantees and extensions | umf PRs 235 to 237; #165 | Released and pinned |
-| R5 files for an upgrade | #161 | Approved |
-| A refused install leaves nothing behind | #148 | Approved |
+| R5 files for an upgrade and for a change of the tolerated lists | #161 | Merged after the pin |
+| A refused install leaves nothing behind | #148 | Merged after the pin |
 | SD-012 slices 1 to 3; entitlement settings in the manifest | #130, #132, #133, #131 | Merged |
 | Job time limits; a job started with the application's bindings | #124, #126 | Merged |
 | An agent turn of the size the application declares | #142 | Merged |
 | A follower's access recorded once for each event sent | #152 | Merged |
-| A turn's own gates reuse an allowed answer about the session for one second | #169, #171 | Merged after the pin; not in the consumer's pinned commit |
+| A turn's own gates reuse an allowed answer about the session for one second | #169, #171 | Merged after the pin |
 | Tether 0.4.0 | tether PRs 106 to 111; #154 | Released and pinned |
 | Hosts stop on Ctrl-C and SIGTERM | #118, #122 | Merged |
-| A job asks whether a person is still admitted; every refusal audited | #144, #160 | Approved |
-| R12 file transfer on the Databricks hosts | #117 | Approved |
-| Evaluation cases get their session | #120 | Approved |
-| Local host creates and recovers agent sessions | #121 | Approved |
-| R11 group admission; R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
+| A job asks whether a person is still admitted; every refusal audited | #144, #160 | Merged after the pin |
+| R12 file transfer on the Databricks hosts | #117 | Merged after the pin |
+| Evaluation cases get their session | #120 | Merged after the pin |
+| Local host creates and recovers agent sessions | #121 | Merged after the pin |
+| R11 group admission | [SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) | Designed, 2026-12-17. Not built |
+| R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
+| Managing groups and their members from an application | [SD-032](solution-designs/SD-032-managing-groups-and-members.md) | Proposed for the local host, 2026-12-17. Not built. In Entra ID: parked, and not on the path |
 
 ### Critical path
 
 The consumer pins main `88154989`, the merge of #165 → a recorded run of the first workflow on the dev
 workspace → company research and topic watch on Databricks. Scheduled topic watch also needs #144
-and #160.
+and #160, which the pin does not include.
 
 The recorded run needs, in the consumer: a model without seed sets and an operation that loads its
 rows, a session started about its engagement, and the roles of its operations. It needs two people
@@ -322,4 +322,37 @@ one second (#116), and so may a turn's own gates (#169) and those of one read of
 result (#171); one required audit row for each event sent to a follower (#152); UMF 0.10.20
 and 0.10.21 and Tether 0.4.0 could be published; a job may ask whether a person is still admitted
 (#144); the first deployment uses the dev workspace, two identities and batten wheels built from
-one pinned commit. Still open: 1 to 5 of section 4.
+one pinned commit. Still open: 1 and 3 to 5 of section 4.
+
+Answered on 2026-12-17, from [SD-030](solution-designs/SD-030-permission-gate-cost.md):
+- One recorded check may stand for one read-back of a session, with the number of messages and their
+  range. CONTRACT-033 and CONTRACT-035 say what it means and when it is allowed.
+- Tether is asked for three changes: renew the lease in the append's commit
+  ([tether #113](https://github.com/DocumentDrivenDX/tether/issues/113)), check the schema once per
+  connection ([tether #114](https://github.com/DocumentDrivenDX/tether/issues/114)), and ask one gate for
+  one read-back ([tether #115](https://github.com/DocumentDrivenDX/tether/issues/115)).
+
+None of the three is built. Batten's code and tests for the read-back follow when Tether releases
+#115 and the pin moves. Until then the gates and the audit rows are unchanged.
+
+Decided on 2026-12-17, for managing groups and their members
+([SD-032](solution-designs/SD-032-managing-groups-and-members.md)):
+
+- It is done with UMF actions on the real identity store, never on a copy.
+- The design is for the local host, whose store is a table in its database.
+- A person is not asked to sign in to Entra. Changing groups in Entra ID is therefore parked. A limited
+  permission for the application's own registration may be an alternative. It is not verified for a
+  Databricks App.
+- UMF is to be asked for actions that declare an effect outside their database, when the Entra part is taken
+  up and not before.
+- The group that admits people to an application is excluded. Only the operator adds people.
+
+Decided on 2026-12-17, for who may use an application
+([SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md)):
+
+- Being in a group in the identity store admits a person. Configuration binds the application's roles to
+  groups, and says which groups admit. Nobody is added by name. This is decision 2 of section 4.
+- Nobody admits people from inside an application.
+- An application with UMF tables stays refused for admission by group, until UMF supports one shared
+  database role with a signed person. A UMF design of that has started. Spare roles
+  ([SD-031](solution-designs/SD-031-people-added-after-a-table-install.md)) are rejected and on hold.
