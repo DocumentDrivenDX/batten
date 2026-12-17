@@ -224,10 +224,9 @@ No slice above waits for these.
 
 ## 5. State on 2026-12-16
 
-Written against main `88154989`, the commit the consumer pins, and it also records #169 and #171,
-which merged after it. "In review" means the pull request is open with CI green and is
-not merged. "Approved" means a reviewer outside GitHub approved it and it waits for its turn to
-merge; GitHub shows no review for these. A rehearsal is a run
+Written against main `88154989`, the commit the consumer pins. It also records nine later
+merges: #117, #120, #121, #144, #148, #160, #161, #169 and #171. "Merged after the pin" means on main
+and not in the consumer's pinned commit. A rehearsal is a run
 on the dev workspace from branches that were not merged; it is not a recorded result, and no
 recorded workspace run of the consumer exists yet.
 
@@ -240,10 +239,9 @@ recorded workspace run of the consumer exists yet.
   roles rights on every new table, and it owns pgvector's functions. UMF refused both. UMF 0.10.21
   (released 2026-12-16) accepts named grantees and named extensions; #165 moved the pin, and
   `stores-migrate --platform-extension` (#149, #159) accepts the extension for the stores.
-- **The operator has public commands for the whole install.** `tables-prepare` (#151) builds the
-  files, `tables-migrate` installs, upgrades and changes the tolerated lists (#162). The
-  files for an upgrade are still built with UMF's own function; #161 would add a command for
-  them and is not merged.
+- **The operator has public commands for the whole install and for every upgrade.** `tables-prepare`
+  builds the files for an install (#151), for an upgrade and for a change of the tolerated lists
+  (#161, merged after the pin). `tables-migrate` installs, upgrades and changes the lists (#162).
 - **Tether 0.4.0 is released and pinned** (#154): queued audit records are no longer lost on close
   without a report, and an empty argument string in a streamed tool call is an empty object.
 - **A follower's access is recorded once for each event sent** (#152), in place of one check for
@@ -263,26 +261,26 @@ recorded workspace run of the consumer exists yet.
 | R5 the platform's extension accepted for the stores | #149, #159 | Merged |
 | R5 public commands: prepare the install, name a refused seed set, change the tolerated lists | #151, #150, #162 | Merged |
 | R5 UMF 0.10.21: named grantees and extensions | umf PRs 235 to 237; #165 | Released and pinned |
-| R5 files for an upgrade | #161 | Approved |
-| A refused install leaves nothing behind | #148 | Approved |
+| R5 files for an upgrade and for a change of the tolerated lists | #161 | Merged after the pin |
+| A refused install leaves nothing behind | #148 | Merged after the pin |
 | SD-012 slices 1 to 3; entitlement settings in the manifest | #130, #132, #133, #131 | Merged |
 | Job time limits; a job started with the application's bindings | #124, #126 | Merged |
 | An agent turn of the size the application declares | #142 | Merged |
 | A follower's access recorded once for each event sent | #152 | Merged |
-| A turn's own gates reuse an allowed answer about the session for one second | #169, #171 | Merged after the pin; not in the consumer's pinned commit |
+| A turn's own gates reuse an allowed answer about the session for one second | #169, #171 | Merged after the pin |
 | Tether 0.4.0 | tether PRs 106 to 111; #154 | Released and pinned |
 | Hosts stop on Ctrl-C and SIGTERM | #118, #122 | Merged |
-| A job asks whether a person is still admitted; every refusal audited | #144, #160 | Approved |
-| R12 file transfer on the Databricks hosts | #117 | Approved |
-| Evaluation cases get their session | #120 | Approved |
-| Local host creates and recovers agent sessions | #121 | Approved |
+| A job asks whether a person is still admitted; every refusal audited | #144, #160 | Merged after the pin |
+| R12 file transfer on the Databricks hosts | #117 | Merged after the pin |
+| Evaluation cases get their session | #120 | Merged after the pin |
+| Local host creates and recovers agent sessions | #121 | Merged after the pin |
 | R11 group admission; R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
 
 ### Critical path
 
 The consumer pins main `88154989`, the merge of #165 → a recorded run of the first workflow on the dev
 workspace → company research and topic watch on Databricks. Scheduled topic watch also needs #144
-and #160.
+and #160, which the pin does not include.
 
 The recorded run needs, in the consumer: a model without seed sets and an operation that loads its
 rows, a session started about its engagement, and the roles of its operations. It needs two people

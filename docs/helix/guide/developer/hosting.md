@@ -608,8 +608,9 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
   `tether` extra. The host opens it at start, refuses one that is missing or at another revision,
   and never migrates it.
-- **Tables (`HostedTables`).** `tables-prepare` builds the initial migration and its matching table
-  binding; [Install UMF tables](#install-umf-tables) has the whole sequence.
+- **Tables (`HostedTables`).** `tables-prepare` builds a migration and its matching table binding;
+  [Install UMF tables](#install-umf-tables) and [Upgrade UMF tables](#upgrade-umf-tables) have the
+  whole sequences.
   Install the pinned `umf-migration-runtime` wheel in the
   operator environment. Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
   --binding-sha256 B --approve-digest D` to `tables-migrate BUNDLE DEPLOYMENT --login ROLE`.
@@ -682,7 +683,7 @@ another machine than the install.
 6. Install, where the `umf-migration-runtime` wheel is installed, as the provisioning identity
    (`BATTEN_PROVISION_DATABASE_URL`, or on Lakebase `BATTEN_PROVISION_USER`). If the deployment has a
    stores binding, run `stores-migrate` first, or after this step with `--platform-extension`
-   ([which order](#serve-umf-tables)).
+   ([which order](#two-orders-on-lakebase)).
 
    ```sh
    batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE --install \
@@ -695,7 +696,9 @@ another machine than the install.
 
 - **No seed sets.** Both commands refuse a model that declares one, and name it. The installed model
   must be the release's, so release it with `"seedSets": []`.
-- **The first install only.** `tables-prepare` does not build an upgrade.
+- **Keep the files.** Keep the release's model and `migration.json`. The next upgrade is built from them.
+
+### Two orders on Lakebase
 
 On Lakebase, with `vector` in the stores binding, two orders work. Use the first when you can, because it
 needs no later change.
@@ -725,6 +728,51 @@ empty tables and no App. Installs, host reads and a later upgrade that adds a co
 not Batten's commands then: the files for the upgrades, and the change of the list in the second order.
 A rehearsal is not a recorded result; that run remains.
 
+### Upgrade UMF tables
+
+An upgrade changes installed tables to the model of a new release. Each upgrade's file holds every
+earlier migration too, and UMF compares them with the history in the database.
+
+1. Make the new model. Put the field of a new column at the end of the module's `elements`, and name it
+   in the record's `members` and the table's `columns`. UMF refuses a field put among the existing
+   ones, and a new model without a change.
+2. Prepare the new release and set the two variables as for the install. `BATTEN_ENVIRONMENT_SHA256`
+   is now the new release's.
+3. Build the two files. `old.umf.json` is the model that is installed, and `migration.json` is the file
+   of the last install or upgrade. Use an id that no earlier migration has, and the same
+   configuration. The [tolerated lists](#change-the-tolerated-lists-later) change in a migration of
+   their own.
+
+   ```sh
+   batten-databricks tables-prepare BUNDLE DEPLOYMENT --configuration configuration.json \
+     --previous-model old.umf.json --previous-migration migration.json --migration-id 002 \
+     --prepared-migration migration-002.json --binding binding-002.json
+   ```
+
+4. Have someone read `migration-002.json`. The SQL that will run is in `steps` of its last plan.
+5. Get the database's head, as the provisioning identity. This changes nothing. `plan.json` names the
+   new model: `{"model": "new.umf.json"}`.
+
+   ```sh
+   batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE --plan \
+     --previous-model old.umf.json --migration-id 002 --config plan.json
+   ```
+
+   It prints `digest`, `head` and `tolerated`, which is empty here. `digest` must be the `approve-digest` of step 3. If it is not, stop.
+6. Upgrade. `A`, `B` and `D` are from step 3, and `H` is the `head` of step 5.
+
+   ```sh
+   batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE \
+     --prepared-migration migration-002.json --artifact-sha256 A --binding binding-002.json \
+     --binding-sha256 B --approve-digest D --expected-head H
+   ```
+
+7. Deploy the new release. From step 6 until then the old one answers table calls with `unavailable`,
+   and does not start again.
+
+`tables-prepare` refuses the same things as for an install, and a previous migration that does not end
+at the previous model. This ran on local PostgreSQL 18 only, with two upgrades in a row.
+
 ### Serve UMF tables
 
 With the provider `batten.umf_postgres.hosted`, the standalone and the embedded host answer the
@@ -753,7 +801,7 @@ is not accepted here, because no worker would decide it.
    and for the host. Each refuses a deployment that does not match.
 2. Run `stores-migrate` when the deployment has a stores binding. Do this first: it closes the
    functions of pgvector, which would stop the next step. With `--platform-extension` it leaves them
-   open, and the next step must name the extension. On Lakebase [the other order](#install-umf-tables)
+   open, and the next step must name the extension. On Lakebase [the other order](#two-orders-on-lakebase)
    works too.
 3. [Install the tables](#install-umf-tables). The keys of `people` are the subjects the host gives
    people, `user:<email>`. A person in the roster but not there gets `unavailable`.
@@ -798,7 +846,7 @@ object that holds `schema` and `ownerRole`. The role names here are made up:
   database.
 - **`toleratedExtensions`**: extensions whose functions every role can execute because the platform owns
   them. Leave it out when the database does not have the extension yet, or will not: a name that is not
-  there is refused ([the two orders](#install-umf-tables)).
+  there is refused ([the two orders](#two-orders-on-lakebase)).
 - **Where it goes.** For `tables-migrate`, in the file given to `tables-prepare --configuration`. It is
   then inside the artifact whose digest you approve, under `next.configuration` of the plan, so read it
   there first. For `batten tables-install`, in `configuration` in the `--config` file too.
@@ -921,7 +969,8 @@ new instance fails with `head-view-catalog-mismatch`. A new function or extensio
 1. Move every host and tool that uses this database to UMF 0.10.21 first. 0.10.20 refuses a
    database with such a change in its history.
 2. See what would change. Give `tables-migrate --plan` the whole new configuration in its `--config`
-   file, beside `model`, with the same model as `--previous-model` and a new `--migration-id`:
+   file, beside `model`, with the same model as `--previous-model` and a new
+   `--migration-id`, one that no earlier migration has:
 
    ```json
    {"model": "application.umf.json", "configuration": {"schema": "...", "toleratedExtensions": ["vector"]}}
@@ -929,8 +978,17 @@ new instance fails with `head-view-catalog-mismatch`. A new function or extensio
 
    It prints the plan's `digest`, the installed `head` and, under `tolerated`, the names each list
    gains and loses.
-3. Prepare the artifact in the authoring environment with UMF's `prepare_table_migrations`. It takes
-   every plan of this installation so far, then this one. Batten has no command for this step.
+3. Build the artifact and its table binding from the installed release, as for
+   [any upgrade](#upgrade-umf-tables). `configuration.json` holds the whole new configuration, and
+   `migration.json` is the file of the last install or upgrade. Give the `--migration-id` of step 2,
+   here `002`. `approve-digest` must be the `digest` of step 2.
+
+   ```sh
+   batten-databricks tables-prepare BUNDLE DEPLOYMENT --configuration configuration.json \
+     --previous-model application.umf.json --previous-migration migration.json --migration-id 002 \
+     --prepared-migration migration-002.json --binding binding-002.json
+   ```
+
 4. Read the artifact against the database. This changes nothing:
 
    ```sh
