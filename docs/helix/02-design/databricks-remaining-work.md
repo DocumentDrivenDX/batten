@@ -274,7 +274,7 @@ recorded workspace run of the consumer exists yet.
 | R12 file transfer on the Databricks hosts | #117 | Merged after the pin |
 | Evaluation cases get their session | #120 | Merged after the pin |
 | Local host creates and recovers agent sessions | #121 | Merged after the pin |
-| R11 group admission, with the login pin and `not_known` for a job (SD-022 slice 2) | this pull request | Built for a prepared worker, 2026-12-17. Not run on a workspace. Agents and realtime are refused with it until slices 3 and 4, and UMF tables until UMF has one shared database role with a signed person |
+| R11 group admission, with the login pin and `not_known` for a job (SD-022 slice 2) | #193 | Built for a prepared worker, 2026-12-17. Not run on a workspace. Agents and realtime are refused with it until slices 3 and 4, and UMF tables until UMF has one shared database role with a signed person |
 | R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
 | Managing groups and their members from an application | [SD-032](solution-designs/SD-032-managing-groups-and-members.md) | Proposed for the local host, 2026-12-17. Not built. In Entra ID: parked, and not on the path |
 
