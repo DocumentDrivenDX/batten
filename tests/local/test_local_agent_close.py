@@ -12,6 +12,7 @@ import pytest
 from agent_support import Desk, Frames, agent_runtime, agent_settings, desk_host
 from batten.hosting.local import LocalRuntime
 from batten.tether import HostAuthenticator, mount_api
+from pgserver.utils import PostmasterInfo
 from test_local_agent_store import desk
 from test_session_scope import AGENT, ALEX
 from tether.client import ModelRequest, StreamItem
@@ -119,3 +120,57 @@ async def test_a_close_records_the_turn_then_closes_its_store_then_postgresql(
             await local.aclose()
     assert closed == ["tables", "observations"]
     assert await stop_reason(tmp_path, session, turn) == "cancelled"
+
+
+async def test_an_open_that_fails_after_the_store_is_open_closes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await desk(tmp_path).initialize()
+    local = desk(tmp_path)
+    closed: list[list[str]] = []
+
+    class Failing:
+        async def prepare(self) -> None:
+            assert local.agent_store is not None
+            closed.append(watched(local, local.agent_store, monkeypatch))
+            raise RuntimeError("fabricated storage failure")
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr(local, "_storage_providers", lambda: (Failing(),))
+    with pytest.raises(RuntimeError, match="fabricated storage failure"):
+        await local.open()
+    assert closed == [["tables", "observations"]]
+
+
+@pytest.mark.parametrize("stop", [asyncio.CancelledError, KeyboardInterrupt])
+async def test_a_stop_during_the_drain_still_closes_the_store_and_postgresql(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: type[BaseException]
+) -> None:
+    """Ctrl-C while the host drains. The caller gets it after PostgreSQL has stopped."""
+    await desk(tmp_path).initialize()
+    local, draining = desk(tmp_path), asyncio.Event()
+    await local.open()
+    assert local.agent_store is not None
+    closed = watched(local, local.agent_store, monkeypatch)
+
+    async def drain() -> None:
+        draining.set()
+        if stop is KeyboardInterrupt:
+            raise KeyboardInterrupt
+        await asyncio.Event().wait()
+
+    local.mount(drain=drain)
+    if stop is KeyboardInterrupt:
+        with pytest.raises(KeyboardInterrupt):
+            await local.aclose()
+    else:
+        closing = asyncio.create_task(local.aclose())
+        await draining.wait()
+        closing.cancel()
+        await asyncio.wait({closing})
+        assert closing.cancelled()
+    assert closed == ["tables", "observations"]
+    server = PostmasterInfo.read_from_pgdata(tmp_path / "data/pgdata")
+    assert server is None or not server.is_running()

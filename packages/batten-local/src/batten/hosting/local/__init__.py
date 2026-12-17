@@ -64,6 +64,7 @@ from starlette.routing import BaseRoute
 
 from ._agent_store import LocalAgentStore
 from ._audiences import AUDIENCES_FILE, read_audiences, write_audiences
+from ._closing import Closing
 from ._directory import people_directory
 from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
@@ -468,20 +469,19 @@ class LocalRuntime:
                 await self._broker.aclose()
 
     async def aclose(self) -> None:
-        """Close everything, then raise what a mount's `drain` raised."""
-        try:
-            await self.drain()  # open streams end before the host drains
-        finally:
-            if self.jobs is not None:
-                await self.jobs.aclose()
+        """Close everything, then raise the first error. It carries a note for each later one.
+        A cancel during the drain is raised after the rest is closed, and one later at once."""
+        jobs = () if self.jobs is None else (self.jobs.aclose,)
+        agents = () if self._agents is None else (self._agents.aclose,)
+        storage = (provider.aclose for provider in self._storage_providers())
+        with Closing() as closing:
+            await closing.always(self.drain)  # streams end before the host drains
+            await closing.run(*jobs)
             report = await self.host.aclose()
             if report.state != "closed":
                 raise RuntimeError("local host still draining; resources retained")
-            await self._close_storage()
-            if self._agents is not None:
-                await self._agents.aclose()
-            await self.tables.aclose()
-            await self.observations.aclose()
+            await closing.run(*storage, *agents)
+            await closing.run(self.tables.aclose, self.observations.aclose)
 
 
 __all__ = [
