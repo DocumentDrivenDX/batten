@@ -91,6 +91,10 @@ designed but not built. Nothing here is a claim about the current release.
   [SD-028](docs/helix/02-design/solution-designs/SD-028-identity-directory-provider.md)). Not built: the
   Databricks provider, which waits for a workspace check and for admission by group, and the port for
   TypeScript hooks. Until then the Databricks hosts refuse an application that declares a directory.
+- **Managing groups and their members.** No action creates or deletes a group, or adds or removes a member.
+  [SD-032](docs/helix/02-design/solution-designs/SD-032-managing-groups-and-members.md) (proposed) designs
+  four UMF actions for the local host, which change the table that is its identity store. Not built.
+  Changing groups in Entra ID is parked: no safe credential for it is known for a Databricks App.
 - **More example apps.** Four examples exist: the approval desk, the
   declarative time tracker (`examples/time-tracker`), `examples/capability-lab`
   and `examples/permission-approval`. Twelve more were specified

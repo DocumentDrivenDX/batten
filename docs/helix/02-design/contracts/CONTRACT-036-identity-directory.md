@@ -16,6 +16,8 @@ ddx:
       kind: informed_by
     - id: CONTRACT-035
       kind: informed_by
+    - id: SD-032
+      kind: informed_by
   schemas:
     - id: batten.directory.settings
       version: "0.1.0"
@@ -163,3 +165,84 @@ people and groups in `tests/directory/directory_people.py`, and over the in-memo
 local host fills it, from `people` and from fixture actors. It covers the calls, the values that
 access records match on, paging and bounds, Find, a person without rights, grants and refusals, and
 audit. A new provider adds its factory to the suite's `kit` fixture.
+
+## Proposed amendment: managing groups and members
+
+**Status**: Proposed with [SD-032](../solution-designs/SD-032-managing-groups-and-members.md), for the
+local host only. Design only. Everything above is unchanged until this amendment is accepted. Then "creating
+or changing groups or membership" leaves the list of what is out of scope. Creating or changing people stays
+in it, and so do groups kept in Entra ID, which SD-032 section 8 parks.
+
+### Declaration
+
+`settings.directory` gains an optional `manage`, beside `read`:
+
+```json
+{"read": ["people", "groups", "members"], "manage": ["groups", "members"]}
+```
+
+The schema file gains it when it is built. A release that declares `manage` includes the UMF module with
+these four actions, each with its own `authorization`:
+
+| Action | Inputs | Grant | Result |
+| --- | --- | --- | --- |
+| `directory-create-group` | `name` | `groups` | `{changed, group}` |
+| `directory-delete-group` | `group` | `groups` | `{changed}` |
+| `directory-add-member` | `group`, `member` | `members` | `{changed}` |
+| `directory-remove-member` | `group`, `member` | `members` | `{changed}` |
+
+`group` is a `GroupIdentity.id` and `member` a `UserIdentity.id`. `changed` is false when the store was
+already so. `GroupIdentity` gains `managed: bool | None`, which is for display and is never a permission.
+
+### Rules
+
+1. **Actions only.** The four run through `Host.invoke`, as every action does. `IdentityDirectory` has no
+   method that writes.
+2. **The real store.** A provider MUST make the change in the store that decides the membership. It MUST NOT
+   keep who is in a group in any other table.
+3. **One database.** The store MUST be in the database that keeps the receipt, and the change and the receipt
+   commit together, under `umf.actions.tx/2`. A recipe or handler binding MUST NOT be used to change a store
+   elsewhere. A host whose identity store is elsewhere refuses a release that declares `manage`, at start.
+4. **A person only.** A batch or service actor is `no_person`, and an agent MUST NOT have one of the four as a
+   tool.
+5. **Deny by default.** The ledger MUST allow `directory/manage/groups` or `directory/manage/members`, both
+   of risk `credential`. The person MUST hold a role the action names, and the store MUST let them manage the
+   directory. The approved environment MUST name the group, or allow groups created by these actions, which the
+   store marks. A group's name never decides it. Each is asked at every call.
+6. **Protected groups.** A group in `groupRoles` MUST NOT be changed, whatever else allows it. A group that is in
+   both `groupRoles` and `managedGroups`, and an id in either that the store does not have, refuse the start.
+7. **Receipts.** Each call has a key and an `issued_at`. A receipt names no member.
+8. **Audit.** The required first row and the last one are the host's own for the action. They carry `group` and
+   `member` as ids, or the `name` for a create. The host adds no person's name or login. The name of a created
+   group is free text and may contain one. The last row of a create has the new group's id.
+9. **Table rules that name a group.** A release that declares `manage: members` is refused at start when a
+   row rule of its installed tables names a group, because those groups are fixed at installation.
+
+### Bounds
+
+| Bound | Value |
+| --- | --- |
+| One action | One group, and at most one person |
+| Changes by one person | 30 in 10 minutes. A call counts when it has a receipt, so a `precondition_failed` counts, and a `denied` or `invalid` call does not |
+| A name | 1 to 64 printable characters, without `"` or `\` |
+| An id | 1 to 128 printable characters |
+| A delete | Only a group with no members |
+
+### Outcomes
+
+| Condition | Status | Code |
+| --- | --- | --- |
+| Changed, or already so | `succeeded` | |
+| The ledger or the store refuses | `denied` | `permission_denied` |
+| The caller is not a person | `denied` | `no_person` |
+| The group is not named, is protected, or does not exist | `denied` | `group_not_managed` |
+| The name is in use; the group has members; the person is not in the store | `precondition_failed` | `name_taken`; `not_empty`; `unknown_member` |
+| A bad id or name | `invalid` | `invalid_request` |
+| Too many changes | `unavailable` | `limit_reached` |
+| The store failed and nothing was changed | `unavailable` | `unavailable` |
+| The answer was lost | `uncertain` | `provider_unconfirmed` |
+
+### Conformance
+
+The suite above is extended, with the same people, groups and `kit` fixture. Every provider that declares it
+can manage MUST pass both parts. SD-032 section 7 lists what it shows.
