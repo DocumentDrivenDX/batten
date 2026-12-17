@@ -14,6 +14,8 @@ ddx:
       kind: informed_by
     - id: CONTRACT-021
       kind: informed_by
+    - id: CONTRACT-023
+      kind: informed_by
     - id: CONTRACT-033
       kind: informed_by
     - id: CONTRACT-035
@@ -75,8 +77,8 @@ Batten the worker must see them.
 
 ### What a workspace showed
 
-A check on the dev workspace on 2026-12-16 and 17 observed the following. It is not recorded in a
-pull request yet.
+A check on the dev workspace on 2026-12-16 and 17 observed the following. No document in the
+repository records it yet. The pull request of the item 20 workspace check will.
 
 - The token an App forwards can read the person's own `Me`. With any scope an App accepts, it can
   read nothing about other people or other groups.
@@ -89,6 +91,23 @@ comparing the two values exactly, as the host does now, with no change of letter
 Not known: whether `Me` lists nested groups (documented, not observed), whether it reports `active`,
 how long the workspace takes to show a change of membership, and how often it lets one person call
 `Me`.
+
+### A finding on today's main: an open stream does not ask again
+
+A person who follows an agent session is admitted when the stream opens, and never asked about again.
+Each gate asks the ledger, entitlements and the application's hook, where there are any
+(`batten.tether` `_policy.py`). None of them asks whether the host still admits the person. The gates
+of a turn have the same gap; only its tool calls are checked, by `Host.invoke`.
+
+- **On the local host this is a fault now.** A person revoked while the host runs (`LocalIdentities.revoke`)
+  keeps an open stream.
+- **On the local host a realtime channel has it too.** It asks every 15 seconds, but of `people`, which
+  still holds the revoked.
+- **On Databricks it does no harm yet.** The roster cannot change while the host runs. With admission
+  by group it would: someone who left the group would go on reading.
+
+Slice 3 fixes the agent gates and slice 4 the channel. Each can be built on today's main, before and
+without the rest of this design.
 
 ## 2. What does not change
 
@@ -213,7 +232,8 @@ chooses the group, and should choose one whose managers may decide that.
 **Only with a prepared worker.** A deployment that serves UMF tables is refused at start when a group
 admits. There, each person needs a PostgreSQL role of their own. The people and their roles are given
 when the tables are installed, and an upgrade keeps the same list. A person admitted by a group would
-pass the gate and then fail at every read. That includes every release that declares its own operations. Question 4 asks what to do about it.
+pass the gate and then fail at every read. That includes every release that declares its own operations.
+Question 4 asks what to do about it.
 
 ### 3.4 What pins a person
 
@@ -265,15 +285,21 @@ no token, or a failed read, a person off the roster is refused.
 | **An ordinary call** | The host checks again after the provider answers. It reads again if needed. If that is refused, a change reads `uncertain` with `authority_revoked`, as for any lost authority today |
 | **An agent turn** | The next check reads again, and the turn goes on. If the person has left the group, the first gate after the 60 seconds is refused and the turn ends. When the token is gone the turn can go on for up to 60 seconds, and then ends the same way. The person sends again in a new request |
 | **A followed session stream** | The same. Each event still has its one required row. The stream ends in Tether's ordinary way, with no `stream_failed`, and the page opens it again with a new request |
+| **A realtime channel** (`GET /api/realtime/{channel}`) | As the code is, they never get one. The channel asks whether the subject is in `deployment.identities`, the roster, when it opens and every 15 seconds. It never calls `identities.check` and never reads `Me`. Until slice 4, a release that declares `realtime` refuses to start with `admit`. With slice 4 it goes on and ends as a session stream does |
 | **A background run** | Nothing. It acts as the application's batch identity and not as the person who started it (CONTRACT-021 rule 2). It ends as it would have |
 
-Three details make this true:
+Four details make this true:
 
-- **The agent policy must ask.** Today a read gate asks the ledger, entitlements and the application's
-  hook, and never whether the person is still admitted. For a fixed roster that was enough. With a
-  group, someone who left would keep reading an open stream. `BattenPolicy` therefore gets one more
-  check, ahead of the others at every gate: is this person still admitted? A batch actor is not asked
-  about. Within 60 seconds it reads memory only. A refusal is `policy_denied`.
+- **The agent policy must ask** (the finding in section 1). `BattenPolicy` gets one more check, ahead of
+  the others at every gate: is this person still admitted? A batch actor is not asked about. Within 60
+  seconds it reads memory only. A refusal is `policy_denied`.
+- **The realtime route must ask too.** Looking in the view below instead of the roster is not enough: the
+  entry would run out, and the stream would end one or two windows after it opened. So the route asks
+  the same question as the agent policy, for its actor, when it opens and at each 15-second recheck,
+  before the audience and the ledger. The request still holds the token, so the answer can be read
+  again. An audience of `everyone` then means the roster and the people in the view. A refusal ends
+  the stream and is recorded as `revoked`, as today. The same rule holds for a broker the operator
+  supplies, because the route asks and not the broker.
 - **The worker keeps the entry a little longer.** Its `principals` become a view: the roster, plus
   people admitted by a group. An entry stays in the view for one more window after it stops admitting,
   as the groups for entitlements do now. `_accepts` then never refuses a call that `check` has just
@@ -295,9 +321,10 @@ On a deployment where a group admits, `context.person(subject)` answers:
 | `user:<email>`, not on the roster | `PeopleError("not_known")`, whether or not they have a pin |
 | Anything else, such as the service principal | `None`, as today |
 
-- `not_known` is a new code. `unavailable` would be true but unhelpful: that one may pass, and a job
-  should fail on it. `not_known` stays the same however often the job asks. Neither means "not
-  admitted".
+- `not_known` is a new code. Today `PeopleWiring.person` turns every error of a roster into
+  `unavailable`. It must let this one through. `unavailable` would be true but unhelpful: that one may
+  pass, and a job should fail on it. `not_known` stays the same however often the job asks. Neither
+  means "not admitted".
 - Where no group admits, nothing changes, and `None` still means "not admitted". The local host has
   no admission by group, so it never answers `not_known`.
 - The App and its jobs must run with the same approved environment. A job pinned to an older one,
@@ -305,8 +332,8 @@ On a deployment where a group admits, `context.person(subject)` answers:
 
 **What a job should do with it:** skip that person and leave their access alone. That is safe. Access
 held by someone who has left the group has no effect, because they cannot sign in, and the pin keeps
-anybody else from using it, within the limits of 3.4. A job that removes access on `None` alone removes nobody who can still
-sign in.
+anybody else from using it, within the limits of 3.4. A job that removes access on `None` alone removes
+nobody who can still sign in.
 
 ### 3.7 Refusals and audit
 
@@ -339,10 +366,14 @@ ids of the admitting groups they are in. It never has a name.
 ## 4. What it doesn't do
 
 - Admission by group on the local host, or with UMF tables.
-- Groups in a shared local sign-in, which SD-013 ([#134](https://github.com/DocumentDrivenDX/batten/pull/134))
-  asks about.
+- Groups in a shared local sign-in, which SD-013
+  ([#134](https://github.com/DocumentDrivenDX/batten/pull/134)) asks about.
 - Groups beyond what `Me` reports, such as Entra groups.
 - Groups for jobs. A job can be told that the host does not know, and no more.
+- Notifications to a person admitted by a group. The host takes an email address from the roster, so a
+  send to them is refused as `recipient_refused`, as for anybody else off it. A chat message reaches
+  them only if the operator lists their chat id. A send has no token of theirs, so the host could not
+  tell whether they are still admitted.
 - A list of who is admitted by a group. The host cannot read a group's members.
 - Group names in governed data, egress or model calls. Those already run as the person.
 
@@ -368,30 +399,39 @@ ids of the admitting groups they are in. It never has a name.
 
 ## 6. Slices
 
-Slices 1 to 3 use a fake verifier and local PostgreSQL, and do not wait for the workspace run.
+Slices 1 to 4 use a fake verifier and local PostgreSQL, and do not wait for the workspace run.
 
 1. **Groups for the worker.** `groupNames`, `attributes.groups` and receipts. Tests: a stored id
    matches on both hosts; a listed group also passes its name; an unlisted one passes its id alone;
    `workspace` passes display names; a batch actor gets an empty list; a failed read refuses; a
    retry after any group change is `invocation_conflict`.
 2. **Admission by group (R11)**, with the pin, the audit row, the second read in `check` and
-   `not_known`. They ship together, because admission without the pin or with today's `None` is unsafe. Until slice 3, a release that
-   declares agents refuses to start with `admit`. Tests: a person in an admitting group and off the
-   roster is admitted in `token` mode only; the roles come from the group alone; leaving it ends
-   access within the window; another user id with a pinned login is refused, also after the first
-   person left the roster; no audit row, no admission; a job never gets `None` for a person a group
-   may admit; each refusal at start.
-3. **Turns and streams.** The check in the agent policy. Tests, with a
-   short window: a turn and a stream go past it; both end after the person leaves the group, and after
-   the token is gone; each streamed event still has one row.
-4. **A workspace run** with `scripts/workspace_groups.py`, extended for the slices above. It needs an
+   `not_known`. They ship together, because admission without the pin or with today's `None` is unsafe.
+   Until slice 3, a release that declares agents refuses to start with `admit`, and until slice 4 one
+   that declares `realtime`. Tests: a person in an admitting group and off the roster is admitted in
+   `token` mode only; the roles come from the group alone; leaving it ends access within the window;
+   another user id with a pinned login is refused, also after the first person left the roster; no audit
+   row, no admission; a job never gets `None` for a person a group may admit, and its hook sees the code
+   `not_known`, not `unavailable`; each refusal at start, with agents and with `realtime` among them.
+3. **Agent turns and session streams.** The check in the agent policy. **It can be built first and
+   alone**, on today's main, where it ends the open stream of a person the local host has revoked. Test
+   for that: revoke a person who follows a session and runs a turn; both end at the next gate, and
+   another person's go on. Tests with slice 2, with a short window: a turn and a stream go past it; both
+   end after the person leaves the group, and after the token is gone; each streamed event still has one
+   row.
+4. **Realtime channels.** The same check in the realtime route. **It can also be built alone**, and then
+   ends the channel of a person the local host has revoked. Tests with slice 2, with a short window: a
+   person admitted by a group subscribes and is still connected after two windows; the stream ends
+   with `revoked` after they leave the group, and after the token is gone; a person in no admitting
+   group never subscribes.
+5. **A workspace run** with `scripts/workspace_groups.py`, extended for the slices above. It needs an
    administrator to create groups, and a second person (SD-028, question 7). Its `--own-group` form
    covers part of it for a login that can't create groups. It also answers what section 1 lists as not
    known.
 
 The contracts change with the slice that builds each part: CONTRACT-001 (groups, admission),
-CONTRACT-021 (`not_known`) and CONTRACT-033 (the policy check). The jobs and hosting guides change
-with them.
+CONTRACT-021 (`not_known`), CONTRACT-023 (the realtime recheck) and CONTRACT-033 (the policy check). The
+jobs and hosting guides change with them.
 
 ## 7. Questions for the owner
 
