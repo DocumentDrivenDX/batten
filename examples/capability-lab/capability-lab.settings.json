@@ -346,6 +346,11 @@
     "service_binding": {
       "consumer": "queue@1"
     },
+    "people": {
+      "operations": [
+        "read"
+      ]
+    },
     "agents": {
       "agents": [
         {
@@ -375,6 +380,14 @@
       ],
       "reads": [
         "list_readers"
+      ]
+    },
+    "directory": {
+      "read": [
+        "self",
+        "people",
+        "groups",
+        "members"
       ]
     }
   }

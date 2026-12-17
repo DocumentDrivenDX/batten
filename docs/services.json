@@ -133,6 +133,7 @@
       "gaps": [
         "Loopback development identities locally; on Databricks, production authentication is the Apps proxy and a roster (no general identity provider)",
         "Workspace group claims are built for the Databricks host only (CONTRACT-001): in `token` verification the person's groups are read from the SCIM `Me` answer to their own token, mapped by group id to declared roles (`groupRoles` in the environment), re-read every 60 s and dropped when the read fails; unit-tested with fake sources (`tests/local/test_databricks_groups.py`). Not built: group-based admission, group claims on `Actor`, groups on the local host or studio, group names",
+        "A job asks whether a person is still admitted (`context.person`, declared as `people`) from the local `people` or the pinned Databricks environment, tested on local PostgreSQL with a fake worker (`tests/local/test_job_asks_person.py`) and not run on a workspace. A person the workspace deactivated is not seen, and roles granted by a group are reported as possibly missing, not read",
         "Databricks: `DatabricksIdentities` served requests as an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) in both `headers` and `token` verification: the forwarded person resolved to the roster, a member's `read` was allowed and `write` refused, and the proxy overwrote a client-sent `X-Forwarded-Email`. The access token is 1,264 bytes; the 256-byte header limit refused every request in `token` mode until the limit for that header was raised",
         "The script always sends a bearer, so how the proxy treats a request without one was not exercised; a POST without the App's `Origin` is refused by the gate; a health check without identity headers is refused as `absent`",
         "Per-operation grants on Databricks come from the roles an action declares; an action with a `policy` authorization is left to the hosted worker",
@@ -169,7 +170,7 @@
       "imports": [
         "batten.asgi"
       ],
-      "summary": "Loopback ASGI operation transport, local identities and sessions, and the app registry.",
+      "summary": "Loopback ASGI operation transport, local identities and sessions, the app registry, and the upload and download route (`Transfers`, `transfer_route`) that the local and Databricks hosts share.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -305,7 +306,8 @@
         "The deployed host ran as an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) on a Lakebase project with the permission ledger, the realtime relay and the send ledger, behind the approval app: it submitted its requests, refused to start while they were pending and served after approval. The Studio worker was a stand-in, so no operation was invoked in this run. The run found and fixed three defects the fakes had not shown (the host-built permission ledger and the host-built realtime broker were each refused as a second one, and the identity token limit above). The Apps runtime does not set `ENDPOINT_NAME` for a database resource, so `app.yaml` must; and an App keeps its virtual environment between deployments, so a local wheel of an unchanged version is not reinstalled",
         "CONTRACT-004 is proposed (0.1.0): the host validates the `app-data` binding and the stores binding only; only `child-process` placement is admitted, and there is no generic profile validator",
         "The embedded host (`batten.hosting.databricks.embedded`, `examples/embedded-host`) is tested on local PostgreSQL 18 with fabricated forwarded headers and a stand-in worker (`tests/local/test_databricks_embedded.py`). The example ran as an App on Lakebase with a stand-in worker (dev workspace, 2026-12-15): it served past one hour, and the audit record continued after the App was stopped and started",
-        "A person's own token is held for the whole response, up to an operator ceiling, and missing user API scopes are reported at `/api/credentials` (`tests/local/test_databricks_credentials.py`, a fake clock and fabricated tokens). Databricks documents neither the token's lifetime nor how it lists scopes. An App with the `sql` and `model-serving` scopes reported both as granted and used both as the signed-in person (dev workspace, 2026-12-15)"
+        "A person's own token is held for the whole response, up to an operator ceiling, and missing user API scopes are reported at `/api/credentials` (`tests/local/test_databricks_credentials.py`, a fake clock and fabricated tokens). Databricks documents neither the token's lifetime nor how it lists scopes. An App with the `sql` and `model-serving` scopes reported both as granted and used both as the signed-in person (dev workspace, 2026-12-15)",
+        "Uploads and downloads (`/api/transfers`) with single-use tokens shared by every instance are tested on local PostgreSQL 18, standalone and embedded, with two host instances in one process, a stand-in worker and fabricated headers (`tests/local/test_databricks_transfers.py`). They have not run on a workspace"
       ]
     },
     {
@@ -378,6 +380,25 @@
         "The HTTPS backend is tested against a fake transport only; no vendor's request schema was checked",
         "SMTP is tested against a local sink, not a real relay",
         "No notification was delivered through a composed host binding on a workspace (the host admitted channels over the send ledger in an App, 2026-12-09, `scripts/workspace_host.py`)"
+      ]
+    },
+    {
+      "id": "directory",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.directory",
+        "batten.directory.memory"
+      ],
+      "summary": "Reads the current person, other people and groups as the person asking: seven calls with one grant each, page and invocation bounds, opaque cursors, audit without names, and an in-memory provider over declared people and groups.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-036-identity-directory.md",
+      "guide": "docs/helix/guide/developer/identity-directory.md",
+      "tests": [
+        "tests/directory"
+      ],
+      "gaps": [
+        "The in-memory provider serves the local host and tests only; nothing has run against a real directory"
       ]
     },
     {
@@ -1367,6 +1388,41 @@
       ]
     },
     {
+      "id": "identity-directory",
+      "status": "shipped",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An application names people and groups, as far as the current person may see them, to manage access for them. A result gives an id and no authority.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-036-identity-directory.md",
+      "guide": "docs/helix/guide/developer/identity-directory.md",
+      "tests": [
+        "tests/directory"
+      ],
+      "gaps": [
+        "No Databricks provider exists; it waits for a workspace check (SD-028 section 8)",
+        "The Databricks hosts refuse an application that declares a directory",
+        "Reached from Python hooks only, not from TypeScript hooks"
+      ],
+      "interface": {
+        "id": "batten.directory",
+        "version": "1"
+      },
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.directory.memory",
+          "majors": [
+            1
+          ]
+        }
+      ],
+      "settings_schema": "docs/helix/02-design/schemas/identity-directory.schema.json",
+      "implemented_by": [
+        "directory"
+      ]
+    },
+    {
       "id": "vector-search",
       "status": "shipped",
       "kind": "capability",
@@ -1456,9 +1512,10 @@
         "batten.postgres.settings",
         "batten.postgres.audit",
         "batten.postgres.model",
+        "batten.postgres.transfers",
         "batten.postgres.vector"
       ],
-      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, a person's settings (the warehouse choice), the notification send ledger, the append-only audit record, model spend, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
+      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, a person's settings (the warehouse choice), the notification send ledger, the append-only audit record, model spend, pending transfer tokens, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
       "guide": "docs/helix/guide/developer/postgres-services.md",

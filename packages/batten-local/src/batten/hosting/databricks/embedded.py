@@ -63,7 +63,14 @@ from ._routes import (
     session_reply,
 )
 from ._server import serve
-from ._serving import Limits, Running, Serving, agent_routes, hostname_of
+from ._serving import (
+    Limits,
+    Running,
+    Serving,
+    agent_routes,
+    hostname_of,
+    transfer_routes,
+)
 from ._unreached import run_command
 from .identity import DatabricksIdentities, TokenVerifier
 
@@ -242,14 +249,15 @@ class EmbeddedHost:
                     "/realtime/{channel}",
                 )
             )
+        routes.extend(transfer_routes(started, "/transfers"))
         # Last: it matches every path.
         routes.extend(agent_routes(started, self._identities, self._origin, ""))
         return Router(routes)
 
     async def api(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Batten's own routes, to mount: `session`, `credentials`, `readiness`,
-        `operations/<operation>` and, when the release declares them, `realtime/<channel>` and
-        the agent API at `agent/...`."""
+        `operations/<operation>` and, when the release declares them, `realtime/<channel>`,
+        `transfers` and the agent API at `agent/...`."""
         router = self._router
         if router is None or "actor" not in scope.get("state", {}):
             await JSONResponse(UNAVAILABLE, status_code=503)(scope, receive, send)

@@ -19,6 +19,7 @@ from batten.postgres.platform import COMPONENT as PLATFORM
 from batten.postgres.realtime import COMPONENT as REALTIME
 from batten.postgres.services import COMPONENT as SERVICES
 from batten.postgres.settings import COMPONENT as SETTINGS
+from batten.postgres.transfers import COMPONENT as TRANSFERS
 from batten.postgres.vector import COMPONENT as VECTOR
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
@@ -30,7 +31,16 @@ TEMPLATE = "batten_store_template"
 COMPONENTS = (PERMISSIONS, MESSAGING, NOTIFY, REALTIME)
 # Components whose extensions only a superuser may create: the template database gets the
 # extension from the test cluster's superuser, as an operator would install it.
-TEMPLATE_COMPONENTS = (*COMPONENTS, SERVICES, VECTOR, PLATFORM, SETTINGS, AUDIT, MODEL)
+TEMPLATE_COMPONENTS = (
+    *COMPONENTS,
+    SERVICES,
+    VECTOR,
+    PLATFORM,
+    SETTINGS,
+    AUDIT,
+    MODEL,
+    TRANSFERS,
+)
 
 
 def q(text: str) -> sql.SQL:

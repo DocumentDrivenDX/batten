@@ -66,6 +66,7 @@ CAPABILITY_REQUIREMENTS = {
     "messaging": "batten.messaging.channels",
     "platform_assets": "batten.platform.assets",
     "browser": "batten.browser",
+    "people": "batten.identity",
     "batch_tables": "batten.tables.batch",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
@@ -257,7 +258,7 @@ def job_requirements(requires: object) -> dict[str, dict[str, Any]]:
             or not isinstance(entry["settings"], dict)
             or (name not in JOBS_REQUIREMENTS and set(entry["settings"]) != {name})
         ):
-            raise ValueError("unsupported requirement")
+            raise ValueError(f"unsupported requirement: {name}")
         extras[name] = entry
     return extras
 

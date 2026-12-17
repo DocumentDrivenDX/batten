@@ -27,14 +27,16 @@ designed but not built. Nothing here is a claim about the current release.
 - **Tether agent execution, remaining work.** `batten.tether` (wheel `novirhyza-batten-tether`,
   Tether 0.4.0) ships SD-010 slices 1 to 3 and the API half of slice 4: agent model calls through
   a declared alias, declared operations as Tether tools, agent sessions with workflow states,
-  policy composition, Tether's PostgreSQL store with restart recovery, and Tether's web API
+  policy composition, Tether's PostgreSQL store with restart recovery on both hosts, and Tether's web API
   mounted behind the local host's gate, the desk's assistant page, and the evaluation runner over
   replayed fabricated cassettes (slices 4 and 5). The desk assistant runs only against Tether's
   scripted and replayed models and a fabricated desk model. The
   Databricks host serves the same API, tested on local PostgreSQL with a fabricated endpoint. Not
-  built or shown: a live model run, an agent in an App, text streamed from another instance and
-  scoped retrieval. An application can start a session about named resources, which are checked at
-  every gate (CONTRACT-033, CONTRACT-035); the standalone Databricks host cannot start one.
+  built or shown: a live model run, an agent in an App, text streamed from another instance,
+  scoped retrieval, and citations in replies or an evaluation check for them. An application can
+  start a session about named resources, which are checked at every gate, where a running turn may
+  reuse an allowed answer for less than one second (CONTRACT-033, CONTRACT-035); the standalone
+  Databricks host cannot start one.
 - **Arras discovery and validation module.** A proposed `batten.arras`: ontology validation plus the graph discovery that CONTRACT-009, CONTRACT-004 and ADR-013 expect a host to select. The ontology adapters ship (above); this module does not, and service-binding discovery through Arras is not built. Depends on Arras and the service catalog.
 - **MCP tools.** A proposed `batten.mcp`: operation-derived tools and resources with a local stdio transport. Depends on the operation contracts and the MCP SDK; the model gap on model-started writes depends on it.
 - **UMF validation.** A proposed `batten.umf`: native validation of application, module and UI UMF documents and projection of their metadata (CONTRACT-003). Service binding and platform assets check digests only.
@@ -47,11 +49,12 @@ designed but not built. Nothing here is a claim about the current release.
   TypeScript app in `examples/approval-desk`.
 - **Jobs and schedules, remaining work.** `batten.jobs` ships (local SQLite and
   supervisor, Databricks Jobs backend; ADR-018). The Databricks backend ran on the dev workspace (serverless python run, a `*/5` schedule, cancel). The Databricks job entry point
-  ran there as a service principal with a stand-in worker (2026-12-15). Not built: a cron-driven tick, owner confirmation of a
-  schedule, and a way for a run to ask whether a person is still admitted.
+  ran there as a service principal with a stand-in worker (2026-12-15). Not built: a cron-driven tick and owner confirmation of a
+  schedule. A run can ask whether a person is still admitted (`context.person`); not built: seeing that
+  the workspace deactivated them, reading the roles their groups grant, and asking from a TypeScript hook.
 - **Notifications, remaining work.** `batten.notify` ships SMTP and generic HTTPS JSON backends, an in-memory send ledger and a PostgreSQL send ledger that the deployed Databricks host builds from the stores binding (its store tests ran on Lakebase, 2026-12-09; the host admitted channels over it in an App, 2026-12-09, where the ledger's claim, commit, replay and content-mismatch ran). Not built: groups, delivery tracking, vendor adapters, the PostgreSQL ledger on the local host, and any notification delivered through a composed host binding or run against a real relay or provider.
 - **Graph data, remaining work.** `batten.graph` ships with a SQLite store. Not built: non-scalar property types, and a shared transaction with relational data.
-- **File and stream transport, remaining work (CONTRACT-012).** The local host serves single-use upload and download tokens, and an operation may declare its own time limit. Not built: transfers on the Databricks host, tokens shared between instances, resumable or ranged transfers, and streamed outcomes (specified only).
+- **File and stream transport, remaining work (CONTRACT-012).** The local host and the standalone and embedded Databricks hosts serve single-use upload and download tokens, and an operation may declare its own time limit. On Databricks the tokens are in the stores schema, so any instance honours one once (tested on local PostgreSQL 18; not run on a workspace). Volumes cannot enforce create-only, so an upload there needs an object the host names (`upload_assigned`): that nothing is replaced then rests on the host-assigned key, in a namespace closed to every other key, and not on the store. It is tested with a fake Volumes transport only. Not built: resumable or ranged transfers, and streamed outcomes (specified only).
 - **Realtime, remaining work.** `batten.realtime` ships a broker with operator audiences, a ledger-checked server-sent-events route (local host and the deployed Databricks host), the `Relay` seam and a PostgreSQL relay that the Databricks host builds from the stores binding for several instances (its store tests ran on Lakebase, 2026-12-09; the host route and the relay ran in two different Apps on one Lakebase database the same day, observed by hand). Not built: a scripted check of cross-instance delivery or a run with replicas of one App, a dropped-message signal to viewers, browser client subscription, and UMF payload types.
 - **Governed data, remaining work.** `batten.governed` ships a Databricks SQL executor and a local SQLite catalog. The SQL executor ran against a serverless warehouse on the dev workspace with a person's token. Choosing among operator-offered warehouses (PRD FR-10) ships when the stores binding lists `settings` and more than one warehouse is offered: the choice is a `person_settings` row and is not a grant. One configured `warehouse_id` is unchanged even when `settings` is listed, and a deployment that does not list `settings` keeps that warehouse and refuses a choice. Named statements (joins and aggregates by declared id) and a grants report ship, run on the local catalog only. Not built: token acquisition and refresh for each person, per-person database roles (designed in CONTRACT-017), Unity Catalog grant reporting, and lineage; the permission-denied mapping has not been exercised.
 - **AI model, remaining work.** `batten.model` ships aliases, budgets and two HTTPS providers. Not built: a run against a live service, embeddings, durable spend outside the Databricks host, streaming, tool use and the `mcp` path for model-started writes.
@@ -72,6 +75,12 @@ designed but not built. Nothing here is a claim about the current release.
   workspace group memberships read from the person's own token can grant declared roles
   (`groupRoles` in the environment). Group-based admission, group claims on the local
   host and a general identity provider are not built.
+- **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current
+  person, other people and groups, an in-memory provider that the local host fills from its own people
+  and groups, and a conformance suite for every provider (CONTRACT-036, slices 1 and 2 of
+  [SD-028](docs/helix/02-design/solution-designs/SD-028-identity-directory-provider.md)). Not built: the
+  Databricks provider, which waits for a workspace check and for admission by group, and the port for
+  TypeScript hooks. Until then the Databricks hosts refuse an application that declares a directory.
 - **More example apps.** Four examples exist: the approval desk, the
   declarative time tracker (`examples/time-tracker`), `examples/capability-lab`
   and `examples/permission-approval`. Twelve more were specified

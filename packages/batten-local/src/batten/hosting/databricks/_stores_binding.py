@@ -24,6 +24,7 @@ STORE_COMPONENTS = (
     "settings",
     "audit",
     "model",
+    "transfers",
 )
 STORE_SCHEMA = re.compile(r"[a-z][a-z0-9_]{0,40}")
 RESERVED_SCHEMAS = frozenset({"app_data", "batten_guard", "public"})
@@ -175,3 +176,19 @@ def check_stores(settings: Mapping[str, object], plan: StoresPlan | None) -> Non
         raise ValueError("messaging requires the stores binding to list messaging")
     if "platform_assets" in settings and "platform" not in listed:
         raise ValueError("platform assets require the stores binding to list platform")
+
+
+def check_transfers(
+    given: object | None,
+    storage: object | None,
+    settings: Mapping[str, object],
+    plan: StoresPlan | None,
+) -> None:
+    """What an operator's `transfers` needs. There is no fallback to a token store in memory:
+    another instance would refuse its tokens."""
+    if given is None:
+        return
+    if plan is None or "transfers" not in plan.components:
+        raise ValueError("transfers require the stores binding to list transfers")
+    if "storage" not in settings or storage is None:
+        raise ValueError("transfers require declared and bound storage")

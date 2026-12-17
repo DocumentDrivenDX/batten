@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import math
+import shutil
 import uuid
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from batten.asgi import (
     AppListing,
@@ -58,18 +59,27 @@ from batten.tables import TablePort
 from batten.tables.batch import parse_batch_tables
 from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initialize
 from starlette.applications import Starlette
+from starlette.requests import Request
 from starlette.routing import BaseRoute
 
+from ._agent_store import LocalAgentStore
 from ._audiences import AUDIENCES_FILE, read_audiences, write_audiences
+from ._directory import people_directory
 from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
 from ._jobs import LocalJobs
 from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
+from ._people import bind_people
 from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
 from ._server import GRACE_SECONDS, Drain, ReadyServer
+from ._settings import LocalSettings
 from .graphql import GraphqlExposure, GraphqlOperation
+
+if TYPE_CHECKING:
+    from tether.client import ClientLimits
+    from tether.client.postgres import PostgresResources
 
 
 @dataclass(frozen=True)
@@ -108,49 +118,9 @@ class LocalApplication:
     graphql: GraphqlExposure | None = None
     transfers: Transfers | None = None
     entitlements: Mapping[str, object] | None = None
-
-
-@dataclass(frozen=True)
-class LocalSettings:
-    data: Path
-    port: int
-    max_concurrency: int
-    timeout_seconds: float
-    max_body_bytes: int
-    max_sessions: int
-    session_ttl_seconds: float
-    max_operation_seconds: float | None = None
-    max_job_seconds: float | None = None
-
-    def __post_init__(self) -> None:
-        if any(
-            type(value) is not int
-            for value in (
-                self.port,
-                self.max_concurrency,
-                self.max_body_bytes,
-                self.max_sessions,
-            )
-        ):
-            raise ValueError("integer local limits required")
-        if any(
-            type(value) not in (int, float) or not math.isfinite(value)
-            for value in (self.timeout_seconds, self.session_ttl_seconds)
-        ):
-            raise ValueError("finite local deadlines required")
-        if not self.data.is_absolute() or not 1024 <= self.port <= 65535:
-            raise ValueError("absolute local data path and unprivileged port required")
-        if (
-            min(
-                self.max_concurrency,
-                self.timeout_seconds,
-                self.max_body_bytes,
-                self.max_sessions,
-                self.session_ttl_seconds,
-            )
-            <= 0
-        ):
-            raise ValueError("explicit positive local limits required")
+    agent_schema: str | None = None
+    agent_client_limits: ClientLimits | None = None
+    roles: frozenset[str] = frozenset()  # what `people` entries may name
 
 
 class LocalRuntime:
@@ -174,6 +144,7 @@ class LocalRuntime:
             application.people,
             max_sessions=settings.max_sessions,
             ttl_seconds=settings.session_ttl_seconds,
+            roles=application.roles,
         )
         self.observations = LocalObservations(
             settings.data,
@@ -190,9 +161,17 @@ class LocalRuntime:
             batch,
             entitlements=self._entitled is not None,
         )
-        subjects = {
-            role: subject for subject, role in application.native_people.items()
-        }
+        self._agents = (
+            None
+            if application.agent_schema is None
+            else LocalAgentStore(
+                self.tables,
+                application.agent_schema,
+                application.database["schema"],
+                application.agent_client_limits,
+            )
+        )
+        subjects = {r: s for s, r in application.native_people.items()}
         execution = application.execution(self.tables.provider, subjects)
         gate = LateGate()
         # Refuses construction when declared secrets or connections cannot be admitted.
@@ -217,7 +196,14 @@ class LocalRuntime:
                 permissions=application.permissions,
                 browser=self._browser_binding(),
                 storage=application.storage,
+                people=bind_people(self.identities, application.job_subject),
                 batch_tables=BatchTablesBindingConfig(self.tables.batch),
+                directory=people_directory(
+                    application.people,
+                    application.memberships,
+                    application.job_subject,
+                    self.identities.revoked,
+                ),
             ),
             execution,
             application.hooks,
@@ -258,9 +244,7 @@ class LocalRuntime:
             lambda subjects, ids: self.tables.entitlement_rows(
                 settings.grants, subjects, ids
             ),
-            lambda actor: {
-                g for g, held in memberships.items() if actor.subject in held
-            },
+            lambda actor: {g for g, m in memberships.items() if actor.subject in m},
         )
 
     def mount(self, *routes: BaseRoute, drain: Drain | None = None) -> None:
@@ -343,6 +327,25 @@ class LocalRuntime:
         )
         if self._broker is not None and self._audiences is not None:
             write_audiences(self.settings.data / AUDIENCES_FILE, self._audiences)
+        if self._agents is not None:
+            try:
+                await self.provision_agent_store()
+            except BaseException:
+                shutil.rmtree(self.settings.data)  # made just now; init can run again
+                raise
+
+    async def provision_agent_store(self) -> None:
+        """Create or upgrade the schema `LocalApplication.agent_schema` names, before `open`.
+        `initialize` does it for a new data directory. Running it again changes nothing."""
+        if self._agents is None:
+            raise ValueError("the application names no agent schema")
+        await self._agents.provision()
+
+    @property
+    def agent_store(self) -> PostgresResources | None:
+        """The open agent store, or None without an agent schema. Pass its `storage` to the agent
+        runtime and the store to `batten.tether.mount_api`, which recovers a killed host's turns."""
+        return None if self._agents is None else self._agents.resources
 
     async def open(self) -> None:
         incident = uuid.uuid4().hex
@@ -360,6 +363,8 @@ class LocalRuntime:
                 for subject, role in self.application.native_people.items()
             }:
                 raise ValueError("installed native identity profile changed")
+            if self._agents is not None:
+                await self._agents.open()
             await self.observations.capture(
                 Actor("system"), "startup", incident, "succeeded", False
             )
@@ -369,6 +374,8 @@ class LocalRuntime:
                 await self.jobs.start()
         except BaseException:
             await self._close_storage()
+            if self._agents is not None:
+                await self._agents.aclose()
             await self.tables.aclose()
             await self.observations.aclose()
             raise
@@ -406,11 +413,14 @@ class LocalRuntime:
         )
 
     def _transfer_routes(self) -> tuple[BaseRoute, ...]:
-        given = self.application.transfers
+        given, stores = self.application.transfers, self.capabilities.stores.transfer
         if given is None:
             return ()
-        stores = self.capabilities.context
-        return (transfer_route(given, self.host, self.identities, stores),)
+
+        def person(request: Request) -> Actor | None:
+            return self.identities.resolve(request.cookies.get("batten_local"))
+
+        return (transfer_route(given, self.host, person, stores),)
 
     def _realtime_routes(self) -> tuple[BaseRoute, ...]:
         if self._broker is None:
@@ -468,6 +478,8 @@ class LocalRuntime:
             if report.state != "closed":
                 raise RuntimeError("local host still draining; resources retained")
             await self._close_storage()
+            if self._agents is not None:
+                await self._agents.aclose()
             await self.tables.aclose()
             await self.observations.aclose()
 

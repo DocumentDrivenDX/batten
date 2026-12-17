@@ -68,9 +68,34 @@ if the scratch server is still running, then remove that temporary directory.
 Use the scratch path here. Your application data is in the separate `--data`
 directory.
 
+### Keep agent sessions
+
+Name a schema in `LocalApplication(agent_schema="batten_agent")` and install the `tether` extra of
+`novirhyza-batten-local`. The sessions of your agents are then kept in the local PostgreSQL and
+survive a restart. Without it they live in memory.
+
+```python
+await local.initialize()                     # once: the tables and the agent schema
+await local.open()
+store = local.agent_store
+runtime = await AgentRuntime.open(..., binding=replace(binding, storage=store.storage))
+api = mount_api(runtime, authenticator, origin=origin, store=store)
+local.mount(api, drain=runtime.aclose)
+```
+
+- **Creating the schema.** `LocalRuntime.initialize` creates it with the other tables. For a data
+  directory you already have, or after an upgrade of Tether, stop the host and call
+  `await local.provision_agent_store()`. Running it again changes nothing. `open` never creates or
+  migrates the schema: it refuses one that is missing or out of date. On Databricks no application
+  code creates it: an operator runs `--provision` or `stores-migrate` with an identity of their own.
+- **After a crash.** `store=` gives the local host the recovery of the Databricks host. A turn
+  whose process was killed becomes `interrupted` within about 30 seconds of its lease ending (a
+  lease lasts 30 seconds), the next time the person uses the app, and can be resumed.
+
 ### Move files
 
-Give one `Transfers` value to your hook and to `LocalApplication.transfers`. The hook decides who
+Give one `Transfers` value to your hook and to the host: `LocalApplication.transfers`, or
+`DatabricksBindings.transfers` on Databricks. The hook decides who
 may move which object and returns a token; the host moves the bytes to or from the storage
 resource you declared.
 
@@ -81,7 +106,7 @@ transfers = Transfers()
 
 
 async def attach(call, context, proceed):
-    token = transfers.upload(
+    token = await transfers.upload(
         call,
         resource="attachments",
         key=uuid4().hex,
@@ -99,11 +124,39 @@ cannot carry the header, so read the response as a blob and save it.
 A token works once, for that person's session, for 60 seconds. If an attempt fails, invoke the
 operation again for a new one. An upload never replaces an object, so choose a fresh key, and
 record the attachment in a second operation that finds the object with `stat`. `upload` and
-`download` raise `ValueError` for an unusable value and `RuntimeError` when too many tokens are
-pending.
+`download` raise `ValueError` for an unusable value, `RuntimeError` when too many tokens are
+pending and `StorageError` when the token store cannot answer.
 
-The store's `max_chunk_bytes` must be at least 64 KiB for uploads. Only the local host serves
-transfers.
+The store's `max_chunk_bytes` must be at least 64 KiB for uploads.
+
+**When the store cannot refuse to replace.** Unity Catalog Volumes cannot, so an `upload` token is
+refused there when it is used. Let the host name the object instead:
+
+```python
+token, object_id = await transfers.upload_assigned(
+    call, resource="attachments", size_bytes=call.inputs["size"], media_type="application/pdf",
+)
+```
+
+Return the token and record the id. The id is not a storage key: pass it to
+`transfers.download_assigned(call, object_id=...)`, or in a hook to
+`context.assigned("attachments")`, which has `open_read`, `stat` and `delete` and cannot write. The
+object is in a namespace, `.batten-assigned`, that only the host's upload route writes. `upload`,
+`download` and `context.storage` refuse a key there, and a listing leaves it out.
+
+Where the store can enforce create-only, the host still uses it, so declare the `create_only`
+feature. On Volumes the write has no condition. There, that nothing is replaced rests on the
+host-assigned name and the closed namespace, not on the store. A person or program that writes to
+the volume outside Batten is not bound by it. This is tested with a fake Files API only.
+
+**On Databricks**, the standalone host serves `/api/transfers` and the embedded host serves
+`transfers` under the path where you mount `batten.api`, both behind the request gate. List
+`transfers` in the stores binding's `components` and run `stores-migrate`. Pending tokens are then
+rows in the stores schema, so any instance can serve a token that another issued, and only one
+does. The release must declare the storage resource; with the `person` authority its bytes move
+under the signed-in person's own token. A token belongs to the person, not to one browser session,
+because the Apps proxy forwards no session. This is tested on local PostgreSQL and has not run on
+a workspace.
 
 ### Give one operation more time
 
@@ -149,7 +202,8 @@ batten.serve(app)
   the person who sent the request and are recorded. A capability context lasts at most the host's
   time limit, 30 seconds by default.
 - **`batten.api`** serves `session`, `credentials`, `readiness`, `operations/<operation>` and, when the release
-  declares them, `realtime/<channel>` and the agent API at `agent/...`, under the path you mount it at.
+  declares them, `realtime/<channel>` and the agent API at `agent/...`, under the path you mount it
+  at. It serves `transfers` when the operator binds it ([move files](#move-files)).
 - **Health.** `/healthz` answers without a person and says only `ok`. Only something inside the
   App can ask it: the Databricks Apps proxy answers that path itself, 200 with no body, whatever
   state the host is in. From outside, use `readiness`. It tells a signed-in person whether the
@@ -383,6 +437,10 @@ Raise it in the operator's binding, up to 10,000:
 ```python
 ClientLimits(max_lookup_entries=3_000, max_read_bytes=2 * 1024 * 1024)
 ```
+
+The Databricks hosts open the agent store to match. On the local host, give the same limits to the
+application, `LocalApplication(agent_schema=..., agent_client_limits=limits)`. Without them the
+store reads 2,000 entries of a turn, and a binding that asks for more is refused at start.
 
 Batten raises nothing else with it, so check these too:
 

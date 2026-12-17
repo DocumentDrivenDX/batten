@@ -31,6 +31,7 @@ from batten.postgres.realtime import COMPONENT as REALTIME
 from batten.postgres.services import COMPONENT as SERVICES
 from batten.postgres.settings import COMPONENT as SETTINGS
 from batten.postgres.settings import PostgresSettings
+from batten.postgres.transfers import COMPONENT as TRANSFERS
 from batten.postgres.vector import COMPONENT as VECTOR
 from batten.umf_postgres.hosted import HostedConnection, connected
 
@@ -53,6 +54,7 @@ COMPONENTS: Mapping[str, Component] = {
     "settings": SETTINGS,
     "audit": AUDIT,
     "model": MODEL,
+    "transfers": TRANSFERS,
 }
 MIN_KEY_BYTES = 32
 

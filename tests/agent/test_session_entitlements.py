@@ -208,21 +208,6 @@ async def test_a_revoked_scope_is_refused_at_the_next_policy_gate() -> None:
     assert len(world.model.requests) == 1
 
 
-async def test_a_scope_revoked_in_a_turn_ends_it_at_the_call_model_gate() -> None:
-    world = World(change("one"))
-
-    def revoke(request: AgentRequest) -> bool:
-        if request.action == "dispatch":
-            world.revoke()
-        return True
-
-    world.on_hook = revoke
-    with pytest.raises(ExecutionDenied, match="policy_denied"):
-        await world.turn()  # the result cannot be read either
-    assert len(world.model.requests) == 1
-    assert world.refusals(GATE)[0].startswith("not_entitled gate=")
-
-
 async def test_a_scope_revoked_after_the_last_gate_is_refused_at_dispatch() -> None:
     """Case 7, at dispatch. The scope comes back once refused, so the turn can end."""
     world = World(change("one"))

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from batten.agent import AgentDeclaration, parse_agents
 from batten.browser import Declaration as BrowserDeclaration
 from batten.browser import parse_declaration as parse_browser
+from batten.directory import parse_directory
 from batten.governed import SourceSpec, StatementSpec, parse_statements
 from batten.governed import parse_settings as parse_governed
 from batten.graph import GraphSpec, parse_graph
@@ -30,6 +31,8 @@ from batten.storage import parse_requirements as parse_storage
 from batten.tables.batch import BatchDeclaration, parse_batch_tables
 from batten.vector import CollectionSpec, parse_collections
 
+from ._people import parse_people
+
 
 @dataclass(frozen=True)
 class Declared:
@@ -51,7 +54,9 @@ class Declared:
     consumer: str = ""
     storage: tuple[StorageRequirement, ...] = ()
     agents: tuple[AgentDeclaration, ...] = ()
+    people: bool = False
     batch: BatchDeclaration | None = None
+    directory: frozenset[str] = frozenset()
 
 
 def _consumer(settings: Mapping[str, object]) -> str:
@@ -98,9 +103,13 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         _consumer(settings),
         parse_storage(settings["storage"]) if "storage" in settings else (),
         parse_agents(settings["agents"]) if "agents" in settings else (),
+        "people" in settings and parse_people(settings["people"]),
         parse_batch_tables(settings["batch_tables"])
         if "batch_tables" in settings
         else None,
+        parse_directory(settings["directory"])
+        if "directory" in settings
+        else frozenset(),
     )
 
 
@@ -301,6 +310,12 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
         for c in declared.collections
     ]
     found += [_storage(r) for r in declared.storage] + _batch(declared)
+    if declared.people:
+        found.append(Draft("people/read/roster", {}, True, "data"))
+    found += [
+        Draft(f"directory/read/{kind}", {}, True, "data")
+        for kind in sorted(declared.directory)
+    ]
     if declared.graph is not None:
         graph = declared.graph
         params: dict[str, object] = {

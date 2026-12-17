@@ -15,12 +15,7 @@ from batten.browser import Browser
 from batten.contracts import Actor, ExecutionScope
 from batten.governed import Catalog, GovernedError, parse_statements
 from batten.governed import parse_settings as parse_governed
-from batten.graph import (
-    Graph,
-    GraphError,
-    GraphSpec,
-    parse_graph,
-)
+from batten.graph import Graph, GraphError, GraphSpec, parse_graph
 from batten.jobs import (
     Jobs,
     JobsError,
@@ -32,18 +27,9 @@ from batten.jobs import (
 )
 from batten.messaging import Messaging, MessagingError, Requirement
 from batten.messaging import parse_requirements as parse_messaging
-from batten.model import (
-    AliasSpec,
-    ModelError,
-    Models,
-    parse_aliases,
-)
+from batten.model import AliasSpec, ModelError, Models, parse_aliases
 from batten.network.egress import Authority as EgressAuthority
-from batten.network.egress import (
-    Egress,
-    EgressError,
-    parse_connections,
-)
+from batten.network.egress import Egress, EgressError, parse_connections
 from batten.notify import (
     ChannelSpec,
     Notifications,
@@ -108,6 +94,7 @@ from ._bindings import (
 )
 from ._browser import BrowserBindingConfig, BrowserWiring
 from ._declared import Declared, drafts_from, parse_declared, permission_drafts
+from ._directory import DirectoryBindingConfig, DirectoryWiring
 from ._hooks import (
     Context,
     ContextFactory,
@@ -116,6 +103,7 @@ from ._hooks import (
     Proceed,
     with_hooks,
 )
+from ._people import PeopleBindingConfig, PeopleError, PeopleWiring, Person, Roster
 from ._permissions import PermissionBindingConfig, PermissionRuntime
 from ._services import ServicesBindingConfig, ServicesWiring
 from ._storage import ScopedClients, StorageWiring
@@ -138,7 +126,9 @@ SETTINGS_KEYS = frozenset({
     "browser",
     "service_binding",
     "storage",
+    "people",
     "batch_tables",
+    "directory",
     "agents",  # served by batten.tether, which validates it at admission
 })
 
@@ -218,7 +208,9 @@ class HostCapabilities:
         browser: BrowserBindingConfig | None = None,
         services: ServicesBindingConfig | None = None,
         storage: StorageBindingConfig | None = None,
+        people: PeopleBindingConfig | None = None,
         batch_tables: BatchTablesBindingConfig | None = None,
+        directory: DirectoryBindingConfig | None = None,
         permissions: PermissionBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
@@ -237,12 +229,13 @@ class HostCapabilities:
         self._requirements = parse_requirements(settings.get("secrets", ()))
         self._specs = parse_connections(settings.get("connections", ()))
         self._secrets_binding, self._egress_binding = secrets, egress
-        self._ontology_binding = ontology
         self._jobs_binding, self._governed_binding = jobs, governed
-        self._notify_binding = notify
-        self._graph_binding, self._messaging_binding = graph, messaging
+        self._notify_binding, self._graph_binding = notify, graph
+        self._messaging_binding, self._vector_binding = messaging, vector
         self.stores = StorageWiring(settings.get("storage"), storage, gate, capture)
         self.tables = BatchTablesWiring(settings, batch_tables, gate, capture)
+        self.people = PeopleWiring(settings, people, gate, capture)
+        self.directory = DirectoryWiring(settings, directory, gate, capture)
         self.service_binding = ServicesWiring(
             settings.get("service_binding"), services, gate, capture
         )
@@ -255,7 +248,6 @@ class HostCapabilities:
         self._messages: tuple[Requirement, ...] = (
             parse_messaging(settings["messaging"]) if "messaging" in settings else ()
         )
-        self._vector_binding = vector
         self._collections: tuple[CollectionSpec, ...] = (
             parse_collections(settings["vector_search"])
             if "vector_search" in settings
@@ -270,7 +262,7 @@ class HostCapabilities:
             parse_governed(catalog) if "governed_data" in settings else (),
             parse_statements(catalog),
         )
-        self._realtime_binding = realtime
+        self._ontology_binding, self._realtime_binding = ontology, realtime
         self._realtime_specs: tuple[RealtimeChannelSpec, ...] = ()
         if "realtime" in settings:
             declared = settings["realtime"]
@@ -305,6 +297,7 @@ class HostCapabilities:
         self.platform.admit()
         self.browser.admit()
         self.service_binding.admit()
+        self.people.admit()
         sound = self._messaging_binding
         if sound is not None and not all(
             r.features <= sound.features and set(r.profiles) <= set(sound.codecs)
@@ -334,6 +327,7 @@ class HostCapabilities:
         self._admit_channels()
         self.stores.admit()
         self.tables.admit()
+        self.directory.admit()
         if self._realtime_specs:
             if self._realtime_binding is None:
                 raise RealtimeError("capability_unavailable")
@@ -470,6 +464,7 @@ __all__ = [
     "Capture",
     "Context",
     "ContextFactory",
+    "DirectoryBindingConfig",
     "Hook",
     "HookedExecution",
     "Proceed",
@@ -480,8 +475,12 @@ __all__ = [
     "GraphBindingConfig",
     "JobsBindingConfig",
     "MessagingBindingConfig",
+    "PeopleBindingConfig",
+    "PeopleError",
     "PermissionBindingConfig",
+    "Person",
     "PlatformBindingConfig",
+    "Roster",
     "ServicesBindingConfig",
     "StorageBindingConfig",
     "ModelBindingConfig",
