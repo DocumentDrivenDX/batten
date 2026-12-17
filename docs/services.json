@@ -1552,6 +1552,34 @@
         "`batten.lakebase` ran from a serverless job on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): a credential per connection, one mint shared by five connections, `invalidate` re-mints, `verify-full` against the operating system bundle (TLS 1.3), the response carries an expiry (about an hour), and 40 sequential mints saw no throttling. The job asserts TLS 1.2 or later, an expiry between 25 minutes and 2 hours, no throttling over 40 mints, and Lakebase's rejection of a bad token with no SQLSTATE (\"OAuth: User is not authorized\", \"not a valid JWT encoding\"), which the retry now recognises. Observed but not asserted: `sslrootcert=system` fails in a serverless job, so the bundle path is passed. It also ran in an App under its service principal (`scripts/workspace_host_build.py`), not past one token's lifetime. The approval app and provisioning with minted passwords, and the connection limit, were tested against an imitation of Lakebase only",
         "Needs databricks-sdk (extra batten-local[lakebase]) at run time"
       ]
+    },
+    {
+      "id": "secret-entry",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "A signed-in person with a role the app names sets or clears a declared secret's value through host routes, into a writable source the operator binds; the value never comes back and is never logged, audited or kept by an operation.",
+      "contract": null,
+      "design": "docs/helix/02-design/solution-designs/SD-017-setting-a-secret-value.md",
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "Proposed in SD-017; no contract and no code",
+        "No secret source can be written today"
+      ],
+      "interface": {
+        "id": "batten.secrets.entry",
+        "version": "1"
+      },
+      "request": {
+        "problem": "A person who builds an app must put the values of the secrets its connections need into the host's secret store, and clear them, without asking an operator, and without the value reaching an operation's inputs, a receipt, a hook or the audit trail.",
+        "needed_when": "An app declares a secret by purpose, and someone who may change the app enters or clears its value from the app's page.",
+        "origin": "UX Builder Studio, moving the secret entry it offers for the apps it builds onto Batten",
+        "overlaps": [
+          "secrets"
+        ]
+      }
     }
   ]
 }
