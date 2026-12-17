@@ -71,6 +71,7 @@ from batten.storage import Limits as StorageLimits
 from batten.storage import StorageProvider
 from batten.storage.local import create_store, initialize
 from batten.vector.sqlite import SqliteVectorStore
+from lab_directory import directory_binding
 from pgrelay import PgRelayBus
 from pgsupport import SCHEMA
 from platform_databricks import platform as databricks_platform
@@ -351,13 +352,7 @@ async def bindings(
     await provider.prepare()
     try:
         yield await bindings_for(
-            tmp_path,
-            provider,
-            bus,
-            stores,
-            send_ledger,
-            platform_host,
-            ontology_kind,
+            tmp_path, provider, bus, stores, send_ledger, platform_host, ontology_kind
         )
     finally:
         await provider.aclose()
@@ -430,6 +425,7 @@ async def bindings_for(
             frozenset(OPERATOR["messaging"]["reasons"]),
         ),
         "batch_tables": BatchTablesBindingConfig(BatchPort()),
+        "directory": directory_binding(),
         "storage": StorageBindingConfig({OPERATOR["storage"]["resource"]: provider}),
         "platform": await platform(tmp_path, platform_host),
         "services": ServicesBindingConfig(

@@ -1,4 +1,5 @@
-"""Prepared release artifact admission shared by optional deployment hosts."""
+"""What the optional deployment hosts share with the local host: the admission of a prepared
+release, the observation log and the server that ends its streams as it stops."""
 
 from io import BytesIO
 
@@ -14,6 +15,7 @@ from ._bundle import (
 from ._grants import may_call, refusal_notice, warn_refused
 from ._observations import LocalObservations
 from ._operations import release_operations
+from ._server import DrainingServer
 
 
 def prepare_release(raw: bytes):
@@ -22,14 +24,17 @@ def prepare_release(raw: bytes):
     files = _archive_contents(BytesIO(raw))
     artifact, command, title, extras, grants = _prepared(files)
     if extras.hooks or extras.settings:
+        carried = [*(f"hooks/{name}.mjs" for name in extras.hooks), *extras.settings]
         raise ValueError(
-            "this host does not admit hook modules or capability settings from a bundle yet"
+            "this host does not admit hook modules or capability settings from a bundle yet: "
+            + ", ".join(sorted(carried))
         )
     source = files["application.umf.json"]
     return artifact, command, title, source, grants, extras.slots, extras.entitled
 
 
 __all__ = [
+    "DrainingServer",
     "TABLES",
     "LocalObservations",
     "TableRelease",

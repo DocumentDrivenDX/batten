@@ -64,7 +64,7 @@ mounts the route. Audiences come from `LocalApplication.realtime_audiences`, els
 `realtime-audiences.json` in the data directory, else `everyone` for each application channel;
 `LocalRuntime.initialize` writes that file so the choice is visible and can be narrowed.
 `LocalApplication.realtime` replaces the broker. `LocalRuntime.serve` ends open streams before
-uvicorn waits for connections.
+uvicorn waits for connections, and cuts any response still open 5 seconds later.
 
 The deployed Databricks host admits `realtime` when the operator passes
 `DatabricksBindings(realtime=RealtimeBindingConfig(broker))` and mounts the same route as the
