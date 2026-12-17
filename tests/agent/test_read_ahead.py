@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextvars import ContextVar
+from dataclasses import replace
 from typing import Any
 
 import pytest
-from agent_support import Frames
+from agent_support import Frames, binding
 from batten.capabilities import ModelBindingConfig
 from batten.model import AliasBinding, AliasSpec, Budget, Spend
 from batten.tether import AgentRequest, AliasModel, TetherBackend, _ahead
@@ -16,6 +17,7 @@ from entitled import ADA
 from test_follower_records import FOLLOWERS, Follower, Spoken, closed, settled, turn
 from test_model_alias import reply, request
 from tether.client import (
+    ModelExecutionLimits,
     ModelRequest,
     ModelResponse,
     ModelUnavailable,
@@ -164,6 +166,19 @@ async def test_what_is_read_ahead_and_what_is_joined_are_bounded() -> None:
     assert {len(t) for t in texts(found)} <= {400, 800}
 
 
+async def test_a_long_piece_passes_as_the_provider_sent_it() -> None:
+    """The limit is on what is joined. Text is never split."""
+    long = "x" * (2 * _ahead.JOINED)
+    port = Port(["a", long, "b", "c"])
+    model, _ = aliased(port)
+    stream = model.stream(request())
+    found = [await anext(stream)]
+    port.more.set()
+    await quiet()
+    found += [item async for item in stream]
+    assert texts(found) == ["a", long, "bc"]
+
+
 async def test_text_of_two_attempts_is_not_joined() -> None:
     recorder = ListAttemptRecorder(request().tags)
     one, two = await recorder.reserve(), await recorder.reserve()
@@ -253,4 +268,43 @@ async def test_a_refusal_delivers_none_of_the_text_that_waited(
     assert result.stop_reason != "final" and world.port.closed
     assert world.gates == len(disclosed) == refused + 1
     assert follower.said == "".join(WORDS[:refused])
+    assert "reply_reset" not in follower.delivered
+    assert world.log.events() == follower.delivered
+
+
+class Stuck(Held):
+    """The second gate, for all the text that waited, never answers."""
+
+    async def authorize(self, request: AgentRequest) -> bool:
+        allowed = await super().authorize(request)
+        if TEXT.get() and self.gates == 2:
+            await asyncio.Event().wait()
+        return allowed
+
+
+@FOLLOWERS
+@pytest.mark.parametrize("reason", ["cancelled", "outage"])
+async def test_a_call_that_is_closed_drops_the_text_that_waited(
+    http: bool, reason: str, disclosed: list[str]
+) -> None:
+    """The turn is cancelled, or the model's time runs out. A follower is told to drop what it
+    was given of the reply, and never sees the rest."""
+    world = Stuck()
+    if reason == "outage":
+        limits = ModelExecutionLimits(request_timeout_seconds=0.5)
+        world.config = replace(binding(), model_limits=limits)
+    async with world.started() as (runtime, session):
+        follower = Follower(runtime, session, http)
+        await settled(lambda: bool(follower.delivered))
+        client = runtime.client(ADA)
+        sent = await client.send(session, "hello")
+        await settled(lambda: world.gates == 2 and bool(follower.said))
+        if reason == "cancelled":
+            assert await client.cancel(session)
+        await settled(lambda: "reply_reset" in follower.delivered)
+        await asyncio.gather(sent.result(), return_exceptions=True)
+        await asyncio.sleep(0.2)
+        await closed(follower)
+    assert disclosed == [WORDS[0], "".join(WORDS[1:])] and world.port.closed
+    assert follower.said == WORDS[0] and follower.resets == [reason]
     assert world.log.events() == follower.delivered
