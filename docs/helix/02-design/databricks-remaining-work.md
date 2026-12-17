@@ -275,7 +275,7 @@ recorded workspace run of the consumer exists yet.
 | Evaluation cases get their session | #120 | Merged after the pin |
 | Local host creates and recovers agent sessions | #121 | Merged after the pin |
 | R11 group admission; R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
-| Managing groups and their members from an application, in Entra ID | [SD-032](solution-designs/SD-032-managing-groups-and-members.md) | Proposed, 2026-12-17. Not built, and not on the path |
+| Managing groups and their members from an application | [SD-032](solution-designs/SD-032-managing-groups-and-members.md) | Proposed for the local host, 2026-12-17. Not built. In Entra ID: parked, and not on the path |
 
 ### Critical path
 
@@ -334,8 +334,14 @@ Answered on 2026-12-17, from [SD-030](solution-designs/SD-030-permission-gate-co
 None of the three is built. Batten's code and tests for the read-back follow when Tether releases
 #115 and the pin moves. Until then the gates and the audit rows are unchanged.
 
-Directed on 2026-12-17: an application may need to manage groups and their members. It does so with UMF
-actions on the real identity store, which is Entra ID, and elsewhere may be a database.
-[SD-032](solution-designs/SD-032-managing-groups-and-members.md) proposes the design. The group that admits
-people to an application is excluded: only the operator adds people. Open there: whether a person may sign
-in to Entra for this, because a Databricks App has no credential that Entra is documented to accept.
+Decided on 2026-12-17, for managing groups and their members
+([SD-032](solution-designs/SD-032-managing-groups-and-members.md)):
+
+- It is done with UMF actions on the real identity store, never on a copy.
+- The design is for the local host, whose store is a table in its database.
+- A person is not asked to sign in to Entra. Changing groups in Entra ID is therefore parked. A limited
+  permission for the application's own registration may be an alternative. It is not verified for a
+  Databricks App.
+- UMF is to be asked for actions that declare an effect outside their database, when the Entra part is taken
+  up and not before.
+- The group that admits people to an application is excluded. Only the operator adds people.
