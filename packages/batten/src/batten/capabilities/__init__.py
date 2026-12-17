@@ -29,11 +29,7 @@ from batten.messaging import Messaging, MessagingError, Requirement
 from batten.messaging import parse_requirements as parse_messaging
 from batten.model import AliasSpec, ModelError, Models, parse_aliases
 from batten.network.egress import Authority as EgressAuthority
-from batten.network.egress import (
-    Egress,
-    EgressError,
-    parse_connections,
-)
+from batten.network.egress import Egress, EgressError, parse_connections
 from batten.notify import (
     ChannelSpec,
     Notifications,
@@ -98,6 +94,7 @@ from ._bindings import (
 )
 from ._browser import BrowserBindingConfig, BrowserWiring
 from ._declared import Declared, drafts_from, parse_declared, permission_drafts
+from ._directory import DirectoryBindingConfig, DirectoryWiring
 from ._hooks import (
     Context,
     ContextFactory,
@@ -131,6 +128,7 @@ SETTINGS_KEYS = frozenset({
     "storage",
     "people",
     "batch_tables",
+    "directory",
     "agents",  # served by batten.tether, which validates it at admission
 })
 
@@ -212,6 +210,7 @@ class HostCapabilities:
         storage: StorageBindingConfig | None = None,
         people: PeopleBindingConfig | None = None,
         batch_tables: BatchTablesBindingConfig | None = None,
+        directory: DirectoryBindingConfig | None = None,
         permissions: PermissionBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
@@ -230,13 +229,13 @@ class HostCapabilities:
         self._requirements = parse_requirements(settings.get("secrets", ()))
         self._specs = parse_connections(settings.get("connections", ()))
         self._secrets_binding, self._egress_binding = secrets, egress
-        self._ontology_binding = ontology
         self._jobs_binding, self._governed_binding = jobs, governed
         self._notify_binding, self._graph_binding = notify, graph
         self._messaging_binding, self._vector_binding = messaging, vector
         self.stores = StorageWiring(settings.get("storage"), storage, gate, capture)
         self.tables = BatchTablesWiring(settings, batch_tables, gate, capture)
         self.people = PeopleWiring(settings, people, gate, capture)
+        self.directory = DirectoryWiring(settings, directory, gate, capture)
         self.service_binding = ServicesWiring(
             settings.get("service_binding"), services, gate, capture
         )
@@ -263,7 +262,7 @@ class HostCapabilities:
             parse_governed(catalog) if "governed_data" in settings else (),
             parse_statements(catalog),
         )
-        self._realtime_binding = realtime
+        self._ontology_binding, self._realtime_binding = ontology, realtime
         self._realtime_specs: tuple[RealtimeChannelSpec, ...] = ()
         if "realtime" in settings:
             declared = settings["realtime"]
@@ -328,6 +327,7 @@ class HostCapabilities:
         self._admit_channels()
         self.stores.admit()
         self.tables.admit()
+        self.directory.admit()
         if self._realtime_specs:
             if self._realtime_binding is None:
                 raise RealtimeError("capability_unavailable")
@@ -464,6 +464,7 @@ __all__ = [
     "Capture",
     "Context",
     "ContextFactory",
+    "DirectoryBindingConfig",
     "Hook",
     "HookedExecution",
     "Proceed",

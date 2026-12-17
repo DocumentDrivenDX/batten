@@ -9,7 +9,7 @@ from typing import Any, Protocol, cast
 
 from batten.contracts import Actor, ExecutionScope
 from batten.secrets import SecretsError
-from batten.storage import Requirement, StorageError
+from batten.storage import Requirement, StorageError, in_assigned_namespace
 
 
 class ScopeGate(Protocol):
@@ -138,7 +138,8 @@ class StorageAuthority:
 
     A call must be inside the application's declaration (operation and features), the
     scope's lease must be live and the ledger must still allow `storage:{op}:{resource}`;
-    all of that is decided before the provider touches anything. Audit carries the
+    a key in the host-assigned namespace needs an `assigned` authority, which reaches nothing
+    else; all of that is decided before the provider touches anything. Audit carries the
     resource, operation, outcome and counts, never keys, versions, upload ids or digests."""
 
     def __init__(
@@ -148,7 +149,9 @@ class StorageAuthority:
         capture: Capture,
         requirement: Requirement,
         revision: str,
+        assigned: bool = False,
     ) -> None:
+        self._assigned = assigned
         self._gate, self._scope, self._capture = gate, scope, capture
         self._requirement = requirement
         self._resource = requirement.resource
@@ -182,6 +185,7 @@ class StorageAuthority:
         if (
             operation not in requirement.operations
             or not features <= requirement.features
+            or in_assigned_namespace(key) is not self._assigned
             or not self._gate.scope_active(self._scope)
         ):
             raise StorageError("denied")

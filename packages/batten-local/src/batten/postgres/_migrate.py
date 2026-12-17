@@ -9,9 +9,10 @@ import psycopg
 from batten.umf_postgres.hosted import connection_failure
 from psycopg import AsyncConnection, errors, sql
 
-from ._extensions import install_extensions
+from ._extensions import check_open_functions, install_extensions
 from ._model import (
     APPEND_ONLY_PRIVILEGES,
+    PLATFORM_TABLE,
     Component,
     StoreUnavailable,
     check_component,
@@ -43,11 +44,13 @@ async def migrate(
     password: Callable[[], Awaitable[str]] | None = None,
     adopt_roles: bool = False,
     private_extensions: bool = False,
+    platform_extensions: Sequence[str] = (),
 ) -> dict[str, int]:
     """Bring `schema` to the version of `components`. Returns the newest installed version
     of each component. Idempotent; two concurrent runs serialize on an advisory lock.
     `private_extensions` refuses an extension whose functions PUBLIC can execute and this
-    login cannot close; UMF tables need that.
+    login cannot close; UMF tables need that. `platform_extensions` names the extensions whose
+    functions may stay open because the platform owns them; then nothing else may be open.
     Refusals are `ValueError` naming a cause, never the connection string. A connection that
     cannot be made is `StoreUnavailable` with a code."""
     check_schema(schema)
@@ -73,6 +76,7 @@ async def migrate(
                         components,
                         adopt_roles,
                         private_extensions,
+                        platform_extensions,
                     )
                 except errors.DuplicateObject:
                     # Another database of the cluster created a role at the same moment.
@@ -92,6 +96,7 @@ async def _migrate(
     components: Sequence[Component],
     adopt_roles: bool,
     private_extensions: bool,
+    platform_extensions: Sequence[str],
 ) -> dict[str, int]:
     owner, runtime = owner_role(schema), runtime_role(schema)
     ident = sql.Identifier
@@ -113,7 +118,11 @@ async def _migrate(
     )
     await _schema(conn, schema, owner)
     spaces = await install_extensions(
-        conn, schema, components, private=private_extensions
+        conn,
+        schema,
+        components,
+        private=private_extensions,
+        platform=platform_extensions,
     )
     await conn.execute(sql.SQL("SET LOCAL ROLE {}").format(ident(owner)))
     await conn.execute(
@@ -128,6 +137,7 @@ async def _migrate(
         )
     await conn.execute(sql.SQL("SET LOCAL ROLE {}").format(ident(owner)))
     await _bookkeeping(conn, schema, runtime)
+    await _record_platform(conn, schema, runtime, platform_extensions)
     installed = await _installed(conn, schema)
     result: dict[str, int] = {}
     for component in components:
@@ -144,6 +154,8 @@ async def _migrate(
             + [m.version for m in component.migrations],
             default=0,
         )
+    if platform_extensions:
+        await check_open_functions(conn, platform_extensions)
     await conn.commit()
     return result
 
@@ -211,6 +223,34 @@ async def _bookkeeping(conn: AsyncConnection[Any], schema: str, runtime: str) ->
         sql.SQL("GRANT SELECT ON {}.store_migrations TO {}").format(
             s, sql.Identifier(runtime)
         )
+    )
+
+
+async def _record_platform(
+    conn: AsyncConnection[Any], schema: str, runtime: str, names: Sequence[str]
+) -> None:
+    """Keep what this run's operator accepted, for the host to read at start."""
+    table = sql.Identifier(schema, PLATFORM_TABLE)
+    await conn.execute(
+        sql.SQL(
+            'CREATE TABLE IF NOT EXISTS {} (extension text COLLATE "C" PRIMARY KEY,'
+            " accepted_at timestamptz NOT NULL DEFAULT now(),"
+            " accepted_by text NOT NULL DEFAULT session_user)"
+        ).format(table)
+    )
+    await conn.execute(
+        sql.SQL("DELETE FROM {} WHERE extension <> ALL(%s)").format(table),
+        (list(names),),
+    )
+    for name in names:
+        await conn.execute(
+            sql.SQL(
+                "INSERT INTO {} (extension) VALUES (%s) ON CONFLICT DO NOTHING"
+            ).format(table),
+            (name,),
+        )
+    await conn.execute(
+        sql.SQL("GRANT SELECT ON {} TO {}").format(table, sql.Identifier(runtime))
     )
 
 

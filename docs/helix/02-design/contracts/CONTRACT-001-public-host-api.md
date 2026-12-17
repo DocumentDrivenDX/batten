@@ -221,8 +221,11 @@ frame. What the host knows beyond those arguments travels in a context variable
   its slots: `{"audit": {"save": {"engagement": "engagement_id"}}}`. The manifest pins it like
   any other member, and every host that serves the release applies it, jobs included. Slots need
   no binding and no permission. An invalid slot or an undeclared action refuses the release.
-- *Attributes of an agent's model call.* A model call has no inputs to copy from, so the host
-  asks a function the operator supplies (`Attributes`, CONTRACT-033) for them.
+- *Attributes of an agent's frames.* An agent's turns, model calls, tool calls, approvals,
+  state changes and refusals have no inputs the host may copy, so it asks a function the operator
+  supplies (`Attributes`, CONTRACT-033), under the same slot rules. A request that names no
+  session, such as creating one, is not described. The frames of the operation a tool invokes
+  are the host's own and carry that operation's slots.
 - *Frame fields.* An audit frame carries `at_ns`, and `code`, `attributes`, `omitted`,
   `trace_id` and `span_id` when known. A refused call has its `code` and a span. The
   `started` frame is written before the span opens, so it has no `span_id`; `invocation`
@@ -271,8 +274,7 @@ frame. What the host knows beyond those arguments travels in a context variable
   line says how.
 
 Not built: `traceparent` on calls other than connections and model providers (SQL, storage,
-messages), attributes on an agent's frames other than its model calls, metrics, and the
-protobuf encoding over HTTP.
+messages), metrics, and the protobuf encoding over HTTP.
 
 ### Replacements for development-host coupling
 

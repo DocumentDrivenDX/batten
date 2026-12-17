@@ -124,7 +124,7 @@ dev = [
     { name = "grpcio", specifier = "==1.86.1" },
     { name = "hatchling", specifier = "==1.33.0" },
     { name = "httpx2", specifier = "==2.16.0" },
-    { name = "novirhiza-tether", extras = ["openai"], specifier = "==0.3.2" },
+    { name = "novirhiza-tether", extras = ["openai"], specifier = "==0.4.0" },
     { name = "opentelemetry-instrumentation-psycopg", specifier = "==0.66b2" },
     { name = "opentelemetry-proto", specifier = "==1.45.2" },
     { name = "opentelemetry-sdk", specifier = "==1.45.2" },
@@ -137,9 +137,9 @@ dev = [
     { name = "ruff", specifier = "==0.17.3" },
     { name = "trustme", specifier = "==1.2.1" },
     { name = "ty", specifier = "==1.0.0" },
-    { name = "umf-access", specifier = "==0.10.20" },
-    { name = "umf-codegen", specifier = "==0.10.20" },
-    { name = "umf-core", specifier = "==0.10.20" },
+    { name = "umf-access", specifier = "==0.10.21" },
+    { name = "umf-codegen", specifier = "==0.10.21" },
+    { name = "umf-core", specifier = "==0.10.21" },
     { name = "umf-truss", specifier = "==0.0.58" },
     { name = "umf-weft", specifier = "==0.4.59" },
 ]
@@ -616,16 +616,16 @@ wheels = [
 
 [[package]]
 name = "novirhiza-tether"
-version = "0.3.2"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "pydantic" },
     { name = "pydantic-ai-slim" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/83/aa/28b33db492c816e6c0ffa120f98a3ecc89c1baec26432f0c4b82ce7584bd/novirhiza_tether-0.3.2.tar.gz", hash = "sha256:8ba2db8ab23ff7db2b8c2a82e7ae844b53fe3be28d153d08daa08bab08c42fb3", size = 1231518, upload-time = "2026-11-09T02:27:13.795Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/02/9d/385631494f434c52ebd1b6059a0871111b939a6f32ad73b280845b00fb24/novirhiza_tether-0.4.0.tar.gz", hash = "sha256:6583bb2b63f0487a2f8ada258d47a3cdb08821c9315ad81691231e8e601f26f5", size = 1498719, upload-time = "2026-12-16T01:05:08.9Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/35/40/7834ea8bf4d7f689f18e7071ba1f4d5ed1852248e6f2c8c18a96aa3a3edd/novirhiza_tether-0.3.2-py3-none-any.whl", hash = "sha256:3b2ed3e4a0be1ffb073173e3502e5146c1c4e725ccb71cf074956242e05972e5", size = 365898, upload-time = "2026-11-09T02:27:12.294Z" },
+    { url = "https://files.pythonhosted.org/packages/15/0a/e713f035494d7898aa5400896e517ffb51de02eca2b4fa0bad3bb13b3d68/novirhiza_tether-0.4.0-py3-none-any.whl", hash = "sha256:d1ff2885a303ab6ec1e351dcca9b6e9f80a90450df9c32a6343a6bafecc6e838", size = 408893, upload-time = "2026-12-16T01:05:07.332Z" },
 ]
 
 [package.optional-dependencies]
@@ -640,15 +640,15 @@ postgres = [
 
 [[package]]
 name = "novirhiza-tether-web-api"
-version = "0.3.2"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi" },
     { name = "novirhiza-tether" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4f/95/bac613c324076946e9df539a07fc1fac783c8d21ef16d759179ac26c4243/novirhiza_tether_web_api-0.3.2.tar.gz", hash = "sha256:c5782af367e9a537b90ab364db0c4a440815e99582ba4c559eec3afc91f321bc", size = 25400, upload-time = "2026-11-09T02:28:02.184Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ca/92/74e928637fb45518d43c0b111fec7ff5c49930f0311dab6976b8c924dfb1/novirhiza_tether_web_api-0.4.0.tar.gz", hash = "sha256:518f7fff5725e72312a9818fa86f3555f450090a75e4c822675e61d3097b5f9d", size = 25400, upload-time = "2026-12-16T01:06:20.079Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/23/85/472a2e82a9ad374369678e89a5b1d654e4e10223592a7832580855b3a9c8/novirhiza_tether_web_api-0.3.2-py3-none-any.whl", hash = "sha256:bf0312f3dbcdf48ec857cb33ec88148785104e277ca4c8240d650bda1faa536a", size = 34439, upload-time = "2026-11-09T02:28:01.034Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/b7/aecda896f665dec1a56cf5c7e8c6eaf6d704dc65eb054ff6b2007cf7b8a4/novirhiza_tether_web_api-0.4.0-py3-none-any.whl", hash = "sha256:c4c9203c020f3b05c70e72e674700edce64b6cd1002f7ac3b2a24eb24055ce38", size = 34439, upload-time = "2026-12-16T01:06:18.96Z" },
 ]
 
 [[package]]
@@ -704,10 +704,10 @@ postgres = [
 
 [package.metadata]
 requires-dist = [
-    { name = "novirhiza-tether", specifier = "==0.3.2" },
-    { name = "novirhiza-tether", extras = ["openai"], marker = "extra == 'openai'", specifier = "==0.3.2" },
-    { name = "novirhiza-tether", extras = ["postgres"], marker = "extra == 'postgres'", specifier = "==0.3.2" },
-    { name = "novirhiza-tether-web-api", specifier = "==0.3.2" },
+    { name = "novirhiza-tether", specifier = "==0.4.0" },
+    { name = "novirhiza-tether", extras = ["openai"], marker = "extra == 'openai'", specifier = "==0.4.0" },
+    { name = "novirhiza-tether", extras = ["postgres"], marker = "extra == 'postgres'", specifier = "==0.4.0" },
+    { name = "novirhiza-tether-web-api", specifier = "==0.4.0" },
     { name = "novirhyza-batten", editable = "packages/batten" },
 ]
 provides-extras = ["postgres", "openai"]
@@ -1481,42 +1481,42 @@ wheels = [
 
 [[package]]
 name = "umf-access"
-version = "0.10.20"
+version = "0.10.21"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "typing-extensions" },
     { name = "umf-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d1/92/e8d62214d07bc912739e33e10bbde6617cbd5703694ca307f46dc4ecbc55/umf_access-0.10.20.tar.gz", hash = "sha256:b7ea3c65a7077e2284a5d9059bb7dce63f0d1eb2cf06269a9aee6b3a13c0cb5c", size = 598222, upload-time = "2026-12-15T19:25:49.57Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/83/75/9b5cabe38dd3e230adc1a84dff6426996351e84db5ef843b87c84f6d4d4a/umf_access-0.10.21.tar.gz", hash = "sha256:ad975eb84c4fba9bdc2236aeb6f37cef0ca8aa6e5b64c66dc020723c9fa6ba7d", size = 601022, upload-time = "2026-12-16T05:03:38.643Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/32/c7/d8a1dbf130457ebdc23c1b961cbbd44c52823076d9b518269cafce32f522/umf_access-0.10.20-py3-none-any.whl", hash = "sha256:be48d449684287f802a2dfa493651e3dfb05e468f88c29c9c5d008d4cfd12831", size = 691674, upload-time = "2026-12-15T19:25:48.121Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/55/2c81a8a34a9c51d752c15c036751e0925b8cdac89a83a865349252f8bdf6/umf_access-0.10.21-py3-none-any.whl", hash = "sha256:374636c2610cbbcbba46b4f0632cd27dbb4717d4531d8e4ab388e49a1de0faac", size = 694689, upload-time = "2026-12-16T05:03:37.08Z" },
 ]
 
 [[package]]
 name = "umf-codegen"
-version = "0.10.20"
+version = "0.10.21"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "umf-core" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a3/b9/a2395df80df4a09240686b2900c904b6a54228a263f3ffc202cc474584d8/umf_codegen-0.10.20.tar.gz", hash = "sha256:2fd18b2571d6d1e96aae9beb00e0acd203743c0551e95ed3762d8f12f989f272", size = 54124, upload-time = "2026-12-15T19:25:59.806Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d7/08/3a9cd280f493e02bfa1e122f0da47728b43f927c546dbd986227676939c8/umf_codegen-0.10.21.tar.gz", hash = "sha256:cd0a6410106aecea92eddc32df45d1f2ad12088c39e551395d0125ecbc2c89fb", size = 54151, upload-time = "2026-12-16T05:02:39.071Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/87/e4/a0b967fc4452573892aa4582c979de250c0e8b781542bd24b184d78b15b0/umf_codegen-0.10.20-py3-none-any.whl", hash = "sha256:b83a02c491b4e919214be739af827eb03955b9d1a06aba7125b9074f5b6123e3", size = 67262, upload-time = "2026-12-15T19:25:58.452Z" },
+    { url = "https://files.pythonhosted.org/packages/74/9d/ef97eb21826f02231c11877a8a82ae05669bb592b77fa0dc09cc51fb9cc9/umf_codegen-0.10.21-py3-none-any.whl", hash = "sha256:7e464c264c80e57c7893c9fb04993f817fb3cf1a8d944e9eaf67006df862c03b", size = 67282, upload-time = "2026-12-16T05:02:37.903Z" },
 ]
 
 [[package]]
 name = "umf-core"
-version = "0.10.20"
+version = "0.10.21"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b3/65/8dcbeaeae0cc0e849e5cc0a349c22d31569a482ca5a927c41ef14b2fcd3f/umf_core-0.10.20.tar.gz", hash = "sha256:701aab2f4c1e72fc66f074ebb886073da9e8cf8d6bce5bedb062ca69e5617b5d", size = 9004754, upload-time = "2026-12-15T19:26:10.194Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8a/9c/2b1c8f161ea07a0620cf3b6927416be3370ca4849682ffd12166d64ab032/umf_core-0.10.21.tar.gz", hash = "sha256:b4a36467130e7790f1435cac68f433b227f2452eb44588c7c3f555063280b666", size = 9038772, upload-time = "2026-12-16T05:01:43.765Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/64/d4/4ead35a77a3757aea38751c9d8fc6964d1009d28bbeb9a665d7194ee7677/umf_core-0.10.20-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:fd2d508f2585b9db18ba0fc2dbd88f1c7412aafe2e0344066cdfd3c451f820aa", size = 31969613, upload-time = "2026-12-15T19:26:00.642Z" },
-    { url = "https://files.pythonhosted.org/packages/63/a9/56a0891250ca26671fa2bf659afb2e9941c515effcb5213b22900467ff58/umf_core-0.10.20-cp311-abi3-manylinux_2_34_aarch64.whl", hash = "sha256:9ad00efef909ec88ecbd0b5ff8e4f4e45829ad759b7a3f69a029e6e5953696d0", size = 32936830, upload-time = "2026-12-15T19:26:04.16Z" },
-    { url = "https://files.pythonhosted.org/packages/fd/95/bbc22e0d33e25fa09d9efbec4cde474e8f9b4724fa90cf5b093bae1443ac/umf_core-0.10.20-cp311-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:806494aaa113b91e540f7d708473ce395134a8860cbcc159a56785c9af427be2", size = 35770585, upload-time = "2026-12-15T19:26:07.76Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/bb/ca53140264b49bc02740797e14439b6e475ccf8ab5952af30acd38aaa878/umf_core-0.10.21-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:65cb99e004a6a7a2f0d58a182158016ee3df8b636f0555fdceee765be6d64cee", size = 32157664, upload-time = "2026-12-16T05:01:34.265Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/6c/820f796215010516c08d03ac890d3dfb65ab029bc4886855778adcead7a4/umf_core-0.10.21-cp311-abi3-manylinux_2_34_aarch64.whl", hash = "sha256:9507c563ac3db3a57b0b29149cd75d612a6f4e1e9710e3ccafda5ba913c457ac", size = 33036082, upload-time = "2026-12-16T05:01:38.01Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/67/549876950469492272316b9fe079220930165d43daa9b8214ab5acceee8b/umf_core-0.10.21-cp311-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:5f89ba99ce4f85e94c3de97b194036d7881cb965c19ea27cc66247dbd753c27f", size = 35767575, upload-time = "2026-12-16T05:01:41.307Z" },
 ]
 
 [[package]]

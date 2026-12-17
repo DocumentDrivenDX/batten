@@ -14,6 +14,7 @@ from batten.capabilities import (
     BatchTablesBindingConfig,
     BrowserBindingConfig,
     Capture,
+    DirectoryBindingConfig,
     EgressBinding,
     GovernedBindingConfig,
     GraphBindingConfig,
@@ -77,6 +78,7 @@ class CapabilityBindings:
     storage: StorageBindingConfig | None = None
     people: PeopleBindingConfig | None = None
     batch_tables: BatchTablesBindingConfig | None = None
+    directory: DirectoryBindingConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -122,6 +124,7 @@ def compose(
         storage=bindings.storage,
         people=bindings.people,
         batch_tables=bindings.batch_tables,
+        directory=bindings.directory,
     )
     wrapped = with_hooks(execution, hooks, capabilities) if hooks else execution
     return Composition(capabilities, wrapped)

@@ -7,7 +7,7 @@ import asyncio
 import hashlib
 import json
 import shutil
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -40,12 +40,13 @@ from ._bundle_capabilities import (
     bindings,
     bundle_storage,
 )
+from ._directory import actors_directory
 from ._grants import Grants, action_grants, may_call, warn_refused
 from ._observations import LocalObservations
 from ._operations import release_operations
 from ._prepared_cli import installation_sql
 from ._release_entitlements import fixture_groups
-from ._server import ReadyServer
+from ._server import GRACE_SECONDS, ReadyServer
 
 # Calls a bundled app serves at once, as the plain local host does. The worker
 # runs each call in its own transaction: writes serialize on the store's
@@ -321,6 +322,9 @@ async def _run(
     stores = bundle_storage(data, extras.resources())
     bound = await asyncio.to_thread(bindings, args.profile or [], stores.binding)
     identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
+    if "directory" in extras.settings:
+        directory = actors_directory(command.actors, identities.revoked)
+        bound = replace(bound, directory=directory)
     observations = LocalObservations(data, artifact.id, timeout_ms=30_000)
     host = _hooked_host(
         artifact,
@@ -352,6 +356,7 @@ async def _run(
                     port=args.port,
                     proxy_headers=False,
                     access_log=False,
+                    timeout_graceful_shutdown=GRACE_SECONDS,
                 )
             )
             await server.serve()

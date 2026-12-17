@@ -109,12 +109,11 @@ def read_capabilities(path: Path | None) -> dict[str, Any]:
     if path is None:
         return {}
     value = parse_json(bounded(path).decode())
-    if not isinstance(value, dict) or not set(value) <= {
-        "hooks",
-        "stores",
-        *CAPABILITY_REQUIREMENTS,
-    }:
+    if not isinstance(value, dict):
         raise ValueError("unsupported capabilities file")
+    unknown = sorted(set(value) - {"hooks", "stores", *CAPABILITY_REQUIREMENTS})
+    if unknown:
+        raise ValueError(f"unsupported capabilities file: {', '.join(unknown)}")
     return value
 
 
