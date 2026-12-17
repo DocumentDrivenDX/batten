@@ -40,8 +40,8 @@ Record = Callable[[HostActor, str, str | None, str], Awaitable[None]]
 
 
 class Reuse:
-    """What one stream, turn or read of a result was allowed, and when each question was asked. Never a
-    refusal."""
+    """What one stream, turn or read of a result was allowed, and when each question was asked.
+    Never a refusal."""
 
     def __init__(self) -> None:
         self._asked: dict[Key, float] = {}

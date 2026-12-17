@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 from batten.tether import AgentRequest
+from batten.tether._follow import Reuse
 from entitled import ADA
 from test_follower_reuse import Clock, Reading
 from test_follower_reuse import clock as clock  # the fixture
@@ -27,12 +28,38 @@ async def test_one_read_of_a_result_asks_once_and_the_next_asks_again(
                 assert (await turn.result()).stop_reason == "final"
                 assert world.reads == 1 and len(world.hook) > 5
             stop()
-            for _ in range(2):  # the clock stands still, and a refusal is not kept
+            for _ in range(2):  # the clock stands still, and each call asks
                 world.reads = 0
                 with pytest.raises(ExecutionDenied):
                     await turn.result()
                 assert world.reads == 1
             world.restore()
+
+
+async def test_a_refusal_is_not_kept_for_a_later_gate_of_a_result(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refusal ends its call, so the calls here share one `Reuse`: a refusal kept in it would
+    answer the next call."""
+    world = Reading()
+    async with world.stored() as (runtime, _):
+        session = await runtime.start_session(ADA, AGENT, A)
+        turn = await runtime.client(ADA).send(session, "hello")
+        await turn.result()
+        shared = Reuse()
+        monkeypatch.setattr("batten.tether._session.Reuse", lambda: shared)
+        for stop in (world.revoke, world.fail):
+            world.reads = 0
+            stop()
+            for asked in (1, 2):
+                with pytest.raises(ExecutionDenied):
+                    await turn.result()
+                assert world.reads == asked
+            world.restore()
+            for _ in range(2):  # the allowed answer is kept, so the two did share
+                assert (await turn.result()).stop_reason == "final"
+                assert world.reads == 3
+            clock.now += 1
 
 
 @pytest.mark.parametrize(("later", "refused"), [(0.99, False), (1.0, True)])
