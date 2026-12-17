@@ -28,7 +28,7 @@ from tether.client import Change, ExecutionDenied, ProvidedStorage, SessionPatch
 from tether.client.testing import fabricated_storage
 from tether.models.testing import ScriptedModel
 
-RECHECK = 15.0
+RECHECK = 15
 """The default of `realtime_keepalive`, and of the event route's heartbeat."""
 BASE = "/apps/approval-desk/api"
 
@@ -52,20 +52,23 @@ async def listening(
         yield Reader(response), cookie
 
 
-async def outlived(
-    reader: Reader, clock: LoopClock, each: Callable[[int], Awaitable[None]]
-) -> int:
-    """How many seconds the stream stays open, up to a minute, with `each` called after every
-    one. The short real waits let the server and the client take their turns."""
+async def ends_within(
+    seconds: int,
+    reader: Reader,
+    clock: LoopClock,
+    each: Callable[[int], Awaitable[None]] | None = None,
+) -> None:
+    """The stream ends once the clock has moved this far, with `each` called after every
+    second. The clock then stands still while the server writes its last audit row."""
     rest = asyncio.create_task(reader.rest())
     try:
-        for second in range(1, 61):
+        for second in range(1, seconds + 1):
             await clock.advance(1)
-            await each(second)
-            await asyncio.sleep(0.02)
-            if rest.done():
-                return second
-        raise AssertionError(f"still open after a minute: {reader.seen[-300:]!r}")
+            if each is not None:
+                await each(second)
+            await asyncio.sleep(0.02)  # the server and the client take their turns
+        await asyncio.wait({rest}, timeout=5)
+        assert rest.done(), f"still open: {reader.seen[-300:]!r}"
     finally:
         rest.cancel()
         await asyncio.gather(rest, return_exceptions=True)
@@ -107,7 +110,7 @@ async def test_a_revoked_person_loses_an_open_realtime_channel(
             if busy:
                 broker.publish(spec, {"id": f"after-{second}"}, None)
 
-        assert await outlived(alex, clock, publish) <= RECHECK + 1
+        await ends_within(RECHECK + 1, alex, clock, publish)
         assert all(second < RECHECK for second in after(alex))
         broker.publish(spec, {"id": "later"}, None)
         await asyncio.wait_for(blake.until(b"later"), 3)  # nobody else's stream ends
@@ -126,10 +129,7 @@ async def test_a_person_who_signs_out_loses_an_open_realtime_channel(
     ):
         await alex.until(b": open\n\n")
         local.identities.logout(cookie)
-
-        async def nothing(second: int) -> None: ...
-
-        assert await outlived(alex, clock, nothing) <= RECHECK + 1
+        await ends_within(RECHECK + 1, alex, clock)
 
 
 @asynccontextmanager
@@ -195,7 +195,7 @@ async def test_a_revoked_person_loses_an_open_session_stream(
                 if busy:
                     await rename(storage, one, "alex", f"after-{second}")
 
-            assert await outlived(alex, clock, change) <= (1 if busy else RECHECK + 1)
+            await ends_within(1 if busy else RECHECK + 1, alex, clock, change)
             assert after(alex) == []
             await rename(storage, two, "blake", "later")
             await asyncio.wait_for(blake.until(b"later"), 3)
