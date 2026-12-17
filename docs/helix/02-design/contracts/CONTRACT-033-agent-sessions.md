@@ -427,6 +427,24 @@ gates two to four times for each event. All of them are asked, but an allowed on
 - *Outside the stream* nothing changes. That includes the two checks of the HTTP request that asks
   for the stream of one session, so a request for another person's session still leaves its rows.
 
+**One check for one read-back.** A read-back is one load of stored messages of one session, for
+example when a model step loads the conversation. One recorded check may stand for all the messages
+of one read-back (owner, 2026-12-17). *Not built:* Tether 0.4.0 asks and records one check for each
+message, and batten writes one row for each. Both stay so until Tether asks one
+([tether #115](https://github.com/DocumentDrivenDX/tether/issues/115)) and batten pins that release. Then:
+- *What it says.* The row carries how many messages the check covers and the first and last position
+  of them in the session's journal. It never carries their text. It means that the person was
+  allowed to read the session just before that load, not that each message was decided separately.
+- *When it is allowed.* Only for `read_session`, for one person, one session and one load. The check
+  is asked and committed to Tether's journal before any message is read. The next load asks again,
+  and so does each request to the model after its last load.
+- *Deny by default.* If the check is refused or fails, nothing is read. If one message is missing or
+  does not match its digest, the whole read-back fails and none of its messages is used. A refusal
+  has its own row, as now.
+- *What it never covers.* A check of any other action, a dispatch, a piece of streamed text, or a
+  follower's event. Each event sent to a follower keeps its own required row.
+- *Who does it.* Tether asks the one check. Batten does not merge the rows of separate checks.
+
 Every frame named above, except the host's own for an operation, the `session_started` frame and
 the span of a model call also carry the attributes that the operator's function returns for it (`Attributes`). The
 binding has no session field for an engagement or a case, so the application keeps that relation
