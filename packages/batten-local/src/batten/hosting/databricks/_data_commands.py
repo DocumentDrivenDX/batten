@@ -31,6 +31,7 @@ from ._stage import stage
 from ._stores import provision_stores
 
 Admit = Callable[[Path, Path], Deployment]
+MAX_ARTIFACT = 32 * 1024 * 1024
 
 
 def provision_command(admitted: Deployment, args: argparse.Namespace) -> None:
@@ -140,21 +141,40 @@ def write_new(outputs: dict[Path, bytes]) -> None:
 def prepare_command(argv: list[str], admit: Admit) -> int:
     """`tables-prepare BUNDLE DEPLOYMENT --configuration FILE --prepared-migration OUT
     --binding OUT`: build what `tables-migrate --install` takes from the admitted release
-    and the UMF deployment configuration. It reaches no database and reads no credential."""
+    and the UMF deployment configuration. With `--previous-model FILE --previous-migration FILE
+    --migration-id ID`, build what its upgrade takes instead. It reaches no database and reads
+    no credential."""
     parser = argparse.ArgumentParser(prog="batten-databricks tables-prepare")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     for name in ("--configuration", "--prepared-migration", "--binding"):
         parser.add_argument(name, type=Path, required=True)
+    parser.add_argument("--previous-model", type=Path)
+    parser.add_argument("--previous-migration", type=Path)
+    parser.add_argument("--migration-id")
     args = parser.parse_args(argv)
+    previous = (args.previous_model, args.previous_migration, args.migration_id)
     try:
-        from batten.umf_postgres.local.tables import prepare_install
+        from batten.umf_postgres.local.tables import prepare_install, prepare_upgrade
 
         source = admit_tables(args, admit).source
         if args.prepared_migration == args.binding:
             raise ValueError("the migration and the binding need a file each")
         configuration = parse_json(bounded(args.configuration).decode())
-        migration, binding, plan = prepare_install(source, configuration)
+        if previous == (None, None, None):
+            migration, binding, plan = prepare_install(source, configuration)
+        elif None in previous:
+            raise ValueError(
+                "an upgrade needs --previous-model, --previous-migration and --migration-id"
+            )
+        else:
+            migration, binding, plan = prepare_upgrade(
+                source,
+                configuration,
+                bounded(args.previous_model, MAX_ARTIFACT),
+                bounded(args.previous_migration, MAX_ARTIFACT),
+                args.migration_id,
+            )
         write_new({args.prepared_migration: migration, args.binding: binding})
     except (KeyError, OSError, ValueError, TypeError) as error:
         print(f"tables-prepare refused: {error}")
@@ -262,7 +282,7 @@ def prepared_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def read_pinned(path: Path, expected: str) -> bytes:
-    raw = bounded(path, 32 * 1024 * 1024)
+    raw = bounded(path, MAX_ARTIFACT)
     if not raw or digest(raw) != expected:
         raise ValueError("prepared table artifact digest differs")
     return raw

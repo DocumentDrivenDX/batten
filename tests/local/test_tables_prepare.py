@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import json
 from hashlib import sha256
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._data_commands import data_commands
 from batten.hosting.databricks._environment import admit
+from batten.umf_postgres.local.tables import prepare_install, prepare_upgrade
 from table_deployment import (
     AUTHORIZATION,
     CONFIGURATION,
+    MODEL,
     RESOURCE,
     bundle,
     table_deployment,
     unseeded,
+    with_text_column,
 )
 
 
@@ -40,12 +44,13 @@ class Operator:
         code: int = data_commands(admit)[command](argv)
         return code
 
-    def prepare(self) -> int:
+    def prepare(self, *more: str) -> int:
         return self.run(
             "tables-prepare",
             f"--configuration={self.configuration}",
             f"--prepared-migration={self.migration}",
             f"--binding={self.binding}",
+            *more,
         )
 
 
@@ -139,3 +144,124 @@ def test_a_configuration_umf_does_not_accept_is_refused(
     assert operator.prepare() == 2
     assert "compilation refused" in capsys.readouterr().out
     assert not operator.migration.exists()
+
+
+class Upgrade(Operator):
+    """The same operator at the next release, with the model and the migration of the last."""
+
+    def __init__(
+        self, folder: Path, patch: pytest.MonkeyPatch, source: bytes, *earlier: bytes
+    ):
+        folder.mkdir()
+        self.model, self.installed = folder / "old.umf.json", folder / "old.json"
+        self.model.write_bytes(earlier[-1])
+        migration, _, _ = prepare_install(earlier[0], CONFIGURATION)
+        for n, (old, new) in enumerate(pairwise(earlier), 2):
+            migration, _, _ = prepare_upgrade(
+                new, CONFIGURATION, old, migration, f"00{n}"
+            )
+        self.installed.write_bytes(migration)
+        super().__init__(folder, patch, source)
+        self.options = {
+            "--previous-model": str(self.model),
+            "--previous-migration": str(self.installed),
+            "--migration-id": f"00{len(earlier) + 1}",
+        }
+
+    def upgrade(self) -> int:
+        return self.prepare(*(f"{k}={v}" for k, v in self.options.items()))
+
+
+ONE = unseeded()
+TWO = with_text_column(ONE, "note")
+THREE = with_text_column(TWO, "remark")
+
+
+def test_an_upgrade_adds_to_the_migrations_already_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    operator = Upgrade(tmp_path / "op", monkeypatch, THREE, ONE, TWO)
+    capsys.readouterr()
+    assert operator.upgrade() == 0
+    migration = operator.migration.read_bytes()
+    plans = json.loads(migration)["plans"]
+    assert plans[:2] == json.loads(operator.installed.read_bytes())["plans"]
+    assert [plan["id"] for plan in plans] == ["001", "002", "003"]
+    assert json.loads(capsys.readouterr().out) == {
+        "artifact-sha256": sha256(migration).hexdigest(),
+        "binding-sha256": sha256(operator.binding.read_bytes()).hexdigest(),
+        "approve-digest": plans[-1]["digest"],
+    }
+    assert json.loads(operator.binding.read_bytes())["modelJson"].encode() == THREE
+
+
+def seeded(source: bytes) -> bytes:
+    document = json.loads(source)
+    tables = document["modules"][0]["extensions"]["umf.tables"]
+    original = json.loads(MODEL.read_bytes())["modules"][0]["extensions"]["umf.tables"]
+    tables["seedSets"] = original["seedSets"]
+    return json.dumps(document).encode()
+
+
+def moved(source: bytes) -> bytes:
+    """The new field put first in the module's elements."""
+    document = json.loads(source)
+    elements = document["modules"][0]["elements"]
+    elements.insert(0, elements.pop())
+    return json.dumps(document).encode()
+
+
+@pytest.mark.parametrize(
+    ("source", "said"),
+    [
+        (seeded(TWO), "the model has seed rows"),
+        (moved(TWO), "Existing logical elements must remain exact"),
+        (ONE, "An unchanged bundle does not create a new migration"),
+    ],
+)
+def test_an_upgrade_to_this_model_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    source: bytes,
+    said: str,
+) -> None:
+    operator = Upgrade(tmp_path / "op", monkeypatch, source, ONE)
+    capsys.readouterr()
+    assert operator.upgrade() == 2
+    printed = capsys.readouterr().out
+    assert printed.startswith("tables-prepare refused: ") and said in printed
+    assert not operator.migration.exists() and not operator.binding.exists()
+
+
+def test_an_upgrade_from_something_else_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    operator = Upgrade(tmp_path / "op", monkeypatch, THREE, ONE, TWO)
+
+    def refused() -> str:
+        capsys.readouterr()
+        assert operator.upgrade() == 2
+        assert not operator.migration.exists() and not operator.binding.exists()
+        return capsys.readouterr().out
+
+    given = dict(operator.options)
+    for missing in given:
+        operator.options = {k: v for k, v in given.items() if k != missing}
+        assert "an upgrade needs --previous-model, --previous-migration" in refused()
+    operator.options = {**given, "--migration-id": "001"}
+    assert "migration artifact chain differs" in refused()
+    operator.options = given
+    operator.model.write_bytes(ONE)
+    assert "does not end at the previous model" in refused()
+    operator.model.write_bytes(TWO)
+    operator.configuration.write_text(
+        json.dumps({**CONFIGURATION, "ownerRole": "another_owner"})
+    )
+    assert "only the tolerated lists" in refused()
+    named = {**CONFIGURATION, "toleratedExtensions": ["vector"]}
+    operator.configuration.write_text(json.dumps(named))
+    assert "changes the model or the tolerated lists, not both" in refused()
+    operator.configuration.write_text(json.dumps(CONFIGURATION))
+    operator.installed.write_text('{"plans": []}')
+    assert refused().startswith("tables-prepare refused: ")
