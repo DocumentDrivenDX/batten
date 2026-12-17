@@ -23,7 +23,7 @@ from batten.postgres.messaging import StageTarget
 from batten.tables import TablePort
 from batten.tables.batch import parse_batch_tables
 from batten.tables.execution import TableExecution
-from batten.umf_postgres.hosted import HostedConnection
+from batten.umf_postgres.hosted import HostedConnection, unreachable
 from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
 from batten.umf_postgres.local.worker_entitlements import worker_entitlements
@@ -73,6 +73,20 @@ def stage(
         )
 
 
+@contextmanager
+def starting() -> Generator[None, None, None]:
+    """A start that PostgreSQL stops fails with a code: the server logs the error, and
+    PostgreSQL's own text can name roles, tables and values."""
+    try:
+        yield
+    except psycopg.OperationalError as error:
+        raise unreachable(error) from None
+    except psycopg.Error as error:
+        raise ValueError(
+            f"tables_start_refused (SQLSTATE {error.sqlstate or 'none'})"
+        ) from None
+
+
 class ServedTables(TableExecution):
     """The release's table operations on the installed tables. Starting the host opens them,
     which refuses a model that is not the installed one and never migrates."""
@@ -83,7 +97,8 @@ class ServedTables(TableExecution):
         self.batch = tables.batch  # for the host to bind; see `batch_tables`
 
     async def prepare(self) -> None:
-        await self._tables.open()
+        with starting():
+            await self._tables.open()
 
     async def aclose(self) -> None:
         await self._tables.aclose()
@@ -105,10 +120,11 @@ class ServedApplication:
         self._execution: Execution | None = None
 
     async def prepare(self) -> None:
-        await self._tables.open()
-        await self._check_rows()
-        self._execution = self._build(self._tables.provider, self._tables.subjects)
-        await self._execution.prepare()
+        with starting():
+            await self._tables.open()
+            await self._check_rows()
+            self._execution = self._build(self._tables.provider, self._tables.subjects)
+            await self._execution.prepare()
 
     async def _check_rows(self) -> None:
         """Entitlement rows that cannot be read stop the start."""

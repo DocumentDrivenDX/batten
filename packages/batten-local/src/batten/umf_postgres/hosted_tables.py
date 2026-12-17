@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from umf_access.unified import AsyncSession, SessionIdentity
 
 META_SCHEMA = "batten_tables"
+NOT_INSTALLED = "tables are not installed; run tables-migrate --install"
 T = TypeVar("T")
 
 
@@ -39,7 +40,7 @@ def read_installation(connection: psycopg.Connection[Any]) -> dict[str, Any]:
         )
     ).fetchone()
     if row is None:
-        raise ValueError("tables are not installed; run tables-migrate --install")
+        raise ValueError(NOT_INSTALLED)
     metadata: dict[str, Any] = row[0]
     return metadata
 
@@ -116,7 +117,10 @@ class HostedTables:
         with self.connection.connect() as db:
             if db.info.server_version // 10000 != 18:
                 raise ValueError("PostgreSQL 18 required")
-            self.metadata = read_installation(db)
+            try:
+                self.metadata = read_installation(db)
+            except psycopg.errors.UndefinedTable:
+                raise ValueError(NOT_INSTALLED) from None
             for role in self._batch_roles().values():
                 if db.execute(
                     "SELECT pg_has_role(current_user, %s, 'SET')", (role,)
