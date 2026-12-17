@@ -416,12 +416,13 @@ Slices 1 to 4 use a fake verifier and local PostgreSQL, and do not wait for the 
    retry after any group change is `invocation_conflict`.
 2. **Admission by group (R11)**, with the pin, the audit row, the second read in `check` and
    `not_known`. They ship together, because admission without the pin or with today's `None` is unsafe.
-   Until slice 3, a release that declares agents refuses to start with `admit`, and until slice 4 one
-   that declares `realtime`. Tests: a person in an admitting group and off the roster is admitted in
-   `token` mode only; the roles come from the group alone; leaving it ends access within the window;
-   another user id with a pinned login is refused, also after the first person left the roster; no audit
-   row, no admission; a job never gets `None` for a person a group may admit, and its hook sees the code
-   `not_known`, not `unavailable`; each refusal at start, with agents and with `realtime` among them.
+   Until both parts of slice 3 are built, a release that declares agents refuses to start with `admit`,
+   and until slice 4 one that declares `realtime`. Tests: a person in an admitting group and off the
+   roster is admitted in `token` mode only; the roles come from the group alone; leaving it ends access
+   within the window; another user id with a pinned login is refused, also after the first person left
+   the roster; no audit row, no admission; a job never gets `None` for a person a group may admit, and
+   its hook sees the code `not_known`, not `unavailable`; each refusal at start, with agents and with
+   `realtime` among them.
 3. **Agent turns and session streams.** The check in the agent policy, and in the authenticator on
    Databricks. **The policy check can be built first and alone**, on today's main, where it ends a turn and
    an in-process follower of a person the local host has revoked. Test for that: revoke a person who
