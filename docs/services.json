@@ -1552,6 +1552,35 @@
         "`batten.lakebase` ran from a serverless job on the dev workspace (2026-12-09, `scripts/workspace_data_plane.py --run`): a credential per connection, one mint shared by five connections, `invalidate` re-mints, `verify-full` against the operating system bundle (TLS 1.3), the response carries an expiry (about an hour), and 40 sequential mints saw no throttling. The job asserts TLS 1.2 or later, an expiry between 25 minutes and 2 hours, no throttling over 40 mints, and Lakebase's rejection of a bad token with no SQLSTATE (\"OAuth: User is not authorized\", \"not a valid JWT encoding\"), which the retry now recognises. Observed but not asserted: `sslrootcert=system` fails in a serverless job, so the bundle path is passed. It also ran in an App under its service principal (`scripts/workspace_host_build.py`), not past one token's lifetime. The approval app and provisioning with minted passwords, and the connection limit, were tested against an imitation of Lakebase only",
         "Needs databricks-sdk (extra batten-local[lakebase]) at run time"
       ]
+    },
+    {
+      "id": "person-accounts",
+      "status": "requested",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "A person connects their own account at another service once (OAuth 2 authorization code with PKCE, through host routes), the host keeps their tokens in a per-person namespace of a writable secret source and refreshes them, and an egress connection that names the account sends that person's token, never the application's.",
+      "contract": null,
+      "design": "docs/helix/02-design/solution-designs/SD-021-a-persons-own-account-for-egress.md",
+      "guide": null,
+      "tests": [],
+      "gaps": [
+        "Proposed in SD-021; no contract and no code",
+        "Egress signs in only with an application secret or the person's platform token today"
+      ],
+      "interface": {
+        "id": "batten.network.accounts",
+        "version": "1"
+      },
+      "request": {
+        "problem": "An application must call another service as each person, with that person's own account (their calendar, their repositories), without the application ever holding a token.",
+        "needed_when": "A connection signs in as the person and the person has connected their account.",
+        "origin": "UX Builder Studio, moving the per-person connections of the apps it builds onto Batten",
+        "overlaps": [
+          "network-egress",
+          "secrets"
+        ]
+      }
     }
   ]
 }
