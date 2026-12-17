@@ -408,7 +408,12 @@ given and one as the stream opens. Plan for this before you go live:
   itself; close it on `stream_failed` if you want to tell the person instead.
 - **A streamed piece of text is three events**, so it makes three rows, and a fourth for the turn's
   own check. Text that arrives while a check runs is joined into one piece of up to 1,000
-  characters, so a slower database gives fewer and larger pieces. The first piece never waits.
+  characters, so a slower database gives fewer and larger pieces. The first piece never waits. A
+  single piece of more than 1,000 characters from the provider passes as it is.
+- **Text that waits is dropped when the model call is closed**, up to 64 pieces and one being read. A
+  follower never sees it. If the turn was cancelled or the model's time ran out, they get a
+  `reply_reset` event (`cancelled` or `outage`): discard the text of that reply. If a check refused,
+  the text stops and the turn ends, with no `reply_reset`.
 - **What the record does not show:** each separate check of one event (two to four are made), checks
   for an event that was never sent, and the checks of a heartbeat every 15 seconds. A refused check
   is always recorded.

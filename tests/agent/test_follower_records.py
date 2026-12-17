@@ -25,6 +25,7 @@ from tether.client import (
     ModelPort,
     ModelRequest,
     ModelResponse,
+    ReplyReset,
     ReplyText,
     TextDelta,
 )
@@ -87,6 +88,7 @@ class Follower:
     def __init__(self, runtime: AgentRuntime, session: str | None, http: bool) -> None:
         self.names: list[str] = []
         self.texts: list[str] = []
+        self.reasons: list[str] = []
         self.error: Exception | None = None
         self.wire: Wire | None = None
         if http:
@@ -106,6 +108,8 @@ class Follower:
                 self.names.append(name.lower())
                 if isinstance(item, ReplyText):
                     self.texts.append(item.text)
+                if isinstance(item, ReplyReset):
+                    self.reasons.append(item.reason)
         except ExecutionDenied as error:
             self.error = error
 
@@ -121,12 +125,20 @@ class Follower:
         """The text of the reply that was delivered."""
         if self.wire is None:
             return "".join(self.texts)
-        found = re.findall(
-            rb"^event: reply_text\r?\ndata: (.*)$",
-            bytes(self.wire.chunks),
-            re.MULTILINE,
-        )
-        return "".join(json.loads(data)["text"] for data in found)
+        return "".join(data["text"] for data in self._sent("reply_text"))
+
+    @property
+    def resets(self) -> list[str]:
+        """Why a reply that was begun was taken back."""
+        if self.wire is None:
+            return self.reasons
+        return [data["reason"] for data in self._sent("reply_reset")]
+
+    def _sent(self, name: str) -> list[Any]:
+        assert self.wire is not None
+        event = rf"^event: {name}\r?\ndata: (.*)$".encode()
+        found = re.findall(event, bytes(self.wire.chunks), re.MULTILINE)
+        return [json.loads(data) for data in found]
 
     @property
     def failed(self) -> bool:
@@ -156,6 +168,7 @@ class Spoken(World):
                 guard=self.guard,
                 authorize=self.authorize,
                 attributes=self.attributes,
+                config=self.config,
             ) as runtime,
         ):
             yield runtime, await runtime.start_session(ADA, AGENT, A)
