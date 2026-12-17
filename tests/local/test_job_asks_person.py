@@ -72,6 +72,7 @@ def desk(tmp_path: Path, asking: Asking, *, declared: bool = True) -> LocalRunti
     given = replace(
         base,
         people=people,
+        roles=frozenset({"requester"}),
         capability_settings=settings,
         hooks={"submit": asking.hook},
         job_subject="worker",
@@ -109,24 +110,25 @@ def frames(audit: Path) -> list[dict[str, Any]]:
 async def test_a_local_job_asks_and_a_revoked_person_is_not_admitted(
     tmp_path: Path,
 ) -> None:
-    asking = Asking("alex", "blake", "mallory")
+    asking = Asking("alex", "blake", "mallory", "worker")
     local = desk(tmp_path, asking)
     await opened(local)
     try:
         await sweep(local, "first")
         alex = Person("alex", frozenset({"requester"}), True)
         # Blake's entry names operations only, so no role is made up.
-        assert asking.told == [alex, Person("blake", frozenset(), False), None]
+        assert asking.told == [alex, Person("blake", frozenset(), False), None, None]
         asking.told.clear()
         local.identities.revoke("blake")
         await sweep(local, "second")
-        assert asking.told == [alex, None, None]
+        assert asking.told == [alex, None, None, None]
     finally:
         await local.aclose()
     found = frames(tmp_path / "data")
-    assert len(found) == 12
+    assert len(found) == 16
     text = json.dumps(found)
-    assert "requester" not in text and "mallory" not in text
+    for private in ("requester", "alex", "blake", "mallory"):
+        assert private not in text
 
 
 async def test_a_local_person_and_an_undeclared_job_are_refused(
@@ -211,4 +213,5 @@ async def test_a_databricks_job_asks_the_pinned_roster(
         ).fetchall()
     asked = [row for row in rows if FRAME in row]
     assert len(asked) == 6
-    assert "member" not in str(asked) and USER not in str(asked)
+    for private in ("member", USER, OTHER):
+        assert private not in str(asked)

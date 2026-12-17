@@ -104,13 +104,13 @@ class PeopleWiring:
 
     async def person(self, scope: ExecutionScope, subject: str) -> Person | None:
         """The audit names this capability, never who was asked about or the answer."""
-        if (
-            not isinstance(subject, str)
-            or not 0 < len(subject.encode(errors="replace")) <= MAX_SUBJECT_BYTES
-        ):
-            raise PeopleError("invalid_request", "subject")
 
         async def call() -> Person | None:
+            if (
+                not isinstance(subject, str)
+                or not 0 < len(subject.encode(errors="replace")) <= MAX_SUBJECT_BYTES
+            ):
+                raise PeopleError("invalid_request", "subject")
             if self._binding is None:
                 raise PeopleError("capability_unavailable")
             try:

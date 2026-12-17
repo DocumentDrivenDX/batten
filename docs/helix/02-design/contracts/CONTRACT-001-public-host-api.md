@@ -296,7 +296,7 @@ service inventory in `docs/services.json` records their providers.
 | Interface | Port | Promise |
 |-----------|------|---------|
 | `batten.data.relational/1` | `batten.tables.TablePort` via `TableExecution`, or scoped `batten.contracts.Execution` with the selected-execution interfaces for structured reads | Operations on an application's own records run for the calling `Actor`, and a mutation outcome is recoverable from its original invocation |
-| `batten.identity/1` | `batten.contracts.Identity`: `check(actor, operation)` | Each operation is allowed or refused for the calling `Actor` before it runs |
+| `batten.identity/1` | `batten.contracts.Identity`: `check(actor, operation)` | Each operation is allowed or refused for the calling `Actor` before it runs. An application that declares `operations: ["read"]` may also ask, from a job, whether a person is still admitted: `context.person(subject)` (CONTRACT-021 rule 5) |
 
 For prepared D1 operations, the host scope pins the portable application's source
 digest. The operator pins the read artifact separately and admits its write

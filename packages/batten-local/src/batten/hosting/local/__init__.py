@@ -30,7 +30,6 @@ from batten.capabilities import (
     ModelBindingConfig,
     NotifyBindingConfig,
     OntologyBindingConfig,
-    PeopleBindingConfig,
     PermissionBindingConfig,
     PlatformBindingConfig,
     RealtimeBindingConfig,
@@ -71,7 +70,7 @@ from ._graphql_route import graphql_routes
 from ._jobs import LocalJobs
 from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
-from ._people import LocalRoster
+from ._people import bind_people
 from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
 from ._server import GRACE_SECONDS, Drain, ReadyServer
@@ -121,6 +120,7 @@ class LocalApplication:
     entitlements: Mapping[str, object] | None = None
     agent_schema: str | None = None
     agent_client_limits: ClientLimits | None = None
+    roles: frozenset[str] = frozenset()  # what `people` entries may name
 
 
 class LocalRuntime:
@@ -144,6 +144,7 @@ class LocalRuntime:
             application.people,
             max_sessions=settings.max_sessions,
             ttl_seconds=settings.session_ttl_seconds,
+            roles=application.roles,
         )
         self.observations = LocalObservations(
             settings.data,
@@ -195,7 +196,7 @@ class LocalRuntime:
                 permissions=application.permissions,
                 browser=self._browser_binding(),
                 storage=application.storage,
-                people=PeopleBindingConfig(LocalRoster(self.identities)),
+                people=bind_people(self.identities, application.job_subject),
                 batch_tables=BatchTablesBindingConfig(self.tables.batch),
                 directory=people_directory(
                     application.people,
@@ -243,9 +244,7 @@ class LocalRuntime:
             lambda subjects, ids: self.tables.entitlement_rows(
                 settings.grants, subjects, ids
             ),
-            lambda actor: {
-                g for g, held in memberships.items() if actor.subject in held
-            },
+            lambda actor: {g for g, m in memberships.items() if actor.subject in m},
         )
 
     def mount(self, *routes: BaseRoute, drain: Drain | None = None) -> None:

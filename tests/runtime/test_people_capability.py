@@ -1,6 +1,8 @@
 """`context.person`: who may ask, what the answers mean and what the audit says."""
 
+import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -13,6 +15,7 @@ from batten.capabilities import (
     Person,
     permission_drafts,
 )
+from batten.capabilities._people import parse_people
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.permissions import Approver, Ledger, MemoryStore, PermissionsError, Policy
 
@@ -96,11 +99,26 @@ async def test_an_undeclared_use_and_a_closed_scope_are_refused():
 
 
 async def test_a_subject_must_be_a_name():
-    context, _, _, roster = build()
+    context, _, capture, roster = build()
     for bad in ("", "x" * 513, cast(str, None)):
         with pytest.raises(PeopleError, match="invalid_request"):
             await context.person(bad)
-    assert roster.asked == []
+    assert capture.frames[:2] == [
+        (FRAME, "started", False),
+        (FRAME, "invalid_request", False),
+    ]
+    assert len(capture.frames) == 6 and roster.asked == []
+
+
+async def test_who_asks_is_checked_before_what_is_asked():
+    for code, given in (
+        ("permission_denied", {"kind": "person"}),
+        ("not_declared", {"settings": {}}),
+    ):
+        context, _, capture, _ = build(**given)
+        with pytest.raises(PeopleError, match=code):
+            await context.person("")
+        assert capture.frames == [(FRAME, code, False)]
 
 
 def test_a_declaration_needs_a_roster_and_the_exact_shape():
@@ -145,3 +163,22 @@ def test_a_local_entry_with_malformed_roles_is_refused(roles: object):
     people = {"alex": {"profile": {}, "operations": [], "roles": roles}}
     with pytest.raises(ValueError, match="list of names"):
         LocalIdentities(people, max_sessions=1, ttl_seconds=1)
+
+
+def test_a_local_entry_names_only_declared_roles():
+    people = {"alex": {"profile": {}, "operations": [], "roles": ["admin"]}}
+    with pytest.raises(
+        ValueError, match="people: admin; name them in LocalApplication.roles"
+    ):
+        LocalIdentities(people, max_sessions=1, ttl_seconds=1, roles=["member"])
+    LocalIdentities(people, max_sessions=1, ttl_seconds=1, roles=["member", "admin"])
+
+
+def test_the_published_schema_takes_what_the_host_takes():
+    path = (
+        Path(__file__).parents[2] / "docs/helix/02-design/schemas/identity.schema.json"
+    )
+    schema = json.loads(path.read_text())
+    assert schema["required"] == list(schema["properties"]) == ["operations"]
+    assert not schema["additionalProperties"]
+    assert parse_people({"operations": schema["properties"]["operations"]["const"]})
