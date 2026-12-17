@@ -160,21 +160,22 @@ async def test_a_local_person_and_an_undeclared_job_are_refused(
     assert asking.told == ["not_declared"]
 
 
-@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("grouped", [False, True, "admitting"])
 async def test_a_databricks_job_asks_the_pinned_roster(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     pg_server: PgServer,
     new_database: Callable[[bool], str],
-    grouped: bool,
+    grouped: bool | str,
 ) -> None:
     monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
     people: dict[str, Any] = dict(identities())
     if grouped:
-        people["groupRoles"] = [{"group": "123456", "roles": ["worker"]}]
+        marked = {"admit": True} if grouped == "admitting" else {}
+        people["groupRoles"] = [{"group": "123456", "roles": ["worker"], **marked}]
     stores = {
         "schema": "batten_store",
-        "components": ["permissions", "audit"],
+        "components": ["permissions", "audit", "identity"],
         "sharesApplicationData": True,
     }
     declared = {"hooks": ["submit"], "people": PEOPLE, "stores": stores}
@@ -206,7 +207,11 @@ async def test_a_databricks_job_asks_the_pinned_roster(
         assert (await run()).status == "succeeded"
     await log.aclose()
     # A group's roles need the person's own token, so they can only be missing here.
-    assert asking.told == [Person(USER, frozenset({"member"}), not grouped), None, None]
+    # Whether a group admits somebody off the roster cannot be known here either, and a job must
+    # not read that as "not admitted". The service principal is nobody's answer.
+    off = "not_known" if grouped == "admitting" else None
+    known = Person(USER, frozenset({"member"}), not grouped)
+    assert asking.told == [known, off, None]
     with psycopg.connect(pg_server.conninfo("postgres", database)) as db:
         rows = db.execute(
             q("SELECT * FROM batten_store.audit_events ORDER BY seq")

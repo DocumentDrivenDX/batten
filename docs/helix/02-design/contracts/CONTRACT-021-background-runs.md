@@ -77,6 +77,9 @@ address or credential.
    is audited without the subject or the answer. "Not admitted", "admitted, with these roles, which
    may be incomplete" and "no answer" are three different results. The last one is an error and
    is never reported as "not admitted". An answer gives no authority.
+   "No answer" has two codes: `unavailable` may pass, and `not_known` lasts, because a workspace
+   group may admit the person and only their own sign-in shows their groups (CONTRACT-001, admission
+   by group). On a host where a group admits, that is the answer for every login off the roster.
    The identity a run acts as is not a person: every host answers "not admitted" for it.
 
 ## Error Semantics

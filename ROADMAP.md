@@ -76,11 +76,14 @@ designed but not built. Nothing here is a claim about the current release.
 - **TypeScript hooks.** CONTRACT-003 allows Python or TypeScript application-local hooks. Slice 1 of [SD-007](docs/helix/02-design/solution-designs/SD-007-typescript-hooks.md) is built on the local host: `batten.nodehook.node_hook` runs a digest-admitted ES module in a Node process per call, with egress, storage and jobs in the capability table (tested on Node 22.22.0 on macOS only; on Node 22 the permission model does not deny network access). Not built: models, browser, notify, realtime and assets in the table, the `.d.ts` package, and admission on the Databricks host.
 - **Object storage on Databricks, remaining work.** The Unity Catalog Volumes adapter and its Files API transport ran on the dev workspace on Files API 2.0 with a person's token (read_range only; Files API 3.0 is switched off there), and Databricks is recorded as a provider; it has not run inside an app. Conditional writes (`create_only`, `conditional_replace`, `conditional_delete`) are refused until probes P1 and P2 show the service enforces them at commit; atomic publication, resumable uploads and sealed cursors are not built; the host does not yet construct the provider from an operator document at startup. Other remote object stores do not exist.
 - **Production identity.** The local host uses loopback development identities;
-  the Databricks Apps host admits only the users an environment lists explicitly
-  and allows each the operations their declared roles permit. In `token` mode,
-  workspace group memberships read from the person's own token can grant declared roles
-  (`groupRoles` in the environment). Group-based admission, group claims on the local
-  host and a general identity provider are not built.
+  the Databricks Apps host admits the users an environment lists, and in `token` mode the
+  members of a workspace group it marks with `admit`, and allows each the operations their
+  declared roles permit. Groups are read with the person's own token and can also grant
+  declared roles (`groupRoles` in the environment). Admission by group has not run on a
+  workspace. It is refused for a release that declares agents or realtime channels, whose turns
+  and streams do not yet ask again whether the person is admitted, and for a deployment that
+  serves UMF tables. Group claims on the local host and a general identity provider are not
+  built.
 - **People added after a table install.** An installed UMF table set keeps the people it was installed
   with. Nothing adds one later, so a person who is new to the roster fails at every table call.
   [SD-031](docs/helix/02-design/solution-designs/SD-031-people-added-after-a-table-install.md)

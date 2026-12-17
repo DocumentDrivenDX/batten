@@ -961,6 +961,13 @@
     "COMPONENT",
     "PostgresAudit"
   ],
+  "batten.postgres.identity": [
+    "COMPONENT",
+    "Pin",
+    "PostgresPins",
+    "pinned",
+    "release"
+  ],
   "batten.postgres.model": [
     "COMPONENT",
     "PostgresSpend"

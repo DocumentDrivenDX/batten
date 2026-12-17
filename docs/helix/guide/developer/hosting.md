@@ -505,14 +505,57 @@ class and never a header value or the token.
 In `token` mode a person's workspace groups can grant roles. The environment's optional
 `groupRoles` maps a group's SCIM id to declared roles (`[{"group": "123456789012345",
 "roles": ["admin"]}]`); the groups come from the workspace's `Me` answer to the person's own
-token, are re-read at most every 60 seconds, and a group never admits a person who is not in
-the roster. If the read fails the request is refused. A group header from a client is ignored,
+token, are re-read at most every 60 seconds, and without `admit` (below) a group never admits a person
+who is not in the roster. If the read fails the request is refused. A group header from a client is ignored,
 and `groupRoles` without `token` verification is refused at start. The `Me` read now has a
 64 KiB cap (was 4 KiB), a 5 s total deadline and a stricter parse (a malformed `groups` list
 fails verification); these apply to every `token`-mode deployment, including the approval
 app. The effective roles (roster plus group-granted) reach the hosted worker's identity
 input, its receipts and `/session`, so a `policy` authorization sees them; a receipt
 records the roles held at the call, so a retry after a group change is a different identity.
+
+### Let a workspace group decide who may enter
+
+Add `"admit": true` to an entry of `groupRoles`, and everybody in that group may use the
+application, with the roles of their groups. Nobody has to be named, and `identityBindings` may be
+empty:
+
+```json
+"groupRoles": [{"group": "123456789012345", "roles": ["member"], "admit": true}]
+```
+
+It needs `token` verification, a prepared worker, and a stores binding whose `components` list
+`identity` (run `stores-migrate`). The start is refused otherwise, and also for a release that
+declares agents or realtime channels. A deployment that serves UMF tables is refused too: each person
+needs a database role of their own there.
+
+- **Choose the group with care.** Whoever can change its membership decides who gets in. Keep that
+  with the operator and those the operator names, not with the application's administrator.
+- **The workspace must show the group.** The host reads only the person's own `Me`. A group that is not
+  in that answer admits nobody.
+- **Leaving the group ends access within 60 seconds** of the workspace reporting it. A call that is
+  running then ends as `uncertain` if it changes data.
+- **The record has a row for each admission**, `identity:admitted`, about once a minute for somebody who
+  is active, with the ids of the groups. A refusal is `identity:refused` with its reason.
+- **A login belongs to the first person who used it.** The host pins it to their workspace user id.
+  When the login passes to somebody else, or the same person comes back with a new user id, they are
+  refused as `mismatch`. First remove what the old person was given: entitlement rows, then the
+  application's own records. Then put the new user id on the roster, or release the pin as the
+  provisioning identity:
+
+  ```sh
+  batten-databricks person-release BUNDLE DEPLOYMENT ana@example.com               # shows the pinned user id
+  batten-databricks person-release BUNDLE DEPLOYMENT ana@example.com --user-id ID  # deletes the pin
+  ```
+
+  A running host may still admit the old person for up to 60 seconds. A login that was given access and
+  never signed in has no pin. People on the roster are pinned at each start once `identity` is listed, so
+  list it before you take somebody off the roster.
+- **A notification to somebody a group admitted is refused**, because addresses come from the roster.
+- **The App and its jobs need the same environment.** A job asking about somebody off the roster gets the
+  error `not_known` ([jobs](jobs.md)).
+
+This is tested with a fake workspace and local PostgreSQL 18, and not run on a workspace.
 
 ## Access records an application writes while it runs
 

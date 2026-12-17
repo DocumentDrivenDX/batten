@@ -274,7 +274,8 @@ recorded workspace run of the consumer exists yet.
 | R12 file transfer on the Databricks hosts | #117 | Merged after the pin |
 | Evaluation cases get their session | #120 | Merged after the pin |
 | Local host creates and recovers agent sessions | #121 | Merged after the pin |
-| R11 group admission; R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
+| R11 group admission, with the login pin and `not_known` for a job (SD-022 slice 2) | this pull request | Built for a prepared worker, 2026-12-17. Not run on a workspace. Agents and realtime are refused with it until slices 3 and 4, and UMF tables until UMF has one shared database role with a signed person |
+| R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
 | Managing groups and their members from an application | [SD-032](solution-designs/SD-032-managing-groups-and-members.md) | Proposed for the local host, 2026-12-17. Not built. In Entra ID: parked, and not on the path |
 
 ### Critical path
@@ -310,7 +311,7 @@ named.
 | A model with seed rows, or an index step that forbids a transaction, is refused at install | UMF |
 | A prepared release that starts to declare entitlements has a new digest and cannot be provisioned into the database of the old one | #143 |
 | A stop that takes longer than the platform's 15 seconds is killed; a turn that ignores cancellation can use 10 of them | #122 |
-| A job asking about a person knows the pinned roster only: not workspace groups, and not a person the workspace deactivated | #144 |
+| A job asking about a person knows the pinned roster only: not workspace groups, and not a person the workspace deactivated. Where a group admits people it gets `not_known` for everybody else | #144, R11 |
 | Lakebase is reached only from inside the workspace, so the operator's database steps run as a job there. On ARM machines they need `SSL_CERT_FILE` set to the system bundle | #165 |
 | The lintel extra cannot be installed from an index, because UMF's generated executor is not published | UMF |
 

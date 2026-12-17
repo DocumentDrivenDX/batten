@@ -11,7 +11,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .identity import TOKEN_HEADER, UNVERIFIED, DatabricksPersonIdentities
+from .identity import TOKEN_HEADER, DatabricksPersonIdentities
 
 NO_STORE = {"cache-control": "no-store", "x-content-type-options": "nosniff"}
 BODIES = {"http.response.body", "http.response.zerocopysend"}
@@ -52,7 +52,8 @@ class RequestGate:
     """ASGI middleware that admits a forwarded person, or refuses with one uniform 403.
 
     The reason class (`absent`, `ambiguous`, `malformed`, `unknown`, `mismatch`, `host`,
-    `origin`, `unverified`, `websocket`) goes to the audit log as `identity:refused`; the
+    `origin`, `unverified`, `websocket`, and where a group admits people `no_admitting_group`,
+    `pin_unavailable` and `audit_unavailable`) goes to the audit log as `identity:refused`; the
     response never says why, and neither the log nor the response carries a header value or
     the token. Each reason is recorded at most ten times a minute, so a stranger cannot fill
     the record.
@@ -102,11 +103,10 @@ class RequestGate:
             "origin"
         ) != [self._origin]:
             return None, "origin"
-        if not await self._identities.verified(
+        reason = await self._identities.refusal(
             found, self._identities.token_of(request)
-        ):
-            return None, UNVERIFIED
-        return found, None
+        )
+        return (found, None) if reason is None else (None, reason)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":

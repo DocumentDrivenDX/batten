@@ -18,21 +18,21 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import json
 import time
-from collections.abc import Awaitable, Callable, Generator, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
-from typing import Any, Protocol, cast
-from urllib.error import HTTPError
-from urllib.request import HTTPRedirectHandler, build_opener
-from urllib.request import Request as HttpRequest
+from dataclasses import dataclass
+from typing import Any, cast
 
 from batten.contracts import Actor
 from batten.hosting.local.artifacts import may_call
 from starlette.requests import Request
 
+from ._admission import NO_GROUP, PIN_UNAVAILABLE, Door, Guests, guest
 from ._credentials import CEILING_SECONDS, ForwardedCredentials, TokenVault
 from ._deployment import IDENTITY, Deployment, JobsPlan
+from ._documents import identity_form, user_id
+from ._workspace_me import TokenVerifier, Verified, WorkspaceMe
 
 INTERFACE = {"id": "batten.identity", "version": "1"}
 TOKEN_HEADER = "x-forwarded-access-token"
@@ -41,6 +41,8 @@ MAX_HEADER_BYTES = 256
 MAX_TOKEN_BYTES = 8192
 SNAPSHOT = "snapshot"
 UNVERIFIED = "unverified"
+RETRY_SECONDS = 10.0
+"""How long a failed second read for a roster person is left alone. They keep their own roles."""
 
 
 class JobIdentity:
@@ -65,106 +67,6 @@ class JobIdentity:
             and operation in self._functions
             and operation in self._granted
         )
-
-
-Verified = tuple[str, str] | tuple[str, str, frozenset[str]]
-
-
-class TokenVerifier(Protocol):
-    """Who a workspace says this token belongs to: `(user id, user name)`, or None. A verifier
-    that also reads the person's workspace groups returns `(user id, user name, group ids)`:
-    all of the person's groups as the workspace reports them (nested ones, if it reports them),
-    or None when they could not be read."""
-
-    def __call__(self, token: str) -> Awaitable[Verified | None]: ...
-
-
-class _NoRedirect(HTTPRedirectHandler):
-    """A redirect would carry the bearer token to another host; refuse it."""
-
-    def redirect_request(self, *args: object, **kwargs: object) -> None:
-        return None
-
-
-_OPENER = build_opener(_NoRedirect)
-
-
-class WorkspaceMe:
-    """Verifies a token by asking the workspace who it belongs to (SCIM `Me`), and reads the
-    person's group ids from the same answer. Databricks documents `Me` as listing inherited
-    groups too (type `indirect`), so nesting would be the workspace's to resolve; the dev
-    workspace showed only `direct` entries, so that is documented, not observed. A `groups`
-    value that is not a list of objects with string ids is a failed read, not an empty one.
-    This stricter parse and the 64 KiB cap apply to every `token`-mode deployment.
-
-    The caller sends only the token it was given, to the workspace host the deployment names,
-    to the workspace host only (no redirects), with a per-read timeout, a total deadline and a
-    response cap. Any failure is `None`: unknown, never "let it through"."""
-
-    path = "/api/2.0/preview/scim/v2/Me"
-
-    def __init__(
-        self,
-        host: str,
-        timeout: float = 3.0,
-        limit: int = 65536,
-        deadline: float = 5.0,
-        scheme: str = "https",
-        *,
-        require_active: bool = False,
-    ) -> None:
-        self._url = f"{scheme}://{host}{self.path}"
-        self._timeout, self._limit, self._deadline = timeout, limit, deadline
-        self._require_active = require_active
-
-    def _body(self, token: str) -> bytes | None:
-        """The response, read in chunks inside the total deadline, or None."""
-        request = HttpRequest(self._url, headers={"Authorization": f"Bearer {token}"})
-        stop = time.monotonic() + self._deadline
-        body = b""
-        try:
-            with _OPENER.open(request, timeout=self._timeout) as response:
-                while len(body) <= self._limit and time.monotonic() < stop:
-                    chunk = response.read1(4096)
-                    if not chunk:
-                        return body
-                    body += chunk
-        except (OSError, ValueError, HTTPError):
-            return None
-        return None
-
-    def _fetch(self, token: str) -> Verified | None:
-        body = self._body(token)
-        if body is None or len(body) > self._limit:
-            return None
-        try:
-            value = json.loads(body)
-        except ValueError:
-            return None
-        if not isinstance(value, dict) or (
-            self._require_active and value.get("active") is not True
-        ):
-            return None
-        identifier, name = value.get("id"), value.get("userName")
-        if not isinstance(identifier, str) or not isinstance(name, str):
-            return None
-        groups = _group_ids(value.get("groups", []))
-        return None if groups is None else (identifier, name, groups)
-
-    async def __call__(self, token: str) -> Verified | None:
-        return await asyncio.to_thread(self._fetch, token)
-
-    def __repr__(self) -> str:
-        return "WorkspaceMe()"
-
-
-def _group_ids(listed: object) -> frozenset[str] | None:
-    """The ids in a SCIM `groups` list, or None when the list is not well formed."""
-    if not isinstance(listed, list) or any(
-        not isinstance(g, dict) or not isinstance(g.get("value"), str) for g in listed
-    ):
-        return None
-    return frozenset(g["value"] for g in listed)
 
 
 def _clean(value: str, limit: int = MAX_HEADER_BYTES) -> bool:
@@ -203,8 +105,21 @@ class ForwardedPeople:
         return found if isinstance(found, Actor) else None
 
 
+@dataclass(frozen=True)
+class _Read:
+    """One answer of the workspace about a token, worth `verification_ttl` seconds."""
+
+    user: str
+    name: str
+    until: float
+    groups: frozenset[str] | None
+
+
 class DatabricksPersonIdentities:
-    """Bind verified Apps proxy people to a roster and declared operation grants."""
+    """Bind verified Apps proxy people to a roster and declared operation grants.
+
+    With `admitting`, a person on no roster is admitted while the workspace says they are in one
+    of those groups, for one read at a time, once `open_door` has given the pins and the record."""
 
     provider = IDENTITY
 
@@ -217,48 +132,111 @@ class DatabricksPersonIdentities:
         verification_ttl: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
         group_roles: Mapping[str, frozenset[str]] | None = None,
+        admitting: frozenset[str] = frozenset(),
         token_ceiling: float = CEILING_SECONDS,
     ) -> None:
-        if group_roles and verifier is None:
+        if (group_roles or admitting) and verifier is None:
             raise ValueError("group roles need token verification")
         self.people = people
         self._group_roles = group_roles or {}
+        if not admitting <= set(self._group_roles):
+            raise ValueError("an admitting group needs roles")
+        self._admitting = admitting
+        self._roster_ids = {user_id(str(p["id"])) for p in people.values()}
         self._groups: dict[str, tuple[frozenset[str], float]] = {}
+        self.guests = Guests(verification_ttl, clock)
+        self._door: Door | None = None
         self._grants = grants
         self._forwarded = ForwardedPeople(self.people)
         self.vault = TokenVault(token_ceiling, clock)
         self.credentials = ForwardedCredentials(self.vault)
         self._verifier, self._ttl, self._clock = verifier, verification_ttl, clock
-        self._verified: dict[str, tuple[str, str, float, frozenset[str] | None]] = {}
+        self._verified: dict[str, _Read] = {}
+        self._admitted: dict[tuple[str, Actor], _Read] = {}
+        self._asking: dict[tuple[str, Actor], asyncio.Task[str | None]] = {}
+        self._retry: dict[str, float] = {}
 
     @property
     def verifies_tokens(self) -> bool:
         return self._verifier is not None
 
+    def open_door(self, door: Door | None) -> None:
+        """Let groups admit people, or with None stop: nobody is admitted by a group before the
+        host has its stores and its record, or after it closed them."""
+        self._door = door
+        if door is None:
+            self.guests.clear()
+            self._admitted.clear()
+
     def identify(self, request: Request) -> Actor | str:
-        return self._forwarded.identify(request)
+        """The person the headers name, or the reason class for refusing. Where a group admits,
+        the actor may be on no roster: nobody is admitted until `refusal` has said so."""
+        found = self._forwarded.identify(request)
+        if found != "unknown" or not self._admitting:
+            return found
+        subject = f"user:{request.headers['x-forwarded-email']}"
+        session = request.headers["x-forwarded-user"]
+        if not identity_form(subject, session):
+            return "malformed"
+        if user_id(session) in self._roster_ids:
+            return "mismatch"  # on the roster under another login
+        return Actor(subject, session=session)
 
     def resolve(self, request: Request) -> Actor | None:
+        """The roster person the headers name; never somebody a group may admit."""
         return self._forwarded.resolve(request)
 
     async def check(self, actor: Actor, operation: str) -> bool:
-        if actor.kind != "person" or not actor.subject.startswith("user:"):
+        if not await self.still_admitted(actor):
             return False
-        entry = self.people.get(actor.subject)
+        return self._granted(self.effective_people[actor.subject], operation)
+
+    async def still_admitted(self, actor: Actor) -> bool:
+        """Whether this host admits the person now. When the last read of their groups is too
+        old it is made again, with the token the request or the turn still holds. Without an
+        answer a roster person keeps their roster roles, and anybody else is refused."""
         if (
-            entry is None
+            actor.kind != "person"
+            or not actor.subject.startswith("user:")
             or actor.session is None
-            or not hmac.compare_digest(
-                actor.session.encode(), str(entry["id"]).encode()
-            )
         ):
             return False
-        return self._granted(self.effective(actor.subject, entry), operation)
+        entry = self.people.get(actor.subject)
+        if entry is not None:
+            if not hmac.compare_digest(
+                actor.session.encode(), str(entry["id"]).encode()
+            ):
+                return False
+            await self._refresh(actor)
+            return True
+        if self.guests.admitted(actor):
+            return True
+        if self._door is None:
+            return False
+        reason = await self.refusal(actor, self.vault.token_for(actor))
+        if reason is not None:
+            await self._door.refused(actor, reason)
+        return reason is None
+
+    async def _refresh(self, actor: Actor) -> None:
+        """Read a roster person's groups again when a group may grant them a role."""
+        subject, now = actor.subject, self._clock()
+        held = self._groups.get(subject)
+        if (
+            not self._group_roles
+            or (held is not None and held[1] > now)
+            or self._retry.get(subject, now) > now
+        ):
+            return
+        token = self.vault.token_for(actor)
+        if token is not None and await self.refusal(actor, token) is not None:
+            self._retry[subject] = self._clock() + RETRY_SECONDS
 
     @property
     def effective_people(self) -> Mapping[str, dict[str, Any]]:
-        """The roster with each person's effective roles (roster plus group-granted), for the
-        hosted worker's identity input, receipts and `/session`."""
+        """The roster with each person's effective roles (roster plus group-granted), and the
+        people a group admitted, for the hosted worker's identity input, receipts and
+        `/session`. It admits nobody: an admitted person stays in it one window longer."""
         return EffectivePeople(self)
 
     def effective(self, subject: str, entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -267,9 +245,11 @@ class DatabricksPersonIdentities:
         held = self._groups.get(subject)
         if not self._group_roles or held is None or held[1] <= self._clock():
             return dict(entry)
-        extra = frozenset().union(*(self._group_roles.get(g, ()) for g in held[0]))
-        roles = {*cast(list[str], entry["roles"]), *extra}
+        roles = {*cast(list[str], entry["roles"]), *self._roles_of(held[0])}
         return {**entry, "roles": sorted(roles)}
+
+    def _roles_of(self, groups: frozenset[str]) -> frozenset[str]:
+        return frozenset().union(*(self._group_roles.get(g, ()) for g in groups))
 
     def groups(self, actor: Actor) -> frozenset[str] | None:
         """The person's workspace group ids as last read, for entitlements (CONTRACT-035).
@@ -287,40 +267,106 @@ class DatabricksPersonIdentities:
         return may_call(self._grants, operation, cast(list[str], entry["roles"]))
 
     async def verified(self, actor: Actor, token: str | None) -> bool:
-        """With a verifier: the token must belong to the forwarded person. Without one, true.
+        """Whether `refusal` has no reason to refuse."""
+        return await self.refusal(actor, token) is None
+
+    async def refusal(self, actor: Actor, token: str | None) -> str | None:
+        """None when the person is admitted, else the reason class for the audit record. With a
+        verifier the token must belong to the forwarded person. Without one, None.
 
         A forged header cannot also bring a token the workspace attributes to that person.
         The result is cached by the token's hash, never the token. The person's groups ride
         in the same cache entry, so they are re-read when the verification is, and a person
-        removed from a group loses its roles within `verification_ttl`."""
+        removed from a group loses its roles, or their admission by it, within
+        `verification_ttl`. Requests that meet an old entry together share one read."""
         if self._verifier is None:
-            return True
+            return None
         if token is None:
-            return False
-        key = hashlib.sha256(token.encode()).hexdigest()
+            return UNVERIFIED
+        key = hashlib.sha256(token.encode()).hexdigest(), actor
+        read = self._verified.get(key[0])
+        if (
+            read is not None
+            and read.until > self._clock()
+            and (actor.subject in self.people or self._admitted.get(key) is read)
+        ):
+            return self._settle(actor, read, self._fits(actor, read))
+        asking = self._asking.get(key)
+        if asking is None:
+            asking = asyncio.create_task(self._ask(key, token, self._verifier))
+            self._asking[key] = asking
+            asking.add_done_callback(lambda _: self._asking.pop(key, None))
+        return await asyncio.shield(asking)
+
+    async def _ask(
+        self, key: tuple[str, Actor], token: str, verifier: TokenVerifier
+    ) -> str | None:
+        hashed, actor = key
         now = self._clock()
-        cached = self._verified.get(key)
-        if cached is None or cached[2] <= now:
-            found = await self._verifier(token)
+        read = self._verified.get(hashed)
+        if read is None or read.until <= now:
+            found = await verifier(token)
             if found is None:
-                self._verified.pop(key, None)
-                self._groups.pop(actor.subject, None)
-                return False
+                self._verified.pop(hashed, None)
+                self._drop(actor)
+                return UNVERIFIED
             if len(self._verified) >= 1024:
                 self._verified.clear()
             groups = found[2] if len(found) > 2 else None
-            cached = (found[0], found[1], now + self._ttl, groups)
-            self._verified[key] = cached
-        entry = self.people[actor.subject]
-        matches = (
-            hmac.compare_digest(cached[1].encode(), str(entry["email"]).encode())
-            and cached[0] == str(entry["id"]).split("@")[0]
+            read = _Read(found[0], found[1], now + self._ttl, groups)
+            self._verified[hashed] = read
+        reason = self._fits(actor, read)
+        if reason is None and actor.subject not in self.people:
+            reason = await self._enter(key, read)
+        return self._settle(actor, read, reason)
+
+    def _fits(self, actor: Actor, read: _Read) -> str | None:
+        """Whether the answer is about this person and, off the roster, lets them in."""
+        entry = self.people.get(actor.subject)
+        email = actor.subject.removeprefix("user:") if entry is None else entry["email"]
+        session = actor.session if entry is None else entry["id"]
+        if not hmac.compare_digest(
+            read.name.encode(), str(email).encode()
+        ) or read.user != user_id(str(session)):
+            return UNVERIFIED
+        if entry is None:
+            if read.groups is None:
+                return UNVERIFIED
+            if not read.groups & self._admitting:
+                return NO_GROUP
+        return None
+
+    async def _enter(self, key: tuple[str, Actor], read: _Read) -> str | None:
+        """Admit somebody by their groups, once for each read: the pin, then the record."""
+        if self._door is None:
+            return PIN_UNAVAILABLE
+        reason = await self._door.admit(
+            key[1], (read.groups or frozenset()) & self._admitting
         )
-        if matches and cached[3] is not None:
-            self._groups[actor.subject] = (cached[3], cached[2])
-        else:
+        if reason is None:
+            now = self._clock()
+            self._admitted = {k: r for k, r in self._admitted.items() if r.until > now}
+            self.guests.prune()
+            self._admitted[key] = read
+        return reason
+
+    def _settle(self, actor: Actor, read: _Read, reason: str | None) -> str | None:
+        """Use what the answer says about this person, or nothing the workspace said before."""
+        if reason is not None:
+            self._drop(actor)
+            return reason
+        if read.groups is None:
             self._groups.pop(actor.subject, None)
-        return matches
+            return None
+        self._groups[actor.subject] = (read.groups, read.until)
+        if actor.subject not in self.people:
+            roles = self._roles_of(read.groups)
+            self.guests.keep(actor.subject, guest(actor, roles, read.until))
+        return None
+
+    def _drop(self, actor: Actor) -> None:
+        self._groups.pop(actor.subject, None)
+        self.guests.end(actor)
 
     @contextmanager
     def bind(self, actor: Actor, request: Request) -> Generator[None]:
@@ -338,19 +384,26 @@ class DatabricksPersonIdentities:
 
 
 class EffectivePeople(Mapping[str, dict[str, Any]]):
-    """A read-only view of the roster whose entries carry effective roles."""
+    """A read-only view of the roster whose entries carry effective roles, and of the people a
+    group admitted."""
 
     def __init__(self, identities: DatabricksPersonIdentities) -> None:
         self._identities = identities
 
     def __getitem__(self, subject: str) -> dict[str, Any]:
-        return self._identities.effective(subject, self._identities.people[subject])
+        entry = self._identities.people.get(subject)
+        if entry is not None:
+            return self._identities.effective(subject, entry)
+        admitted = self._identities.guests.entry(subject)
+        if admitted is None:
+            raise KeyError(subject)
+        return admitted
 
     def __iter__(self) -> Iterator[str]:
-        return iter(self._identities.people)
+        return iter([*self._identities.people, *self._identities.guests.subjects()])
 
     def __len__(self) -> int:
-        return len(self._identities.people)
+        return len(self._identities.people) + len(self._identities.guests.subjects())
 
 
 class DatabricksIdentities(DatabricksPersonIdentities):
@@ -372,6 +425,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             verification_ttl=verification_ttl,
             clock=clock,
             group_roles=deployment.group_roles,
+            admitting=deployment.admitting,
             token_ceiling=token_ceiling,
         )
         self._worker = deployment.command is not None

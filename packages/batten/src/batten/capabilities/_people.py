@@ -19,8 +19,10 @@ MAX_SUBJECT_BYTES = 512
 
 class PeopleError(Exception):
     """A refusal with a stable code: `not_declared`, `permission_denied`, `invalid_request`,
-    `capability_unavailable`, `audit_unavailable`, or `unavailable` when the host could not
-    answer. None of them says that the person is not admitted."""
+    `capability_unavailable`, `audit_unavailable`, `unavailable` when the host could not answer,
+    or `not_known` when it can never answer for this person, because a group may admit them and
+    only their own sign-in shows their groups. None of them says that the person is not
+    admitted."""
 
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(code)
@@ -38,7 +40,8 @@ class Person:
 
 
 class Roster(Protocol):
-    """The host's people. Raise when the answer is not known; never return None for that."""
+    """The host's people. Raise when the answer is not known; never return None for that.
+    `PeopleError("not_known")` reaches the hook as it is, and anything else as `unavailable`."""
 
     async def person(self, subject: str) -> Person | None:
         """The person, or None when the roster does not admit them."""
@@ -115,8 +118,9 @@ class PeopleWiring:
                 raise PeopleError("capability_unavailable")
             try:
                 return await self._binding.roster.person(subject)
-            except Exception:
-                raise PeopleError("unavailable") from None
+            except Exception as error:
+                lasting = isinstance(error, PeopleError) and error.code == "not_known"
+                raise PeopleError("not_known" if lasting else "unavailable") from None
 
         authority = _BatchAuthority(self._declared, self._gate, scope, self._capture)
         return await recorded(authority, OPERATION, False, call, PeopleError)
