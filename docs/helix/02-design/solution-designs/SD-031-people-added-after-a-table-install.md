@@ -114,9 +114,9 @@ the wrong one. That is so today, and no option here changes it, except where it 
 
 - Its event triggers grant three platform roles rights on each new table. The operator names them in the
   tolerated lists. A PostgreSQL event trigger does not fire when a role is created, so creating one
-  should add nothing to those lists. No run has shown that. Section 6.1 is the check.
-- The rehearsals installed UMF tables with person roles there. They are not a recorded run. Creating
-  another role later, as the same identity, uses the same statements. It has not been tried.
+  adds nothing to those lists. The check in 6.1 saw that too.
+- The rehearsals installed UMF tables with person roles there. They are not a recorded run. The same
+  identity can create another role later, with the same statements (6.1).
 - The database can be reached only from inside the workspace, so the operator's commands run as a job
   there.
 - The shared person role can be granted only by an identity that administers it, which is the one that
@@ -145,7 +145,7 @@ the wrong one. That is so today, and no option here changes it, except where it 
 | **Who did what, in the database** | As today | Only the group, unless UMF records the value | As today | Only a shared role | As today. The role's person is in the assignment row |
 | **UMF's checks** | All kept | Must be designed again | All kept | Pass, but protect less | All kept |
 | **Deny by default** | Yes | Only if a missing value denies | Yes | Yes, in the host | Yes. With no spare role, refused |
-| **Works on Lakebase** | As install does | Not known | Not tried. It uses install's statements | Probably, not tried | Not tried. It uses install's statements |
+| **Works on Lakebase** | As install does | Not known | Its statements do, for one installing identity (6.1) | Probably, not tried | Its statements do, for one installing identity (6.1) |
 | **Who acts** | Operator, at install | Operator at install, then nobody | Operator, once for each person | Operator at install, then the application | Operator, once for each batch of roles |
 | **First visit works at once** | Yes, if they were named | Yes | No. It waits for the operator | Yes | Yes, while spares last |
 
@@ -387,18 +387,17 @@ upgrade may change only the tolerated lists of the configuration. Before it, the
 On the local host `memberships` is also where entitlements and the directory get a person's groups, and
 each group named there must have a group role.
 
-## 6. A check before slice 1, and the slices
+## 6. The check on Lakebase, and the slices
 
 ### 6.1 The check on Lakebase, by hand
 
-**Slice 1 does not start until this has passed.** Nobody has added a role on Lakebase after an
-installation, and the recommendation rests on it. It needs no new code: a test database with a UMF table
-set that `tables-migrate --install` installed, and a job in the workspace that runs SQL as the same
-identity. Use fabricated names. `<person role>`, `<runtime login>` and `<installed role>` are those of the
-installation, and `<installed role>` is the role of a person in it who is in no group of `memberships`. With
-a group, the comparison of `pg_auth_members` below would differ.
+**It was run, and passed.** This was a check of one sequence of statements on a workspace, not a run of the
+feature, which does not exist. It ran on 2026-12-16 on the dev workspace, on a scratch Lakebase project with
+PostgreSQL 18.7, with batten at `27d627a1` and UMF 0.10.21. `tables-migrate --install` had installed the
+table set in an earlier job. Slice 1 no longer waits for it.
 
-In a **new** run of the job, after the one that installed:
+`<person role>` and `<runtime login>` are those of the installation. `<installed role>` is the role of a
+person in it who is in no group of `memberships`. As the installing identity, in a later job:
 
 ```sql
 BEGIN;
@@ -409,30 +408,35 @@ GRANT check_p0001 TO <runtime login> WITH SET TRUE, INHERIT FALSE;
 COMMIT;
 ```
 
-| Then run | Expected |
+| What was run | Result |
 | --- | --- |
-| The three statements above, as the installing identity | No error |
-| `SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication FROM pg_roles WHERE rolname = 'check_p0001'` | Six times false |
+| The statements above | They worked, and the transaction committed |
+| The six attributes of `check_p0001` in `pg_roles`: login, superuser, bypass of row security, create database, create role, replication | Six times false |
 | `SELECT pg_has_role('check_p0001', '<person role>', 'USAGE'), pg_has_role('<runtime login>', 'check_p0001', 'SET'), pg_has_role('<runtime login>', 'check_p0001', 'USAGE')` | true, true, false |
-| The rows of `pg_auth_members` that name `check_p0001`, beside those that name `<installed role>` | The same, apart from the role's own name |
-| As the runtime login: `BEGIN; SET LOCAL ROLE check_p0001; SELECT current_user; SELECT count(*) FROM <a table with an owner rule alone>; COMMIT` | `check_p0001`, and 0. On an empty table the 0 shows only that the read is allowed. With another person's row in it, it also shows that the row is hidden |
-| UMF's `inspect_table_history`, with `check_p0001` added to the person roles | Passes, with the same head digest as before |
-| The host, restarted | Starts, and serves an installed person |
-| As the installing identity: `REVOKE check_p0001 FROM <runtime login>`, then `REVOKE <person role> FROM check_p0001`. Then `SET ROLE check_p0001` as the login | No error. Then refused with `42501` |
+| The rows of `pg_auth_members` that name `check_p0001`, beside those that name `<installed role>` | The same, apart from the role's own name. Both have one row that Lakebase adds by itself: the installing identity is a member with `ADMIN`, without `INHERIT` or `SET`, granted by the platform's superuser |
+| As the runtime login: `SET LOCAL ROLE check_p0001`, then `current_user` and a count of a table's rows | `check_p0001`, and 0. The model has no table with an owner rule alone, so the table shows a row to its owner or a reviewer. It held other people's rows, so they were hidden |
+| UMF's `inspect_table_history`, with `check_p0001` added to the person roles | Passed, with the same head digest as before |
+| Batten's table host, started again | It started, and an installed person wrote and read. It ran in a job as the app's login, and no App was deployed |
+| `REVOKE check_p0001 FROM <runtime login>` and `REVOKE <person role> FROM check_p0001`. Then `SET ROLE check_p0001` as the login | Both worked. Then refused with `42501` |
 
-On local PostgreSQL 18, with an installing identity that is not a superuser, every row but the two about
-UMF and the host gave the expected result. Those two were not tried.
+**Two limits:**
 
-**If Lakebase refuses**, the fallback is option (a) with roles that name nobody. The operator prepares all
-the spare roles in the installation itself, which creates them with the statements the rehearsals already
-ran. Sections 5.2 to 5.8 and slices 2 to 5 stay as they are. What is lost is `--add-roles`: the number is
-fixed at installation, an existing installation gets none without being installed again, and when the
-spares run out the only answer is a new installation. If only the last row fails, spare roles still work
-and retiring a role does not.
+- **The installing identity had many rights.** It had created the project, so it had `CREATEROLE` and
+  `BYPASSRLS` and was a member of the platform's superuser role. A weaker one was not tried there, and
+  neither was one other than the identity that installed the tables. On local PostgreSQL 18 the statements,
+  the roles and the `REVOKE`s gave the same results for an identity that had only `CREATEROLE`.
+- **No host was running while the role was added.** Each check started a new one. Slice 2 needs a running
+  host to notice new roles (5.3), so its test and the run in slice 6 must show that.
+
+**The fallback is not needed for that identity.** If Lakebase refuses a weaker one, it is option (a) with
+roles that name nobody. The operator prepares all the spare roles in the installation itself. Sections 5.2
+to 5.8 and slices 2 to 5 stay as they are. What is lost is `--add-roles`: the number is fixed at
+installation, an existing installation gets none without being installed again, and when the spares run
+out the only answer is a new installation.
 
 ### 6.2 The slices
 
-None needs a UMF release. Each says what it needs from UMF. All wait for 6.1.
+None needs a UMF release. Each says what it needs from UMF.
 
 1. **Spare roles.** `tables-migrate --add-roles`, `spareRoles`, the assignments table, both upgrade paths
    and the inspection.
@@ -476,7 +480,7 @@ job's answer) and CONTRACT-035 (when a backstop row can be written).
    the operator's list covers both needs. If it is wanted later, it can use the same spare roles.
 3. **How many spare roles, and when to warn?** Recommended: the operator chooses, with no default, and
    the host warns when fewer than one in five are free. How long UMF's check takes with a thousand roles
-   is not known. Slice 1 should measure it.
+   is not known. On Lakebase it took 2.8 seconds for 52. Slice 1 should measure it.
 4. **May an installation with group roles use spares?** Recommended: yes, when no row rule names a group,
    and no otherwise (5.8). The check needs nothing from the operator. The cost is that an application with
    spares cannot add a group rule later. If one needs both, a later slice could let the operator prepare
