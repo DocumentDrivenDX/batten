@@ -407,7 +407,8 @@ given and one as the stream opens. Plan for this before you go live:
   reason `audit_unavailable`. The turn goes on. A browser's `EventSource` then connects again by
   itself; close it on `stream_failed` if you want to tell the person instead.
 - **A streamed piece of text is three events**, so it makes three rows, and a fourth for the turn's
-  own check.
+  own check. Text that arrives while a check runs is joined into one piece of up to 1,000
+  characters, so a slower database gives fewer and larger pieces. The first piece never waits.
 - **What the record does not show:** each separate check of one event (two to four are made), checks
   for an event that was never sent, and the checks of a heartbeat every 15 seconds. A refused check
   is always recorded.

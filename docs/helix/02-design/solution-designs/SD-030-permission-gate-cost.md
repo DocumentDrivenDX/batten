@@ -20,8 +20,8 @@ ddx:
 
 # SD-030: The cost of an agent turn's permission gates
 
-**Status**: Proposed. Nothing here is built. The measurements ran on local PostgreSQL 18 with a
-scripted model. The figures for Lakebase are estimates and say so.
+**Status**: Options D and F are built. The rest is proposed. "Today" and the counts below are from
+before D and F. The measurements ran on local PostgreSQL 18 with a scripted model. The figures for Lakebase are estimates and say so.
 
 ## 1. Why
 
@@ -174,6 +174,10 @@ seconds fails the operation that takes it, instead of being replaced. The check 
 today either. A dedicated connection for each turn would save the same and hold a connection while
 the model thinks.
 
+*Built*, with a limit of five seconds since the connection was last taken. Less is given up than
+proposed: within the five seconds the pool looks at the local socket, without a round trip, so a
+connection that the server ended is still replaced. Only a peer that vanished without closing is missed.
+
 **E. Keep a message for the rest of the turn.** Each stored message is read from the database ten times in
 a later turn. Stored messages never change, and Tether compares each with the digest in its journal.
 batten would wrap the history it hands to Tether (`ProvidedStorage.history`) and keep what one turn has
@@ -186,6 +190,9 @@ next piece only afterwards. When the model is faster than the gate, the answer f
 never waits for more text, so the first piece is as early as before. It saved 0.8 s with a piece every
 20 ms, and 0.3 s with one every 50 ms. *Given up:* text appears in fewer, larger pieces. A follower still
 has one required row for each event sent; there are fewer events.
+
+*Built*, with at most 64 items read ahead and 1,000 characters in a joined piece. The provider's receipt
+waits for the text before it, so the journal keeps its order.
 
 **Pipelining or one transaction for several rows** is not open to batten. The statements are Tether's,
 and each reads its answer before the next. Putting the connection in psycopg's pipeline mode made Tether
@@ -227,7 +234,7 @@ there are 78, 138 and 198 now.
 
 Do this in order:
 
-1. **In batten, D and F.** Both are small, change no rule and wait for nobody.
+1. **In batten, D and F (built).** Both are small, change no rule and wait for nobody.
 2. **Ask Tether for G and H.** They change what a commit costs, not what is checked or recorded.
 3. **Ask Tether for I**, once the owner has agreed to question 1. It is the only option that stops the
    growth with the conversation.
@@ -252,9 +259,7 @@ and third here:
 | Step 1 | saves about 1.2 s | about 1.7 s |
 | Steps 1 to 3 | saves about 4.4 s | about 10.4 s |
 
-Step 1 needs tests that a connection idle for longer than the limit is checked and replaced; that joined text
-equals the text sent; that the first piece is not held back; and that a cancelled turn closes the
-provider's stream. A rehearsal on Lakebase should then confirm the saving, and count gates and round
+Step 1 as built took 9.6, 14.0 and 18.3 s in the same replay. A rehearsal on Lakebase should confirm the saving, and count gates and round
 trips so that section 3.2 need not stay an estimate.
 
 ## 6. Questions for the owner
@@ -265,7 +270,6 @@ trips so that section 3.2 need not stay an estimate.
    still checked before each load, and again after each load in a model step.
 2. **Should batten ask Tether for G, H and I?** Recommended: yes, as separate requests, G and H first. Most of
    the saving is there, and batten cannot get it alone.
-3. **Should batten build D and F now, without waiting?** Recommended: yes. They save less, but they help
-   whatever Tether decides.
+3. **Should batten build D and F now, without waiting?** Answered yes, and built.
 4. **Should allowed read-backs stay as one audit row each until then?** Recommended: yes. Batching them in
    batten saves no noticeable time, and would be a second scheme to remove when Tether has option I.
