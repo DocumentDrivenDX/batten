@@ -7,9 +7,7 @@ release declares agents."""
 
 from __future__ import annotations
 
-import logging
-import time
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
@@ -29,15 +27,8 @@ from ._deployment import Deployment
 from .identity import DatabricksPersonIdentities
 
 if TYPE_CHECKING:
-    from batten.tether import (
-        AgentRuntime,
-        HostAuthenticator,
-    )
-    from tether.client import Actor as TetherActor
+    from batten.tether import AgentRuntime
     from tether.client.postgres import PostgresResources
-
-LOG = logging.getLogger("batten.agents")
-RECOVERY_SECONDS = 30.0
 
 
 def declared_agents(deployment: Deployment) -> tuple[AgentDeclaration, ...]:
@@ -45,11 +36,24 @@ def declared_agents(deployment: Deployment) -> tuple[AgentDeclaration, ...]:
     return parse_agents(settings["agents"]) if "agents" in settings else ()
 
 
+def _check_tools(deployment: Deployment, agents: Sequence[AgentDeclaration]) -> None:
+    """Every tool is an operation of the release; a table command behind one is not."""
+    declared = {operation.id for operation in deployment.operations}
+    for agent in agents:
+        for tool in agent.tools:
+            if tool.operation not in declared:
+                raise ValueError(
+                    f"agent {agent.id} has a tool for {tool.operation}, "
+                    "which the release does not declare"
+                )
+
+
 def check_agents(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     """Refuse, before the app serves, agents that could not run or would lose their sessions."""
     agents = declared_agents(deployment)
     if not agents:
         return
+    _check_tools(deployment, agents)
     if bindings is None or bindings.agents is None:
         raise ValueError("the release declares agents; the operator must bind them")
     if bindings.agents.binding.storage is not None:
@@ -118,33 +122,6 @@ async def opened_agents(
         await runtime.aclose()
 
 
-class _Recovering:
-    """The host's authenticator, which also finds the person's turns that an instance left
-    behind when it died. Their leases have expired; marked interrupted, they can be resumed."""
-
-    def __init__(
-        self,
-        inner: HostAuthenticator,
-        store: PostgresResources,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        self._inner, self._store, self._clock = inner, store, clock
-        self._asked: dict[str, float] = {}
-
-    async def actor_for(self, request: Request) -> TetherActor:
-        actor = await self._inner.actor_for(request)
-        now = self._clock()
-        if now - self._asked.get(actor.id, -RECOVERY_SECONDS) >= RECOVERY_SECONDS:
-            if len(self._asked) >= 4096:
-                self._asked.clear()
-            self._asked[actor.id] = now
-            try:
-                await self._store.recover_owner(actor)
-            except Exception as error:  # the request itself meets the same store
-                LOG.warning("agent turns not recovered: %s", type(error).__name__)
-        return actor
-
-
 def agent_route(
     runtime: AgentRuntime,
     store: PostgresResources,
@@ -172,8 +149,9 @@ def agent_route(
     )
     return mount_api(
         runtime,
-        _Recovering(authenticator, store),
+        authenticator,
         origin=origin,
         path=path,
         lend=identities.vault.lend,
+        store=store,
     )

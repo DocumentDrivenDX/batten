@@ -39,7 +39,8 @@ approved leave the feature off. With no `permissions=` the host behaves as befor
 Each declaration maps to a key `<capability>/<kind>/<id>` and a risk class: `egress/host/<host>`
 (external), `secrets/send/<purpose>@<host>`, `egress/person/<audience>@<host>` and `secrets/use/<purpose>` (credential),
 `model/alias/<id>`, `governed/table/<id>`, `platform/requirement/<id>`, `graph/write/<graph>`,
-`ontology/read/<module>`, `ontology/invoke/<action>` and `services/consumer/<consumer>` (data),
+`ontology/read/<module>`, `ontology/invoke/<action>`, `directory/read/<grant>` and
+`services/consumer/<consumer>` (data),
 `notify/channel/<id>` (external), `jobs/run-as/<function>` (standing), and
 `realtime/channel/<id>`, `messaging/resource/<id>`, `vector/resource/<id>`,
 `graph/resource/<graph>` (routine).

@@ -49,6 +49,7 @@ carry, such as `json`.
 
 UMF keeps one registry of native roles for people and one for batches. Both classes leave the
 batch registry empty unless they are opened with one of two declarations, and both use its one entry.
+(`HostedTables(people=False)`, for a job, fills it too, and leaves the other registry empty.)
 
 `batch=` (`batten.tables.batch.BatchDeclaration`) lists the table commands the application runs as
 itself. Then `provider` refuses the listed writes to every actor, and `tables.batch` runs the listed
@@ -87,7 +88,11 @@ service-principal login (`create_login_role`) and reports what provisioning need
 without creating anything (`preflight`). `local.tables` installs (`install_tables`) and
 upgrades (`plan_upgrade`, then `apply_upgrade` with the digest the operator saw).
 `batten-databricks tables-migrate` drives these; see the command's `--install`, `--plan`,
-`--approve-digest` and `--expected-head` options.
+`--approve-digest` and `--expected-head` options. An upgrade may change the installed
+configuration only in UMF's three tolerated lists, in a migration that does nothing else
+(`tolerated_change`); `describe_prepared_upgrade` shows the names before anyone approves.
+`prepare_install` builds the files a prepared install takes, without a database
+(`batten-databricks tables-prepare`), and refuses a model with seed sets (`refuse_seed_sets`).
 
 ## Generated routes
 

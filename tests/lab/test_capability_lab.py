@@ -49,6 +49,7 @@ FAMILIES = {
     "browser/source",
     "platform/requirement",
     "tables/batch",
+    "directory/read",
     "agent/session",
     "agent/tool/lab-assistant",
 }
@@ -76,7 +77,7 @@ def test_every_declaration_parses_into_something():
     assert declared.collections and declared.consumer
     assert declared.graph and declared.platform and declared.browser
     assert declared.ontology and declared.storage and declared.agents
-    assert declared.batch
+    assert declared.batch and declared.directory
 
 
 def test_it_asks_for_every_kind_of_permission_and_every_risk_class():
@@ -131,6 +132,7 @@ async def test_the_whole_lab_is_admitted_with_local_providers(bindings):
         ctx.browser(),
         ctx.storage("attachments"),
         ctx.batch_tables(),
+        ctx.directory(),
     ]
     assert all(client is not None for client in clients)
 

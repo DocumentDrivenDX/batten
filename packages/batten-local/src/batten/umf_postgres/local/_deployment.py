@@ -32,7 +32,11 @@ CARRIERS = frozenset({
 
 
 def compile_model(model: Path, configuration: Any) -> tuple[JSON, JSON]:
-    compiled = compile_table_deployment(model.read_text(), configuration=configuration)
+    return compile_source(model.read_text(), configuration)
+
+
+def compile_source(source: str, configuration: Any) -> tuple[JSON, JSON]:
+    compiled = compile_table_deployment(source, configuration=configuration)
     if compiled["status"] != "compiled":
         raise ValueError("original UMF deployment compilation refused")
     bundle = compiled["bundle"]

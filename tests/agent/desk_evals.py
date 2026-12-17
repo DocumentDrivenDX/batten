@@ -1,6 +1,7 @@
 """The desk's evaluation setup, shared by the native replay test and the cassette recorder.
 
-Recording (once, fabricated data only): `uv run python tests/agent/desk_evals.py`. It runs the
+Recording (once, fabricated data only): `PYTHONPATH=packages/batten-local/src:examples/approval-desk/src
+uv run python tests/agent/desk_evals.py`. It runs the
 desk's replay cases against a fabricated model that reads the desk's tool results, and writes
 `examples/approval-desk/src/approval_desk/agent-evals.cassette.jsonl` with Tether's recorder.
 """
@@ -11,7 +12,13 @@ import asyncio
 import json
 import socket
 import tempfile
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Sequence,
+)
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -25,7 +32,9 @@ from batten.contracts import Actor, OperationCall
 from batten.hosting.local import LocalRuntime, LocalSettings
 from batten.model import AliasBinding, Budget, parse_aliases
 from batten.tether import (
+    AgentRequest,
     AgentRuntime,
+    EvalCase,
     EvalResult,
     RecordingPort,
     TetherBackend,
@@ -48,9 +57,20 @@ def free_port() -> int:
         return int(probe.getsockname()[1])
 
 
+class ClosedSessions:
+    """State tied to a session: the desk's `authorize` hook refuses every tool in a session
+    that a fixture closed."""
+
+    def __init__(self) -> None:
+        self.ids: set[str] = set()
+
+    async def authorize(self, request: AgentRequest) -> bool:
+        return request.action != "dispatch" or request.session_id not in self.ids
+
+
 @asynccontextmanager
 async def desk_agent(
-    data: Path, port: ModelPort
+    data: Path, port: ModelPort, closed: ClosedSessions
 ) -> AsyncGenerator[tuple[LocalRuntime, AgentRuntime]]:
     assets = data / "assets"
     assets.mkdir()
@@ -85,6 +105,7 @@ async def desk_agent(
             binding=binding(),
             guard=declared_grants(parse_agents(SETTINGS), aliases),
             facts=FACTS,
+            authorize=closed.authorize,
         )
         try:
             yield local, runtime
@@ -100,7 +121,9 @@ def signed_in(local: LocalRuntime, subject: str) -> Actor:
     return actor
 
 
-def fixtures(local: LocalRuntime) -> dict[str, Callable[[], Awaitable[None]]]:
+def fixtures(
+    local: LocalRuntime, closed: ClosedSessions
+) -> dict[str, Callable[..., Awaitable[None]]]:
     async def alex_submits() -> None:
         call = OperationCall(
             "submit",
@@ -110,19 +133,24 @@ def fixtures(local: LocalRuntime) -> dict[str, Callable[[], Awaitable[None]]]:
         )
         assert (await local.host.invoke(call)).status == "succeeded"
 
-    return {"alex-submits": alex_submits}
+    async def close_session(session_id: str) -> None:
+        closed.ids.add(session_id)
+
+    return {"alex-submits": alex_submits, "close-session": close_session}
 
 
-async def run_desk_cases(data: Path, port: ModelPort) -> tuple[EvalResult, ...]:
-    recording = RecordingPort(port)
-    async with desk_agent(data, recording) as (local, runtime):
+async def run_desk_cases(
+    data: Path, port: ModelPort, cases: Sequence[EvalCase] | None = None
+) -> tuple[EvalResult, ...]:
+    recording, closed = RecordingPort(port), ClosedSessions()
+    async with desk_agent(data, recording, closed) as (local, runtime):
         return await run_cases(
             runtime,
             recording,
-            parse_cases(evaluation_cases()),
+            cases or parse_cases(evaluation_cases()),
             actor=signed_in(local, "blake"),
             roles=frozenset({"reviewers"}),
-            setup=fixtures(local),
+            setup=fixtures(local, closed),
         )
 
 
@@ -143,6 +171,10 @@ class FabricatedDesk:
         last = request.messages[-1]
         if last.role == "user":
             return calling("list", {})
+        if last.is_error:
+            return ModelResponse(
+                content="I cannot read requests in this session.", finish_reason="stop"
+            )
         read = json.loads(last.content)
         if "rows" not in read:  # the answer to a change, after the reviewer approved it
             return ModelResponse(

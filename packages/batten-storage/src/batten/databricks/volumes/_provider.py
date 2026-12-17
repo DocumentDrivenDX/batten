@@ -173,7 +173,10 @@ class VolumesStore:
         segments(key, core.limits)
         api = await scope.resolve()
         body = Source(source)
-        data = await body.take(core.limits.max_part_bytes + 1)
+        most = min(core.limits.max_part_bytes, core.limits.max_object_bytes)
+        data = await body.take(most + 1)
+        if len(data) > core.limits.max_object_bytes:
+            raise StorageError("limit_exceeded")  # before anything is sent
         if len(data) <= core.limits.max_part_bytes:
             verified = check_digest(data, expected)
             return await put_object(

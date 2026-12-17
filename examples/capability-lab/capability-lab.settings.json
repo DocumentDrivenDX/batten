@@ -376,6 +376,14 @@
       "reads": [
         "list_readers"
       ]
+    },
+    "directory": {
+      "read": [
+        "self",
+        "people",
+        "groups",
+        "members"
+      ]
     }
   }
 }

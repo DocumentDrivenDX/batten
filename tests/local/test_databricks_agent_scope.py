@@ -7,18 +7,18 @@ from dataclasses import replace
 
 import httpx2 as httpx
 import pytest
-from agent_support import binding
-from batten.contracts import Actor as HostActor
-from batten.hosting.databricks._agent_operator import AgentOperator
-from batten.tether import AgentRequest
-from starlette.requests import Request
-from test_databricks_agents import (
+from _databricks_place import (
     Person,
     Place,
     cohort,
     http,
     place,
 )
+from agent_support import binding
+from batten.contracts import Actor as HostActor
+from batten.hosting.databricks._agent_operator import AgentOperator
+from batten.tether import AgentRequest
+from starlette.requests import Request
 
 pytestmark = pytest.mark.integration
 __all__ = ["cohort", "http", "place"]  # fixtures

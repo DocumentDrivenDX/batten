@@ -29,7 +29,7 @@ class ReleaseEntitlements:
         return cls(
             None if settings is None else parse_entitlements(settings),
             {
-                name: _resource(value)
+                name: parse_resource(value)
                 for name, value in cast(dict[str, object], resources).items()
             },
         )
@@ -52,9 +52,9 @@ class ReleaseEntitlements:
         )
 
 
-def _resource(value: object) -> Resource:
+def parse_resource(value: object) -> Resource:
     if not isinstance(value, dict) or set(value) != {"kind", "input", "action"}:
-        raise ValueError("capabilities.json declares invalid resources")
+        raise ValueError("the release declares invalid resources")
     return Resource(**cast(dict[str, str], value))
 
 

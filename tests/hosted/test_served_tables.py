@@ -18,10 +18,12 @@ import psycopg
 import pytest
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
+from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._deployment import Deployment
 from batten.hosting.databricks._relational import HOSTED, DataBinding
 from batten.hosting.databricks._stores import COMPONENTS, provision_stores
 from batten.hosting.databricks.embedded import EmbeddedHost
+from batten.hosting.databricks.identity import TokenVerifier
 from batten.lakebase import LakebasePin
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.tables import install_tables
@@ -36,6 +38,7 @@ from table_deployment import (
     ANA,
     BEN,
     CAM,
+    CONFIGURATION,
     MEMBERSHIPS,
     MODEL,
     ORIGIN,
@@ -48,14 +51,6 @@ pytestmark = pytest.mark.integration
 
 LIMIT = 2
 KEY = b"k" * 32
-CONFIGURATION = {
-    "module": "approval",
-    "schema": "approval_app",
-    "ownerRole": "approval_owner",
-    "personRole": "approval_person",
-    "batchRole": "approval_batch",
-    "groupRoles": {"reviewers": "approval_reviewers"},
-}
 # Every component but pgvector's, which `test_extension_functions.py` covers.
 STORES = {
     "schema": "batten_store",
@@ -78,14 +73,26 @@ def install(fake: LakebaseFake, database: str, model: Path = MODEL) -> None:
 class Place:
     """One database with the three schemas, and the deployment that serves it."""
 
-    def __init__(self, fake: LakebaseFake, database: str, path: Path, mode: str):
+    def __init__(
+        self,
+        fake: LakebaseFake,
+        database: str,
+        path: Path,
+        mode: str,
+        bindings: DatabricksBindings | None = None,
+        verifier: TokenVerifier | None = None,
+        **declared: Any,
+    ):
+        self.bindings, self.verifier = bindings, verifier
         self.fake, self.database, self.path = fake, database, path
         pin = LakebasePin(fake.host, database, ENDPOINT)
+        given: dict[str, Any] = {"stores": {"stores": STORES, "messaging": []}}
+        given.update(declared)
         self.deployment: Deployment = table_deployment(
             path / "deployment",
             DataBinding(HOSTED, pin),
             mode=mode,
-            stores={"stores": STORES, "messaging": []},
+            **given,
         )[0]
 
     async def provision(self) -> None:
@@ -104,9 +111,10 @@ class Place:
     def app(self) -> Starlette:
         settings: dict[str, Any] = {
             "audit": self.path / "audit",
-            "verifier": None,
+            "verifier": self.verifier,
             "ledger_key": KEY,
             "host_material": os.urandom(64),
+            "bindings": self.bindings,
         }
         if self.deployment.mode == "standalone":
             return create_app(
