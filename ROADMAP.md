@@ -75,6 +75,10 @@ designed but not built. Nothing here is a claim about the current release.
   workspace group memberships read from the person's own token can grant declared roles
   (`groupRoles` in the environment). Group-based admission, group claims on the local
   host and a general identity provider are not built.
+- **People added after a table install.** An installed UMF table set keeps the people it was installed
+  with. Nothing adds one later, so a person who is new to the roster fails at every table call.
+  [SD-031](docs/helix/02-design/solution-designs/SD-031-people-added-after-a-table-install.md)
+  (proposed) designs it. Not built.
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current
   person, other people and groups, an in-memory provider that the local host fills from its own people
   and groups, and a conformance suite for every provider (CONTRACT-036, slices 1 and 2 of
