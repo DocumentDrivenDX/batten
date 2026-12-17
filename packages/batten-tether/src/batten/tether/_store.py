@@ -47,7 +47,8 @@ GRANTS: tuple[LiteralString, ...] = (
 )
 TURN_ENTRIES = 2_000
 """What an operator who sets no `max_lookup_entries` gets. A turn of the default `max_steps` with
-one tool call in each step stores about 1,640 entries; Tether's own default is 1,000."""
+one tool call in each step stores about 460 entries, and before Tether 0.4.1 about 1,640;
+Tether's own default is 1,000."""
 MAX_LIFETIME_S = 2_700  # under the one-hour Lakebase token
 MAX_IDLE_S = 300
 CHECK_IDLE_S = 5.0

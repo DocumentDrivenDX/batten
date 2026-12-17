@@ -432,17 +432,18 @@ carry a `traceparent` of their own, so a service that records it can be matched 
 
 Tether reads a turn's result from its stored entries, at most `max_lookup_entries` of them: 2,000
 unless you set it. That fits the default `max_steps` with one tool call in each step. A turn
-past that does its work, but the API answers 500 when its result is read. Each step stores more
-entries than the one before. With one tool call in each step, measured on a small fabricated turn:
+past that does its work, but the API answers 500 when its result is read. Each step adds about 23
+entries, and each further tool call in a step about 5. Measured with Tether 0.4.1 on a small
+fabricated turn on PostgreSQL:
 
 | Steps with a tool call | Entries | Bytes |
 | --- | --- | --- |
-| 13 | 899 | 0.35 MB |
-| 14 | 1,008 | 0.39 MB |
-| 19 (the default `max_steps` of 20) | 1,643 | 0.62 MB |
-| 19, two calls in each step | 2,327 | 0.85 MB |
-| 19, three calls in each step | 3,011 | 1.09 MB |
-| 40 | 5,948 | 2.1 MB |
+| 13 | 326 | 0.18 MB |
+| 19 (the default `max_steps` of 20) | 464 | 0.26 MB |
+| 19, three calls in each step | 654 | 0.37 MB |
+| 40 | 947 | 0.57 MB |
+| 40, five calls in each step | 1,747 | 1.03 MB |
+| 40, seven calls in each step | 2,147 | 1.26 MB |
 
 Raise it in the operator's binding, up to 10,000:
 
