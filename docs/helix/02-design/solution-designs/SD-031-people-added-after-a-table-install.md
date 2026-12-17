@@ -187,8 +187,11 @@ A new mode of `tables-migrate`, run as the identity that installed the tables:
 1. `--add-roles 50 --plan` prints the role names it would create and a digest. It changes nothing.
 2. `--add-roles 50 --approve <digest>` creates them in one transaction, with the statements that
    installation uses. Each gets the person role, and the login may `SET ROLE` to it. Their names are
-   added to the installation's row as `spareRoles`. The first run also creates the table of 5.2. UMF's
-   own check of the roles runs before the commit, so a wrong role leaves nothing behind.
+   added to the installation's row as `spareRoles`. UMF's own check of the
+   roles runs before the commit, so a wrong role leaves nothing behind.
+
+The first run also creates the table of 5.2. If `spareRoles` exists and that table is missing, the command
+refuses, and does not create it again. An empty one would make every role look free.
 
 Role names are made from the module's name and a number, for example `<module>_p0007`. They name nobody.
 The digest covers the installation it was planned for, so a plan made before another change is refused.
@@ -237,9 +240,19 @@ row names a role that is not in `people`, `spareRoles` or `retiredRoles`.
 
 **What this does not cover.** Somebody with the owner's rights can still delete a row. On Lakebase the
 platform's superuser role gets every right on a new table (2.5), as it does on the application's records.
-No check would find every such change. A roster user id that was changed before slice 2 is also unknown to
-the host: the first start takes the roster as it is then. The operator should confirm, before that start,
-that no login on it has passed to somebody else since the installation.
+No check would find every such change.
+
+**Before the first start with slice 2, the operator checks every login in `people`.** The host knows nothing
+of who used an installed role before then. There are two cases:
+
+- **The login is on the roster.** The first start takes the roster as it is. If the login has passed to
+  somebody else since the installation, the new person is given the old one's role.
+- **The login is off the roster.** Its role gets no row at that start, even if somebody used it earlier. If
+  the login is later put on the roster or the operator's list with another user id, the second line of the
+  table above gives the new person that role, and with it the old person's rows.
+
+In either case the operator retires the installed role first (5.6), and the new person then gets a spare.
+Until slice 5 is built, the operator does not admit such a login.
 
 This also helps a person the operator adds to the roster with a redeploy. Today they pass the gate and
 every table call fails.
@@ -382,7 +395,8 @@ each group named there must have a group role.
 installation, and the recommendation rests on it. It needs no new code: a test database with a UMF table
 set that `tables-migrate --install` installed, and a job in the workspace that runs SQL as the same
 identity. Use fabricated names. `<person role>`, `<runtime login>` and `<installed role>` are those of the
-installation, and `<installed role>` is the role of any one person in it.
+installation, and `<installed role>` is the role of a person in it who is in no group of `memberships`. With
+a group, the comparison of `pg_auth_members` below would differ.
 
 In a **new** run of the job, after the one that installed:
 
@@ -401,7 +415,7 @@ COMMIT;
 | `SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication FROM pg_roles WHERE rolname = 'check_p0001'` | Six times false |
 | `SELECT pg_has_role('check_p0001', '<person role>', 'USAGE'), pg_has_role('<runtime login>', 'check_p0001', 'SET'), pg_has_role('<runtime login>', 'check_p0001', 'USAGE')` | true, true, false |
 | The rows of `pg_auth_members` that name `check_p0001`, beside those that name `<installed role>` | The same, apart from the role's own name |
-| As the runtime login: `BEGIN; SET LOCAL ROLE check_p0001; SELECT current_user; SELECT count(*) FROM <a table with an owner rule alone>; COMMIT` | `check_p0001`, and 0 |
+| As the runtime login: `BEGIN; SET LOCAL ROLE check_p0001; SELECT current_user; SELECT count(*) FROM <a table with an owner rule alone>; COMMIT` | `check_p0001`, and 0. On an empty table the 0 shows only that the read is allowed. With another person's row in it, it also shows that the row is hidden |
 | UMF's `inspect_table_history`, with `check_p0001` added to the person roles | Passes, with the same head digest as before |
 | The host, restarted | Starts, and serves an installed person |
 | As the installing identity: `REVOKE check_p0001 FROM <runtime login>`, then `REVOKE <person role> FROM check_p0001`. Then `SET ROLE check_p0001` as the login | No error. Then refused with `42501` |
