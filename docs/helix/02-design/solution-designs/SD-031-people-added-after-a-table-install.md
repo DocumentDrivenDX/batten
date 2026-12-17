@@ -45,8 +45,9 @@ given when the tables are installed, and nothing adds one later. So today:
 This design says how each of them can add a person with no redeploy and no change of the tables.
 
 **The recommendation, in short:** the operator prepares spare roles ahead of time, with an approval.
-When a new person is admitted, the host gives them the next spare role and never gives that role to
-anybody else. Nothing that runs for a person creates a role or a grant. UMF needs no change.
+When a new person is admitted, the host gives them the next spare role and records it where the host
+cannot change it, so that role never goes to anybody else. Nothing that runs for a person creates a role
+or a grant. UMF needs no change.
 
 ## 2. What the code does today
 
@@ -113,7 +114,7 @@ the wrong one. That is so today, and no option here changes it, except where it 
 
 - Its event triggers grant three platform roles rights on each new table. The operator names them in the
   tolerated lists. A PostgreSQL event trigger does not fire when a role is created, so creating one
-  should add nothing to those lists. No run has shown that.
+  should add nothing to those lists. No run has shown that. Section 6.1 is the check.
 - The rehearsals installed UMF tables with person roles there. They are not a recorded run. Creating
   another role later, as the same identity, uses the same statements. It has not been tried.
 - The database can be reached only from inside the workspace, so the operator's commands run as a job
@@ -141,7 +142,7 @@ the wrong one. That is so today, and no option here changes it, except where it 
 | **Batten needs** | A way to admit them without a redeploy | A large change, and a migration of every stored role name | A command, a queue of requests, and a running host that notices | Its own checks in place of the database's | A command, a row for each person given a role, and a running host that notices |
 | **Tether needs** | Nothing | Nothing | Nothing | Nothing | Nothing |
 | **Isolation between people** | As today | Weaker. The database believes a value the host sets | As today | Lost in the database. Only the host keeps people apart | As today |
-| **Who did what, in the database** | As today | Only the group, unless UMF records the value | As today | Only a shared role | As today. The role's person is in the host's row |
+| **Who did what, in the database** | As today | Only the group, unless UMF records the value | As today | Only a shared role | As today. The role's person is in the assignment row |
 | **UMF's checks** | All kept | Must be designed again | All kept | Pass, but protect less | All kept |
 | **Deny by default** | Yes | Only if a missing value denies | Yes | Yes, in the host | Yes. With no spare role, refused |
 | **Works on Lakebase** | As install does | Not known | Not tried. It uses install's statements | Probably, not tried | Not tried. It uses install's statements |
@@ -156,8 +157,8 @@ and it protects less.
 | | (a) | (b) | (c) | (d) | (e) |
 | --- | --- | --- | --- | --- | --- |
 | **How removal works, and how fast** | The gate refuses. By a new environment: at the redeploy. By a group: within 60 seconds | As (a). The values last one call | As (a). The role may be retired later | Removing a row acts on the next call, if the gate asks for it | As (a). By the operator's list (5.4): within 60 seconds. The role may be retired later |
-| **A reused login** | Refused if the user id is pinned. Today's `people` has no user id | Danger: the new person matches the old one's rows, unless the value is the user id | The request must hold the user id | The row must hold the user id | Refused by the pin. If the operator releases the pin, the new person gets a new role, and none of the old one's `owner` rows |
-| **Admission by group (SD-022)** | Only for people already named | Fits | Poor fit: each new member waits | Replaces it | Fits. The pin of SD-022 gets one more column |
+| **A reused login** | Refused if the user id is pinned. Today's `people` has no user id | Danger: the new person matches the old one's rows, unless the value is the user id | The request must hold the user id | The row must hold the user id | Refused by the pin. If the operator releases the pin, or puts the new user id on the roster, the new person gets a new role, and none of the old one's `owner` rows |
+| **Admission by group (SD-022)** | Only for people already named | Fits | Poor fit: each new member waits | Replaces it | Fits. The role is kept beside the tables, and SD-022's pin does not change |
 | **The directory (SD-028, CONTRACT-036)** | It can supply ids for the list | Supplies ids | Supplies ids for a request | Supplies ids for a row | Not needed. It can supply an id for 5.4 |
 | **A job asking about a person (#144)** | No change | As SD-022 | A person waiting is `None` | A job could get a full answer | As SD-022 for a group. A full answer for the operator's list |
 | **An upgrade of the tables** | No change | The first one is a migration of data | Must check the added roles | No change | Must check the spare and the given roles |
@@ -186,8 +187,8 @@ A new mode of `tables-migrate`, run as the identity that installed the tables:
 1. `--add-roles 50 --plan` prints the role names it would create and a digest. It changes nothing.
 2. `--add-roles 50 --approve <digest>` creates them in one transaction, with the statements that
    installation uses. Each gets the person role, and the login may `SET ROLE` to it. Their names are
-   added to the installation's row as `spareRoles`. UMF's own check of the roles runs before the
-   commit, so a wrong role leaves nothing behind.
+   added to the installation's row as `spareRoles`. The first run also creates the table of 5.2. UMF's
+   own check of the roles runs before the commit, so a wrong role leaves nothing behind.
 
 Role names are made from the module's name and a number, for example `<module>_p0007`. They name nobody.
 The digest covers the installation it was planned for, so a plan made before another change is refused.
@@ -197,39 +198,80 @@ them count toward UMF's limit of 1,024.
 
 ### 5.2 The host gives one to a new person
 
-A person who passes the gate and has no role in `people` is given one spare role, on their first visit.
+A role belongs to one person for good. **A person here is a login and a workspace user id together.** A new
+user id for the same login is another person, whoever approved it, and gets another role.
 
-- It is one row in the stores schema: application, subject, workspace user id, role, and when they were
-  first and last admitted. For people admitted by a group, this is the pin SD-022 already needs, with
-  the role added.
-- The row is written by the runtime login. **It creates no role and no grant, and gives the login no
-  right it lacked**: the login may already act as every spare role.
-- A role can be in one row only, and the database enforces that. Two instances that admit the same
-  person at once get the same row.
-- If no spare is left, or the row cannot be read or written, the person is refused. The audit says
-  `no_role_available` or `pin_unavailable`, and the page gets the same answer as any other refusal.
-- The host warns in its log when few are left. It never creates one.
-- A host that uses spare roles needs a stores binding, and is refused at start without one.
+**Where it is recorded.** In a table `batten_tables.role_assignments`, beside the installation's row: role,
+subject, user id and the time. The role is the key, and each pair of subject and user id occurs once.
+
+- The operator's identity owns the table. The runtime login may read it and insert into it, and has no
+  right to update, delete or empty it. So neither the host nor a fault in it can free a role. On
+  PostgreSQL 18 the server refused all three, and a drop, for such a login.
+- It is not in the stores schema and not in SD-022's pin. The runtime login can delete rows there, and
+  that schema can be provisioned again or pointed elsewhere while the tables stay. Every spare would then
+  look free. This table is created, backed up and restored with the tables whose rows hold the role names.
+- Releasing a pin, or a roster entry that replaces one, changes nothing in it.
+
+**Who gets which role:**
+
+| The person | Their role |
+| --- | --- |
+| The pair has a row | The one in the row, always |
+| On the roster or the operator's list (5.4), the login is in `people`, and that role has no row yet | The installed role. For the roster the host writes these rows at start, before it serves |
+| Anybody else, also when the login is in `people` but its role belongs to another user id | The next spare role |
+| Admitted by a group, the login is in `people`, and that role has no row | A spare role. Nobody told the host whose installed role it is |
+
+- Giving a role **creates no role and no grant, and gives the login no right it lacked**. The login may
+  already act as every spare role.
+- Two instances that admit one person at once end with the same row, because the pair is unique. Two
+  people never get one role, because the role is.
+- **One required audit row, `identity:role_assigned`**, goes before the insert, with the person as the
+  actor and the role's name. If it cannot be written, they get no role and are refused. So the audit may
+  name a role that was not given in the end, and never lacks one that was. It covers everybody who
+  is given a role, however they were admitted.
+- If no spare is left, or the table cannot be read or written, the person is refused. The audit says
+  `no_role_available` or `role_unavailable`, and the page gets the same answer as any other refusal.
+
+**The host refuses to start** when the installation has `spareRoles` and the table is missing, or when a
+row names a role that is not in `people`, `spareRoles` or `retiredRoles`.
+
+**What this does not cover.** Somebody with the owner's rights can still delete a row. On Lakebase the
+platform's superuser role gets every right on a new table (2.5), as it does on the application's records.
+No check would find every such change. A roster user id that was changed before slice 2 is also unknown to
+the host: the first start takes the roster as it is then. The operator should confirm, before that start,
+that no login on it has passed to somebody else since the installation.
 
 This also helps a person the operator adds to the roster with a redeploy. Today they pass the gate and
 every table call fails.
 
+**When the spares run out.** A spare is used at a person's first visit, and not when they join the group. A
+large admitting group can still use them all, and so can anybody who can add people to it. Then:
+
+- new people are refused, and everyone who has a role goes on as before;
+- the operator sees a warning in the host's log from the point where fewer than one in five are free, and
+  then refusals with `no_role_available` in the audit, at most ten a minute;
+- the operator runs `--add-roles` again, and the host uses the new roles within a minute, with no restart.
+  Removing people from the group frees nothing, because a role is not given out twice.
+
 ### 5.3 What changes inside the host
 
 - UMF's registry is fixed when built, so each spare role is registered from the start, under its own
-  name. A person who has been given one is looked up in the host's row first. People in `people` keep
-  their subject as the key, so their cursors and retries do not change.
+  name. The host finds the person's role in the assignments first, and from it the key. People in `people`
+  keep their subject as the key, so their cursors and retries do not change.
 - The host reads the installation again when it finds no free spare, at most once a minute, and builds
   the registry again if roles were added. So new spares need no restart.
 - The map from role to subject that an application gets becomes live. It answers for people given a role
-  since the start. An unknown role stays unknown, and a spare nobody has shows no name.
+  since the start. An unknown role stays unknown, and a spare nobody has shows no name. If a login passed
+  to another person, the old role and the new one both answer with that subject. An application that
+  shows people by it should show the role or the user id when they differ.
 - The connection's `application_name` still carries the person's subject, not the spare's name.
 
 ### 5.4 The operator adds one person without a redeploy
 
 `batten-databricks person-add <login> --user-id <id> --roles member`, with the same plan and approval.
-It writes a row in the operator's own schema, `batten_tables`. The login can read the row and cannot
-change it.
+It writes a row in the operator's own schema, `batten_tables`, with the login, the user id, the roles and
+the time. `person-remove` marks the row and does not delete it, so the list is the record of who was
+admitted by it. The login can read the rows and cannot change them.
 
 - The approved environment must allow it, with `access.added: true`. Without that the table is not read.
 - The host reads the list at most every 60 seconds. If it cannot, the people on it are refused, and
@@ -258,16 +300,18 @@ would be a way past the gate.
 
 - Removing the person at the gate is what ends access. The role then does nothing, because only the host
   uses it.
-- The row stays, so a person who comes back with the same user id gets their role and their records
+- The assignment stays, so a person who comes back with the same user id gets their role and their records
   back.
-- A different user id for the same login is refused. The operator first clears what the old person held,
-  then releases the pin, as SD-022 describes. There the release deletes the row. With tables it must
-  keep the role and drop only the claim on the login, so that the role is never given out again. The new
-  person gets a new role.
-- `tables-migrate --retire-role <role>`, with an approval, takes the role's grants away and moves its
-  name to `retiredRoles`. It is not dropped, and its name is never used again, because stored rows may
-  hold it. A retired role no longer counts toward the limit. If its person comes back they get a new role,
-  and no longer own their old rows, so an operator retires only the roles of people who will not.
+- A different user id for the same login gets a new role in every case: after the operator releases the
+  pin (SD-022), and also when the operator puts the new user id on the roster or the list, which replaces
+  the pin. The old person's `owner` rows and CONTRACT-035 access rows name the old role, so the new person
+  matches none of them. **Entitlement rows are different.** They name the login. The operator clears those
+  first, before either step, as SD-022 describes.
+- `tables-migrate --retire-role <role>`, with an approval, takes away the role's membership of the person
+  role, **and the login's right to act as the role**. It moves the name from `people` or `spareRoles` to
+  `retiredRoles`. The role is not dropped, its assignment stays, and its name is never used again, because
+  stored rows may hold it. It no longer counts toward the limit. If its person comes back they are refused
+  with `role_retired`, until the operator gives the role its grants back with `--restore-role`.
 
 ### 5.7 Limits
 
@@ -279,12 +323,11 @@ would be a way past the gate.
   application has written those rows, the person can sign in and may pass the entitlement check, and the
   database still shows them no guarded record. So such an application has to expand its grants for a new
   person when they get a role, for example in a hook on their first visit.
-- **Names given at installation.** `people` holds no user id. If a login there never signed in and passes
-  to somebody else, who is then admitted by a group, that person gets the installed role. Any other
-  login is pinned by its first visit or by the roster.
 - **The number.** 1,024 people and spares in one installation, less those retired.
-- **Rollback.** A host from before this design ignores `spareRoles`, so the people given one fail at
-  every table call. An upgrade run by an older batten does not check those roles.
+- **Rollback.** A host from before this design ignores `spareRoles` and the assignments. The people given a
+  spare fail at every table call. A login in `people` gets its installed role again, also when its user id
+  has changed since. So an operator who has changed one does not roll back past slice 2. An upgrade of
+  the tables by an older batten does not check the spare roles.
 
 ### 5.8 An installation that has group roles
 
@@ -331,21 +374,68 @@ upgrade may change only the tolerated lists of the configuration. Before it, the
 On the local host `memberships` is also where entitlements and the directory get a person's groups, and
 each group named there must have a group role.
 
-## 6. Slices
+## 6. A check before slice 1, and the slices
 
-None needs a UMF release. Each says what it needs from UMF.
+### 6.1 The check on Lakebase, by hand
 
-1. **Spare roles.** `tables-migrate --add-roles`, `spareRoles`, both upgrade paths and the inspection.
+**Slice 1 does not start until this has passed.** Nobody has added a role on Lakebase after an
+installation, and the recommendation rests on it. It needs no new code: a test database with a UMF table
+set that `tables-migrate --install` installed, and a job in the workspace that runs SQL as the same
+identity. Use fabricated names. `<person role>`, `<runtime login>` and `<installed role>` are those of the
+installation, and `<installed role>` is the role of any one person in it.
+
+In a **new** run of the job, after the one that installed:
+
+```sql
+BEGIN;
+CREATE ROLE check_p0001
+  NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;
+GRANT <person role> TO check_p0001 WITH INHERIT TRUE, SET FALSE;
+GRANT check_p0001 TO <runtime login> WITH SET TRUE, INHERIT FALSE;
+COMMIT;
+```
+
+| Then run | Expected |
+| --- | --- |
+| The three statements above, as the installing identity | No error |
+| `SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole, rolreplication FROM pg_roles WHERE rolname = 'check_p0001'` | Six times false |
+| `SELECT pg_has_role('check_p0001', '<person role>', 'USAGE'), pg_has_role('<runtime login>', 'check_p0001', 'SET'), pg_has_role('<runtime login>', 'check_p0001', 'USAGE')` | true, true, false |
+| The rows of `pg_auth_members` that name `check_p0001`, beside those that name `<installed role>` | The same, apart from the role's own name |
+| As the runtime login: `BEGIN; SET LOCAL ROLE check_p0001; SELECT current_user; SELECT count(*) FROM <a table with an owner rule alone>; COMMIT` | `check_p0001`, and 0 |
+| UMF's `inspect_table_history`, with `check_p0001` added to the person roles | Passes, with the same head digest as before |
+| The host, restarted | Starts, and serves an installed person |
+| As the installing identity: `REVOKE check_p0001 FROM <runtime login>`, then `REVOKE <person role> FROM check_p0001`. Then `SET ROLE check_p0001` as the login | No error. Then refused with `42501` |
+
+On local PostgreSQL 18, with an installing identity that is not a superuser, every row but the two about
+UMF and the host gave the expected result. Those two were not tried.
+
+**If Lakebase refuses**, the fallback is option (a) with roles that name nobody. The operator prepares all
+the spare roles in the installation itself, which creates them with the statements the rehearsals already
+ran. Sections 5.2 to 5.8 and slices 2 to 5 stay as they are. What is lost is `--add-roles`: the number is
+fixed at installation, an existing installation gets none without being installed again, and when the
+spares run out the only answer is a new installation. If only the last row fails, spare roles still work
+and retiring a role does not.
+
+### 6.2 The slices
+
+None needs a UMF release. Each says what it needs from UMF. All wait for 6.1.
+
+1. **Spare roles.** `tables-migrate --add-roles`, `spareRoles`, the assignments table, both upgrade paths
+   and the inspection.
    From UMF: the existing role check. Tests on local PostgreSQL: a plan changes nothing; a stale digest
    is refused; the head does not change; an upgrade checks the spares, and refuses one that was given a
-   further right; the login cannot write the installation; an installation with group roles that no rule
+   further right; the login cannot write the installation, and can
+   insert an assignment but not update, delete or empty them; an installation with group roles that no rule
    names gets spares; one with a group rule is refused, also when the rule is nested; an upgrade that adds
    a group rule is refused while there are spares, and so is the start of a host after one.
-2. **A role for an admitted person.** The row, the registry and the live map. It is useful alone, for a
-   roster person added by a redeploy. From UMF: nothing. Tests: two people admitted at once get two
-   roles, and each reads only their own rows; two instances give one person one role; none left is
-   refused; a retry and a cursor still work after a restart; a person in `people` keeps their outcomes;
-   new spares are used without a restart.
+2. **A role for an admitted person.** The assignment, its audit row, the registry and the live map. It
+   is useful alone, for a roster person added by a redeploy. From UMF: nothing. Tests: two people
+   admitted at once get two roles, and each reads only their own rows; two instances give one person one
+   role; none left is refused; a retry and a cursor still work after a restart; a person in `people`
+   keeps their outcomes; new spares are used without a restart; no audit row, no role; a roster entry
+   with a new user id gets a new role and reads none of the old person's rows, for an installed role and
+   for a spare; the same after the stores schema is emptied and provisioned again; a missing table, or a
+   row with an unknown role, refuses the start.
 3. **Admission by group with tables.** It removes SD-022's refusal. It needs slices 1 and 2 of the SD-022
    revision. From UMF: nothing. Tests: a person in an admitting group reads their rows on a first visit;
    they are refused after leaving it; another user id with the same login is refused, and gets another
@@ -353,12 +443,10 @@ None needs a UMF release. Each says what it needs from UMF.
 4. **The operator's list.** `person-add`, `person-remove`, `access.added` and `context.person`. It needs
    slice 2, and not SD-022's admission. From UMF: nothing. Tests: added and removed within the window; a
    list that cannot be read refuses those people only; the roster wins.
-5. **Retiring a role.** From UMF: the existing role check.
-6. **A workspace run** of slices 1 to 4: roles added after installation as the operator's job on
-   Lakebase, then a person's first visit.
-
-**Try the first step of 6 early.** Whether Lakebase lets the installing identity add a role later is the
-one fact that could change this design. It needs a test database and slice 1 only.
+5. **Retiring a role, and restoring it.** From UMF: the existing role check. Tests: the login can no longer
+   act as a retired role; its person is refused; after a restore they read their own rows again.
+6. **A workspace run** of slices 1 to 4, with `--add-roles` as the operator's job and then a person's first
+   visit.
 
 Contracts change with the slice that builds each part: CONTRACT-001 (who is admitted), CONTRACT-021 (a
 job's answer) and CONTRACT-035 (when a backstop row can be written).
@@ -366,8 +454,9 @@ job's answer) and CONTRACT-035 (when a backstop row can be written).
 ## 7. Questions for the owner
 
 1. **Is a pool of spare roles acceptable?** Recommended: yes. The operator approves a number of people
-   and not each one by name. Who they are is decided by the group or by the operator's list, and each
-   admission is recorded.
+   and not each one by name. Who they are is decided by the roster, the group or the operator's list. Each
+   role that is given has an audit row, whoever gets it. An admission by a group has a row of its own
+   (SD-022). For the roster the record is the approved environment, and for the list it is the list.
 2. **Should an administrator be able to admit a person from inside the application, with a row such as an
    entitlement?** Recommended: not now. It makes the application's own code part of the gate. A group or
    the operator's list covers both needs. If it is wanted later, it can use the same spare roles.
@@ -381,8 +470,10 @@ job's answer) and CONTRACT-035 (when a backstop row can be written).
 5. **Should the operator's list be off unless the environment allows it?** Recommended: yes. The approved
    environment is today the whole record of who is admitted. An operator should have to say that it no
    longer is.
-6. **May an application's administrator manage the admitting group?** This is for the workspace's
-   owner, and is not known. If not, only the operator can add people, through 5.4, and slice 4 should
-   come before slice 3.
+6. **May an application's administrator manage the admitting group?** Recommended: yes, for a group made for
+   this application alone, which gives nothing else in the workspace. Then the administrator can decide
+   who uses the application and nothing more. Whether the workspace lets someone manage one group and no
+   other is not known, and its owner has to say. If it does not, only the operator adds people, through
+   5.4, and slice 4 comes before slice 3.
 7. **Should UMF get a rule that reads an identity the host sets, for option (b)?** Recommended: no. Ask
    again only if an installation nears the limit of 1,024.
