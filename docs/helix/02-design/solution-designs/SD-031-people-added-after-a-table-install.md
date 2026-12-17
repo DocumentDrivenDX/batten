@@ -271,18 +271,65 @@ would be a way past the gate.
 
 ### 5.7 Limits
 
-- **Group roles in the database.** A spare role is in none of the group roles that `memberships` names.
-  So a `memberOf` rule is false for such a person. An application that depends on those rules must not
-  use this until question 4 is answered. So `--add-roles` refuses an installation that has group roles.
+- **Group roles in the database.** A spare role is in none of them. An installation whose row rules name
+  a group cannot use spares (5.8).
 - **Backstop rows.** CONTRACT-035 rule 6 keeps access rows under a person's role name. They cannot be
   written before the person has a role. For a group that is their first visit. For the operator's list the
-  host gives the role when it first reads the entry, within a minute of `person-add`.
+  host gives the role when it first reads the entry, within a minute of `person-add`. Until the
+  application has written those rows, the person can sign in and may pass the entitlement check, and the
+  database still shows them no guarded record. So such an application has to expand its grants for a new
+  person when they get a role, for example in a hook on their first visit.
 - **Names given at installation.** `people` holds no user id. If a login there never signed in and passes
   to somebody else, who is then admitted by a group, that person gets the installed role. Any other
   login is pinned by its first visit or by the roster.
 - **The number.** 1,024 people and spares in one installation, less those retired.
 - **Rollback.** A host from before this design ignores `spareRoles`, so the people given one fail at
   every table call. An upgrade run by an older batten does not check those roles.
+
+### 5.8 An installation that has group roles
+
+**The rule: spares may be used when no row rule of the installed model names a group, and are refused when
+one does.** Having group roles is not a reason to refuse. A spare never gets one.
+
+**Why that is safe.** In the database a group role does one thing: it makes a `memberOf` or `memberOfRole`
+rule true.
+
+- UMF grants the tables to the shared person role and the batch role, and to no group role.
+- With no rule that names a group, the group roles change nothing that is installed. The example
+  application's model was compiled with its group rules removed, once with a group role and once without.
+  The steps and the expected catalog were identical.
+- UMF's rules cannot negate (CONTRACT-035 rule 6). So a missing membership can only hide a row, never
+  show one. Even where a rule names a group, a spare leaks nothing.
+
+**Why refuse when a rule does name one.** The person would miss rows that their group should see, with no
+error to say why. The example application is such a case: its reviewers see requests through a
+`memberOfRole` rule.
+
+**How it is known.** The installation's row holds the whole model, and the host already refuses to start
+when its digest differs from the release's own. So nothing is asked of the operator. One function walks
+the person rules of every table, through `any`, `all`, `via` and `related`, and looks for the two kinds.
+A kind it does not know counts as naming a group. It runs:
+
+1. in `--add-roles`, for the plan and again for the approval;
+2. in every table upgrade of an installation that has `spareRoles`, for the plan and for the approval,
+   against the **new** model. An upgrade that adds a group rule is refused while there are spares;
+3. at the start of a host whose installation has `spareRoles`. This catches an upgrade made by a batten
+   that did not know the check.
+
+Each refusal names the table and the rule.
+
+**What a person on a spare cannot do there.**
+
+- They are in no database group. No row of this model depends on that. A right that somebody granted to a
+  group role by hand, on something outside the table set, does not reach them.
+- They see no record behind a backstop row until the application has written theirs (5.7).
+- Their other groups are not affected. On Databricks, entitlement rows for a group and `groupRoles` in the
+  environment use the workspace's groups, read with the person's own token, and not the database's.
+
+**Dropping group roles that no rule uses is not the answer.** After installation it is not possible: an
+upgrade may change only the tolerated lists of the configuration. Before it, they may still have a use.
+On the local host `memberships` is also where entitlements and the directory get a person's groups, and
+each group named there must have a group role.
 
 ## 6. Slices
 
@@ -291,7 +338,9 @@ None needs a UMF release. Each says what it needs from UMF.
 1. **Spare roles.** `tables-migrate --add-roles`, `spareRoles`, both upgrade paths and the inspection.
    From UMF: the existing role check. Tests on local PostgreSQL: a plan changes nothing; a stale digest
    is refused; the head does not change; an upgrade checks the spares, and refuses one that was given a
-   further right; the login cannot write the installation.
+   further right; the login cannot write the installation; an installation with group roles that no rule
+   names gets spares; one with a group rule is refused, also when the rule is nested; an upgrade that adds
+   a group rule is refused while there are spares, and so is the start of a host after one.
 2. **A role for an admitted person.** The row, the registry and the live map. It is useful alone, for a
    roster person added by a redeploy. From UMF: nothing. Tests: two people admitted at once get two
    roles, and each reads only their own rows; two instances give one person one role; none left is
@@ -325,10 +374,10 @@ job's answer) and CONTRACT-035 (when a backstop row can be written).
 3. **How many spare roles, and when to warn?** Recommended: the operator chooses, with no default, and
    the host warns when fewer than one in five are free. How long UMF's check takes with a thousand roles
    is not known. Slice 1 should measure it.
-4. **Should spare roles get group roles in the database?** Recommended: not in the first build, so
-   an installation that has any cannot use spares yet. Whether a first consumer's tables use them is not
-   known, and should be asked before slice 1. A later slice could let the operator prepare spares for one
-   named group role.
+4. **May an installation with group roles use spares?** Recommended: yes, when no row rule names a group,
+   and no otherwise (5.8). The check needs nothing from the operator. The cost is that an application with
+   spares cannot add a group rule later. If one needs both, a later slice could let the operator prepare
+   spares for one named group role. That should wait until an application asks.
 5. **Should the operator's list be off unless the environment allows it?** Recommended: yes. The approved
    environment is today the whole record of who is admitted. An operator should have to say that it no
    longer is.
