@@ -466,7 +466,7 @@ should store the directory `id` beside the `subject` and show when the two no lo
 
 **Order to build.**
 
-1. #144, which is written and open.
+1. #144, which is merged.
 2. This design's slices 1 and 2, which need nothing else.
 3. The workspace check (slice 3), in the same run as SD-022's, since both need groups an
    administrator creates.
