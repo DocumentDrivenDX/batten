@@ -28,7 +28,8 @@ ddx:
 in-memory provider, the conformance suite and the local host, with
 [CONTRACT-036](../contracts/CONTRACT-036-identity-directory.md) as the contract. No Databricks provider
 exists. The workspace check ran on 2026-12-16 and found that an App cannot read the directory with the
-person's forwarded token (section 8.1). Section 14 lists what building them changed here.
+person's forwarded token (section 8.1). It covered one person and one workspace, and no workspace
+administrator was checked. Section 14 lists what building the slices changed.
 
 ## 1. Why
 
@@ -171,7 +172,10 @@ its own about who may see whom.
 | Fixture | Each fixture person is declared with a view of `self` or `all`, and `self` is the default. With `self` they see their own identity, also by its id, and their own groups. Every other read is `permission_denied`, the same for an id that exists and one that does not |
 | Databricks | Every read is sent with that person's own token, so the workspace decides. The provider keeps nothing between calls, so one person's answer can never reach another |
 
-The workspace does both: it refuses some reads and answers others with an empty list (section 8.1).
+With the forwarded token, the only one an App gets, the workspace refused every read of other people and
+groups (section 8.1). An empty list with no sign that people were left out was seen only with the person's
+own full token, which an App never gets. What the forwarded token would show if it had the scope is not
+known, so a provider must still allow for silent omissions.
 
 Two other checks run before the directory is asked. The application's operation has its own roles
 (deny by default, CONTRACT-035 rule 7), so the application decides who may open its admin view. The
@@ -401,8 +405,9 @@ provider does not approximate.
 
 ### 8.1 What the check found
 
-Observed on the dev workspace (Azure) on 2026-12-16 with a small test App, since deleted. All directory
-calls only read.
+Observed on the dev workspace (Azure) on 2026-12-16 with a small test App. All directory calls only read.
+The App and its source folder in the workspace were deleted after the check, and a listing showed nothing
+left under the test name.
 
 **Main finding. An App cannot list or read other people or groups with the person's forwarded token.**
 The workspace refuses the token because it lacks a scope, and Apps refuses to add that scope. Of the
@@ -474,16 +479,34 @@ refused this person with 403 `This API is disabled for users without admin statu
 
 #### What this means for the design
 
-- **Two risks are real.** An empty list of people can mean "you may not see them". And a group's member list
+- **Two risks were seen, both only with the full token.** An empty list of people can mean "you may not see
+  them". And a group's member list
   can be wrong: six of the seven groups in the account's `Me` had no members when read as groups. All six
   have an external id, so their members are probably kept in the external identity provider.
 - **A group from an account listing is not always safe to store.** Six of those seven groups were missing
   from the workspace's `Me`, which is what the host reads. An entitlement row for one of them would not
   match this person.
+- **The same fact decides how far admission by group (R11) reaches.** The host can use only the groups in the
+  workspace's `Me`. The account's `Me` refuses the forwarded token with 403. A group that is missing from
+  the workspace's `Me` could therefore admit nobody. See the open check below.
 - **Slice 4 stays unbuilt.** Section 4 says that the design comes back to the owner in this case. Nothing
   here changes the credential: there is still no fallback to the service principal.
 - **What would reopen it:** Databricks lets an App ask for `scim`, or a workspace administrator turns out to
   be able to add it.
+
+#### One check still to run, before R11
+
+For the same person, the workspace's `Me` named two groups and the account's `Me` named seven, with one in
+common. Why the other six are missing from the workspace's `Me` is not known. One possible reason is that
+they are not assigned to the workspace.
+
+**The question:** when an account group that a person belongs to is missing from the workspace's `Me`, does
+it appear there once the group is assigned to the workspace? Does that hold both for a group whose members
+were added in Databricks and for one whose members come from the external identity provider?
+
+If yes, the operator must assign every admitting group to the workspace first. If no, R11 cannot admit by
+such groups from `Me`. The check needs somebody who may assign a group to the workspace, and test groups
+made for it. It has not been run.
 
 ## 9. Conformance suite
 
@@ -602,11 +625,13 @@ fields; agent tools that read the directory directly.
 ## 13. Questions for the owner
 
 The owner answered questions 1, 3 and 5 on 2026-12-16 and left 6 to the recommendation. Questions 2 and 4
-were not answered one by one; slice 1 is built as recommended. Question 7 is open.
+were not answered one by one; slice 1 is built as recommended. After the workspace
+check (section 8.1), questions 1 and 7 are back with the owner.
 
 1. **Is the person's forwarded token the only credential on Databricks?** *Answered: yes*, with no
    fallback. If the check shows that the people who manage access cannot read the directory, decide
-   again with that evidence.
+   again with that evidence. *Back with the owner:* the check showed that an App cannot read it with this
+   token (section 8.1). Until the owner decides, the answer stands and slice 4 is not built.
 2. **May `UserIdentity` carry `subject` as well as `id`?** Recommended: yes, and built so. Entitlement rows match on
    the subject, and a wrong value fails silently.
 3. **Should who is in which group be a grant of its own, `members`?** *Answered: yes.* An operator
@@ -621,6 +646,9 @@ were not answered one by one; slice 1 is built as recommended. Question 7 is ope
    `context.person` answers for someone admitted only by a group.
 7. **Who supplies an administrator and a second person for the workspace check?** The login used so far
    cannot create groups. Recommended: name them before slice 3 starts, and share the run with SD-022.
+   *Back with the owner:* the check ran with one person, who is not a workspace administrator. The
+   administrator and the second person are not checked (section 8.1). Decide whether to check them, and
+   who supplies the test groups for the open check there.
 
 ## 14. What building the slices changed here
 
