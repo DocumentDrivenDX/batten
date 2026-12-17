@@ -77,6 +77,7 @@ from ._settings import LocalSettings
 from .graphql import GraphqlExposure, GraphqlOperation
 
 if TYPE_CHECKING:
+    from tether.client import ClientLimits
     from tether.client.postgres import PostgresResources
 
 
@@ -117,6 +118,7 @@ class LocalApplication:
     transfers: Transfers | None = None
     entitlements: Mapping[str, object] | None = None
     agent_schema: str | None = None
+    agent_client_limits: ClientLimits | None = None
 
 
 class LocalRuntime:
@@ -160,7 +162,10 @@ class LocalRuntime:
             None
             if application.agent_schema is None
             else LocalAgentStore(
-                self.tables, application.agent_schema, application.database["schema"]
+                self.tables,
+                application.agent_schema,
+                application.database["schema"],
+                application.agent_client_limits,
             )
         )
         subjects = {
