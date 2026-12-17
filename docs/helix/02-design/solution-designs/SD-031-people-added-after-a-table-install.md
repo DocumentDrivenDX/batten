@@ -114,7 +114,9 @@ the wrong one. That is so today, and no option here changes it, except where it 
 
 - Its event triggers grant three platform roles rights on each new table. The operator names them in the
   tolerated lists. A PostgreSQL event trigger does not fire when a role is created, so creating one
-  adds nothing to those lists. The check in 6.1 saw that too.
+  adds nothing to those lists. This is not one of the results in 6.1. It was seen in an extra run on the
+  same project, with a second role added in the same way: the rights on tables and schemas were the same
+  before and after, and a table upgrade then passed.
 - The rehearsals installed UMF tables with person roles there. They are not a recorded run. The same
   identity can create another role later, with the same statements (6.1).
 - The database can be reached only from inside the workspace, so the operator's commands run as a job
@@ -393,8 +395,10 @@ each group named there must have a group role.
 
 **It was run, and passed.** This was a check of one sequence of statements on a workspace, not a run of the
 feature, which does not exist. It ran on 2026-12-16 on the dev workspace, on a scratch Lakebase project with
-PostgreSQL 18.7, with batten at `27d627a1` and UMF 0.10.21. `tables-migrate --install` had installed the
-table set in an earlier job. Slice 1 no longer waits for it.
+PostgreSQL 18.7, with batten at `27d627a1` and UMF 0.10.21. The table set had been installed
+in an earlier job. Batten's own code for `tables-prepare` and `tables-migrate` ran there, but with the
+admission of the signed release bypassed, so the check says nothing about that step. Slice 1 no longer
+waits for the check.
 
 `<person role>` and `<runtime login>` are those of the installation. `<installed role>` is the role of a
 person in it who is in no group of `memberships`. As the installing identity, in a later job:
@@ -413,7 +417,7 @@ COMMIT;
 | The statements above | They worked, and the transaction committed |
 | The six attributes of `check_p0001` in `pg_roles`: login, superuser, bypass of row security, create database, create role, replication | Six times false |
 | `SELECT pg_has_role('check_p0001', '<person role>', 'USAGE'), pg_has_role('<runtime login>', 'check_p0001', 'SET'), pg_has_role('<runtime login>', 'check_p0001', 'USAGE')` | true, true, false |
-| The rows of `pg_auth_members` that name `check_p0001`, beside those that name `<installed role>` | The same, apart from the role's own name. Both have one row that Lakebase adds by itself: the installing identity is a member with `ADMIN`, without `INHERIT` or `SET`, granted by the platform's superuser |
+| The rows of `pg_auth_members` that name `check_p0001`, beside those that name `<installed role>` | The same, apart from the role's own name. Both have one row that no statement here asked for: the installing identity is a member with `ADMIN`, without `INHERIT` or `SET`, granted by the platform's superuser. PostgreSQL 16 and later adds it for any creator that is not a superuser, so it is not special to Lakebase |
 | As the runtime login: `SET LOCAL ROLE check_p0001`, then `current_user` and a count of a table's rows | `check_p0001`, and 0. The model has no table with an owner rule alone, so the table shows a row to its owner or a reviewer. It held other people's rows, so they were hidden |
 | UMF's `inspect_table_history`, with `check_p0001` added to the person roles | Passed, with the same head digest as before |
 | Batten's table host, started again | It started, and an installed person wrote and read. It ran in a job as the app's login, and no App was deployed |
@@ -423,8 +427,9 @@ COMMIT;
 
 - **The installing identity had many rights.** It had created the project, so it had `CREATEROLE` and
   `BYPASSRLS` and was a member of the platform's superuser role. A weaker one was not tried there, and
-  neither was one other than the identity that installed the tables. On local PostgreSQL 18 the statements,
-  the roles and the `REVOKE`s gave the same results for an identity that had only `CREATEROLE`.
+  neither was one other than the identity that installed the tables. An earlier run by hand on local
+  PostgreSQL 18, which is not a test in this repository, gave the same results for the statements, the
+  roles and the `REVOKE`s with an identity that had only `CREATEROLE`.
 - **No host was running while the role was added.** Each check started a new one. Slice 2 needs a running
   host to notice new roles (5.3), so its test and the run in slice 6 must show that.
 
