@@ -54,13 +54,13 @@ roster is part of the approved environment. So every new person needs a new envi
 redeploy. With admission by group (R11), an administrator adds a person to a workspace group and that
 is all.
 
-The first consumer is UX Builder Studio. Its deployed copy on Databricks Apps is moving its
-records onto a Batten host in the same App. Its records rules name groups:
+The first consumer is an application on Databricks Apps that is moving its records onto a Batten host in
+the same App. Its records rules name groups:
 
-- `group:studio-builders` may build apps and run the organisation;
-- an app may be shared with `group:<name>`, which a person types.
+- `group:editors` may change everything;
+- a record may be shared with `group:<name>`, which a person types.
 
-Today the studio's own server reads each person's groups from `Me` and checks these itself. On
+Today the application's own server reads each person's groups from `Me` and checks these itself. On
 Batten the worker must see them.
 
 ### What main has that this must fit
@@ -147,13 +147,13 @@ The operator turns it on with a new optional `groupNames` in the approved enviro
 | `groupNames` | The worker sees, for the person |
 | --- | --- |
 | absent | no `groups` attribute (today) |
-| `[{"group": "<SCIM id>", "name": "studio-builders"}]` | the id of every group, and the `name` of each listed one. An empty list gives ids alone |
+| `[{"group": "<SCIM id>", "name": "editors"}]` | the id of every group, and the `name` of each listed one. An empty list gives ids alone |
 | `"workspace"` | the id and the display name of every group |
 
 The list form is the one to recommend. It survives renames, keeps the release's rules the same in
 every workspace, and reveals no other group's name. It does reveal the other groups' ids, which are
 numbers. The `workspace` form is for applications whose people name groups by typing them, as the
-studio's sharing does. With it, whoever can rename or create a workspace group can change who a rule
+first consumer's sharing does. With it, whoever can rename or create a workspace group can change who a rule
 names.
 
 Rules:
@@ -189,7 +189,7 @@ display}`, not ids alone.
 
 ```json
 {"identity": {"id": "...", "key": "...", "email": "...", "name": "...", "roles": ["member"],
-              "attributes": {"groups": ["123456789012345", "studio-builders"]}},
+              "attributes": {"groups": ["123456789012345", "editors"]}},
  "now": "..."}
 ```
 
@@ -255,14 +255,20 @@ host's other state, and every instance shares it. `admit` without a stores bindi
   written, the request is refused.
 - At start the host writes the roster's own pins. A roster entry replaces an older pin, because an
   operator approved it. A person who moves from the roster to a group therefore stays pinned.
+- The pin holds no database role. Where a deployment serves UMF tables, a role belongs to a login and a
+  user id together, and is recorded for good beside the tables
+  (SD-031, [#181](https://github.com/DocumentDrivenDX/batten/pull/181)). So a new user id gets another role,
+  whether the operator released the pin or a roster entry replaced it.
 - Nothing removes a pin by itself.
 
-**What the operator does when a login passes to another person:**
+**What the operator does when a login passes to another person**, also when the new person goes on the
+roster:
 
 1. Remove or reassign what the old subject holds: entitlement rows first, then the application's
    records. Only the application knows where those are.
-2. Release the pin with a command, `batten-databricks person-release <login>`. It prints the stored
-   user id and dates, and asks for that id before it deletes the row.
+2. Put the new user id on the roster, or release the pin with
+   `batten-databricks person-release <login>`. The command prints the stored user id and dates, and asks
+   for that id before it deletes the row.
 
 Step 2 is also needed when the same person was removed from the workspace and added again with a new
 id. Whether a workspace does that is not known (SD-028, section 8, question 6).
@@ -394,7 +400,7 @@ ids of the admitting groups they are in. It never has a name.
   Databricks.
 - **Use the mapped name as the group's id everywhere.** Entitlement rows already written with SCIM ids
   would stop matching, and a group nobody mapped would have no id.
-- **The application reads `Me` itself**, as the studio's server does now. The worker can't make
+- **The application reads `Me` itself**, as the first consumer's server does now. The worker can't make
   that call, and each application would repeat the token handling.
 - **Write groups into the roster at deploy time.** They would be stale until the next deploy, and
   removal would not take effect.
@@ -447,7 +453,7 @@ jobs and hosting guides change with them.
 
 ## 7. Questions for the owner
 
-1. **Should the `workspace` form take a prefix, such as `studio-`, so it reveals fewer groups?**
+1. **Should the `workspace` form take a prefix, such as `app-`, so it reveals fewer groups?**
    Recommended: no. An operator who wants to reveal less has the list form. Add a prefix when an
    application with typed names asks for it.
 2. **Should a person admitted by a group leave a lasting record?** Recommended: yes, the pin in 3.4,
@@ -460,9 +466,10 @@ jobs and hosting guides change with them.
    no, not until an application needs it. Each addition is personal data in every call, and another
    value that can change a receipt.
 4. **Should a group admit people to a deployment that serves UMF tables?** Recommended: yes, but as a
-   design of its own, after this one. Something has to create a PostgreSQL role for a person on their
-   first visit, and the running host has no right to do that. Until then a group adds nobody there. On
-   main, not even an upgrade of the tables adds a person after installation, so that design should
-   cover roster people too.
+   design of its own, after this one. SD-031
+   ([#181](https://github.com/DocumentDrivenDX/batten/pull/181)) proposes it: the operator prepares spare
+   PostgreSQL roles, and the host gives one to each new person. Until it is built a group adds nobody
+   there. On main, not even an upgrade of the tables adds a person after installation, so it covers roster
+   people too.
 5. **Should `context.person` get the new code `not_known`?** Recommended: yes. Answering `None` removes
    too much, and `unavailable` looks like an outage, so one such person would fail a whole run.
