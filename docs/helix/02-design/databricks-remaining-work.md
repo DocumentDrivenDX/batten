@@ -84,7 +84,7 @@ Owner is the repository that changes. "Path" says whether the goal waits for it.
 | A graph served by a deployed host; `umf-weft` 0.4.59 to 0.4.62 and `umf-truss` 0.0.58 to 0.1.1 | batten | Not shown; pins lag |
 | `umf-migration-runtime` is attached to the UMF GitHub release, not on PyPI | UMF | Works; an operator downloads it |
 | MCP tool sources | Tether | Deferred |
-| The local host never exits on Ctrl-C while a page is open | batten | In work |
+| Stopping a host while a page is open. The local host now exits on Ctrl-C (#118), and the standalone Databricks host on SIGTERM (#122). A turn that is slow to stop can still meet the platform's kill after 15 seconds | batten | Merged; the fixes were not run on a workspace |
 | The evaluation runner creates the session itself and its setup hook gets no session id; it has no checks for a refused tool, forbidden reply text or citations | batten | Not built; smallest step is to pass the session id to setup |
 | The local host does not provision Tether's store or recover interrupted turns as the deployed host does | batten | Not built; a consumer calls the public store functions itself |
 | The standalone Databricks host cannot start a session about named resources, because it runs no application code; the embedded host can | batten | Not built |
