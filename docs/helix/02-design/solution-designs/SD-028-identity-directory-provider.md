@@ -27,7 +27,8 @@ ddx:
 **Status**: Accepted (owner, 2026-12-16; section 13). Slices 1 and 2 are built: the port, the
 in-memory provider, the conformance suite and the local host, with
 [CONTRACT-036](../contracts/CONTRACT-036-identity-directory.md) as the contract. No Databricks provider
-exists, and nothing has run on a workspace. Section 14 lists what building them changed here.
+exists. The workspace check ran on 2026-12-16 and found that an App cannot read the directory with the
+person's forwarded token (section 8.1). Section 14 lists what building them changed here.
 
 ## 1. Why
 
@@ -170,7 +171,7 @@ its own about who may see whom.
 | Fixture | Each fixture person is declared with a view of `self` or `all`, and `self` is the default. With `self` they see their own identity, also by its id, and their own groups. Every other read is `permission_denied`, the same for an id that exists and one that does not |
 | Databricks | Every read is sent with that person's own token, so the workspace decides. The provider keeps nothing between calls, so one person's answer can never reach another |
 
-Whether the workspace refuses or silently leaves entries out is not known. Section 8 asks.
+The workspace does both: it refuses some reads and answers others with an empty list (section 8.1).
 
 Two other checks run before the directory is asked. The application's operation has its own roles
 (deny by default, CONTRACT-035 rule 7), so the application decides who may open its admin view. The
@@ -361,8 +362,10 @@ serves Python hooks. TypeScript hooks are not admitted on the Databricks host at
 
 ## 8. The Databricks provider: what must be checked
 
-Nothing here is a known fact about a workspace, except that one earlier run saw `Me` list a person's
-own groups with an id and a display name. The public documentation suggests some answers. It does not
+This is the list as it was written before the check. Section 8.1 has what the check found.
+
+Before the check, the only known fact about a workspace was that one earlier run saw `Me` list a
+person's own groups with an id and a display name. The public documentation suggests some answers. It does not
 settle them:
 
 - It lists `iam.access-control:read` and `iam.current-user:read` as the scopes an App gets when it
@@ -395,6 +398,92 @@ exists, the provider returns `subject=None` for everyone, and an application can
 but not people. If the workspace cannot answer one method within
 the bounds, that method raises `unavailable` there and the service inventory lists it as a gap. The
 provider does not approximate.
+
+### 8.1 What the check found
+
+Observed on the dev workspace (Azure) on 2026-12-16 with a small test App, since deleted. All directory
+calls only read.
+
+**Main finding. An App cannot list or read other people or groups with the person's forwarded token.**
+The workspace refuses the token because it lacks a scope, and Apps refuses to add that scope. Of the
+directory reads tried, only `Me` worked. The Databricks provider in section 4 cannot be built on what was
+observed here.
+
+**Who was checked.** One person, who is an account administrator but not a workspace administrator. Two
+tokens were used:
+
+- **The forwarded token**, which is what an App gets. It was read once from a browser sign-in and several
+  times from a command-line call to the App. The results were the same.
+- **The full token**, which is that person's own command-line token with the scope `all-apis`. An App never
+  gets it. It shows what the APIs do once the scope is not in the way.
+
+**Not checked:**
+
+- what a workspace administrator sees, and whether one is offered more scopes;
+- a second person, so also what somebody sees who is no administrator of any kind;
+- groups made for the test. Only groups that already existed were read.
+
+#### The forwarded token
+
+| Read | Answer |
+| --- | --- |
+| `Me` on the workspace (`/api/2.0/preview/scim/v2/Me`) | 200, with the person's id, login, name and groups |
+| Workspace `Users` and `Groups`, as a list or by id, also the person's own id | 403 `Provided OAuth token does not have required scopes: scim` |
+| Account `Me`, `Users` and `Groups` through the workspace host (`/api/2.0/account/scim/v2`) | 403, the same text with `all-apis` |
+| The newer identity API (`/api/2.0/identity/users`, `/groups`) | 403, the same text with `identity` |
+| The account host itself | 400 `Unable to load OAuth Config`, also with the full token |
+
+With no scope selected, the App gets `iam.access-control:read` and `iam.current-user:read`. They do not
+allow reading other people.
+
+**Scopes the App refused.** `scim`, `identity`, `access-management`, `all-apis`, `iam.users:read` and
+`iam.groups:read` each gave `The specified scope scim is not a valid scope`, with its own name in the text.
+
+**Scopes the App accepted.** No administrator was needed: `ai-functions`, `ai-gateway`, `apps`,
+`catalog.catalogs`, `catalog.connections`, `catalog.schemas`, `catalog.tables`, `dashboards.genie`, `files`,
+`files.files`, `genie`, `model-serving`, `postgres`, `sandbox`, `serving.serving-endpoints`, `sql`,
+`vector-search` and `workspace.workspace`. With all 18 set at once, every refusal above stayed the same.
+The API does not list the scopes it offers, so this list comes from trying names and may miss some.
+
+#### The full token
+
+| Read | Workspace API | Account API through the workspace host |
+| --- | --- | --- |
+| List people | **200 with an empty list**, total 0, and no sign that anything was left out | All people in the account |
+| Read one person, also oneself | 403 `... is only accessible by admins.` | 200, without their groups |
+| List groups | 200, with id and display name only | All groups in the account |
+| Read one group | 403 `... is only accessible by admins.` | 200, with members if it has any |
+
+The right-hand column is what an account administrator gets. Others may get less. The newer identity API
+refused this person with 403 `This API is disabled for users without admin status`.
+
+#### The questions
+
+| # | State | Answer |
+| --- | --- | --- |
+| 1 | Answered, except for a workspace administrator | The workspace asks for `scim`. An App cannot ask for it |
+| 2 | Partly | With the forwarded token: a refusal. With the full token, the workspace gives an empty list of people without saying so, and group names |
+| 3 | Partly | Not with the forwarded token. With the full token, only through the account API: members can be read, and a nested group is one entry, not expanded. A person's groups cannot be read from that person's entry, and filtering by member is refused with 400 |
+| 4 | Answered, from the account API | A member has an id, a display name and a reference that tells a person from a group or a service principal. There is no login |
+| 5 | Partly | Where a group was in both the workspace and the account, the id was the same, and it matched `Me`. The two `Me` answers differ: the account's named seven groups and the workspace's two, with one in common |
+| 6 | Partly | For this person the id was the same in both, and the forwarded email equalled the login exactly. Every login in the account was lower case, so letter case is not tested. Removing and adding somebody again was not tried |
+| 7 | Partly | The account API shows people the workspace API does not. It does not accept the forwarded token. Whether a workspace listing shows everyone who can open the App is not known |
+| 8 | Answered for the account API | `startIndex` and `count` page without gaps or repeats. People come in id order. "Contains" ignores case for both people and groups. The account was too small to find a page ceiling: `count=10000` was accepted |
+| 9 | Not answered | About a hundred reads in a row met no limit and showed no rate limit header |
+| 10 | Partly | A group with 73 members was 8 KB. `excludedAttributes=members` leaves them out. Paging of members was not tried |
+
+#### What this means for the design
+
+- **Two risks are real.** An empty list of people can mean "you may not see them". And a group's member list
+  can be wrong: six of the seven groups in the account's `Me` had no members when read as groups. All six
+  have an external id, so their members are probably kept in the external identity provider.
+- **A group from an account listing is not always safe to store.** Six of those seven groups were missing
+  from the workspace's `Me`, which is what the host reads. An entitlement row for one of them would not
+  match this person.
+- **Slice 4 stays unbuilt.** Section 4 says that the design comes back to the owner in this case. Nothing
+  here changes the credential: there is still no fallback to the service principal.
+- **What would reopen it:** Databricks lets an App ask for `scim`, or a workspace administrator turns out to
+  be able to add it.
 
 ## 9. Conformance suite
 
@@ -500,7 +589,7 @@ Databricks does not offer assignments that cannot take effect.
    actors, with the optional `directory: "all"`. Done when an example test writes an entitlement row
    from a found person and a found group, and `decide` follows both.
 3. **The workspace check** in section 8, run by a person on the dev workspace. Its answers go into
-   this record.
+   this record. Run on 2026-12-16, with parts not checked (section 8.1).
 4. **The Databricks provider**, only if slice 3 answers questions 1 to 6. Done when it passes the same
    suite against a fake written from slice 3, and then runs as an App with two people.
 5. **TypeScript hooks on the bundled local host.**
