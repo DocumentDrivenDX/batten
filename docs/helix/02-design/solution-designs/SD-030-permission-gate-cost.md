@@ -35,9 +35,9 @@ that writing the row was most of the 70 ms.
 
 **It is not.** The turn does not wait for that row. It waits for Tether's own journal:
 
-- Tether commits each gate's decision to its session journal before it goes on. That takes 34 round
+- Tether commits each gate's decision to its session journal before it goes on. That takes 33 round
   trips to the database, in two transactions.
-- A gate for a stored message then reads that message, in a third transaction: 41 round trips.
+- A gate for a stored message then reads that message, in a third transaction: 40 round trips.
 - batten's decision takes 0.01 ms. Its audit row is queued and written behind the turn.
 
 So batching audit rows saves almost nothing. Fewer round trips, or fewer gates, save seconds.
@@ -88,11 +88,11 @@ with `fsync` and `synchronous_commit` on, where a round trip takes about 0.01 ms
 | Part | Gate (630 measured) | Gate and message (1,440 measured) | Round trips |
 | --- | --- | --- | --- |
 | batten's policy, with the reused entitlement answer | 0.01 ms | 0.01 ms | 0 |
-| Tether: append the decision to the journal | 1.94 ms [1.74–2.16] | 1.83 ms [1.67–2.05] | 23 |
+| Tether: append the decision to the journal | 1.94 ms [1.74–2.16] | 1.83 ms [1.67–2.05] | 22 |
 | Tether: renew the session's lease | 1.14 ms [1.02–1.30] | 1.11 ms [1.01–1.26] | 11 |
 | Tether: read the message | – | 0.95 ms [0.87–1.07] | 7 |
 | Tether: rebuild the session's view in memory | 0.16 ms | 0.17 ms | 0 |
-| **Whole gate** | **3.48 ms** [3.13–3.90] | **4.40 ms** [4.03–4.90] | **34 / 41** |
+| **Whole gate** | **3.48 ms** [3.13–3.90] | **4.40 ms** [4.03–4.90] | **33 / 40** |
 
 Two costs repeat in each of those transactions:
 
@@ -101,7 +101,7 @@ Two costs repeat in each of those transactions:
 
 Getting a connection is otherwise free. One turn runs its gates in order and never waits for the pool.
 
-**The audit row** takes 0.36 ms [0.31–0.43] and 4 round trips, behind the turn. With no audit table and
+**The audit row** takes 0.36 ms [0.31–0.43] and 5 round trips, behind the turn. With no audit table and
 no audit file at all, the turns took 0.1 s less (section 3.2).
 
 **Other journal commits.** The turn has 19 that are not gates, such as a model attempt or a tool
@@ -143,7 +143,7 @@ not simply add up; section 5 has the combinations.
 | A | Decide read-backs once per turn | 0 s | 0 s | CONTRACT-035 | no |
 | B | One audit row for a batch of read-backs | under 0.1 s | under 0.1 s | CONTRACT-033 | no |
 | C | Do not wait for an allowed read-back's audit row | 0 s | 0 s | none; already so | no |
-| D | Check a pooled connection only after it has been idle | 0.5 s | 0.8 s | none | no |
+| D | Check a pooled connection only after it has been idle | 0.5 s | 1.2 s | none | no |
 | E | Keep a message that was read for the rest of the turn | 0.3 s | 1.5 s | none | no |
 | F | Join text that arrives while a gate runs | 0.3 to 0.8 s | about the same | none | no |
 | G | Tether renews the lease inside the append | 2.0 s | 4.4 s | none | **yes** |
@@ -201,16 +201,24 @@ the lease three times, so it could set the new expiry itself. Tether also renews
 while a turn runs.
 
 **H. Check the schema once per connection.** `DatabaseRoot._transaction` compares the store's tables and
-revision with what it expects in every transaction, although opening the store did so already. *Given up:*
-a schema altered under a running host is noticed later.
+revision with what it expects in every transaction, although opening the store did so already. The same
+check (`schema.inspect`) also compares the store's identity (`namespace`), the server's durability
+settings (`fsync`, `full_page_writes`, `synchronous_commit`) and its version. *Given up:* a change to
+any of these under a running host is noticed later: a schema altered or replaced, a durability setting
+turned off, or a server upgraded.
 
-**I. One gate for one read-back.** A model step loads the whole session three times and asks a gate before each
-message. It could ask one before each load, read the messages with one query, and record one entry that names how many
-messages it covers and the first and last position. The gates of a turn then no longer grow with the
-conversation: about 55 in each of the three questions, where there are 78, 138 and 198 now.
+**I. One gate for one read-back.** A model step loads the whole session three times and asks a gate
+before each message. The gate is in `Governance.read` (`engine/governance.py`), which loads one message.
+Three loops call it for each message: `Governance.messages` beside it, `capture`
+(`engine/context/sources.py`) for a model step, and `visible_messages` (`engine/run.py`) for the turn's
+own messages at its end. They could ask one gate before each load, read the messages with one query,
+and record one entry that names how many messages it covers and the first and last position. The gates
+of a turn then no longer grow with the conversation: about 55 in each of the three questions, where
+there are 78, 138 and 198 now.
 
 - *Given up:* a separate record for each message read, and the chance to stop between two messages of
-  one load. Tether asks `read_session` again right after a load, before anything is sent to the model.
+  one load. After each load in a model step Tether asks another gate before anything is sent to the model.
+  After the load that collects the turn's own messages at its end it asks none.
 - *Rules:* a refusal still ends the turn and is never reused. No sentence of CONTRACT-033 or
   CONTRACT-035 changes, because batten would still record every gate Tether asks. But one row would then stand for
   several messages, so the owner should agree to it (question 1).
@@ -254,7 +262,7 @@ trips so that section 3.2 need not stay an estimate.
 1. **May one recorded check stand for one read-back of the session, with the number of messages and
    their range, in place of one check for each message?** Recommended: yes. The same question about the same
    session is asked up to 187 times in one turn, and the repeats tell a reader nothing new. Access is
-   still checked before each load and again after it.
+   still checked before each load, and again after each load in a model step.
 2. **Should batten ask Tether for G, H and I?** Recommended: yes, as separate requests, G and H first. Most of
    the saving is there, and batten cannot get it alone.
 3. **Should batten build D and F now, without waiting?** Recommended: yes. They save less, but they help
