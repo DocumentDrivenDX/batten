@@ -119,3 +119,25 @@ async def test_a_close_records_the_turn_then_closes_its_store_then_postgresql(
             await local.aclose()
     assert closed == ["tables", "observations"]
     assert await stop_reason(tmp_path, session, turn) == "cancelled"
+
+
+async def test_an_open_that_fails_after_the_store_is_open_closes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await desk(tmp_path).initialize()
+    local = desk(tmp_path)
+    closed: list[list[str]] = []
+
+    class Failing:
+        async def prepare(self) -> None:
+            assert local.agent_store is not None
+            closed.append(watched(local, local.agent_store, monkeypatch))
+            raise RuntimeError("fabricated storage failure")
+
+        async def aclose(self) -> None:
+            pass
+
+    monkeypatch.setattr(local, "_storage_providers", lambda: (Failing(),))
+    with pytest.raises(RuntimeError, match="fabricated storage failure"):
+        await local.open()
+    assert closed == [["tables", "observations"]]
