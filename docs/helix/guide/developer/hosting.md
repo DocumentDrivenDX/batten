@@ -868,7 +868,7 @@ extension does not stop the host. A grant to a role that is not named does: a ru
 no host starts.
 
 This is tested on local PostgreSQL 18 with the platform's functions, roles and extension imitated, and
-[rehearsed on Lakebase](#install-umf-tables). A recorded workspace run remains.
+[rehearsed on Lakebase](#two-orders-on-lakebase). A recorded workspace run remains.
 
 ### Run an application's own operations
 
