@@ -1,4 +1,4 @@
-"""Close steps that all run, whichever of them fail."""
+"""Close steps that all run when one of them fails, but not when the close is cancelled."""
 
 from __future__ import annotations
 
@@ -8,7 +8,10 @@ from types import TracebackType
 
 class Closing:
     """Leaving the `with` block raises the first error of the steps it ran. A later one is a note
-    on that error. An error of the block itself is raised instead, with the first as its cause."""
+    on that error. An error of the block itself is raised instead, with the first as its cause.
+
+    A cancellation, KeyboardInterrupt or SystemExit is not a failed step: it ends the block at
+    once, so a caller can bound a close that hangs."""
 
     def __init__(self) -> None:
         self._first: BaseException | None = None
@@ -17,7 +20,7 @@ class Closing:
         for step in steps:
             try:
                 await step()
-            except BaseException as error:
+            except Exception as error:
                 if self._first is None:
                     self._first = error
                 else:
