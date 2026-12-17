@@ -25,7 +25,7 @@ designed but not built. Nothing here is a claim about the current release.
   tables, so relational and ontology data stay separate stores.
 - **Truss graph storage.** The Truss store (`batten.truss.graph`) and the Databricks host binding are built against Truss's graph interface (DocumentDrivenDX/truss#69). The `truss` extra of `novirhyza-batten-local` declares `umf-truss==0.0.58` with `umf-weft==0.4.59` (0.4.57 is refused by Truss); the dev group pins the pair and the native CI job runs the Truss graph tests. On Lakebase (PostgreSQL 18.7) Truss's install is refused with `third_party_grant` for the platform roles Lakebase's event triggers grant to; `provision_graph(tolerate_lakebase_platform_grantees=True)` (off by default; accepts exactly the four platform roles; trade-off in the graph guide) installs it, and `scripts/workspace_graph.py` (2026-12-10) ran provisioning, graph operations and the Databricks binding as a non-owner role there. Not built or shown: a deployed host serving a graph, an App service principal as the runtime role, an idempotent re-provision (a second call is refused with `already_installed`).
 - **Tether agent execution, remaining work.** `batten.tether` (wheel `novirhyza-batten-tether`,
-  Tether 0.4.0) ships SD-010 slices 1 to 3 and the API half of slice 4: agent model calls through
+  Tether 0.4.1) ships SD-010 slices 1 to 3 and the API half of slice 4: agent model calls through
   a declared alias, declared operations as Tether tools, agent sessions with workflow states,
   policy composition, Tether's PostgreSQL store with restart recovery on both hosts, and Tether's web API
   mounted behind the local host's gate, the desk's assistant page, and the evaluation runner over
@@ -40,9 +40,10 @@ designed but not built. Nothing here is a claim about the current release.
 - **Faster agent turns, remaining work.** On a remote database a turn spends seconds on its permission gates,
   each of which Tether commits to its journal.
   [SD-030](docs/helix/02-design/solution-designs/SD-030-permission-gate-cost.md) measures where the time
-  goes. Its two changes in Batten are built and not run on a workspace; its three requests to Tether
+  goes. Its two changes in Batten and its three requests to Tether
   ([#113](https://github.com/DocumentDrivenDX/tether/issues/113), [#114](https://github.com/DocumentDrivenDX/tether/issues/114),
-  [#115](https://github.com/DocumentDrivenDX/tether/issues/115)) are filed and not built.
+  [#115](https://github.com/DocumentDrivenDX/tether/issues/115), in Tether 0.4.1) are built. None has been
+  measured on a workspace.
 - **Arras discovery and validation module.** A proposed `batten.arras`: ontology validation plus the graph discovery that CONTRACT-009, CONTRACT-004 and ADR-013 expect a host to select. The ontology adapters ship (above); this module does not, and service-binding discovery through Arras is not built. Depends on Arras and the service catalog.
 - **MCP tools.** A proposed `batten.mcp`: operation-derived tools and resources with a local stdio transport. Depends on the operation contracts and the MCP SDK; the model gap on model-started writes depends on it.
 - **UMF validation.** A proposed `batten.umf`: native validation of application, module and UI UMF documents and projection of their metadata (CONTRACT-003). Service binding and platform assets check digests only.

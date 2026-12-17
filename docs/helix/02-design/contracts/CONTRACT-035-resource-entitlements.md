@@ -300,10 +300,9 @@ at every gate.
 What the stream records is in [CONTRACT-033](CONTRACT-033-agent-sessions.md#audit).
 
 **One gate for one read-back.** "Every gate" means every gate Tether asks, not every message read.
-Tether may ask one `read_session` gate for one load of the session's stored messages, and record it
-with their number and their first and last position (owner, 2026-12-17). *Not built:* Tether 0.4.0 asks
-one gate for each message, until [tether #115](https://github.com/DocumentDrivenDX/tether/issues/115) is
-released and pinned. The gate decides the held scope as any other does, under the reuse rules above,
+Tether asks one `read_session` gate for one load of the session's stored messages, and records it
+with their number and their first and last position (owner, 2026-12-17; Tether 0.4.1,
+[tether #115](https://github.com/DocumentDrivenDX/tether/issues/115)). The gate decides the held scope as any other does, under the reuse rules above,
 and a refusal or `entitlement_unavailable` refuses the whole load. A row revoked during a load is
 noticed at the first gate after it that may not reuse an earlier answer. The other conditions are in
 [CONTRACT-033](CONTRACT-033-agent-sessions.md#audit).

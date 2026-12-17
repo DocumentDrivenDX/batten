@@ -20,12 +20,13 @@ ddx:
 
 # SD-030: The cost of an agent turn's permission gates
 
-**Status**: Options D and F are built. The owner agreed to G, H and I on 2026-12-17, and they are
-requested from Tether: [#113](https://github.com/DocumentDrivenDX/tether/issues/113) (G),
+**Status**: Options D and F are built. The owner agreed to G, H and I on 2026-12-17. Tether 0.4.1 has
+them, and batten pins it: [#113](https://github.com/DocumentDrivenDX/tether/issues/113) (G),
 [#114](https://github.com/DocumentDrivenDX/tether/issues/114) (H) and
-[#115](https://github.com/DocumentDrivenDX/tether/issues/115) (I). None is built. Batten's code and
-tests for I follow when Tether releases it and the pin moves. Until then the gates and the audit rows
-are unchanged. A, B and E are not built, and C is how it already works. "Today" and the counts below are from before D and F. The measurements ran on local PostgreSQL 18 with a scripted model. The figures for Lakebase are estimates and say so.
+[#115](https://github.com/DocumentDrivenDX/tether/issues/115) (I). H is the smaller form of section
+4.3: one statement in each transaction in place of three, so Tether's rule is unchanged. The row of a
+read-back carries the number of messages and their positions. The result is not yet measured on Lakebase.
+A, B and E are not built, and C is how it already works. "Today" and the counts below are from before D and F. The measurements ran on local PostgreSQL 18 with a scripted model. The figures for Lakebase are estimates and say so.
 
 ## 1. Why
 
@@ -204,7 +205,7 @@ refuse its own write (`projection_publish_missing`).
 
 ### 4.3 What needs Tether
 
-These would be requests to Tether's maintainers. Tether's main branch has no change here since 0.4.0.
+These were requests to Tether's maintainers. All three are in Tether 0.4.1, H in its smaller form.
 
 **G. Renew the lease inside the append.** `TurnHandle._append` commits the entries and then renews the
 lease in a second transaction of 11 round trips. The append already updates the session's row and checks
