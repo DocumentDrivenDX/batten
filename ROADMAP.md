@@ -77,8 +77,8 @@ designed but not built. Nothing here is a claim about the current release.
   host and a general identity provider are not built.
   [SD-022](docs/helix/02-design/solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md)
   proposes passing the verified person's groups to a prepared worker as
-  `identity.attributes.groups` (names the operator maps, or workspace display names), and
-  admission by group (R11). Not built.
+  `identity.attributes.groups` (their ids, and the names the operator allows), and admission by
+  group (R11) for deployments with a prepared worker. Proposed, not built.
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current
   person, other people and groups, an in-memory provider that the local host fills from its own people
   and groups, and a conformance suite for every provider (CONTRACT-036, slices 1 and 2 of

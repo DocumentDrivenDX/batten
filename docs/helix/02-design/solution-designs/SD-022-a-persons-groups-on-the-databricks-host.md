@@ -12,7 +12,15 @@ ddx:
       kind: informed_by
     - id: CONTRACT-015
       kind: informed_by
+    - id: CONTRACT-021
+      kind: informed_by
+    - id: CONTRACT-033
+      kind: informed_by
     - id: CONTRACT-035
+      kind: informed_by
+    - id: CONTRACT-036
+      kind: informed_by
+    - id: SD-028
       kind: informed_by
     - id: batten.databricks-remaining-work
       kind: informed_by
@@ -20,25 +28,29 @@ ddx:
 
 # SD-022: A person's groups for a prepared worker, and admission by group, on the Databricks host
 
-**Status**: Proposed. Nothing in it is built. It adds to the group claims of CONTRACT-001 and
-covers R11 of the [remaining-work record](../databricks-remaining-work.md).
+**Status**: Proposed. Nothing in it is built. It adds to the group claims of
+[CONTRACT-001](../contracts/CONTRACT-001-public-host-api.md) and covers R11 of the
+[remaining-work record](../databricks-remaining-work.md). It was first proposed in
+[#155](https://github.com/DocumentDrivenDX/batten/pull/155). This text revises that proposal against
+main at `27d627a1`.
 
 ## 1. Why
 
 A prepared worker decides its rules from the identity the host passes it. The UMF engine reads
 `user.groups` from `identity.attributes`. On the local host, the prepared manifest's actors carry
 those attributes, fixed at build time. On the Databricks host, `HostedWorkerPostgres` passes
-only the roster entry: `{id, key, email, name, roles}`. There are no attributes, so every rule
+only the person's entry: `{id, key, email, name, roles}`. There are no attributes, so every rule
 that names a group is false there.
 
 The host already reads the groups. In `token` mode, `WorkspaceMe` asks the workspace's SCIM `Me`
 with the person's own token. The host keeps the group ids beside its verification cache, for 60
-seconds. They drive `groupRoles` (#62) and entitlements (CONTRACT-035). They never reach the
-worker.
+seconds. They drive `groupRoles` (#62) and entitlements
+([CONTRACT-035](../contracts/CONTRACT-035-resource-entitlements.md)). They never reach the worker.
 
-A group also admits nobody. `groupRoles` gives roles only to people already on the roster. Group
-admission is R11 in the remaining-work record: recommended, not started, and covered by no pull
-request.
+A group also admits nobody. `groupRoles` gives roles only to people already on the roster, and the
+roster is part of the approved environment. So every new person needs a new environment and a
+redeploy. With admission by group (R11), an administrator adds a person to a workspace group and that
+is all.
 
 The first consumer is UX Builder Studio. Its deployed copy on Databricks Apps is moving its
 records onto a Batten host in the same App. Its records rules name groups:
@@ -47,70 +59,129 @@ records onto a Batten host in the same App. Its records rules name groups:
 - an app may be shared with `group:<name>`, which a person types.
 
 Today the studio's own server reads each person's groups from `Me` and checks these itself. On
-Batten the worker must see them. Listing every builder on the roster by hand also defeats the
-point of the group.
+Batten the worker must see them.
+
+### What main has that this must fit
+
+- **A directory.** `batten.directory` ([CONTRACT-036](../contracts/CONTRACT-036-identity-directory.md),
+  [SD-028](SD-028-identity-directory-provider.md)) lets an application name people and groups. It
+  admits nobody. The local host has a provider; Databricks has none.
+- **Groups on the local host.** `memberships`, or a fixture actor's `groups`, answer both entitlements
+  and the directory. There a group's id and its name are one value.
+- **A job's question about a person.** `context.person(subject)` (#144, #160) is merged. `None` means
+  "not admitted", and "no answer" is an error that must never be read as `None`
+  ([CONTRACT-021](../contracts/CONTRACT-021-background-runs.md) rule 5). On Databricks `PinnedRoster`
+  answers from the roster alone.
+
+### What a workspace showed
+
+A check on the dev workspace on 2026-12-16 and 17 observed the following. It is not recorded in a
+pull request yet.
+
+- The token an App forwards can read the person's own `Me`. With any scope an App accepts, it can
+  read nothing about other people or other groups.
+- The forwarded email equals the workspace login exactly.
+
+Admission by group needs only the person's own groups, from `Me`. So it needs no scope beyond what
+`token` mode already uses, and no right to read the directory. The second observation supports
+comparing the two values exactly, as the host does now, with no change of letter case.
+
+Not known: whether `Me` lists nested groups (documented, not observed), whether it reports `active`,
+how long the workspace takes to show a change of membership, and how often it lets one person call
+`Me`.
 
 ## 2. What does not change
 
 - Groups are read only in `token` mode, from `Me` with the person's own token. A header such as
-  `X-Forwarded-Groups` is never read.
+  `X-Forwarded-Groups` is never read. The service principal never reads them.
 - `groupRoles`, keyed by SCIM id, works as it does now. So does the entitlements read.
-- Groups are re-read with the verification, every 60 seconds. A failed read refuses the request.
+- Every request needs a verification at most 60 seconds old. A failed read refuses the request.
 - With neither new setting, nothing changes: no `groups` attribute and no admission by group.
-- A batch actor has no groups. A job's question about a person (#144) still answers from the
-  pinned roster.
+- The roster wins. A person on it is decided by their entry, and groups only add roles.
+- A batch actor has no groups.
 
 ## 3. Design
 
-### 3.1 Which names the worker sees
+### 3.1 Which groups the worker sees
 
-`Me` gives each group as `{value, display}`: a SCIM id and a display name. Neither suits every
-application on its own:
+`Me` gives each group as `{value, display}`: a SCIM id and a display name. An application needs each
+of them for something different:
 
-- **SCIM ids** don't change when a group is renamed. But they mean nothing to whoever writes the
-  rules, and they differ between workspaces.
-- **Display names** are what people type. But an administrator can rename a group, which changes
-  who a rule names. Passing all of them also tells the application about every group the person
-  is in.
+- **The id** is what Batten stores and compares. An entitlement row for a group holds it
+  (CONTRACT-035), and `GroupIdentity.id` in the directory is the same value (CONTRACT-036). It does
+  not change when a group is renamed.
+- **A name** is what a release's rules and people who type can use. An id differs per workspace and
+  means nothing to them.
 
-So the operator chooses, with a new optional `groupNames` in the approved environment:
+Locally the two are one value. If the Databricks worker saw only names, an application that stores
+`GroupIdentity.id` and compares it with `user.groups` would work locally and fail on Databricks.
 
-| `groupNames` | The worker sees |
+**So `user.groups` holds the ids, and the names the operator allows, in one sorted list without
+duplicates.** On both hosts, a stored id matches, and so does a name the release's rules use.
+
+The operator turns it on with a new optional `groupNames` in the approved environment:
+
+| `groupNames` | The worker sees, for the person |
 | --- | --- |
 | absent | no `groups` attribute (today) |
-| `[{"group": "<SCIM id>", "name": "studio-builders"}]` | the `name` of each listed group the person is in. Other groups are not passed |
-| `"workspace"` | the display name of every group `Me` reports for the person |
+| `[{"group": "<SCIM id>", "name": "studio-builders"}]` | the id of every group, and the `name` of each listed one. An empty list gives ids alone |
+| `"workspace"` | the id and the display name of every group |
 
-The list form is the default to recommend. It survives renames, keeps the release's rules the
-same in every workspace, and reveals no other group. The `workspace` form is for applications
-whose people name groups by typing them, as the studio's sharing does.
+The list form is the one to recommend. It survives renames, keeps the release's rules the same in
+every workspace, and reveals no other group's name. It does reveal the other groups' ids, which are
+numbers. The `workspace` form is for applications whose people name groups by typing them, as the
+studio's sharing does. With it, whoever can rename or create a workspace group can change who a rule
+names.
 
-Rules for each form:
+Rules:
 
-- **List form.** A `name` is a slug of up to 64 characters. Ids and names are each unique. An id
-  is the same digit string `groupRoles` takes.
-- **`workspace` form.** A display name must be printable and at most 256 bytes; any other is
-  left out and counted in audit. More than 1,000 groups is a failed read.
+- **List form.** A `name` is a slug of up to 64 characters that starts with a letter, so it can never
+  equal an id. Ids and names are each unique. An id is the same digit string `groupRoles` takes.
+- **`workspace` form.** A display name must be printable and at most 256 bytes, and must not be all
+  digits. Any other is left out, and its id still passes.
+- More than 1,000 groups is a failed read, as is an answer over the 64 KiB that `WorkspaceMe` allows.
+
+**What an application stores.** Always the id:
+
+| It wants to | It uses |
+| --- | --- |
+| Give a group access to a resource | An entitlement row with `GroupIdentity.id`. The host decides it, and the worker needs no group at all |
+| Keep a group in a record and compare it in a rule | `GroupIdentity.id`, against `user.groups` |
+| Name a fixed group in the release's rules | The mapped `name` |
+| Let a person type a group's name | The `workspace` form. The name stays in the application's own rules and is never put in an entitlement row |
+
+One difference between the hosts remains. Locally a name put in an entitlement row works, because it
+is also the id. On Databricks it matches nobody. An application's tests should use local groups whose
+ids do not look like names, for example `g-1`.
+
+On Databricks an application can learn only the ids of the person's own groups, because the forwarded
+token shows no others. An operator supplies any other id.
 
 `WorkspaceMe` keeps the display names it already receives. The verification cache holds `{id:
 display}`, not ids alone.
 
 ### 3.2 Passing them to the worker
 
-`HostedWorkerPostgres._identity_input` adds `attributes.groups`, a sorted list, when
-`groupNames` is set:
+`HostedWorkerPostgres._identity_input` adds `attributes.groups` when `groupNames` is set:
 
 ```json
-{"identity": {"id": "...", "key": "...", "email": "...", "name": "...",
-              "roles": ["member"], "attributes": {"groups": ["studio-builders"]}},
+{"identity": {"id": "...", "key": "...", "email": "...", "name": "...", "roles": ["member"],
+              "attributes": {"groups": ["123456789012345", "studio-builders"]}},
  "now": "..."}
 ```
 
-- The groups are the ones read for this request's verification, so the rule and the roles agree.
-- The receipt identity adds the groups, as it already does the roles. A retry after a group
-  change is a different identity, and is told so.
+- The groups are the ones last read for this person, so the rule and the roles agree.
 - The snapshot operation gets the same identity, so what a person sees follows their groups.
 - A batch actor gets `"groups": []`.
+- **The receipt identity adds the same list**, as it already does the roles. A retry with the same key
+  after the list changed is refused as `invocation_conflict`, and the first outcome cannot be looked
+  up with that key. The list has every id, so joining or leaving **any** group does this, also one
+  that no rule names. In the `workspace` form a rename does it too. This is accepted: it can only
+  refuse, and only a retry that spans the change.
+
+On the local host, entitlements and the directory read an actor's `groups`, and the worker's rules
+read its `attributes.groups`. Slice 1 refuses a fixture actor that declares both with different
+values, so a local test cannot pass on a disagreement.
 
 ### 3.3 Admission by group (R11)
 
@@ -118,70 +189,228 @@ A `groupRoles` entry may also say `"admit": true`. A person who is not on the ro
 admitted when:
 
 1. the deployment is in `token` mode (start is refused otherwise);
-2. the forwarded email and user id agree with `Me`'s answer to the forwarded token, as for a
-   roster person;
-3. their groups, read now, include an admitting group.
+2. the forwarded email and user id have the form a roster entry must have, and agree with `Me`'s
+   answer to the forwarded token. An answer that says `active: false` is refused;
+3. their user id is not on the roster under another login. If it is, they are refused as `mismatch`,
+   and the operator corrects the entry;
+4. their groups, as read now, include an admitting group;
+5. their login is not pinned to somebody else (3.4).
 
 Such a person:
 
 - gets the roles their groups grant, and nothing from the roster;
-- has subject `user:<email>`, session the forwarded user id, and key the workspace user id, which
-  stays the same on every visit;
-- stays admitted only while a fresh read keeps them in an admitting group. Removal from the group
-  takes effect within the 60-second window.
+- has subject `user:<email>` and session the forwarded user id, as a roster person has;
+- has key `workspace-user:<workspace user id>`, which is the same on every visit. A roster entry may
+  use a key with that prefix only for its own user id, and start is refused otherwise. So the two can
+  never collide, and an operator who later puts the person on the roster can keep their key.
 
 `access.use` may then be empty, which the host refuses today. The App's own permissions in the
 workspace still decide who reaches the App at all. This is a second check, not a replacement.
 
-The worker's `principals` become a view: the roster, plus people admitted by group whose
-verification is still fresh. A call from anyone else is refused before the worker runs.
+**Who can add people.** Anyone who can change the membership of an admitting group. The operator
+chooses the group, and should choose one whose managers may decide that.
 
-### 3.4 Refusals and audit
+**Only with a prepared worker.** A deployment that serves UMF tables is refused at start when a group
+admits. There, each person needs a PostgreSQL role of their own. The people and their roles are given
+when the tables are installed, and an upgrade keeps the same list. A person admitted by a group would
+pass the gate and then fail at every read. That includes every release that declares its own operations. Question 4 asks what to do about it.
+
+### 3.4 What pins a person
+
+The subject is made from the login, and entitlement rows and the application's records hold the
+subject. If a login passes to another person in an admitting group, that person would match the first
+one's rows. The roster pins a user id for each login and so refuses them. A group pins nothing.
+
+**So the host keeps a pin: one row for each application and subject, with the workspace user id, and
+when that person was first and last admitted.** It is in the stores schema (ADR-021), beside the
+host's other state, and every instance shares it. `admit` without a stores binding refuses the start.
+
+- The pin is checked and `last admitted` is written in one statement, at each read of `Me` that
+  admits. The first visit creates the row.
+- A different user id for a pinned login is refused as `mismatch`. If the row cannot be read or
+  written, the request is refused.
+- At start the host writes the roster's own pins. A roster entry replaces an older pin, because an
+  operator approved it. A person who moves from the roster to a group therefore stays pinned.
+- Nothing removes a pin by itself.
+
+**What the operator does when a login passes to another person:**
+
+1. Remove or reassign what the old subject holds: entitlement rows first, then the application's
+   records. Only the application knows where those are.
+2. Release the pin with a command, `batten-databricks person-release <login>`. It prints the stored
+   user id and dates, and asks for that id before it deletes the row.
+
+Step 2 is also needed when the same person was removed from the workspace and added again with a new
+id. Whether a workspace does that is not known (SD-028, section 8, question 6).
+
+**What a pin does not cover.** A login that was given access and never signed in has no pin. If it
+passes to somebody else first, that person gets the access. An application should store the
+directory `id` beside the `subject`, as SD-028 says, and show when they differ. Not reusing logins
+avoids all of this.
+
+### 3.5 How long an admission lasts
+
+An admission is worth one read of `Me`, for 60 seconds. Today only a new request reads again. An
+agent turn or a followed stream can last much longer, and for a person off the roster there would be
+no entry left to check.
+
+**`identities.check` reads again when the last read is too old, with the token the request or the turn
+still holds.** The host already holds it: to the end of the response for a request or a stream, and for
+a turn through `TokenVault.lend`. It is held at most 900 seconds by default, and never past its own
+expiry. It is the same `verified` call the gate makes, so the same rules, pin and audit apply. With
+no token, or a failed read, a person off the roster is refused.
+
+| What outlives 60 seconds | What happens to a person admitted by a group |
+| --- | --- |
+| **An ordinary call** | The host checks again after the provider answers. It reads again if needed. If that is refused, a change reads `uncertain` with `authority_revoked`, as for any lost authority today |
+| **An agent turn** | The next check reads again, and the turn goes on. If the person has left the group, the first gate after the 60 seconds is refused and the turn ends. When the token is gone the turn can go on for up to 60 seconds, and then ends the same way. The person sends again in a new request |
+| **A followed session stream** | The same. Each event still has its one required row. The stream ends in Tether's ordinary way, with no `stream_failed`, and the page opens it again with a new request |
+| **A background run** | Nothing. It acts as the application's batch identity and not as the person who started it (CONTRACT-021 rule 2). It ends as it would have |
+
+Three details make this true:
+
+- **The agent policy must ask.** Today a read gate asks the ledger, entitlements and the application's
+  hook, and never whether the person is still admitted. For a fixed roster that was enough. With a
+  group, someone who left would keep reading an open stream. `BattenPolicy` therefore gets one more
+  check, ahead of the others at every gate: is this person still admitted? A batch actor is not asked
+  about. Within 60 seconds it reads memory only. A refusal is `policy_denied`.
+- **The worker keeps the entry a little longer.** Its `principals` become a view: the roster, plus
+  people admitted by a group. An entry stays in the view for one more window after it stops admitting,
+  as the groups for entitlements do now. `_accepts` then never refuses a call that `check` has just
+  allowed. The view admits nobody by itself.
+- **A roster person benefits too.** The roles a group grants them lapse after 60 seconds in a long turn
+  today. The same second read keeps them. If it fails they keep their roster roles only.
+
+### 3.6 What a job can know
+
+A job has no person's token, and nobody else may read a person's groups. So a job cannot know whether
+somebody off the roster is in an admitting group. The pin says that a person was admitted once, and
+when. It does not say that they still would be.
+
+On a deployment where a group admits, `context.person(subject)` answers:
+
+| The subject | Answer |
+| --- | --- |
+| On the roster | `Person`, with `roles_complete` false, as today |
+| `user:<email>`, not on the roster | `PeopleError("not_known")`, whether or not they have a pin |
+| Anything else, such as the service principal | `None`, as today |
+
+- `not_known` is a new code. `unavailable` would be true but unhelpful: that one may pass, and a job
+  should fail on it. `not_known` stays the same however often the job asks. Neither means "not
+  admitted".
+- Where no group admits, nothing changes, and `None` still means "not admitted". The local host has
+  no admission by group, so it never answers `not_known`.
+- The App and its jobs must run with the same approved environment. A job pinned to an older one,
+  without `admit`, would still answer `None`.
+
+**What a job should do with it:** skip that person and leave their access alone. That is safe. Access
+held by someone who has left the group has no effect, because they cannot sign in, and the pin keeps
+anybody else from using it, within the limits of 3.4. A job that removes access on `None` alone removes nobody who can still
+sign in.
+
+### 3.7 Refusals and audit
 
 | Condition | Answer | Audit reason |
 | --- | --- | --- |
 | `groupNames` or `admit` without `token` verification | start refused | none |
-| Malformed `groupNames` (an id not digits, a duplicate, a bad name) | start refused | none |
-| Group read failed | `403 denied` (`unverified`, as today) | `group_read_failed` |
+| Malformed `groupNames` or `admit`, or a roster key with another person's prefix | start refused | none |
+| `admit` without a stores binding, or with UMF tables | start refused | none |
+| `Me` could not be read, or does not agree with the headers | `403 denied` | `unverified`, as today |
 | Off the roster and in no admitting group | `403 denied` | `no_admitting_group` |
+| The login is pinned to another user id, or the user id is on the roster under another login | `403 denied` | `mismatch`, as today |
+| The pin could not be read or written | `403 denied` | `pin_unavailable` |
 
-The gate's answer stays uniform. The reason goes only to audit. An admission records whether it
-came from the roster or from a group, and which group id. It never records the display names.
+- The gate's answer stays uniform. The reason goes only to audit, at most ten times a minute each.
+- **There is no separate reason for a failed group read.** One answer from `Me` holds both who the
+  person is and their groups, and it is taken whole or not at all. `unverified` stays the reason for
+  everyone, on the roster or off it.
+- Where no group admits, a person off the roster is still `unknown`, and `Me` is not asked.
+
+**An admission by a group writes one row, `identity:admitted`**, with the person as the actor and the
+ids of the admitting groups they are in. It never has a name.
+
+- It is required. Nothing else records why somebody who is in no approved document got in. If it
+  cannot be written, they are refused.
+- It is written once for each read of `Me` that admits, not for each request. That is about once a
+  minute for a person who is active, for each of their tokens and each instance. A stream or turn that
+  reads again adds one.
+- A roster person has no such row. The approved environment is the record.
 
 ## 4. What it doesn't do
 
-- Groups on the local host. SD-013 asks whether its shared sign-in should carry them; local
-  actors keep the attributes the manifest gives them.
-- Groups beyond what `Me` reports, such as account-level or Entra groups.
-- Groups for jobs, or for a job's question about a person.
+- Admission by group on the local host, or with UMF tables.
+- Groups in a shared local sign-in, which SD-013 ([#134](https://github.com/DocumentDrivenDX/batten/pull/134))
+  asks about.
+- Groups beyond what `Me` reports, such as Entra groups.
+- Groups for jobs. A job can be told that the host does not know, and no more.
+- A list of who is admitted by a group. The host cannot read a group's members.
 - Group names in governed data, egress or model calls. Those already run as the person.
 
 ## 5. Alternatives considered
 
 - **Pass SCIM ids only.** Rules would carry ids that differ per workspace, and people can't type
   them.
-- **Always pass display names.** This has a rename hazard and reveals every group, and the
-  operator gets no choice.
+- **Pass names only**, as first proposed. A stored group would then match locally and not on
+  Databricks.
+- **Use the mapped name as the group's id everywhere.** Entitlement rows already written with SCIM ids
+  would stop matching, and a group nobody mapped would have no id.
 - **The application reads `Me` itself**, as the studio's server does now. The worker can't make
   that call, and each application would repeat the token handling.
 - **Write groups into the roster at deploy time.** They would be stale until the next deploy, and
   removal would not take effect.
+- **Put the user id in the subject** of people admitted by a group. A reused login would then be
+  harmless without a pin. But one person would have two subjects, one by roster and one by group, and
+  rows written for one would miss the other.
+- **Let a job ask the workspace as the service principal.** It would need the right to read every
+  group, which SD-028 decided against for the directory.
+- **Keep a person admitted until their turn or stream ends.** Leaving the group would then take effect
+  up to 15 minutes late.
 
 ## 6. Slices
 
-1. `groupNames` and `attributes.groups` for the hosted worker, with receipts. Tests with a fake
-   verifier: a listed group passes its name; an unlisted one passes nothing; `workspace` passes
-   display names; a batch actor gets an empty list; a failed read refuses; a removal takes effect
-   within the window.
-2. Admission by group (R11). Tests: a person in an admitting group and off the roster is admitted
-   in `token` mode only; a failed group read refuses; leaving the group ends access within the
-   window; the roles come from the group alone.
-3. A workspace run with `scripts/workspace_groups.py`, extended for both slices. Its
-   `--own-group` form covers a login that can't create groups.
+Slices 1 to 3 use a fake verifier and local PostgreSQL, and do not wait for the workspace run.
 
-## 7. Open questions
+1. **Groups for the worker.** `groupNames`, `attributes.groups` and receipts. Tests: a stored id
+   matches on both hosts; a listed group also passes its name; an unlisted one passes its id alone;
+   `workspace` passes display names; a batch actor gets an empty list; a failed read refuses; a
+   retry after any group change is `invocation_conflict`.
+2. **Admission by group (R11)**, with the pin, the audit row, the second read in `check` and
+   `not_known`. They ship together, because admission without the pin or with today's `None` is unsafe. Until slice 3, a release that
+   declares agents refuses to start with `admit`. Tests: a person in an admitting group and off the
+   roster is admitted in `token` mode only; the roles come from the group alone; leaving it ends
+   access within the window; another user id with a pinned login is refused, also after the first
+   person left the roster; no audit row, no admission; a job never gets `None` for a person a group
+   may admit; each refusal at start.
+3. **Turns and streams.** The check in the agent policy. Tests, with a
+   short window: a turn and a stream go past it; both end after the person leaves the group, and after
+   the token is gone; each streamed event still has one row.
+4. **A workspace run** with `scripts/workspace_groups.py`, extended for the slices above. It needs an
+   administrator to create groups, and a second person (SD-028, question 7). Its `--own-group` form
+   covers part of it for a login that can't create groups. It also answers what section 1 lists as not
+   known.
 
-1. Should the `workspace` form take a prefix, such as `studio-`, so it reveals fewer groups?
-2. Should a person admitted by group leave a lasting record (first and last seen)? A job's
-   question about a person (#144), and SD-021's offboarding sweep, would need one.
-3. Should `attributes` later carry anything else from `Me`, such as the display name?
+The contracts change with the slice that builds each part: CONTRACT-001 (groups, admission),
+CONTRACT-021 (`not_known`) and CONTRACT-033 (the policy check). The jobs and hosting guides change
+with them.
+
+## 7. Questions for the owner
+
+1. **Should the `workspace` form take a prefix, such as `studio-`, so it reveals fewer groups?**
+   Recommended: no. An operator who wants to reveal less has the list form. Add a prefix when an
+   application with typed names asks for it.
+2. **Should a person admitted by a group leave a lasting record?** Recommended: yes, the pin in 3.4,
+   with the user id and the first and last admission and nothing else. Without it a reused login
+   inherits access silently. SD-021's sweep
+   ([#153](https://github.com/DocumentDrivenDX/batten/pull/153)) can use the last admission for people
+   who have not come back. The cost is that the host keeps a login and an id until an operator removes
+   them.
+3. **Should `attributes` later carry anything else from `Me`, such as the display name?** Recommended:
+   no, not until an application needs it. Each addition is personal data in every call, and another
+   value that can change a receipt.
+4. **Should a group admit people to a deployment that serves UMF tables?** Recommended: yes, but as a
+   design of its own, after this one. Something has to create a PostgreSQL role for a person on their
+   first visit, and the running host has no right to do that. Until then a group adds nobody there. On
+   main, not even an upgrade of the tables adds a person after installation, so that design should
+   cover roster people too.
+5. **Should `context.person` get the new code `not_known`?** Recommended: yes. Answering `None` removes
+   too much, and `unavailable` looks like an outage, so one such person would fail a whole run.
