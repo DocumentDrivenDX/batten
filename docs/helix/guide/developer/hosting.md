@@ -91,6 +91,12 @@ local.mount(api, drain=runtime.aclose)
 - **After a crash.** `store=` gives the local host the recovery of the Databricks host. A turn
   whose process was killed becomes `interrupted` within about 30 seconds of its lease ending (a
   lease lasts 30 seconds), the next time the person uses the app, and can be resumed.
+- **When you revoke a person.** `local.identities.revoke(subject)` ends the session streams they
+  have open in a page: at the next event, which they do not get, or at the next heartbeat (15
+  seconds). This needs an authenticator that asks the host each time, as
+  `HostAuthenticator(lambda request: local.identities.resolve(request.cookies.get("batten_local")))`
+  does. It does not yet end a stream your own code reads with `runtime.client(actor).follow`, or stop a
+  turn that is running. The turn's tool calls are refused.
 
 ### Move files
 

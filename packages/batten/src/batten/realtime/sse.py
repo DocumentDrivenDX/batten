@@ -41,6 +41,7 @@ async def _frames(
     request: Request,
     sub: Subscription,
     keepalive: float,
+    admitted: Callable[[], bool],
     revoked: Callable[[], Awaitable[None]],
 ) -> AsyncIterator[bytes]:
     checked = time.monotonic()
@@ -50,7 +51,7 @@ async def _frames(
             message = await sub.receive(keepalive)
             if time.monotonic() - checked >= keepalive:
                 checked = time.monotonic()
-                if not await sub.recheck():
+                if not admitted() or not await sub.recheck():
                     await revoked()
                     return
             if message is not None:
@@ -73,8 +74,8 @@ def events_route(
 ) -> BaseRoute:
     """`GET <path>` streams a channel to the viewer `resolve(request)` identifies.
 
-    Access is asked again every `keepalive` seconds, so a viewer whose grant was revoked
-    stops receiving within one interval."""
+    `resolve` and the channel's access are asked again every `keepalive` seconds, so a viewer
+    the host no longer admits, or whose grant was revoked, stops receiving within one interval."""
 
     async def note(actor: Actor, channel: str, outcome: str) -> None:
         if audit is not None:
@@ -93,7 +94,13 @@ def events_route(
             return JSONResponse({"code": error.code}, status_code=status)
         await note(actor, channel, "ok")
         return StreamingResponse(
-            _frames(request, sub, keepalive, lambda: note(actor, channel, "revoked")),
+            _frames(
+                request,
+                sub,
+                keepalive,
+                lambda: resolve(request) == actor,
+                lambda: note(actor, channel, "revoked"),
+            ),
             media_type="text/event-stream",
             headers={"cache-control": "no-store", "x-accel-buffering": "no"},
         )
