@@ -40,8 +40,9 @@ designed but not built. Nothing here is a claim about the current release.
 - **Faster agent turns, remaining work.** On a remote database a turn spends seconds on its permission gates,
   each of which Tether commits to its journal.
   [SD-030](docs/helix/02-design/solution-designs/SD-030-permission-gate-cost.md) measures where the time
-  goes. Its two changes in Batten are built and not run on a workspace; its three requests to Tether are
-  proposed.
+  goes. Its two changes in Batten are built and not run on a workspace; its three requests to Tether
+  ([#113](https://github.com/DocumentDrivenDX/tether/issues/113), [#114](https://github.com/DocumentDrivenDX/tether/issues/114),
+  [#115](https://github.com/DocumentDrivenDX/tether/issues/115)) are filed and not built.
 - **Arras discovery and validation module.** A proposed `batten.arras`: ontology validation plus the graph discovery that CONTRACT-009, CONTRACT-004 and ADR-013 expect a host to select. The ontology adapters ship (above); this module does not, and service-binding discovery through Arras is not built. Depends on Arras and the service catalog.
 - **MCP tools.** A proposed `batten.mcp`: operation-derived tools and resources with a local stdio transport. Depends on the operation contracts and the MCP SDK; the model gap on model-started writes depends on it.
 - **UMF validation.** A proposed `batten.umf`: native validation of application, module and UI UMF documents and projection of their metadata (CONTRACT-003). Service binding and platform assets check digests only.

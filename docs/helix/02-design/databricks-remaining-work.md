@@ -321,3 +321,14 @@ result (#171); one required audit row for each event sent to a follower (#152); 
 and 0.10.21 and Tether 0.4.0 could be published; a job may ask whether a person is still admitted
 (#144); the first deployment uses the dev workspace, two identities and batten wheels built from
 one pinned commit. Still open: 1 to 5 of section 4.
+
+Answered on 2026-12-17, from [SD-030](solution-designs/SD-030-permission-gate-cost.md):
+- One recorded check may stand for one read-back of a session, with the number of messages and their
+  range. CONTRACT-033 and CONTRACT-035 say what it means and when it is allowed.
+- Tether is asked for three changes: renew the lease in the append's commit
+  ([tether #113](https://github.com/DocumentDrivenDX/tether/issues/113)), check the schema once per
+  connection ([tether #114](https://github.com/DocumentDrivenDX/tether/issues/114)), and ask one gate for
+  one read-back ([tether #115](https://github.com/DocumentDrivenDX/tether/issues/115)).
+
+None of the three is built. Batten's code and tests for the read-back follow when Tether releases
+#115 and the pin moves. Until then the gates and the audit rows are unchanged.

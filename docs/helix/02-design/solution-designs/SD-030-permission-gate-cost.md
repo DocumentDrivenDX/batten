@@ -20,8 +20,12 @@ ddx:
 
 # SD-030: The cost of an agent turn's permission gates
 
-**Status**: Options D and F are built. The rest is proposed. "Today" and the counts below are from
-before D and F. The measurements ran on local PostgreSQL 18 with a scripted model. The figures for Lakebase are estimates and say so.
+**Status**: Options D and F are built. The owner agreed to G, H and I on 2026-12-17, and they are
+requested from Tether: [#113](https://github.com/DocumentDrivenDX/tether/issues/113) (G),
+[#114](https://github.com/DocumentDrivenDX/tether/issues/114) (H) and
+[#115](https://github.com/DocumentDrivenDX/tether/issues/115) (I). None is built. Batten's code and
+tests for I follow when Tether releases it and the pin moves. Until then the gates and the audit rows
+are unchanged. A, B and E are not built, and C is how it already works. "Today" and the counts below are from before D and F. The measurements ran on local PostgreSQL 18 with a scripted model. The figures for Lakebase are estimates and say so.
 
 ## 1. Why
 
@@ -147,8 +151,8 @@ not simply add up; section 5 has the combinations.
 | E | Keep a message that was read for the rest of the turn | 0.3 s | 1.5 s | none | no |
 | F | Join text that arrives while a gate runs | 0.3 to 0.8 s | about the same | none | no |
 | G | Tether renews the lease inside the append | 2.0 s | 4.4 s | none | **yes** |
-| H | Tether checks its schema once per connection | 1.5 s | 3.7 s | none | **yes** |
-| I | Tether asks one gate for one read-back of the session | 1.4 s | 9.1 s | none in text; see below | **yes** |
+| H | Tether checks its schema once per connection | 1.5 s | 3.7 s | Tether's CONTRACT-007 | **yes** |
+| I | Tether asks one gate for one read-back of the session | 1.4 s | 9.1 s | CONTRACT-033 and CONTRACT-035; see below | **yes** |
 
 ### 4.1 Options that save almost nothing
 
@@ -212,7 +216,9 @@ revision with what it expects in every transaction, although opening the store d
 check (`schema.inspect`) also compares the store's identity (`namespace`), the server's durability
 settings (`fsync`, `full_page_writes`, `synchronous_commit`) and its version. *Given up:* a change to
 any of these under a running host is noticed later: a schema altered or replaced, a durability setting
-turned off, or a server upgraded.
+turned off, or a server upgraded. *Rule:* Tether's CONTRACT-007 asks for the durability settings at every
+transaction, so Tether has to change that sentence. If it will not, one statement in place of three
+would save two of the three round trips and keep the rule.
 
 **I. One gate for one read-back.** A model step loads the whole session three times and asks a gate
 before each message. The gate is in `Governance.read` (`engine/governance.py`), which loads one message.
@@ -226,18 +232,22 @@ there are 78, 138 and 198 now.
 - *Given up:* a separate record for each message read, and the chance to stop between two messages of
   one load. After each load in a model step Tether asks another gate before anything is sent to the model.
   After the load that collects the turn's own messages at its end it asks none.
-- *Rules:* a refusal still ends the turn and is never reused. No sentence of CONTRACT-033 or
-  CONTRACT-035 changes, because batten would still record every gate Tether asks. But one row would then stand for
-  several messages, so the owner should agree to it (question 1).
+- *Rules:* a refusal still ends the turn and is never reused, and batten still records every gate
+  Tether asks. But one row then stands for several messages. The owner agreed to it (question 1), and
+  CONTRACT-033 and CONTRACT-035 now say what such a row means and when it is allowed.
+- *In batten:* the row must carry the number and the positions, so Tether's audit record has to
+  carry them. Today it does not, and batten would drop them. Batten cannot build the rest alone,
+  because Tether asks and commits the gates.
 
 ## 5. Recommendation
 
 Do this in order:
 
 1. **In batten, D and F (built).** Both are small, change no rule and wait for nobody.
-2. **Ask Tether for G and H.** They change what a commit costs, not what is checked or recorded.
-3. **Ask Tether for I**, once the owner has agreed to question 1. It is the only option that stops the
-   growth with the conversation.
+2. **Ask Tether for G and H (asked: [#113](https://github.com/DocumentDrivenDX/tether/issues/113), [#114](https://github.com/DocumentDrivenDX/tether/issues/114)).**
+   G changes only what a commit costs. H also changes how often the schema is checked.
+3. **Ask Tether for I (asked: [#115](https://github.com/DocumentDrivenDX/tether/issues/115))**, after G and
+   H. It is the only option that stops the growth with the conversation.
 4. **Keep E in reserve.** Build it only if I is refused or far off, because I makes most of it unnecessary.
 
 The turns were replayed again with a model that thinks for one second in each of its three calls and
@@ -264,12 +274,17 @@ trips so that section 3.2 need not stay an estimate.
 
 ## 6. Questions for the owner
 
+The owner answered questions 1 and 2 on 2026-12-17.
+
 1. **May one recorded check stand for one read-back of the session, with the number of messages and
-   their range, in place of one check for each message?** Recommended: yes. The same question about the same
+   their range, in place of one check for each message?** Answered yes. The same question about the same
    session is asked up to 187 times in one turn, and the repeats tell a reader nothing new. Access is
    still checked before each load, and again after each load in a model step.
-2. **Should batten ask Tether for G, H and I?** Recommended: yes, as separate requests, G and H first. Most of
-   the saving is there, and batten cannot get it alone.
+2. **Should batten ask Tether for G, H and I?** Answered yes, and asked as separate requests, G and H
+   first: [#113](https://github.com/DocumentDrivenDX/tether/issues/113),
+   [#114](https://github.com/DocumentDrivenDX/tether/issues/114) and
+   [#115](https://github.com/DocumentDrivenDX/tether/issues/115). Most of the saving is there, and batten
+   cannot get it alone.
 3. **Should batten build D and F now, without waiting?** Answered yes, and built.
 4. **Should allowed read-backs stay as one audit row each until then?** Recommended: yes. Batching them in
    batten saves no noticeable time, and would be a second scheme to remove when Tether has option I.
