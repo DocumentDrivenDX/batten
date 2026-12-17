@@ -45,6 +45,11 @@ after one keepalive, and the stream ends within two. On the local host the last 
 who was revoked (`LocalIdentities.revoke`), who signed out, or whose session expired. Each subscribe is
 audited as `realtime:subscribe:<channel>` (`ok`, a refusal code, or `revoked`).
 
+A page that stays open longer than its session must sign in again. When the session's lifetime ends,
+the stream ends, the browser's `EventSource` connects again by itself, and that request gets 403. An
+`EventSource` does not try again after a 403: its `error` event comes with `readyState` `CLOSED`. Sign
+the person in again there, then open a new `EventSource`.
+
 ## Bind (host)
 
 ```python

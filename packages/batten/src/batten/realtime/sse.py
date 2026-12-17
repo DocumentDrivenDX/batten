@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -15,6 +16,8 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import BaseRoute, Route
 
 __all__ = ["Audit", "audit_to", "events_route"]
+
+LOG = logging.getLogger("batten.realtime")
 
 Audit = Callable[[Actor, str, str], Awaitable[None]]
 """`audit(actor, channel, outcome)` for `realtime:subscribe:<channel>`: `ok`, a refusal code, or
@@ -75,11 +78,19 @@ def events_route(
     """`GET <path>` streams a channel to the viewer `resolve(request)` identifies.
 
     `resolve` and the channel's access are asked again every `keepalive` seconds, so a viewer
-    the host no longer admits, or whose grant was revoked, stops receiving within one interval."""
+    the host no longer admits, or whose grant was revoked, stops receiving within one interval.
+    A `resolve` that raises then admits nobody."""
 
     async def note(actor: Actor, channel: str, outcome: str) -> None:
         if audit is not None:
             await audit(actor, channel, outcome)
+
+    def still(request: Request, actor: Actor) -> bool:
+        try:
+            return resolve(request) == actor
+        except Exception as error:
+            LOG.warning("realtime viewer not resolved: %s", type(error).__name__)
+            return False
 
     async def events(request: Request) -> Response:
         actor = resolve(request)
@@ -98,7 +109,7 @@ def events_route(
                 request,
                 sub,
                 keepalive,
-                lambda: resolve(request) == actor,
+                lambda: still(request, actor),
                 lambda: note(actor, channel, "revoked"),
             ),
             media_type="text/event-stream",

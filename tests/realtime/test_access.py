@@ -103,6 +103,32 @@ async def test_a_revoked_grant_ends_an_open_stream_at_the_next_keepalive():
     hold.set()
 
 
+async def test_a_resolve_that_raises_at_a_recheck_ends_the_stream_as_a_refusal():
+    broker = Broker(access({"invoices": "everyone"}))
+    broker.admit(SPECS)
+    seen: list[str] = []
+    asked = 0
+
+    def resolve(_):
+        nonlocal asked
+        asked += 1
+        if asked == 3:  # as the stream opens, then at each recheck
+            raise LookupError("fabricated session store failure")
+        return Actor("sam")
+
+    async def audit(actor, channel, outcome):
+        seen.append(outcome)
+
+    route = events_route(broker, resolve, keepalive=0.05, audit=audit)
+    task, sent, hold = await call(Starlette(routes=[route]), "/api/realtime/invoices")
+    await asyncio.wait_for(task, 2)  # raises what escapes the route
+    parts = [sent.get_nowait() for _ in range(sent.qsize())]
+    assert parts[0]["status"] == 200 and not parts[-1].get("more_body")
+    assert [p["body"] for p in parts[1:-1]] == [b": open\n\n", b": keepalive\n\n"]
+    assert asked == 3 and seen == ["ok", "revoked"] and broker.count() == 0
+    hold.set()
+
+
 async def test_the_route_answers_429_over_a_cap_and_audits_each_refusal():
     from batten.realtime import Limits
 
