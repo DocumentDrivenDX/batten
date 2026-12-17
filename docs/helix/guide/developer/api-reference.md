@@ -383,6 +383,16 @@ class ShutdownReport:
 ```
 
 
+### `StandingIdentity`
+
+*protocol, runtime checkable.* An `Identity` that can also say whether it still admits a person at all, whatever they ask for. The agent policy asks it through `Host.still_admitted` at every gate, so a running turn or a followed stream ends when the person loses access. The local host's identity service has it. One without it is asked at each call only.
+
+```python
+class StandingIdentity(Identity, Protocol):
+    async def still_admitted(self, actor: Actor) -> bool
+```
+
+
 ## `batten.runtime`
 
 
@@ -429,6 +439,15 @@ The host's state string: `new`, `starting`, `running`, `draining` or `closed`.
 
 ```python
 async def readiness(self) -> str
+```
+
+
+#### `Host.still_admitted`
+
+Whether the host's identity service still admits the person, for work that outlives a request. True for a batch actor, and for a service that has no such answer (`StandingIdentity`).
+
+```python
+async def still_admitted(self, actor: Actor) -> bool
 ```
 
 

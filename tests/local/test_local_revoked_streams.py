@@ -1,5 +1,5 @@
 """A person revoked while the local host runs loses what they already have open: an agent
-session's stream and a realtime channel. The host is built and served but never opened, so no
+session's stream, a turn that is running and a realtime channel. The host is built and served but never opened, so no
 PostgreSQL. The loop's clock is moved by hand, so the real 15 s intervals need no wait."""
 
 from __future__ import annotations
@@ -24,7 +24,16 @@ from batten.tether import AgentRuntime, HostAuthenticator, mount_api
 from starlette.requests import Request
 from test_local_realtime import Reader, runtime
 from test_session_scope import AGENT
-from tether.client import Change, ExecutionDenied, ProvidedStorage, SessionPatch
+from tether.client import (
+    Change,
+    ExecutionDenied,
+    ModelPort,
+    ModelRequest,
+    ModelResponse,
+    ProvidedStorage,
+    SessionPatch,
+    TextDelta,
+)
 from tether.client.testing import fabricated_storage
 from tether.models.testing import ScriptedModel
 
@@ -134,7 +143,7 @@ async def test_a_person_who_signs_out_loses_an_open_realtime_channel(
 
 @asynccontextmanager
 async def agents(
-    local: LocalRuntime,
+    local: LocalRuntime, model: ModelPort | None = None, frames: Frames | None = None
 ) -> AsyncGenerator[tuple[AgentRuntime, ProvidedStorage]]:
     """The agent API mounted on the local host, as an application mounts it."""
 
@@ -145,8 +154,8 @@ async def agents(
         fabricated_storage() as storage,
         agent_runtime(
             local.host,
-            Frames(),
-            ScriptedModel([]),
+            frames or Frames(),
+            model or ScriptedModel([]),
             agent_settings(),
             storage=storage,
             operations=local.application.operations,
@@ -207,11 +216,6 @@ async def shown(stream: AsyncIterator[Change], title: str) -> None:
             return
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,
-    reason="SD-022 slice 3: no gate of the agent policy asks whether the person is admitted",
-)
 async def test_a_revoked_person_loses_a_stream_followed_in_process(
     tmp_path: Path,
 ) -> None:
@@ -228,3 +232,58 @@ async def test_a_revoked_person_loses_a_stream_followed_in_process(
         await rename(storage, session, "alex", "after")
         with pytest.raises(ExecutionDenied, match="policy_denied"):
             await asyncio.wait_for(shown(stream, "after"), 3)
+
+
+class Paused:
+    """A model that answers in two parts and waits between them until `go` is set."""
+
+    provider = "paused"
+
+    def __init__(self) -> None:
+        self.waiting, self.go = 0, asyncio.Event()
+
+    async def stream(
+        self, request: ModelRequest
+    ) -> AsyncIterator[TextDelta | ModelResponse]:
+        yield TextDelta(text="before ")
+        self.waiting += 1
+        await self.go.wait()
+        yield TextDelta(text="after")
+        yield ModelResponse(content="before after", finish_reason="stop")
+
+
+@pytest.mark.parametrize("ending", ["revoked", "signed out"])
+async def test_a_person_who_lost_access_loses_the_turn_that_is_running(
+    tmp_path: Path, ending: str
+) -> None:
+    local, model, frames = runtime(tmp_path), Paused(), Frames()
+    async with agents(local, model, frames) as (running, _):
+        turns = {}
+        for who in ("alex", "blake"):
+            actor = local.identities.resolve(local.identities.login(who))
+            assert actor is not None
+            client = running.client(actor)
+            session = (await client.create(spec=AGENT)).id
+            turns[who] = actor, await client.send(session, "hello")
+        async with asyncio.timeout(5):
+            while model.waiting < 2:
+                await asyncio.sleep(0.01)
+        alex = turns["alex"][0]
+        if ending == "revoked":
+            local.identities.revoke("alex")
+        else:
+            local.identities.logout(alex.session)
+        model.go.set()
+        with pytest.raises(ExecutionDenied, match="policy_denied"):
+            await asyncio.wait_for(turns["alex"][1].result(), 5)
+        ended = await asyncio.wait_for(turns["blake"][1].result(), 5)
+        assert ended.stop_reason == "final"  # nobody else's turn ends
+    refused = frames.of("agent:refusal:unknown")
+    assert {f[0] for f in refused} == {"alex"}
+    assert all(f[3].startswith("person_not_admitted gate=") for f in refused)
+    ends = {
+        f[0]: f[3].split()[1]
+        for f in frames.of(f"agent:turn:{AGENT}")
+        if f[3].startswith("turn_ended")
+    }
+    assert ends["alex"] == "reason=policy_denied" != ends["blake"]

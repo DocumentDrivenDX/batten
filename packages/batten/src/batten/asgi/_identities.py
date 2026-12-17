@@ -99,8 +99,12 @@ class LocalIdentities:
         profile = cast(Mapping[str, object], self._people[actor.subject]["profile"])
         return {**profile, "id": actor.subject}
 
+    async def still_admitted(self, actor: Actor) -> bool:
+        """Whether the session `actor` signed in with is still open: not after they are revoked
+        or sign out, nor once it has expired."""
+        return self.resolve(actor.session) == actor
+
     async def check(self, actor: Actor, operation: str) -> bool:
-        resolved = self.resolve(actor.session)
-        if resolved is None or resolved != actor:
+        if not await self.still_admitted(actor):
             return False
         return operation in cast(list[str], self._people[actor.subject]["operations"])
