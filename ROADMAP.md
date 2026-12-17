@@ -32,10 +32,11 @@ designed but not built. Nothing here is a claim about the current release.
   replayed fabricated cassettes (slices 4 and 5). The desk assistant runs only against Tether's
   scripted and replayed models and a fabricated desk model. The
   Databricks host serves the same API, tested on local PostgreSQL with a fabricated endpoint. Not
-  built or shown: a live model run, an agent in an App, text streamed from another instance and
-  scoped retrieval. An application can start a session about named resources, which are checked at
-  every gate, where a running turn may reuse an allowed answer for less than one second
-  (CONTRACT-033, CONTRACT-035); the standalone Databricks host cannot start one.
+  built or shown: a live model run, an agent in an App, text streamed from another instance,
+  scoped retrieval, and citations in replies or an evaluation check for them. An application can
+  start a session about named resources, which are checked at every gate, where a running turn may
+  reuse an allowed answer for less than one second (CONTRACT-033, CONTRACT-035); the standalone
+  Databricks host cannot start one.
 - **Arras discovery and validation module.** A proposed `batten.arras`: ontology validation plus the graph discovery that CONTRACT-009, CONTRACT-004 and ADR-013 expect a host to select. The ontology adapters ship (above); this module does not, and service-binding discovery through Arras is not built. Depends on Arras and the service catalog.
 - **MCP tools.** A proposed `batten.mcp`: operation-derived tools and resources with a local stdio transport. Depends on the operation contracts and the MCP SDK; the model gap on model-started writes depends on it.
 - **UMF validation.** A proposed `batten.umf`: native validation of application, module and UI UMF documents and projection of their metadata (CONTRACT-003). Service binding and platform assets check digests only.

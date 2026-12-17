@@ -204,10 +204,32 @@ The standalone Databricks host runs no application code of its own, so it has no
 
 ### Evaluation cases
 
-The `evals` file holds one JSON object per line: `id`, `prompt`, optional `agent`, optional
-`setup` (the name of an application fixture run first), `model` (`replay`, the default, or
-`live`) and `expect` with `stop_reason` (default `final`), `offered` (the tools of the turn's first
-step), `called` (in order), `not_called` and `reply_contains`. `run_cases` runs the replay cases
+The `evals` file holds one JSON object per line:
+
+| Key | Meaning |
+| --- | --- |
+| `id`, `prompt` | required; ids are unique |
+| `agent` | the agent; the first declared one by default |
+| `held` | resource ids by kind. The session is started with them by `AgentRuntime.start_session` ([Session scope](#session-scope)), so the application's hook is asked about them before the fixture runs |
+| `setup` | the name of an application fixture, run after the session is created and before the prompt is sent. A fixture with a required parameter is given the session id; one without is called with nothing |
+| `model` | `replay` (the default) or `live` |
+| `expect` | the checks below |
+
+| Check | Passes when |
+| --- | --- |
+| `stop_reason` | the turn ended so; `final` by default |
+| `offered` | these are the tools of the turn's first step |
+| `called`, `not_called` | these tools were called, in order; none of these was |
+| `refused` | a map from tool to code: the tool was called, and every call of it was refused with that code |
+| `reply_contains` | a reply of the turn contains the text |
+| `reply_not_contains` | a list: no reply of the turn contains any of these texts |
+
+A refusal code is written as the model is given it: `x.batten.<reason>` or Tether's own reason
+(`policy_denied`, `invalid_arguments`) for a call that never reached the host, and
+`<status>: <code>` for one the host refused (CONTRACT-032). A tool that ran and failed, or whose
+outcome is not known, was not refused. No check reads citations, because a reply carries none.
+
+`run_cases` runs the replay cases
 in order, each in a new session, on Tether's `replay_model` over a fabricated cassette, and skips
 the live ones. A replay matches each recorded request exactly, so a change to the declaration,
 a description, a state prompt or the fixture data fails the case until the cassette is
