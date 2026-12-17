@@ -203,8 +203,8 @@ No slice above waits for these.
 1. **When does batten publish?** Recommended: tag one release when R1, R2, R3, R5 and R16 have
    merged, because the consumer's first release needs all five in published wheels. The consumer
    develops on a git pin until then.
-2. **Should a group admit people?** Recommended: yes, as R11. A deployment names the groups, the
-   default stays nobody, and it needs `token` verification.
+2. **Should a group admit people?** *Decided on 2026-12-17: yes, as R11.* A deployment names the groups, the
+   default stays nobody, and it needs `token` verification. Section 5 has the whole decision.
 3. **Which search does the first deployment use?** Recommended: pgvector on Lakebase with exact
    ranking. A Databricks Vector Search provider waits until a corpus is too large for it.
 4. **A database login per person on Lakebase?** Recommended: not now, as the gap analysis says.

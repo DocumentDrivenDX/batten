@@ -63,8 +63,8 @@ seconds. They drive `groupRoles` (#62) and entitlements
 
 A group also admits nobody. `groupRoles` gives roles only to people already on the roster, and the
 roster is part of the approved environment. So every new person needs a new environment and a
-redeploy. With admission by group (R11), an administrator adds a person to a workspace group and that
-is all.
+redeploy. With admission by group (R11), the operator, or somebody they named for it, adds a
+person to a workspace group and that is all.
 
 The first consumer is an application on Databricks Apps that is moving its records onto a Batten host in
 the same App. Its records rules name groups:
@@ -250,8 +250,12 @@ Such a person:
 `access.use` may then be empty, which the host refuses today. The App's own permissions in the
 workspace still decide who reaches the App at all. This is a second check, not a replacement.
 
-**Who can add people.** Anyone who can change the membership of an admitting group. The operator
-chooses the group, and should choose one whose managers may decide that.
+**Who can add people.** The operator manages the admitting group, with those the operator names for it in
+the workspace or the identity store, and nobody else. The application's administrator is not one of them.
+Who may manage that group is set there, outside the application, and Batten neither reads nor changes it.
+Inside the application nobody can touch the group: SD-032 excludes it from its actions. Whoever can change
+its membership decides who gets in, so before marking a group with `admit` the operator checks who manages
+it.
 
 **Only with a prepared worker.** A deployment that serves UMF tables is refused at start when a group
 admits. There, each person needs a PostgreSQL role of their own. The people and their roles are given
