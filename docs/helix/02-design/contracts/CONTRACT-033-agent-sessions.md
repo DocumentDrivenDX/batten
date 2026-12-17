@@ -245,7 +245,11 @@ re-recorded.
   only opens and verifies the store. Both take `password`, asked for a credential on every new
   connection, and `lakebase_endpoint`, which a Lakebase database needs: Tether refuses a server
   whose durability settings it does not expect. A refusal is a `ValueError` with the store's
-  code. Both need the wheel's `postgres` extra; the base install has
+  code. A pooled connection is asked whether it is alive, one round trip, when it was last taken five
+  seconds ago or more. One taken more recently is asked only when its socket shows that the server
+  sent something or closed, so a connection that the server ended is replaced either way. One whose
+  peer vanished without closing it fails the operation that takes it, if that comes within the five
+  seconds, and is then discarded. Both need the wheel's `postgres` extra; the base install has
   the in-memory store and imports no PostgreSQL driver. Recovery runs as the runtime role.
 - The local host keeps the store in its own cluster when the application names a schema
   (`LocalApplication.agent_schema`). `LocalRuntime.initialize` creates it, and
@@ -399,6 +403,11 @@ gates two to four times for each event. All of them are asked, but an allowed on
   The turn goes on.
 - *A refusal* in the stream is recorded as any other and ends it. Over HTTP that is Tether's
   ordinary end, with no `stream_failed`.
+- *Streamed text.* Text that the model sends while the gate of the text before it runs is joined, up
+  to 1,000 characters a piece, and handed over under one gate, which is asked after the text arrived
+  and before anyone can see it. The order of the text and of the journal's entries is kept, no text
+  waits for more to come, and a refusal delivers none of what waited. Each event sent still has its
+  row; there are fewer events.
 - *A heartbeat* is checked and is not an event, so it has no row.
 - *What is not recorded:* each separate check of one event, a check for an event that was never
   sent, and a heartbeat's checks.
@@ -469,6 +478,7 @@ These are CI tests with Tether's scripted model, on the approval desk (SD-010).
 
 Where they run: `tests/agent/test_agent_sessions.py` (1 to 6 and 8, unit, in-memory store),
 `tests/agent/test_follower_records.py` (9, the same store),
+`tests/agent/test_read_ahead.py` (9 for text that is joined, and its refusal),
 `tests/agent/test_agent_restart_native.py` (7, a killed child process, with CONTRACT-032
 conformance 4: the resumed call sends the same key and the row changes once),
 `tests/local/test_local_agent_store.py` (7 over HTTP, with the local host's own store and a

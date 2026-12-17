@@ -14,9 +14,12 @@ Lakebase's differ from a plain PostgreSQL's because its storage layer makes writ
 from __future__ import annotations
 
 import re
+import selectors
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
+from time import monotonic
 from typing import TYPE_CHECKING, Any, LiteralString, NoReturn
+from weakref import WeakKeyDictionary
 
 from tether.client import Actor, ClientLimits, CommitUnknown, StoreError
 
@@ -47,6 +50,10 @@ TURN_ENTRIES = 2_000
 one tool call in each step stores about 1,640 entries; Tether's own default is 1,000."""
 MAX_LIFETIME_S = 2_700  # under the one-hour Lakebase token
 MAX_IDLE_S = 300
+CHECK_IDLE_S = 5.0
+"""The server is asked whether a pooled connection is alive, which is a round trip, only when it
+was last taken this long ago. A turn takes one for each of its gates. A server that ends a
+connection sooner is still noticed: see `_heard`."""
 MAX_ROLE_BYTES = 63
 Password = Callable[[], Awaitable[str]]
 FailureCode = Callable[[Exception], str]
@@ -121,6 +128,14 @@ def _connection_class(
     return Fresh
 
 
+def _heard(connection: AsyncConnection[Any]) -> bool:
+    """Whether the server sent something, or closed, while nobody used the connection. It asks
+    the local socket only. A peer that vanished without a word is not heard."""
+    with selectors.DefaultSelector() as selector:
+        selector.register(connection.fileno(), selectors.EVENT_READ)
+        return bool(selector.select(0))
+
+
 @asynccontextmanager
 async def _pool(
     conninfo: str, size: int, password: Password | None, attempts: _Attempts
@@ -128,8 +143,15 @@ async def _pool(
     from psycopg import Error
     from psycopg_pool import AsyncConnectionPool
 
+    taken: WeakKeyDictionary[AsyncConnection[Any], float] = WeakKeyDictionary()
+
     async def check(connection: AsyncConnection[Any]) -> None:
+        last, now = taken.get(connection), monotonic()
+        taken[connection] = now
+        recent = last is not None and now - last < CHECK_IDLE_S
         try:
+            if recent and not _heard(connection):
+                return
             await AsyncConnectionPool.check_connection(connection)
         except Error as error:
             attempts.failed(error)
