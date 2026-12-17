@@ -27,6 +27,7 @@ from batten.capabilities import (
     ModelBindingConfig,
     NotifyBindingConfig,
     OntologyBindingConfig,
+    PeopleBindingConfig,
     PermissionBindingConfig,
     PlatformBindingConfig,
     RealtimeBindingConfig,
@@ -68,6 +69,7 @@ from ._browser import BrowserOperator, browser_binding, check_browser
 from ._deployment import Deployment
 from ._egress import PersonExchange, with_person
 from ._notify import notify_binding
+from ._people import PinnedRoster
 from ._platform import PlatformOperator, platform_binding
 from ._services import ServicesBinding
 from ._stage import batch_tables
@@ -362,6 +364,7 @@ async def compose_capabilities(
             jobs=_jobs(deployment, bindings),
             batch_tables=batch_tables(execution),
             storage=bindings.storage,
+            people=PeopleBindingConfig(PinnedRoster(deployment)),
             graph=bindings.graph,
             vector=_vector(deployment, bindings, family),
             services=_services(deployment, bindings, family),
@@ -472,12 +475,9 @@ def _jobs(
     plan = deployment.jobs
     if plan is None or bindings.jobs_api is None or bindings.jobs_task is None:
         return None
+    tasks = JsonFactories(bindings.jobs_task)
     backend = DatabricksJobs(
-        bindings.jobs_api,
-        JsonFactories(bindings.jobs_task),
-        plan.prefix,
-        plan.jobs,
-        plan.schedules,
+        bindings.jobs_api, tasks, plan.prefix, plan.jobs, plan.schedules
     )
     return JobsBindingConfig(backend)
 

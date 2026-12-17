@@ -224,11 +224,56 @@ the operation.
 
 ## Asking about another person
 
-A run acts as the application, and Batten has no call that answers "is this person still admitted,
-and with which roles?" on either host. `LocalIdentities.can(subject, operation)` knows it on the
-local host, but a hook's `context` does not offer it. On Databricks a hook and the prepared worker
-see the service principal's own roster entry only. A job can read what the application records about
-a person in its own tables. Do not build an `Actor` for the person to ask: that would act as them.
+A run acts as the application, so a job that works through items with owners has to ask whether
+each owner is still admitted. Declare that the application asks, and ask from the job function's
+hook:
+
+```python
+settings = {"jobs": [...], "people": {"operations": ["read"]}}
+
+async def sweep(call, context, proceed):
+    # The `Actor.subject` the application recorded. No answer is a `PeopleError`: let it fail
+    # the run, and never read it as "not admitted".
+    owner = await context.person("alex")
+    if owner is None:
+        ...                              # the roster does not admit them
+    elif "reviewer" in owner.roles:
+        ...
+    elif not owner.roles_complete:
+        ...                              # they may hold the role; the host cannot tell
+```
+
+| Answer | Meaning |
+|---|---|
+| `None` | The roster does not admit this subject |
+| `Person(subject, roles, roles_complete)` | Admitted, with these roles. When `roles_complete` is false they may hold more |
+| `PeopleError` with code `unavailable` | The host could not answer |
+
+Only a batch actor may ask: a person's call is `permission_denied`, also when their call runs the
+same hook. A use the application did not declare is `not_declared`. With a permission ledger the
+declaration is the request `people/read/roster` (risk class `data`), and revoking it stops the next
+call. The audit has `people:read:roster` with the outcome, and never who was asked about or their
+roles. The answer is not an actor and gives no access. Do not build an `Actor` from it: that would
+act as the person.
+
+**Local.** The answer comes from `people` without the revoked. An entry lists operations, not
+roles, so it may have an optional `roles` list of names, which only this call reads. Without it
+`roles` is empty and `roles_complete` is false. The job's own subject is an entry in `people` too,
+so it counts as admitted.
+
+**Databricks.** The answer comes from the roster in the pinned environment, for subjects of the form
+`user:<email>`. Nothing is read from the workspace and no person's token is needed.
+
+- **It is only as fresh as the pinned environment.** A person the workspace has deactivated is still
+  admitted here until you approve an environment without them and start the job with it.
+- **Roles granted by a workspace group are not included**, because groups are read with the person's
+  own token. When the environment's `groupRoles` names a group, `roles_complete` is false for
+  everyone.
+- **A job reaches it through `job_main`.** A hook needs operator bindings. The stock
+  `batten-databricks job` command takes none and refuses a release that declares hooks, so start the
+  job from your own entry point (see "Jobs of a release with hooks" above).
+
+TypeScript hooks are out of scope: only a Python hook can ask.
 
 ## Limits
 

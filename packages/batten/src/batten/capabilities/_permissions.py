@@ -24,6 +24,7 @@ GUARDED = {
     "platform": "platform/requirement",
     "browser": "browser/source",
     "storage": "storage/resource",
+    "people": "people/read",
     "tables": "tables/batch",
     "directory": "directory/read",
 }

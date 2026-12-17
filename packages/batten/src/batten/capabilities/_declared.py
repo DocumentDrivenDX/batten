@@ -31,6 +31,8 @@ from batten.storage import parse_requirements as parse_storage
 from batten.tables.batch import BatchDeclaration, parse_batch_tables
 from batten.vector import CollectionSpec, parse_collections
 
+from ._people import parse_people
+
 
 @dataclass(frozen=True)
 class Declared:
@@ -52,6 +54,7 @@ class Declared:
     consumer: str = ""
     storage: tuple[StorageRequirement, ...] = ()
     agents: tuple[AgentDeclaration, ...] = ()
+    people: bool = False
     batch: BatchDeclaration | None = None
     directory: frozenset[str] = frozenset()
 
@@ -100,6 +103,7 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         _consumer(settings),
         parse_storage(settings["storage"]) if "storage" in settings else (),
         parse_agents(settings["agents"]) if "agents" in settings else (),
+        "people" in settings and parse_people(settings["people"]),
         parse_batch_tables(settings["batch_tables"])
         if "batch_tables" in settings
         else None,
@@ -306,6 +310,8 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
         for c in declared.collections
     ]
     found += [_storage(r) for r in declared.storage] + _batch(declared)
+    if declared.people:
+        found.append(Draft("people/read/roster", {}, True, "data"))
     found += [
         Draft(f"directory/read/{kind}", {}, True, "data")
         for kind in sorted(declared.directory)

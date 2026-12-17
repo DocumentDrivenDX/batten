@@ -46,6 +46,7 @@ FAMILIES = {
     "ontology/read",
     "ontology/invoke",
     "services/consumer",
+    "people/read",
     "browser/source",
     "platform/requirement",
     "tables/batch",
@@ -77,6 +78,7 @@ def test_every_declaration_parses_into_something():
     assert declared.collections and declared.consumer
     assert declared.graph and declared.platform and declared.browser
     assert declared.ontology and declared.storage and declared.agents
+    assert declared.people
     assert declared.batch and declared.directory
 
 

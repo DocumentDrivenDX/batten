@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from batten.capabilities import (
     HostCapabilities,
+    PeopleError,
     PermissionBindingConfig,
     permission_drafts,
 )
@@ -463,3 +464,19 @@ async def test_the_ledger_stops_storage_writes_once_the_grant_is_revoked(
     assert (denied.value.code, denied.value.effect) == ("denied", "none")
     with pytest.raises(StorageError):
         await store.stat(FAB["key"])
+
+
+async def test_only_a_job_asks_whether_a_person_is_admitted(bindings):
+    caps = HostCapabilities(Gate(), Capture(), SETTINGS, **bindings)
+
+    def context(actor: Actor):
+        return caps.context(
+            ExecutionScope(ArtifactRef("lab", "d"), actor, "req-1", 10**9, "l")
+        )
+
+    job_context = context(Actor("worker", kind="batch"))
+    found = await job_context.person("sam")
+    assert found is not None and not found.roles_complete
+    assert await job_context.person("nobody") is None
+    with pytest.raises(PeopleError, match="permission_denied"):
+        await context(Actor("sam")).person("sam")

@@ -24,6 +24,7 @@ from batten.tables.batch import BatchTables
 from ._authority import Capture, ScopeGate, StorageAuthority
 from ._bindings import StorageBindingConfig
 from ._directory import DirectoryWiring
+from ._people import PeopleWiring, Person
 from ._tables import BatchTablesWiring
 
 LOG = logging.getLogger("batten.capabilities")
@@ -124,6 +125,7 @@ class TransferStores:
 
 class _Owner(Protocol):
     stores: StorageWiring
+    people: PeopleWiring
     tables: BatchTablesWiring
     directory: DirectoryWiring
 
@@ -151,6 +153,9 @@ class ScopedClients(Generic[OwnerT]):
             f"storage:{resource}",
             lambda scope: self._owner.stores.build(scope, resource),
         )
+
+    async def person(self, subject: str) -> Person | None:
+        return await self._owner.people.person(self._scope, subject)
 
     def assigned(self, resource: str) -> AssignedObjects:
         """Objects uploaded under an id the host assigned, by that id. They cannot be written

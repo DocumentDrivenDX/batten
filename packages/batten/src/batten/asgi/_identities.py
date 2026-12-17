@@ -29,6 +29,10 @@ class LocalIdentities:
         ):
             raise ValueError("finite positive local session limits required")
         self._people = copy.deepcopy(dict(people))
+        for entry in self._people.values():
+            roles = entry.get("roles", [])
+            if not isinstance(roles, list) or any(type(r) is not str for r in roles):
+                raise ValueError("a person's roles must be a list of names")
         self.max_sessions, self.ttl = max_sessions, ttl_seconds
         self.sessions: dict[str, tuple[str, float]] = {}
         self._service: dict[str, str] = {}
@@ -61,14 +65,14 @@ class LocalIdentities:
     def release(self, actor: Actor) -> None:
         self._service.pop(actor.session or "", None)
 
+    def entry(self, subject: str) -> Mapping[str, object] | None:
+        """The entry of `subject` while they are known and not revoked."""
+        return None if subject in self.revoked else self._people.get(subject)
+
     def can(self, subject: str, operation: str) -> bool:
         """Whether `subject` is still known, not revoked, and granted `operation`."""
-        person = self._people.get(subject)
-        return (
-            person is not None
-            and subject not in self.revoked
-            and operation in cast(list[str], person["operations"])
-        )
+        person = self.entry(subject)
+        return person is not None and operation in cast(list[str], person["operations"])
 
     def resolve(self, cookie: str | None) -> Actor | None:
         service = self._service.get(cookie or "")

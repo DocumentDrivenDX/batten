@@ -11,6 +11,7 @@ from typing import cast
 
 import pytest
 from _relay_fake import MemoryRelayBus
+from batten.asgi import LocalIdentities
 from batten.browser import Job, Limits, SourceBinding
 from batten.capabilities import (
     BatchTablesBindingConfig,
@@ -25,6 +26,7 @@ from batten.capabilities import (
     ModelBindingConfig,
     NotifyBindingConfig,
     OntologyBindingConfig,
+    PeopleBindingConfig,
     PlatformBindingConfig,
     RealtimeBindingConfig,
     SecretsBinding,
@@ -37,6 +39,7 @@ from batten.databricks.volumes import AppSource, VolumeJournal, create_provider
 from batten.databricks.volumes.fake import FakeFilesApi
 from batten.governed.sqlite import SqliteCatalog
 from batten.graph.sqlite import SqliteGraphStore
+from batten.hosting.local._people import LocalRoster
 from batten.jobs import StoreBackend
 from batten.jobs.sqlite import SqliteStore
 from batten.messaging.codecs import JsonUtf8Codec
@@ -349,13 +352,7 @@ async def bindings(
     await provider.prepare()
     try:
         yield await bindings_for(
-            tmp_path,
-            provider,
-            bus,
-            stores,
-            send_ledger,
-            platform_host,
-            ontology_kind,
+            tmp_path, provider, bus, stores, send_ledger, platform_host, ontology_kind
         )
     finally:
         await provider.aclose()
@@ -379,7 +376,10 @@ async def bindings_for(
     catalog = SqliteCatalog(tmp_path / "catalog.db", gov["grants"])
     catalog.create_table(gov["table"], gov["columns"])
     alias = AliasBinding(mdl["model"], Model(), Budget(mdl["tokens"], 3600))
+    sam = {"sam": {"profile": {}, "operations": []}}
+    roster = LocalIdentities(sam, max_sessions=1, ttl_seconds=60)
     return {
+        "people": PeopleBindingConfig(LocalRoster(roster)),
         "secrets": SecretsBinding(
             {name: name for name in OPERATOR["secrets"]}, Source()
         ),
