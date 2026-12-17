@@ -34,6 +34,7 @@ from table_deployment import (
     unseeded,
 )
 from umf_access.lifecycle import prepared
+from umf_access.lifecycle.catalog import CatalogError
 
 pytestmark = pytest.mark.integration
 
@@ -77,6 +78,33 @@ def test_install_records_the_reference_and_the_runtime_opens_it(
             == done["reference"]["headDigest"]
         )
         asyncio.run(tables.aclose())
+
+
+def test_a_refused_install_leaves_nothing_behind(
+    lakebase_fake: LakebaseFake, tmp_path: Path
+) -> None:
+    app, _ = setup(tmp_path)
+
+    def install(admin: Any) -> None:
+        install_tables(
+            admin, MODEL, app.database, app.native_people, app.memberships, APP
+        )
+
+    with lakebase_fake.database() as name:
+        platform = psycopg.connect(
+            lakebase_fake.admin + f" dbname={name}", autocommit=True
+        )
+        with (
+            platform,
+            psycopg.connect(
+                lakebase_fake.provisioning_dsn(name), autocommit=True
+            ) as admin,
+        ):
+            platform.execute("CREATE FUNCTION public.other() RETURNS int RETURN 1")
+            with pytest.raises(CatalogError, match="external-authority-present"):
+                install(admin)
+            platform.execute("DROP FUNCTION public.other()")
+            install(admin)
 
 
 def test_entitlements_need_the_operators_grant(

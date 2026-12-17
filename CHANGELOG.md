@@ -5,6 +5,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- Fixed: a refused `install_tables` left its roles and schema behind, so it could not be run again. It is now one transaction.
 - The standalone and embedded Databricks hosts serve uploads and downloads at `/api/transfers` (CONTRACT-012), behind the request gate and as the signed-in person. Give one `Transfers` value to the hooks and to `DatabricksBindings.transfers`, list `transfers` in the stores binding and run `stores-migrate`: pending tokens are then rows in the stores schema, and any instance honours one once. Tested on local PostgreSQL 18; not run on a workspace.
 - `Transfers.upload_assigned` works on a store that cannot enforce create-only, such as Unity Catalog Volumes: the host names the object and returns an opaque id with the token. Use the id with `Transfers.download_assigned` and `context.assigned(resource)` (read, stat, delete). `upload` stays refused on Volumes. Tested with a fake Files API only.
 - The storage key segment `.batten-assigned` is reserved: an application's key or prefix that contains it is refused as `denied`.
