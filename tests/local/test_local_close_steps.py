@@ -1,10 +1,10 @@
-"""`LocalRuntime.aclose` runs every step when one fails, and stops when it is cancelled. No PostgreSQL: the host is never
+"""`LocalRuntime.aclose` runs every step when one fails, or when the drain is cancelled. No PostgreSQL: the host is never
 opened and each part only notes that it was closed."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -21,6 +21,7 @@ STEPS = (
     "tables",
     "observations",
 )
+INTERRUPTS = (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
 Build = Callable[..., tuple[LocalRuntime, list[str]]]
 
 
@@ -93,8 +94,8 @@ async def test_a_close_without_errors_raises_nothing(build: Build) -> None:
     assert closed == list(STEPS)
 
 
-@pytest.mark.parametrize("hanging", STEPS)
-async def test_a_cancel_during_a_step_ends_the_close_at_once(
+@pytest.mark.parametrize("hanging", STEPS[1:])
+async def test_a_cancel_after_the_drain_ends_the_close_at_once(
     build: Build, monkeypatch: pytest.MonkeyPatch, hanging: str
 ) -> None:
     """One cancel is enough when every step from this one on hangs, as a timeout sends only one."""
@@ -120,9 +121,7 @@ async def test_a_cancel_during_a_step_ends_the_close_at_once(
     assert closed == list(STEPS[: STEPS.index(hanging) + 1])
 
 
-@pytest.mark.parametrize(
-    "stop", [KeyboardInterrupt, SystemExit, asyncio.CancelledError]
-)
+@pytest.mark.parametrize("stop", INTERRUPTS)
 async def test_an_interrupt_after_a_failed_step_is_raised_as_itself(
     build: Build, monkeypatch: pytest.MonkeyPatch, stop: type[BaseException]
 ) -> None:
@@ -135,4 +134,46 @@ async def test_an_interrupt_after_a_failed_step_is_raised_as_itself(
     with pytest.raises(stop) as raised:
         await local.aclose()
     assert str(raised.value.__cause__) == "jobs failed"
+    assert closed == list(STEPS[: STEPS.index("tables")])
+
+
+@pytest.mark.parametrize("failing", [(), ("jobs",)])
+@pytest.mark.parametrize("stop", INTERRUPTS)
+async def test_an_interrupt_in_the_drain_is_raised_after_the_rest_is_closed(
+    build: Build, stop: type[BaseException], failing: tuple[str, ...]
+) -> None:
+    local, closed = build(*failing)
+
+    async def interrupted() -> None:
+        raise stop
+
+    local.mount(drain=interrupted)
+    with pytest.raises(stop) as raised:
+        await local.aclose()
+    assert closed == list(STEPS)
+    notes = [f"Then closing also failed: RuntimeError('{s} failed')" for s in failing]
+    assert getattr(raised.value, "__notes__", []) == notes
+
+
+async def test_a_second_cancel_ends_a_close_that_hangs_after_a_cancelled_drain(
+    build: Build, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local, closed = build()
+    draining, storing = asyncio.Event(), asyncio.Event()
+
+    def hanging(reached: asyncio.Event) -> Callable[[], Awaitable[None]]:
+        async def hang() -> None:
+            reached.set()
+            await asyncio.Event().wait()
+
+        return hang
+
+    local.mount(drain=hanging(draining))
+    monkeypatch.setattr(local.tables, "aclose", hanging(storing))
+    closing = asyncio.create_task(local.aclose())
+    for reached in (draining, storing):
+        await asyncio.wait_for(reached.wait(), 5)
+        closing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(closing, 5)
     assert closed == list(STEPS[: STEPS.index("tables")])

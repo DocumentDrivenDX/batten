@@ -1,4 +1,4 @@
-"""Close steps that all run when one of them fails, but not when the close is cancelled."""
+"""Close steps that all run when one of them fails."""
 
 from __future__ import annotations
 
@@ -11,10 +11,18 @@ class Closing:
     on that error. An error of the block itself is raised instead, with the first as its cause.
 
     A cancellation, KeyboardInterrupt or SystemExit is not a failed step: it ends the block at
-    once, so a caller can bound a close that hangs."""
+    once, so a caller can end a close that hangs. `always` is for a step after which the rest
+    must run even then, such as the drain of a host that is being stopped."""
 
     def __init__(self) -> None:
         self._first: BaseException | None = None
+
+    async def always(self, step: Callable[[], Awaitable[object]]) -> None:
+        """Run the first step. Whatever it raises waits for the steps that follow."""
+        try:
+            await step()
+        except BaseException as error:
+            self._first = error
 
     async def run(self, *steps: Callable[[], Awaitable[object]]) -> None:
         for step in steps:

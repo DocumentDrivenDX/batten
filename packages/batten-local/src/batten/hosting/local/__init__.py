@@ -469,12 +469,14 @@ class LocalRuntime:
                 await self._broker.aclose()
 
     async def aclose(self) -> None:
-        """Close everything, then raise the first error. It carries a note for each later one."""
+        """Close everything, then raise the first error. It carries a note for each later one.
+        A cancel during the drain is raised after the rest is closed, and one later at once."""
         jobs = () if self.jobs is None else (self.jobs.aclose,)
         agents = () if self._agents is None else (self._agents.aclose,)
         storage = (provider.aclose for provider in self._storage_providers())
         with Closing() as closing:
-            await closing.run(self.drain, *jobs)  # streams end before the host drains
+            await closing.always(self.drain)  # streams end before the host drains
+            await closing.run(*jobs)
             report = await self.host.aclose()
             if report.state != "closed":
                 raise RuntimeError("local host still draining; resources retained")
