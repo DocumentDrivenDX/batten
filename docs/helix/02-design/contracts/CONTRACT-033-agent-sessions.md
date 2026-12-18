@@ -328,18 +328,26 @@ what Tether's request cannot name. The first refusal wins:
 1. a request without a host actor (`denied`). The ledger check is required: a host with no
    ledger passes explicit grants (`declared_grants`), and an agent provider without one refuses
    to start;
-2. the permission ledger:
+2. the host no longer admits the person (`Host.still_admitted`), asked at every Tether gate. A turn
+   and a follower go on long after the request that started them. On the local host a person is
+   admitted while the session they signed in with is open, so revoking them, signing out and the
+   end of the session each end a running turn, and a stream that `AgentRuntime.client(actor).follow`
+   reads, at the next gate. Tether is told `policy_denied`, and the audit frame
+   `agent:refusal:unknown` says `person_not_admitted`. A batch actor is not asked about. An identity
+   service that has no `still_admitted` (CONTRACT-001, `StandingIdentity`) is not asked here, only at
+   each call;
+3. the permission ledger:
    - `model/alias/<alias>` on every model call (policy);
    - `agent/session/<agent>` at every model step (provider);
    - `agent/tool/<agent>/<operation>` at every dispatch (provider);
-3. the agent's `roles`, at every model step (provider);
-4. the application's `authorize(AgentRequest) -> bool` hook, when supplied. The request names the
+4. the agent's `roles`, at every model step (provider);
+5. the application's `authorize(AgentRequest) -> bool` hook, when supplied. The request names the
    session and its held scope each time. The session is missing only where the resource is the
    person's own list, `owner:<subject>`:
    - for every Tether gate;
    - before every dispatch, with action `dispatch`, the agent, the operation and the validated
      arguments, so a record-level rule reads the record as the actor (SD-010 section 4);
-5. deny on anything that raises.
+6. deny on anything that raises.
 
 **Queries of the application's functions.** `AgentRequest` (`authorize`) and `AgentCall`
 (`attributes`, under Audit) have the `query` method a fact has, on every request the runtime makes:
@@ -506,9 +514,12 @@ These are CI tests with Tether's scripted model, on the approval desk (SD-010).
 8. Audit frames contain no message, argument or result text.
 9. A follower has exactly one row for each event delivered, over HTTP and in process. An event whose
    row is not written is not delivered.
+10. A person who is revoked or signs out loses a running turn and an open stream, over HTTP and in
+    process, at the next gate. Another person's go on.
 
 Where they run: `tests/agent/test_agent_sessions.py` (1 to 6 and 8, unit, in-memory store),
 `tests/agent/test_follower_records.py` (9, the same store),
+`tests/agent/test_still_admitted.py` and `tests/local/test_local_revoked_streams.py` (10),
 `tests/agent/test_read_ahead.py` (9 for text that is joined, and for its refusal and its loss),
 `tests/agent/test_store_checks.py` (the pool's check and a peer that vanished, native PostgreSQL),
 `tests/agent/test_agent_restart_native.py` (7, a killed child process, with CONTRACT-032

@@ -25,7 +25,10 @@ SLOTS = tuple((f"resource_{name}", name) for name in ("kind", "action", "id"))
 
 
 class EntitledHost(InvokingHost, Protocol):
-    """A host that says whether it has entitlements, so that the check is never left out."""
+    """A host that says whether it has entitlements, and whether it still admits a person, so
+    that neither check is ever left out."""
+
+    async def still_admitted(self, actor: HostActor) -> bool: ...
 
     @property
     def entitlements(self) -> Entitlements | None: ...
