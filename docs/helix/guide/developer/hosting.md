@@ -430,11 +430,13 @@ carry a `traceparent` of their own, so a service that records it can be matched 
 
 ### Let an agent take longer turns
 
-Tether reads a turn's result from its stored entries, at most `max_lookup_entries` of them: 2,000
-unless you set it. That fits the default `max_steps` with one tool call in each step. A turn
-past that does its work, but the API answers 500 when its result is read. Each step adds about 23
-entries, and each further tool call in a step about 5. Measured with Tether 0.4.1 on a small
-fabricated turn on PostgreSQL:
+Tether reads a turn's result from its stored entries, at most `max_lookup_entries` of them (2,000
+unless you set it) and at most `client_limits.max_read_bytes` in all (1 MiB unless you set it).
+Under these defaults the bytes end it first, near 1,800 entries of the size below, so a turn of
+fewer than 2,000 entries may already be too long. The default `max_steps` with one tool call in
+each step fits both. A turn past either limit does its work, but the API answers 500 when its
+result is read. Each step adds about 23 entries, and each further tool call in a step about 5.
+Measured with Tether 0.4.1 on a small fabricated turn on PostgreSQL:
 
 | Steps with a tool call | Entries | Bytes |
 | --- | --- | --- |
@@ -443,9 +445,11 @@ fabricated turn on PostgreSQL:
 | 19, three calls in each step | 654 | 0.37 MB |
 | 40 | 947 | 0.57 MB |
 | 40, five calls in each step | 1,747 | 1.03 MB |
+| 40, six calls in each step | 1,947 | 1.14 MB, past the default bytes |
 | 40, seven calls in each step | 2,147 | 1.26 MB |
 
-Raise it in the operator's binding, up to 10,000:
+Raise both together in the operator's binding, the entries up to 10,000; raising one alone does not
+let a longer turn be read:
 
 ```python
 ClientLimits(max_lookup_entries=3_000, max_read_bytes=2 * 1024 * 1024)
@@ -457,8 +461,8 @@ store reads 2,000 entries of a turn, and a binding that asks for more is refused
 
 Batten raises nothing else with it, so check these too:
 
-- `client_limits.max_read_bytes` bounds the bytes of the same read (1 MiB in Tether). Entries about as
-  small as those above reach it near 2,700, and near 2,400 when names and ids are long. The
+- `client_limits.max_read_bytes` bounds the bytes of the same read (1 MiB in Tether). Entries of the
+  size above, about 590 bytes each, reach it near 1,800, and sooner when names and ids are long. The
   messages of the result, tool results included, must fit in the same number of bytes. The store reads at most 4 MiB at once, whatever you set.
 - A follower can replay the last 10,000 changes of a person, across their sessions. A turn makes nearly
   one change for each entry, so a follower that reconnects late in a very long turn may have to

@@ -210,7 +210,7 @@ async def test_the_store_reads_as_many_entries_of_a_turn_as_the_application_says
     tmp_path: Path,
 ) -> None:
     """The default of 2,000 refuses a runtime that asks for more. A raised limit starts, up to
-    that limit and not past it, and reads a turn of more than 2,000 entries."""
+    that limit and not past it, and with raised bytes reads a turn of more than 2,000 entries."""
     three = reading(3_000)
     bytes_ = three.client_limits.model_copy(update={"max_read_bytes": 2 * 1024 * 1024})
     raised = replace(three, client_limits=bytes_)
