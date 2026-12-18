@@ -132,7 +132,9 @@ def agent_route(
 ) -> BaseRoute:
     """Tether's web API at `<path>/agent`, as the person `RequestGate` admitted. It matches
     everything under `path`, so it goes after every other route. The request
-    that starts a turn lends that turn the person's own token."""
+    that starts a turn lends that turn the person's own token. Each event and heartbeat of a
+    stream asks whether the host still admits the person, and reads the workspace again when the
+    last read is too old, so a stream ends when they leave an admitting group."""
     from batten.tether import HostAuthenticator, mount_api
 
     def person(request: Request) -> Actor | None:
@@ -146,6 +148,7 @@ def agent_route(
         person,
         roles,
         lambda request: identities.credentials.source(request.state.actor),
+        admitted=identities.still_admitted,
     )
     return mount_api(
         runtime,

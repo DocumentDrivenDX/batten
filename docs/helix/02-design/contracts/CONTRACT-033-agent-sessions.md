@@ -317,6 +317,11 @@ re-recorded.
   them, every agent's alias is bound to a Tether backend with identity `caller`, and the stores binding names an agent
   schema. A turn acts with the token of the request that started it (CONTRACT-017, the hold). The
   host asks the store for the person's expired turns at most every 30 seconds while they use it.
+  Its authenticator returns the actor the gate stored on the request, and first asks
+  `still_admitted` (`HostAuthenticator(..., admitted=...)`), at each event and each heartbeat of a
+  stream. So a stream of a person a workspace group no longer admits ends at its next event, which
+  is not delivered, or its next heartbeat, with 401 `unauthenticated` and no error frame
+  (CONTRACT-001, admission by group).
 - `ApiSettings.allowed_origins` is the host's own origin. The prefix and the limits come from
   operator settings.
 - Tether's client enforces owner-only reads. A foreign session reads as not found.
