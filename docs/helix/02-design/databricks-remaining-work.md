@@ -275,7 +275,7 @@ recorded workspace run of the consumer exists yet.
 | Evaluation cases get their session | #120 | Merged after the pin |
 | Local host creates and recovers agent sessions | #121 | Merged after the pin |
 | A person who is no longer admitted loses a running turn and a stream followed in process (the first part of [SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) slice 3) | #194 | Built for the local host, 2026-12-17 |
-| The Databricks part of SD-022 slice 3: a turn and a session stream of a person admitted by a group ask again, and agents may be used with `admit` | this pull request | Built, 2026-12-18. Not run on a workspace |
+| The Databricks part of SD-022 slice 3: a turn and a session stream of a person admitted by a group ask again, and agents may be used with `admit` | #198 | Built, 2026-12-18. Not run on a workspace |
 | R11 group admission, with the login pin and `not_known` for a job ([SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) slice 2) | #193 | Built for a prepared worker, 2026-12-17. Not run on a workspace. Realtime is refused with it until slice 4, and UMF tables until UMF has one shared database role with a signed person |
 | R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
 | Managing groups and their members from an application | [SD-032](solution-designs/SD-032-managing-groups-and-members.md) | Proposed for the local host, 2026-12-17. Not built. In Entra ID: parked, and not on the path |
