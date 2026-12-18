@@ -95,8 +95,11 @@ local.mount(api, drain=runtime.aclose)
   have open in a page: at the next event, which they do not get, or at the next heartbeat (15
   seconds). This needs an authenticator that asks the host each time, as
   `HostAuthenticator(lambda request: local.identities.resolve(request.cookies.get("batten_local")))`
-  does. It does not yet end a stream your own code reads with `runtime.client(actor).follow`, or stop a
-  turn that is running. The turn's tool calls are refused.
+  does. It also stops a turn of theirs that is running, and a stream your own code reads with
+  `runtime.client(actor).follow`, the next time the agent policy is asked: before each model and tool
+  call and before streamed text is handed over. Text that was not handed over by then is never shown.
+  Signing out does the same for what was started from that session. The audit record says
+  `person_not_admitted`.
 
 ### Move files
 

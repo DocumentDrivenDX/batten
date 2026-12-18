@@ -66,6 +66,9 @@ The provider interface is:
 - `prepare(declaration, context)` is asynchronous and returns a component handle,
   provided capability IDs/versions, dependency references, and readiness outcome.
 - `invoke(handle, call)` is asynchronous and returns the module-defined outcome.
+- `still_admitted(actor)` of an identity service is optional (`StandingIdentity`). It says whether the
+  service still admits the person at all. Work that outlives a request asks it through
+  `Host.still_admitted` (CONTRACT-033). It never grants an operation; `check` does.
 - `retire(handle, context)` is asynchronous and returns retired or a safe dependency/
   authority refusal; it does not imply deletion of durable data.
 - Required capabilities and component dependencies form an acyclic graph. Core

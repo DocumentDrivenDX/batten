@@ -255,6 +255,7 @@
     "SelectedRequestError",
     "Selection",
     "ShutdownReport",
+    "StandingIdentity",
     "attribute_slots",
     "audit_facts",
     "audited",

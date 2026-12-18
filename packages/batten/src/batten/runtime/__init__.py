@@ -38,6 +38,7 @@ from batten.runtime._selected_session import (
     record_result,
 )
 from batten.runtime._selection import selection_failure, valid_selection
+from batten.runtime._standing import still_admitted
 
 
 class _MutationAuthorityRevoked(Exception):
@@ -94,6 +95,9 @@ class Host:
 
     async def readiness(self) -> str:
         return self.state
+
+    async def still_admitted(self, actor: Actor) -> bool:
+        return await still_admitted(self.services.identity, actor)
 
     def _limit(self, operation: str | None, principal: Actor | None = None) -> float:
         return call_limit(self.config, self.operations.get(operation or ""), principal)
