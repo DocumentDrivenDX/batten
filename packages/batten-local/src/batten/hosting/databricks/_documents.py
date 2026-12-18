@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Set
+from collections.abc import Iterable, Mapping, Set
 from pathlib import Path
 from typing import Any, cast
 
@@ -16,6 +16,13 @@ GROUP_KEY = "workspace-user:"
 def user_id(subject: str) -> str:
     """The workspace user id in a forwarded `<user id>@<workspace id>`."""
     return subject.split("@")[0]
+
+
+def workspaces(people: Iterable[Mapping[str, object]]) -> frozenset[str]:
+    """The workspace ids of the roster's forwarded people. A service principal has none."""
+    return frozenset(
+        str(p["id"]).split("@", 1)[1] for p in people if "@" in str(p["id"])
+    )
 
 
 def digest(raw: bytes) -> str:

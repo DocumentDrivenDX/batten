@@ -31,7 +31,7 @@ from starlette.requests import Request
 from ._admission import NO_GROUP, PIN_UNAVAILABLE, Door, Guests, guest
 from ._credentials import CEILING_SECONDS, ForwardedCredentials, TokenVault
 from ._deployment import IDENTITY, Deployment, JobsPlan
-from ._documents import identity_form, user_id
+from ._documents import identity_form, user_id, workspaces
 from ._workspace_me import TokenVerifier, Verified, WorkspaceMe
 
 INTERFACE = {"id": "batten.identity", "version": "1"}
@@ -143,6 +143,7 @@ class DatabricksPersonIdentities:
             raise ValueError("an admitting group needs roles")
         self._admitting = admitting
         self._roster_ids = {user_id(str(p["id"])) for p in people.values()}
+        self._workspaces = workspaces(people.values())
         self._groups: dict[str, tuple[frozenset[str], float]] = {}
         self.guests = Guests(verification_ttl, clock)
         self._door: Door | None = None
@@ -180,6 +181,8 @@ class DatabricksPersonIdentities:
             return "malformed"
         if user_id(session) in self._roster_ids:
             return "mismatch"  # on the roster under another login
+        if self._workspaces and session.split("@", 1)[1] not in self._workspaces:
+            return "mismatch"  # `Me` vouches for the user id, not the workspace
         return Actor(subject, session=session)
 
     def resolve(self, request: Request) -> Actor | None:
@@ -230,7 +233,10 @@ class DatabricksPersonIdentities:
             return
         token = self.vault.token_for(actor)
         if token is not None and await self.refusal(actor, token) is not None:
-            self._retry[subject] = self._clock() + RETRY_SECONDS
+            now = self._clock()
+            if len(self._retry) >= 1024:
+                self._retry = {s: at for s, at in self._retry.items() if at > now}
+            self._retry[subject] = now + RETRY_SECONDS
 
     @property
     def effective_people(self) -> Mapping[str, dict[str, Any]]:
@@ -358,6 +364,11 @@ class DatabricksPersonIdentities:
         if read.groups is None:
             self._groups.pop(actor.subject, None)
             return None
+        if len(self._groups) >= 1024:  # `groups` uses them one window past their read
+            now = self._clock()
+            self._groups = {
+                s: g for s, g in self._groups.items() if g[1] + self._ttl > now
+            }
         self._groups[actor.subject] = (read.groups, read.until)
         if actor.subject not in self.people:
             roles = self._roles_of(read.groups)

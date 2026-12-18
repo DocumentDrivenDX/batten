@@ -525,12 +525,18 @@ empty:
 ```
 
 It needs `token` verification, a prepared worker, and a stores binding whose `components` list
-`identity` (run `stores-migrate`). The start is refused otherwise, and also for a release that
-declares agents or realtime channels. A deployment that serves UMF tables is refused too: each person
+`audit` and `identity` (run `stores-migrate`). `audit` keeps the record of each admission in the
+database, because an App's own disk does not outlive a restart. The start is refused otherwise, for
+`"admit"` with any value other than `true` (leave it out instead of writing `false`), and also for a
+release that declares agents or realtime channels. A deployment that serves UMF tables is refused too: each person
 needs a database role of their own there.
 
 - **Choose the group with care.** Whoever can change its membership decides who gets in. Keep that
   with the operator and those the operator names, not with the application's administrator.
+- **The roster says which workspace this is.** `Me` vouches for a person's user id and email, but
+  not for the workspace part of the forwarded `<user id>@<workspace id>`. Where the roster has people,
+  somebody a group admits must come with one of their workspace ids. With an empty roster, the host
+  takes that part from the Apps proxy, as it does the email header.
 - **The workspace must show the group.** The host reads only the person's own `Me`. A group that is not
   in that answer admits nobody.
 - **Leaving the group ends access within 60 seconds** of the workspace reporting it. A call that is

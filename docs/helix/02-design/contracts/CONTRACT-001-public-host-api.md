@@ -344,7 +344,7 @@ verification cache and `check` resolves roles from them, so no caller can supply
   for other hosts, the local host and studio, Entra or account-level groups beyond what
   `Me` returns, per-group audit frames and an administrator view of effective roles.
 
-**Admission by group on Databricks (built; SD-022).** An entry of `groupRoles` may also say
+**Admission by group on Databricks (built; [SD-022](../solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) slice 2).** An entry of `groupRoles` may also say
 `"admit": true`. A person who is not on the roster is then admitted while the workspace's `Me`,
 asked with their own token, says they are in that group.
 
@@ -352,6 +352,9 @@ asked with their own token, says they are in that group.
    person off the roster is refused as before, and `Me` is not asked. The roster may be empty only
    where a group admits.
 2. The roster wins. A login or a workspace user id on it is never admitted by a group instead.
+   `Me` vouches for the user id and the email, not for the workspace part of the forwarded
+   `<user id>@<workspace id>`: where the roster has people, that part must be one of theirs, and
+   otherwise it is the proxy's, as the email header is.
 3. The person gets the roles their groups grant, subject `user:<email>`, and the key
    `workspace-user:<workspace user id>`, which no roster entry may hold for somebody else.
 4. **The login is pinned** to the workspace user id in the stores schema (component `identity`), in
@@ -364,7 +367,8 @@ asked with their own token, says they are in that group.
    the ids of the admitting groups. If it cannot be written, they are refused. A refusal is the
    one uniform `403`; its reason (`no_admitting_group`, `mismatch`, `pin_unavailable`,
    `audit_unavailable`, `unverified`, `malformed`) goes to the audit record only.
-7. The start is refused without `token` verification, without `identity` in the stores binding,
+7. The start is refused without `token` verification, without `audit` and `identity` in the stores
+   binding (so the row of 6 outlives the App's own disk), with `"admit"` other than `true`,
    where the deployment serves UMF tables, and for a release that declares `agents` or `realtime`,
    whose turns and streams do not ask again yet.
 

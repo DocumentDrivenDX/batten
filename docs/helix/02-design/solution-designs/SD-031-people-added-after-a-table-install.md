@@ -26,9 +26,10 @@ ddx:
 
 # SD-031: Adding people to an installed UMF table set
 
-**Status**: Proposed. Nothing in it is built. It answers the question SD-022 leaves open. The
-revision of SD-022 is on the branch `easel/item20-sd022-group-admission-revision` and follows
-[#155](https://github.com/DocumentDrivenDX/batten/pull/155). Batten is read at `27d627a1`, and UMF at
+**Status**: Rejected by the owner on 2026-12-17, and on hold. Nothing in it is built, and nothing should
+be built from it. The way forward is one shared database role with a signed person, which a UMF design has
+started on. The text stays as the record of what was considered. It answers the question
+[SD-022](SD-022-a-persons-groups-on-the-databricks-host.md) leaves open. Batten is read at `27d627a1`, and UMF at
 the pinned `umf-v0.10.21`.
 
 ## 1. The question

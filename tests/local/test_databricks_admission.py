@@ -24,7 +24,7 @@ from test_databricks_jobs_deployment import SP, USER, build, identities
 
 STORES: dict[str, object] = {
     "schema": "batten_store",
-    "components": ["identity"],
+    "components": ["audit", "identity"],
     "sharesApplicationData": True,
 }
 ROLES: tuple[dict[str, object], ...] = (
@@ -314,8 +314,13 @@ MEMBER = {"role": "member", "principals": [ANA.subject]}
         ([{**ADMITS, "admit": False}], {}, "group role assignment"),
         ([{**ADMITS, "admit": "yes"}], {}, "group role assignment"),
         ([{**ADMITS, "roles": []}], {}, "group role assignment"),
-        ([ADMITS], {"stores": None}, "list identity"),
-        ([ADMITS], {"stores": {**STORES, "components": ["audit"]}}, "list identity"),
+        ([ADMITS], {"stores": None}, "list audit and identity"),
+        (
+            [ADMITS],
+            {"stores": {**STORES, "components": ["audit"]}},
+            "audit and identity",
+        ),
+        ([ADMITS], {"stores": {**STORES, "components": ["identity"]}}, "audit and"),
         ([ADMITS], {"realtime": {"channels": []}}, "declares realtime"),
         ([ADMITS], {"agents": {"agents": []}}, "declares agents"),
         ([{"group": GROUP, "roles": ["worker"]}], {}, "explicit application users"),
@@ -374,3 +379,47 @@ async def test_a_job_never_reads_somebody_a_group_may_admit_as_not_admitted(
         deploy(tmp_path / "plain", [{"group": GROUP, "roles": ["worker"]}])
     )
     assert await plain.person(ANA.subject) is None
+
+
+async def test_each_token_of_a_person_is_read_on_its_own(place: Place) -> None:
+    """Somebody signed in twice is refused on each token within a window of its own read."""
+    assert await place.get() == 200
+    place.now = 50
+    place.answers["second"] = place.answers[TOKEN]
+    assert await place.get(token="second") == 200
+    place.now = 55
+    place.groups(OTHER)
+    place.groups(OTHER, token="second")
+    place.now = WINDOW + 1
+    assert await place.get() == 403
+    place.now = 109
+    assert await place.get(token="second") == 200  # its read is from 50
+    place.now = 110
+    assert await place.get(token="second") == 403
+    assert place.log.reasons() == ["no_admitting_group", "no_admitting_group"]
+
+
+async def test_a_group_admits_only_from_the_workspace_of_the_roster(
+    tmp_path: Path,
+) -> None:
+    """`Me` vouches for the user id, and the roster says which workspace this is."""
+    place = Place(deploy(tmp_path, [ADMITS]))  # its roster is in workspace 456
+    elsewhere = Actor(ANA.subject, "11@999")
+    assert await place.get(elsewhere) == 403
+    assert place.log.reasons() == ["mismatch"] and place.reads == 0
+    assert await place.get() == 200
+
+
+async def test_what_is_kept_about_people_seen_once_is_pruned(place: Place) -> None:
+    for number in range(1100):
+        token = f"t{number}"
+        place.answers[token] = (
+            str(number),
+            f"p{number}@example.org",
+            frozenset({GROUP}),
+        )
+        place.now = float(number)
+        who = Actor(f"user:p{number}@example.org", f"{number}@456")
+        assert await place.get(who, token) == 200
+    # Only the reads of the last two windows are still of use.
+    assert len(place.identity._groups) <= 1100 - 1024 + 2 * WINDOW + 1

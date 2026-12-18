@@ -29,8 +29,12 @@ def check_admission(
             "a group cannot admit people to a deployment that serves UMF tables: each person "
             "needs a database role of their own there"
         )
-    if stores is None or "identity" not in stores.components:
-        raise ValueError("admission by group needs the stores binding to list identity")
+    if stores is None or not {"audit", "identity"} <= set(stores.components):
+        # The row `identity:admitted` is the only record of why somebody in no approved
+        # document got in, so it must outlive the App's own disk.
+        raise ValueError(
+            "admission by group needs the stores binding to list audit and identity"
+        )
     for name in ("agents", "realtime"):
         # Their turns and streams outlive a request, and do not yet ask again.
         if name in settings:

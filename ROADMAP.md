@@ -79,15 +79,19 @@ designed but not built. Nothing here is a claim about the current release.
   the Databricks Apps host admits the users an environment lists, and in `token` mode the
   members of a workspace group it marks with `admit`, and allows each the operations their
   declared roles permit. Groups are read with the person's own token and can also grant
-  declared roles (`groupRoles` in the environment). Admission by group has not run on a
-  workspace. It is refused for a release that declares agents or realtime channels, whose turns
-  and streams do not yet ask again whether the person is admitted, and for a deployment that
-  serves UMF tables. Group claims on the local host and a general identity provider are not
-  built.
+  declared roles (`groupRoles` in the environment).
+  [SD-022](docs/helix/02-design/solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md)
+  designs admission by group (R11). Slice 2 is built: admission, the login pin and `not_known` for
+  a job. It has not run on a workspace. It is refused for a release that declares agents or
+  realtime channels, whose turns and streams do not yet ask again whether the person is admitted
+  (slices 3 and 4), and for a deployment that serves UMF tables, until UMF supports one shared
+  database role with a signed person. Not built: passing the person's groups to the worker
+  (slice 1), group claims on the local host and a general identity provider.
 - **People added after a table install.** An installed UMF table set keeps the people it was installed
   with. Nothing adds one later, so a person who is new to the roster fails at every table call.
   [SD-031](docs/helix/02-design/solution-designs/SD-031-people-added-after-a-table-install.md)
-  (proposed) designs it. Not built.
+  designed spare roles for it. The owner rejected that on 2026-12-17, and it is on hold. The way forward is
+  one shared database role with a signed person, which a UMF design has started on. Not built.
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current
   person, other people and groups, an in-memory provider that the local host fills from its own people
   and groups, and a conformance suite for every provider (CONTRACT-036, slices 1 and 2 of
