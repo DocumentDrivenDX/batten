@@ -536,15 +536,57 @@ cannot use these calls either.
 **What this means for R11.** With the token batten has, the workspace's `Me` is all it can read. An Entra
 group that is not assigned to the workspace probably admits nobody.
 
-**Still to check, with the owner's help:**
+#### Groups made in Databricks, nested (2026-12-18)
 
-1. Does a group appear in the workspace's `Me` once it is assigned to the workspace? Does that hold both for
-   a group made in Databricks and for one from Entra?
-2. Does a group that a person is in only through a nested group appear there?
+This covers groups made in Databricks. It does not cover groups synchronised from Entra.
 
-The part of question 1 about a group made in Databricks needs no Entra: an account administrator makes a
-test group in the account console, adds the person and assigns the group to the workspace. The Entra part of
-question 1, and question 2, need test groups made in Entra.
+**What was done.** With the same login and the full token, two test groups were made at the account level:
+a parent and a child. The child was made a member of the parent, and the person a member of the child only.
+Everything was removed afterwards (below).
+
+**What the reads showed straight away:**
+
+| Read | Child (direct) | Parent (only through the child) |
+| --- | --- | --- |
+| The account's `Me` | Listed, type `direct` | Listed, type `indirect` |
+| The transitive call above | Listed | Listed |
+| The workspace's `Me`, which batten reads | Not listed | Not listed |
+
+Neither group was assigned to the workspace, so the workspace's `Me` was expected to leave both out.
+
+**No new token was needed.** The token used was issued about 17 minutes before the change. The new
+memberships showed at once, and so did their removal. Only command-line tokens were used here. Whether a
+browser sign-in token shows a change at once was not checked.
+
+**Assigning the parent to the workspace was refused.** No test App was made, because nothing was assigned.
+
+- The newer identity API, called on the workspace host, answered 403 `This API is disabled for users without
+  admin status`. That was `POST /api/2.0/identity/workspace-assignments`, with and without the account as
+  parent.
+- The account API (`PUT /api/2.0/accounts/{account}/workspaces/{workspace}/permissionassignments/principals/{id}`)
+  went to the workspace host, because the profile names the workspace. It answered 404.
+
+Calling the account host needs a profile signed in there. That is a new browser sign-in by a person at the
+keyboard. The account host refused the workspace token earlier (above).
+
+**Removed and checked.** Both memberships and both groups were removed. Afterwards:
+
+- a filtered listing and the full account group listing showed no test group;
+- the account's `Me` named seven groups again, the transitive call eight, and the workspace's `Me` two;
+- the workspace's permission list and the list of Apps had nothing under the test name.
+
+**Entra.** The Azure command-line tool on the machine already has a signed-in user. A Graph call could
+probably use that sign-in without a new one. It was not tried: the task allowed nothing that creates
+anything in Entra.
+
+**Still to check:**
+
+1. Does a group appear in the workspace's `Me` once it is assigned to the workspace? This needs an
+   account-host sign-in, or a workspace administrator. It applies to groups made in Databricks and from
+   Entra.
+2. Does a group that a person is in only through a nested group appear in the workspace's `Me` once that
+   group is assigned? The account's `Me` reports it as `indirect`.
+3. Does all of the above hold for groups from Entra? This needs test groups in Entra.
 
 ## 9. Conformance suite
 
