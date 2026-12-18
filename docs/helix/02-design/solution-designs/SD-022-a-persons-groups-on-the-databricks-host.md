@@ -404,7 +404,9 @@ ids of the admitting groups they are in. It never has a name.
 - Admission by group on the local host, or with UMF tables.
 - Groups in a shared local sign-in, which SD-013
   ([#134](https://github.com/DocumentDrivenDX/batten/pull/134)) asks about.
-- Groups beyond what `Me` reports, such as Entra groups.
+- Groups that `Me` does not report. On the dev workspace `Me` reported an Entra group assigned to the
+  workspace, and none of the person's Entra groups that are not assigned to it
+  ([SD-028 section 8.1](SD-028-identity-directory-provider.md)). Whether nested groups are reported is not known.
 - Groups for jobs. A job can be told that the host does not know, and no more.
 - Notifications to a person admitted by a group. The host takes an email address from the roster, so a
   send to them is refused as `recipient_refused`, as for anybody else off it. A chat message reaches

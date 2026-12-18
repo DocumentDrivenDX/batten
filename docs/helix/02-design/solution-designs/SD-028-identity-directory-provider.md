@@ -459,8 +459,10 @@ The API does not list the scopes it offers, so this list comes from trying names
 | List groups | 200, with id and display name only | All groups in the account |
 | Read one group | 403 `... is only accessible by admins.` | 200, with members if it has any |
 
-The right-hand column is what an account administrator gets. Others may get less. The newer identity API
-refused this person with 403 `This API is disabled for users without admin status`.
+The right-hand column is what an account administrator gets. Others may get less. On 2026-12-16 the newer
+identity API refused this person's reads of other people and groups (`/api/2.0/identity/users`, `/groups`,
+a group's members, another person's details) with 403 `This API is disabled for users without admin
+status`. Its calls about the person themselves answer; the check of 2026-12-18 below used one of them.
 
 #### The questions
 
@@ -505,15 +507,16 @@ then deleted. A listing afterwards showed nothing left under the test name.
 - the workspace's own `users` group.
 
 The id and the display name of the Entra group were the same in the workspace's `Me`, in the account
-listing and in the newer identity API. Every entry in `Me` had the type `direct`.
+listing and in the newer identity API's list of the person's own groups (below). Every entry in `Me` had
+the type `direct`.
 
 **Which groups come from Entra.** Six of the seven groups in the account's `Me` have an external id in the
 form Entra uses. This is read from the id's form; Entra itself was not asked. The seventh group has no
 external id, and every user in the account is a member of it.
 
 **Why six are missing from the workspace's `Me`.** None of the six is assigned to the workspace: five Entra
-groups and the account-wide group. The only account group that is in the workspace's `Me` is the only one
-that is assigned. This fits the explanation that the workspace's `Me` shows only groups assigned to the
+groups and the account-wide group. Of the person's seven account groups, exactly one is assigned to the
+workspace, and that one is also the only one of the seven in the workspace's `Me`. This fits the explanation that the workspace's `Me` shows only groups assigned to the
 workspace. It was not tested by assigning a group, so it is not yet a fact.
 
 **Members of Entra groups.** Read as groups through the account API, all six had no members, although this
@@ -523,7 +526,8 @@ person is in them. Their members are probably kept in Entra and are not visible 
 Entra group. This person is in neither, so no group reached them through nesting.
 
 **A call that lists all of a person's groups.** `GET /api/2.0/identity/me/transitive-parent-groups` is a
-beta call. Its documentation says it lists direct and inherited groups. With the full token it returned
+beta call about the person themselves, not about others, so the admin-only refusal above does not apply to
+it. Its documentation says it lists direct and inherited groups. With the full token it returned
 eight groups: all seven from the account's `Me`, unassigned ones too, and the workspace's `users`. With the
 App's forwarded token it was refused: 403 `Provided OAuth token does not have required scopes: identity`.
 `GET /api/2.0/identity/me` was refused the same way. Apps refuses the scope `identity` (above), so batten
@@ -534,10 +538,14 @@ group that is not assigned to the workspace probably admits nobody.
 
 **Still to check, with the owner's help:**
 
-1. Does a group appear in the workspace's `Me` once it is assigned to the workspace?
+1. Does a group appear in the workspace's `Me` once it is assigned to the workspace? Does that hold both for
+   a group made in Databricks and for one from Entra?
 2. Does a group that a person is in only through a nested group appear there?
 
-Both need test groups made in Entra, and a group assigned to the workspace.
+The part of question 1 about a group made in Databricks needs no Entra: an account administrator makes a
+test group in the account console, adds the person and assigns the group to the workspace. The Entra part of
+question 1, and question 2, need test groups made in Entra.
+
 ## 9. Conformance suite
 
 Every implementation must pass one suite. It follows `tests/storage/test_conformance.py` and
