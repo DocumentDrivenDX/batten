@@ -145,8 +145,8 @@ The operator names them in the approved environment:
   it is created. The mark cannot be changed, and the group's name does not matter.
 - A release that declares `manage` refuses to start without `managedGroups`.
 
-**The admitting group is excluded.** It is the group whose members may use the application. SD-022
-([#155](https://github.com/DocumentDrivenDX/batten/pull/155), open) marks it with `"admit": true` in
+**The admitting group is excluded.** It is the group whose members may use the application. [SD-022](SD-022-a-persons-groups-on-the-databricks-host.md)
+marks it with `"admit": true` in
 `groupRoles`. **Every group in `groupRoles` is protected**, with `admit` or without, because its members get
 roles that the operator approved. If one is also listed here, the host refuses to start. If `groupRoles` names
 a group that the store does not have, it refuses too, so that a mistyped name cannot switch the protection off.
