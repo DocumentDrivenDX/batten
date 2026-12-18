@@ -333,8 +333,9 @@ Answered on 2026-12-17, from [SD-030](solution-designs/SD-030-permission-gate-co
   connection ([tether #114](https://github.com/DocumentDrivenDX/tether/issues/114)), and ask one gate for
   one read-back ([tether #115](https://github.com/DocumentDrivenDX/tether/issues/115)).
 
-None of the three is built. Batten's code and tests for the read-back follow when Tether releases
-#115 and the pin moves. Until then the gates and the audit rows are unchanged.
+All three are in Tether 0.4.1, which batten pins. For #114 Tether chose one statement in each
+transaction in place of three, not one check per connection. Each read-back now has one audit row, with
+the number of messages and their positions. The effect on a workspace is not measured yet.
 
 Decided on 2026-12-17, for managing groups and their members
 ([SD-032](solution-designs/SD-032-managing-groups-and-members.md)):

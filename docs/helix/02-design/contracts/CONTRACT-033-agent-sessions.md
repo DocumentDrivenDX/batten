@@ -437,11 +437,11 @@ gates two to four times for each event. All of them are asked, but an allowed on
 
 **One check for one read-back.** A read-back is one load of stored messages of one session, for
 example when a model step loads the conversation. One recorded check may stand for all the messages
-of one read-back (owner, 2026-12-17). *Not built:* Tether 0.4.0 asks and records one check for each
-message, and batten writes one row for each. Both stay so until Tether asks one
-([tether #115](https://github.com/DocumentDrivenDX/tether/issues/115)) and batten pins that release. Then:
+of one read-back (owner, 2026-12-17). Tether does so from 0.4.1
+([tether #115](https://github.com/DocumentDrivenDX/tether/issues/115)), and batten writes one row for it:
 - *What it says.* The row carries how many messages the check covers and the first and last position
-  of them in the session's journal. It never carries their text. It means that the person was
+  of them in the session's journal (`message_count=`, `first_position=`, `last_position=`). It never
+  carries their text. It means that the person was
   allowed to read the session just before that load, not that each message was decided separately.
 - *When it is allowed.* Only for `read_session`, for one person, one session and one load. The check
   is asked and committed to Tether's journal before any message is read. The next load asks again,
