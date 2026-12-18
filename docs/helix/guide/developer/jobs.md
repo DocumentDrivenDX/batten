@@ -233,8 +233,13 @@ settings = {"jobs": [...], "people": {"operations": ["read"]}}
 
 async def sweep(call, context, proceed):
     # The `Actor.subject` the application recorded. No answer is a `PeopleError`: let it fail
-    # the run, and never read it as "not admitted".
-    owner = await context.person("alex")
+    # the run, and never read it as "not admitted". Only `not_known` lasts: skip that person.
+    try:
+        owner = await context.person("alex")
+    except PeopleError as error:
+        if error.code != "not_known":
+            raise
+        return await proceed()
     if owner is None:
         ...                              # the roster does not admit them
     elif "reviewer" in owner.roles:
@@ -247,7 +252,8 @@ async def sweep(call, context, proceed):
 |---|---|
 | `None` | The roster does not admit this subject |
 | `Person(subject, roles, roles_complete)` | Admitted, with these roles. When `roles_complete` is false they may hold more |
-| `PeopleError` with code `unavailable` | The host could not answer |
+| `PeopleError` with code `unavailable` | The host could not answer. It may the next time |
+| `PeopleError` with code `not_known` | The host can never answer for this person: a workspace group may admit them. Skip them and leave their access alone |
 
 Only a batch actor may ask: a person's call is `permission_denied`, also when their call runs the
 same hook. A use the application did not declare is `not_declared`. With a permission ledger the
@@ -270,6 +276,10 @@ entry with any other role is refused when the host is built.
 - **Roles granted by a workspace group are not included**, because groups are read with the person's
   own token. When the environment's `groupRoles` names a group, `roles_complete` is false for
   everyone.
+- **Where a group admits people** (`admit` in `groupRoles`), a job cannot know whether somebody off the
+  roster is in the group, because only their own sign-in shows it. The answer is the error `not_known`,
+  however often you ask. Access left with somebody who is no longer in the group has no effect, because
+  they cannot sign in. `None` is then the answer only for a subject that is no login.
 - **A job reaches it through `job_main`.** A hook needs operator bindings. The stock
   `batten-databricks job` command takes none and refuses a release that declares hooks, so start the
   job from your own entry point (see "Jobs of a release with hooks" above).

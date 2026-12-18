@@ -77,6 +77,23 @@ async def test_a_roster_that_cannot_answer_is_unavailable_never_absent():
     assert capture.frames[-1] == (FRAME, "unavailable", False)
 
 
+@pytest.mark.parametrize(
+    ("raised", "seen"),
+    [("not_known", "not_known"), ("unavailable", "unavailable"), ("x", "unavailable")],
+)
+async def test_only_a_lasting_lack_of_an_answer_keeps_its_own_code(raised, seen):
+    context, _, capture, roster = build()
+
+    async def person(subject):
+        raise PeopleError(raised, subject)
+
+    roster.person = person
+    with pytest.raises(PeopleError) as refused:
+        await context.person("alex")
+    assert (refused.value.code, refused.value.detail) == (seen, "")
+    assert capture.frames[-1] == (FRAME, seen, False)
+
+
 @pytest.mark.parametrize("kind", ["person", "service"])
 async def test_only_a_batch_actor_may_ask(kind: str):
     context, _, capture, roster = build(kind=kind)

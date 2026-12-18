@@ -330,21 +330,50 @@ verification cache and `check` resolves roles from them, so no caller can supply
 - *Grant.* The approved environment's optional `groupRoles` lists `{group, roles}`, where
   `group` is the workspace group's SCIM id (stable under rename) and `roles` are roles the
   application declares. Members gain those roles in addition to their roster roles, so
-  per-operation checks are the existing `roles` authorizations. A group never admits
-  anyone: a person must still be an explicitly listed, bound user with a role.
+  per-operation checks are the existing `roles` authorizations. Without `admit` (below) a group
+  admits nobody: a person must still be an explicitly listed, bound user with a role.
 - *Freshness.* Groups are re-read with the verification, every `verification_ttl` (60 s) per
-  person; a grant is used only while its read is younger than that. A person removed from a
+  person; a grant is used only while its read is younger than that. A call or a turn that
+  outlives its read makes it again, while it still holds the person's token. A person removed from a
   group therefore loses the group's roles within 60 s of the workspace reporting the removal
   (any propagation delay inside the workspace is not measured), and sooner if their token
   stops verifying. The cache is keyed by token hash and a grant is stored only after the token
   is shown to belong to that person.
 - *Failure.* A `Me` read that fails, times out, exceeds 64 KiB or carries a malformed
-  `groups` list fails the verification (the 64 KiB cap, total read deadline and strict
+  `groups` list, or says the person is not active, fails the verification (the 64 KiB cap, total read deadline and strict
   parse apply to every `token`-mode deployment, not only those with `groupRoles`): the request is refused (`unverified`) and the
   person's group grant is dropped. A group id nobody maps grants nothing.
-- *Not built:* group-based admission (any member of a group), group names, claims on `Actor`
+- *Not built:* group names, groups in a worker's identity input, claims on `Actor`
   for other hosts, the local host and studio, Entra or account-level groups beyond what
   `Me` returns, per-group audit frames and an administrator view of effective roles.
+
+**Admission by group on Databricks (built; [SD-022](../solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) slice 2).** An entry of `groupRoles` may also say
+`"admit": true`. A person who is not on the roster is then admitted while the workspace's `Me`,
+asked with their own token, says they are in that group.
+
+1. Nothing is admitted by omission: without `admit` on an entry of the approved environment, a
+   person off the roster is refused as before, and `Me` is not asked. The roster may be empty only
+   where a group admits.
+2. The roster wins. A login or a workspace user id on it is never admitted by a group instead.
+   `Me` vouches for the user id and the email, not for the workspace part of the forwarded
+   `<user id>@<workspace id>`: where the roster has people, that part must be one of theirs, and
+   otherwise it is the proxy's, as the email header is.
+3. The person gets the roles their groups grant, subject `user:<email>`, and the key
+   `workspace-user:<workspace user id>`, which no roster entry may hold for somebody else.
+4. **The login is pinned** to the workspace user id in the stores schema (component `identity`), in
+   one statement that every instance shares. Another user id with that login is refused until an
+   operator releases the pin (`batten-databricks person-release`) or puts the new person on the
+   roster. The roster's own people are pinned at each start. The App's login cannot delete a pin.
+5. **One admission is one read of `Me`,** for 60 seconds. `check` reads again after that with the
+   token the request still holds; without a token or an answer the person is refused.
+6. Each admission writes the required row `identity:admitted`, with the person as the actor and
+   the ids of the admitting groups. If it cannot be written, they are refused. A refusal is the
+   one uniform `403`; its reason (`no_admitting_group`, `mismatch`, `pin_unavailable`,
+   `audit_unavailable`, `unverified`, `malformed`) goes to the audit record only.
+7. The start is refused without `token` verification, without `audit` and `identity` in the stores
+   binding (so the row of 6 outlives the App's own disk), with `"admit"` other than `true`,
+   where the deployment serves UMF tables, and for a release that declares `agents` or `realtime`,
+   whose turns and streams do not ask again yet.
 
 A major version changes only for a breaking change; additive changes keep the same
 major. A provider lists the majors it supports in the inventory.

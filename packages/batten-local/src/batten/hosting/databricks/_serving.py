@@ -22,6 +22,7 @@ from batten.umf_postgres.hosted import HostedConnection, connected
 from starlette.requests import Request
 from starlette.routing import BaseRoute
 
+from ._admission import Door
 from ._agent_store import opened_agent_store
 from ._agents import agent_route, check_agents, opened_agents
 from ._capabilities import (
@@ -36,7 +37,7 @@ from ._composition import hosted_composition
 from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment
 from ._stage import check_execution, entitlement_source, stage, stage_tables
-from ._stores import durable_audit, store_family, with_settings
+from ._stores import durable_audit, roster_pins, store_family, with_settings
 from .identity import DatabricksIdentities
 
 if TYPE_CHECKING:
@@ -233,6 +234,9 @@ class Serving:
                     ) as agents,
                 ):
                     log.durable = durable_audit(deployment, family)
+                    pins = await roster_pins(deployment, family)
+                    if pins is not None and deployment.admitting:
+                        self.identities.open_door(Door(pins, log))
                     live = with_settings(
                         with_realtime(
                             with_ledger(self.bindings, family, self._keys),
@@ -291,4 +295,5 @@ class Serving:
                                 person_purposes(deployment, live),
                             )
             finally:
+                self.identities.open_door(None)
                 await log.aclose()

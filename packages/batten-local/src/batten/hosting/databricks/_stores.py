@@ -22,6 +22,8 @@ from batten.postgres import (
 )
 from batten.postgres.audit import COMPONENT as AUDIT
 from batten.postgres.audit import PostgresAudit
+from batten.postgres.identity import COMPONENT as IDENTITY
+from batten.postgres.identity import PostgresPins
 from batten.postgres.messaging import COMPONENT as MESSAGING
 from batten.postgres.model import COMPONENT as MODEL
 from batten.postgres.notify import COMPONENT as NOTIFY
@@ -37,6 +39,7 @@ from batten.umf_postgres.hosted import HostedConnection, connected
 
 from ._agent_store import provision_agent_schema
 from ._deployment import Deployment
+from ._documents import user_id
 
 if TYPE_CHECKING:
     from ._capabilities import DatabricksBindings
@@ -55,6 +58,7 @@ COMPONENTS: Mapping[str, Component] = {
     "audit": AUDIT,
     "model": MODEL,
     "transfers": TRANSFERS,
+    "identity": IDENTITY,
 }
 MIN_KEY_BYTES = 32
 
@@ -73,6 +77,24 @@ def durable_audit(
     if family is None or plan is None or "audit" not in plan.components:
         return None
     return PostgresAudit(family.source, family.scope).append
+
+
+async def roster_pins(
+    deployment: Deployment, family: StoreFamily | None
+) -> PostgresPins | None:
+    """The login pins, when the stores binding lists `identity`, with the roster's own written
+    first. They are written also where no group admits, so that somebody who leaves the roster
+    later is still pinned when a group may admit people."""
+    plan = deployment.stores
+    if family is None or plan is None or "identity" not in plan.components:
+        return None
+    pins = PostgresPins(family.source, family.scope)
+    await pins.pin_roster({
+        subject: user_id(str(entry["id"]))
+        for subject, entry in deployment.identities.items()
+        if subject.startswith("user:")
+    })
+    return pins
 
 
 def with_settings(

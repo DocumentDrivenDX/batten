@@ -243,6 +243,12 @@ async def test_the_workspace_reader_returns_direct_and_inherited_group_ids() -> 
     assert await read_me(bare) == ("123", "person@example.org", frozenset())
 
 
+async def test_somebody_the_workspace_deactivated_is_never_verified() -> None:
+    me = {"id": "123", "userName": "person@example.org", "groups": [{"value": "1"}]}
+    assert await read_me({**me, "active": False}) is None
+    assert await read_me({**me, "active": True}) == await read_me(me) is not None
+
+
 async def test_a_malformed_group_list_is_a_failed_read() -> None:
     base = {"id": "123", "userName": "person@example.org"}
     for groups in ("admins", [{"display": "a"}], [{"value": 7}], [1], {"value": "1"}):

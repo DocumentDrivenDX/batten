@@ -147,7 +147,9 @@ async def run_job(
     warn_refused(deployment.operation_names, deployment.grants)
     # No verifier runs as a batch service principal: group roles need one to be read, and
     # JobIdentity never consults them, so they would only ever refuse construction here.
-    identity = DatabricksIdentities(replace(deployment, group_roles={}))
+    identity = DatabricksIdentities(
+        replace(deployment, group_roles={}, admitting=frozenset())
+    )
     execution, gate = await hosted_execution(
         deployment, bindings, identity.credentials, observations, provider, family
     )
