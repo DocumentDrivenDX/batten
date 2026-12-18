@@ -106,7 +106,8 @@ The third limits what can admit: **a group that the workspace's `Me` does not na
 an operator marks a group, somebody in it should sign in and see that the workspace names it.
 
 Not known: whether an account group appears in the workspace's `Me` once it is assigned to the workspace,
-whether `Me` lists nested groups (documented, not observed), whether it reports `active`, how long the
+whether the workspace's `Me` lists nested groups (the account's `Me` listed a nested group made in
+Databricks as `indirect`, [SD-028 section 8.1](SD-028-identity-directory-provider.md)), whether it reports `active`, how long the
 workspace takes to show a change of membership, and how often it lets one person call `Me`.
 
 ### A finding on main: what asks again while a stream is open
@@ -468,9 +469,10 @@ built first, because the owner asked for admission.
    admitted by a group subscribes and is still connected after two windows; the stream ends with
    `revoked` after they leave the group, and after the token is gone; a person in no admitting group never
    subscribes.
-5. **A workspace run** with `scripts/workspace_groups.py`, extended for the slices above. It needs an
-   administrator to create groups, and a second person (SD-028, question 7). Its `--own-group` form
-   covers part of it for a login that can't create groups. It also answers what section 1 lists as not
+5. **A workspace run** with `scripts/workspace_groups.py`, extended for the slices above. It needs a test
+   group assigned to the workspace, and a second person (SD-028, question 7). The dev login can make
+   account groups but cannot assign one to the workspace (SD-028 section 8.1), so somebody who may assign
+   is needed. Its `--own-group` form covers part of it without making or assigning a group. It also answers what section 1 lists as not
    known.
 
 The contracts change with the slice that builds each part: CONTRACT-001 (groups, admission),

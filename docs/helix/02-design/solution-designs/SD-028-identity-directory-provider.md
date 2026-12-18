@@ -426,7 +426,8 @@ tokens were used:
 
 - what a workspace administrator sees, and whether one is offered more scopes;
 - a second person, so also what somebody sees who is no administrator of any kind;
-- groups made for the test. Only groups that already existed were read.
+- groups made for the test, on 2026-12-16: only groups that already existed were read. The check of
+  2026-12-18 below made two at the account level, but could not assign them to the workspace.
 
 #### The forwarded token
 
@@ -522,8 +523,8 @@ workspace. It was not tested by assigning a group, so it is not yet a fact.
 **Members of Entra groups.** Read as groups through the account API, all six had no members, although this
 person is in them. Their members are probably kept in Entra and are not visible there.
 
-**Nested groups: not answered.** The account has one nested pair: a group made in Databricks contains an
-Entra group. This person is in neither, so no group reached them through nesting.
+**Nested groups from Entra: not seen.** This person is in no nested Entra group. Nesting of groups made in
+Databricks was checked afterwards (below).
 
 **A call that lists all of a person's groups.** `GET /api/2.0/identity/me/transitive-parent-groups` is a
 beta call about the person themselves, not about others, so the admin-only refusal above does not apply to
@@ -558,13 +559,15 @@ Neither group was assigned to the workspace, so the workspace's `Me` was expecte
 memberships showed at once, and so did their removal. Only command-line tokens were used here. Whether a
 browser sign-in token shows a change at once was not checked.
 
-**Assigning the parent to the workspace was refused.** No test App was made, because nothing was assigned.
+**Assigning the parent to the workspace did not succeed.** No test App was made, because nothing was
+assigned.
 
 - The newer identity API, called on the workspace host, answered 403 `This API is disabled for users without
   admin status`. That was `POST /api/2.0/identity/workspace-assignments`, with and without the account as
   parent.
 - The account API (`PUT /api/2.0/accounts/{account}/workspaces/{workspace}/permissionassignments/principals/{id}`)
-  went to the workspace host, because the profile names the workspace. It answered 404.
+  was sent to the workspace host, because the profile names the workspace. It answered 404: the call reached
+  the wrong host and was not refused.
 
 Calling the account host needs a profile signed in there. That is a new browser sign-in by a person at the
 keyboard. The account host refused the workspace token earlier (above).
@@ -575,9 +578,8 @@ keyboard. The account host refused the workspace token earlier (above).
 - the account's `Me` named seven groups again, the transitive call eight, and the workspace's `Me` two;
 - the workspace's permission list and the list of Apps had nothing under the test name.
 
-**Entra.** The Azure command-line tool on the machine already has a signed-in user. A Graph call could
-probably use that sign-in without a new one. It was not tried: the task allowed nothing that creates
-anything in Entra.
+**Entra.** Checking groups from Entra needs test groups made in Entra, by somebody who may create groups
+there.
 
 **Still to check:**
 
@@ -726,10 +728,11 @@ check (section 8.1), questions 1 and 7 are back with the owner.
    only that provider, and slices 1 and 2 do not wait for it. R11 should first say what
    `context.person` answers for someone admitted only by a group.
 7. **Who supplies an administrator and a second person for the workspace check?** The login used so far
-   cannot create groups. Recommended: name them before slice 3 starts, and share the run with SD-022.
+   could not create workspace groups. On 2026-12-18 it made two account groups, but could not assign one to
+   the workspace (section 8.1). Recommended: name them before slice 3 starts, and share the run with SD-022.
    *Back with the owner:* the check ran with one person, who is not a workspace administrator. The
-   administrator and the second person are not checked (section 8.1). Decide whether to check them, and
-   who supplies the test groups for the open check there.
+   administrator and the second person are not checked (section 8.1). Decide whether to check them, who
+   assigns a test group to the workspace, and who supplies test groups in Entra for the open checks there.
 
 ## 14. What building the slices changed here
 
