@@ -274,6 +274,7 @@ recorded workspace run of the consumer exists yet.
 | R12 file transfer on the Databricks hosts | #117 | Merged after the pin |
 | Evaluation cases get their session | #120 | Merged after the pin |
 | Local host creates and recovers agent sessions | #121 | Merged after the pin |
+| A person who is no longer admitted loses a running turn and a stream followed in process (the first part of [SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) slice 3) | #194 | Built for the local host, 2026-12-17. The Databricks part comes with admission by group |
 | R11 group admission | [SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) | Designed, 2026-12-17. Not built |
 | R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
 | Managing groups and their members from an application | [SD-032](solution-designs/SD-032-managing-groups-and-members.md) | Proposed for the local host, 2026-12-17. Not built. In Entra ID: parked, and not on the path |

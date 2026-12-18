@@ -216,6 +216,14 @@ class Identity(Protocol):
     async def check(self, actor: Actor, operation: str) -> bool: ...
 
 
+@runtime_checkable
+class StandingIdentity(Identity, Protocol):
+    """An identity service that can also say whether it still admits a person at all, whatever
+    they ask for. What outlives a request, such as an agent's turn, asks this again."""
+
+    async def still_admitted(self, actor: Actor) -> bool: ...
+
+
 class Observations(Protocol):
     def scope(
         self, actor: Actor, operation: str, invocation: str
@@ -304,6 +312,7 @@ __all__ = [
     "HostConfig",
     "HostServices",
     "Identity",
+    "StandingIdentity",
     "Observations",
     "Operation",
     "OperationCall",
