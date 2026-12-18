@@ -203,8 +203,8 @@ No slice above waits for these.
 1. **When does batten publish?** Recommended: tag one release when R1, R2, R3, R5 and R16 have
    merged, because the consumer's first release needs all five in published wheels. The consumer
    develops on a git pin until then.
-2. **Should a group admit people?** Recommended: yes, as R11. A deployment names the groups, the
-   default stays nobody, and it needs `token` verification.
+2. **Should a group admit people?** *Decided on 2026-12-17: yes, as R11.* A deployment names the groups, the
+   default stays nobody, and it needs `token` verification. Section 5 has the whole decision.
 3. **Which search does the first deployment use?** Recommended: pgvector on Lakebase with exact
    ranking. A Databricks Vector Search provider waits until a corpus is too large for it.
 4. **A database login per person on Lakebase?** Recommended: not now, as the gap analysis says.
@@ -274,7 +274,8 @@ recorded workspace run of the consumer exists yet.
 | R12 file transfer on the Databricks hosts | #117 | Merged after the pin |
 | Evaluation cases get their session | #120 | Merged after the pin |
 | Local host creates and recovers agent sessions | #121 | Merged after the pin |
-| R11 group admission; R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
+| R11 group admission | [SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) | Designed, 2026-12-17. Not built |
+| R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
 | Managing groups and their members from an application | [SD-032](solution-designs/SD-032-managing-groups-and-members.md) | Proposed for the local host, 2026-12-17. Not built. In Entra ID: parked, and not on the path |
 
 ### Critical path
@@ -321,7 +322,7 @@ one second (#116), and so may a turn's own gates (#169) and those of one read of
 result (#171); one required audit row for each event sent to a follower (#152); UMF 0.10.20
 and 0.10.21 and Tether 0.4.0 could be published; a job may ask whether a person is still admitted
 (#144); the first deployment uses the dev workspace, two identities and batten wheels built from
-one pinned commit. Still open: 1 to 5 of section 4.
+one pinned commit. Still open: 1 and 3 to 5 of section 4.
 
 Answered on 2026-12-17, from [SD-030](solution-designs/SD-030-permission-gate-cost.md):
 - One recorded check may stand for one read-back of a session, with the number of messages and their
@@ -345,3 +346,13 @@ Decided on 2026-12-17, for managing groups and their members
 - UMF is to be asked for actions that declare an effect outside their database, when the Entra part is taken
   up and not before.
 - The group that admits people to an application is excluded. Only the operator adds people.
+
+Decided on 2026-12-17, for who may use an application
+([SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md)):
+
+- Being in a group in the identity store admits a person. Configuration binds the application's roles to
+  groups, and says which groups admit. Nobody is added by name. This is decision 2 of section 4.
+- Nobody admits people from inside an application.
+- An application with UMF tables stays refused for admission by group, until UMF supports one shared
+  database role with a signed person. A UMF design of that has started. Spare roles
+  ([SD-031](solution-designs/SD-031-people-added-after-a-table-install.md)) are rejected and on hold.

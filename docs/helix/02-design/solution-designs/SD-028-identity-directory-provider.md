@@ -550,7 +550,7 @@ Three questions are separate, and each has its own owner:
 | Question | Answered by |
 | --- | --- |
 | Who can I name? | The directory (this design) |
-| Who may sign in? | The roster, and later an admitting group (R11, [SD-022 in #155](https://github.com/DocumentDrivenDX/batten/pull/155)) |
+| Who may sign in? | The roster, and later an admitting group (R11, [SD-022](SD-022-a-persons-groups-on-the-databricks-host.md)) |
 | What may they do to this resource? | `decide` over the entitlement rows (CONTRACT-035) |
 
 **Entitlements.** The admin view writes a row with `subject_kind: person` and the person's `subject`,
@@ -567,12 +567,13 @@ that in the approved environment, and an application cannot.
 
 **Jobs.** `context.person(subject)` (#144) takes the same `subject` an admin view stores, so a later
 job can ask about a person who was given access. Its answer comes from the pinned roster. Once R11 is
-built, a person admitted only by a group will be `None` there although they can sign in. **R11 must
-settle this**, or a job that removes the access of people who are not admitted will remove too much.
+built, a person admitted only by a group is on no roster although they can sign in. SD-022 (3.6) settles
+this: the answer is then the error `not_known` and never `None`, so a job that removes the access of people
+who are not admitted does not remove too much.
 
 **A reused login.** On Databricks a subject is built from the login. If a login is given to someone
 else, old rows name the new person. The roster pins the person's id, so it refuses them until an
-operator changes the entry. Admission by group as SD-022 proposes it has no such pin. An application
+operator changes the entry. Admission by group keeps a pin of its own for this (SD-022, 3.4). An application
 should store the directory `id` beside the `subject` and show when the two no longer agree. Whether
 `decide` should compare ids is outside this design.
 
