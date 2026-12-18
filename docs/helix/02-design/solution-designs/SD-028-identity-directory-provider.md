@@ -488,26 +488,56 @@ refused this person with 403 `This API is disabled for users without admin statu
   match this person.
 - **The same fact decides how far admission by group (R11) reaches.** The host can use only the groups in the
   workspace's `Me`. The account's `Me` refuses the forwarded token with 403. A group that is missing from
-  the workspace's `Me` could therefore admit nobody. See the open check below.
+  the workspace's `Me` could therefore admit nobody. See the check of Entra groups below.
 - **Slice 4 stays unbuilt.** Section 4 says that the design comes back to the owner in this case. Nothing
   here changes the credential: there is still no fallback to the service principal.
 - **What would reopen it:** Databricks lets an App ask for `scim`, or a workspace administrator turns out to
   be able to add it.
 
-#### One check still to run, before R11
+#### Groups from the external identity provider (2026-12-18)
 
-For the same person, the workspace's `Me` named two groups and the account's `Me` named seven, with one in
-common. Why the other six are missing from the workspace's `Me` is not known. One possible reason is that
-they are not assigned to the workspace.
+A second read-only check, with the same person and the full token. One test App was used for one read and
+then deleted. A listing afterwards showed nothing left under the test name.
 
-**The question:** when an account group that a person belongs to is missing from the workspace's `Me`, does
-it appear there once the group is assigned to the workspace? Does that hold both for a group whose members
-were added in Databricks and for one whose members come from the external identity provider?
+**What batten reads today.** The workspace's `Me` named two groups:
 
-If yes, the operator must assign every admitting group to the workspace first. If no, R11 cannot admit by
-such groups from `Me`. The check needs somebody who may assign a group to the workspace, and test groups
-made for it. It has not been run.
+- a group from the external identity provider (Entra ID), which is assigned to the workspace;
+- the workspace's own `users` group.
 
+The id and the display name of the Entra group were the same in the workspace's `Me`, in the account
+listing and in the newer identity API. Every entry in `Me` had the type `direct`.
+
+**Which groups come from Entra.** Six of the seven groups in the account's `Me` have an external id in the
+form Entra uses. This is read from the id's form; Entra itself was not asked. The seventh group has no
+external id, and every user in the account is a member of it.
+
+**Why six are missing from the workspace's `Me`.** None of the six is assigned to the workspace: five Entra
+groups and the account-wide group. The only account group that is in the workspace's `Me` is the only one
+that is assigned. This fits the explanation that the workspace's `Me` shows only groups assigned to the
+workspace. It was not tested by assigning a group, so it is not yet a fact.
+
+**Members of Entra groups.** Read as groups through the account API, all six had no members, although this
+person is in them. Their members are probably kept in Entra and are not visible there.
+
+**Nested groups: not answered.** The account has one nested pair: a group made in Databricks contains an
+Entra group. This person is in neither, so no group reached them through nesting.
+
+**A call that lists all of a person's groups.** `GET /api/2.0/identity/me/transitive-parent-groups` is a
+beta call. Its documentation says it lists direct and inherited groups. With the full token it returned
+eight groups: all seven from the account's `Me`, unassigned ones too, and the workspace's `users`. With the
+App's forwarded token it was refused: 403 `Provided OAuth token does not have required scopes: identity`.
+`GET /api/2.0/identity/me` was refused the same way. Apps refuses the scope `identity` (above), so batten
+cannot use these calls either.
+
+**What this means for R11.** With the token batten has, the workspace's `Me` is all it can read. An Entra
+group that is not assigned to the workspace probably admits nobody.
+
+**Still to check, with the owner's help:**
+
+1. Does a group appear in the workspace's `Me` once it is assigned to the workspace?
+2. Does a group that a person is in only through a nested group appear there?
+
+Both need test groups made in Entra, and a group assigned to the workspace.
 ## 9. Conformance suite
 
 Every implementation must pass one suite. It follows `tests/storage/test_conformance.py` and
