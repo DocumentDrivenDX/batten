@@ -22,7 +22,7 @@ ddx:
 
 # SD-033: The operator adds one person to an installed UMF table set
 
-**Status**: Proposed. Nothing in it is built. It follows the owner's decision of 2026-12-18, recorded in
+**Status**: Proposed. [#204](https://github.com/DocumentDrivenDX/batten/pull/204) builds it. It follows the owner's decision of 2026-12-18, recorded in
 [SD-022](SD-022-a-persons-groups-on-the-databricks-host.md): for now the operator adds a person to an
 application with UMF tables with one small command, and a group admits only people the operator has
 added. One shared database role with a signed person is paused, and spare roles
@@ -125,11 +125,15 @@ that installation keeps calling, so there is one way to make a person's role.
   there, as `tables-migrate` does today.
 - **The running application never holds this right.** Its runtime login has no `CREATEROLE` and no
   `ADMIN` option on any table role. The command checks this before it commits: if the runtime login is a
-  superuser, can create roles or administers the person role, it refuses (`runtime_login_too_strong`).
-  UMF's role check already refuses a person role that administers a role.
-- **`--login` must be the runtime login of these tables**, because step 6 grants it the new role. The
-  command checks that it may already act as every installed person's role, and refuses otherwise
-  (`not_runtime_login`).
+  superuser, can create roles, or administers any table role (owner, person, batch, a group role or a
+  person's own role), it refuses (`runtime_login_too_strong`). `ADMIN` on a group role would let it hand
+  that group to a role it acts as, and so reach that group's rows. UMF's role check already refuses a
+  person role that administers a role.
+- **`--login` must be the runtime login of these tables**, because step 6 grants it the new role. A
+  prepared install records it (`installationSettings.runtimeRole`), and `--login` must be that one. An
+  installation made from source does not record it; there the login must still be able to act as at
+  least one installed person's role, which the installation granted it for every person. Not all of
+  them, because the operator may have revoked some (section 7). Otherwise `not_runtime_login`.
 - **An installation whose roles were adopted** (`--adopt-roles`) was made by an identity that may not
   create roles. The command does not adopt a role the operator made elsewhere: it creates the role, and
   where the identity may not create or grant it, it refuses as `not_permitted`, with no change. Adding
@@ -160,8 +164,8 @@ Refusals, each with no change:
 | A role with the new role's name exists, and is not this person's | `collision` |
 | The installation already has 1,024 people | `limit` |
 | The tables are not installed | as `tables-migrate` today |
-| `--login` may not already act as every installed person's role | `not_runtime_login` |
-| The runtime login is a superuser, can create roles or administers the person role | `runtime_login_too_strong` |
+| `--login` is not the runtime login a prepared install recorded, or, where none is recorded, may act as none of the installed people's roles | `not_runtime_login` |
+| The runtime login is a superuser, can create roles or administers any table role | `runtime_login_too_strong` |
 | This identity may not create the role or grant it, for example where the roles were adopted | `not_permitted` |
 | UMF's check refuses | UMF's code, for example `role-scope-mismatch` |
 
@@ -239,6 +243,11 @@ example from an upgrade by a batten without the lock), the host's gate ignores t
 admits nobody on it, and `--add-person` with the same arguments repairs it (step 3). Any other mix is
 refused as `collision`.
 
+**A replayed prepared install** (`--install` with `--expected-replay-head`, for an install whose reply
+was lost) compares the installation's people with those it was given, so after an add it is refused as
+"prepared installation differs from the committed head". That is right: the install it would replay is
+done, and an add came after it.
+
 ## 4. How the running host learns of the person
 
 **By a restart of the host.** The host reads `people` and `people_added` once, at start, as it reads the
@@ -312,11 +321,13 @@ Out of scope. What the operator does today, and still does:
   UMF keeps checking it.
 
   After that revoke, `--add-person` with the same arguments still prints `unchanged` and does not grant
-  again: `unchanged` means the records agree, not that the host may use the role.
+  again: `unchanged` means the records agree, not that the host may use the role. Adding other people
+  still works.
 
-**A mistyped login.** The gate compares the forwarded email exactly, and the command cannot check a login
-that is on no roster. A wrong login then holds the user id, and the corrected login is refused as
-`collision`. Nobody can sign in with the wrong login, so its role names no row. The repair, by hand, as
+**A mistyped login.** The gate compares the forwarded email exactly, with no case folding, so logins
+that differ only in case are two people to the command. They share no rows, since each role is named
+from its user id. The command cannot check a login that is on no roster. A wrong login then holds the
+user id, and the corrected login is refused as `collision`. Nobody can sign in with the wrong login, so its role names no row. The repair, by hand, as
 the provisioning identity, in one transaction: take the lock of 3.7; `REVOKE <role> FROM <runtime
 login>`; delete the row from `people_added`; remove the login from `people` in the installation row;
 `DROP ROLE <role>`. Then add the right login. Only for a role that no row names.
@@ -351,7 +362,10 @@ a new person, can follow when it is needed.
    malformed, duplicate and colliding names are refused and change nothing; the audit row is written
    with the role; the runtime login cannot create roles or grant the person role; an upgrade after an add
    passes and keeps the person; an upgrade of either path that overlaps an add keeps the person; a half
-   state is repaired by the same arguments; an installation with nobody added behaves as before.
+   state is repaired by the same arguments, and the gate ignores its record meanwhile; a refusal by UMF's
+   check undoes everything; a runtime login that is a superuser or administers a group role is refused;
+   after a person's role is revoked from the runtime login, the same arguments print `unchanged` and
+   another person can still be added; an installation with nobody added behaves as before.
 2. **Admission by group with UMF tables.** The lifted refusal and `not_added`. Tests: a person in an
    admitting group who was added reads their rows after a restart; one who was not added is refused with
    the uniform `403` and `not_added` in the audit, also before the restart; another user id for an added
