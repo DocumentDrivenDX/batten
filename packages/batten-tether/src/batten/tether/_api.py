@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from batten.contracts import Actor as HostActor
@@ -32,6 +32,7 @@ RECOVERY_SECONDS = 30.0
 
 Resolve = Callable[[Request], HostActor | None]
 Roles = Callable[[HostActor], frozenset[str]]
+Admitted = Callable[[HostActor], Awaitable[bool]]
 FAILED = (
     b"event: stream_failed\n"
     b'data: {"type":"stream_failed","reason":"audit_unavailable"}\n\n'
@@ -45,20 +46,28 @@ class HostAuthenticator:
 
     `resolve` is the host's session lookup (the signed-in session, after the gate's exact
     `Origin` check on non-GET requests). `x-batten-actor` can only refuse: when sent, it must
-    name the resolved subject."""
+    name the resolved subject. `admitted`, when given, is asked as well each time: a host whose
+    `resolve` returns the actor stored when the request began uses it to learn that the person is
+    no longer admitted, so a stream that stays open ends at its next event or heartbeat. Its
+    refusal is 403 `denied`, as the host's gate answers, not 401: the person did sign in."""
 
     def __init__(
         self,
         resolve: Resolve,
         roles: Roles | None = None,
         token: Callable[[Request], Token | None] | None = None,
+        *,
+        admitted: Admitted | None = None,
     ) -> None:
         self._resolve, self._roles, self._token = resolve, roles, token
+        self._admitted = admitted
 
     async def actor_for(self, request: Request) -> Actor:
         actor = self._resolve(request)
         if actor is None:
             raise ApiFailure(401, "unauthenticated")
+        if self._admitted is not None and not await self._admitted(actor):
+            raise ApiFailure(403, "denied")
         sent = request.headers.getlist("x-batten-actor")
         if sent and sent != [actor.subject]:
             raise ApiFailure(409, "actor_changed")
