@@ -31,8 +31,9 @@ ddx:
 # SD-022: A person's groups for a prepared worker, and admission by group, on the Databricks host
 
 **Status**: Proposed. The owner decided admission by group on 2026-12-17 (below). Slice 2, admission by
-group with the login pin and `not_known` for a job, is built ([#193](https://github.com/DocumentDrivenDX/batten/pull/193)); the
-other slices are not. Nothing of it has run on a workspace.
+group with the login pin and `not_known` for a job, is built ([#193](https://github.com/DocumentDrivenDX/batten/pull/193)), and
+so is slice 3, in [#194](https://github.com/DocumentDrivenDX/batten/pull/194) and [#198](https://github.com/DocumentDrivenDX/batten/pull/198), which asks in the
+Databricks authenticator. Slices 1 and 4 are not. Nothing of it has run on a workspace.
 It adds to the group claims of
 [CONTRACT-001](../contracts/CONTRACT-001-public-host-api.md) and covers R11 of the
 [remaining-work record](../databricks-remaining-work.md). It was first proposed in

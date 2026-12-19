@@ -536,7 +536,7 @@ It needs `token` verification, a prepared worker or UMF tables, and a stores bin
 `audit` and `identity` (run `stores-migrate`). `audit` keeps the record of each admission in the
 database, because an App's own disk does not outlive a restart. The start is refused otherwise, for
 `"admit"` with any value other than `true` (leave it out instead of writing `false`), and also for a
-release that declares agents or realtime channels. With UMF tables a group admits only the people you
+release that declares realtime channels. With UMF tables a group admits only the people you
 have [added](#add-a-person-to-installed-tables) with `tables-migrate --add-person`, and the host learns of them
 when it starts again. Somebody in the group whom you have not added is refused, with `not_added` in the
 record.
@@ -550,7 +550,10 @@ record.
 - **The workspace must show the group.** The host reads only the person's own `Me`. A group that is not
   in that answer admits nobody.
 - **Leaving the group ends access within 60 seconds** of the workspace reporting it. A call that is
-  running then ends as `uncertain` if it changes data.
+  running then ends as `uncertain` if it changes data. An agent's turn ends at its next gate, and a
+  session stream at its next event or 15-second heartbeat, also when nothing happens in it. Both
+  read the workspace again with the token they still hold, so a person who stays in the group keeps
+  them. When the token has gone, after at most 900 seconds, they end too.
 - **The record has a row for each admission**, `identity:admitted`, about once a minute for somebody who
   is active, with the ids of the groups. A refusal is `identity:refused` with its reason.
 - **A login belongs to the first person who used it.** The host pins it to their workspace user id.
