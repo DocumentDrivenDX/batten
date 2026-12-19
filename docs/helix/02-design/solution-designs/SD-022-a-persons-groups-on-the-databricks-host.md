@@ -52,6 +52,21 @@ main at `307fb56a`, and holds what the owner decided on 2026-12-17.
 | Admission by group with UMF tables waits | Refused at start until UMF supports one shared database role with a signed person. A UMF design of that has started. It is not part of this design |
 | Spare database roles are rejected | [SD-031](SD-031-people-added-after-a-table-install.md) is on hold, and nothing here depends on it |
 
+### What the owner decided on 2026-12-18
+
+This replaces the row above on admission by group with UMF tables.
+
+- **With UMF tables, a group admits only people the operator has added.** A person in an admitting group is
+  let in only if the operator has already added them, that is, their database role already exists. Nobody
+  is created from group membership.
+- **The operator adds a person with one small command.** It is designed separately, and it is not built.
+  Until it is, the start stays refused with `admit` and UMF tables, as 3.3 says.
+- **The first deployment has two people, fixed when its tables are installed.** It needs none of this.
+- **One shared database role with a signed person is paused by the owner.** UMF's first slice of it is
+  merged and stays. Nothing more is built there, and nothing here waits for it.
+- **Without UMF tables nothing changes.** With a prepared worker a group admits people without naming
+  them, as slice 2 built it (#193).
+
 ## 1. Why
 
 A prepared worker decides its rules from the identity the host passes it. The UMF engine reads
@@ -112,7 +127,9 @@ an operator marks a group, somebody in it should sign in and see that the worksp
 Not known: whether an account group appears in the workspace's `Me` once it is assigned to the workspace,
 whether the workspace's `Me` lists nested groups (the account's `Me` listed a nested group made in
 Databricks as `indirect`, [SD-028 section 8.1](SD-028-identity-directory-provider.md)), whether it reports `active`, how long the
-workspace takes to show a change of membership, and how often it lets one person call `Me`.
+workspace takes to show a change of membership, and how often it lets one person call `Me`. A new group made
+in Entra did not reach Databricks within 67 minutes, so it is not known either how an Entra group's nesting
+shows once it is added there.
 
 ### A finding on main: what asks again while a stream is open
 
@@ -266,7 +283,8 @@ it.
 admits. There, each person needs a PostgreSQL role of their own. The people and their roles are given
 when the tables are installed, and an upgrade keeps the same list. A person admitted by a group would
 pass the gate and then fail at every read. That includes every release that declares its own operations.
-It stays refused until UMF supports one shared database role with a signed person (question 4).
+It stays refused until the operator's command to add a person is built. Then a group admits there only
+people the operator has added (decided on 2026-12-18, question 4).
 
 ### 3.4 What pins a person
 
@@ -413,6 +431,10 @@ ids of the admitting groups they are in. It never has a name.
   workspace, and none of the person's Entra groups that are not assigned to it
   ([SD-028 section 8.1](SD-028-identity-directory-provider.md)). The account's `Me` reported a nested group
   made in Databricks as `indirect`. Whether the workspace's `Me` reports one once it is assigned is not known.
+  Two nested groups made in Entra on 2026-12-18 did not appear anywhere in Databricks within 67 minutes: not
+  in either `Me`, the transitive call or the account group listing, so in that time they could admit
+  nobody. A new Entra group probably has to be added in Databricks and assigned to the workspace first;
+  that was not tried. Whether its Entra nesting then shows is not known.
 - Groups for jobs. A job can be told that the host does not know, and no more.
 - Notifications to a person admitted by a group. The host takes an email address from the roster, so a
   send to them is refused as `recipient_refused`, as for anybody else off it. A chat message reaches
@@ -501,8 +523,10 @@ otherwise.
    no, not until an application needs it. Each addition is personal data in every call, and another
    value that can change a receipt.
 4. **Should a group admit people to a deployment that serves UMF tables?** *Answered on 2026-12-17: not
-   yet.* It stays refused until UMF supports one shared database role with a signed person. That is a
-   design in UMF, which has started. SD-031's spare roles are rejected. On main, not even an upgrade of
-   the tables adds a person after installation, so this covers roster people too.
+   yet. Answered again on 2026-12-18: only people the operator has added.* A person in an admitting group
+   is let in only once the operator has added them with one small command, so their database role exists.
+   Nobody is created from group membership. The shared database role with a signed person is paused, and
+   SD-031's spare roles are rejected. On main, not even an upgrade of the tables adds a person after
+   installation, so until the command is built this covers roster people too.
 5. **Should `context.person` get the new code `not_known`?** Recommended: yes. Answering `None` removes
    too much, and `unavailable` looks like an outage, so one such person would fail a whole run.
