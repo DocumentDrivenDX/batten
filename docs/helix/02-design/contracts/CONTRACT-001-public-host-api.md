@@ -378,7 +378,9 @@ asked with their own token, says they are in that group.
    `still_admitted` at every gate (CONTRACT-033), and a session stream over HTTP at each event and
    each 15-second heartbeat, so a quiet stream ends too. Each reads `Me` again when the last read
    is older than 60 seconds, with the token the turn or the request still holds. A person who has
-   left the group, or whose token has gone, is refused, and the turn or the stream ends.
+   left the group, or whose token has gone, is refused, and the turn or the stream ends. A request
+   to the agent API refused this way after the gate let it in gets the same uniform `403` as
+   point 6, with the reason in the audit record only.
 
 A major version changes only for a breaking change; additive changes keep the same
 major. A provider lists the majors it supports in the inventory.

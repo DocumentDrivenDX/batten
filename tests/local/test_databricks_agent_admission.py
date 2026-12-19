@@ -310,3 +310,39 @@ async def test_only_a_group_the_operator_marked_lets_somebody_use_the_agents(
 
 
 __all__ = ["cohort"]
+
+
+async def test_a_request_whose_sender_left_while_it_arrived_gets_the_uniform_refusal(
+    place: Admitting,
+) -> None:
+    """The gate admits the request; the person leaves before its body has arrived, so the agent
+    API's own check refuses it. The answer is the gate's, and the reason is only recorded."""
+    arrived = asyncio.Event()
+
+    async def body() -> AsyncGenerator[bytes]:
+        yield b'{"request_id": "c1", '
+        await arrived.wait()
+        yield b'"spec": "helper"}'
+
+    async with (
+        place.instance() as api,
+        httpx.AsyncClient(timeout=20) as client,
+    ):
+        sent = asyncio.create_task(
+            client.post(
+                f"{api}/agent/sessions",
+                content=body(),
+                headers={**headers("ana"), "content-type": "application/json"},
+            )
+        )
+        await eventually(lambda: bool(place.rows("identity:admitted")))
+        end(place, "left the group")
+        arrived.set()
+        refused = await sent
+        assert (refused.status_code, refused.json()) == (
+            403,
+            {"status": "denied", "code": "denied"},
+        )
+        assert refused.headers["cache-control"] == "no-store"
+    assert [s for _, _, s in place.rows("identity:refused")] == ["no_admitting_group"]
+    assert place.endpoint.bodies == []

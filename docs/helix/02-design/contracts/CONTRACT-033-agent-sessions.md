@@ -310,18 +310,20 @@ re-recorded.
 - The batten `Authenticator.actor_for(request)` returns the actor the host's gate already
   resolved: the signed-in session, an exact `Origin` on non-GET requests, and `x-batten-actor`,
   which can only refuse (SD-009 section 2). A request the gate refused never reaches the API.
-  `batten.tether.HostAuthenticator` answers 401 `unauthenticated` without a session and 409
-  `actor_changed` when `x-batten-actor` names another subject.
+  `batten.tether.HostAuthenticator` answers 401 `unauthenticated` without a session, 409
+  `actor_changed` when `x-batten-actor` names another subject, and 403 `denied` when its optional
+  `admitted` says the host no longer admits the person, who did sign in.
 - The Databricks host serves the same API at `/api/agent`, behind its request gate, when a release
   declares agents (`batten.hosting.databricks`). It refuses to start unless the operator binds
   them, every agent's alias is bound to a Tether backend with identity `caller`, and the stores binding names an agent
   schema. A turn acts with the token of the request that started it (CONTRACT-017, the hold). The
   host asks the store for the person's expired turns at most every 30 seconds while they use it.
   Its authenticator returns the actor the gate stored on the request, and first asks
-  `still_admitted` (`HostAuthenticator(..., admitted=...)`), at each event and each heartbeat of a
-  stream. So a stream of a person a workspace group no longer admits ends at its next event, which
-  is not delivered, or its next heartbeat, with 401 `unauthenticated` and no error frame
-  (CONTRACT-001, admission by group).
+  `still_admitted` (`HostAuthenticator(..., admitted=...)`), on every request and at each event and
+  each heartbeat of a stream. A request it refuses before the answer has begun gets the gate's one
+  uniform 403 (`{"status": "denied", "code": "denied"}`), and the reason goes only to the audit
+  record (CONTRACT-001, admission by group, point 6). A stream that has begun ends at its next
+  event, which is not delivered, or its next heartbeat, with no error frame.
 - `ApiSettings.allowed_origins` is the host's own origin. The prefix and the limits come from
   operator settings.
 - Tether's client enforces owner-only reads. A foreign session reads as not found.

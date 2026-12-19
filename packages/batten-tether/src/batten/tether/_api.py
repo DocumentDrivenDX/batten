@@ -48,7 +48,8 @@ class HostAuthenticator:
     `Origin` check on non-GET requests). `x-batten-actor` can only refuse: when sent, it must
     name the resolved subject. `admitted`, when given, is asked as well each time: a host whose
     `resolve` returns the actor stored when the request began uses it to learn that the person is
-    no longer admitted, so a stream that stays open ends at its next event or heartbeat."""
+    no longer admitted, so a stream that stays open ends at its next event or heartbeat. Its
+    refusal is 403 `denied`, as the host's gate answers, not 401: the person did sign in."""
 
     def __init__(
         self,
@@ -63,10 +64,10 @@ class HostAuthenticator:
 
     async def actor_for(self, request: Request) -> Actor:
         actor = self._resolve(request)
-        if actor is None or (
-            self._admitted is not None and not await self._admitted(actor)
-        ):
+        if actor is None:
             raise ApiFailure(401, "unauthenticated")
+        if self._admitted is not None and not await self._admitted(actor):
+            raise ApiFailure(403, "denied")
         sent = request.headers.getlist("x-batten-actor")
         if sent and sent != [actor.subject]:
             raise ApiFailure(409, "actor_changed")
