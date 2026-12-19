@@ -37,7 +37,7 @@ It adds to the group claims of
 [CONTRACT-001](../contracts/CONTRACT-001-public-host-api.md) and covers R11 of the
 [remaining-work record](../databricks-remaining-work.md). It was first proposed in
 [#155](https://github.com/DocumentDrivenDX/batten/pull/155). This text revises that proposal against
-main at `307fb56a`, and holds what the owner decided on 2026-12-17.
+main at `307fb56a`, and holds what the owner decided on 2026-12-17 and 2026-12-18.
 
 ### What the owner decided
 
@@ -45,10 +45,25 @@ main at `307fb56a`, and holds what the owner decided on 2026-12-17.
 | --- | --- |
 | Being in a group in the identity store is what admits people | Admission by group (3.3) is the way to let people in |
 | Configuration binds an application's roles to groups | `groupRoles` in the approved environment. It also says which groups admit: without `admit` a group admits nobody |
-| Nobody is added by name | The roster may be empty. It stays for deployments that have one, and for those that serve UMF tables, where a group cannot admit yet |
+| Nobody is added by name | The roster may be empty. It stays for deployments that have one. With UMF tables the operator adds each person by name (2026-12-18, below) |
 | An application's administrator does not admit people from inside the application, and does not manage the admitting group | There is no such call here, and [SD-032](SD-032-managing-groups-and-members.md) excludes every group in `groupRoles` from its actions |
 | Admission by group with UMF tables waits | Refused at start until UMF supports one shared database role with a signed person. A UMF design of that has started. It is not part of this design |
 | Spare database roles are rejected | [SD-031](SD-031-people-added-after-a-table-install.md) is on hold, and nothing here depends on it |
+
+### What the owner decided on 2026-12-18
+
+This replaces the row above on admission by group with UMF tables.
+
+- **With UMF tables, a group admits only people the operator has added.** A person in an admitting group is
+  let in only if the operator has already added them, that is, their database role already exists. Nobody
+  is created from group membership.
+- **The operator adds a person with one small command.** It is `tables-migrate --add-person`, designed in
+  SD-033 and built (#204).
+- **The first deployment has two people, fixed when its tables are installed.** It needs none of this.
+- **One shared database role with a signed person is paused by the owner.** UMF's first slice of it is
+  merged and stays. Nothing more is built there, and nothing here waits for it.
+- **Without UMF tables nothing changes.** With a prepared worker a group admits people without naming
+  them, as slice 2 built it (#193).
 
 ## 1. Why
 
@@ -262,11 +277,11 @@ Inside the application nobody can touch the group: SD-032 excludes it from its a
 its membership decides who gets in, so before marking a group with `admit` the operator checks who manages
 it.
 
-**Only with a prepared worker.** A deployment that serves UMF tables is refused at start when a group
-admits. There, each person needs a PostgreSQL role of their own. The people and their roles are given
-when the tables are installed, and an upgrade keeps the same list. A person admitted by a group would
-pass the gate and then fail at every read. That includes every release that declares its own operations.
-It stays refused until UMF supports one shared database role with a signed person (question 4).
+**With UMF tables, only people the operator added.** There each person needs a PostgreSQL role of their
+own, and nobody is created from group membership. A group admits there only a person the operator has
+added with `tables-migrate --add-person` (SD-033), under the workspace user id they sign in with; anybody
+else in the group is refused as `not_added`, or `mismatch` for another user id (decided on 2026-12-18,
+question 4). That includes every release that declares its own operations.
 
 ### 3.4 What pins a person
 
@@ -509,8 +524,10 @@ otherwise.
    no, not until an application needs it. Each addition is personal data in every call, and another
    value that can change a receipt.
 4. **Should a group admit people to a deployment that serves UMF tables?** *Answered on 2026-12-17: not
-   yet.* It stays refused until UMF supports one shared database role with a signed person. That is a
-   design in UMF, which has started. SD-031's spare roles are rejected. On main, not even an upgrade of
-   the tables adds a person after installation, so this covers roster people too.
+   yet. Answered again on 2026-12-18: only people the operator has added.* A person in an admitting group
+   is let in only once the operator has added them with one small command, so their database role exists.
+   Nobody is created from group membership. The shared database role with a signed person is paused, and
+   SD-031's spare roles are rejected. The command is `tables-migrate --add-person` (SD-033, #204), and it
+   adds roster people too.
 5. **Should `context.person` get the new code `not_known`?** Recommended: yes. Answering `None` removes
    too much, and `unavailable` looks like an outage, so one such person would fail a whole run.

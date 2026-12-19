@@ -354,8 +354,21 @@ Decided on 2026-12-17, for who may use an application
 ([SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md)):
 
 - Being in a group in the identity store admits a person. Configuration binds the application's roles to
-  groups, and says which groups admit. Nobody is added by name. This is decision 2 of section 4.
+  groups, and says which groups admit. Nobody is added by name, except with UMF tables (2026-12-18,
+  below). This is decision 2 of section 4.
 - Nobody admits people from inside an application.
 - An application with UMF tables stays refused for admission by group, until UMF supports one shared
   database role with a signed person. A UMF design of that has started. Spare roles
   ([SD-031](solution-designs/SD-031-people-added-after-a-table-install.md)) are rejected and on hold.
+
+Decided on 2026-12-18, replacing the last point above:
+
+- For now the operator adds a person to an application with UMF tables with one small command, which
+  creates that person's database role. It is built (#204).
+- With UMF tables a group admits a person only if the operator has already added them. Nobody is created
+  from group membership.
+- The first deployment has two people, fixed when its tables are installed.
+- One shared database role with a signed person is paused by the owner. UMF's first slice of it is merged
+  and stays; nothing more is built there.
+- Without UMF tables nothing changes: with a prepared worker a group admits people without naming them
+  (#193).
