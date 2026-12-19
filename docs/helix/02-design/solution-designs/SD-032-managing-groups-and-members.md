@@ -288,8 +288,10 @@ the group in Entra itself**, which works today with no code.
 ## 9. What to answer before the Entra part is taken up
 
 None of this had been observed when it was written. The first two decide whether there is a route at all.
-On 2026-12-18 ([SD-028 section 8.1](SD-028-identity-directory-provider.md)) part of 12 and 14 was seen: a
-new Entra group got no Databricks id within 67 minutes, so none of its changes reached `Me`.
+On 2026-12-18 ([SD-028 section 8.1](SD-028-identity-directory-provider.md)) one thing was seen that bears
+on 12: two new Entra groups got no Databricks id within 67 minutes. Question 14 is untouched. For 4, one
+group's external id was found in Entra under the same name; whether automatic identity management is on was
+not read, and no workspace administrator asked.
 
 | # | Question | Why it matters |
 | --- | --- | --- |

@@ -44,7 +44,8 @@ Batten has no call for this. On main at `88154989`:
 - No call lists other people or groups. `batten.notify.Directory` only resolves one known recipient
   to an address.
 - A group admits nobody. Admission by group is R11 in the
-  [remaining-work record](../databricks-remaining-work.md), and is not built.
+  [remaining-work record](../databricks-remaining-work.md), and was not built at that commit. It was built
+  for a prepared worker later, on 2026-12-17 (#193), and has not been run on a workspace.
 
 This design adds a port, the **identity directory**, with at least two implementations:
 
@@ -591,14 +592,17 @@ child only. Entra listed both memberships at once. Nothing was made in Databrick
 full token, these were read: the account's `Me`, the workspace's `Me`, the transitive call above and a
 filtered account group listing. None of them named either group at any time. The account's `Me` stayed at
 seven groups, the transitive call at eight and the workspace's `Me` at two. At the end a "contains" search
-of the account and the workspace group listings found neither group. The vendor speaks of up to about
-40 minutes for a provisioning cycle from Entra; this waited 67.
+of the account and the workspace group listings found neither group. Microsoft gives about 40 minutes
+between the cycles of its own provisioning service from Entra
+([how provisioning works](https://learn.microsoft.com/en-us/entra/identity/app-provisioning/how-provisioning-works));
+this waited 67.
 
 **Why, probably.** No Entra application for Databricks provisioning was found among the tenant's
 applications whose names mention Databricks. The group an earlier check called an Entra group was looked up
-in Entra by its external id, and Entra gave the same name, so the external id is the Entra object id. This
-fits automatic identity management, where Databricks reads Entra itself and copies nothing on a schedule: a
-group gets a Databricks id only once somebody adds it in Databricks, for example an account administrator
+in Entra by its external id, and Entra gave the same name, so for that group the external id is the Entra object id.
+An application under another name was not ruled out. What was seen fits automatic identity management,
+where Databricks reads Entra itself and copies nothing on a schedule. There, as the vendor describes it, a
+group probably gets a Databricks id only once somebody adds it in Databricks, for example an account administrator
 in the account console or by assigning it to a workspace. Whether automatic identity management is on was
 not read from Databricks, and the add was not tried: creating anything in Databricks was outside this check.
 
@@ -606,27 +610,29 @@ not read from Databricks, and the add was not tried: creating anything in Databr
 `Me` nor the transitive call could show the parent as inherited.
 
 **Nothing was assigned.** The groups had no Databricks id, so there was nothing to assign to the workspace.
-The refusal recorded above stands.
+Assigning was not tried again in this check.
 
 **Removed and checked.** Both groups were deleted in Entra and then removed from Entra's deleted items. An
 Entra listing of groups whose names start with the test prefix, and of deleted groups, was empty. In
 Databricks the account group listing had never shown them and showed nothing afterwards. Nothing was left
 on either side.
 
-**What this means for R11.** A new Entra group admits nobody through batten on its own, and not after an
-hour either. Somebody who may do so must first add it in Databricks and assign it to the workspace. Only
-then can it reach the workspace's `Me`, which is all batten reads.
+**What this means for R11.** In this run a new Entra group did not reach Databricks on its own within an
+hour, so it could not have admitted anybody through batten in that time. It probably has to be added in
+Databricks and assigned to the workspace first, before it can reach the workspace's `Me`, which is all
+batten reads. That was not tried.
 
 **Still to check:**
 
-1. Does a group appear in the workspace's `Me` once it is assigned to the workspace? This needs an
+1. Does adding a new Entra group in Databricks give it a Databricks id, who may do it, and is automatic
+   identity management on? Until this is answered, that the add is needed is an inference.
+2. Does a group appear in the workspace's `Me` once it is assigned to the workspace? This needs an
    account-host sign-in, or a workspace administrator. It applies to groups made in Databricks and from
    Entra.
-2. Does a group that a person is in only through a nested group appear in the workspace's `Me` once that
+3. Does a group that a person is in only through a nested group appear in the workspace's `Me` once that
    group is assigned? The account's `Me` reports it as `indirect` for groups made in Databricks.
-3. Once an Entra group is added in Databricks, is its parent in Entra shown as inherited, and how soon
-   does a change of membership in Entra show? This needs an administrator to add the test groups in
-   Databricks, and whether automatic identity management is on.
+4. Once an Entra group has a Databricks id, is its parent in Entra shown as inherited, and how soon
+   does a change of membership in Entra show? This needs the answer to item 1 first.
 
 ## 9. Conformance suite
 
@@ -769,9 +775,10 @@ check (section 8.1), questions 1 and 7 are back with the owner.
    could not create workspace groups. On 2026-12-18 it made two account groups, but could not assign one to
    the workspace (section 8.1). Recommended: name them before slice 3 starts, and share the run with SD-022.
    *Back with the owner:* the check ran with one person, who is not a workspace administrator. The
-   administrator and the second person are not checked (section 8.1). Test groups made in Entra on
-   2026-12-18 did not reach Databricks within 67 minutes. Decide whether to check them, and who adds a test
-   group in Databricks and assigns it to the workspace, for groups made in Databricks and in Entra.
+   administrator and the second person are not checked (section 8.1). Decide whether to check the
+   administrator and the second person, and who assigns a test group to the workspace. Test groups made in
+   Entra on 2026-12-18 did not reach Databricks within 67 minutes; they probably have to be added in
+   Databricks first, which was not tried. Decide also who tries that add.
 
 ## 14. What building the slices changed here
 

@@ -414,9 +414,9 @@ ids of the admitting groups they are in. It never has a name.
   ([SD-028 section 8.1](SD-028-identity-directory-provider.md)). The account's `Me` reported a nested group
   made in Databricks as `indirect`. Whether the workspace's `Me` reports one once it is assigned is not known.
   Two nested groups made in Entra on 2026-12-18 did not appear anywhere in Databricks within 67 minutes: not
-  in either `Me`, the transitive call or the account group listing. A new Entra group therefore admits
-  nobody until somebody who may do so adds it in Databricks and assigns it to the workspace. Whether its
-  Entra nesting then shows is not known.
+  in either `Me`, the transitive call or the account group listing, so in that time they could admit
+  nobody. A new Entra group probably has to be added in Databricks and assigned to the workspace first;
+  that was not tried. Whether its Entra nesting then shows is not known.
 - Groups for jobs. A job can be told that the host does not know, and no more.
 - Notifications to a person admitted by a group. The host takes an email address from the roster, so a
   send to them is refused as `recipient_refused`, as for anybody else off it. A chat message reaches
