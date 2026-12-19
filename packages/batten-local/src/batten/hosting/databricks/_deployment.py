@@ -30,6 +30,7 @@ from ._documents import (
     pin,
     principals,
 )
+from ._group_names import GroupNames, group_names
 from ._relational import DataBinding, binding_settings, data_binding
 from ._release import MAX_ARCHIVE as MAX_ARCHIVE
 from ._release import read_release
@@ -193,6 +194,7 @@ class Deployment:
     operations: tuple[Operation, ...] = ()
     own_operations: bool = False
     entitlements: EntitlementSettings | None = None
+    group_names: GroupNames = None  # what the worker sees of a person's groups (SD-022)
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -327,7 +329,8 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     object_fields(
         env,
         "kind id version application release host access publish roles data identityBindings"
-        + (" groupRoles" if "groupRoles" in env else ""),
+        + (" groupRoles" if "groupRoles" in env else "")
+        + (" groupNames" if "groupNames" in env else ""),
         "environment",
     )
     app_raw, app = descriptor(directory, "application")
@@ -363,7 +366,10 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     _declared_bindings(
         host["bindings"],
         count,
-        composed or "groupRoles" in env or host["mode"] == EMBEDDED,
+        composed
+        or "groupRoles" in env
+        or "groupNames" in env
+        or host["mode"] == EMBEDDED,
     )
     resource, data = app_data(host, consumer, env)
     if "batch_tables" in extras and not data.tables:
@@ -421,6 +427,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         release.operations,
         release.own_operations,
         release.entitlements,
+        group_names(env),
     )
 
 

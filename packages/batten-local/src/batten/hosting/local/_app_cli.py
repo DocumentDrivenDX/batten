@@ -45,7 +45,7 @@ from ._grants import Grants, action_grants, may_call, warn_refused
 from ._observations import LocalObservations
 from ._operations import release_operations
 from ._prepared_cli import installation_sql
-from ._release_entitlements import fixture_groups
+from ._release_entitlements import check_fixture_groups, fixture_groups
 from ._server import GRACE_SECONDS, ReadyServer
 
 # Calls a bundled app serves at once, as the plain local host does. The worker
@@ -293,6 +293,7 @@ async def _run(
     # A fixture actor may call the snapshot and the actions its roles allow, so a hook never
     # runs for anyone else. The worker checks again, and decides a policy.
     warn_refused(command.value["operations"], grants)
+    check_fixture_groups(command.actors)
     people = {
         actor_id: {
             "profile": actor,

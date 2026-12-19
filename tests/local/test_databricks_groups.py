@@ -229,7 +229,7 @@ async def read_me(body: object, limit: int = 65536) -> Verified | None:
         server.shutdown()
 
 
-async def test_the_workspace_reader_returns_direct_and_inherited_group_ids() -> None:
+async def test_the_workspace_reader_returns_direct_and_inherited_groups() -> None:
     me = {
         "id": "123",
         "userName": "person@example.org",
@@ -238,9 +238,9 @@ async def test_the_workspace_reader_returns_direct_and_inherited_group_ids() -> 
             {"display": "b", "type": "indirect", "value": "2"},
         ],
     }
-    assert await read_me(me) == ("123", "person@example.org", frozenset({"1", "2"}))
+    assert await read_me(me) == ("123", "person@example.org", {"1": "a", "2": "b"})
     bare = {k: v for k, v in me.items() if k != "groups"}
-    assert await read_me(bare) == ("123", "person@example.org", frozenset())
+    assert await read_me(bare) == ("123", "person@example.org", {})
 
 
 async def test_somebody_the_workspace_deactivated_is_never_verified() -> None:

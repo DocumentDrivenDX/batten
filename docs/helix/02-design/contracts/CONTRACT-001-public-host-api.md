@@ -343,7 +343,18 @@ verification cache and `check` resolves roles from them, so no caller can supply
   `groups` list, or says the person is not active, fails the verification (the 64 KiB cap, total read deadline and strict
   parse apply to every `token`-mode deployment, not only those with `groupRoles`): the request is refused (`unverified`) and the
   person's group grant is dropped. A group id nobody maps grants nothing.
-- *Not built:* group names, groups in a worker's identity input, claims on `Actor`
+- *Groups for the worker (built; SD-022 slice 1).* With `groupNames` in the approved
+  environment, the hosted worker's identity input carries `attributes.groups`: the SCIM id of
+  every group `Me` named, plus the `name` of each listed group (`[{group, name}]`) or, with
+  `"workspace"`, every display name that is printable, at most 256 bytes and not all digits,
+  sorted and without duplicates. A `name` matches `[a-z][a-z0-9_-]{0,63}`; ids and names are
+  each unique, and a malformed value or one without `token` verification refuses the start. A
+  person whose groups could not be read is refused, and more than 1,000 groups is a failed read.
+  A batch actor gets `[]`. The receipt identity appends the same list, so a retry with the same
+  key after any change of the list is `invocation_conflict`. Without `groupNames` the identity
+  input and the receipt are unchanged. The local host refuses a fixture actor whose `groups` and
+  `attributes.groups` differ.
+- *Not built:* claims on `Actor`
   for other hosts, the local host and studio, Entra or account-level groups beyond what
   `Me` returns, per-group audit frames and an administrator view of effective roles.
 

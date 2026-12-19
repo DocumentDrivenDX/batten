@@ -29,6 +29,7 @@ from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
 from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 
 from ._deployment import Deployment
+from ._group_names import without_reads
 
 Build = Callable[[TablePort, Mapping[str, str]], Execution]
 
@@ -64,7 +65,9 @@ def stage(
                 source,
                 deployment.command,
                 hosted,
-                deployment.identities if people is None else people,
+                without_reads(deployment.identities, deployment.group_names)
+                if people is None
+                else people,
                 messaging,
                 ddl=deployment.ddl,
                 entitlements=deployment.entitlements is not None,
