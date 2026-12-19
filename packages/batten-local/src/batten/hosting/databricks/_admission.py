@@ -35,12 +35,11 @@ def check_admission(
         raise ValueError(
             "admission by group needs the stores binding to list audit and identity"
         )
-    for name in ("agents", "realtime"):
-        # Their turns and streams outlive a request, and do not yet ask again.
-        if name in settings:
-            raise ValueError(
-                f"a group cannot admit people to a release that declares {name}"
-            )
+    if "realtime" in settings:
+        # Its channels outlive a request, and do not yet ask again.
+        raise ValueError(
+            "a group cannot admit people to a release that declares realtime"
+        )
 
 
 class Pins(Protocol):
