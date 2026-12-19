@@ -45,6 +45,26 @@ def check_admission(
             )
 
 
+def refuse_reused_logins(
+    roster: Mapping[str, Mapping[str, Any]], added: Mapping[str, str]
+) -> None:
+    """A roster login the operator added under another workspace user id would act as the
+    role of the person it was added for, and read their rows: the login has passed to
+    somebody else. The start is refused, on every path, until the operator settles it
+    (SD-033). The text names nobody."""
+    reused = sum(
+        1
+        for subject, entry in roster.items()
+        if subject in added and user_id(str(entry["id"])) != added[subject]
+    )
+    if reused:
+        raise ValueError(
+            f"{reused} roster login(s) were added to the tables under another workspace "
+            "user id; the roster gives them to somebody else, who would read the first "
+            "person's rows. Correct the roster, or see SD-033 section 7"
+        )
+
+
 class Pins(Protocol):
     """Whose each login is, shared by every instance (`batten.postgres.identity`)."""
 

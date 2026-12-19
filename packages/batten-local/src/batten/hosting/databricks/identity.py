@@ -28,7 +28,15 @@ from batten.contracts import Actor
 from batten.hosting.local.artifacts import may_call
 from starlette.requests import Request
 
-from ._admission import NO_GROUP, NOT_ADDED, PIN_UNAVAILABLE, Door, Guests, guest
+from ._admission import (
+    NO_GROUP,
+    NOT_ADDED,
+    PIN_UNAVAILABLE,
+    Door,
+    Guests,
+    guest,
+    refuse_reused_logins,
+)
 from ._credentials import CEILING_SECONDS, ForwardedCredentials, TokenVault
 from ._deployment import IDENTITY, Deployment, JobsPlan
 from ._documents import identity_form, user_id, workspaces
@@ -156,28 +164,12 @@ class DatabricksPersonIdentities:
         self._admitted: dict[tuple[str, Actor], _Read] = {}
         self._asking: dict[tuple[str, Actor], asyncio.Task[str | None]] = {}
         self._retry: dict[str, float] = {}
-        # Where people have database roles, a group admits only those the operator added
-        # (SD-033): their workspace user id by subject. None: no such check.
-        self._added: Mapping[str, str] | None = None
+        self._added: Mapping[str, str] | None = None  # SD-033: user id by subject
 
     def admit_added(self, added: Mapping[str, str]) -> None:
         """The people the operator added to the installed tables, read at start. Before this,
-        with UMF tables, a group admits nobody.
-
-        A roster login added under another workspace user id would act as the role of the
-        person it was added for, and read their rows: the login has passed to somebody else.
-        The start is refused, on every path, until the operator settles it (SD-033)."""
-        reused = sum(
-            1
-            for subject, entry in self.people.items()
-            if subject in added and user_id(str(entry["id"])) != added[subject]
-        )
-        if reused:
-            raise ValueError(
-                f"{reused} roster login(s) were added to the tables under another workspace "
-                "user id; the roster gives them to somebody else, who would read the first "
-                "person's rows. Correct the roster, or see SD-033 section 7"
-            )
+        with UMF tables, a group admits nobody. See `refuse_reused_logins`."""
+        refuse_reused_logins(self.people, added)
         self._added = dict(added)
 
     @property
@@ -363,12 +355,10 @@ class DatabricksPersonIdentities:
                 return UNVERIFIED
             if not read.groups & self._admitting:
                 return NO_GROUP
-            if self._added is not None:
-                added = self._added.get(actor.subject)
-                if added is None:
-                    return NOT_ADDED
-                if added != read.user:
-                    return "mismatch"
+            if self._added is not None and actor.subject not in self._added:
+                return NOT_ADDED
+            if self._added is not None and self._added[actor.subject] != read.user:
+                return "mismatch"
         return None
 
     async def _enter(self, key: tuple[str, Actor], read: _Read) -> str | None:
