@@ -5,6 +5,9 @@ Fabricated groups and a fake workspace only; nothing here ran against a workspac
 
 from __future__ import annotations
 
+import argparse
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -17,9 +20,12 @@ from batten.hosting.databricks.identity import (
     TokenVerifier,
     Verified,
 )
+from batten.hosting.local._app_cli import run_bundled_app
+from batten.hosting.local._bundle import _archive_contents
 from batten.hosting.local._directory import actors_directory
 from batten.hosting.local._release_entitlements import check_fixture_groups
-from test_databricks_groups import hosted_worker
+from release_fixture import LOCAL_USER, release
+from test_databricks_groups import hosted_worker, read_me
 from test_databricks_identity import PERSON, TOKEN
 from test_databricks_jobs_deployment import JOBS, SP, build, identities
 
@@ -47,10 +53,11 @@ class Workspace:
     """A fake workspace: the groups, with their display names, it says the person is in."""
 
     def __init__(self, groups: dict[str, str] | None) -> None:
-        self.groups = groups
+        self.groups, self.reads = groups, 0
 
     def verifier(self) -> TokenVerifier:
         async def verify(token: str) -> Verified | None:
+            self.reads += 1
             if token != TOKEN or self.groups is None:
                 return None
             return "123", "person@example.org", dict(self.groups)
@@ -264,3 +271,66 @@ def test_a_fixture_actor_whose_groups_disagree_is_refused() -> None:
     )
     with pytest.raises(ValueError, match="differ"):
         check_fixture_groups(actor(groups=["g-1"], attributes={"groups": ["g-2"]}))
+
+
+async def test_the_workspace_form_names_a_shared_display_name_once(
+    tmp_path: Path,
+) -> None:
+    shown, _ = await seen(tmp_path, "workspace", {EDITORS: "Editors", OTHER: "Editors"})
+    assert shown == [EDITORS, OTHER, "Editors"]
+
+
+async def test_more_than_a_thousand_groups_is_a_failed_read() -> None:
+    base = {"id": "123", "userName": "person@example.org"}
+    listed = [{"value": str(n), "display": f"g{n}"} for n in range(1, 1002)]
+    assert await read_me({**base, "groups": listed}) is None
+    kept = await read_me({**base, "groups": listed[:1000]})
+    assert kept is not None and len(kept) == 3 and len(kept[2]) == 1000
+
+
+async def test_a_call_past_two_windows_reads_the_groups_again_without_group_roles(
+    tmp_path: Path,
+) -> None:
+    """The worker needs the groups, so a long call or turn reads them again with the token
+    it holds, as it does for a role a group grants."""
+    deployment = deploy(tmp_path, LISTED)
+    assert not deployment.group_roles
+    workspace, now = Workspace(NAMED), [0.0]
+    identity = DatabricksIdentities(
+        deployment, workspace.verifier(), clock=lambda: now[0]
+    )
+    assert await identity.verified(PERSON, TOKEN)
+    now[0] = 2 * 60.0 + 10  # past the read and the window after it
+    with identity.vault.hold(PERSON, TOKEN):
+        assert await identity.check(PERSON, "submit")
+    assert workspace.reads == 2
+
+
+async def test_the_local_host_refuses_a_release_whose_fixture_groups_disagree(
+    tmp_path: Path,
+) -> None:
+    archive, _, _ = release(tmp_path)
+    with archive.open("rb") as raw:
+        files = _archive_contents(raw)
+    prepared = json.loads(files["prepared.json"])
+    actor = prepared["actors"][0]
+    assert actor["groups"] == ["g-1"]
+    actor["attributes"] = {"groups": ["g-2"]}
+    files["prepared.json"] = json.dumps(prepared).encode()
+    manifest = json.loads(files["manifest.json"])
+    pinned = hashlib.sha256(files["prepared.json"]).hexdigest()
+    manifest["prepared"]["prepared.json"] = pinned
+    files["manifest.json"] = json.dumps(manifest).encode()
+    args = argparse.Namespace(
+        data=tmp_path / "data",
+        port=8999,
+        init=False,
+        readmit=False,
+        prepared=None,
+        prepared_sha256=None,
+        allow_ungated_network=False,
+        operation="rename",
+        actor=LOCAL_USER,
+    )
+    with pytest.raises(ValueError, match="attributes.groups differ"):
+        await run_bundled_app(args, files)
