@@ -689,7 +689,10 @@ does not change that. The row waits and has no effect until they are admitted. T
 the application who is admitted, so an admin view should say that access takes effect only once the
 person can sign in. Giving a group access has the same limit today: its members still need a roster
 entry each. R11 removes that limit for a group the operator marks as admitting. The operator does
-that in the approved environment, and an application cannot.
+that in the approved environment, and an application cannot. Where the deployment serves UMF tables, the
+owner decided on 2026-12-18 that a group admits only people the operator has already added, with their
+own database role; nobody is created from group membership (SD-022). There a row for a group's new member
+waits until the operator adds them.
 
 **Jobs.** `context.person(subject)` (#144) takes the same `subject` an admin view stores, so a later
 job can ask about a person who was given access. Its answer comes from the pinned roster. Once R11 is
