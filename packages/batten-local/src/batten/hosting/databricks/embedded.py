@@ -247,6 +247,7 @@ class EmbeddedHost:
                     self._keepalive,
                     lambda: started.log,
                     "/realtime/{channel}",
+                    admitted=self._identities.still_admitted,
                 )
             )
         routes.extend(transfer_routes(started, "/transfers"))

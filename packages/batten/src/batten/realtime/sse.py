@@ -8,6 +8,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict
+from functools import partial
 
 from batten.contracts import Actor, Observations
 from batten.realtime import Broker, RealtimeError, Subscription
@@ -44,7 +45,7 @@ async def _frames(
     request: Request,
     sub: Subscription,
     keepalive: float,
-    admitted: Callable[[], bool],
+    admitted: Callable[[], Awaitable[bool]],
     revoked: Callable[[], Awaitable[None]],
 ) -> AsyncIterator[bytes]:
     checked = time.monotonic()
@@ -54,7 +55,7 @@ async def _frames(
             message = await sub.receive(keepalive)
             if time.monotonic() - checked >= keepalive:
                 checked = time.monotonic()
-                if not admitted() or not await sub.recheck():
+                if not await admitted() or not await sub.recheck():
                     await revoked()
                     return
             if message is not None:
@@ -74,27 +75,40 @@ def events_route(
     path: str = "/api/realtime/{channel}",
     keepalive: float = 15.0,
     audit: Audit | None = None,
+    *,
+    admitted: Callable[[Actor], Awaitable[bool]] | None = None,
 ) -> BaseRoute:
     """`GET <path>` streams a channel to the viewer `resolve(request)` identifies.
 
     `resolve` and the channel's access are asked again every `keepalive` seconds, so a viewer
     the host no longer admits, or whose grant was revoked, stops receiving within one interval.
-    A `resolve` that raises then admits nobody."""
+    A `resolve` that raises then admits nobody. `admitted`, when given, is asked as well, when
+    the stream opens and at each recheck, before the channel's access: a host whose `resolve`
+    returns the actor stored when the request began learns from it that the person has gone."""
 
     async def note(actor: Actor, channel: str, outcome: str) -> None:
         if audit is not None:
             await audit(actor, channel, outcome)
 
-    def still(request: Request, actor: Actor) -> bool:
+    async def standing(actor: Actor) -> bool:
         try:
-            return resolve(request) == actor
+            return admitted is None or await admitted(actor)
+        except Exception as error:
+            LOG.warning("realtime viewer not admitted: %s", type(error).__name__)
+            return False
+
+    async def still(request: Request, actor: Actor) -> bool:
+        try:
+            if resolve(request) != actor:
+                return False
         except Exception as error:
             LOG.warning("realtime viewer not resolved: %s", type(error).__name__)
             return False
+        return await standing(actor)
 
     async def events(request: Request) -> Response:
         actor = resolve(request)
-        if actor is None:
+        if actor is None or not await standing(actor):
             return JSONResponse({"code": "denied"}, status_code=403)
         channel = request.path_params["channel"]
         try:
@@ -109,7 +123,7 @@ def events_route(
                 request,
                 sub,
                 keepalive,
-                lambda: still(request, actor),
+                partial(still, request, actor),
                 lambda: note(actor, channel, "revoked"),
             ),
             media_type="text/event-stream",

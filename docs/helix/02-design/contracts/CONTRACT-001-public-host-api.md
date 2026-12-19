@@ -372,8 +372,15 @@ asked with their own token, says they are in that group.
    `audit_unavailable`, `unverified`, `malformed`) goes to the audit record only.
 7. The start is refused without `token` verification, without `audit` and `identity` in the stores
    binding (so the row of 6 outlives the App's own disk), with `"admit"` other than `true`,
-   where the deployment serves UMF tables, and for a release that declares `agents` or `realtime`,
-   whose turns and streams do not ask again yet.
+   where the deployment serves UMF tables, and for a release that declares `agents`, whose turns
+   and streams do not ask again yet.
+9. **A realtime channel asks again** (SD-022 slice 4). The route asks `still_admitted` when the
+   stream opens and at each recheck (CONTRACT-023), before the audience and the ledger, also for
+   a broker the operator supplies. It reads `Me` again when the last read is older than 60
+   seconds, with the token the request still holds. A person who has left the group, or whose
+   token has gone, gets the uniform `403` of point 6 at the open, and an open stream ends as
+   `revoked`. The audience `everyone` of the broker the host builds counts the roster and the
+   people a group admitted.
 
 A major version changes only for a breaking change; additive changes keep the same
 major. A provider lists the majors it supports in the inventory.

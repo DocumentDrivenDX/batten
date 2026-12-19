@@ -536,7 +536,7 @@ It needs `token` verification, a prepared worker, and a stores binding whose `co
 `audit` and `identity` (run `stores-migrate`). `audit` keeps the record of each admission in the
 database, because an App's own disk does not outlive a restart. The start is refused otherwise, for
 `"admit"` with any value other than `true` (leave it out instead of writing `false`), and also for a
-release that declares agents or realtime channels. A deployment that serves UMF tables is refused too: each person
+release that declares agents. A deployment that serves UMF tables is refused too: each person
 needs a database role of their own there.
 
 - **Choose the group with care.** Whoever can change its membership decides who gets in. Keep that
@@ -548,7 +548,10 @@ needs a database role of their own there.
 - **The workspace must show the group.** The host reads only the person's own `Me`. A group that is not
   in that answer admits nobody.
 - **Leaving the group ends access within 60 seconds** of the workspace reporting it. A call that is
-  running then ends as `uncertain` if it changes data.
+  running then ends as `uncertain` if it changes data. An open realtime channel ends at its next
+  keepalive (15 seconds) after that, as `revoked`; one of a person still in the group stays open,
+  because the host reads the workspace again with the token the stream holds. When the token has
+  gone, after at most 900 seconds, it ends too. The audience `everyone` counts them.
 - **The record has a row for each admission**, `identity:admitted`, about once a minute for somebody who
   is active, with the ids of the groups. A refusal is `identity:refused` with its reason.
 - **A login belongs to the first person who used it.** The host pins it to their workspace user id.
