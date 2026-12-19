@@ -19,7 +19,7 @@ import asyncio
 import hashlib
 import hmac
 import time
-from collections.abc import Callable, Generator, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, cast
@@ -40,6 +40,7 @@ from ._admission import (
 from ._credentials import CEILING_SECONDS, ForwardedCredentials, TokenVault
 from ._deployment import IDENTITY, Deployment, JobsPlan
 from ._documents import identity_form, user_id, workspaces
+from ._group_names import EffectivePeople, GroupNames, worker_groups
 from ._workspace_me import TokenVerifier, Verified, WorkspaceMe
 
 INTERFACE = {"id": "batten.identity", "version": "1"}
@@ -120,7 +121,7 @@ class _Read:
     user: str
     name: str
     until: float
-    groups: frozenset[str] | None
+    groups: Mapping[str, str] | None  # id: display
 
 
 class DatabricksPersonIdentities:
@@ -142,9 +143,13 @@ class DatabricksPersonIdentities:
         group_roles: Mapping[str, frozenset[str]] | None = None,
         admitting: frozenset[str] = frozenset(),
         token_ceiling: float = CEILING_SECONDS,
+        group_names: GroupNames = None,
     ) -> None:
         if (group_roles or admitting) and verifier is None:
             raise ValueError("group roles need token verification")
+        if group_names is not None and verifier is None:
+            raise ValueError("group names need token verification")
+        self.group_names = group_names
         self.people = people
         self._group_roles = group_roles or {}
         if not admitting <= set(self._group_roles):
@@ -152,7 +157,7 @@ class DatabricksPersonIdentities:
         self._admitting = admitting
         self._roster_ids = {user_id(str(p["id"])) for p in people.values()}
         self._workspaces = workspaces(people.values())
-        self._groups: dict[str, tuple[frozenset[str], float]] = {}
+        self._groups: dict[str, tuple[Mapping[str, str], float]] = {}
         self.guests = Guests(verification_ttl, clock)
         self._door: Door | None = None
         self._grants = grants
@@ -205,7 +210,10 @@ class DatabricksPersonIdentities:
         return self._forwarded.resolve(request)
 
     async def check(self, actor: Actor, operation: str) -> bool:
-        if not await self.still_admitted(actor):
+        """With `groupNames`, a person whose groups could not be read is refused."""
+        if not await self.still_admitted(actor) or (
+            self.group_names is not None and self.groups(actor) is None
+        ):
             return False
         return self._granted(self.effective_people[actor.subject], operation)
 
@@ -237,11 +245,12 @@ class DatabricksPersonIdentities:
         return reason is None
 
     async def _refresh(self, actor: Actor) -> None:
-        """Read a roster person's groups again when a group may grant them a role."""
+        """Read a roster person's groups again when a group may grant them a role, or the
+        worker sees them."""
         subject, now = actor.subject, self._clock()
         held = self._groups.get(subject)
         if (
-            not self._group_roles
+            (not self._group_roles and self.group_names is None)
             or (held is not None and held[1] > now)
             or self._retry.get(subject, now) > now
         ):
@@ -261,15 +270,20 @@ class DatabricksPersonIdentities:
         return EffectivePeople(self)
 
     def effective(self, subject: str, entry: Mapping[str, Any]) -> dict[str, Any]:
-        """The person's roster roles plus the roles their groups grant, as last read from the
-        workspace. Groups older than the verification window, or never read, grant nothing."""
-        held = self._groups.get(subject)
-        if not self._group_roles or held is None or held[1] <= self._clock():
-            return dict(entry)
-        roles = {*cast(list[str], entry["roles"]), *self._roles_of(held[0])}
-        return {**entry, "roles": sorted(roles)}
+        """A roster person's roles plus the roles their groups grant, as last read from the
+        workspace. Groups older than the verification window, or never read, grant nothing.
+        With `groupNames`, also what the worker sees of their groups (`_group_names`)."""
+        held, found = self._groups.get(subject), dict(entry)
+        roster, now = subject in self.people, self._clock()
+        if roster and self._group_roles and held is not None and held[1] > now:
+            roles = {*cast(list[str], entry["roles"]), *self._roles_of(held[0])}
+            found["roles"] = sorted(roles)
+        if self.group_names is not None:
+            groups = worker_groups(self.group_names, self._held(subject) or {})
+            found["attributes"] = {"groups": groups}
+        return found
 
-    def _roles_of(self, groups: frozenset[str]) -> frozenset[str]:
+    def _roles_of(self, groups: Iterable[str]) -> frozenset[str]:
         return frozenset().union(*(self._group_roles.get(g, ()) for g in groups))
 
     def groups(self, actor: Actor) -> frozenset[str] | None:
@@ -277,7 +291,12 @@ class DatabricksPersonIdentities:
         None when they were never read or are too old. They outlive the verification by one
         more window, so a call admitted at its end is still decided; a new request re-reads
         them first."""
-        held = self._groups.get(actor.subject)
+        held = self._held(actor.subject)
+        return None if held is None else frozenset(held)
+
+    def _held(self, subject: str) -> Mapping[str, str] | None:
+        """`groups`, with each group's display name as the workspace last gave it."""
+        held = self._groups.get(subject)
         if held is None or held[1] + self._ttl <= self._clock():
             return None
         return held[0]
@@ -334,6 +353,8 @@ class DatabricksPersonIdentities:
             if len(self._verified) >= 1024:
                 self._verified.clear()
             groups = found[2] if len(found) > 2 else None
+            if groups is not None and not isinstance(groups, Mapping):
+                groups = dict.fromkeys(groups, "")  # a verifier that reads no names
             read = _Read(found[0], found[1], now + self._ttl, groups)
             self._verified[hashed] = read
         reason = self._fits(actor, read)
@@ -353,7 +374,7 @@ class DatabricksPersonIdentities:
         if entry is None:
             if read.groups is None:
                 return UNVERIFIED
-            if not read.groups & self._admitting:
+            if self._admitting.isdisjoint(read.groups):
                 return NO_GROUP
             if self._added is not None and actor.subject not in self._added:
                 return NOT_ADDED
@@ -366,7 +387,7 @@ class DatabricksPersonIdentities:
         if self._door is None:
             return PIN_UNAVAILABLE
         reason = await self._door.admit(
-            key[1], (read.groups or frozenset()) & self._admitting
+            key[1], self._admitting.intersection(read.groups or ())
         )
         if reason is None:
             now = self._clock()
@@ -413,29 +434,6 @@ class DatabricksPersonIdentities:
         return None
 
 
-class EffectivePeople(Mapping[str, dict[str, Any]]):
-    """A read-only view of the roster whose entries carry effective roles, and of the people a
-    group admitted."""
-
-    def __init__(self, identities: DatabricksPersonIdentities) -> None:
-        self._identities = identities
-
-    def __getitem__(self, subject: str) -> dict[str, Any]:
-        entry = self._identities.people.get(subject)
-        if entry is not None:
-            return self._identities.effective(subject, entry)
-        admitted = self._identities.guests.entry(subject)
-        if admitted is None:
-            raise KeyError(subject)
-        return admitted
-
-    def __iter__(self) -> Iterator[str]:
-        return iter([*self._identities.people, *self._identities.guests.subjects()])
-
-    def __len__(self) -> int:
-        return len(self._identities.people) + len(self._identities.guests.subjects())
-
-
 class DatabricksIdentities(DatabricksPersonIdentities):
     """The deployed Apps roster, including its optional job service principal."""
 
@@ -457,6 +455,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             group_roles=deployment.group_roles,
             admitting=deployment.admitting,
             token_ceiling=token_ceiling,
+            group_names=deployment.group_names,
         )
         self._worker = deployment.command is not None
         if deployment.data.tables:

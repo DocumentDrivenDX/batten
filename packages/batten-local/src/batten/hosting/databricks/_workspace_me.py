@@ -5,20 +5,22 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Mapping
 from typing import Protocol
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, build_opener
 from urllib.request import Request as HttpRequest
 
-Verified = tuple[str, str] | tuple[str, str, frozenset[str]]
+from ._group_names import displays
+
+Verified = tuple[str, str] | tuple[str, str, frozenset[str] | Mapping[str, str]]
 
 
 class TokenVerifier(Protocol):
     """Who a workspace says this token belongs to: `(user id, user name)`, or None. A verifier
-    that also reads the person's workspace groups returns `(user id, user name, group ids)`:
+    that also reads the person's workspace groups returns `(user id, user name, groups)`:
     all of the person's groups as the workspace reports them (nested ones, if it reports them),
-    or None when they could not be read."""
+    as ids or as `{id: display name}`, or None when they could not be read."""
 
     def __call__(self, token: str) -> Awaitable[Verified | None]: ...
 
@@ -35,10 +37,11 @@ _OPENER = build_opener(_NoRedirect)
 
 class WorkspaceMe:
     """Verifies a token by asking the workspace who it belongs to (SCIM `Me`), and reads the
-    person's group ids from the same answer. Databricks documents `Me` as listing inherited
+    person's groups, with their display names, from the same answer. Databricks documents `Me` as listing inherited
     groups too (type `indirect`), so nesting would be the workspace's to resolve; the dev
     workspace showed only `direct` entries, so that is documented, not observed. A `groups`
-    value that is not a list of objects with string ids is a failed read, not an empty one.
+    value that is not a list of objects with string ids, or lists more than 1,000 groups, is a
+    failed read, not an empty one.
     This stricter parse and the 64 KiB cap apply to every `token`-mode deployment, and so does
     refusing an answer that says the person is not active.
 
@@ -95,7 +98,7 @@ class WorkspaceMe:
         identifier, name = value.get("id"), value.get("userName")
         if not isinstance(identifier, str) or not isinstance(name, str):
             return None
-        groups = _group_ids(value.get("groups", []))
+        groups = displays(value.get("groups", []))
         return None if groups is None else (identifier, name, groups)
 
     async def __call__(self, token: str) -> Verified | None:
@@ -103,12 +106,3 @@ class WorkspaceMe:
 
     def __repr__(self) -> str:
         return "WorkspaceMe()"
-
-
-def _group_ids(listed: object) -> frozenset[str] | None:
-    """The ids in a SCIM `groups` list, or None when the list is not well formed."""
-    if not isinstance(listed, list) or any(
-        not isinstance(g, dict) or not isinstance(g.get("value"), str) for g in listed
-    ):
-        return None
-    return frozenset(g["value"] for g in listed)

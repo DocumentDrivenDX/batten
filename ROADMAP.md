@@ -86,8 +86,9 @@ designed but not built. Nothing here is a claim about the current release.
   a job, and so are slices 3 and 4: an agent's turn, a session stream and a realtime channel ask
   again, so they end when the person leaves the group. It has not run on a workspace.
   With UMF tables a group admits only the people the operator has added
-  (`tables-migrate --add-person`, SD-033). Not built: passing the person's groups to the worker
-  (slice 1), group claims on the local host and a general identity provider.
+  (`tables-migrate --add-person`, SD-033). The person's groups reach a prepared worker
+  with `groupNames` (slice 1). Not built: group claims on the local host and a general identity
+  provider.
 - **People added after a table install, remaining work.** The operator adds one named person to an
   installed UMF table set with `tables-migrate --add-person` (SD-033), and the host learns of them when
   it starts again. It ran on local PostgreSQL 18 with Lakebase imitated, not on a workspace. Not built:

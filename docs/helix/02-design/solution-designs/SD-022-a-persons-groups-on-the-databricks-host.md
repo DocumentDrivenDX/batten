@@ -33,8 +33,9 @@ ddx:
 **Status**: Proposed. The owner decided admission by group on 2026-12-17 (below). Slice 2, admission by
 group with the login pin and `not_known` for a job, is built ([#193](https://github.com/DocumentDrivenDX/batten/pull/193)), and
 so are slice 3, in [#194](https://github.com/DocumentDrivenDX/batten/pull/194) and [#198](https://github.com/DocumentDrivenDX/batten/pull/198), which asks in the
-Databricks authenticator, and slice 4, realtime channels that ask again
-([#205](https://github.com/DocumentDrivenDX/batten/pull/205)). Slice 1 is not. Nothing of it has run on a workspace.
+Databricks authenticator, slice 4, realtime channels that ask again
+([#205](https://github.com/DocumentDrivenDX/batten/pull/205)), and slice 1, the person's groups for a prepared
+worker (`groupNames`, [#206](https://github.com/DocumentDrivenDX/batten/pull/206)). Nothing of it has run on a workspace.
 It adds to the group claims of
 [CONTRACT-001](../contracts/CONTRACT-001-public-host-api.md) and covers R11 of the
 [remaining-work record](../databricks-remaining-work.md). It was first proposed in
@@ -184,7 +185,9 @@ Locally the two are one value. If the Databricks worker saw only names, an appli
 **So `user.groups` holds the ids, and the names the operator allows, in one sorted list without
 duplicates.** On both hosts, a stored id matches, and so does a name the release's rules use.
 
-The operator turns it on with a new optional `groupNames` in the approved environment:
+The operator turns it on with a new optional `groupNames` in the approved environment. It
+applies only to a prepared worker. A deployment that serves UMF tables has no worker, and its
+tables never read the list, so there it has no effect on what they decide.
 
 | `groupNames` | The worker sees, for the person |
 | --- | --- |

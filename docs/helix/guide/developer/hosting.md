@@ -522,6 +522,37 @@ app. The effective roles (roster plus group-granted) reach the hosted worker's i
 input, its receipts and `/session`, so a `policy` authorization sees them; a receipt
 records the roles held at the call, so a retry after a group change is a different identity.
 
+### Let the worker see a person's groups
+
+A prepared worker's rules read `user.groups`. Set `groupNames` in the operator's identity map
+(beside `groupRoles`) and the host passes the person's groups to the worker as
+`attributes.groups`, from the same `Me` answer. It applies only to a prepared worker: a
+deployment that serves UMF tables has none, and its tables never see the list, so there
+`groupNames` decides nothing (it only adds the list to what `/session` shows).
+
+| `groupNames` | The worker sees |
+| --- | --- |
+| absent | no `groups` attribute |
+| `[{"group": "123456789012345", "name": "editors"}]` | the id of every group, and the `name` of each listed one. `[]` gives ids alone |
+| `"workspace"` | the id and the display name of every group |
+
+The list is sorted and has no duplicates. A `name` starts with a lowercase letter and has up to 64
+of `a-z`, `0-9`, `_` and `-`, so it can never equal an id; ids and names are each listed once.
+The `workspace` form leaves out a display name that is empty, all digits, not printable or over
+256 bytes, and still passes its id. With it, whoever can rename or create a workspace group can
+change who a rule names. Prefer the list form.
+
+- **Store the id.** Keep a group in a record as `GroupIdentity.id`, and compare it with
+  `user.groups`; on Databricks that is the SCIM id, locally the group's one value. Use a mapped
+  `name` only in the release's own rules.
+- It needs `token` verification; the start is refused otherwise, and for a malformed `groupNames`.
+- A person whose groups could not be read is refused. More than 1,000 groups is a failed read.
+- A job's batch actor gets an empty list.
+- The receipt identity has the list, so a retry with the same key after the person joined or
+  left **any** group, or with `workspace` after a rename, is refused as `invocation_conflict`.
+- On the local host a fixture actor that declares both `groups` and `attributes.groups` must
+  declare the same groups, or the host refuses to start.
+
 ### Let a workspace group decide who may enter
 
 Add `"admit": true` to an entry of `groupRoles`, and everybody in that group may use the
