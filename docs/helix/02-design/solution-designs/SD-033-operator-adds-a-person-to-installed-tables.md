@@ -272,7 +272,8 @@ SD-022's refusal at start is lifted **only in this form: admitted by a group, an
 operator.**
 
 - `check_admission` no longer refuses a deployment that serves UMF tables. Its other conditions stay:
-  `token` verification, `audit` and `identity` in the stores binding, and no agents or realtime.
+  `token` verification, `audit` and `identity` in the stores binding, and no realtime (agents are
+  allowed since #198).
 - At start the host gives the gate the added people: `subject → user id` from `people_added`, for logins
   that are also in `people`. An installation without that table gives an empty map.
 - At start, a roster login with a `people_added` row whose user id is not the roster's refuses the start
@@ -379,12 +380,15 @@ group nothing.
 
 ## 10. Contract text (proposed; not applied in this pull request)
 
-### CONTRACT-001, "Group claims on Databricks", replacing rule 7
+### CONTRACT-001, "Group claims on Databricks", rule 7 changed and rule 9 added
 
 > 7. The start is refused without `token` verification, without `audit` and `identity` in the stores
 >    binding (so the row of 6 outlives the App's own disk), with `"admit"` other than `true`, and for a
->    release that declares `agents` or `realtime`, whose turns and streams do not ask again yet.
-> 8. Where the deployment serves UMF tables, a group admits only a person the operator has added with
+>    release that declares `realtime`, whose channels do not ask again yet.
+
+Rule 8 (slice 3 of SD-022, #198) stays. Then:
+
+> 9. Where the deployment serves UMF tables, a group admits only a person the operator has added with
 >    `tables-migrate --add-person`, under the workspace user id the person signs in with. Anybody else
 >    in an admitting group is refused with the uniform `403`: `not_added` when the login was not added,
 >    `mismatch` when it was added with another user id. The host learns of a person added after its start
