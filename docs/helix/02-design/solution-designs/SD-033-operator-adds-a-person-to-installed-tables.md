@@ -58,7 +58,9 @@ Paths under `umf_postgres/` and `hosting/` are in `packages/batten-local/src/bat
   person changes no digest and needs no migration (SD-031, 2.4).
 - **Upgrades keep the list.** Both upgrade paths read `people` from the installation row and pass it to
   UMF (`umf_postgres/local/_prepared_tables.py:336`, `umf_postgres/local/tables.py:156`, `:219`). A person added
-  to that row is therefore checked by every later upgrade, with no change there.
+  to that row is therefore checked by every later upgrade. **But neither upgrade path takes a lock**: each
+  reads the row and later writes it back, so an add that commits in between would be lost from `people`
+  while its role and record stay. Both take the install's lock now (3.7).
 - **The host reads the list once, at start** (`umf_postgres/hosted_tables.py:121`) and builds UMF's
   session registry from it. The registry is fixed when built: an unknown subject is refused with
   "subject has no grant for this session kind" (`umf_access/unified/session_policy.py:81`).
@@ -89,10 +91,13 @@ A new mode of `tables-migrate`, beside `--grant-batch`, and like it run alone. I
 the environment as every `tables-migrate` does, connects as the provisioning identity, and does
 everything in **one transaction**:
 
-1. Lock against other installs and adds (the same advisory lock the prepared install takes).
-2. Read the installation row. Refuse, with no change, for any reason in 3.2.
+1. Take the lock that the prepared install takes, and that both upgrade paths now take too (3.7).
+2. Read the installation row, inside the lock. Refuse, with no change, for any reason in 3.2.
 3. If the person is already added with the same user id, role and groups, print `unchanged` and stop.
-   Nothing is written, not even an audit row.
+   Nothing is written, not even the table of 3.3 or an audit row. `unchanged` says the records agree; it
+   does not grant again what an operator revoked by hand (section 7). If the record and the role are
+   there but the login is missing from `people`, the half state of 3.7, the same arguments put it back:
+   steps 5 to 7 and 9 run, no role or row is created, and the status is `repaired`.
 4. `CREATE ROLE <role> NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`.
 5. `GRANT <person role> TO <role> WITH INHERIT TRUE, SET FALSE`, and each `--group`'s database role the
    same way.
@@ -102,7 +107,7 @@ everything in **one transaction**:
 9. Run UMF's `inspect_table_history` as the owner role, with every person role including the new one,
    against the installed bundle. A refusal undoes the whole transaction.
 
-It prints one line of JSON: `{"status": "added" | "unchanged", "subject", "role", "groups"}`. Its refusals
+It prints one line of JSON: `{"status": "added" | "unchanged" | "repaired", "subject", "role", "groups"}`. Its refusals
 print `tables-migrate refused: <reason>` and leave with status 2, as the other modes do. The text names
 no other person's role.
 
@@ -119,9 +124,16 @@ that installation keeps calling, so there is one way to make a person's role.
 - **On Databricks** the database can be reached only from inside the workspace, so it runs as a job
   there, as `tables-migrate` does today.
 - **The running application never holds this right.** Its runtime login has no `CREATEROLE` and no
-  `ADMIN` option on any table role. The command checks this before it commits: if the runtime login can
-  create roles or administers the person role, it refuses (`runtime_login_too_strong`). UMF's role check
-  already refuses a person role that administers a role.
+  `ADMIN` option on any table role. The command checks this before it commits: if the runtime login is a
+  superuser, can create roles or administers the person role, it refuses (`runtime_login_too_strong`).
+  UMF's role check already refuses a person role that administers a role.
+- **`--login` must be the runtime login of these tables**, because step 6 grants it the new role. The
+  command checks that it may already act as every installed person's role, and refuses otherwise
+  (`not_runtime_login`).
+- **An installation whose roles were adopted** (`--adopt-roles`) was made by an identity that may not
+  create roles. The command does not adopt a role the operator made elsewhere: it creates the role, and
+  where the identity may not create or grant it, it refuses as `not_permitted`, with no change. Adding
+  people there means running it as an identity that may, or installing again.
 
 ### 3.2 What is known, and what is refused
 
@@ -148,7 +160,9 @@ Refusals, each with no change:
 | A role with the new role's name exists, and is not this person's | `collision` |
 | The installation already has 1,024 people | `limit` |
 | The tables are not installed | as `tables-migrate` today |
-| The runtime login can create roles or administers the person role | `runtime_login_too_strong` |
+| `--login` may not already act as every installed person's role | `not_runtime_login` |
+| The runtime login is a superuser, can create roles or administers the person role | `runtime_login_too_strong` |
+| This identity may not create the role or grant it, for example where the roles were adopted | `not_permitted` |
 | UMF's check refuses | UMF's code, for example `role-scope-mismatch` |
 
 ### 3.3 The audit row
@@ -162,7 +176,7 @@ A table `batten_tables.people_added`, beside the installation row, created by th
 | `role` | the role's name, unique |
 | `groups` | the UMF group names, sorted |
 | `added_at` | the database's time |
-| `added_by` | `current_user`, the provisioning identity |
+| `added_by` | `session_user`, the provisioning identity; not the owner role the transaction switches to for UMF's check |
 
 The provisioning identity owns it. The runtime login may only read it. The row is written in the same
 transaction as the role, so there is never a role without its row, or a row without its role. It is
@@ -179,8 +193,19 @@ name that leaves no room is refused as `malformed`.
 - A login that passes to another person comes with another user id. Its new role would have another
   name, and an `owner` rule compares the stored role name, so the new person would match none of the old
   person's rows.
-- The command refuses that case anyway (`collision`), because `people` is keyed by login and removing a
-  person is out of scope (section 7). The gate refuses it too (section 5), as does SD-022's pin.
+- But `people` is keyed by login, and the host maps a request's `user:<login>` to a role through it. So
+  the role name alone does not keep a new person on a reused login from the old role. Three checks do:
+  - the command refuses the login once added (`collision`), since removing a person is out of scope
+    (section 7);
+  - on the group path, the gate compares the person's user id with the one recorded (section 5), and
+    SD-022's pin does too;
+  - **on the roster path**, the host does not start when the roster gives an added login another workspace
+    user id than its `people_added` row. The roster is the only record of who a roster person is, and
+    the gate trusts it, so this is checked at start, for every path at once: header mode, `token` mode and
+    jobs. It is one comparison of two maps the host holds at start.
+- The two people installed with the first deployment keep the role names they were installed with. Their
+  user id is not recorded, so the roster check cannot cover them. A login of theirs that passes to
+  somebody else would reach their rows, as it would today (question 3).
 - The two people installed with the first deployment keep the role names they were installed with.
 
 ### 3.5 Group roles
@@ -200,6 +225,19 @@ gives `NAME`, as `memberships` does at installation.
 UMF checks at most 1,024 person roles. The command counts `people` before it creates anything and
 refuses the 1,025th as `limit`. An installation near the limit is the point to reconsider the shared role
 the owner paused.
+
+### 3.7 One change of the table set at a time
+
+An install, an upgrade and an add each read the installation row and write it back. All of them take
+the same transaction-scoped advisory lock first, and read the row after it, in the same transaction:
+the prepared install as today, the add (step 1), and **both upgrade paths**, which take none today. The
+source upgrade also moves its read into its transaction. So an add waits for an upgrade, or the other
+way round, and neither writes back a row the other changed.
+
+**If a half state is ever found** (a `people_added` row and its role, and the login not in `people`, for
+example from an upgrade by a batten without the lock), the host's gate ignores that row, so a group
+admits nobody on it, and `--add-person` with the same arguments repairs it (step 3). Any other mix is
+refused as `collision`.
 
 ## 4. How the running host learns of the person
 
@@ -226,8 +264,10 @@ operator.**
 
 - `check_admission` no longer refuses a deployment that serves UMF tables. Its other conditions stay:
   `token` verification, `audit` and `identity` in the stores binding, and no agents or realtime.
-- At start the host gives the gate the added people: `subject → user id` from `people_added`. An
-  installation without that table gives an empty map.
+- At start the host gives the gate the added people: `subject → user id` from `people_added`, for logins
+  that are also in `people`. An installation without that table gives an empty map.
+- At start, a roster login with a `people_added` row whose user id is not the roster's refuses the start
+  (3.4).
 - In the group path, after `Me` has put the person in an admitting group and before the pin:
   - the subject has no row in `people_added`: refused, reason `not_added`;
   - the row's user id is not the person's: refused, reason `mismatch`.
@@ -235,7 +275,7 @@ operator.**
   at most ten times a minute each, as SD-022 3.7 says. `identity:admitted` is written as today.
 - Somebody added and later removed from the admitting group is refused as `no_admitting_group`, within
   60 seconds, as today.
-- The roster path does not change. A roster person needs no `people_added` row.
+- Otherwise the roster path does not change. A roster person needs no `people_added` row.
 - A person installed with the tables, off the roster and in an admitting group, has no row, so a group
   does not admit them. They stay on the roster. Question 3.
 
@@ -271,6 +311,16 @@ Out of scope. What the operator does today, and still does:
   and restart the host. That person is then refused at every table call. The role stays in `people`, and
   UMF keeps checking it.
 
+  After that revoke, `--add-person` with the same arguments still prints `unchanged` and does not grant
+  again: `unchanged` means the records agree, not that the host may use the role.
+
+**A mistyped login.** The gate compares the forwarded email exactly, and the command cannot check a login
+that is on no roster. A wrong login then holds the user id, and the corrected login is refused as
+`collision`. Nobody can sign in with the wrong login, so its role names no row. The repair, by hand, as
+the provisioning identity, in one transaction: take the lock of 3.7; `REVOKE <role> FROM <runtime
+login>`; delete the row from `people_added`; remove the login from `people` in the installation row;
+`DROP ROLE <role>`. Then add the right login. Only for a role that no row names.
+
 A later `--retire-person`, which does that revoke, moves the role out of `people` and frees the login for
 a new person, can follow when it is needed.
 
@@ -283,8 +333,9 @@ a new person, can follow when it is needed.
    one named person, and its inputs, the login, the user id and the groups, are what the operator
    approves. It changes nothing when run again, and refuses everything else.
 3. **May a person installed with the tables be admitted by a group?** Recommended: not now. Their user id
-   is not recorded, so nothing ties their role to one person. They stay on the roster. If it is wanted,
-   `--add-person` can record the user id for an installed login whose role exists, without creating one.
+   is not recorded, so nothing ties their role to one person, on the roster either (3.4). They stay on
+   the roster. If it is wanted, `--add-person` can record the user id for an installed login whose role
+   exists, without creating one; that would also bring them under the roster check at start.
 4. **Should the command check the person's workspace group?** Recommended: no. Only the person's own
    token can read their groups, and the gate checks them at every sign-in. Adding somebody who is in no
    admitting group lets nobody in.
@@ -299,12 +350,13 @@ a new person, can follow when it is needed.
    a restart, and with a group sees the group's rows; a second run changes nothing and says so; unknown,
    malformed, duplicate and colliding names are refused and change nothing; the audit row is written
    with the role; the runtime login cannot create roles or grant the person role; an upgrade after an add
-   passes and keeps the person; an installation with nobody added behaves as before.
+   passes and keeps the person; an upgrade of either path that overlaps an add keeps the person; a half
+   state is repaired by the same arguments; an installation with nobody added behaves as before.
 2. **Admission by group with UMF tables.** The lifted refusal and `not_added`. Tests: a person in an
    admitting group who was added reads their rows after a restart; one who was not added is refused with
    the uniform `403` and `not_added` in the audit, also before the restart; another user id for an added
-   login is refused as `mismatch`; a deployment with a prepared worker and a roster deployment behave as
-   before.
+   login is refused as `mismatch`; a host whose roster gives an added login another user id does not
+   start; a deployment with a prepared worker and a roster deployment behave as before.
 3. **A workspace run** on Lakebase: install with two people, add a third as a job, restart the App, and
    the third signs in. It answers what section 6 lists as not checked. It needs the owner's word to run.
 
@@ -322,7 +374,8 @@ group nothing.
 >    `tables-migrate --add-person`, under the workspace user id the person signs in with. Anybody else
 >    in an admitting group is refused with the uniform `403`: `not_added` when the login was not added,
 >    `mismatch` when it was added with another user id. The host learns of a person added after its start
->    when it starts again. Nobody is created from group membership.
+>    when it starts again. Nobody is created from group membership. On any path, a host does not start
+>    when the roster gives a login the operator added another workspace user id.
 
 ### The hosting guide, "Let a workspace group decide who may enter"
 
