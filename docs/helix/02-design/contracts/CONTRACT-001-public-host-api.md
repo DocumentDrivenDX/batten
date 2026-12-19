@@ -374,7 +374,7 @@ asked with their own token, says they are in that group.
    binding (so the row of 6 outlives the App's own disk), with `"admit"` other than `true`,
    where the deployment serves UMF tables, and for a release that declares `agents`, whose turns
    and streams do not ask again yet.
-9. **A realtime channel asks again** (SD-022 slice 4). The route asks `still_admitted` when the
+8. **A realtime channel asks again** (SD-022 slice 4). The route asks `still_admitted` when the
    stream opens and at each recheck (CONTRACT-023), before the audience and the ledger, also for
    a broker the operator supplies. It reads `Me` again when the last read is older than 60
    seconds, with the token the request still holds. A person who has left the group, or whose
