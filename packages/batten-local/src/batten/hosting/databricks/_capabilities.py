@@ -223,11 +223,9 @@ def with_realtime(
     bindings: DatabricksBindings | None,
     deployment: Deployment,
     family: StoreFamily | None,
-    people: Container[str] | None = None,
+    people: Container[str],
 ) -> DatabricksBindings | None:
-    """Give the bindings a broker that relays through the family when the stores binding
-    declares audiences. `everyone` is the subjects in `people`, by default the roster: the
-    host passes its view of the roster and of the people a group admitted."""
+    """A relaying broker when the stores binding declares audiences; `everyone` is `people`."""
     plan = deployment.stores
     if (
         bindings is None
@@ -239,8 +237,7 @@ def with_realtime(
     ):
         return bindings
     relay = PostgresRealtimeRelay(family.source, family.scope)
-    known = deployment.identities if people is None else people
-    access = AudienceAccess(plan.audiences, known.__contains__)
+    access = AudienceAccess(plan.audiences, people.__contains__)
     built = replace(
         bindings, realtime=RealtimeBindingConfig(Broker(access, relay=relay))
     )

@@ -69,6 +69,34 @@ async def _frames(
         sub.close()
 
 
+Admitted = Callable[[Actor], Awaitable[bool]]
+
+
+async def _standing(admitted: Admitted | None, actor: Actor) -> bool:
+    """Whether the host still admits the viewer; a question that raises admits nobody."""
+    try:
+        return admitted is None or await admitted(actor)
+    except Exception as error:
+        LOG.warning("realtime viewer not admitted: %s", type(error).__name__)
+        return False
+
+
+async def _still(
+    resolve: Callable[[Request], Actor | None],
+    admitted: Admitted | None,
+    request: Request,
+    actor: Actor,
+) -> bool:
+    """The recheck: the same viewer, still admitted. A `resolve` that raises admits nobody."""
+    try:
+        if resolve(request) != actor:
+            return False
+    except Exception as error:
+        LOG.warning("realtime viewer not resolved: %s", type(error).__name__)
+        return False
+    return await _standing(admitted, actor)
+
+
 def events_route(
     broker: Broker,
     resolve: Callable[[Request], Actor | None],
@@ -76,7 +104,7 @@ def events_route(
     keepalive: float = 15.0,
     audit: Audit | None = None,
     *,
-    admitted: Callable[[Actor], Awaitable[bool]] | None = None,
+    admitted: Admitted | None = None,
 ) -> BaseRoute:
     """`GET <path>` streams a channel to the viewer `resolve(request)` identifies.
 
@@ -90,25 +118,9 @@ def events_route(
         if audit is not None:
             await audit(actor, channel, outcome)
 
-    async def standing(actor: Actor) -> bool:
-        try:
-            return admitted is None or await admitted(actor)
-        except Exception as error:
-            LOG.warning("realtime viewer not admitted: %s", type(error).__name__)
-            return False
-
-    async def still(request: Request, actor: Actor) -> bool:
-        try:
-            if resolve(request) != actor:
-                return False
-        except Exception as error:
-            LOG.warning("realtime viewer not resolved: %s", type(error).__name__)
-            return False
-        return await standing(actor)
-
     async def events(request: Request) -> Response:
         actor = resolve(request)
-        if actor is None or not await standing(actor):
+        if actor is None or not await _standing(admitted, actor):
             return JSONResponse({"code": "denied"}, status_code=403)
         channel = request.path_params["channel"]
         try:
@@ -123,7 +135,7 @@ def events_route(
                 request,
                 sub,
                 keepalive,
-                partial(still, request, actor),
+                partial(_still, resolve, admitted, request, actor),
                 lambda: note(actor, channel, "revoked"),
             ),
             media_type="text/event-stream",

@@ -28,7 +28,9 @@ from batten.realtime import Broker
 from batten.realtime import parse_channels as parse_realtime
 from pgsupport import LOGIN, PgServer
 from starlette.applications import Starlette
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.requests import Request
+from starlette.responses import Response
 from starlette.testclient import TestClient
 from test_databricks_admission import (
     ADMITS,
@@ -192,7 +194,9 @@ def test_the_route_refuses_a_person_no_longer_admitted_with_the_uniform_answer()
         return False
 
     class Signed(BaseHTTPMiddleware):
-        async def dispatch(self, request, call_next):  # noqa: ANN001, ANN201
+        async def dispatch(
+            self, request: Request, call_next: RequestResponseEndpoint
+        ) -> Response:
             request.state.actor = Actor("user:ana@example.org", session="11@456")
             return await call_next(request)
 
@@ -217,7 +221,8 @@ async def test_everyone_on_the_host_broker_counts_the_people_a_group_admitted(
         },
     )
     guest = "user:ana@example.org"
-    for people, allowed in ((None, False), ({guest}, True), (set(), False)):
+    roster = deployment.identities
+    for people, allowed in ((roster, False), ({guest}, True), (set(), False)):
         built = with_realtime(DatabricksBindings(), deployment, family(), people)
         assert built is not None and built.realtime is not None
         broker = built.realtime.broker
