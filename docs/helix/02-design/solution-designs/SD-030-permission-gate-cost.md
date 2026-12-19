@@ -21,7 +21,7 @@ ddx:
 # SD-030: The cost of an agent turn's permission gates
 
 **Status**: Options D and F are built. The owner agreed to G, H and I on 2026-12-17. Tether 0.4.1 has
-them, and batten pins it: [#113](https://github.com/DocumentDrivenDX/tether/issues/113) (G),
+them, and batten pins 0.4.2: [#113](https://github.com/DocumentDrivenDX/tether/issues/113) (G),
 [#114](https://github.com/DocumentDrivenDX/tether/issues/114) (H) and
 [#115](https://github.com/DocumentDrivenDX/tether/issues/115) (I). H is the smaller form of section
 4.3: one statement in each transaction in place of three, so Tether's rule is unchanged. The row of a
@@ -73,7 +73,8 @@ question leaves six stored messages, which every later question reads back.
   pieces of text were chosen to match it.
 - A gate outside the turn writes no journal entry. It takes 0.07 ms, or one decision.
 - A follower's stream asks two to four gates for each event, also without a journal entry. It did not
-  slow the turn.
+  slow the turn. From Tether 0.4.2 a replayed event asks one gate on a session stream and two on an
+  owner-wide stream (#199).
 - batten's own check at dispatch is not a Tether gate. It decides the held resource and the record the
   call names, every time.
 - Other turns also ask `approve`, `resume`, `retrieve`, `resolve_effect`, `transition_spec`,
