@@ -58,10 +58,23 @@ jobs:
           uv run python scripts/check_versions.py
           uv run python scripts/check_tree_size.py
 
-  # Native PostgreSQL (pgserver), browser scenarios and the README quickstart.
+  # Native PostgreSQL (pgserver), browser scenarios and the README quickstart,
+  # split into parallel shards that each set up what they need. The two pytest
+  # shards hold the slow directories (tests/local and tests/hosted, about ten
+  # minutes each); the third runs graph, prepared-worker, browser and wheel steps.
   native:
+    name: native (${{ matrix.shard }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: local
+            integration: tests/local
+          - shard: hosted
+            integration: tests/stores tests/permissions tests/notify tests/realtime tests/lab tests/hosted tests/relational tests/agent
+          - shard: graph-browser-wheels
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,21 +94,27 @@ jobs:
         with:
           node-version: '26.13.0'
       - name: Integration tests
-        run: uv run pytest tests/local tests/stores tests/permissions tests/notify tests/realtime tests/lab tests/hosted tests/relational tests/agent -m integration --require-lintel
+        if: matrix.integration
+        run: uv run pytest ${{ matrix.integration }} -m integration --require-lintel
       - name: Truss graph integration tests
+        if: matrix.shard == 'graph-browser-wheels'
         run: uv run pytest tests/graph -m integration
       - name: Prepared-worker integration tests
+        if: matrix.shard == 'graph-browser-wheels'
         run: uv run pytest tests/umf_postgres -m integration
-      - run: node node_modules/playwright/cli.js install --with-deps chromium
+      - if: matrix.shard == 'graph-browser-wheels'
+        run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Browser scenarios
+        if: matrix.shard == 'graph-browser-wheels'
         run: bun run test:native
       - name: Build wheels and run the README quickstart against them
+        if: matrix.shard == 'graph-browser-wheels'
         run: |
           uv run python scripts/build_dist.py
           python scripts/smoke_install.py dist
           python scripts/smoke_tether.py dist
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.shard == 'graph-browser-wheels'
         with:
           name: test-results
           path: .cache/browser-results.json
