@@ -28,7 +28,7 @@ KEPT: list[tuple[str, dict[str, JsonValue]]] = [
     ("authorization", gate("client", True, "allowed")),  # a gate of a turn or a read
     ("authorization", gate("client", False, "other")),  # a refusal, whatever its reason
     ("authorization", gate("client", False, "denied")),
-    ("authorization", gate("engine", True, "other")),  # an engine gate, not a follower's
+    ("authorization", gate("engine", True, "other")),  # not a follower's gate
     ("model_call", {"status": "completed"}),
     ("tool_call", {"status": "completed", "invocation_id": "i-1"}),
     ("confirmation", {"state": "requested"}),
