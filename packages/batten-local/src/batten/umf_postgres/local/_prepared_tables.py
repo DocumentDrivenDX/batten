@@ -9,7 +9,7 @@ from batten.umf_postgres.hosted_tables import META_SCHEMA, read_installation
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from .provision import provision_table_roles
+from .provision import act_as, provision_table_roles
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -128,11 +128,7 @@ def store(
     if login is None:
         return
     for role in person_roles:
-        admin.execute(
-            sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
-                sql.Identifier(role), sql.Identifier(login)
-            )
-        )
+        act_as(admin, role, login)
     admin.execute(
         sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
             sql.Identifier(META_SCHEMA), sql.Identifier(login)

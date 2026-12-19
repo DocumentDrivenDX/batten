@@ -16,18 +16,20 @@ from ._stores_binding import StoresPlan
 
 ADMITTED = "identity:admitted"
 NO_GROUP = "no_admitting_group"
+NOT_ADDED = "not_added"  # in an admitting group, with no role in the installed tables
 PIN_UNAVAILABLE = "pin_unavailable"
 AUDIT_UNAVAILABLE = "audit_unavailable"
 
 
 def check_admission(
-    settings: Mapping[str, object], stores: StoresPlan | None, worker: bool
+    settings: Mapping[str, object], stores: StoresPlan | None, served: bool
 ) -> None:
-    """Refuse to start where a group would admit people the host could not serve or pin."""
-    if not worker:
+    """Refuse to start where a group would admit people the host could not serve or pin.
+    `served`: a prepared worker, or UMF tables, where a group admits only the people the
+    operator added (SD-033)."""
+    if not served:
         raise ValueError(
-            "a group cannot admit people to a deployment that serves UMF tables: each person "
-            "needs a database role of their own there"
+            "a group can admit people only to a deployment with a prepared worker or UMF tables"
         )
     if stores is None or not {"audit", "identity"} <= set(stores.components):
         # The row `identity:admitted` is the only record of why somebody in no approved

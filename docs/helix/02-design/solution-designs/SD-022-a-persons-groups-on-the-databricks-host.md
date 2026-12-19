@@ -282,7 +282,9 @@ host's other state, and every instance shares it. `admit` without a stores bindi
   written, the request is refused.
 - At start the host writes the roster's own pins. A roster entry replaces an older pin, because an
   operator approved it. A person who moves from the roster to a group therefore stays pinned.
-- The pin holds no database role. A deployment where a group admits serves no UMF tables.
+- The pin holds no database role. With UMF tables the role comes from the operator's
+  `tables-migrate --add-person` (SD-033), which records the user id beside it, and the gate compares
+  that too.
 - Nothing removes a pin by itself.
 
 **What the operator does when a login passes to another person**, also when the new person goes on the
@@ -380,11 +382,13 @@ nobody who can still sign in.
 | --- | --- | --- |
 | `groupNames` or `admit` without `token` verification | start refused | none |
 | Malformed `groupNames` or `admit`, or a roster key with another person's prefix | start refused | none |
-| `admit` without a stores binding, or with UMF tables | start refused | none |
+| `admit` without a stores binding | start refused | none |
 | `Me` could not be read, or does not agree with the headers | `403 denied` | `unverified`, as today |
 | Off the roster and in no admitting group | `403 denied` | `no_admitting_group` |
 | The login is pinned to another user id, or the user id is on the roster under another login | `403 denied` | `mismatch`, as today |
 | The pin could not be read or written | `403 denied` | `pin_unavailable` |
+| With UMF tables: in an admitting group, and not added by the operator (SD-033) | `403 denied` | `not_added` |
+| With UMF tables: added by the operator under another user id | `403 denied` | `mismatch` |
 
 - The gate's answer stays uniform. The reason goes only to audit, at most ten times a minute each.
 - **There is no separate reason for a failed group read.** One answer from `Me` holds both who the
@@ -404,7 +408,7 @@ ids of the admitting groups they are in. It never has a name.
 
 ## 4. What it doesn't do
 
-- Admission by group on the local host, or with UMF tables.
+- Admission by group on the local host, and with UMF tables of anybody the operator has not added.
 - Groups in a shared local sign-in, which SD-013
   ([#134](https://github.com/DocumentDrivenDX/batten/pull/134)) asks about.
 - Groups that `Me` does not report. On the dev workspace `Me` reported an Entra group assigned to the

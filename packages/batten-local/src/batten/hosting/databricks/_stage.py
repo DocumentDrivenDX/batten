@@ -211,6 +211,7 @@ def stage_tables(
     build: Build | None = None,
     *,
     people: bool = True,
+    added: Callable[[dict[str, str]], None] | None = None,
 ) -> Generator[tuple[Execution, Path], None, None]:
     """Each call opens one of `database`'s connections, within its limit, as the person whom
     `authority` admits. Only the commands in the release's `batch_tables` run as the batch
@@ -229,6 +230,7 @@ def stage_tables(
             batch,
             entitlements=deployment.entitlements is not None,
             people=people,
+            added=added,
         )
         if build is None:
             yield ServedTables(deployment, tables), root

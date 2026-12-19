@@ -19,7 +19,7 @@ from batten.umf_postgres.local.provision import create_login_role
 from psycopg.conninfo import conninfo_to_dict
 
 from ._deployment import Deployment
-from ._documents import bounded, digest
+from ._documents import bounded, digest, user_id
 from ._relational import (
     DataBinding,
     connection_for,
@@ -204,10 +204,18 @@ def tables_command(argv: list[str], admit: Admit) -> int:
     parser.add_argument("--plan", action="store_true")
     parser.add_argument("--approve-digest")
     parser.add_argument("--expected-head")
+    parser.add_argument("--add-person", metavar="LOGIN")
+    parser.add_argument("--user-id")
+    parser.add_argument("--group", action="append")
     prepared_arguments(parser)
     args = parser.parse_args(argv)
     try:
-        data = admit_tables(args, admit).data
+        admitted = admit_tables(args, admit)
+        data = admitted.data
+        if args.add_person is not None:
+            return add_person_command(admitted, args)
+        if args.user_id is not None or args.group:
+            raise ValueError("--user-id and --group go with --add-person")
         if args.grant_batch:
             own = {"bundle", "deployment", "login", "grant_batch"}
             if any(
@@ -251,6 +259,36 @@ def source_plan(args: argparse.Namespace, data: DataBinding) -> int:
         plan["previous"]["configuration"], plan["next"]["configuration"]
     )
     print(json.dumps({"digest": plan["digest"], "head": head, "tolerated": tolerated}))
+    return 0
+
+
+def add_person_command(admitted: Deployment, args: argparse.Namespace) -> int:
+    """`--add-person LOGIN --user-id ID [--group NAME ...]` (SD-033): one person whom the
+    approved environment would let in gets a role of their own in the installed tables. Run as
+    the identity that installed them. The host learns of the person when it starts again."""
+    from batten.umf_postgres.local.tables import add_person
+
+    own = {"bundle", "deployment", "login", "add_person", "user_id", "group"}
+    if any(v not in (None, False) for k, v in vars(args).items() if k not in own):
+        raise ValueError("--add-person runs alone")
+    if args.user_id is None:
+        raise ValueError("--add-person needs --user-id")
+    subject = f"user:{args.add_person.removeprefix('user:')}"
+    entry = admitted.identities.get(subject)
+    if entry is None and not admitted.admitting:
+        raise ValueError("not_admissible: the login is not on the roster")
+    if entry is not None and user_id(str(entry["id"])) != args.user_id:
+        raise ValueError("not_admissible: the roster has another user id for the login")
+    with connect_once(provisioning_dsn(admitted.data), autocommit=True) as db:
+        try:
+            done = add_person(db, subject, args.user_id, args.group or [], args.login)
+        except psycopg.OperationalError:
+            raise  # the command's own handler says the database was lost
+        except psycopg.Error as error:
+            raise ValueError(
+                f"add_person_refused (SQLSTATE {error.sqlstate})"
+            ) from None
+    print(json.dumps(done))
     return 0
 
 

@@ -28,7 +28,7 @@ from batten.contracts import Actor
 from batten.hosting.local.artifacts import may_call
 from starlette.requests import Request
 
-from ._admission import NO_GROUP, PIN_UNAVAILABLE, Door, Guests, guest
+from ._admission import NO_GROUP, NOT_ADDED, PIN_UNAVAILABLE, Door, Guests, guest
 from ._credentials import CEILING_SECONDS, ForwardedCredentials, TokenVault
 from ._deployment import IDENTITY, Deployment, JobsPlan
 from ._documents import identity_form, user_id, workspaces
@@ -156,6 +156,14 @@ class DatabricksPersonIdentities:
         self._admitted: dict[tuple[str, Actor], _Read] = {}
         self._asking: dict[tuple[str, Actor], asyncio.Task[str | None]] = {}
         self._retry: dict[str, float] = {}
+        # Where people have database roles, a group admits only those the operator added
+        # (SD-033): their workspace user id by subject. None: no such check.
+        self._added: Mapping[str, str] | None = None
+
+    def admit_added(self, added: Mapping[str, str]) -> None:
+        """The people the operator added to the installed tables, read at start. Before this,
+        with UMF tables, a group admits nobody."""
+        self._added = dict(added)
 
     @property
     def verifies_tokens(self) -> bool:
@@ -340,6 +348,12 @@ class DatabricksPersonIdentities:
                 return UNVERIFIED
             if not read.groups & self._admitting:
                 return NO_GROUP
+            if self._added is not None:
+                added = self._added.get(actor.subject)
+                if added is None:
+                    return NOT_ADDED
+                if added != read.user:
+                    return "mismatch"
         return None
 
     async def _enter(self, key: tuple[str, Actor], read: _Read) -> str | None:
@@ -440,6 +454,8 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             token_ceiling=token_ceiling,
         )
         self._worker = deployment.command is not None
+        if deployment.data.tables:
+            self._added = {}
         self._jobs = (
             None
             if deployment.jobs is None

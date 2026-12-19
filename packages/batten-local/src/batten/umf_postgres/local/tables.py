@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from batten.umf_postgres.hosted_tables import read_installation
 from psycopg import sql
 
+from ._people import add_person
 from ._prepared_tables import accepted_change, refuse_seed_sets, store, tolerated_change
 from ._prepared_tables import apply_upgrade as apply_prepared_upgrade
 from ._prepared_tables import describe_upgrade as describe_prepared_upgrade
@@ -241,6 +242,7 @@ def apply_upgrade(
 
 
 __all__ = [
+    "add_person",
     "apply_prepared_upgrade",
     "apply_upgrade",
     "describe_prepared_upgrade",
