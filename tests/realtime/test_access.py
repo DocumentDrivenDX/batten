@@ -129,6 +129,39 @@ async def test_a_resolve_that_raises_at_a_recheck_ends_the_stream_as_a_refusal()
     hold.set()
 
 
+@pytest.mark.parametrize("when", [1, 2], ids=["at the open", "at a recheck"])
+async def test_an_admitted_question_that_raises_admits_nobody(when):
+    """The host's own question, whether it still admits the viewer, raising is a refusal: at
+    the open a 403 with no subscription, at a recheck the end of the stream as `revoked`."""
+    broker = Broker(access({"invoices": "everyone"}))
+    broker.admit(SPECS)
+    seen: list[str] = []
+    asked = 0
+
+    async def admitted(actor):
+        nonlocal asked
+        asked += 1
+        if asked == when:
+            raise LookupError("fabricated identity store failure")
+        return True
+
+    async def audit(actor, channel, outcome):
+        seen.append(outcome)
+
+    route = events_route(
+        broker, lambda r: Actor("sam"), keepalive=0.05, audit=audit, admitted=admitted
+    )
+    task, sent, hold = await call(Starlette(routes=[route]), "/api/realtime/invoices")
+    await asyncio.wait_for(task, 2)
+    parts = [sent.get_nowait() for _ in range(sent.qsize())]
+    if when == 1:
+        assert parts[0]["status"] == 403 and seen == []
+    else:
+        assert parts[0]["status"] == 200 and seen == ["ok", "revoked"]
+    assert broker.count() == 0
+    hold.set()
+
+
 async def test_the_route_answers_429_over_a_cap_and_audits_each_refusal():
     from batten.realtime import Limits
 

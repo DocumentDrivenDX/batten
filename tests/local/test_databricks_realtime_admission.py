@@ -20,9 +20,11 @@ from _stream import eventually, free_port, serving
 from batten.capabilities import RealtimeBindingConfig
 from batten.contracts import Actor, Observations
 from batten.hosting.databricks import __main__ as standalone
-from batten.hosting.databricks import _serving
+from batten.hosting.databricks import _serving, embedded
 from batten.hosting.databricks._capabilities import DatabricksBindings, with_realtime
+from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._realtime import realtime_route
+from batten.hosting.databricks.embedded import EmbeddedHost
 from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.realtime import Broker
 from batten.realtime import parse_channels as parse_realtime
@@ -31,20 +33,22 @@ from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.routing import Mount
 from starlette.testclient import TestClient
 from test_databricks_admission import (
     ADMITS,
     NOBODY,
     OTHER,
+    ROLES,
     STORES,
     WINDOW,
     cohort,
-    deploy,
 )
 from test_databricks_admission_host import HOST, Host, headers
 from test_databricks_capabilities import DurableStore
 from test_databricks_capabilities import deploy as capabilities_deploy
 from test_databricks_groups import GROUP
+from test_databricks_jobs_deployment import build
 from test_databricks_notify_realtime import family, stores
 from test_databricks_realtime import ask_and_approve, staged
 from test_local_realtime import Reader
@@ -53,6 +57,8 @@ REALTIME = {"channels": [{"id": "invoices", "payload": "invoice-event"}]}
 KEEPALIVE = 0.1
 ANA = {"email": "ana@example.org", "user": "11@456"}
 UNIFORM = {"status": "denied", "code": "denied"}
+COMPONENTS = ["audit", "identity"]
+OPERATOR, BUILT, EMBEDDED = "operator broker", "host broker", "embedded host"
 
 
 class Anyone:
@@ -62,37 +68,80 @@ class Anyone:
         return True
 
 
-@asynccontextmanager
-async def served(
-    host: Host, monkeypatch: pytest.MonkeyPatch
-) -> AsyncGenerator[tuple[Broker, httpx.AsyncClient]]:
-    deployment = deploy(
-        host.path,
-        [ADMITS],
-        NOBODY,
-        stores={**STORES, "components": ["audit", "identity"]},
-        realtime=REALTIME,
-    )
-    store = DurableStore()
-    broker = Broker(Anyone())
-    bindings = DatabricksBindings(store, realtime=RealtimeBindingConfig(broker))
-    monkeypatch.setattr(_serving, "stage", staged(host.path))
-    await ask_and_approve(deployment, bindings, store)
-    app = standalone.create_app(
+def application(
+    host: Host, kind: str, bindings: DatabricksBindings, deployment: Deployment
+) -> Starlette:
+    """The standalone host's application, or one of the operator's that embeds the host."""
+    if kind != EMBEDDED:
+        return standalone.create_app(
+            deployment,
+            host.server.conninfo(LOGIN, host.database),
+            f"https://{HOST}",
+            host.path / "audit",
+            bindings,
+            KEEPALIVE,
+            host.verify,
+        )
+    batten = EmbeddedHost(
         deployment,
         host.server.conninfo(LOGIN, host.database),
-        f"https://{HOST}",
-        host.path / "audit",
-        bindings,
-        KEEPALIVE,
-        host.verify,
+        origin=f"https://{HOST}",
+        audit=host.path / "audit",
+        verifier=host.verify,
+        bindings=bindings,
+        realtime_keepalive=KEEPALIVE,
     )
+
+    @asynccontextmanager
+    async def lifespan(_app: Starlette) -> AsyncGenerator[None]:
+        async with batten.open():
+            yield
+
+    app = Starlette(lifespan=lifespan, routes=[Mount("/api", app=batten.api)])
+    app.add_middleware(batten.gate)
+    return app
+
+
+@asynccontextmanager
+async def served(
+    host: Host, monkeypatch: pytest.MonkeyPatch, kind: str = OPERATOR
+) -> AsyncGenerator[tuple[Broker, httpx.AsyncClient]]:
+    """A host where the group admits Ana. With the host broker the stores binding declares
+    the audience and the host builds the broker; otherwise the operator's broker serves."""
+    stores = {**STORES, "components": COMPONENTS}
+    if kind == BUILT:
+        audience = {"audiences": {"invoices": "everyone"}}
+        stores = {
+            **stores,
+            "components": [*COMPONENTS, "realtime"],
+            "realtime": audience,
+        }
+    mode = "embedded" if kind == EMBEDDED else "standalone"
+    people = {**NOBODY, "groupRoles": [ADMITS]}
+    declared = {"stores": stores, "realtime": REALTIME}
+    archive, directory, approval = build(host.path, None, people, declared, ROLES, mode)
+    deployment = load(directory, archive, approval)
+    store = DurableStore()
+    given = Broker(Anyone())
+    if kind == BUILT:  # approved as the host will build it
+        bindings = DatabricksBindings(store)
+        asking = with_realtime(bindings, deployment, family(), set())
+    else:
+        bindings = asking = DatabricksBindings(
+            store, realtime=RealtimeBindingConfig(given)
+        )
+    assert asking is not None
+    monkeypatch.setattr(_serving, "stage", staged(host.path))
+    await ask_and_approve(deployment, asking, store)
+    app = application(host, kind, bindings, deployment)
     port = free_port()
     async with (
         serving(app, port),
         httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", timeout=10) as client,
     ):
-        yield broker, client
+        if kind == BUILT:
+            given = app.state.started.live.realtime.broker
+        yield given, client
 
 
 @pytest.fixture
@@ -103,11 +152,12 @@ def host(
     new_database: Callable[[bool], str],
 ) -> Host:
     found = Host(tmp_path, pg_server, new_database(True))
-    monkeypatch.setattr(
-        standalone,
-        "DatabricksIdentities",
-        partial(DatabricksIdentities, clock=lambda: found.now),
-    )
+    for module in (standalone, embedded):
+        monkeypatch.setattr(
+            module,
+            "DatabricksIdentities",
+            partial(DatabricksIdentities, clock=lambda: found.now),
+        )
     return found
 
 
@@ -123,12 +173,15 @@ async def keepalives(reader: Reader, count: int) -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("kind", [OPERATOR, BUILT, EMBEDDED])
 @pytest.mark.parametrize("ending", ["left the group", "token gone"])
 async def test_a_channel_of_somebody_a_group_admitted_ends_when_they_leave(
-    host: Host, monkeypatch: pytest.MonkeyPatch, ending: str
+    host: Host, monkeypatch: pytest.MonkeyPatch, ending: str, kind: str
 ) -> None:
+    """On the host's broker, `everyone` counts the people a group admitted, so she
+    subscribes at all; on each host and broker her stream ends at the next recheck."""
     async with (
-        served(host, monkeypatch) as (broker, client),
+        served(host, monkeypatch, kind) as (broker, client),
         client.stream(
             "GET", "/api/realtime/invoices", headers=headers(**ANA)
         ) as response,
