@@ -14,6 +14,11 @@ on:
 
 permissions:
   contents: read
+  # ci.yml (called below) requests this read scope to classify documentation-
+  # only pull requests, and a caller must grant every scope the called workflow
+  # requests or the call fails at startup. Read-only; Release's own jobs never
+  # touch pull requests.
+  pull-requests: read
 
 jobs:
   test:

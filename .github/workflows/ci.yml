@@ -67,6 +67,8 @@ jobs:
   #     post-merge signal stays through `check`, the nightly schedule and
   #     releases, and documentation-only pull requests skip it as well (the
   #     classifier below; `check` still validates docs and services.json).
+  #     The `Nightly CI watch` workflow files an issue whenever a scheduled
+  #     run ends red, so that anchor cannot fail silently.
   #   * the job-level condition also keeps releases (tag refs) and the nightly
   #     schedule running the full suite whatever event name they carry.
   native:
@@ -86,12 +88,23 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -uo pipefail
+          # Both ends of every rename and copy are listed, so moving a code
+          # file onto a docs/ or *.md path still surfaces its old name; the
+          # filename alone hid that. previous_filename is absent unless the
+          # entry renamed or copied.
           files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR_NUMBER/files" \
-            --jq '.[].filename' 2>/dev/null) || {
+            --jq '.[] | .filename, (.previous_filename // empty)' 2>/dev/null) || {
             echo '::warning::could not list pull request files; running the native suite'
             echo 'skip-native=false' >> "$GITHUB_OUTPUT"
             exit 0
           }
+          # The REST files endpoint stops at 3000 files without erroring; at
+          # that size treat the listing as untrustworthy and run the suite.
+          if [ "$(printf '%s\n' "$files" | wc -l | tr -d ' ')" -ge 3000 ]; then
+            echo '::warning::file listing reached the 3000-file cap; running the native suite'
+            echo 'skip-native=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # Anything outside docs/** and *.md needs the native suite; the root
           # README drives scripts/smoke_install.py, so it counts as code too.
           code_files=$(printf '%s\n' "$files" | grep -Ev '^docs/' | grep -Ev '\.md$' || true)
