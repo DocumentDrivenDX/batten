@@ -50,7 +50,7 @@ def add_person(
         unknown = [g for g in groups if g not in configuration["groupRoles"]]
         if unknown:
             raise ValueError("unknown_group: " + ", ".join(unknown))
-        _check_login(admin, login, configuration["personRole"], people.values())
+        _check_login(admin, login, installed)
         found = _recorded(admin, subject, user_id, role)
         shown: dict[str, object] = {"subject": subject, "role": role, "groups": groups}
         ours = found == [(subject, user_id, role, groups)]
@@ -145,29 +145,40 @@ def _recorded(admin: Any, subject: str, user_id: str, role: str) -> list[Any]:
     ).fetchall()
 
 
-def _check_login(admin: Any, login: str, person: str, roles: Any) -> None:
+def _check_login(admin: Any, login: str, installed: dict[str, Any]) -> None:
     """`login` is the runtime login of this installation, and holds no right to make roles
-    or hand out the person role: the running application must never hold it."""
+    or to administer any table role: the running application must never hold it.
+
+    A prepared install records its runtime login. Otherwise the installation let the login
+    act as every person's role, so it must still hold at least one of them: an operator may
+    have revoked some to stop the host using them (SD-033 section 7), and a login that holds
+    none was never this installation's."""
+    configuration = installed["bundle"]["configuration"]
+    people = list(installed["people"].values())
+    table_roles = [
+        configuration["ownerRole"],
+        configuration["personRole"],
+        configuration["batchRole"],
+        *configuration["groupRoles"].values(),
+        *people,
+    ]
     row = admin.execute(
-        "SELECT rolcreaterole OR rolsuper,"
-        " pg_catalog.pg_has_role(oid, %s, 'MEMBER WITH ADMIN OPTION')"
-        " FROM pg_catalog.pg_roles WHERE rolname = %s",
-        (person, login),
+        "SELECT r.rolcreaterole OR r.rolsuper OR EXISTS (SELECT FROM unnest(%s::text[]) n"
+        "  WHERE pg_catalog.pg_has_role(r.oid, n, 'MEMBER WITH ADMIN OPTION')),"
+        " EXISTS (SELECT FROM unnest(%s::text[]) n"
+        "  WHERE pg_catalog.pg_has_role(r.oid, n, 'SET'))"
+        " FROM pg_catalog.pg_roles r WHERE r.rolname = %s",
+        (table_roles, people, login),
     ).fetchone()
-    if row is None or any(
-        admin.execute(
-            "SELECT NOT pg_catalog.pg_has_role(%s, %s, 'SET')", (login, role)
-        ).fetchone()
-        != (False,)
-        for role in roles
-    ):
+    recorded = installed.get("installationSettings", {}).get("runtimeRole")
+    if row is None or (recorded or login) != login or not row[1]:
         raise ValueError(
             "not_runtime_login: the login is not the runtime login of these tables"
         )
-    if any(row):
+    if row[0]:
         raise ValueError(
             "runtime_login_too_strong: the runtime login is a superuser, may create "
-            "roles or may grant the person role"
+            "roles or administers a table role"
         )
 
 

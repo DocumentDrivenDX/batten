@@ -824,8 +824,8 @@ batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE \
 - **It refuses** `not_admissible`, `malformed`, `unknown_group`, `collision` (the login, user id or role
   name is already used, also by the people installed with the tables), `limit` (1,024 people),
   `not_runtime_login` (`--login` is not the login these tables were installed for),
-  `runtime_login_too_strong` (the runtime login is a superuser, may create roles or may grant the person
-  role; it must not) and `not_permitted` (this identity may not create or grant the role, for example
+  `runtime_login_too_strong` (the runtime login is a superuser, may create roles or administers any table
+  role, a group role included; it must not) and `not_permitted` (this identity may not create or grant the role, for example
   where the roles were adopted at installation).
 - **A login can be given to one person only.** If the roster later gives an added login another
   workspace user id, the host does not start: the new person would act as the first one's role and read
@@ -835,8 +835,13 @@ batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE \
   call. No new release is needed.
 - **Upgrades** check the added person as any other.
 - **Removing a person is not built.** Take them off the roster or out of the group. To make sure the host
-  cannot act as the role, `REVOKE <role> FROM <runtime login>` and restart. Do not drop the role: stored
-  rows name it.
+  cannot act as the role, `REVOKE <role> FROM <runtime login>` as the provisioning identity and restart.
+  Do not drop the role: stored rows name it. The command goes on working: for that person it prints
+  `unchanged` and grants nothing again.
+- **Logins are compared exactly.** `Dan@example.org` and `dan@example.org` are two people to the gate and
+  to the command; they share no rows. Use the login exactly as the workspace forwards it.
+- **A replayed install** (`--install --expected-replay-head`) is refused once somebody was added: the
+  install it would replay is done.
 - **A mistyped login** (the gate compares the email exactly) holds the user id, so the corrected login is
   refused as `collision`. Nobody can sign in with the wrong login, so its role names no row. As the
   provisioning identity, in one transaction: `SELECT pg_advisory_xact_lock(1952542053, 1)`;

@@ -10,7 +10,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from batten.umf_postgres.local import _prepared_tables
+from batten.umf_postgres.local import _people, _prepared_tables
 from batten.umf_postgres.local.tables import add_person, apply_upgrade, plan_upgrade
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
@@ -24,13 +24,25 @@ from table_deployment import (
     unseeded,
     with_text_column,
 )
-from test_add_person import DAN, INSTALLED, add, place
+from test_add_person import (
+    CAM_ROLE,
+    DAN,
+    INSTALLED,
+    Workspace,
+    add,
+    admitting,
+    ask,
+    place,
+    refused,
+    run,
+    state,
+)
 from test_served_tables import Place, cohort, running, submit
 from test_tables_install import Operator
 
 pytestmark = pytest.mark.integration
 
-__all__ = ["cohort", "lakebase_fake", "place"]
+__all__ = ["admitting", "cohort", "lakebase_fake", "place"]
 
 
 # A login that passes to somebody else, on the roster.
@@ -152,3 +164,79 @@ async def test_a_half_state_is_repaired_by_the_same_arguments(place: Place) -> N
     assert add(place.fake, place.database)["status"] == "unchanged"
     async with running(place.app()) as client:
         assert (await submit(client, CAM, "chair")).status_code == 200
+
+
+# Removing a person by hand, and the runtime login.
+
+
+async def test_after_a_revoke_the_command_still_works(place: Place) -> None:
+    """SD-033 section 7: the operator revokes a person's role from the runtime login. The
+    same arguments still say `unchanged` and grant nothing again; others can still be added."""
+    add(place.fake, place.database)
+    with psycopg.connect(
+        place.fake.provisioning_dsn(place.database), autocommit=True
+    ) as db:  # as the guide says: the provisioning identity made the grant
+        db.execute(f"REVOKE {CAM_ROLE} FROM {APP}".encode())
+    before = state(place)
+    assert add(place.fake, place.database)["status"] == "unchanged"
+    assert state(place) == before
+    assert add(place.fake, place.database, DAN, "4")["status"] == "added"
+    held = place.sql(f"SELECT pg_has_role('{APP}', '{CAM_ROLE}', 'SET')")
+    assert held == [(False,)]
+
+
+@pytest.mark.parametrize(
+    "grant",
+    [
+        f"ALTER ROLE {APP} SUPERUSER",
+        f"GRANT approval_reviewers TO {APP} WITH ADMIN TRUE, INHERIT FALSE, SET FALSE",
+    ],
+)
+async def test_a_runtime_login_with_any_power_over_roles_is_refused(
+    place: Place, grant: str
+) -> None:
+    """A superuser, or ADMIN on a group role: either could give a role it acts as more rows."""
+    run(place, grant)
+    try:
+        before = state(place)
+        with pytest.raises(ValueError, match="runtime_login_too_strong"):
+            add(place.fake, place.database)
+        assert state(place) == before
+    finally:
+        run(
+            place,
+            f"ALTER ROLE {APP} NOSUPERUSER",
+            f"REVOKE approval_reviewers FROM {APP}",
+        )
+
+
+async def test_a_refusal_by_umf_undoes_everything(
+    place: Place, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Step 9: a role that also reaches the batch role is refused by UMF's own check, and the
+    role, its grants, the record and the installation row are all rolled back."""
+    original = _people.create_table_role
+
+    def stronger(admin: Any, role: str) -> None:
+        original(admin, role)
+        admin.execute(f'GRANT approval_batch TO "{role}"'.encode())
+
+    monkeypatch.setattr(_people, "create_table_role", stronger)
+    before = state(place)
+    with pytest.raises(ValueError, match="role-scope"):
+        add(place.fake, place.database)
+    assert state(place) == before
+
+
+async def test_the_gate_ignores_a_record_without_its_place_in_people(
+    admitting: tuple[Place, Workspace],
+) -> None:
+    place, _ = admitting
+    add(place.fake, place.database)
+    place.sql(
+        "UPDATE batten_tables.installation"
+        f" SET metadata = metadata #- '{{people,{CAM}}}' RETURNING 1"
+    )
+    async with running(place.app()) as client:
+        assert await ask(client, CAM) == 403
+    assert refused(place) == ["not_added"]
