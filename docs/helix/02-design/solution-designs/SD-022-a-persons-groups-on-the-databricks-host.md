@@ -111,7 +111,9 @@ an operator marks a group, somebody in it should sign in and see that the worksp
 Not known: whether an account group appears in the workspace's `Me` once it is assigned to the workspace,
 whether the workspace's `Me` lists nested groups (the account's `Me` listed a nested group made in
 Databricks as `indirect`, [SD-028 section 8.1](SD-028-identity-directory-provider.md)), whether it reports `active`, how long the
-workspace takes to show a change of membership, and how often it lets one person call `Me`.
+workspace takes to show a change of membership, and how often it lets one person call `Me`. A new group made
+in Entra did not reach Databricks within 67 minutes, so it is not known either how an Entra group's nesting
+shows once it is added there.
 
 ### A finding on main: what asks again while a stream is open
 
@@ -412,6 +414,10 @@ ids of the admitting groups they are in. It never has a name.
   workspace, and none of the person's Entra groups that are not assigned to it
   ([SD-028 section 8.1](SD-028-identity-directory-provider.md)). The account's `Me` reported a nested group
   made in Databricks as `indirect`. Whether the workspace's `Me` reports one once it is assigned is not known.
+  Two nested groups made in Entra on 2026-12-18 did not appear anywhere in Databricks within 67 minutes: not
+  in either `Me`, the transitive call or the account group listing, so in that time they could admit
+  nobody. A new Entra group probably has to be added in Databricks and assigned to the workspace first;
+  that was not tried. Whether its Entra nesting then shows is not known.
 - Groups for jobs. A job can be told that the host does not know, and no more.
 - Notifications to a person admitted by a group. The host takes an email address from the roster, so a
   send to them is refused as `recipient_refused`, as for anybody else off it. A chat message reaches
