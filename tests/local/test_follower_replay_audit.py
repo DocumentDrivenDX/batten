@@ -5,8 +5,10 @@ Tether queues a record of every gate for the host's audit sink, up to 256 waitin
 else it is given while the queue is full (`dropped_full`). Batten throws away the records of a
 follower's allowed gates, because its own row for each event sent stands for them. Before Tether
 0.4.2 each replayed event asked `read_session` up to four times, twice in the follow loop and twice
-in the web API's snapshot before the frame, and three followers replaying 200 events filled the
-queue. From 0.4.2 a replayed event on a session stream asks once."""
+in the web API's snapshot before the frame, and three followers each replaying the 570 events of
+a session of 200 renames filled the queue. From 0.4.2 a replayed event on a session stream asks
+once, and batten's sink declines the record of that allowed gate before Tether queues it
+(`accepts_audit`), so a replay takes no slot at all."""
 
 from __future__ import annotations
 
@@ -66,4 +68,9 @@ async def test_followers_replaying_a_session_lose_no_audit_record(
             f for f in frames.of("agent:authorization:unknown") if " event=" in f[3]
         ]
         assert len(rows) == sent  # one required row for each event sent, none lost
+        # The sink declines each follower's allowed gate before Tether queues it, so the
+        # replay takes no queue slot: what is queued is the session's creation, not the events.
+        stats = running._host.audit_stats
+        assert stats.declined >= sent
+        assert stats.enqueued < 20 and stats.dropped_full == 0
     # Leaving `agents` closes the runtime, which raises when Tether lost records.

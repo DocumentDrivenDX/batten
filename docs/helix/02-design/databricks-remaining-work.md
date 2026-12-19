@@ -344,14 +344,15 @@ the number of messages and their positions. The effect on a workspace is not mea
 Fixed in Tether 0.4.2: followers that replay a session's history lost agent audit records (#199).
 Tether queues a record of every gate for batten's sink, at most 256 waiting, and drops what else it is
 given while the queue is full. Each replayed event asked `read_session` up to four times, and batten
-throws away a follower's allowed gates only after they have taken a slot, so three followers replaying
-200 events dropped about 3,950 records (`dropped_full`), and any turn running at the same time could
-have lost its own records. Tether 0.4.2 asks once for each event a follower replays on a session stream,
+threw away a follower's allowed gates only after they had taken a slot, so three followers each
+replaying the 570 events of a session (200 renames) dropped about 3,950 records (`dropped_full`), and
+any turn running at the same time could have lost its own records. Tether 0.4.2 asks once for each event a follower replays on a session stream,
 and twice on an owner-wide stream: the follow loop's two checks were the same question, and the web
 API no longer takes a session snapshot before every frame. With 0.4.2 the #199 test drops nothing and is
 an ordinary test (`tests/local/test_follower_replay_audit.py`). Tether 0.4.2 also lets a sink decline a
-record before it is queued (`accepts_audit`, counted as `declined`); batten's sink does not use it yet,
-so a follower's allowed gates still take queue slots, one for each replayed event.
+record before it is queued (`accepts_audit`, counted as `declined`). Batten's sink uses it to decline
+exactly the records it would throw away: a follower's allowed gates, whose row batten writes itself, and
+the kinds it has never written. A replay then takes no queue slot; the #199 test checks that.
 
 Decided on 2026-12-17, for managing groups and their members
 ([SD-032](solution-designs/SD-032-managing-groups-and-members.md)):
