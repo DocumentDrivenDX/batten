@@ -13,7 +13,7 @@ from psycopg import sql
 from umf_access.lifecycle import apply_table_migration
 from umf_codegen import compile_table_deployment, compile_table_migration
 
-from .provision import provision_table_roles
+from .provision import act_as, provision_table_roles
 
 JSON = dict[str, Any]
 # What the pinned UMF and Weft table operations can carry. One field outside this set makes
@@ -145,11 +145,7 @@ def install(
         }
         if login is not None:
             for person in people.values():
-                admin.execute(
-                    sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
-                        sql.Identifier(person), sql.Identifier(login)
-                    )
-                )
+                act_as(admin, person, login)
         if after is not None:
             after(admin, metadata)
     return metadata

@@ -397,7 +397,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     )
     settings = declared_settings(extras, release.command, stores)
     if admitting:
-        check_admission(settings, stores, release.command is not None)
+        check_admission(settings, stores, release.command is not None or data.tables)
     return Deployment(
         release.artifact,
         release.command,

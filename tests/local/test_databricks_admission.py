@@ -17,7 +17,7 @@ from batten.hosting.databricks._admission import Door
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._people import PinnedRoster
 from batten.hosting.databricks.identity import DatabricksIdentities, Verified
-from table_deployment import roster, table_deployment
+from table_deployment import table_deployment
 from test_databricks_groups import GROUP, hosted_worker
 from test_databricks_identity import PERSON, TOKEN, app_for, call, headers
 from test_databricks_jobs_deployment import SP, USER, build, identities
@@ -339,13 +339,22 @@ def test_an_admission_the_host_could_not_serve_refuses_the_start(
         deploy(tmp_path, entries, NOBODY, **more)
 
 
-def test_a_group_admits_nobody_to_a_deployment_that_serves_tables(
+async def test_with_tables_a_group_admits_only_the_people_the_operator_added(
     tmp_path: Path,
 ) -> None:
-    """Each person needs a database role there, also when the release has operations of its own."""
-    people = {**roster(), "groupRoles": [{**ADMITS, "roles": ["member"]}]}
-    with pytest.raises(ValueError, match="UMF tables"):
-        table_deployment(tmp_path, people=people, stores={"stores": STORES})
+    """Each person needs a database role there (SD-033). The host learns at start whom the
+    operator added; before that, and for anybody else, the group admits nobody."""
+    people = {**NOBODY, "groupRoles": [{**ADMITS, "roles": ["member"]}]}
+    place = Place(
+        table_deployment(tmp_path, people=people, stores={"stores": STORES})[0]
+    )
+    assert await place.get() == 403
+    place.identity.admit_added({ANA.subject: "12"})
+    assert await place.get() == 403
+    place.identity.admit_added({ANA.subject: "11"})
+    assert await place.get() == 200
+    assert place.log.reasons() == ["not_added", "mismatch"]
+    assert place.log.admitted() == [ANA.subject]
 
 
 def test_a_roster_key_cannot_be_one_a_group_gives_somebody_else(tmp_path: Path) -> None:
