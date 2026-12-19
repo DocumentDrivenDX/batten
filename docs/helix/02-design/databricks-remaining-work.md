@@ -276,7 +276,7 @@ recorded workspace run of the consumer exists yet.
 | Local host creates and recovers agent sessions | #121 | Merged after the pin |
 | A person who is no longer admitted loses a running turn and a stream followed in process (the first part of [SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) slice 3) | #194 | Built for the local host, 2026-12-17. The Databricks part comes with admission by group |
 | R11 group admission, with the login pin and `not_known` for a job ([SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) slice 2) | #193 | Built for a prepared worker, 2026-12-17. Not run on a workspace. Agents and realtime are refused with it until slices 3 and 4. With UMF tables it admits only people the operator added (next row) |
-| The operator adds one person to installed UMF tables (`tables-migrate --add-person`), and with UMF tables a group admits only the people added (SD-033) | #PR3 | Built, 2026-12-18, on local PostgreSQL 18 with Lakebase imitated. Not run on a workspace. The host learns of an added person when it starts again |
+| The operator adds one person to installed UMF tables (`tables-migrate --add-person`), and with UMF tables a group admits only the people added (SD-033) | #204 | Built, 2026-12-18, on local PostgreSQL 18 with Lakebase imitated. Not run on a workspace. The host learns of an added person when it starts again |
 | R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
 | Managing groups and their members from an application | [SD-032](solution-designs/SD-032-managing-groups-and-members.md) | Proposed for the local host, 2026-12-17. Not built. In Entra ID: parked, and not on the path |
 
