@@ -26,6 +26,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@v6
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
       - run: uv sync --frozen --all-packages --python 3.11
       - run: bun install --frozen-lockfile
       - name: Check out the UMF 0.10.21 source for the generated Access executor
@@ -69,6 +71,8 @@ jobs:
           python-version: '3.13'
       - uses: astral-sh/setup-uv@v6
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
       - run: uv sync --frozen --all-packages --python 3.13
       - run: bun install --frozen-lockfile
       - name: Build and install the approval desk
