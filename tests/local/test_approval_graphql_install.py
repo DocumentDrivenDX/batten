@@ -431,7 +431,7 @@ def _page_queries(origin: str, cookie: str) -> None:
     assert 'src="./requests.js"' in page
     assert "relay-runtime" not in script and "mutation" not in script
     assert re.findall(r'schemaDigest = "([0-9a-f]+)"', script) == [API_DIGEST]
-    texts = re.findall(r"text: `(query [^`]+)`", script)
+    texts = re.findall(r'"?text"?: `(query [^`]+)`', script)
     queries = {text.split("(")[0]: text for text in texts}
     assert set(queries) == {
         "query documentsRequestsQuery",
