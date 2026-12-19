@@ -83,7 +83,10 @@ async def execute_job(
                 log.durable = durable_audit(deployment, family)
                 live = with_settings(
                     with_realtime(
-                        with_ledger(bindings, family, keys), deployment, family
+                        with_ledger(bindings, family, keys),
+                        deployment,
+                        family,
+                        deployment.identities,
                     ),
                     deployment,
                     family,

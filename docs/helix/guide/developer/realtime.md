@@ -42,7 +42,10 @@ Subscribing is checked against the ledger key `realtime/channel/<id>`, the key t
 publishing, and asked again on every keepalive (15 s), as is the host's own sign-in. A viewer whose
 grant is revoked, who leaves the audience, or whom the host no longer admits receives nothing more
 after one keepalive, and the stream ends within two. On the local host the last case is a person
-who was revoked (`LocalIdentities.revoke`), who signed out, or whose session expired. Each subscribe is
+who was revoked (`LocalIdentities.revoke`), who signed out, or whose session expired. On the
+Databricks host it is also a person a workspace group admitted who has left it, or whose token has
+gone: `events_route(..., admitted=...)` asks the host's `still_admitted` when the stream opens and
+at each keepalive, before the audience and the ledger. Each subscribe is
 audited as `realtime:subscribe:<channel>` (`ok`, a refusal code, or `revoked`).
 
 A page that stays open longer than its session must sign in again. When the session's lifetime ends,

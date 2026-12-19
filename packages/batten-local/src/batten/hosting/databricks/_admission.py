@@ -21,9 +21,7 @@ PIN_UNAVAILABLE = "pin_unavailable"
 AUDIT_UNAVAILABLE = "audit_unavailable"
 
 
-def check_admission(
-    settings: Mapping[str, object], stores: StoresPlan | None, served: bool
-) -> None:
+def check_admission(stores: StoresPlan | None, served: bool) -> None:
     """Refuse to start where a group would admit people the host could not serve or pin.
     `served`: a prepared worker, or UMF tables, where a group admits only the people the
     operator added (SD-033)."""
@@ -36,11 +34,6 @@ def check_admission(
         # document got in, so it must outlive the App's own disk.
         raise ValueError(
             "admission by group needs the stores binding to list audit and identity"
-        )
-    if "realtime" in settings:
-        # Its channels outlive a request, and do not yet ask again.
-        raise ValueError(
-            "a group cannot admit people to a release that declares realtime"
         )
 
 

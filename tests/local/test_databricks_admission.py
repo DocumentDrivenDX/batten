@@ -321,7 +321,6 @@ MEMBER = {"role": "member", "principals": [ANA.subject]}
             "audit and identity",
         ),
         ([ADMITS], {"stores": {**STORES, "components": ["identity"]}}, "audit and"),
-        ([ADMITS], {"realtime": {"channels": []}}, "declares realtime"),
         ([{"group": GROUP, "roles": ["worker"]}], {}, "explicit application users"),
     ],
 )

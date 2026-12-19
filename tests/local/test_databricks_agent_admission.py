@@ -203,13 +203,15 @@ async def test_a_quiet_stream_of_somebody_who_left_ends_at_its_heartbeat(
                 place.now += WINDOW
                 before = mine.heartbeats
                 await beats(clock, [mine], HEARTBEAT + 1)
-                assert mine.heartbeats > before and not mine.task.done()
+                await eventually(lambda: mine.heartbeats > before)
+                assert not mine.task.done()
             reason = end(place, ending)
             await beats(clock, [mine], HEARTBEAT + 1)
             await asyncio.wait_for(mine.task, 5)
             before = other.heartbeats
             await beats(clock, [other], HEARTBEAT + 1)
-            assert other.heartbeats > before and not other.task.done()
+            await eventually(lambda: other.heartbeats > before)
+            assert not other.task.done()
         assert mine.events  # each event delivered has its one row, and only those
         delivered = [
             s for s in place.records("ana", "agent:authorization") if "event=" in s
