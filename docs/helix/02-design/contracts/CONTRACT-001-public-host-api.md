@@ -368,11 +368,10 @@ asked with their own token, says they are in that group.
    token the request still holds; without a token or an answer the person is refused.
 6. Each admission writes the required row `identity:admitted`, with the person as the actor and
    the ids of the admitting groups. If it cannot be written, they are refused. A refusal is the
-   one uniform `403`; its reason (`no_admitting_group`, `mismatch`, `pin_unavailable`,
+   one uniform `403`; its reason (`no_admitting_group`, `not_added`, `mismatch`, `pin_unavailable`,
    `audit_unavailable`, `unverified`, `malformed`) goes to the audit record only.
 7. The start is refused without `token` verification, without `audit` and `identity` in the stores
-   binding (so the row of 6 outlives the App's own disk), with `"admit"` other than `true`, and
-   where the deployment serves UMF tables.
+   binding (so the row of 6 outlives the App's own disk), and with `"admit"` other than `true`.
 8. **What outlives a request asks again** (SD-022 slice 3). An agent's turn asks
    `still_admitted` at every gate (CONTRACT-033), and a session stream over HTTP at each event and
    each 15-second heartbeat, so a quiet stream ends too. Each reads `Me` again when the last read
@@ -380,7 +379,13 @@ asked with their own token, says they are in that group.
    left the group, or whose token has gone, is refused, and the turn or the stream ends. A request
    to the agent API refused this way after the gate let it in gets the same uniform `403` as
    point 6, with the reason in the audit record only.
-9. **A realtime channel asks again** (SD-022 slice 4). The route asks `still_admitted` when the
+9. Where the deployment serves UMF tables, a group admits only a person the operator has added with
+   `tables-migrate --add-person`, under the workspace user id the person signs in with. Anybody else
+   in an admitting group is refused with the uniform `403`: `not_added` when the login was not added,
+   `mismatch` when it was added with another user id. The host learns of a person added after its
+   start when it starts again. Nobody is created from group membership. On any path, a host does not
+   start when the roster gives a login the operator added another workspace user id.
+10. **A realtime channel asks again** (SD-022 slice 4). The route asks `still_admitted` when the
    stream opens and at each recheck (CONTRACT-023), before the audience and the ledger, also for
    a broker the operator supplies. It reads `Me` again when the last read is older than 60
    seconds, with the token the request still holds. A person who has left the group, or whose

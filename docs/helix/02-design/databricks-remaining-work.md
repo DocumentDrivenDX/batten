@@ -64,7 +64,7 @@ Owner is the repository that changes. "Path" says whether the goal waits for it.
 | R8 | **Published packages.** No batten distribution is on PyPI; the only tag is `v0.1.0-alpha.1`, and the tree is `0.1.0a3`. `release.yml` publishes on a `v*` tag. A git pin serves the consumer's development and CI. The consumer's own release may not use one (its ADR-004), so that release waits for published wheels that contain R1, R2, R3, R5 and R16 | batten (owner decision 1) | Not released |
 | R9 | **Tether's browser packages.** `@tether/client`, `@tether/react` and `@tether/ui` are not on the npm registry, and a git tag holds their sources as unbuilt workspaces, so it cannot be installed from. The prototype page is authored TypeScript and does not need them. The later web application does: Tether must publish them or attach built tarballs to its release | Tether | Not published |
 | R10 | **A Tether release.** Main is 61 commits past 0.3.2 (automatic resume, recovery in passes, a SQLite store). Needed only if R2 changes Tether | Tether | Unreleased |
-| R11 | **Admission by group.** Without it, a group grants roles but admits nobody; every person must be on the roster | batten (decision 2) | Built for a prepared worker (#193, 2026-12-17), with agents and realtime: a running turn and a followed stream end for a person no longer admitted, on the local host (#194) and on Databricks (#198), where a quiet session stream ends at its heartbeat. A realtime channel of such a person ends at its next keepalive (#205). Not run on a workspace. With UMF tables a group will admit only people the operator has added (owner, 2026-12-18); until that command is built, UMF tables are refused. Groups for the worker (slice 1) are not built. A workspace run needs a test group assigned to the workspace. The dev login can make account groups but cannot assign one. Groups made in Entra did not reach Databricks within 67 minutes; one probably has to be added in Databricks first, which was not tried (SD-028 section 8.1) |
+| R11 | **Admission by group.** Without it, a group grants roles but admits nobody; every person must be on the roster | batten (decision 2) | Built for a prepared worker (#193, 2026-12-17), with agents and realtime: a running turn and a followed stream end for a person no longer admitted, on the local host (#194) and on Databricks (#198), where a quiet session stream ends at its heartbeat. A realtime channel of such a person ends at its next keepalive (#205). Not run on a workspace. With UMF tables a group admits only people the operator added with `tables-migrate --add-person` (#204). Groups for the worker (slice 1) are not built. A workspace run needs a test group assigned to the workspace. The dev login can make account groups but cannot assign one. Groups made in Entra did not reach Databricks within 67 minutes; one probably has to be added in Databricks first, which was not tried (SD-028 section 8.1) |
 | R12 | **File transfer on the Databricks host.** Upload and download tokens work on the local host only, and are not shared between instances. Uploads and saved artifacts need them | batten | Not built |
 | R13 | **Search over the organization's corpus.** batten has keyword search and exact pgvector ranking. It has no Databricks Vector Search provider and no approximate index | batten (decision 3) | Not built |
 | R14 | **Replicas of one App.** Two Apps on one database stood in for two instances. Text is streamed only by the instance that runs the turn | batten | Not run |
@@ -277,7 +277,8 @@ recorded workspace run of the consumer exists yet.
 | A person who is no longer admitted loses a running turn and a stream followed in process (the first part of [SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) slice 3) | #194 | Built for the local host, 2026-12-17 |
 | The Databricks part of SD-022 slice 3: a turn and a session stream of a person admitted by a group ask again, and agents may be used with `admit` | #198 | Built, 2026-12-18. Not run on a workspace |
 | SD-022 slice 4: a realtime channel of a person admitted by a group asks again, and realtime may be used with `admit` | #205 | Built, 2026-12-18. Not run on a workspace |
-| R11 group admission, with the login pin and `not_known` for a job ([SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) slice 2) | #193 | Built for a prepared worker, 2026-12-17. Not run on a workspace. UMF tables are refused with it until the operator's command to add a person is built |
+| R11 group admission, with the login pin and `not_known` for a job ([SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) slice 2) | #193 | Built for a prepared worker, 2026-12-17. Not run on a workspace. With UMF tables it admits only people the operator added (next row) |
+| The operator adds one person to installed UMF tables (`tables-migrate --add-person`), and with UMF tables a group admits only the people added (SD-033) | #204 | Built, 2026-12-18, on local PostgreSQL 18 with Lakebase imitated. Not run on a workspace. The host learns of an added person when it starts again |
 | R13 corpus search; R14 replicas; R9 browser packages | none | Not started |
 | Managing groups and their members from an application | [SD-032](solution-designs/SD-032-managing-groups-and-members.md) | Proposed for the local host, 2026-12-17. Not built. In Entra ID: parked, and not on the path |
 
@@ -355,7 +356,8 @@ Decided on 2026-12-17, for who may use an application
 ([SD-022](solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md)):
 
 - Being in a group in the identity store admits a person. Configuration binds the application's roles to
-  groups, and says which groups admit. Nobody is added by name. This is decision 2 of section 4.
+  groups, and says which groups admit. Nobody is added by name, except with UMF tables (2026-12-18,
+  below). This is decision 2 of section 4.
 - Nobody admits people from inside an application.
 - An application with UMF tables stays refused for admission by group, until UMF supports one shared
   database role with a signed person. A UMF design of that has started. Spare roles
@@ -364,9 +366,9 @@ Decided on 2026-12-17, for who may use an application
 Decided on 2026-12-18, replacing the last point above:
 
 - For now the operator adds a person to an application with UMF tables with one small command, which
-  creates that person's database role. It is not built.
+  creates that person's database role. It is built (#204).
 - With UMF tables a group admits a person only if the operator has already added them. Nobody is created
-  from group membership. Until the command is built, admission by group with UMF tables stays refused.
+  from group membership.
 - The first deployment has two people, fixed when its tables are installed.
 - One shared database role with a signed person is paused by the owner. UMF's first slice of it is merged
   and stays; nothing more is built there.

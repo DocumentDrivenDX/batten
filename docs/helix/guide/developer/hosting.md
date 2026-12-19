@@ -532,12 +532,13 @@ empty:
 "groupRoles": [{"group": "123456789012345", "roles": ["member"], "admit": true}]
 ```
 
-It needs `token` verification, a prepared worker, and a stores binding whose `components` list
+It needs `token` verification, a prepared worker or UMF tables, and a stores binding whose `components` list
 `audit` and `identity` (run `stores-migrate`). `audit` keeps the record of each admission in the
 database, because an App's own disk does not outlive a restart. The start is refused otherwise, for
-`"admit"` with any value other than `true` (leave it out instead of writing `false`).
-A deployment that serves UMF tables is refused too: each person
-needs a database role of their own there.
+`"admit"` with any value other than `true` (leave it out instead of writing `false`). With UMF tables a group admits only the people you
+have [added](#add-a-person-to-installed-tables) with `tables-migrate --add-person`, and the host learns of them
+when it starts again. Somebody in the group whom you have not added is refused, with `not_added` in the
+record.
 
 - **Choose the group with care.** Whoever can change its membership decides who gets in. Keep that
   with the operator and those the operator names, not with the application's administrator.
@@ -800,6 +801,59 @@ empty tables and no App. Installs, host reads and a later upgrade that adds a co
 not Batten's commands then: the files for the upgrades, and the change of the list in the second order.
 A rehearsal is not a recorded result; that run remains.
 
+### Add a person to installed tables
+
+Each person needs a database role of their own. The people in `roles.json` get one at installation.
+To add one later, run as the provisioning identity, the one that installed the tables:
+
+```sh
+batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE \
+  --add-person cam@example.org --user-id 1234567890 --group reviewers
+```
+
+- **Who may be added.** Somebody the approved environment would let in: on the roster with this
+  workspace user id, or, where a group admits, anybody off the roster. The gate still checks the group
+  at every sign-in.
+- **What it does,** in one transaction: a role named `<module>_u<user id>`, never the login, so a login
+  that passes to somebody else cannot name the old person's rows; the person role and each `--group`'s
+  database role (a group name of the UMF configuration's `groupRoles`); the runtime login's right to act
+  as it; the installation's list of people; a row in `batten_tables.people_added` with the login, user id,
+  role, groups, time and the session user who added them. Then UMF checks the whole role set. Any
+  refusal changes nothing.
+- **Again** for the same person, user id and groups, it prints `unchanged` and changes nothing. It does
+  not grant again what you revoked by hand, so `unchanged` does not mean the host may use the role. If
+  the record and the role are there but the person is missing from the installation's people, it puts
+  them back and prints `repaired`.
+- **It refuses** `not_admissible`, `malformed`, `unknown_group`, `collision` (the login, user id or role
+  name is already used, also by the people installed with the tables), `limit` (1,024 people),
+  `not_runtime_login` (`--login` is not the login these tables were installed for),
+  `runtime_login_too_strong` (the runtime login is a superuser, may create roles or administers any table
+  role, a group role included; it must not) and `not_permitted` (this identity may not create or grant the role, for example
+  where the roles were adopted at installation).
+- **A login can be given to one person only.** If the roster later gives an added login another
+  workspace user id, the host does not start: the new person would act as the first one's role and read
+  their rows. Put the right user id back on the roster.
+- **Restart the host** afterwards. It reads the people when it starts. Before that, somebody a group
+  admits is refused with `not_added` in the record, and a roster person gets `unavailable` at each table
+  call. No new release is needed.
+- **Upgrades** check the added person as any other.
+- **Removing a person is not built.** Take them off the roster or out of the group. To make sure the host
+  cannot act as the role, `REVOKE <role> FROM <runtime login>` as the provisioning identity and restart.
+  Do not drop the role: stored rows name it. The command goes on working: for that person it prints
+  `unchanged` and grants nothing again.
+- **Logins are compared exactly.** `Dan@example.org` and `dan@example.org` are two people to the gate and
+  to the command; they share no rows. Use the login exactly as the workspace forwards it.
+- **A replayed install** (`--install --expected-replay-head`) is refused once somebody was added: the
+  install it would replay is done.
+- **A mistyped login** (the gate compares the email exactly) holds the user id, so the corrected login is
+  refused as `collision`. Nobody can sign in with the wrong login, so its role names no row. As the
+  provisioning identity, in one transaction: `SELECT pg_advisory_xact_lock(1952542053, 1)`;
+  `REVOKE <role> FROM <runtime login>`; delete its row from `batten_tables.people_added`; remove the
+  login from `people` in `batten_tables.installation`; `DROP ROLE <role>`. Then add the right login.
+  Do this only for a role that no row names.
+
+This ran on local PostgreSQL 18 with Lakebase imitated, and not on a workspace.
+
 ### Upgrade UMF tables
 
 An upgrade changes installed tables to the model of a new release. Each upgrade's file holds every
@@ -876,7 +930,8 @@ is not accepted here, because no worker would decide it.
    open, and the next step must name the extension. On Lakebase [the other order](#two-orders-on-lakebase)
    works too.
 3. [Install the tables](#install-umf-tables). The keys of `people` are the subjects the host gives
-   people, `user:<email>`. A person in the roster but not there gets `unavailable`.
+   people, `user:<email>`. A person in the roster but not there gets `unavailable` until you
+   [add them](#add-a-person-to-installed-tables).
 4. Set `BATTEN_HOST_MATERIAL` from a secret, the same value on every instance. A cursor made under
    one value is refused under another.
 

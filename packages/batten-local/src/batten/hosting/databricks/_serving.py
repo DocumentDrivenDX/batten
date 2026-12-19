@@ -200,7 +200,12 @@ class Serving:
     ) -> AbstractContextManager[tuple[Execution, Path]]:
         if self._material is not None and self.deployment.data.tables:
             return stage_tables(
-                self.deployment, hosted, self.identities, self._material, self._own
+                self.deployment,
+                hosted,
+                self.identities,
+                self._material,
+                self._own,
+                added=self.identities.admit_added,
             )
         return stage(self.deployment, hosted, self.identities.effective_people)
 
