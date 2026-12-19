@@ -12,7 +12,13 @@ from batten.umf_postgres.hosted_tables import read_installation
 from psycopg import sql
 
 from ._people import add_person
-from ._prepared_tables import accepted_change, refuse_seed_sets, store, tolerated_change
+from ._prepared_tables import (
+    accepted_change,
+    lock_tables,
+    refuse_seed_sets,
+    store,
+    tolerated_change,
+)
 from ._prepared_tables import apply_upgrade as apply_prepared_upgrade
 from ._prepared_tables import describe_upgrade as describe_prepared_upgrade
 from ._prepared_tables import install as install_prepared_tables
@@ -216,11 +222,12 @@ def apply_upgrade(
 
     if approved != plan["digest"]:
         raise ValueError("approved digest differs from the plan")
-    installed = read_installation(admin)
-    people: dict[str, str] = installed["people"]
-    accepted_change(installed["bundle"], new)
-    owner = installed["bundle"]["configuration"]["ownerRole"]
     with admin.transaction():
+        lock_tables(admin)
+        installed = read_installation(admin)
+        people: dict[str, str] = installed["people"]
+        accepted_change(installed["bundle"], new)
+        owner = installed["bundle"]["configuration"]["ownerRole"]
         admin.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(owner)))
         admin.execute("SET LOCAL search_path=pg_catalog")
         done = apply_table_migration(

@@ -377,7 +377,8 @@ asked with their own token, says they are in that group.
    `tables-migrate --add-person`, under the workspace user id the person signs in with. Anybody else
    in an admitting group is refused with the uniform `403`: `not_added` when the login was not added,
    `mismatch` when it was added with another user id. The host learns of a person added after its
-   start when it starts again. Nobody is created from group membership.
+   start when it starts again. Nobody is created from group membership. On any path, a host does not
+   start when the roster gives a login the operator added another workspace user id.
 
 A major version changes only for a breaking change; additive changes keep the same
 major. A provider lists the majors it supports in the inventory.

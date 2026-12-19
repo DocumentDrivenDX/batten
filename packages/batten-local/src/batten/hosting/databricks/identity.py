@@ -162,7 +162,22 @@ class DatabricksPersonIdentities:
 
     def admit_added(self, added: Mapping[str, str]) -> None:
         """The people the operator added to the installed tables, read at start. Before this,
-        with UMF tables, a group admits nobody."""
+        with UMF tables, a group admits nobody.
+
+        A roster login added under another workspace user id would act as the role of the
+        person it was added for, and read their rows: the login has passed to somebody else.
+        The start is refused, on every path, until the operator settles it (SD-033)."""
+        reused = sum(
+            1
+            for subject, entry in self.people.items()
+            if subject in added and user_id(str(entry["id"])) != added[subject]
+        )
+        if reused:
+            raise ValueError(
+                f"{reused} roster login(s) were added to the tables under another workspace "
+                "user id; the roster gives them to somebody else, who would read the first "
+                "person's rows. Correct the roster, or see SD-033 section 7"
+            )
         self._added = dict(added)
 
     @property

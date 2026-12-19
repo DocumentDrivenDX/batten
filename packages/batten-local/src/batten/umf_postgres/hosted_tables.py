@@ -142,7 +142,14 @@ class HostedTables:
                 self.metadata = read_installation(db)
             except psycopg.errors.UndefinedTable:
                 raise ValueError(NOT_INSTALLED) from None
-            self.added = read_added(db) if self._people else {}
+            # Only people the installation still lists: a row without its place in `people`
+            # (a half state that `--add-person` repairs) admits nobody.
+            people = self.metadata["people"]
+            self.added = (
+                {s: u for s, u in read_added(db).items() if s in people}
+                if self._people
+                else {}
+            )
             for role in self._batch_roles().values():
                 if db.execute(
                     "SELECT pg_has_role(current_user, %s, 'SET')", (role,)
