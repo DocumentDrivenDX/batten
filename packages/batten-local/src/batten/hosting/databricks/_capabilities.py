@@ -11,7 +11,7 @@ admission while a required one is not approved, and checks the ledger on every c
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Container, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 
@@ -223,9 +223,9 @@ def with_realtime(
     bindings: DatabricksBindings | None,
     deployment: Deployment,
     family: StoreFamily | None,
+    people: Container[str],
 ) -> DatabricksBindings | None:
-    """Give the bindings a broker that relays through the family when the stores binding
-    declares audiences."""
+    """A relaying broker when the stores binding declares audiences; `everyone` is `people`."""
     plan = deployment.stores
     if (
         bindings is None
@@ -237,7 +237,7 @@ def with_realtime(
     ):
         return bindings
     relay = PostgresRealtimeRelay(family.source, family.scope)
-    access = AudienceAccess(plan.audiences, deployment.identities.__contains__)
+    access = AudienceAccess(plan.audiences, people.__contains__)
     built = replace(
         bindings, realtime=RealtimeBindingConfig(Broker(access, relay=relay))
     )

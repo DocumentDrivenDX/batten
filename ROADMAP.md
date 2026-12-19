@@ -83,9 +83,8 @@ designed but not built. Nothing here is a claim about the current release.
   declared roles (`groupRoles` in the environment).
   [SD-022](docs/helix/02-design/solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md)
   designs admission by group (R11). Slice 2 is built: admission, the login pin and `not_known` for
-  a job, and so is slice 3: an agent's turn and a session stream ask again, so they end when the
-  person leaves the group. It has not run on a workspace. It is refused for a release that declares
-  realtime channels, whose streams do not yet ask again whether the person is admitted (slice 4).
+  a job, and so are slices 3 and 4: an agent's turn, a session stream and a realtime channel ask
+  again, so they end when the person leaves the group. It has not run on a workspace.
   With UMF tables a group admits only the people the operator has added
   (`tables-migrate --add-person`, SD-033). The person's groups reach a prepared worker
   with `groupNames` (slice 1). Not built: group claims on the local host and a general identity

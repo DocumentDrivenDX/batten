@@ -272,8 +272,8 @@ SD-022's refusal at start is lifted **only in this form: admitted by a group, an
 operator.**
 
 - `check_admission` no longer refuses a deployment that serves UMF tables. Its other conditions stay:
-  `token` verification, `audit` and `identity` in the stores binding, and no realtime (agents are
-  allowed since #198).
+  `token` verification and `audit` and `identity` in the stores binding (agents are allowed since
+  #198, and realtime since #205).
 - At start the host gives the gate the added people: `subject → user id` from `people_added`, for logins
   that are also in `people`. An installation without that table gives an empty map.
 - At start, a roster login with a `people_added` row whose user id is not the roster's refuses the start
