@@ -353,7 +353,9 @@ verification cache and `check` resolves roles from them, so no caller can supply
   A batch actor gets `[]`. The receipt identity appends the same list, so a retry with the same
   key after any change of the list is `invocation_conflict`. Without `groupNames` the identity
   input and the receipt are unchanged. The local host refuses a fixture actor whose `groups` and
-  `attributes.groups` differ.
+  `attributes.groups` differ. `groupNames` applies only to a prepared worker: a deployment
+  that serves UMF tables has no worker, and its tables never read the list, so it has no effect
+  on what they decide.
 - *Not built:* claims on `Actor`
   for other hosts, the local host and studio, Entra or account-level groups beyond what
   `Me` returns, per-group audit frames and an administrator view of effective roles.

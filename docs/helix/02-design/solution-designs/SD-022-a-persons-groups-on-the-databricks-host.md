@@ -185,7 +185,9 @@ Locally the two are one value. If the Databricks worker saw only names, an appli
 **So `user.groups` holds the ids, and the names the operator allows, in one sorted list without
 duplicates.** On both hosts, a stored id matches, and so does a name the release's rules use.
 
-The operator turns it on with a new optional `groupNames` in the approved environment:
+The operator turns it on with a new optional `groupNames` in the approved environment. It
+applies only to a prepared worker. A deployment that serves UMF tables has no worker, and its
+tables never read the list, so there it has no effect on what they decide.
 
 | `groupNames` | The worker sees, for the person |
 | --- | --- |

@@ -526,7 +526,9 @@ records the roles held at the call, so a retry after a group change is a differe
 
 A prepared worker's rules read `user.groups`. Set `groupNames` in the operator's identity map
 (beside `groupRoles`) and the host passes the person's groups to the worker as
-`attributes.groups`, from the same `Me` answer:
+`attributes.groups`, from the same `Me` answer. It applies only to a prepared worker: a
+deployment that serves UMF tables has none, and its tables never see the list, so there
+`groupNames` decides nothing (it only adds the list to what `/session` shows).
 
 | `groupNames` | The worker sees |
 | --- | --- |
