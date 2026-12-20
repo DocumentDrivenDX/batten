@@ -7,6 +7,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import suppress
 from dataclasses import asdict
 from functools import partial
 
@@ -56,7 +57,8 @@ async def _frames(
             if time.monotonic() - checked >= keepalive:
                 checked = time.monotonic()
                 if not await admitted() or not await sub.recheck():
-                    await revoked()
+                    with suppress(Exception):
+                        await revoked()
                     return
             if message is not None:
                 body = {**asdict(message), "at": message.at.isoformat()}
@@ -81,6 +83,17 @@ async def _standing(admitted: Admitted | None, actor: Actor) -> bool:
         return False
 
 
+def _resolve(
+    resolve: Callable[[Request], Actor | None], request: Request
+) -> Actor | None:
+    """Who the viewer is; a `resolve` that raises admits nobody."""
+    try:
+        return resolve(request)
+    except Exception as error:
+        LOG.warning("realtime viewer not resolved: %s", type(error).__name__)
+        return None
+
+
 async def _still(
     resolve: Callable[[Request], Actor | None],
     admitted: Admitted | None,
@@ -88,13 +101,19 @@ async def _still(
     actor: Actor,
 ) -> bool:
     """The recheck: the same viewer, still admitted. A `resolve` that raises admits nobody."""
-    try:
-        if resolve(request) != actor:
-            return False
-    except Exception as error:
-        LOG.warning("realtime viewer not resolved: %s", type(error).__name__)
+    if _resolve(resolve, request) != actor:
         return False
     return await _standing(admitted, actor)
+
+
+async def _note(audit: Audit | None, actor: Actor, channel: str, outcome: str) -> None:
+    if audit is not None:
+        await audit(actor, channel, outcome)
+
+
+async def _quiet(audit: Audit | None, actor: Actor, channel: str, outcome: str) -> None:
+    with suppress(Exception):
+        await _note(audit, actor, channel, outcome)
 
 
 def events_route(
@@ -110,33 +129,37 @@ def events_route(
 
     `resolve` and the channel's access are asked again every `keepalive` seconds, so a viewer
     the host no longer admits, or whose grant was revoked, stops receiving within one interval.
-    A `resolve` that raises then admits nobody. `admitted`, when given, is asked as well, when
+    A `resolve` that raises admits nobody. `admitted`, when given, is asked as well, when
     the stream opens and at each recheck, before the channel's access: a host whose `resolve`
     returns the actor stored when the request began learns from it that the person has gone."""
 
-    async def note(actor: Actor, channel: str, outcome: str) -> None:
-        if audit is not None:
-            await audit(actor, channel, outcome)
-
     async def events(request: Request) -> Response:
-        actor = resolve(request)
+        actor = _resolve(resolve, request)
         if actor is None or not await _standing(admitted, actor):
             return JSONResponse({"code": "denied"}, status_code=403)
         channel = request.path_params["channel"]
         try:
             sub = await broker.subscribe(channel, actor.subject)
         except RealtimeError as error:
-            await note(actor, channel, error.code)
+            await _quiet(audit, actor, channel, error.code)
             status = _STATUS.get(error.code, 403)
             return JSONResponse({"code": error.code}, status_code=status)
-        await note(actor, channel, "ok")
+        try:
+            await _note(audit, actor, channel, "ok")
+        except Exception as error:
+            sub.close()
+            LOG.warning("realtime subscribe not recorded: %s", type(error).__name__)
+            return JSONResponse({"code": "audit_unavailable"}, status_code=503)
+        except BaseException:
+            sub.close()
+            raise
         return StreamingResponse(
             _frames(
                 request,
                 sub,
                 keepalive,
                 partial(_still, resolve, admitted, request, actor),
-                lambda: note(actor, channel, "revoked"),
+                partial(_quiet, audit, actor, channel, "revoked"),
             ),
             media_type="text/event-stream",
             headers={"cache-control": "no-store", "x-accel-buffering": "no"},
