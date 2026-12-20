@@ -194,6 +194,11 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
   `umf-codegen>=0.10.15,<0.11`; the `lintel` extra pins both exactly. CI builds the generated
   executor from the `umf-v0.10.15` source and no longer builds `umf_access` from source.
 
+## 0.1.0a4
+
+- Security hardening.
+- SQLite upgrades preserve existing schedule history.
+
 ## 0.1.0a3 - 2026-11-11
 
 First release from PyPI.
