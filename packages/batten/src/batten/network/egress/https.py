@@ -132,6 +132,7 @@ class HttpsTransport:
         timeout_ms: int,
         max_bytes: int,
     ) -> RawResponse:
+        failed = "egress_failed"
         try:
             return await asyncio.wait_for(
                 asyncio.get_running_loop().run_in_executor(
@@ -148,11 +149,16 @@ class HttpsTransport:
                 timeout_ms / 1000 + 1,
             )
         except TimeoutError:
-            del headers
-            raise EgressError("egress_limit") from None
+            failed = "egress_limit"
         except (OSError, http.client.HTTPException, ValueError):
+            failed = "egress_failed"
+        except EgressError as error:
+            failed = error.code
+        except BaseException:
             del headers
-            raise EgressError("egress_failed") from None
+            raise
+        del headers
+        raise EgressError(failed)
 
     def _send(
         self,

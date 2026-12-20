@@ -126,11 +126,17 @@ class Connection:
                 await self._observe(method, error.code, started)
             raise
         started = time.monotonic()
+        start_failed = False
         try:
             await self._observe(method, "started", started)
         except Exception:
-            raise EgressError("audit_unavailable", name) from None
-        return await self._send(method, target, sent, body, started)
+            start_failed = True
+        if start_failed:
+            del sent
+            raise EgressError("audit_unavailable", name)
+        sending = self._send(method, target, sent, body, started)
+        del sent
+        return await sending
 
     async def _prepare(
         self,
@@ -165,22 +171,27 @@ class Connection:
         outcome: int | str = "egress_failed"
         dispatched = False
         keep = False
+        pending = [sent]
+        del sent
         try:
             if self._spec.person_audience is not None:
                 # Recorded first: getting the token may itself call another service.
                 token = await self._person_token(self._spec.person_audience, started)
-                sent = {**sent, "Authorization": f"Bearer {token}"}
+                pending[0] = {**pending[0], "Authorization": f"Bearer {token}"}
+                del token
             timeout_ms = self._remaining(started)
             dispatched = True
-            raw = await self._transport.send(
+            call = self._transport.send(
                 host=self._spec.host,
                 method=method,
                 target=target,
-                headers=sent,
+                headers=pending[0],
                 body=body,
                 timeout_ms=timeout_ms,
                 max_bytes=self._bytes,
             )
+            pending.clear()
+            raw = await call
             outcome = self._check(raw)
             return Response(raw.status, dict(raw.headers), raw.body)
         except EgressError as error:
@@ -190,12 +201,15 @@ class Connection:
             outcome, keep = "cancelled", True
             raise
         finally:
+            pending.clear()
+            audit_failed = False
             try:
                 await self._observe(method, outcome, started)
             except Exception:
-                if not keep:
-                    lost = "audit_unavailable" if method == "GET" else "uncertain"
-                    raise EgressError(lost, self._spec.id) from None
+                audit_failed = True
+            if audit_failed and not keep:
+                lost = "audit_unavailable" if method == "GET" else "uncertain"
+                raise EgressError(lost, self._spec.id) from None
 
     def _check(self, raw: RawResponse) -> int | str:
         if raw.truncated or len(raw.body) > self._bytes:
@@ -207,6 +221,7 @@ class Connection:
         return raw.status
 
     def _same_host(self, location: str) -> bool:
+        location = location.strip(" \t")
         if not location or _has_unsafe_location_chars(location):
             return False
         try:
@@ -217,9 +232,11 @@ class Connection:
             if location.startswith("//"):
                 return False
             return ":" not in parts.path.split("/", 1)[0]
-        return parts.scheme == "https" and parts.netloc.lower() in (
-            self._spec.host,
-            f"{self._spec.host}:443",
+        if parts.scheme != "https":
+            return False
+        host, sep, port = parts.netloc.partition(":")
+        return host.lower() == self._spec.host and (
+            not sep or port.lstrip("0") == "443"
         )
 
     async def _headers(

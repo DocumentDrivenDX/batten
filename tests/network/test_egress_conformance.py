@@ -156,6 +156,52 @@ async def test_duplicate_wire_location_headers_are_refused():
         await connection(net, Resolver([PUBLIC])).request("GET", "/x")
 
 
+async def test_authenticated_duplicate_wire_location_never_leaks_secret_in_frames():
+    wire = (
+        b"HTTP/1.1 302 Found\r\n"
+        b"Location: https://evil.example.com/x\r\n"
+        b"Location: /next\r\n"
+        b"Content-Length: 0\r\n\r\n"
+    )
+    with pytest.raises(EgressError) as error:
+        await connection(Net(wire), Resolver([PUBLIC]), secret=True).request(
+            "GET", "/x"
+        )
+    assert error.value.code == "egress_refused"
+    assert error.value.__context__ is None
+    assert error.value.__cause__ is None
+    tb = error.value.__traceback__
+    while tb is not None:
+        if "packages/" in tb.tb_frame.f_code.co_filename:
+            assert TOKEN not in repr(tb.tb_frame.f_locals)
+        tb = tb.tb_next
+    shown = "".join(
+        traceback.TracebackException.from_exception(
+            error.value, capture_locals=True
+        ).format()
+    )
+    assert TOKEN not in shown
+
+    with pytest.raises(EgressError) as direct:
+        await transport(Net(wire), Resolver([PUBLIC])).send(
+            host=HOST,
+            method="GET",
+            target="/x",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            body=None,
+            timeout_ms=1000,
+            max_bytes=1024,
+        )
+    assert direct.value.code == "egress_refused"
+    assert direct.value.__context__ is None
+    assert direct.value.__cause__ is None
+    tb = direct.value.__traceback__
+    while tb is not None:
+        if "packages/" in tb.tb_frame.f_code.co_filename:
+            assert TOKEN not in repr(tb.tb_frame.f_locals)
+        tb = tb.tb_next
+
+
 @pytest.mark.parametrize(
     "bad_token", ["fabricated-secret\r\nX-Bad: 1", "fabricated-secret\u2603"]
 )
@@ -214,6 +260,8 @@ async def test_direct_https_transport_invalid_bearer_never_leaks(bad_header):
             max_bytes=1024,
         )
     assert error.value.code == "egress_failed"
+    assert error.value.__context__ is None
+    assert error.value.__cause__ is None
     tb = error.value.__traceback__
     lib_locals = []
     while tb is not None:
