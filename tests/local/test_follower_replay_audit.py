@@ -1,11 +1,14 @@
 """Followers that replay a session's history over HTTP, and Tether's audit records of their
 gates. The host is built and served but never opened, so no PostgreSQL.
 
-Each replayed event asks `read_session` up to four times: twice in Tether's follow loop and twice
-in the web API's snapshot before the frame is sent. Tether queues a record of every gate for the
-host's audit sink, up to 256 waiting. Batten throws away the records of a follower's allowed
-gates, because its own row for each event sent stands for them. But the queue fills before they
-reach the sink, and while it is full Tether drops whatever else it is given, too."""
+Tether queues a record of every gate for the host's audit sink, up to 256 waiting, and drops what
+else it is given while the queue is full (`dropped_full`). Batten throws away the records of a
+follower's allowed gates, because its own row for each event sent stands for them. Before Tether
+0.4.2 each replayed event asked `read_session` up to four times, twice in the follow loop and twice
+in the web API's snapshot before the frame, and three followers each replaying the 570 events of
+a session of 200 renames filled the queue. From 0.4.2 a replayed event on a session stream asks
+once, and batten's sink declines the record of that allowed gate before Tether queues it
+(`accepts_audit`), so a replay takes no slot at all."""
 
 from __future__ import annotations
 
@@ -13,7 +16,6 @@ import asyncio
 from pathlib import Path
 
 import httpx2 as httpx
-import pytest
 from _stream import serving
 from agent_support import Frames
 from test_local_realtime import runtime
@@ -40,12 +42,6 @@ async def replayed(port: int, cookie: str, session: str) -> str:
                 return seen
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=RuntimeError,
-    reason="Tether's audit queue fills with the records of a replay's gates and drops "
-    "records (dropped_full); the follower rows are intact",
-)
 async def test_followers_replaying_a_session_lose_no_audit_record(
     tmp_path: Path,
 ) -> None:
@@ -72,4 +68,9 @@ async def test_followers_replaying_a_session_lose_no_audit_record(
             f for f in frames.of("agent:authorization:unknown") if " event=" in f[3]
         ]
         assert len(rows) == sent  # one required row for each event sent, none lost
+        # The sink declines each follower's allowed gate before Tether queues it, so the
+        # replay takes no queue slot: what is queued is the session's creation, not the events.
+        stats = running._host.audit_stats
+        assert stats.declined >= sent
+        assert stats.enqueued < 20 and stats.dropped_full == 0
     # Leaving `agents` closes the runtime, which raises when Tether lost records.

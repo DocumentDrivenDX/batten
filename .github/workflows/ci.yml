@@ -59,7 +59,10 @@ jobs:
           uv run python scripts/check_versions.py
           uv run python scripts/check_tree_size.py
 
-  # Native PostgreSQL (pgserver), browser scenarios and the README quickstart.
+  # Native PostgreSQL (pgserver), browser scenarios and the README quickstart,
+  # split into parallel shards that each set up what they need. The two pytest
+  # shards hold the slow directories (tests/local and tests/hosted, about ten
+  # minutes each); the third runs graph, prepared-worker, browser and wheel steps.
   #
   # Two duplicate-run cuts, both covered elsewhere:
   #   * a push to main re-runs the very tree the pull_request job just tested
@@ -71,13 +74,25 @@ jobs:
   #     run ends red, so that anchor cannot fail silently.
   #   * the job-level condition also keeps releases (tag refs) and the nightly
   #     schedule running the full suite whatever event name they carry.
+  # Each shard classifies independently; on a documentation-only pull request
+  # all three shards finish within seconds and `check` still runs in full.
   native:
+    name: native (${{ matrix.shard }})
     if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
-    # Observed near-complete runs die at 30 minutes under contention (eight
-    # such kills last week, 240 minutes of work lost plus a manual re-run);
-    # 35 lets them finish instead of wasting the half-done work.
+    # Shards were observed dying right at completion at the 30-minute cap under
+    # contention (eight such kills last week, ~242 minutes of work lost with no
+    # signal and no re-run); 35 lets a slow shard finish instead of wasting it.
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: local
+            integration: tests/local
+          - shard: hosted
+            integration: tests/stores tests/permissions tests/notify tests/realtime tests/lab tests/hosted tests/relational tests/agent
+          - shard: graph-browser-wheels
     steps:
       - name: Classify documentation-only pull requests
         id: classify
@@ -141,27 +156,27 @@ jobs:
         with:
           node-version: '26.13.0'
       - name: Integration tests
-        if: steps.classify.outputs.skip-native != 'true'
-        run: uv run pytest tests/local tests/stores tests/permissions tests/notify tests/realtime tests/lab tests/hosted tests/relational tests/agent -m integration --require-lintel
+        if: matrix.integration && steps.classify.outputs.skip-native != 'true'
+        run: uv run pytest ${{ matrix.integration }} -m integration --require-lintel
       - name: Truss graph integration tests
-        if: steps.classify.outputs.skip-native != 'true'
+        if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: uv run pytest tests/graph -m integration
       - name: Prepared-worker integration tests
-        if: steps.classify.outputs.skip-native != 'true'
+        if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: uv run pytest tests/umf_postgres -m integration
-      - if: steps.classify.outputs.skip-native != 'true'
+      - if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Browser scenarios
-        if: steps.classify.outputs.skip-native != 'true'
+        if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: bun run test:native
       - name: Build wheels and run the README quickstart against them
-        if: steps.classify.outputs.skip-native != 'true'
+        if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: |
           uv run python scripts/build_dist.py
           python scripts/smoke_install.py dist
           python scripts/smoke_tether.py dist
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.classify.outputs.skip-native != 'true' }}
+        if: always() && matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         with:
           name: test-results
           path: .cache/browser-results.json

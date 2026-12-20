@@ -88,8 +88,16 @@ def _followed(kind: str, detail: Mapping[str, JsonValue]) -> bool:
     )
 
 
+def _kept(kind: str, detail: Mapping[str, JsonValue]) -> bool:
+    """Whether a record of Tether's becomes a frame. Every other record is thrown away: a kind
+    outside `KINDS` (context, attempt, receipt, effect, message, session-start and client-call
+    records), which batten has never written, and an allowed gate of a follower's stream, whose
+    row batten writes itself (`followed`)."""
+    return kind in KINDS and not _followed(kind, detail)
+
+
 class ObservationsAudit:
-    """`tether.client.AuditSink` over the host's required capture.
+    """`tether.client.SelectiveAuditSink` over the host's required capture.
 
     Tether delivers one record at a time and gives up on it after a time limit, so a slow
     `attributes` must not hold a delivery: the frame would be lost. Each frame is described in
@@ -122,12 +130,22 @@ class ObservationsAudit:
             return nullcontext()
         return audited(await described(self._attributes, call, self._seconds))
 
+    def accepts_audit(
+        self, *, context: AuditContext, kind: str, detail: Mapping[str, JsonValue]
+    ) -> bool:
+        """Tether asks before it queues a record: one `emit` would throw away is declined, so it
+        never takes one of Tether's `max_pending_events` slots. A follower replaying a session
+        asks a gate for each event, and those records filled the queue, which then dropped
+        records that had to be written. The answer is `emit`'s own rule, from the arguments."""
+        del context
+        return _kept(kind, detail)
+
     async def emit(
         self, *, context: AuditContext, kind: str, detail: dict[str, JsonValue]
     ) -> None:
-        operation = KINDS.get(kind)
-        if operation is None or _followed(kind, detail):
+        if not _kept(kind, detail):
             return
+        operation = KINDS[kind]
         spec = context.spec_id or "unknown"
         actor = HostActor(context.principal or context.actor)
         invocation = context.session_id or context.event_id
