@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol, cast
 
@@ -92,6 +93,9 @@ class NoSource:
         return None
 
 
+_SECRET_PURPOSE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+
+
 class SecretsAuthority:
     def __init__(self, gate: ScopeGate, scope: ExecutionScope, capture: Capture):
         self._gate, self._scope, self._capture = gate, scope, capture
@@ -107,9 +111,14 @@ class SecretsAuthority:
 
     async def observe(self, purpose: str, outcome: str) -> None:
         scope = self._scope
+        label = purpose if _SECRET_PURPOSE.fullmatch(purpose) else "-"
         await self._capture.capture(
-            scope.principal, f"secret:{purpose}", scope.request_id, outcome, False
+            scope.principal, f"secret:{label}", scope.request_id, outcome, False
         )
+
+
+_EGRESS_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+_EGRESS_MUTATIONS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 class EgressAudit:
@@ -120,12 +129,13 @@ class EgressAudit:
         self, connection: str, method: str, status: int | str, duration_ms: int
     ) -> None:
         scope = self._scope
+        verb = method if method in _EGRESS_METHODS else "-"
         await self._capture.capture(
             scope.principal,
             f"egress:{connection}",
             scope.request_id,
-            f"{method} {status}",
-            method != "GET",
+            f"{verb} {status}",
+            verb in _EGRESS_MUTATIONS,
         )
 
 

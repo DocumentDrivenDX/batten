@@ -132,6 +132,7 @@ class HttpsTransport:
         timeout_ms: int,
         max_bytes: int,
     ) -> RawResponse:
+        failed = "egress_failed"
         try:
             return await asyncio.wait_for(
                 asyncio.get_running_loop().run_in_executor(
@@ -148,9 +149,16 @@ class HttpsTransport:
                 timeout_ms / 1000 + 1,
             )
         except TimeoutError:
-            raise EgressError("egress_limit") from None
-        except (OSError, http.client.HTTPException):
-            raise EgressError("egress_failed") from None
+            failed = "egress_limit"
+        except EgressError as error:
+            failed = error.code
+        except Exception:
+            failed = "egress_failed"
+        except BaseException:
+            del headers
+            raise
+        del headers
+        raise EgressError(failed)
 
     def _send(
         self,
@@ -221,9 +229,15 @@ class HttpsTransport:
             data += chunk
         if expected is not None and len(data) <= max_bytes and len(data) != expected:
             raise OSError  # the server closed before the declared length
+        reply_headers = reply.getheaders()
+        if (
+            300 <= reply.status < 400
+            and sum(1 for key, _ in reply_headers if key.lower() == "location") > 1
+        ):
+            raise EgressError("egress_refused")
         return RawResponse(
             reply.status,
-            {key: value for key, value in reply.getheaders()},
+            {key: value for key, value in reply_headers},
             bytes(data[:max_bytes]),
             len(data) > max_bytes,
         )

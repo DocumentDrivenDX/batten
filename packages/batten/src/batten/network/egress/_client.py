@@ -8,6 +8,7 @@ import math
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import urlencode, urlsplit
@@ -17,6 +18,7 @@ from batten.secrets import Secrets, SecretsError
 
 from ._values import (
     FORBIDDEN_HEADERS,
+    METHODS,
     ConnectionSpec,
     EgressError,
     Response,
@@ -116,6 +118,38 @@ class Connection:
         headers: Mapping[str, str] | None = None,
     ) -> Response:
         name = self._spec.id
+        started = time.monotonic()
+        try:
+            target, body, sent = await self._prepare(method, path, query, json, headers)
+        except EgressError as error:
+            with suppress(Exception):
+                await self._observe(method, error.code, started)
+            raise
+        started = time.monotonic()
+        start_failed = False
+        try:
+            await self._observe(method, "started", started)
+        except Exception:
+            start_failed = True
+        except BaseException:
+            del sent
+            raise
+        if start_failed:
+            del sent
+            raise EgressError("audit_unavailable", name)
+        sending = self._send(method, target, sent, body, started)
+        del sent
+        return await sending
+
+    async def _prepare(
+        self,
+        method: str,
+        path: str,
+        query: Mapping[str, str] | None,
+        json: object,
+        headers: Mapping[str, str] | None,
+    ) -> tuple[str, bytes | None, dict[str, str]]:
+        name = self._spec.id
         if self._gate is not None and not self._gate():
             raise EgressError("permission_denied", name)
         if self._permit is not None and not await self._permit(
@@ -127,12 +161,7 @@ class Connection:
         target = _target(path, query, name)
         body = None if json is None else jsonlib.dumps(json).encode()
         sent = await self._headers(headers, body is not None)
-        started = time.monotonic()
-        try:
-            await self._observe(method, "started", started)
-        except Exception:
-            raise EgressError("audit_unavailable", name) from None
-        return await self._send(method, target, sent, body, started)
+        return target, body, sent
 
     async def _send(
         self,
@@ -143,50 +172,75 @@ class Connection:
         started: float,
     ) -> Response:
         outcome: int | str = "egress_failed"
-        cancelled = False
+        dispatched = False
+        keep = False
+        pending = [sent]
+        del sent
         try:
             if self._spec.person_audience is not None:
                 # Recorded first: getting the token may itself call another service.
                 token = await self._person_token(self._spec.person_audience, started)
-                sent = {**sent, "Authorization": f"Bearer {token}"}
-            raw = await self._transport.send(
+                pending[0] = {**pending[0], "Authorization": f"Bearer {token}"}
+                del token
+            timeout_ms = self._remaining(started)
+            dispatched = True
+            call = self._transport.send(
                 host=self._spec.host,
                 method=method,
                 target=target,
-                headers=sent,
+                headers=pending[0],
                 body=body,
-                timeout_ms=self._remaining(started),
+                timeout_ms=timeout_ms,
                 max_bytes=self._bytes,
             )
+            pending.clear()
+            raw = await call
             outcome = self._check(raw)
             return Response(raw.status, dict(raw.headers), raw.body)
         except EgressError as error:
-            outcome = error.code
+            outcome, keep = error.code, not dispatched
             raise
         except asyncio.CancelledError:
-            outcome, cancelled = "cancelled", True
+            outcome, keep = "cancelled", True
             raise
         finally:
+            pending.clear()
+            audit_failed = False
             try:
                 await self._observe(method, outcome, started)
             except Exception:
-                if not cancelled:
-                    lost = "audit_unavailable" if method == "GET" else "uncertain"
-                    raise EgressError(lost, self._spec.id) from None
+                audit_failed = True
+            if audit_failed and not keep:
+                lost = "audit_unavailable" if method == "GET" else "uncertain"
+                raise EgressError(lost, self._spec.id) from None
 
     def _check(self, raw: RawResponse) -> int | str:
         if raw.truncated or len(raw.body) > self._bytes:
             raise EgressError("egress_limit", self._spec.id)
-        location = {k.lower(): v for k, v in raw.headers.items()}.get("location")
-        if 300 <= raw.status < 400 and location and not self._same_host(location):
-            raise EgressError("egress_refused", self._spec.id)
+        if 300 <= raw.status < 400:
+            locations = [v for k, v in raw.headers.items() if k.lower() == "location"]
+            if len(locations) > 1 or any(not self._same_host(loc) for loc in locations):
+                raise EgressError("egress_refused", self._spec.id)
         return raw.status
 
     def _same_host(self, location: str) -> bool:
-        parts = urlsplit(location)
+        location = location.strip(" \t")
+        if not location or _has_unsafe_location_chars(location):
+            return False
+        try:
+            parts = urlsplit(location)
+        except ValueError:
+            return False
         if not parts.scheme and not parts.netloc:
-            return not location.startswith("//")
-        return parts.scheme == "https" and (parts.hostname or "") == self._spec.host
+            if location.startswith("//"):
+                return False
+            return ":" not in parts.path.split("/", 1)[0]
+        if parts.scheme != "https":
+            return False
+        host, sep, port = parts.netloc.partition(":")
+        return host.lower() == self._spec.host and (
+            not sep or port.lstrip("0") == "443"
+        )
 
     async def _headers(
         self, extra: Mapping[str, str] | None, has_body: bool
@@ -236,6 +290,7 @@ class Connection:
         if token is None:
             raise EgressError("permission_denied", self._spec.id)
         if not TOKEN.fullmatch(token):
+            del token
             raise EgressError("egress_failed", self._spec.id)
         return token
 
@@ -243,14 +298,31 @@ class Connection:
         if self._secrets is None:
             raise EgressError("egress_failed", self._spec.id)
         try:
-            return (await self._secrets.resolve(purpose)).reveal()
+            secret = await self._secrets.resolve(purpose)
         except SecretsError:
             raise EgressError("egress_failed", self._spec.id) from None
+        token = secret.reveal()
+        if not TOKEN.fullmatch(token):
+            del token, secret
+            raise EgressError("egress_failed", self._spec.id)
+        return token
 
     async def _observe(self, method: str, outcome: int | str, started: float) -> None:
         if self._authority is not None:
             elapsed = int((time.monotonic() - started) * 1000)
-            await self._authority.observe(self._spec.id, method, outcome, elapsed)
+            await self._authority.observe(
+                self._spec.id, _audit_method(method), outcome, elapsed
+            )
+
+
+def _audit_method(method: str) -> str:
+    return method if isinstance(method, str) and method in METHODS else "-"
+
+
+def _has_unsafe_location_chars(location: str) -> bool:
+    return "\\" in location or any(
+        ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in location
+    )
 
 
 def _target(path: str, query: Mapping[str, str] | None, name: str) -> str:
