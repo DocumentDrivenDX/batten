@@ -1,6 +1,6 @@
 # Batten services
 
-What Batten provides **today (0.1.0a3)**, what is designed, and how to ask for more.
+What Batten provides **today (0.1.0a4)**, what is designed, and how to ask for more.
 The machine-readable source of truth is [services.json](services.json), checked by
 `scripts/check_services.py` in `scripts/check.py`. This page explains it. Anything
 not built is also in [ROADMAP.md](../ROADMAP.md) and is not a claim of support.

@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "novirhyza-batten-local"
-version = "0.1.0a3"
+version = "0.1.0a4"
 description = "Batten local host: UMF/Weft tables on a pgserver PostgreSQL 18 cluster"
 requires-python = ">=3.11,<3.14"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]
 authors = [{name = "Synaptiq"}]
 dependencies = [
-  "novirhyza-batten==0.1.0a3",
+  "novirhyza-batten==0.1.0a4",
   "psycopg[binary]>=3.3.7,<4",
   "psycopg-pool>=3.2,<4",
   "pgserver-pg18>=18.7.0,<19",
@@ -24,9 +24,9 @@ otlp-grpc = ["grpcio>=1.80,<2", "opentelemetry-proto>=1.45,<2"]
 lakebase = ["databricks-sdk>=0.81.0"]
 authoring = ["umf-access>=0.10.21,<0.11", "umf-codegen>=0.10.21,<0.11", "umf-weft>=0.4.57,<0.5"]
 truss = ["umf-truss==0.0.58", "umf-weft==0.4.59"]
-lintel = ["novirhyza-batten-lintel==0.1.0a3", "lintel-api==0.1.0a8", "umf-access[generated]==0.10.21"]
-tether = ["novirhyza-batten-tether[postgres]==0.1.0a3"]
-serving = ["novirhyza-batten-tether[postgres,openai]==0.1.0a3", "databricks-sdk>=0.81.0"]
+lintel = ["novirhyza-batten-lintel==0.1.0a4", "lintel-api==0.1.0a8", "umf-access[generated]==0.10.21"]
+tether = ["novirhyza-batten-tether[postgres]==0.1.0a4"]
+serving = ["novirhyza-batten-tether[postgres,openai]==0.1.0a4", "databricks-sdk>=0.81.0"]
 
 [project.scripts]
 batten = "batten.hosting.local._cli:main"

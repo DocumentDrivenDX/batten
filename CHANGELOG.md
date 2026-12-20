@@ -3,7 +3,94 @@
 All distributions share one version and one `v*` tag. Versions before 0.1.0a3 were
 separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
-## Unreleased
+## 0.1.0a4
+
+### Application hosting and data
+
+- Run prepared `.bab` application bundles on local PostgreSQL or Databricks
+  with Lakebase. The local prepared host supports TypeScript hooks, multi-row
+  actions and transactional messages. Local `batten run --readmit` preserves
+  rows for compatible schema changes. Local Python hooks can look up people
+  and groups through `context.directory()` when the application declares it.
+- The standalone and embedded Databricks hosts serve UMF table operations,
+  Python hooks and declared jobs. `batten-databricks tables-prepare` builds
+  deployment bindings and migrations, and `tables-migrate` can install the
+  schema and add people to an existing installation. Failed table installs
+  roll back cleanly. Table listings pass through continuation cursors, and
+  updates or deletes that match no row report `no_row`.
+- Databricks deployments can map workspace groups to application roles.
+  Governed SQL supports named statements and a choice among operator-configured
+  warehouses. Operator commands cover permission approvals, store migrations
+  and platform assets.
+- Local and Databricks hosts support scoped uploads and downloads. Unity
+  Catalog Volumes support Files API 2.0 and 3.0 and can use host-assigned object
+  IDs. PostgreSQL-backed stores cover queues, topics, notifications, realtime,
+  vector search and service bindings. Vector collections also support keyword
+  search and extraction of passages from plain text and Markdown.
+- Graph applications can use the Truss PostgreSQL provider. Ontology
+  applications can bind an Arras HTTP provider. The local host includes a
+  Chromium provider for headless browser work.
+
+### Agents and operations
+
+- Tether 0.4.2 powers agent sessions locally and on Databricks, with durable
+  session storage, resource entitlements and a configurable turn history
+  limit. Session replay uses fewer database calls, streamed answers keep up
+  better with slow databases, and the Databricks Claude adapter works with
+  serving aliases.
+- Databricks can persist audit events and model spending limits across host
+  instances. OpenTelemetry export supports OTLP/HTTP and OTLP/gRPC. Capability
+  calls now record both a start and an outcome, which changes audit event
+  counts for consumers.
+- Shutdown drains open streams and closes providers even if one cleanup fails.
+  Hosts enforce a shared database connection limit, and jobs and operations
+  support configurable time limits.
+- The local supervisor runs the function declared by each schedule. With a
+  permission ledger bound, schedule operations and automatic firings check
+  the schedule's grant. SQLite upgrades preserve existing schedule history,
+  including duplicate historical entries.
+- Security hardening.
+
+### Upgrading and packaging
+
+- Approval Desk adds a read-only Relay/GraphQL view. Its updated model uses
+  an entitlements table for decisions. Run `init` in a new example data
+  directory. GraphQL integrations must pass schema bytes to `GraphqlExposure`
+  in place of `api_digest` and use the updated `x-lintel-api` value.
+- Await `Transfers.upload` and `Transfers.download`. Notification integrations
+  must switch from `Ledger` to the async `SendLedger` interface and move
+  limits to each channel binding. Graph integrations must adopt typed entity
+  references and the new change, receipt and pagination interfaces. The new
+  SQLite graph provider cannot open files from the previous graph schema.
+- Declare application roles in local host configuration and include an
+  `authorization` declaration on each prepared action before exporting and
+  re-admitting the bundle. Regenerate Databricks job definitions and update
+  existing jobs to run as their bound service principal. Regenerate
+  `umf.prepared-table-migrations/1` plans before applying them with this version.
+- Run `batten-databricks stores-migrate` before starting a host with an existing
+  PostgreSQL `vector` store. Startup requires the new `vector_items` schema.
+  For store extensions managed by the migration login, including pgvector,
+  the command grants execute to the stores runtime role and revokes execute
+  from `PUBLIC`. Grant execute explicitly to other roles that use those
+  extensions. UMF table installation requires compatible extension grants.
+  Use the `--platform-extension` option for a supported platform-owned
+  extension where appropriate.
+- Pass a `SpendStore` to `ModelBindingConfig.spend`. Replace `Spend.charge`
+  calls with `reserve` and `settle`. Token sources used by
+  `HostCredential.authorization` must return the bare token so the method can
+  add the `Bearer` scheme. `AgentRuntime.aclose()` returns `None` on success
+  and raises `RuntimeError` if turns or frames fail to finish or audit records
+  were lost.
+- Custom standalone Databricks entry points should call
+  `serve(app, port, app.state.drain)` so shutdown drains open event streams.
+- This version includes the D1, Lintel and Tether distributions alongside the
+  core, storage, local host and Approval Desk packages. The UMF toolchain
+  uses 0.10.21 in the workspace lock, the Truss extra pins `umf-truss` 0.0.58,
+  and `pgserver-pg18` 18.7.0 can be installed from PyPI. Installing the Lintel
+  adapter or local `lintel` extra requires a package source with
+  `lintel-api==0.1.0a8`.
+
+## Development log for 0.1.0a4
 
 - Followers replaying a session no longer take slots in Tether's audit queue. Batten's audit sink now answers Tether 0.4.2's `accepts_audit`, so Tether no longer queues a record the sink would throw away. Those are a follower's allowed `read_session` gates (Tether's reason `other`, from batten's `followed`), which batten's own row for each event sent stands for, and the kinds batten has never written: session start and settings, user and assistant messages, context, model attempt and receipt, effect and client-call records. Every record that becomes an `agent:*` frame is still queued: a turn's and a read's gates, every refusal, model and tool calls, approvals, and turn and session ends. The rows written are the same as before. Tether's `audit_stats` counts the declined records as `declined`.
 - Tether is 0.4.2. Followers that replay a session's history no longer lose agent audit records. Before, each replayed event asked `read_session` up to four times, and the records of those checks filled Tether's audit queue (256 waiting), so three followers each replaying the 570 events of a session (200 renames) dropped about 3,950 records, and a turn running at the same time could lose its own; closing the runtime then raised `agent audit records were lost: ... dropped_full=...`. Tether 0.4.2 asks once for each replayed event on a session stream and twice on an owner-wide stream, and the web API no longer takes a session snapshot before every frame, only when the stream opens, every `event_batch_limit` frames and at each heartbeat. **Changed:** a follower makes fewer allowed `read_session` checks; the one required audit row for each event sent is unchanged, and a refused check still stops the stream before the next frame. No migration is needed.
@@ -196,7 +283,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## 0.1.0a3 - 2026-11-11
 
-First release from PyPI.
+Introduced the PyPI release workflow.
 
 - One version for every distribution; one `v*` tag; tag-driven release workflow with
   trusted publishing to PyPI, a fresh-venv install smoke test and a GitHub Release.
