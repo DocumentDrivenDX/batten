@@ -89,23 +89,28 @@ class _Resolver:
         self._authority = authority
 
     async def resolve(self, purpose: str) -> Secret:
-        if purpose not in self._declared:
-            raise SecretsError("unknown_secret_purpose", purpose)
+        label = _audit_purpose(purpose)
         try:
+            if purpose not in self._declared:
+                raise SecretsError("unknown_secret_purpose", label)
             if self._authority is not None:
                 await self._authority.check(purpose)
-            value = await self._read(purpose)
+            secret = await self._read(purpose)
         except SecretsError as error:
             with suppress(Exception):
-                await self._observe(purpose, error.code)
+                await self._observe(label, error.code)
             raise
         try:
             await self._observe(purpose, "resolved")
         except Exception:
+            del secret
             raise SecretsError("audit_unavailable", purpose) from None
-        return Secret(purpose, value)
+        except BaseException:
+            del secret
+            raise
+        return secret
 
-    async def _read(self, purpose: str) -> str:
+    async def _read(self, purpose: str) -> Secret:
         key = self._bindings.get(purpose)
         if key is None:
             raise SecretsError("secret_unavailable", purpose)
@@ -118,11 +123,19 @@ class _Resolver:
             raise SecretsError("secret_unavailable", purpose) from None
         if value is None:
             raise SecretsError("secret_unavailable", purpose)
-        return value
+        return Secret(purpose, value)
 
     async def _observe(self, purpose: str, outcome: str) -> None:
         if self._authority is not None:
             await self._authority.observe(purpose, outcome)
+
+
+def _audit_purpose(purpose: str) -> str:
+    return (
+        purpose
+        if isinstance(purpose, str) and PURPOSE.fullmatch(purpose) is not None
+        else "-"
+    )
 
 
 def create_secrets(

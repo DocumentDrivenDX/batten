@@ -143,3 +143,28 @@ async def test_egress_audit_never_records_rejected_method_text():
     assert direct_capture.frames == [
         ("alice", "egress:crm", "req-1", "- method_not_allowed", False)
     ]
+
+
+async def test_secret_audit_records_undeclared_purpose_without_verbatim_text():
+    from batten.capabilities._authority import SecretsAuthority
+
+    caps, gate, capture, _ = build()
+    context = caps.context(scope())
+    with pytest.raises(SecretsError, match="unknown_secret_purpose"):
+        await context.secrets().resolve("other")
+    with pytest.raises(SecretsError, match="unknown_secret_purpose"):
+        await context.secrets().resolve("BAD /secret/value\r\n")
+    assert capture.frames == [
+        ("alice", "secret:other", "req-1", "unknown_secret_purpose", False),
+        ("alice", "secret:-", "req-1", "unknown_secret_purpose", False),
+    ]
+    assert "BAD" not in repr(capture.frames)
+    assert "secret/value" not in repr(capture.frames)
+
+    direct_capture = Capture()
+    await SecretsAuthority(gate, scope(), direct_capture).observe(
+        "BAD /secret\r\n", "unknown_secret_purpose"
+    )
+    assert direct_capture.frames == [
+        ("alice", "secret:-", "req-1", "unknown_secret_purpose", False)
+    ]
