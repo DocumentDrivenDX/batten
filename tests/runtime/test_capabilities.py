@@ -96,7 +96,10 @@ async def test_closed_scope_is_refused_before_any_effect():
     with pytest.raises(EgressError, match="permission_denied"):
         await context.egress().connection("crm").request("GET", "/x")
     assert transport.calls == []
-    assert [frame[3] for frame in capture.frames] == ["permission_denied"]
+    assert [frame[3] for frame in capture.frames] == [
+        "permission_denied",
+        "GET permission_denied",
+    ]
 
 
 def test_admission_refuses_what_the_binding_cannot_satisfy():

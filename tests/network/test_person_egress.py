@@ -94,6 +94,36 @@ async def test_nobody_signed_in_is_refused_and_nothing_is_sent() -> None:
     assert log == ["crm GET started", "crm GET permission_denied"]
 
 
+@pytest.mark.parametrize("method", ["GET", "POST"])
+async def test_missing_person_token_stays_refused_when_ending_audit_fails(
+    method: str,
+) -> None:
+    class FailingEndingAudit:
+        def __init__(self) -> None:
+            self.log: list[str] = []
+
+        async def observe(
+            self, connection: str, method: str, status: int | str, duration_ms: int
+        ) -> None:
+            if status == "started":
+                self.log.append(f"{connection} {method} {status}")
+                return
+            raise RuntimeError("capture is down")
+
+    service = Service()
+
+    async def nobody(audience: str, host: str) -> str | None:
+        return None
+
+    audit = FailingEndingAudit()
+    crm = connection(nobody, service, authority=audit)
+    with pytest.raises(EgressError) as refused:
+        await crm.request(method, "/leads")
+    assert refused.value.code == "permission_denied"
+    assert service.calls == []
+    assert audit.log == [f"crm {method} started"]
+
+
 async def test_a_failed_exchange_names_no_cause() -> None:
     service = Service()
 
