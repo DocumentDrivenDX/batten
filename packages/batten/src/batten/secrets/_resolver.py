@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -95,9 +96,13 @@ class _Resolver:
                 await self._authority.check(purpose)
             value = await self._read(purpose)
         except SecretsError as error:
-            await self._observe(purpose, error.code)
+            with suppress(Exception):
+                await self._observe(purpose, error.code)
             raise
-        await self._observe(purpose, "resolved")
+        try:
+            await self._observe(purpose, "resolved")
+        except Exception:
+            raise SecretsError("audit_unavailable", purpose) from None
         return Secret(purpose, value)
 
     async def _read(self, purpose: str) -> str:

@@ -1,5 +1,6 @@
 import copy
 import pickle
+import traceback
 from types import SimpleNamespace
 
 import pytest
@@ -102,6 +103,60 @@ async def test_missing_value_and_denied_actor():
     with pytest.raises(SecretsError, match="permission_denied"):
         await denied.resolve("crm-api")
     assert audit.events == [("crm-api", "secret_unavailable")]
+
+
+class FailingAudit:
+    def __init__(self, deny=False):
+        self.deny = deny
+
+    async def check(self, purpose):
+        if self.deny:
+            raise SecretsError("permission_denied", purpose)
+
+    async def observe(self, purpose, outcome):
+        raise RuntimeError("audit sink failed /internal/path")
+
+
+async def test_capture_failure_returns_audit_unavailable_without_secret():
+    secrets = create_secrets(
+        requirements(), {"crm-api": "crm"}, Memory({"crm": VALUE}), FailingAudit()
+    )
+    with pytest.raises(SecretsError) as error:
+        await secrets.resolve("crm-api")
+    assert error.value.code == "audit_unavailable"
+    assert error.value.purpose == "crm-api"
+    shown = "".join(traceback.format_exception(error.value))
+    assert VALUE not in str(error.value)
+    assert VALUE not in shown
+    assert "audit sink failed" not in shown
+    assert "/internal/path" not in shown
+
+
+async def test_refused_resolution_stays_refused_when_capture_fails():
+    source = Memory({"crm": VALUE})
+    denied = create_secrets(
+        requirements(), {"crm-api": "crm"}, source, FailingAudit(deny=True)
+    )
+    with pytest.raises(SecretsError) as error:
+        await denied.resolve("crm-api")
+    assert error.value.code == "permission_denied"
+    assert source.reads == []
+    assert VALUE not in "".join(traceback.format_exception(error.value))
+
+    missing = create_secrets(
+        requirements(), {"crm-api": "crm"}, Memory({}), FailingAudit()
+    )
+    with pytest.raises(SecretsError) as error:
+        await missing.resolve("crm-api")
+    assert error.value.code == "secret_unavailable"
+
+    failing = create_secrets(
+        requirements(), {"crm-api": "crm"}, Memory({}, fail=True), FailingAudit()
+    )
+    with pytest.raises(SecretsError) as error:
+        await failing.resolve("crm-api")
+    assert error.value.code == "secret_unavailable"
+    assert "vault" not in "".join(traceback.format_exception(error.value))
 
 
 def test_admission_refuses_missing_binding_and_unknown_binding():
