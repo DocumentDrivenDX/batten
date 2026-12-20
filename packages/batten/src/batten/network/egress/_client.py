@@ -131,6 +131,9 @@ class Connection:
             await self._observe(method, "started", started)
         except Exception:
             start_failed = True
+        except BaseException:
+            del sent
+            raise
         if start_failed:
             del sent
             raise EgressError("audit_unavailable", name)

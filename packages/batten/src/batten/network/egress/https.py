@@ -150,10 +150,10 @@ class HttpsTransport:
             )
         except TimeoutError:
             failed = "egress_limit"
-        except (OSError, http.client.HTTPException, ValueError):
-            failed = "egress_failed"
         except EgressError as error:
             failed = error.code
+        except Exception:
+            failed = "egress_failed"
         except BaseException:
             del headers
             raise
