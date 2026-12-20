@@ -67,7 +67,10 @@ the script again to install without it.
 
 ## Packages
 
-All distributions share one version and one `v*` release tag.
+All distributions share one version and one `v*` release tag. Each distribution
+publishes from its own job under its own `pypi-<project name>` environment, so
+failed publish jobs can be re-run after registering the next batch of PyPI
+trusted publishers without duplicating files (`.github/workflows/release.yml`).
 
 | PyPI name | Import | What it is |
 |---|---|---|
