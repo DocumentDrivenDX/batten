@@ -8,18 +8,18 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 ### Application hosting and data
 
 - Run prepared `.bab` application bundles on local PostgreSQL or Databricks
-  with Lakebase. Bundles support TypeScript hooks, multi-row actions and
-  transactional messages. Local `batten run --readmit` preserves rows for
-  compatible schema changes.
+  with Lakebase. The local prepared host supports TypeScript hooks, multi-row
+  actions and transactional messages. Local `batten run --readmit` preserves
+  rows for compatible schema changes. Local Python hooks can look up people
+  and groups through `context.directory()` when the application declares it.
 - The standalone and embedded Databricks hosts serve UMF table operations,
   Python hooks and declared jobs. `batten-databricks tables-prepare` builds
   deployment bindings and migrations, and `tables-migrate` can install the
   schema and add people to an existing installation. Failed table installs
   roll back cleanly. Table listings pass through continuation cursors, and
   updates or deletes that match no row report `no_row`.
-- Databricks deployments can map workspace groups to application roles, and
-  hooks can look up people and groups through the directory API. Governed
-  SQL supports named statements and a choice among operator-configured
+- Databricks deployments can map workspace groups to application roles.
+  Governed SQL supports named statements and a choice among operator-configured
   warehouses. Operator commands cover permission approvals, store migrations
   and platform assets.
 - Local and Databricks hosts support scoped uploads and downloads. Unity
@@ -44,8 +44,11 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
   counts for consumers.
 - Shutdown drains open streams and closes providers even if one cleanup fails.
   Hosts enforce a shared database connection limit, and jobs and operations
-  support configurable time limits. SQLite upgrades preserve existing schedule
-  history, including duplicate historical entries.
+  support configurable time limits.
+- The local supervisor runs the function declared by each schedule. With a
+  permission ledger bound, schedule operations and automatic firings check
+  the schedule's grant. SQLite upgrades preserve existing schedule history,
+  including duplicate historical entries.
 - Security hardening.
 
 ### Upgrading and packaging
@@ -61,11 +64,29 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
   SQLite graph provider cannot open files from the previous graph schema.
 - Declare application roles in local host configuration and include an
   `authorization` declaration on each prepared action before exporting and
-  re-admitting the bundle. Bind Databricks jobs to their service principal.
+  re-admitting the bundle. Regenerate Databricks job definitions and update
+  existing jobs to run as their bound service principal. Regenerate
+  `umf.prepared-table-migrations/1` plans before applying them with this version.
+- Run `batten-databricks stores-migrate` before starting a host with an existing
+  PostgreSQL `vector` store. Startup requires the new `vector_items` schema.
+  For store extensions managed by the migration login, including pgvector,
+  the command grants execute to the stores runtime role and revokes execute
+  from `PUBLIC`. Grant execute explicitly to other roles that use those
+  extensions. UMF table installation requires compatible extension grants.
+  Use the `--platform-extension` option for a supported platform-owned
+  extension where appropriate.
+- Pass a `SpendStore` to `ModelBindingConfig.spend`. Replace `Spend.charge`
+  calls with `reserve` and `settle`. Token sources used by
+  `HostCredential.authorization` must return the bare token so the method can
+  add the `Bearer` scheme. `AgentRuntime.aclose()` returns `None` on success
+  and raises `RuntimeError` if turns or frames fail to finish or audit records
+  were lost.
+- Custom standalone Databricks entry points should call
+  `serve(app, port, app.state.drain)` so shutdown drains open event streams.
 - This version includes the D1, Lintel and Tether distributions alongside the
   core, storage, local host and Approval Desk packages. The UMF toolchain
-  is pinned to 0.10.21, the Truss extra to `umf-truss` 0.0.58, and
-  `pgserver-pg18` 18.7.0 can be installed from PyPI. Installing the Lintel
+  uses 0.10.21 in the workspace lock, the Truss extra pins `umf-truss` 0.0.58,
+  and `pgserver-pg18` 18.7.0 can be installed from PyPI. Installing the Lintel
   adapter or local `lintel` extra requires a package source with
   `lintel-api==0.1.0a8`.
 
