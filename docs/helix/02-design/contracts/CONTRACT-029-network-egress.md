@@ -41,8 +41,10 @@ next request. Only HTTPS over the standard library is provided.
 
 The address rule: the host resolves an approved name once, and every answer must be a public
 unicast address. Private, loopback, link-local (cloud metadata included), CGNAT, unique-local,
-unspecified, multicast and reserved answers, and IPv4-mapped, 6to4, Teredo and NAT64 forms of
-them, are refused as `egress_refused` before any connection, and one bad answer refuses the
+unspecified, multicast and reserved answers, and IPv4-mapped, 6to4, Teredo and well-known
+NAT64 (`64:ff9b::/96`, plus local-use `64:ff9b:1::/48`) forms of them, are refused as
+`egress_refused` before any connection (site-specific NAT64 translation prefixes require
+deployment network controls), and one bad answer refuses the
 name. The socket goes to the checked address and TLS still verifies the certificate against
 the approved name, so a changed DNS answer between check and connect cannot be used. The
 refusal carries no address. The rule is on by default on every host. A local operator may set
