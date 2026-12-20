@@ -17,6 +17,8 @@ RESOLVER_CAP_MS = 800
 
 # Public-looking addresses the egress rule accepts but a render must still refuse.
 EXTRA_DENIED = (ipaddress.ip_network("168.63.129.16/32"),)
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+SIXTOFOUR = ipaddress.ip_network("2002::/16")
 
 
 class Resolver(Protocol):
@@ -40,9 +42,15 @@ class SystemResolver:
 
 
 def _inner(address: IPAddress) -> IPAddress:
-    """The IPv4 an IPv4-mapped IPv6 address carries, else the address itself."""
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+    """The IPv4 an IPv4-mapped, NAT64 or 6to4 IPv6 address carries, else the address itself."""
+    if not isinstance(address, ipaddress.IPv6Address):
+        return address
+    if address.ipv4_mapped is not None:
         return address.ipv4_mapped
+    if address in NAT64:
+        return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+    if address in SIXTOFOUR:
+        return ipaddress.IPv4Address((int(address) >> 80) & 0xFFFFFFFF)
     return address
 
 
