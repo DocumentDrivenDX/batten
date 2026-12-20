@@ -176,3 +176,84 @@ async def test_upgrading_existing_sqlite_db_without_schedule_key_index_deduplica
         now=clock(),
     )
     assert not created and existing.run_id == "old-run-1"
+
+
+def _seed_legacy(path: Path, rows: list[tuple[str, str, str, str]]) -> None:
+    db = sqlite3.connect(path)
+    try:
+        db.executescript(OLD_SCHEMA)
+        db.execute(
+            "INSERT INTO schedules (id, armed_at) VALUES (?, ?)",
+            ("nightly", T0.isoformat()),
+        )
+        db.executemany(
+            "INSERT INTO runs (run_id, job, run_key, state, created_at, started_at, "
+            "finished_at, origin, schedule, inputs) "
+            "VALUES (?, ?, ?, 'succeeded', ?, ?, ?, 'schedule', 'nightly', '{}')",
+            [(rid, job_id, key, at, at, at) for rid, job_id, key, at in rows],
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+async def test_upgrading_existing_sqlite_db_with_duplicate_schedule_firings_preserves_history(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "legacy-dups.sqlite3"
+    key = firing_key("nightly", T0 + timedelta(minutes=10))
+    first_at = (T0 + timedelta(minutes=10, seconds=5)).isoformat()
+    second_at = (T0 + timedelta(minutes=10, seconds=6)).isoformat()
+    _seed_legacy(
+        path,
+        [
+            ("old-run-1", "run-nightly", key, first_at),
+            ("old-run-2", "import", key, second_at),
+        ],
+    )
+
+    store = SqliteStore(path)
+    schedule = ScheduleSpec("nightly", "run-nightly", "*/10 * * * *", "UTC")
+    clock = Clock(T0 + timedelta(minutes=10, seconds=20))
+    runner = Trace()
+    supervisor = Supervisor(store, runner, (), [schedule], clock=clock)
+    await supervisor.tick()
+    await supervisor.drain()
+    assert runner.ran == []
+
+    retried = SqliteStore(path)
+    runs = await retried.schedule_runs("nightly", 10)
+    assert len(runs) == 2
+    assert {r.run_id for r in runs} == {"old-run-1", "old-run-2"}
+    assert [r.run_id for r in await store.runs("run-nightly", 10)] == ["old-run-1"]
+    assert [r.run_id for r in await store.runs("import", 10)] == ["old-run-2"]
+
+    existing, created = await store.insert_run(
+        JobSpec("schedule:nightly", "run-nightly"),
+        key,
+        {},
+        origin="schedule",
+        schedule="nightly",
+        started_by=None,
+        now=clock(),
+    )
+    assert not created and existing.run_id == "old-run-1"
+    assert len(await store.schedule_runs("nightly", 10)) == 2
+
+    clock.now = T0 + timedelta(minutes=20, seconds=5)
+    await supervisor.tick()
+    await supervisor.drain()
+    assert runner.ran == ["run-nightly"]
+    assert len(await store.schedule_runs("nightly", 10)) == 3
+
+    next_key = firing_key("nightly", T0 + timedelta(minutes=20))
+    check = sqlite3.connect(path)
+    try:
+        with pytest.raises(sqlite3.IntegrityError):
+            check.execute(
+                "INSERT INTO runs (run_id, job, run_key, state, created_at, origin, "
+                "schedule, inputs) VALUES (?, ?, ?, 'queued', ?, 'schedule', 'nightly', '{}')",
+                ("dup-new", "other-job", next_key, clock().isoformat()),
+            )
+    finally:
+        check.close()
