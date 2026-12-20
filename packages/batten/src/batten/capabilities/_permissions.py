@@ -29,6 +29,11 @@ GUARDED = {
     "directory": "directory/read",
 }
 SINGLE = frozenset({"graph", "ontology", "services"})
+_UNGRANTED = (
+    ["governed", "choose", "warehouse"],
+    ["governed", "warehouses"],
+    ["governed", "grants"],
+)
 _CODES = {
     "denied": "permission_denied",
     "revoked": "permission_revoked",
@@ -56,35 +61,32 @@ class PermissionGuard:
         keys: frozenset[str],
         functions: Mapping[str, str] | None = None,
         names: Mapping[str, str] | None = None,
+        schedules: Mapping[str, str] | None = None,
     ) -> None:
         self._live, self._keys = live, keys
         self._functions = dict(functions or {})
+        self._schedules = dict(schedules or {})
         self._names = dict(names or {})
+
+    def _run_as(self, head: str, parts: list[str]) -> str | None:
+        table = self._functions if head == "jobs" else self._schedules
+        function = table.get(parts[2]) if len(parts) > 2 else None
+        return None if function is None else f"jobs/run-as/{function}"
 
     def _key(self, operation: str) -> str | None:
         parts = operation.split(":")
-        if parts[0] == "jobs":
-            function = self._functions.get(parts[2]) if len(parts) > 2 else None
-            return None if function is None else f"jobs/run-as/{function}"
-        if parts[0] in SINGLE or parts[0] == "agent":
+        head = parts[0]
+        if head in ("jobs", "schedules"):
+            return self._run_as(head, parts)
+        if head in SINGLE or head == "agent":
             return self._single(parts)
         if parts[:2] == ["messaging", "stage"] and len(parts) == 3:
             return f"messaging/stage/{parts[2]}"  # staging in an action, apart from publish
         # A choice, the picker read and the grants report grant nothing. A source named
         # `warehouse` stays `governed/table/warehouse` and is not this operation.
-        ungranted = parts in (
-            ["governed", "choose", "warehouse"],
-            ["governed", "warehouses"],
-            ["governed", "grants"],
-        )
-        prefix = GUARDED.get(parts[0])
-        if parts[:2] == ["governed", "statement"]:
-            prefix = "governed/statement"  # the text is approved apart from its tables
-        if ungranted or prefix is None:
+        if parts in _UNGRANTED:
             return ""
-        if len(parts) > 2:
-            return f"{prefix}/{parts[2]}"
-        return None
+        return _guarded_key(parts)
 
     def _single(self, parts: list[str]) -> str | None:
         """Capabilities with one declared name: a graph's writes are asked for apart from
@@ -144,6 +146,15 @@ class PermissionGuard:
         return True
 
 
+def _guarded_key(parts: list[str]) -> str | None:
+    if len(parts) <= 2:
+        return None
+    if parts[:2] == ["governed", "statement"]:
+        return f"governed/statement/{parts[2]}"  # the text is approved apart from its tables
+    prefix = GUARDED.get(parts[0])
+    return None if prefix is None else f"{prefix}/{parts[2]}"
+
+
 def _agent_key(parts: list[str]) -> str | None:
     """`agent:session:<agent>` and `agent:tool:<agent>:<operation>` (CONTRACT-033)."""
     if len(parts) == 3 and parts[1] == "session":
@@ -179,8 +190,9 @@ class PermissionRuntime:
             self._guard = PermissionGuard(
                 live,
                 keys,
-                {x.id: x.function for x in (*declared.jobs, *declared.schedules)},
+                {x.id: x.function for x in declared.jobs},
                 guard_names(declared),
+                {x.id: x.function for x in declared.schedules},
             )
 
     def gate(self, gate: ScopeGate) -> ScopeGate:
@@ -208,7 +220,7 @@ class PermissionRuntime:
     async def job_access(self, schedule: ScheduleSpec) -> bool:
         """The supervisor's per-firing check: stop a schedule whose grant was revoked."""
         guard = self._guard
-        return guard is None or await guard.allowed(f"jobs:start:{schedule.id}")
+        return guard is None or await guard.allowed(f"schedules:fire:{schedule.id}")
 
     def egress(
         self, binding: EgressBinding | None, declared: Declared
