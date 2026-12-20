@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read # the native job lists its own pull request's files to skip documentation-only runs
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
@@ -62,10 +63,27 @@ jobs:
   # split into parallel shards that each set up what they need. The two pytest
   # shards hold the slow directories (tests/local and tests/hosted, about ten
   # minutes each); the third runs graph, prepared-worker, browser and wheel steps.
+  #
+  # Two duplicate-run cuts, both covered elsewhere:
+  #   * a push to main re-runs the very tree the pull_request job just tested
+  #     (GitHub checks out the merge preview), so the native suite stops here;
+  #     post-merge signal stays through `check`, the nightly schedule and
+  #     releases, and documentation-only pull requests skip it as well (the
+  #     classifier below; `check` still validates docs and services.json).
+  #     The `Nightly CI watch` workflow files an issue whenever a scheduled
+  #     run ends red, so that anchor cannot fail silently.
+  #   * the job-level condition also keeps releases (tag refs) and the nightly
+  #     schedule running the full suite whatever event name they carry.
+  # Each shard classifies independently; on a documentation-only pull request
+  # all three shards finish within seconds and `check` still runs in full.
   native:
     name: native (${{ matrix.shard }})
+    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Shards were observed dying right at completion at the 30-minute cap under
+    # contention (eight such kills last week, ~242 minutes of work lost with no
+    # signal and no re-run); 35 lets a slow shard finish instead of wasting it.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -76,45 +94,89 @@ jobs:
             integration: tests/stores tests/permissions tests/notify tests/realtime tests/lab tests/hosted tests/relational tests/agent
           - shard: graph-browser-wheels
     steps:
+      - name: Classify documentation-only pull requests
+        id: classify
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -uo pipefail
+          # Both ends of every rename and copy are listed, so moving a code
+          # file onto a docs/ or *.md path still surfaces its old name; the
+          # filename alone hid that. previous_filename is absent unless the
+          # entry renamed or copied.
+          files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR_NUMBER/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)' 2>/dev/null) || {
+            echo '::warning::could not list pull request files; running the native suite'
+            echo 'skip-native=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          # The REST files endpoint stops at 3000 files without erroring; at
+          # that size treat the listing as untrustworthy and run the suite.
+          if [ "$(printf '%s\n' "$files" | wc -l | tr -d ' ')" -ge 3000 ]; then
+            echo '::warning::file listing reached the 3000-file cap; running the native suite'
+            echo 'skip-native=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Anything outside docs/** and *.md needs the native suite; the root
+          # README drives scripts/smoke_install.py, so it counts as code too.
+          code_files=$(printf '%s\n' "$files" | grep -Ev '^docs/' | grep -Ev '\.md$' || true)
+          quickstart=$(printf '%s\n' "$files" | grep -Ex 'README\.md' || true)
+          if [ -z "$files" ] || [ -n "$code_files" ] || [ -n "$quickstart" ]; then
+            echo 'skip-native=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'skip-native=true' >> "$GITHUB_OUTPUT"
+            echo '::notice title=Native suite skipped::Documentation-only change; the full suite runs on every code pull request, the nightly schedule and releases.'
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.classify.outputs.skip-native != 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.classify.outputs.skip-native != 'true'
         with:
           python-version: '3.13'
       - uses: astral-sh/setup-uv@v6
+        if: steps.classify.outputs.skip-native != 'true'
       - uses: oven-sh/setup-bun@v2
+        if: steps.classify.outputs.skip-native != 'true'
         with:
           bun-version: 1.4.5
-      - run: uv sync --frozen --all-packages --python 3.13
-      - run: bun install --frozen-lockfile
+      - if: steps.classify.outputs.skip-native != 'true'
+        run: uv sync --frozen --all-packages --python 3.13
+      - if: steps.classify.outputs.skip-native != 'true'
+        run: bun install --frozen-lockfile
       - name: Build and install the approval desk
+        if: steps.classify.outputs.skip-native != 'true'
         run: uv run python scripts/prepare_approval.py --lintel
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.classify.outputs.skip-native != 'true'
         with:
           node-version: '26.13.0'
       - name: Integration tests
-        if: matrix.integration
+        if: matrix.integration && steps.classify.outputs.skip-native != 'true'
         run: uv run pytest ${{ matrix.integration }} -m integration --require-lintel
       - name: Truss graph integration tests
-        if: matrix.shard == 'graph-browser-wheels'
+        if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: uv run pytest tests/graph -m integration
       - name: Prepared-worker integration tests
-        if: matrix.shard == 'graph-browser-wheels'
+        if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: uv run pytest tests/umf_postgres -m integration
-      - if: matrix.shard == 'graph-browser-wheels'
+      - if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: node node_modules/playwright/cli.js install --with-deps chromium
       - name: Browser scenarios
-        if: matrix.shard == 'graph-browser-wheels'
+        if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: bun run test:native
       - name: Build wheels and run the README quickstart against them
-        if: matrix.shard == 'graph-browser-wheels'
+        if: matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         run: |
           uv run python scripts/build_dist.py
           python scripts/smoke_install.py dist
           python scripts/smoke_tether.py dist
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.shard == 'graph-browser-wheels'
+        if: always() && matrix.shard == 'graph-browser-wheels' && steps.classify.outputs.skip-native != 'true'
         with:
           name: test-results
           path: .cache/browser-results.json
