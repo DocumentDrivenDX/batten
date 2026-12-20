@@ -18,6 +18,7 @@ from batten.secrets import Secrets, SecretsError
 
 from ._values import (
     FORBIDDEN_HEADERS,
+    METHODS,
     ConnectionSpec,
     EgressError,
     Response,
@@ -162,60 +163,63 @@ class Connection:
         started: float,
     ) -> Response:
         outcome: int | str = "egress_failed"
-        cancelled = False
-        refused = False
+        dispatched = False
+        keep = False
         try:
             if self._spec.person_audience is not None:
                 # Recorded first: getting the token may itself call another service.
                 token = await self._person_token(self._spec.person_audience, started)
                 sent = {**sent, "Authorization": f"Bearer {token}"}
+            timeout_ms = self._remaining(started)
+            dispatched = True
             raw = await self._transport.send(
                 host=self._spec.host,
                 method=method,
                 target=target,
                 headers=sent,
                 body=body,
-                timeout_ms=self._remaining(started),
+                timeout_ms=timeout_ms,
                 max_bytes=self._bytes,
             )
             outcome = self._check(raw)
             return Response(raw.status, dict(raw.headers), raw.body)
         except EgressError as error:
-            outcome, refused = error.code, True
+            outcome, keep = error.code, not dispatched
             raise
         except asyncio.CancelledError:
-            outcome, cancelled = "cancelled", True
+            outcome, keep = "cancelled", True
             raise
         finally:
             try:
                 await self._observe(method, outcome, started)
             except Exception:
-                if not cancelled and not refused:
+                if not keep:
                     lost = "audit_unavailable" if method == "GET" else "uncertain"
                     raise EgressError(lost, self._spec.id) from None
 
     def _check(self, raw: RawResponse) -> int | str:
         if raw.truncated or len(raw.body) > self._bytes:
             raise EgressError("egress_limit", self._spec.id)
-        location = {k.lower(): v for k, v in raw.headers.items()}.get("location")
-        if 300 <= raw.status < 400 and location and not self._same_host(location):
-            raise EgressError("egress_refused", self._spec.id)
+        if 300 <= raw.status < 400:
+            locations = [v for k, v in raw.headers.items() if k.lower() == "location"]
+            if len(locations) > 1 or any(not self._same_host(loc) for loc in locations):
+                raise EgressError("egress_refused", self._spec.id)
         return raw.status
 
     def _same_host(self, location: str) -> bool:
+        if not location or _has_unsafe_location_chars(location):
+            return False
         try:
             parts = urlsplit(location)
-            port = parts.port
         except ValueError:
             return False
         if not parts.scheme and not parts.netloc:
-            return not location.lstrip().startswith("//")
-        if parts.username is not None or parts.password is not None:
-            return False
-        return (
-            parts.scheme == "https"
-            and (parts.hostname or "") == self._spec.host
-            and port in (None, 443)
+            if location.startswith("//"):
+                return False
+            return ":" not in parts.path.split("/", 1)[0]
+        return parts.scheme == "https" and parts.netloc.lower() in (
+            self._spec.host,
+            f"{self._spec.host}:443",
         )
 
     async def _headers(
@@ -266,6 +270,7 @@ class Connection:
         if token is None:
             raise EgressError("permission_denied", self._spec.id)
         if not TOKEN.fullmatch(token):
+            del token
             raise EgressError("egress_failed", self._spec.id)
         return token
 
@@ -273,14 +278,31 @@ class Connection:
         if self._secrets is None:
             raise EgressError("egress_failed", self._spec.id)
         try:
-            return (await self._secrets.resolve(purpose)).reveal()
+            secret = await self._secrets.resolve(purpose)
         except SecretsError:
             raise EgressError("egress_failed", self._spec.id) from None
+        token = secret.reveal()
+        if not TOKEN.fullmatch(token):
+            del token, secret
+            raise EgressError("egress_failed", self._spec.id)
+        return token
 
     async def _observe(self, method: str, outcome: int | str, started: float) -> None:
         if self._authority is not None:
             elapsed = int((time.monotonic() - started) * 1000)
-            await self._authority.observe(self._spec.id, method, outcome, elapsed)
+            await self._authority.observe(
+                self._spec.id, _audit_method(method), outcome, elapsed
+            )
+
+
+def _audit_method(method: str) -> str:
+    return method if isinstance(method, str) and method in METHODS else "-"
+
+
+def _has_unsafe_location_chars(location: str) -> bool:
+    return "\\" in location or any(
+        ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in location
+    )
 
 
 def _target(path: str, query: Mapping[str, str] | None, name: str) -> str:

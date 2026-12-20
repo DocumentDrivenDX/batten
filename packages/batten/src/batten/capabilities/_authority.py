@@ -112,6 +112,10 @@ class SecretsAuthority:
         )
 
 
+_EGRESS_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+_EGRESS_MUTATIONS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
 class EgressAudit:
     def __init__(self, scope: ExecutionScope, capture: Capture):
         self._scope, self._capture = scope, capture
@@ -120,12 +124,13 @@ class EgressAudit:
         self, connection: str, method: str, status: int | str, duration_ms: int
     ) -> None:
         scope = self._scope
+        verb = method if method in _EGRESS_METHODS else "-"
         await self._capture.capture(
             scope.principal,
             f"egress:{connection}",
             scope.request_id,
-            f"{method} {status}",
-            method != "GET",
+            f"{verb} {status}",
+            verb in _EGRESS_MUTATIONS,
         )
 
 

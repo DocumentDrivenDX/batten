@@ -1,3 +1,5 @@
+import traceback
+
 import pytest
 from batten.network.egress import (
     Caps,
@@ -190,6 +192,7 @@ async def test_unavailable_secret_is_an_egress_failure_without_a_request():
         ("http://api.example.com/x", True),
         ("https://api.example.com/next", False),
         ("https://api.example.com:443/next", False),
+        ("https://API.EXAMPLE.COM:443/next", False),
         ("https://api.example.com:8443/next", True),
         ("https://api.example.com:80/next", True),
         ("https://api.example.com:0/next", True),
@@ -201,7 +204,26 @@ async def test_unavailable_secret_is_an_egress_failure_without_a_request():
         ("https://@api.example.com/next", True),
         ("https://user@api.example.com:443/next", True),
         ("https://evil.example.com@api.example.com/next", True),
+        (r"\\evil.example.com/x", True),
+        (r"/\evil.example.com/x", True),
+        (r"\/evil.example.com/x", True),
+        ("\x01///evil.example.com/x", True),
+        (" ///evil.example.com/x", True),
+        ("https://api.example.com\t/next", True),
+        ("ht\ttps://api.example.com/next", True),
+        ("https://api.example.com:/next", True),
+        ("https://api.example.com:0443/next", True),
+        ("://evil.example.com/x", True),
+        ("1http://evil.example.com/x", True),
+        (":80/x", True),
+        ("", True),
         ("/next", False),
+        ("/a:b/c", False),
+        ("next/page", False),
+        ("./next", False),
+        ("../next", False),
+        ("?page=2", False),
+        ("#frag", False),
     ],
 )
 async def test_redirect_off_host_is_refused(location, refused):
@@ -212,6 +234,75 @@ async def test_redirect_off_host_is_refused(location, refused):
             await conn.request("GET", "/x")
     else:
         assert (await conn.request("GET", "/x")).status == 302
+
+
+async def test_duplicate_location_headers_are_refused():
+    raw = RawResponse(
+        302, {"Location": "https://evil.example.com/x", "location": "/next"}, b""
+    )
+    with pytest.raises(EgressError, match="egress_refused"):
+        await make(Fake(raw)).request("GET", "/x")
+
+
+@pytest.mark.parametrize(
+    ("conn_kw", "code"),
+    [({}, "method_not_allowed"), ({"gate": lambda: False}, "permission_denied")],
+)
+async def test_rejected_method_text_is_not_audited(conn_kw, code):
+    audit, fake = Audit(), Fake()
+    conn = make(fake, authority=audit, **conn_kw)
+    with pytest.raises(EgressError) as refused:
+        await conn.request("BAD /secret?tok=1\r\n", "/x")
+    assert refused.value.code == code
+    assert fake.calls == []
+    assert audit.events == [("crm", "-", code)]
+    assert "BAD" not in repr(audit.events) and "secret" not in repr(audit.events)
+
+
+@pytest.mark.parametrize(
+    "bad_token",
+    [
+        "fabricated-secret\r\nX-Injected: 1",
+        "fabricated secret",
+        "fabricated-secret\u2603",
+        "",
+    ],
+)
+async def test_invalid_bound_secret_never_leaks_in_errors(bad_token):
+    class BadSource:
+        async def read(self, key):
+            return bad_token
+
+    secrets = create_secrets(
+        parse_requirements([{"purpose": "crm-api", "description": "t"}]),
+        {"crm-api": "k"},
+        BadSource(),
+    )
+    audit, fake = Audit(), Fake()
+    conn = make(
+        fake,
+        spec(auth={"secret": {"purpose": "crm-api"}}),
+        secrets=secrets,
+        authority=audit,
+    )
+    with pytest.raises(EgressError) as refused:
+        await conn.request("GET", "/x")
+    assert refused.value.code == "egress_failed"
+    assert fake.calls == []
+    assert audit.events == [("crm", "GET", "egress_failed")]
+    tb = refused.value.__traceback__
+    lib_locals = []
+    while tb is not None:
+        if "packages/" in tb.tb_frame.f_code.co_filename:
+            lib_locals.append(repr(tb.tb_frame.f_locals))
+        tb = tb.tb_next
+    for text in (
+        str(refused.value),
+        "".join(traceback.format_exception(refused.value)),
+        "\n".join(lib_locals),
+        repr(audit.events),
+    ):
+        assert "fabricated-secret" not in text and "X-Injected" not in text
 
 
 class FailingAudit:
@@ -305,54 +396,35 @@ class RaisingTransport:
 
 
 @pytest.mark.parametrize(
-    ("method", "transport", "specs", "code"),
+    ("method", "expected"), [("GET", "audit_unavailable"), ("POST", "uncertain")]
+)
+@pytest.mark.parametrize(
+    ("transport", "specs"),
     [
-        (
-            "GET",
-            Fake(RawResponse(302, {"Location": "https://evil.example.com/x"}, b"")),
-            None,
-            "egress_refused",
-        ),
-        (
-            "POST",
-            Fake(RawResponse(302, {"Location": "https://evil.example.com/x"}, b"")),
-            None,
-            "egress_refused",
-        ),
-        (
-            "GET",
-            Fake(RawResponse(200, {}, b"x" * 11)),
-            spec(limits={"response_bytes": 10}),
-            "egress_limit",
-        ),
-        (
-            "GET",
-            RaisingTransport(EgressError("egress_refused")),
-            None,
-            "egress_refused",
-        ),
-        ("GET", RaisingTransport(EgressError("egress_failed")), None, "egress_failed"),
-        ("GET", Fake(RawResponse(200, {}, b"ok")), None, "audit_unavailable"),
-        ("POST", Fake(RawResponse(200, {}, b"ok")), None, "uncertain"),
+        (Fake(RawResponse(302, {"Location": "https://evil.example.com/x"}, b"")), None),
+        (Fake(RawResponse(200, {}, b"x" * 11)), spec(limits={"response_bytes": 10})),
+        (RaisingTransport(EgressError("egress_refused")), None),
+        (RaisingTransport(EgressError("egress_limit")), None),
+        (RaisingTransport(EgressError("egress_failed")), None),
+        (Fake(RawResponse(200, {}, b"ok")), None),
     ],
     ids=[
-        "get-redirect-refused",
-        "post-redirect-refused",
-        "get-oversize-limit",
-        "get-transport-refused",
-        "get-transport-failed",
-        "get-success-unrecorded",
-        "post-success-unrecorded",
+        "redirect-refused",
+        "oversize-limit",
+        "transport-refused",
+        "transport-limit",
+        "transport-failed",
+        "success",
     ],
 )
-async def test_post_start_refusals_keep_their_code_when_audit_fails(
-    method, transport, specs, code
+async def test_post_dispatch_unrecorded_endings_never_report_a_definite_outcome(
+    method, expected, transport, specs
 ):
     audit = FailingAudit(allow_started=True)
     conn = make(transport, specs, authority=audit)
     with pytest.raises(EgressError) as refused:
         await conn.request(method, "/x")
-    assert refused.value.code == code
+    assert refused.value.code == expected
     assert audit.events == [("crm", method, "started")]
 
 

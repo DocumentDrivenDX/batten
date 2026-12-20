@@ -121,3 +121,25 @@ async def test_no_declarations_means_nothing_is_reachable():
     with pytest.raises(EgressError, match="unknown_connection"):
         context.egress().connection("crm")
     assert parse_connections([]) == ()
+
+
+async def test_egress_audit_never_records_rejected_method_text():
+    from batten.capabilities._authority import EgressAudit
+
+    caps, _, capture, transport = build()
+    context = caps.context(scope())
+    with pytest.raises(EgressError, match="method_not_allowed"):
+        await context.egress().connection("crm").request("BAD /secret?tok=1\r\n", "/x")
+    assert transport.calls == []
+    assert capture.frames == [
+        ("alice", "egress:crm", "req-1", "- method_not_allowed", False)
+    ]
+    assert "BAD" not in repr(capture.frames) and "secret" not in repr(capture.frames)
+
+    direct_capture = Capture()
+    await EgressAudit(scope(), direct_capture).observe(
+        "crm", "BAD /secret\r\n", "method_not_allowed", 0
+    )
+    assert direct_capture.frames == [
+        ("alice", "egress:crm", "req-1", "- method_not_allowed", False)
+    ]

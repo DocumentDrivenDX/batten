@@ -235,6 +235,31 @@ async def test_the_token_is_not_asked_for_once_the_deadline_has_passed(
     assert asked == [] and service.calls == []
 
 
+async def test_pre_dispatch_deadline_stays_refused_when_ending_audit_fails(
+    clock: Clock,
+) -> None:
+    class FailingEndingSlowAudit(SlowAudit):
+        async def observe(
+            self, connection: str, method: str, status: int | str, duration_ms: int
+        ) -> None:
+            if status != "started":
+                raise RuntimeError("capture is down")
+            await super().observe(connection, method, status, duration_ms)
+
+    service = Service()
+
+    async def person(audience: str, host: str) -> str | None:
+        return TOKEN
+
+    audit = FailingEndingSlowAudit([], clock, 10.0)
+    crm = connection(person, service, authority=audit)
+    with pytest.raises(EgressError) as refused:
+        await crm.request("POST", "/")
+    assert refused.value.code == "egress_limit"
+    assert service.calls == []
+    assert audit.log == ["crm POST started"]
+
+
 async def test_the_exchange_gets_only_the_time_that_is_left(clock: Clock) -> None:
     """20 ms are left of ten seconds. The exchange never answers, so a full limit would
     reach the test's own five seconds."""

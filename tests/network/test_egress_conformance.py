@@ -5,6 +5,7 @@ sockets (`fake_net.py`). The same cases apply to every host that binds this tran
 
 import socket
 import time
+import traceback
 
 import pytest
 from batten.network.egress import Caps, EgressError, create_egress, parse_connections
@@ -141,6 +142,87 @@ async def test_redirects_are_not_followed_off_host_and_same_host_is_returned():
     net = Net(reply(302, b"", {"Location": "/elsewhere"}))
     got = await connection(net, Resolver([PUBLIC])).request("GET", "/x")
     assert got.status == 302 and len(net.connects) == 1
+
+
+async def test_duplicate_wire_location_headers_are_refused():
+    wire = (
+        b"HTTP/1.1 302 Found\r\n"
+        b"Location: https://evil.example.com/x\r\n"
+        b"Location: /next\r\n"
+        b"Content-Length: 0\r\n\r\n"
+    )
+    net = Net(wire)
+    with pytest.raises(EgressError, match="egress_refused"):
+        await connection(net, Resolver([PUBLIC])).request("GET", "/x")
+
+
+@pytest.mark.parametrize(
+    "bad_token", ["fabricated-secret\r\nX-Bad: 1", "fabricated-secret\u2603"]
+)
+async def test_invalid_bound_bearer_never_leaks_through_https_transport(bad_token):
+    class BadSource:
+        async def read(self, key):
+            return bad_token
+
+    net = Net()
+    secrets = create_secrets(
+        parse_requirements([{"purpose": "p", "description": "d"}]),
+        {"p": "k"},
+        BadSource(),
+    )
+    egress = create_egress(
+        parse_connections([
+            {
+                "id": "c",
+                "host": HOST,
+                "methods": ["GET"],
+                "auth": {"secret": {"purpose": "p"}},
+            }
+        ]),
+        transport(net, Resolver([PUBLIC])),
+        Caps(approved_hosts=HOSTS, secret_hosts={"p": HOSTS}),
+        secrets=secrets,
+    )
+    with pytest.raises(EgressError) as error:
+        await egress.connection("c").request("GET", "/x")
+    assert error.value.code == "egress_failed" and net.connects == []
+    tb = error.value.__traceback__
+    lib_locals = []
+    while tb is not None:
+        if "packages/" in tb.tb_frame.f_code.co_filename:
+            lib_locals.append(repr(tb.tb_frame.f_locals))
+        tb = tb.tb_next
+    formatted = "".join(traceback.format_exception(error.value))
+    for text in (str(error.value), formatted, "\n".join(lib_locals)):
+        assert "fabricated-secret" not in text and "X-Bad" not in text
+
+
+@pytest.mark.parametrize(
+    "bad_header",
+    ["Bearer fabricated-secret\r\nX-Bad: 1", "Bearer fabricated-secret\u2603"],
+)
+async def test_direct_https_transport_invalid_bearer_never_leaks(bad_header):
+    net = Net()
+    with pytest.raises(EgressError) as error:
+        await transport(net, Resolver([PUBLIC])).send(
+            host=HOST,
+            method="GET",
+            target="/x",
+            headers={"Authorization": bad_header},
+            body=None,
+            timeout_ms=1000,
+            max_bytes=1024,
+        )
+    assert error.value.code == "egress_failed"
+    tb = error.value.__traceback__
+    lib_locals = []
+    while tb is not None:
+        if "packages/" in tb.tb_frame.f_code.co_filename:
+            lib_locals.append(repr(tb.tb_frame.f_locals))
+        tb = tb.tb_next
+    formatted = "".join(traceback.format_exception(error.value))
+    for text in (str(error.value), formatted, "\n".join(lib_locals)):
+        assert "fabricated-secret" not in text and "X-Bad" not in text
 
 
 async def test_an_oversize_body_is_egress_limit_and_reads_stop_at_the_cap():
