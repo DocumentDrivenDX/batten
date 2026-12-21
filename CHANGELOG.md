@@ -49,6 +49,12 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
   permission ledger bound, schedule operations and automatic firings check
   the schedule's grant. SQLite upgrades preserve existing schedule history,
   including duplicate historical entries.
+- Fixed: a schedule with `catch_up: latest` that had been armed or idle for a
+  long time now fires the current slot on the first tick. Before, it walked
+  every missed slot one at a time up to a 100,000-step cap, so a schedule
+  armed more than about 69 days ago fired a stale slot first and blocked the
+  host loop for up to two minutes (CONTRACT-020 rule 2). It now bisects the
+  timeline between the last firing and now; `none` is unchanged.
 - Security hardening.
 
 ### Upgrading and packaging

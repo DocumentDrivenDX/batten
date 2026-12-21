@@ -11,7 +11,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
-from ._cron import Recurrence, recurrence
+from ._cron import MIN_PERIOD, Recurrence, recurrence
 from ._store import Clock, Executor, ScheduleState, Store
 from ._values import JobsError, JobSpec, RunRecord, ScheduleSpec
 
@@ -24,6 +24,30 @@ def firing_key(schedule: str, at: datetime) -> str:
     return f"schedule:{schedule}:{at.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}"
 
 
+def _latest_firing(
+    rule: Recurrence, cursor: datetime, now: datetime
+) -> datetime | None:
+    """The most recent firing in `(cursor, now]`, found by bisecting the timeline instead
+    of walking every slot. Firings are at least `MIN_PERIOD` apart, so halving the span
+    between `lo` (a firing exists after it) and `hi` (none after it, up to `now`) isolates
+    the last firing in a logarithmic number of probes, however long the schedule has been
+    armed."""
+    first = rule.next_after(cursor)
+    if first is None or first > now:
+        return None
+    lo, hi = cursor, now  # a firing follows `lo`; none follows `hi` before `now`
+    span = hi - lo
+    while span > MIN_PERIOD:
+        probe = lo + span / 2
+        following = rule.next_after(probe)
+        if following is not None and following <= now:
+            lo = probe
+        else:
+            hi = probe
+        span = hi - lo
+    return rule.next_after(lo)
+
+
 def due_firings(
     rule: Recurrence,
     catch_up: str,
@@ -34,8 +58,10 @@ def due_firings(
     """Firings in `(max(armed, last), now]` that policy allows: `none` keeps only those
     within a grace period of `now`; `latest` keeps the single most recent."""
     cursor = armed if last is None else max(armed, last)
-    if catch_up != "latest":
-        cursor = max(cursor, now - GRACE - timedelta(seconds=1))
+    if catch_up == "latest":
+        latest = _latest_firing(rule, cursor, now)
+        return [] if latest is None else [latest]
+    cursor = max(cursor, now - GRACE - timedelta(seconds=1))
     due: list[datetime] = []
     for _ in range(MAX_STEPS):
         following = rule.next_after(cursor)
