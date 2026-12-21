@@ -62,6 +62,7 @@ class Session:
     receipt: WriteReceipt | None = None
     manifest: tuple[tuple[int, str], ...] = ()
     busy: set[int] = field(default_factory=set)
+    completion_lost: bool = False  # complete() lost its answer; the outcome is unknown
 
 
 def _stamp(epoch: float) -> str:
@@ -372,7 +373,15 @@ class Uploads:
                 session.key,
             )
         except StorageError as error:
-            session.state = "unknown" if error.effect == "unknown" else "open"
+            session.completion_lost = error.effect == "unknown"
+            session.state = "unknown" if session.completion_lost else "open"
+            raise
+        except BaseException:
+            # A cancellation or a spent deadline may reach the call before the service
+            # saw it: only a started request counts as unknown, otherwise open again.
+            begun = CURRENT.get()
+            session.completion_lost = begun is not None and begun.effect == "unknown"
+            session.state = "unknown" if session.completion_lost else "open"
             raise
         info = ObjectInfo(session.key, total, None, mint(session.key, tag), "content")
         session.receipt = WriteReceipt(info)
@@ -383,15 +392,13 @@ class Uploads:
 
     async def abort(self, scope: Scope, upload: UploadRef) -> AbortReceipt:
         session = self.find(scope, upload)
+        api = await scope.resolve()
         if session.state == "complete":
             return AbortReceipt("already_complete")
         if session.state in {"aborted", "expired"}:
             return AbortReceipt("already_aborted")
-        if session.state in {"completing", "unknown"}:
-            return AbortReceipt("unknown")  # the completion may yet land
-        api = await scope.resolve()
-        if session.state in {"completing", "unknown"}:
-            return AbortReceipt("unknown")
+        if session.state == "completing" or session.completion_lost:
+            return AbortReceipt("unknown")  # a completion may yet land; never race it
         session.state = "aborting"
         try:
             gone = await native_abort(scope, api, session.path, session.upload_id)
