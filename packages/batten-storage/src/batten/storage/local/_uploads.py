@@ -78,6 +78,7 @@ class Uploads:
 
     async def status(self, scope: Scope, upload: UploadRef) -> UploadInfo:
         value = await self._get(scope, upload, True)
+        await worker(self.state.settle, upload, value)
         return self.state.info(upload, value)
 
     async def write_part(
@@ -134,6 +135,7 @@ class Uploads:
     ) -> JSONMap:
         with self.fs.locked():
             value = self.state.read(upload, identity)
+            self.state.settle(upload, value)
             manifest = [asdict(p) for p in parts]
             if value["state"] == "complete" and value["manifest"] == manifest:
                 return value
@@ -192,22 +194,23 @@ class Uploads:
                 raise StorageError("io_failure")
             return previous
         digest = Digest(**value["digest"]) if value["digest"] else None
-        try:
-            completed = await self.transfers.write(
-                scope,
-                value["key"],
-                self._source(value, parts),
-                condition(value["condition"]),
-                digest,
-                attempt,
-            )
-            value["state"], value["receipt"] = "complete", asdict(completed)
-            await worker(self.state.save, upload, value)
-            return completed
-        except BaseException:
-            value["state"] = "unknown" if attempt.effect == "unknown" else "open"
-            await worker(self.state.save, upload, value)
-            raise
+        with self.fs.session_lock(upload.id, True):
+            try:
+                completed = await self.transfers.write(
+                    scope,
+                    value["key"],
+                    self._source(value, parts),
+                    condition(value["condition"]),
+                    digest,
+                    attempt,
+                )
+                value["state"], value["receipt"] = "complete", asdict(completed)
+                await worker(self.state.save, upload, value)
+                return completed
+            except BaseException:
+                value["state"] = "unknown" if attempt.effect == "unknown" else "open"
+                await worker(self.state.save, upload, value)
+                raise
 
     def _abort(
         self, upload: UploadRef, identity: str, attempt: Attempt
@@ -221,6 +224,7 @@ class Uploads:
                 "unknown": "unknown",
             }
             if value["state"] in outcomes:
+                self.state.settle(upload, value)
                 return AbortReceipt(outcomes[value["state"]])
             value["state"] = "aborting"
             self.state.save(upload, value)

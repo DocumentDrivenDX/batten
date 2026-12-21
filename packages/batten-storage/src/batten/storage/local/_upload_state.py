@@ -80,6 +80,15 @@ class UploadState:
             value["state"] = "expired"
         return value
 
+    def settle(self, upload: UploadRef, value: JSONMap) -> None:
+        """Record `unknown` when a `completing` session has no live completer."""
+        if value["state"] != "completing":
+            return
+        with self.fs.session_lock(upload.id, False) as acquired:
+            if acquired:
+                value["state"] = "unknown"
+                self.save(upload, value)
+
     def save(self, upload: UploadRef, value: JSONMap) -> None:
         save(
             self.fs.uploads,
@@ -172,6 +181,8 @@ class UploadState:
                 with contextlib.suppress(FileNotFoundError):
                     os.unlink(identifier(pending), dir_fd=self.fs.blobs)
             os.unlink(upload, dir_fd=self.fs.uploads)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink("l" + identifier(upload), dir_fd=self.fs.uploads)
             sessions.remove(upload)
 
     def info(self, upload: UploadRef, value: JSONMap) -> UploadInfo:

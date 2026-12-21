@@ -2,9 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
+import multiprocessing
+import os
+from multiprocessing.connection import Connection
+from pathlib import Path
+
 import pytest
-from batten.storage import Any, Matches, StorageError
-from batten.storage.local import LocalProvider, create_store
+from batten.storage import (
+    Any,
+    Limits,
+    Matches,
+    PartReceipt,
+    StorageError,
+    UploadRef,
+)
+from batten.storage.local import LocalProvider, create_store, initialize
+from batten.storage.local._filesystem import JSONMap
+from batten.storage.local._upload_state import UploadState
 from conftest import Grant
 
 
@@ -87,3 +102,60 @@ async def test_upload_manifest_completion_and_reattachment(
     receipt = await rebound.complete_upload(session.upload, [current])
     assert receipt.info.size_bytes == 7
     await restarted.aclose()
+
+
+def crash_during_publish(root: Path, limits: Limits, connection: Connection) -> None:
+    """Fork target: stage a part, publish, then die before saving the receipt."""
+    real_save = UploadState.save
+
+    def save(self: UploadState, upload: UploadRef, value: JSONMap) -> None:
+        if value["state"] == "complete":
+            os._exit(0)
+        real_save(self, upload, value)
+
+    async def run() -> None:
+        provider = create_store(root, limits)
+        await provider.prepare()
+        store = provider.bind(Grant())
+        upload = await store.begin_upload("crashed-completion")
+        receipt = await store.write_part(upload.upload, 1, b"fabricated")
+        connection.send((
+            upload.upload.id,
+            receipt.part_number,
+            receipt.size_bytes,
+            receipt.token,
+        ))
+        UploadState.save = save
+        await store.complete_upload(upload.upload, [receipt])
+
+    asyncio.run(run())
+
+
+async def test_a_crashed_completer_settles_to_unknown(
+    tmp_path: Path, limits: Limits
+) -> None:
+    root = tmp_path / "objects"
+    await initialize(root)
+    context = multiprocessing.get_context("fork")
+    parent, child = context.Pipe()
+    process = context.Process(target=crash_during_publish, args=(root, limits, child))
+    process.start()
+    child.close()
+    assert parent.poll(30), "the crashing completer never staged its part"
+    upload_id, number, size, token = parent.recv()
+    parent.close()
+    process.join(30)
+    assert not process.is_alive()
+
+    provider = create_store(root, limits)
+    await provider.prepare()
+    store = provider.bind(Grant())
+    upload = UploadRef(upload_id)
+    receipt = PartReceipt(upload, number, size, token, None)
+    assert (await store.stat("crashed-completion")).size_bytes == size
+    assert (await store.upload_status(upload)).state == "unknown"
+    assert (await store.upload_status(upload)).state == "unknown"
+    with pytest.raises(StorageError, match="upload_conflict"):
+        await store.complete_upload(upload, [receipt])
+    assert (await store.abort_upload(upload)).outcome == "unknown"
+    await provider.aclose()

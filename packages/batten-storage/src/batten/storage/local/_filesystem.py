@@ -182,6 +182,31 @@ class Filesystem:
             os.close(fd)
 
     @contextlib.contextmanager
+    def session_lock(self, upload: str, blocking: bool) -> Generator[bool]:
+        """Per-session completion lock; yields False when another holder is live."""
+        if fcntl is None:
+            raise StorageError("unsupported")
+        fd = regular(self.uploads, "l" + identifier(upload), os.O_RDWR | os.O_CREAT)
+        acquired = False
+        try:
+            deadline = time.monotonic() + self.limits.operation_timeout_ms / 1000
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    acquired = True
+                    break
+                except BlockingIOError:
+                    if not blocking:
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise StorageError("timeout") from None
+                    threading.Event().wait(remaining / self.limits.max_retry_attempts)
+            yield acquired
+        finally:
+            os.close(fd)
+
+    @contextlib.contextmanager
     def parent(self, key: str, create: bool = False) -> Generator[tuple[int, str]]:
         parts = keys(key, self.limits)
         fd = os.dup(self.objects)
