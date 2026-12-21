@@ -317,7 +317,7 @@ def owner(name: str) -> str:
     if name == "examples.embedded-host.app":
         return "app.embedded"
     if not name.startswith("batten."):
-        if name.startswith(("scripts.", "tests.", "docs.helix.site.")):
+        if name.startswith(("scripts.", "tests.", "docs.helix.site.", "skills.")):
             return "tools"
         raise ValueError(f"unclassified source: {name}")
     candidates = [

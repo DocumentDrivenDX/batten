@@ -25,6 +25,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - uses: extractions/setup-just@v4
       - uses: astral-sh/setup-uv@v6
       - uses: oven-sh/setup-bun@v2
         with:
@@ -52,6 +54,15 @@ jobs:
           uv pip install --python .venv/bin/python .cache/generated-wheels/*.whl
       - name: Boundaries, lint, types and unit tests
         run: uv run --no-sync python scripts/check.py
+      - name: Comment and suppression contract
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            echo "No diff base for this event; skipping the comment check."
+            exit 0
+          fi
+          just check-comments "$BASE"
       - name: Prepared D1 Relay conformance
         run: uv run --no-sync pytest tests/d1/test_d1_lintel.py
       - name: Version consistency and tree size guard
