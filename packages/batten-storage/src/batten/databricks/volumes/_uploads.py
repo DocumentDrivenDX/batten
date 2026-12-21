@@ -61,7 +61,7 @@ class Session:
     unreconciled: set[int] = field(default_factory=set)
     receipt: WriteReceipt | None = None
     manifest: tuple[tuple[int, str], ...] = ()
-    inflight: int = 0
+    busy: set[int] = field(default_factory=set)
 
 
 def _stamp(epoch: float) -> str:
@@ -265,26 +265,30 @@ class Uploads:
     ) -> PartReceipt:
         limits = self.core.limits
         session = self.find(scope, upload)
-        api = await scope.resolve()
-        await self.usable(scope, api, session)
+        if session.state != "open":
+            raise StorageError("upload_invalid")
         if not 1 <= number <= limits.max_parts:
             raise StorageError("invalid_request")
-        if session.inflight >= limits.max_parallel_parts:
+        if number in session.busy:
+            raise StorageError("upload_conflict")
+        if len(session.busy) >= limits.max_parallel_parts:
             raise StorageError("limit_exceeded")
-        body = Source(source)
-        data = await body.take(limits.max_part_bytes + 1)
-        if not data or len(data) > limits.max_part_bytes:
-            raise StorageError("limit_exceeded" if data else "invalid_request")
-        verified = check_digest(data, expected)
-        session.inflight += 1
-        session.unreconciled.add(number)
+        session.busy.add(number)  # claimed before any await; one writer per part number
         try:
+            api = await scope.resolve()
+            await self.usable(scope, api, session)  # the state may have changed
+            body = Source(source)
+            data = await body.take(limits.max_part_bytes + 1)
+            if not data or len(data) > limits.max_part_bytes:
+                raise StorageError("limit_exceeded" if data else "invalid_request")
+            verified = check_digest(data, expected)
+            session.unreconciled.add(number)
             tag = await native_part(
                 scope, api, session.path, session.upload_id, number, data
             )
+            session.unreconciled.discard(number)
         finally:
-            session.inflight -= 1
-        session.unreconciled.discard(number)
+            session.busy.discard(number)
         digest = verified.digest if verified else None
         part = Part(number, len(data), tag, token(session.id, number, tag), digest)
         session.parts[number] = part
