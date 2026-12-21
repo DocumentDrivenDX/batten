@@ -11,7 +11,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
-from ._cron import MIN_PERIOD, Recurrence, recurrence
+from ._cron import Recurrence, recurrence
 from ._store import Clock, Executor, ScheduleState, Store
 from ._values import JobsError, JobSpec, RunRecord, ScheduleSpec
 
@@ -28,16 +28,17 @@ def _latest_firing(
     rule: Recurrence, cursor: datetime, now: datetime
 ) -> datetime | None:
     """The most recent firing in `(cursor, now]`, found by bisecting the timeline instead
-    of walking every slot. Firings are at least `MIN_PERIOD` apart, so halving the span
-    between `lo` (a firing exists after it) and `hi` (none after it, up to `now`) isolates
-    the last firing in a logarithmic number of probes, however long the schedule has been
-    armed."""
+    of walking every slot. `next_after` is monotonic, so halving the span between `lo`
+    (a firing exists after it) and `hi` (no firing after it before `now`) isolates that
+    last firing in a logarithmic number of probes, however long the schedule has been
+    armed; a final short sweep collects whatever fires remain in the closing span, which
+    a timezone transition can place less than a minute apart."""
     first = rule.next_after(cursor)
     if first is None or first > now:
         return None
     lo, hi = cursor, now  # a firing follows `lo`; none follows `hi` before `now`
     span = hi - lo
-    while span > MIN_PERIOD:
+    while span > timedelta(seconds=1):
         probe = lo + span / 2
         following = rule.next_after(probe)
         if following is not None and following <= now:
@@ -45,7 +46,12 @@ def _latest_firing(
         else:
             hi = probe
         span = hi - lo
-    return rule.next_after(lo)
+    latest = None
+    following = rule.next_after(lo)
+    while following is not None and following <= now:
+        latest = following
+        following = rule.next_after(following)
+    return latest
 
 
 def due_firings(
@@ -69,8 +75,6 @@ def due_firings(
             break
         due.append(following)
         cursor = following
-    if catch_up == "latest":
-        return due[-1:]
     return [at for at in due if now - at <= GRACE]
 
 

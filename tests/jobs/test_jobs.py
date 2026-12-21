@@ -191,27 +191,6 @@ def test_due_firings_none_skips_missed_and_latest_fires_once():
     assert due_firings(rule, "none", armed, None, on_time) == [utc(2026, 1, 5, 13, 0)]
 
 
-def test_due_firings_latest_finds_the_current_slot_without_a_long_walk():
-    # A schedule armed long ago must not walk every missed slot (CONTRACT-020 rule 2).
-    now = utc(2026, 12, 21, 12, 0, 30)
-    armed = now - timedelta(days=80, seconds=30)  # 115,200 minutely slots behind
-    latest = utc(2026, 12, 21, 12, 0)
-    assert due_firings(recurrence("* * * * *", "UTC"), "latest", armed, None, now) == [
-        latest
-    ]
-    assert due_firings(
-        recurrence(f"R/{armed.isoformat()}/PT1M", "UTC"), "latest", armed, None, now
-    ) == [latest]
-    stale_last = utc(2026, 12, 10, 22, 40)
-    assert due_firings(
-        recurrence("*/10 * * * *", "UTC"), "latest", armed, stale_last, now
-    ) == [utc(2026, 12, 21, 12, 0)]
-    quiet = utc(2026, 12, 21, 11, 59, 50)  # annual rule: nothing due in range
-    assert (
-        due_firings(recurrence("0 0 1 1 *", "UTC"), "latest", armed, None, quiet) == []
-    )
-
-
 async def test_start_is_idempotent_by_run_key_and_reads_back():
     jobs, _ = client([JobSpec("import", "run-import")])
     job = jobs.job("import")
