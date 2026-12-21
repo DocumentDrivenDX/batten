@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import replace
 
@@ -12,9 +13,9 @@ from batten.databricks.volumes import (
     VolumeJournal,
     create_provider,
 )
-from batten.databricks.volumes.fake import FakeFilesApi
-from batten.storage import Any, Limits, StorageError
-from conftest import ROOT, Clock, Grant
+from batten.databricks.volumes.fake import FakeFilesApi, Switches
+from batten.storage import Any, Limits, PartReceipt, StorageError
+from conftest import ASSUMED, ROOT, Clock, Grant
 
 
 @pytest.mark.parametrize("chunked", [False, True])
@@ -41,4 +42,45 @@ async def test_an_object_over_its_limit_is_refused_before_anything_is_sent(
     assert fake.requests == []
     await store.write("full", bytes(mib), condition=Any())
     assert (await store.stat("full")).size_bytes == mib
+    await provider.aclose()
+
+
+async def test_two_concurrent_writes_of_one_part_number_refuse_with_a_conflict(
+    limits: Limits,
+) -> None:
+    """CONTRACT-006: parallel writes of the same part number refuse with `upload_conflict`."""
+    fake = FakeFilesApi(switches=Switches(latency=0.05))
+    provider = create_provider(
+        AppSource(fake),
+        ROOT,
+        limits,
+        clock=Clock(),
+        journal=VolumeJournal(ROOT),
+        assume_features=ASSUMED,
+    )
+    await provider.prepare()
+    store = provider.bind(Grant())
+    session = await store.begin_upload("contended")
+
+    written: list[PartReceipt] = []
+
+    async def attempt(body: bytes) -> str:
+        try:
+            receipt = await store.write_part(session.upload, 1, body)
+            assert receipt.part_number == 1
+            written.append(receipt)
+            return "written"
+        except StorageError as error:
+            return error.code
+
+    results = await asyncio.gather(attempt(b"x" * 20), attempt(b"y" * 20))
+    assert sorted(results) == ["upload_conflict", "written"]
+    parts = [
+        r
+        for r in fake.requests
+        if r.method == "PUT" and r.query.get("part_number") == "1"
+    ]
+    assert len(parts) == 1  # the loser sent nothing natively
+    done = await store.complete_upload(session.upload, written)
+    assert done.info.size_bytes == 20
     await provider.aclose()
