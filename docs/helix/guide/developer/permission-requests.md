@@ -51,7 +51,9 @@ Each declaration maps to a key `<capability>/<kind>/<id>` and a risk class: `egr
 - **Roles.** `operator` decides most; `owner:<key prefix>` decides data it owns; `credential`
   needs two distinct approvers (`operator` and `secret-owner`).
 - **Exact and narrowing.** A decision covers the request's exact parameters and artifact digest.
-  `conditions` can only reduce a request (a list to a subset, a number to a lower one).
+  `conditions` can only reduce a request, and only where the host enforces them at use time:
+  `columns` on a governed table and `methods` on an egress host; a condition on any other field
+  is refused as `invalid_request`.
 - **Idempotent.** The same `decision_id` returns the original result. A stale `expected_version`
   is `approval_conflict`.
 - **Envelopes.** `add_envelope(id, pattern, "approve" | "deny", operator)`. `approve` never covers

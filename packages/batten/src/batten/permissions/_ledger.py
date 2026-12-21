@@ -332,6 +332,12 @@ class Ledger:
         rule = self._policy.rule(req.risk)
         if len({d.approver for d in approvals}) < rule.approvers:
             return "pending"
+        if any(
+            not set(d.conditions) <= allowed for d in previous if d.outcome == "approve"
+        ):
+            # An earlier partial approval predating the enforcement list cannot
+            # complete into a grant whose narrowed fields no reader enforces.
+            raise PermissionsError("invalid_request", "condition is not enforced")
         self._grant(emit, req, approvals, {**current, **conditions}, rule)
         return "approved"
 
