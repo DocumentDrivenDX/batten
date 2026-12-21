@@ -30,15 +30,16 @@ engagement's documents, company research, and a scheduled topic watch. All other
 ordered by that goal.
 
 **Short answer.** The host, stores, agents, jobs and audit export each ran on the dev workspace.
-Five things still stop the consumer:
+Five things stopped the consumer; the first four are built and merged, and section 5 records them.
 
-1. Resource entitlements (CONTRACT-035) are a record, not code.
-2. An agent session cannot be tied to the resource it is about.
-3. An application cannot write its own access records while it runs.
-4. UMF tables do not install on Lakebase.
+1. Resource entitlements (CONTRACT-035): built (#111, #143).
+2. An agent session tied to the resource it is about: built (#110, #113, #116, #146).
+3. An application writing its own access records while it runs: built (#114, #128, #145).
+4. UMF tables on Lakebase: install with the platform's functions, roles and extensions named
+   (UMF 0.10.21, #165), rehearsed on Lakebase; a recorded workspace run remains.
 5. The consumer has its package, import checks and CI, and no workflow yet.
 
-The first three and the fifth form the longest chain. The fourth is shorter and runs beside it.
+The fifth forms the longest chain that is left.
 
 ## 1. Remaining work
 
@@ -46,14 +47,14 @@ Owner is the repository that changes. "Path" says whether the goal waits for it.
 
 ### On the path
 
-| # | Piece | Owner | State on 2026-12-15 |
+| # | Piece | Owner | State on 2026-12-15, updated by section 5 |
 | --- | --- | --- | --- |
-| R1 | **Resource entitlements.** Entitlement rows, `decide`, an operation's `resource` declaration, the check in `Host.invoke`, and the refusals `not_entitled`, `excluded`, `resource_required` and `entitlement_unavailable` | batten | Not built. Only rule 7 (deny by default) and the row-rule backstop of CONTRACT-035 exist. No package contains `decide` or any of the refusal codes |
-| R2 | **A session's scope.** `AgentRequest` carries no session id, `batten.tether` has no call that sets a session's held scope, and Tether refuses `held` in settings from every client (`managed_setting`). So the held-scope check and the `authorize` hook cannot tell what a session is about. Today a person entitled to two resources can read the second in a session about the first | batten; Tether only if it has no server-side way to set `held` | Not built |
-| R3 | **Access records written at run time.** `LocalTables` and `HostedTables` open with an empty batch registry, so only a direct database connection can write as the batch role. A change to a team or an exclusion must take effect while the application runs | batten | Not built |
-| R16 | **Attributes on every agent frame.** The application's attributes hook describes model-call frames only. A refused tool call is recorded with its session but not with what the application says it belongs to, such as its resource and workflow version. Tool, refusal and state frames need the same hook | batten | Not built; CONTRACT-001 lists it as not built |
-| R4 | **`toleratedFunctions`** (umf PR 207), then a UMF release | UMF | Open, CI green on 2026-12-12, no review, conflicts with main in `CHANGELOG.md` and two generated files |
-| R5 | **UMF tables on Lakebase** (slice 7). Move the UMF pin, pass the named functions, serve `HostedTables` from the standalone and the embedded host, then prove UMF tables, `batten_store` and `batten_agent` in one Lakebase database | batten | Waits for R4. The binding parses, but no host serves `HostedTables` |
+| R1 | **Resource entitlements.** Entitlement rows, `decide`, an operation's `resource` declaration, the check in `Host.invoke`, and the refusals `not_entitled`, `excluded`, `resource_required` and `entitlement_unavailable` | batten | Built and merged (#111, #143); see section 5 |
+| R2 | **A session's scope.** `AgentRequest` carries no session id, `batten.tether` has no call that sets a session's held scope, and Tether refuses `held` in settings from every client (`managed_setting`). So the held-scope check and the `authorize` hook cannot tell what a session is about. Today a person entitled to two resources can read the second in a session about the first | batten; Tether only if it has no server-side way to set `held` | Built and merged (#110, #113, #116, #146); see section 5 |
+| R3 | **Access records written at run time.** `LocalTables` and `HostedTables` open with an empty batch registry, so only a direct database connection can write as the batch role. A change to a team or an exclusion must take effect while the application runs | batten | Built and merged (#114, #128, #145); see section 5 |
+| R16 | **Attributes on every agent frame.** The application's attributes hook describes model-call frames only. A refused tool call is recorded with its session but not with what the application says it belongs to, such as its resource and workflow version. Tool, refusal and state frames need the same hook | batten | Built and merged (#112, #147); see section 5 |
+| R4 | **`toleratedFunctions`** (umf PR 207), then a UMF release | UMF | Released as UMF 0.10.21 and pinned (#165); see section 5 |
+| R5 | **UMF tables on Lakebase** (slice 7). Move the UMF pin, pass the named functions, serve `HostedTables` from the standalone and the embedded host, then prove UMF tables, `batten_store` and `batten_agent` in one Lakebase database | batten | Built and merged (#119, #125, #149, #159, #151, #150, #162, #161, #165); see section 5 |
 | R6 | **PR #105** (fixes from the workspace runs) | batten | Merged |
 | R7 | **The consumer.** The first workflow on local PostgreSQL with an authored page (no React), the App with its `app.yaml`, then the other two workflows | Quoin | Its package, import checks and CI wiring are merged (Quoin PRs 4 and 5), on one pinned commit of batten main. No workflow is built. Document search is the last part it can build before R1 and R2 |
 
