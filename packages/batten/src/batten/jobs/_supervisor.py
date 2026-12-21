@@ -24,6 +24,36 @@ def firing_key(schedule: str, at: datetime) -> str:
     return f"schedule:{schedule}:{at.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}"
 
 
+def _latest_firing(
+    rule: Recurrence, cursor: datetime, now: datetime
+) -> datetime | None:
+    """The most recent firing in `(cursor, now]`, found by bisecting the timeline instead
+    of walking every slot. `next_after` is monotonic, so halving the span between `lo`
+    (a firing exists after it) and `hi` (no firing after it before `now`) isolates that
+    last firing in a logarithmic number of probes, however long the schedule has been
+    armed; a final short sweep collects whatever fires remain in the closing span, which
+    a timezone transition can place less than a minute apart."""
+    first = rule.next_after(cursor)
+    if first is None or first > now:
+        return None
+    lo, hi = cursor, now  # a firing follows `lo`; none follows `hi` before `now`
+    span = hi - lo
+    while span > timedelta(seconds=1):
+        probe = lo + span / 2
+        following = rule.next_after(probe)
+        if following is not None and following <= now:
+            lo = probe
+        else:
+            hi = probe
+        span = hi - lo
+    latest = None
+    following = rule.next_after(lo)
+    while following is not None and following <= now:
+        latest = following
+        following = rule.next_after(following)
+    return latest
+
+
 def due_firings(
     rule: Recurrence,
     catch_up: str,
@@ -34,8 +64,10 @@ def due_firings(
     """Firings in `(max(armed, last), now]` that policy allows: `none` keeps only those
     within a grace period of `now`; `latest` keeps the single most recent."""
     cursor = armed if last is None else max(armed, last)
-    if catch_up != "latest":
-        cursor = max(cursor, now - GRACE - timedelta(seconds=1))
+    if catch_up == "latest":
+        latest = _latest_firing(rule, cursor, now)
+        return [] if latest is None else [latest]
+    cursor = max(cursor, now - GRACE - timedelta(seconds=1))
     due: list[datetime] = []
     for _ in range(MAX_STEPS):
         following = rule.next_after(cursor)
@@ -43,8 +75,6 @@ def due_firings(
             break
         due.append(following)
         cursor = following
-    if catch_up == "latest":
-        return due[-1:]
     return [at for at in due if now - at <= GRACE]
 
 
