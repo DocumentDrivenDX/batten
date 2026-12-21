@@ -80,14 +80,28 @@ class UploadState:
             value["state"] = "expired"
         return value
 
-    def settle(self, upload: UploadRef, value: JSONMap) -> None:
-        """Record `unknown` when a `completing` session has no live completer."""
+    def settled(
+        self, upload: UploadRef, identity: str, allow_expired: bool = False
+    ) -> JSONMap:
+        """Read, recording `unknown` for a `completing` session with no live completer.
+
+        The caller holds `fs.locked()`. A completer saves its outcome without that
+        lock, so the record is read again once the session lock is held.
+        """
+        value = self.read(upload, identity, allow_expired)
         if value["state"] != "completing":
-            return
-        with self.fs.session_lock(upload.id, False) as acquired:
-            if acquired:
+            return value
+        lock = self.fs.session_lock(upload.id)
+        if lock is None:
+            return value
+        try:
+            value = self.read(upload, identity, allow_expired)
+            if value["state"] == "completing":
                 value["state"] = "unknown"
                 self.save(upload, value)
+            return value
+        finally:
+            os.close(lock)
 
     def save(self, upload: UploadRef, value: JSONMap) -> None:
         save(

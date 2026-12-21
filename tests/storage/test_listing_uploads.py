@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import multiprocessing
 import os
+import threading
 from multiprocessing.connection import Connection
 from pathlib import Path
 
@@ -146,6 +147,7 @@ async def test_a_crashed_completer_settles_to_unknown(
     parent.close()
     process.join(30)
     assert not process.is_alive()
+    assert process.exitcode == 0
 
     provider = create_store(root, limits)
     await provider.prepare()
@@ -159,3 +161,89 @@ async def test_a_crashed_completer_settles_to_unknown(
         await store.complete_upload(upload, [receipt])
     assert (await store.abort_upload(upload)).outcome == "unknown"
     await provider.aclose()
+
+
+async def test_status_leaves_a_just_claimed_completion_alone(
+    local: tuple[LocalProvider, Grant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider, grant = local
+    store = provider.bind(grant)
+    upload = await store.begin_upload("claimed")
+    part = await store.write_part(upload.upload, 1, b"fabricated")
+    claim = provider.uploads._claim_completion
+    seen: list[str] = []
+
+    def observed(
+        ref: UploadRef, identity: str, parts: list[PartReceipt]
+    ) -> tuple[JSONMap, int | None]:
+        claimed = claim(ref, identity, parts)
+        seen.append(asyncio.run(store.upload_status(ref)).state)
+        return claimed
+
+    monkeypatch.setattr(provider.uploads, "_claim_completion", observed)
+    await store.complete_upload(upload.upload, [part])
+    assert seen == ["completing"]
+    assert (await store.upload_status(upload.upload)).state == "complete"
+
+
+async def test_a_stale_status_read_keeps_a_successful_completion(
+    local: tuple[LocalProvider, Grant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider, grant = local
+    store = provider.bind(grant)
+    upload = await store.begin_upload("finishing")
+    part = await store.write_part(upload.upload, 1, b"fabricated")
+    published, resume, finished = (threading.Event() for _ in range(3))
+    real_save, real_lock = UploadState.save, provider.fs.session_lock
+
+    def save(self: UploadState, ref: UploadRef, value: JSONMap) -> None:
+        if value["state"] == "complete":
+            published.set()
+            assert resume.wait(10)
+        real_save(self, ref, value)
+
+    monkeypatch.setattr(UploadState, "save", save)
+    completion = asyncio.create_task(store.complete_upload(upload.upload, [part]))
+    completion.add_done_callback(lambda _: finished.set())
+    assert await asyncio.to_thread(published.wait, 10)
+
+    def lock_after_completion(ref: str) -> int | None:
+        # Status has read "completing"; let the completer finish before it locks.
+        resume.set()
+        assert finished.wait(10)
+        return real_lock(ref)
+
+    monkeypatch.setattr(provider.fs, "session_lock", lock_after_completion)
+    assert (await store.upload_status(upload.upload)).state == "complete"
+    await completion
+    assert (await store.upload_status(upload.upload)).state == "complete"
+
+
+async def test_a_completion_cancelled_while_claiming_stays_open(
+    local: tuple[LocalProvider, Grant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider, grant = local
+    store = provider.bind(grant)
+    upload = await store.begin_upload("cancelled")
+    part = await store.write_part(upload.upload, 1, b"fabricated")
+    claim = provider.uploads._claim_completion
+    claimed, resume = threading.Event(), threading.Event()
+
+    def held(
+        ref: UploadRef, identity: str, parts: list[PartReceipt]
+    ) -> tuple[JSONMap, int | None]:
+        result = claim(ref, identity, parts)
+        claimed.set()
+        assert resume.wait(10)
+        return result
+
+    monkeypatch.setattr(provider.uploads, "_claim_completion", held)
+    completion = asyncio.create_task(store.complete_upload(upload.upload, [part]))
+    assert await asyncio.to_thread(claimed.wait, 10)
+    completion.cancel()
+    resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await completion
+    monkeypatch.undo()
+    assert (await store.upload_status(upload.upload)).state == "open"
+    await store.complete_upload(upload.upload, [part])
