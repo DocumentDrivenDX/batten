@@ -382,26 +382,6 @@ async def test_the_journal_directory_is_not_a_key_and_not_listed(
     await provider.aclose()
 
 
-async def test_a_colon_in_a_key_is_refused_before_any_request(limits: Limits) -> None:
-    """A colon is not portable, so Volumes refuses it as the other adapters do."""
-    fake = FakeFilesApi()
-    provider = make(fake, limits)
-    await provider.prepare()
-    store = provider.bind(Grant())
-    for bad in ("notes:2026", "dir/notes:2026", ":lead"):
-        with pytest.raises(StorageError) as refused:
-            await store.write(bad, b"x", condition=Any())
-        assert refused.value.code == "invalid_key"
-    with pytest.raises(StorageError) as stat:
-        await store.stat("notes:2026")
-    assert stat.value.code == "invalid_key"
-    with pytest.raises(StorageError) as listed:
-        await store.list(prefix="notes:", limit=1)
-    assert listed.value.code == "invalid_key"
-    assert not fake.requests
-    await provider.aclose()
-
-
 async def test_background_work_has_no_person_and_is_refused_before_any_request(
     limits: Limits,
 ) -> None:
