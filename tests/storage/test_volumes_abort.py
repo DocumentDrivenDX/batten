@@ -17,7 +17,7 @@ from batten.databricks.volumes import (
     VolumesProvider,
     create_provider,
 )
-from batten.databricks.volumes.fake import FakeFilesApi, Switches
+from batten.databricks.volumes.fake import FakeFilesApi, FakeResponse, Switches
 from batten.storage import Limits, StorageError
 from conftest import ASSUMED, ROOT, Clock, Grant
 
@@ -67,6 +67,34 @@ class HeldApi:
         return self._inner.request(
             method, path, query=query, headers=headers, body=body, timeout=timeout
         )
+
+
+class AnswerApi:
+    """Lets the fake publish a completion, then answers it with `status` and no ETag."""
+
+    def __init__(self, inner: FakeFilesApi, status: int) -> None:
+        self._inner, self._status = inner, status
+
+    @property
+    def bounds(self) -> FilesBounds:
+        return self._inner.bounds
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        query: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+        body: bytes | None = None,
+        timeout: float,
+    ) -> FilesResponse:
+        answer = self._inner.request(
+            method, path, query=query, headers=headers, body=body, timeout=timeout
+        )
+        if (query or {}).get("action") == "complete-upload":
+            return FakeResponse(self._status)
+        return answer
 
 
 def make(
@@ -222,4 +250,49 @@ async def test_a_completion_landing_during_resolve_wins_over_an_abort(
     done = await finishing
     assert done.info.size_bytes == 1
     assert (await store.stat("landing")).size_bytes == 1
+    await provider.aclose()
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504, 200])
+async def test_an_abort_after_an_indefinite_completion_answer_reports_unknown(
+    limits: Limits, status: int
+) -> None:
+    """A 5xx, or a 2xx with no ETag, may follow a published object."""
+    fake = FakeFilesApi()
+    provider = make(fake, limits, source=AppSource(AnswerApi(fake, status)))
+    await provider.prepare()
+    store = provider.bind(Grant())
+    session = await store.begin_upload("answered")
+    part = await store.write_part(session.upload, 1, b"body")
+    with pytest.raises(StorageError) as failed:
+        await store.complete_upload(session.upload, [part])
+    assert failed.value.effect == "unknown"
+    assert (await store.upload_status(session.upload)).state == "unknown"
+    assert (await store.abort_upload(session.upload)).outcome == "unknown"
+    assert sent(fake, "abort-upload") == 0
+    assert (await store.stat("answered")).size_bytes == 4  # the object did land
+    await provider.aclose()
+
+
+async def test_a_completion_cancelled_after_dispatch_is_unknown(limits: Limits) -> None:
+    """Once the request left, a cancellation cannot say that nothing was published."""
+    fake = FakeFilesApi(switches=Switches(latency=0.2))
+    provider = make(fake, limits)
+    await provider.prepare()
+    store = provider.bind(Grant())
+    session = await store.begin_upload("cancelled")
+    part = await store.write_part(session.upload, 1, b"x")
+    finishing = asyncio.create_task(store.complete_upload(session.upload, [part]))
+    for _ in range(400):  # wait until the completion reaches the service
+        if sent(fake, "complete-upload"):
+            break
+        await asyncio.sleep(0.005)
+    else:
+        pytest.fail("the completion never reached the service")
+    finishing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await finishing
+    assert (await store.upload_status(session.upload)).state == "unknown"
+    assert (await store.abort_upload(session.upload)).outcome == "unknown"
+    assert sent(fake, "abort-upload") == 0
     await provider.aclose()

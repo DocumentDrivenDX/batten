@@ -38,6 +38,12 @@ from ._keys import file_path
 from ._scope import CURRENT, Attempt, Scope
 from ._writes import Source, check_digest, write_headers
 
+ENDED = {
+    "complete": "already_complete",
+    "aborted": "already_aborted",
+    "expired": "already_aborted",
+}
+
 
 @dataclass
 class Part:
@@ -372,15 +378,10 @@ class Uploads:
                 self.conditions[session.id],
                 session.key,
             )
-        except StorageError as error:
-            session.completion_lost = error.effect == "unknown"
-            session.state = "unknown" if session.completion_lost else "open"
-            raise
         except BaseException:
-            # A cancellation or a spent deadline may reach the call before the service
-            # saw it: only a started request counts as unknown, otherwise open again.
-            begun = CURRENT.get()
-            session.completion_lost = begun is not None and begun.effect == "unknown"
+            # A 5xx, a 2xx without an ETag or a cancellation after dispatch can follow a
+            # published object, whatever effect the error carries; else it stays open.
+            session.completion_lost = attempt.effect == "unknown"
             session.state = "unknown" if session.completion_lost else "open"
             raise
         info = ObjectInfo(session.key, total, None, mint(session.key, tag), "content")
@@ -392,11 +393,9 @@ class Uploads:
 
     async def abort(self, scope: Scope, upload: UploadRef) -> AbortReceipt:
         session = self.find(scope, upload)
-        api = await scope.resolve()
-        if session.state == "complete":
-            return AbortReceipt("already_complete")
-        if session.state in {"aborted", "expired"}:
-            return AbortReceipt("already_aborted")
+        api = None if session.state in ENDED else await scope.resolve()
+        if api is None or session.state in ENDED:  # it may have ended during resolve
+            return AbortReceipt(ENDED[session.state])
         if session.state == "completing" or session.completion_lost:
             return AbortReceipt("unknown")  # a completion may yet land; never race it
         session.state = "aborting"
