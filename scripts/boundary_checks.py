@@ -160,6 +160,7 @@ WHOLE_ENVIRONMENT = {
     # Serverless jobs start with no environment, so this module sets the variables of its
     # own closed `NAMES` list from the task's parameters, once, before anything reads them.
     ("batten.hosting.databricks._job_settings", "os.environ"),
+    ("skills.helix.scripts.check-comments", "os.environ"),
 }
 
 
