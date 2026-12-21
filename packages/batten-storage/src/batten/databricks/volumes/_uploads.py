@@ -387,7 +387,11 @@ class Uploads:
             return AbortReceipt("already_complete")
         if session.state in {"aborted", "expired"}:
             return AbortReceipt("already_aborted")
+        if session.state in {"completing", "unknown"}:
+            return AbortReceipt("unknown")  # the completion may yet land
         api = await scope.resolve()
+        if session.state in {"completing", "unknown"}:
+            return AbortReceipt("unknown")
         session.state = "aborting"
         try:
             gone = await native_abort(scope, api, session.path, session.upload_id)
