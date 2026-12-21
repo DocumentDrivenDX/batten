@@ -56,6 +56,9 @@ not claims of delivered APIs.
 | `OperationCall` | Declared operation identity, validated input reference/value, verified actor reference, capability, confirmation reference | yes | No raw connection, host object, credential, or driver exception crosses the application boundary. Input/output validation uses the owning declared schema validator. |
 | `ShutdownReport` | `{state, retained_resources, outcomes}` | yes | State is `closed` only when owned cleanup has completed. Otherwise `draining` names safe resource IDs and the cleanup outcome. A timeout never claims completed shutdown. |
 
+In the code today, `Host.admit` returns a boolean and `Host.readiness()` returns the host
+lifecycle string; the richer outcome types above remain proposed.
+
 Host lifecycle states are `new`, `starting`, `running`, `draining`, and `closed`.
 Invocation is admitted only in `running`. A closed host is not restarted; create
 a new instance. Shutdown deadlines come from resolved typed configuration, not

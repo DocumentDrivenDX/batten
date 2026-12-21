@@ -29,7 +29,7 @@ Weft owns query compilation. Arras owns ontology capabilities. Their native type
 
 ## Deploy platform assets
 
-Platform assets ship as `batten.platform`. An application declares the packages it owns and the external resources it needs; an operator reads a hash-bound plan, approves it, and applies it once per request, with signed receipts and recovery by observation. The application resolves opaque references and never holds deployment authority. A local files provider ships, and so does a Databricks bundle provider, which owns bundle syntax, workspace bindings and Unity Catalog identities. Read [platform assets](platform-assets.md).
+Platform assets ship as `batten.platform`. An application declares the packages it owns and the external resources it needs; an operator reads a hash-bound plan, approves it, and applies it once per request, with signed receipts and recovery by observation. The application resolves opaque references and never holds deployment authority. A local files provider ships, and so does a Databricks bundle provider, which owns bundle syntax, workspace bindings and Unity Catalog identities; it ran on the dev workspace with a SQLite ledger, though `batten-databricks platform` and the PostgreSQL ledger have not run together there. Read [platform assets](platform-assets.md).
 
 ## Store byte objects
 
@@ -58,7 +58,7 @@ Service binding ships as `batten.services`. Records describe interfaces, exports
 
 ## Execute agents with Tether
 
-Tether agent execution ships as `batten.tether`: model calls through a declared alias, declared operations as tools, sessions with workflow states, policy composition and Tether's web API behind the host's gate. Model access is separate and ships as `batten.model`: the application names an alias, and the host owns the vendor, model, key, budget and endpoint. Read [AI model](ai-model.md). Agent tools still require declared bindings and approval, and an unavailable API fails explicitly rather than switching endpoints.
+Tether agent execution ships as `batten.tether`: model calls through a declared alias, declared operations as tools, sessions with workflow states, policy composition and Tether's web API behind the host's gate. Model access is separate and ships as `batten.model`: the application names an alias, and the host owns the vendor, model, key, budget and endpoint. Read [AI model](ai-model.md). Agent tools still require declared bindings; an agent declared `manual` asks before every change and a tool entry marked always-ask asks for itself, but otherwise an automatic-mode agent runs its tools without confirmation unless policy or the tool entry requires it. An unavailable API fails explicitly rather than switching endpoints.
 
 ## Design with ux-builder
 
