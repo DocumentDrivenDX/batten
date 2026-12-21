@@ -57,7 +57,7 @@ not claims of delivered APIs.
 | `ShutdownReport` | `{state, retained_resources, outcomes}` | yes | State is `closed` only when owned cleanup has completed. Otherwise `draining` names safe resource IDs and the cleanup outcome. A timeout never claims completed shutdown. |
 
 In the code today, `Host.admit` returns a boolean and `Host.readiness()` returns the host
-lifecycle string; the richer outcome types above remain proposed.
+lifecycle string; the richer `AdmissionOutcome` and `ReadinessReport` types remain proposed.
 
 Host lifecycle states are `new`, `starting`, `running`, `draining`, and `closed`.
 Invocation is admitted only in `running`. A closed host is not restarted; create
