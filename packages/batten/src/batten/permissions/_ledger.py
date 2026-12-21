@@ -28,6 +28,13 @@ R = TypeVar("R")
 Clock = Callable[[], datetime]
 BATCH = 500
 
+# Conditions are enforced only where a use-time reader consults them: governed columns and
+# egress methods. A condition on anything else is refused rather than stored and ignored.
+ENFORCED_CONDITIONS: Mapping[str, frozenset[str]] = {
+    "governed/table/": frozenset({"columns"}),
+    "egress/host/": frozenset({"methods"}),
+}
+
 
 def _now() -> datetime:
     return datetime.now(UTC)
@@ -291,6 +298,17 @@ class Ledger:
         if approver.subject in {d.approver for d in previous}:
             raise PermissionsError("approval_conflict")
         current = self._narrowed(req, previous)
+        if (
+            outcome == "approve"
+            and matching(state.envelopes, req.key, "deny") is not None
+        ):
+            raise PermissionsError("permission_denied")
+        allowed = next(
+            (v for k, v in ENFORCED_CONDITIONS.items() if req.key.startswith(k)),
+            frozenset(),
+        )
+        if not set(conditions) <= allowed:
+            raise PermissionsError("invalid_request", "condition is not enforced")
         if not narrows(current, conditions):
             raise PermissionsError("invalid_request", "conditions widen the request")
         if expires is not None and moment(expires) <= self._clock():
