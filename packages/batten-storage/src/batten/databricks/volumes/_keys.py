@@ -36,6 +36,7 @@ def segments(key: str, limits: Limits) -> list[str]:
         or size > limits.max_key_bytes
         or len(parts) > limits.max_depth + 1
         or any(p in {"", ".", ".."} or p == RESERVED for p in parts)
+        or ":" in key
         or _FORBIDDEN.search(key)
     ):
         raise StorageError("invalid_key")

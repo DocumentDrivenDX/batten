@@ -84,3 +84,30 @@ async def test_two_concurrent_writes_of_one_part_number_refuse_with_a_conflict(
     done = await store.complete_upload(session.upload, written)
     assert done.info.size_bytes == 20
     await provider.aclose()
+
+
+async def test_a_colon_in_a_key_is_refused_before_any_request(limits: Limits) -> None:
+    """A colon is not portable, so Volumes refuses it as the other adapters do."""
+    fake = FakeFilesApi()
+    provider = create_provider(
+        AppSource(fake),
+        ROOT,
+        limits,
+        clock=Clock(),
+        journal=VolumeJournal(ROOT),
+        assume_features=ASSUMED,
+    )
+    await provider.prepare()
+    store = provider.bind(Grant())
+    for bad in ("notes:2026", "dir/notes:2026", ":lead"):
+        with pytest.raises(StorageError) as refused:
+            await store.write(bad, b"x", condition=Any())
+        assert refused.value.code == "invalid_key"
+    with pytest.raises(StorageError) as stat:
+        await store.stat("notes:2026")
+    assert stat.value.code == "invalid_key"
+    with pytest.raises(StorageError) as listed:
+        await store.list(prefix="notes:", limit=1)
+    assert listed.value.code == "invalid_key"
+    assert not fake.requests
+    await provider.aclose()
