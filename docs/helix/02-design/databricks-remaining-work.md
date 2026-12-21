@@ -30,15 +30,16 @@ engagement's documents, company research, and a scheduled topic watch. All other
 ordered by that goal.
 
 **Short answer.** The host, stores, agents, jobs and audit export each ran on the dev workspace.
-Five things still stop the consumer:
+Five things stopped the consumer; the first four are built and merged, and section 5 records them.
 
-1. Resource entitlements (CONTRACT-035) are a record, not code.
-2. An agent session cannot be tied to the resource it is about.
-3. An application cannot write its own access records while it runs.
-4. UMF tables do not install on Lakebase.
+1. Resource entitlements (CONTRACT-035): built (#111, #143).
+2. An agent session tied to the resource it is about: built (#110, #113, #116, #146).
+3. An application writing its own access records while it runs: built (#114, #128, #145).
+4. UMF tables on Lakebase: install with the platform's functions, roles and extensions named
+   (UMF 0.10.21, #165), rehearsed on Lakebase; a recorded workspace run remains.
 5. The consumer has its package, import checks and CI, and no workflow yet.
 
-The first three and the fifth form the longest chain. The fourth is shorter and runs beside it.
+The fifth forms the longest chain that is left.
 
 ## 1. Remaining work
 
@@ -46,16 +47,16 @@ Owner is the repository that changes. "Path" says whether the goal waits for it.
 
 ### On the path
 
-| # | Piece | Owner | State on 2026-12-15 |
+| # | Piece | Owner | State on 2026-12-15, updated by section 5 |
 | --- | --- | --- | --- |
-| R1 | **Resource entitlements.** Entitlement rows, `decide`, an operation's `resource` declaration, the check in `Host.invoke`, and the refusals `not_entitled`, `excluded`, `resource_required` and `entitlement_unavailable` | batten | Not built. Only rule 7 (deny by default) and the row-rule backstop of CONTRACT-035 exist. No package contains `decide` or any of the refusal codes |
-| R2 | **A session's scope.** `AgentRequest` carries no session id, `batten.tether` has no call that sets a session's held scope, and Tether refuses `held` in settings from every client (`managed_setting`). So the held-scope check and the `authorize` hook cannot tell what a session is about. Today a person entitled to two resources can read the second in a session about the first | batten; Tether only if it has no server-side way to set `held` | Not built |
-| R3 | **Access records written at run time.** `LocalTables` and `HostedTables` open with an empty batch registry, so only a direct database connection can write as the batch role. A change to a team or an exclusion must take effect while the application runs | batten | Not built |
-| R16 | **Attributes on every agent frame.** The application's attributes hook describes model-call frames only. A refused tool call is recorded with its session but not with what the application says it belongs to, such as its resource and workflow version. Tool, refusal and state frames need the same hook | batten | Not built; CONTRACT-001 lists it as not built |
-| R4 | **`toleratedFunctions`** (umf PR 207), then a UMF release | UMF | Open, CI green on 2026-12-12, no review, conflicts with main in `CHANGELOG.md` and two generated files |
-| R5 | **UMF tables on Lakebase** (slice 7). Move the UMF pin, pass the named functions, serve `HostedTables` from the standalone and the embedded host, then prove UMF tables, `batten_store` and `batten_agent` in one Lakebase database | batten | Waits for R4. The binding parses, but no host serves `HostedTables` |
+| R1 | **Resource entitlements.** Entitlement rows, `decide`, an operation's `resource` declaration, the check in `Host.invoke`, and the refusals `not_entitled`, `excluded`, `resource_required` and `entitlement_unavailable` | batten | Built and merged (#111, #143); see section 5 |
+| R2 | **A session's scope.** `AgentRequest` carries the session id and the session's held scope, so the held-scope check and the `authorize` hook tell what a session is about | batten; Tether only if it has no server-side way to set `held` | Built and merged (#110, #113, #116, #146); see section 5 |
+| R3 | **Access records written at run time.** An application lists batch commands and runs them as its own batch actor through the call's context, so a change to a team or an exclusion takes effect while the application runs, without a direct database connection | batten | Built and merged (#114, #128, #145); see section 5 |
+| R16 | **Attributes on every agent frame.** The application's attributes hook describes tool calls, refused gates, dispatches and state frames as well as model-call frames | batten | Built and merged (#112, #147); see section 5 |
+| R4 | **`toleratedFunctions`** (umf PR 207), then a UMF release | UMF | Arrived in UMF 0.10.20; 0.10.21 adds named roles and extensions and is pinned (#165); see section 5 |
+| R5 | **UMF tables on Lakebase** (slice 7). Move the UMF pin, pass the named functions, serve `HostedTables` from the standalone and the embedded host, then prove UMF tables, `batten_store` and `batten_agent` in one Lakebase database | batten | Implementation built and merged (#119, #125, #149, #159, #151, #150, #162, #161, #165) and rehearsed on Lakebase; a recorded workspace run remains; see section 5 |
 | R6 | **PR #105** (fixes from the workspace runs) | batten | Merged |
-| R7 | **The consumer.** The first workflow on local PostgreSQL with an authored page (no React), the App with its `app.yaml`, then the other two workflows | Quoin | Its package, import checks and CI wiring are merged (Quoin PRs 4 and 5), on one pinned commit of batten main. No workflow is built. Document search is the last part it can build before R1 and R2 |
+| R7 | **The consumer.** The first workflow on local PostgreSQL with an authored page (no React), the App with its `app.yaml`, then the other two workflows | Quoin | Its package, import checks and CI wiring are merged (Quoin PRs 4 and 5), on one pinned commit of batten main. No workflow is built |
 
 ### Needed for a complete deployment, not on the longest chain
 
@@ -65,7 +66,7 @@ Owner is the repository that changes. "Path" says whether the goal waits for it.
 | R9 | **Tether's browser packages.** `@tether/client`, `@tether/react` and `@tether/ui` are not on the npm registry, and a git tag holds their sources as unbuilt workspaces, so it cannot be installed from. The prototype page is authored TypeScript and does not need them. The later web application does: Tether must publish them or attach built tarballs to its release | Tether | Not published |
 | R10 | **A Tether release.** Main is 61 commits past 0.3.2 (automatic resume, recovery in passes, a SQLite store). Needed only if R2 changes Tether | Tether | Unreleased |
 | R11 | **Admission by group.** Without it, a group grants roles but admits nobody; every person must be on the roster | batten (decision 2) | Built for a prepared worker (#193, 2026-12-17), with agents and realtime: a running turn and a followed stream end for a person no longer admitted, on the local host (#194) and on Databricks (#198), where a quiet session stream ends at its heartbeat. A realtime channel of such a person ends at its next keepalive (#205). Not run on a workspace. With UMF tables a group admits only people the operator added with `tables-migrate --add-person` (#204). Groups reach a prepared worker with `groupNames` (slice 1). A workspace run needs a test group assigned to the workspace. The dev login can make account groups but cannot assign one. Groups made in Entra did not reach Databricks within 67 minutes; one probably has to be added in Databricks first, which was not tried (SD-028 section 8.1) |
-| R12 | **File transfer on the Databricks host.** Upload and download tokens work on the local host only, and are not shared between instances. Uploads and saved artifacts need them | batten | Not built |
+| R12 | **File transfer on the Databricks host.** Upload and download tokens are served by the local host and both Databricks hosts; on Databricks, a token one instance issues is honoured once by any instance sharing the application token store (`batten.postgres.transfers`); the local host keeps tokens in memory | batten | Merged (#117); tested across instances on local PostgreSQL 18, not run on a workspace |
 | R13 | **Search over the organization's corpus.** batten has keyword search and exact pgvector ranking. It has no Databricks Vector Search provider and no approximate index | batten (decision 3) | Not built |
 | R14 | **Replicas of one App.** Two Apps on one database stood in for two instances. Text is streamed only by the instance that runs the turn | batten | Not run |
 | R15 | **One deploy path.** An operator runs `prepare_databricks_app.py`, `--provision`, `job-definitions` and writes `app.yaml` by hand. The consumer owns its own bundle; batten should keep the example and the guide exact | batten, Quoin | Example ran as an App in PR #105 |
@@ -98,12 +99,12 @@ Owner is the repository that changes. "Path" says whether the goal waits for it.
 | Area | Ran on the workspace (PR #105) | Still missing |
 | --- | --- | --- |
 | Deploy | Standalone and embedded Apps; provisioning as one identity | R8, R15 |
-| Identity | Token check, roster, group roles, a person's token for the whole response, scope report | R1, R2, R11 |
-| Stores | `batten_store`, `batten_agent`, fresh credentials past one hour | R3, R4, R5 |
-| Agents | A streamed turn with a tool call as the person; follow past 301 seconds | R2, R9, R13, R14 |
+| Identity | Token check, roster, group roles, a person's token for the whole response, scope report | R11 |
+| Stores | `batten_store`, `batten_agent`, fresh credentials past one hour | A recorded workspace run of R5 |
+| Agents | A streamed turn with a tool call as the person; follow past 301 seconds | R9, R13, R14 |
 | Jobs | A job and a platform schedule as the service principal | None on the path |
-| Observability | Audit rows that survive a restart; spans and audit frames in Unity Catalog tables | R16; `traceparent` beyond model and egress calls |
-| Embedded consumer | The example application | R1, R2, R3, R5, R7, R12 |
+| Observability | Audit rows that survive a restart; spans and audit frames in Unity Catalog tables | `traceparent` beyond model and egress calls |
+| Embedded consumer | The example application | R5 (a recorded workspace run), R7 |
 
 ## 2. Dependency graph
 
