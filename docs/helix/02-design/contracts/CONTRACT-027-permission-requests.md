@@ -102,8 +102,10 @@ approvers. A request names the risk class its capability assigns; an application
   and never used to route or decide.
 - **Decision** `{id, request, outcome, approver, role, decided_at, conditions, expires_at,
   note, expected_version}`. `outcome` is `approve` or `deny`. `conditions` may only **narrow**
-  the request (fewer hosts, a lower budget, a shorter lifetime); the resulting grant shows both
-  the request and the narrowed params. A decision cannot widen.
+  the request, and only for the fields a use-time reader enforces: `columns` on a governed
+  table and `methods` on an egress host; a condition on any other field is refused as
+  `invalid_request`. The resulting grant shows both the request and the narrowed params. A
+  decision cannot widen.
 - **Grant** `{id, request, params, valid_from, valid_until, decisions}` derived from the
   decisions that satisfy the request's approval rule. What the host consults.
 - **Event** `{seq, at, kind, subject, actor, previous_hash, hash}`. The ledger is an append-only
