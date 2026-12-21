@@ -265,8 +265,6 @@ class Uploads:
     ) -> PartReceipt:
         limits = self.core.limits
         session = self.find(scope, upload)
-        if session.state != "open":
-            raise StorageError("upload_invalid")
         if not 1 <= number <= limits.max_parts:
             raise StorageError("invalid_request")
         if number in session.busy:

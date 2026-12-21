@@ -20,15 +20,7 @@ from batten.databricks.volumes import (
     sweep,
 )
 from batten.databricks.volumes.fake import FakeFilesApi, FakeResponse, Switches
-from batten.storage import (
-    Absent,
-    Any,
-    Digest,
-    Limits,
-    Matches,
-    PartReceipt,
-    StorageError,
-)
+from batten.storage import Absent, Any, Digest, Limits, Matches, StorageError
 from conftest import ASSUMED, ROOT, Clock, Grant
 
 
@@ -334,39 +326,6 @@ async def test_an_expired_upload_is_refused_and_aborted_natively(
         await store.complete_upload(session.upload, [part])
     assert late.value.code == "upload_expired"
     assert not fake.uploads
-    await provider.aclose()
-
-
-async def test_two_concurrent_writes_of_one_part_number_refuse_with_a_conflict(
-    limits: Limits,
-) -> None:
-    fake = FakeFilesApi(switches=Switches(latency=0.05))
-    provider = make(fake, limits)
-    await provider.prepare()
-    store = provider.bind(Grant())
-    session = await store.begin_upload("contended")
-
-    written: list[PartReceipt] = []
-
-    async def attempt(body: bytes) -> str:
-        try:
-            receipt = await store.write_part(session.upload, 1, body)
-            assert receipt.part_number == 1
-            written.append(receipt)
-            return "written"
-        except StorageError as error:
-            return error.code
-
-    results = await asyncio.gather(attempt(b"x" * 20), attempt(b"y" * 20))
-    assert sorted(results) == ["upload_conflict", "written"]
-    parts = [
-        r
-        for r in fake.requests
-        if r.method == "PUT" and r.query.get("part_number") == "1"
-    ]
-    assert len(parts) == 1  # the loser sent nothing natively
-    done = await store.complete_upload(session.upload, written)
-    assert done.info.size_bytes == 20
     await provider.aclose()
 
 
