@@ -98,6 +98,12 @@ designed but not built. Nothing here is a claim about the current release.
   rejected. One shared database role with a signed person, which needs neither, is designed in
   [SD-035](docs/helix/02-design/solution-designs/SD-035-a-person-added-while-the-host-runs.md) and not
   built; it waits for UMF's slices 2 to 4 and a UMF release.
+- **People who are not workspace users.** Admission by an invitation that an application's operation
+  creates, for users of the Databricks account with no workspace access (guests of the account's identity
+  provider), is designed in
+  [SD-034](docs/helix/02-design/solution-designs/SD-034-people-admitted-by-invitation.md) (proposed). Not built.
+  A Databricks App signs people in through the platform, so batten has no sign-in of its own there; a host
+  outside Databricks Apps is a fallback only, and not built either.
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current
   person, other people and groups, an in-memory provider that the local host fills from its own people
   and groups, and a conformance suite for every provider (CONTRACT-036, slices 1 and 2 of
