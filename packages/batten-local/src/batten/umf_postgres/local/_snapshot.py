@@ -9,7 +9,6 @@ from psycopg import sql
 
 MAX_MESSAGE = 4 * 1024 * 1024
 MAX_ROWS = 1000
-# Bytes of every worker message kept free of rows, for the call's operation and inputs.
 INPUT_RESERVE = 64 * 1024
 
 

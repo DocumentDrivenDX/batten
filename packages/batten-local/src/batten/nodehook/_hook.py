@@ -70,7 +70,6 @@ class NodeHook:
         self, call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
         if not self._start_fits(call):
-            # Nothing ran: the call is larger than this hook may be sent.
             self._report(call.operation, "inputs_too_large", None)
             return OperationOutcome("invalid", call.key or "", {}, "inputs_too_large")
         progress = Progress()

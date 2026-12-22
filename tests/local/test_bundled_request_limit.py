@@ -115,7 +115,7 @@ async def serve(
                 assert login.status_code == 200
                 await calls(http)
 
-    (tmp_path / "data").mkdir()  # an admitted store's directory, for the audit log
+    (tmp_path / "data").mkdir()
     monkeypatch.setattr(_app_cli, "AppWorkerPostgres", worker)
     monkeypatch.setattr(_app_cli, "ReadyServer", Server)
     args = argparse.Namespace(
@@ -188,7 +188,7 @@ async def test_the_operator_may_raise_the_request_bound(
 
     seen = await serve(tmp_path, monkeypatch, calls, max_request_bytes=262_144)
     assert replies[0].status_code == 200
-    assert replies[1].status_code == 400  # over the operator's bound: never parsed
+    assert replies[1].status_code == 400
     assert [len(str(s["text"])) for s in seen] == [40_000]
 
 
@@ -213,8 +213,6 @@ async def test_a_hook_takes_a_large_call_and_proceeds_with_small_inputs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     replies: list[httpx.Response] = []
-    # About 0.7 MiB in the body; each two-byte character is six in the hook's `start`
-    # message, so this needs the hook bound raised with the request bound.
     batch = edits(2_000, "é" * 160)
 
     async def calls(http: httpx.AsyncClient) -> None:
@@ -225,10 +223,9 @@ async def test_a_hook_takes_a_large_call_and_proceeds_with_small_inputs(
         tmp_path, monkeypatch, calls, max_request_bytes=MAX_REQUEST_BYTES
     )
     assert len(body({"edits": batch})) <= MAX_REQUEST_BYTES
-    assert len(json.dumps({"edits": batch})) > 1_048_576  # the hook's default bound
+    assert len(json.dumps({"edits": batch})) > 1_048_576
     assert replies[0].status_code == 200, replies[0].text
     assert seen == [{"count": "2000"}]
-    # Passed on unchanged, the batch is more than the worker may take.
     assert replies[1].status_code == 400
     assert replies[1].json()["code"] == "inputs_too_large"
 
@@ -248,7 +245,6 @@ def test_the_worker_takes_inputs_up_to_its_reserve() -> None:
     room = INPUT_RESERVE - envelope
     assert inputs_fit("note", {"text": "x" * room})
     assert not inputs_fit("note", {"text": "x" * (room + 1)})
-    # Measured as the worker's message carries it: non-ASCII is escaped.
     assert not inputs_fit("note", {"text": "é" * (room // 6 + 1)})
 
 

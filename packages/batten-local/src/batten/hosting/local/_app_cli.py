@@ -54,8 +54,6 @@ from ._server import GRACE_SECONDS, ReadyServer
 # refused just because the first is still running.
 BUNDLED_CONCURRENCY = 4
 
-# The largest operation request body a bundled app takes: 16 KiB unless the operator
-# raises it with `--max-request-bytes`, up to 1 MiB. The release cannot raise it.
 REQUEST_BYTES = 16_384
 MAX_REQUEST_BYTES = 1_048_576
 

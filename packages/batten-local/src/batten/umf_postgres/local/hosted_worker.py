@@ -25,7 +25,7 @@ from .provision import grant_runtime, preflight
 
 class HostedWorkerPostgres(AppWorkerPostgres):
     installs_outbox = False
-    bounds_inputs = False  # the deployed host bounds its own requests
+    bounds_inputs = False
 
     def __init__(
         self,
