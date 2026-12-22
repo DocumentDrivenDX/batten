@@ -330,7 +330,7 @@ Working days for one engineer, including tests and review rounds.
 | 2 | Invitation rules and store port, portable, with an in-memory store and a conformance suite (#234) | both | — | 3 |
 | 3 | The PostgreSQL store in the stores binding; the App's login cannot delete or clear | both | 2 | 2 |
 | 3a | A half-day probe on the dev workspace with a guest of the identity provider: the forwarded id and email, whether `Me` answers, the `CAN USE` setting | (a) | a test guest and account user | 1 |
-| 4 | Declarations and `context.invitations`: `invitable`, `joinFields`, the `joined` hook, `access.invitations`, audit rows, contract text | both | 2, question 2 | 5 |
+| 4 | Declarations and `context.invitations`: `invitable`, `joinFields`, the `joined` hook, `access.invitations`, audit rows, contract text | both | 2 | 5 |
 | 5a | The invited door on the Databricks host: the join route, the gate, `still_admitted`, `context.person` | (a) | 3, 3a, 4, question 4 | 4 |
 | 5b | Fallback only: the invited door on a host outside Apps, over its verified sign-in | (b) | 3, 4, that host and its verifier | 3 |
 | 6 | Removal ending streams and turns; `no_platform_token` | both | 5a or 5b | 2 |
@@ -375,14 +375,14 @@ owner or the account administrator supplies.
    invitations on per deployment, with a ceiling on lifetime and uses; every invitation and admission is audited.
    This sets aside SD-031's recommendation that an application admit nobody. Slice 4 builds it as 5.3 describes.
 
+2. **Decided, 2026-12-22: a link that anybody can use (the shared link) may admit people,** only for roles the
+   release marks as allowed for shared links, always with an expiry and a use limit, and audited for each person it
+   admits. The operator's ceilings apply. On a Databricks App each person must still be a guest first.
+3. **Decided, 2026-12-22: invited people never use a workspace token,** even where the platform forwards one; their
+   access comes only from their invitations (5.8).
+
 Still open:
 
-2. **May a link that anybody can use (the shared link) admit people?** **Recommended: yes, only for roles the release
-   marks for it, always with an expiry and a use limit.** On a Databricks App each person must still be a guest
-   first, so it saves no onboarding step there; it saves the inviter writing one invitation per person.
-3. **Should invited people always be treated as having no workspace token, even if the platform forwards one?**
-   **Recommended: yes.** Their access then never depends on workspace rights they might have elsewhere, and the
-   refusal is the same on every host.
 4. **Should an invited person who later comes onto the roster or into an admitting group keep their invited id?**
    The doors would otherwise give them their workspace user id, and the rows they own under the invited id would no
    longer be theirs. **Recommended: refuse to put them on the roster or in an admitting group while they hold live
