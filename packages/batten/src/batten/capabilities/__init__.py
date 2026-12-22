@@ -452,9 +452,9 @@ class HostCapabilities:
         gate: Callable[[], bool],
         actor: Actor | None = None,
     ) -> Egress:
-        permit = self.permissions.egress_permit
+        rules = self.permissions
         return builders.egress(
-            self._specs, self._egress_binding, secrets, authority, gate, permit, actor
+            self._specs, self._egress_binding, secrets, authority, gate, rules, actor
         )
 
 

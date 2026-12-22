@@ -28,11 +28,10 @@ R = TypeVar("R")
 Clock = Callable[[], datetime]
 BATCH = 500
 
-# Conditions are enforced only where a use-time reader consults them: governed columns and
-# egress methods. A condition on anything else is refused rather than stored and ignored.
 ENFORCED_CONDITIONS: Mapping[str, frozenset[str]] = {
     "governed/table/": frozenset({"columns"}),
     "egress/host/": frozenset({"methods"}),
+    "egress/public/": frozenset({"per_minute"}),
 }
 
 

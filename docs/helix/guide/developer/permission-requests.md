@@ -37,7 +37,7 @@ approved leave the feature off. With no `permissions=` the host behaves as befor
 ## What is a permission
 
 Each declaration maps to a key `<capability>/<kind>/<id>` and a risk class: `egress/host/<host>`
-(external), `secrets/send/<purpose>@<host>`, `egress/person/<audience>@<host>` and `secrets/use/<purpose>` (credential),
+and `egress/public/<connection>` (external), `secrets/send/<purpose>@<host>`, `egress/person/<audience>@<host>` and `secrets/use/<purpose>` (credential),
 `model/alias/<id>`, `governed/table/<id>`, `platform/requirement/<id>`, `graph/write/<graph>`,
 `ontology/read/<module>`, `ontology/invoke/<action>`, `directory/read/<grant>`,
 `services/consumer/<consumer>` and `people/read/roster` (data),
@@ -102,7 +102,8 @@ Egress hosts and secret-to-host pairs come only from approved grants, so an oper
 widen them and a granted method set narrows the connection. Vector, messaging, realtime,
 notification, model, governed and platform-asset calls check the ledger on every call. So do the
 others that carry a key. Each egress request checks `egress/host/<host>` and, when it sends a secret,
-`secrets/send/<purpose>@<host>`, before anything reaches the wire. Resolving a secret checks
+`secrets/send/<purpose>@<host>`, before anything reaches the wire. Each public fetch checks
+`egress/public/<connection>`, whose approved `per_minute` may be lowered as a condition. Resolving a secret checks
 `secrets/use/<purpose>`. Starting, reading or cancelling a job checks `jobs/run-as/<function>`, and
 the local supervisor asks the same question before each schedule firing, so a revoked grant suspends
 the schedule. A graph's reads check `graph/resource/<graph>` and `graph:apply` checks

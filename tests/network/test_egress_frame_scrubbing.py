@@ -35,7 +35,13 @@ class CancellingAudit:
         self.when = when
 
     async def observe(
-        self, connection: str, method: str, status: int | str, duration_ms: int
+        self,
+        connection: str,
+        method: str,
+        status: int | str,
+        duration_ms: int,
+        *,
+        host: str | None = None,
     ) -> None:
         if status == self.when:
             raise asyncio.CancelledError()

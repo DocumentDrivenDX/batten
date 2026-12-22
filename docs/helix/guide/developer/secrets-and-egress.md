@@ -183,6 +183,47 @@ allowlist that Batten cannot see: a ledger-approved host that the policy blocks 
 `egress_failed`, and the attempt shows in `system.access.outbound_network`. Tested with fakes
 only; not yet run on a workspace.
 
+### Public fetch
+
+One connection per application may fetch from any public host on port 443, for pages whose
+hosts cannot be listed in advance. Declare it with `public` in place of `host`:
+
+```json
+{"id": "pages", "public": {"per_minute": 30}, "methods": ["GET"],
+ "limits": {"response_bytes": 5000000}}
+```
+
+```python
+page = await context.egress().connection("pages").fetch("https://docs.example.org/guide")
+```
+
+It is GET only and carries no credential and no `traceparent`. The URL must be `https` on a
+DNS name at port 443; an address literal, user information, another port or a fragment is
+`invalid_request`. Each fetch resolves the name and refuses any non-public answer, as for
+every connection, and admission refuses the connection on a transport that allows private
+addresses, so `allow_private_hosts` never applies to it. A redirect comes back to you;
+following it is another fetch. More fetches than the rate in any 60 seconds are
+`rate_limited`; the count is per host process. Every fetch is audited as
+`egress:pages` with `GET <status> host=<name>`, never the path or query.
+
+Approval is the operator's:
+
+- On a local host without a ledger, list the connection and its most fetches a minute in the
+  profile: `"egress": {"public_fetch": {"pages": 30}}`. The rate used is the lower of that
+  and the declaration's.
+- With a ledger (always on Databricks), the application asks for `egress/public/pages`,
+  risk `external`. The approver sees `hosts: "any public host"`, `port: 443`, `GET` and the
+  rate, may lower `per_minute` as a condition, and can revoke it; the next fetch is refused.
+
+**Workspace operator step.** On Databricks, the workspace's serverless network policy must
+also let the App reach the hosts it fetches. Batten cannot see or change that policy. With
+"restricted" outbound access only the domains on the policy's allowlist are reachable and
+every other fetch fails as `egress_failed` (the attempt shows in
+`system.access.outbound_network`); "full" outbound access lets the public-fetch connection
+reach any public host, which is what the approval says. Decide which, record it with the
+approval, and keep both in step: revoking the grant stops fetches at once, and narrowing the
+workspace policy stops them for the hosts it drops. Not yet run on a workspace.
+
 Use `"databricks_scope": "<scope>"` instead of `directory`, and pass
 `databricks_get=lambda scope, key: ...` (for example `dbutils.secrets.get`), to read a
 Databricks secret scope. `batten.secrets.databricks` imports no Databricks library.

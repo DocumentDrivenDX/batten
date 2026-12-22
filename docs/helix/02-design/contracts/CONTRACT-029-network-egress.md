@@ -16,7 +16,7 @@ ddx:
       kind: informed_by
   schemas:
     - id: batten.network.egress.values
-      version: "0.1.0"
+      version: "0.2.0"
       title: Batten network egress connection
       path: docs/helix/02-design/schemas/network-egress.schema.json
       schemaFormat: json-schema
@@ -26,7 +26,7 @@ ddx:
 
 **Contract ID**: CONTRACT-029
 **Type**: host capability, built in `batten.network.egress` and wired by `HostCapabilities`
-**Version**: 0.1.0; capability `batten.network.egress/1`
+**Version**: 0.2.0; capability `batten.network.egress/1`
 **Related**: CONTRACT-003/004/028
 
 ## Status
@@ -51,7 +51,8 @@ the approved name, so a changed DNS answer between check and connect cannot be u
 refusal carries no address. The rule is on by default on every host. A local operator may set
 `allow_private_hosts` in the profile, which lets private, loopback and link-local answers
 through (never the metadata addresses, unspecified, multicast or reserved ones); a deployed
-Databricks host has no such setting. One deadline (`timeout_ms`) covers name resolution, connect, handshake,
+Databricks host has no such setting. The public-fetch connection (below) is the one exception
+to the one-approved-host rule, and it can never use `allow_private_hosts`. One deadline (`timeout_ms`) covers name resolution, connect, handshake,
 request, headers and body; passing it is `egress_limit`. For a connection that carries a person's
 token it also covers recording the call and getting that token, and when no time is left nothing is
 sent. A malformed or truncated reply is
@@ -62,7 +63,7 @@ On Databricks the host passes the same transport. Approved hosts and secret pair
 from ledger grants. The workspace's serverless network policy is a second, independent allowlist
 that Batten cannot read or change: a host approved in the ledger but blocked there fails as
 `egress_failed`. Whether a deployed app reaches the public internet through an address the rule
-accepts has not been run on a workspace.
+accepts has not been run on a workspace. Neither has the public-fetch connection.
 
 ## Purpose
 
@@ -85,7 +86,8 @@ outside version 1.
 
 Place a list at `CapabilityRequirement.settings.connections` with parent interface
 `{id: batten.network.egress, version: '1'}`. A connection is
-`{id, host, methods, auth, limits}`:
+`{id, host, methods, auth, limits}`, or the public-fetch connection
+`{id, public, methods, limits}` described under [Public fetch](#public-fetch):
 
 - `host` is one exact DNS name. No wildcards, no IP literals, no port other than 443.
 - `methods` is a non-empty subset of `GET`, `POST`, `PUT`, `PATCH`, `DELETE`.
@@ -102,11 +104,60 @@ Place a list at `CapabilityRequirement.settings.connections` with parent interfa
 
 1. Scheme is `https`. Anything else is refused.
 2. The request host equals the connection's `host`. A redirect to any other host is
-   refused, not followed.
+   refused, not followed. The public-fetch connection is the only exception (below).
 3. Only declared methods are sent.
 4. Timeouts and response size are capped by the host binding.
 5. The host may refuse a declared host at the binding (operator approval). A refused
    connection is `capability_unavailable` at admission.
+
+### Public fetch
+
+This amends the one-approved-host rule for one declared connection per application, the
+public-fetch connection, so an application can fetch pages from hosts nobody can list in advance
+(source capture, for example). It is the only connection that names no host.
+
+Declaration: `{id, public: {per_minute}, methods: ["GET"], limits}`. A connection has either
+`host` or `public`, never both, and at most one connection in a declaration is public.
+`methods` must be exactly `["GET"]`. `auth` is refused: no secret and no person's token ever
+goes to a host the application chooses. `per_minute` is an integer from 1 to 600.
+
+What the host keeps:
+
+1. **Approval.** The connection is unreachable until the operator approves it. Without a
+   ledger that is `Caps.public_fetch`, a map from connection id to the most fetches a minute
+   allowed (the local profile's `egress.public_fetch`). With a ledger it is the grant
+   `egress/public/<id>`, required, risk `external`, whose params show the approver
+   `hosts: "any public host"`, `port: 443`, `methods: ["GET"]`, `per_minute` and any lower
+   limits; the approver may lower `per_minute` as a condition, never raise it. The ledger is
+   asked again before every fetch, so revoking stops the next one. On a ledger-bound host the
+   grant is the only approval: `Caps.public_fetch` from the binding is replaced.
+2. **The address rule.** Every fetch resolves the URL's name and applies the public-address
+   policy above before connecting, and TLS verifies the certificate against that name.
+   Admission refuses the connection (`capability_unavailable`) unless the transport's
+   `address_policy` refuses private, loopback, link-local and unique-local answers, so a
+   local `allow_private_hosts` never applies to it.
+3. **The URL rule.** `Connection.fetch(url, *, headers)` takes one absolute URL: scheme
+   `https`, a DNS name that matches the host pattern (no address literals, no user
+   information, no trailing dot), no port other than 443, no fragment, and a path and query of
+   printable ASCII. Anything else is `invalid_request` before any lookup. `request()` on this
+   connection, and `fetch()` on any other, are `invalid_request`.
+4. **A rate limit.** At most the lower of the declared and the approved `per_minute` fetches
+   in any 60 seconds; the next is `rate_limited` and is not sent. The count lives in the host
+   binding (`EgressBinding.rates`), so it spans invocations in one process; replicas count
+   apart. A refused URL or header does not count.
+5. **Redirects.** A redirect is returned to the application, not followed and not refused
+   (two `Location` headers are still `egress_refused`). Fetching its `Location` is another
+   fetch, under every rule here.
+6. **No credential, no trace.** The host adds no `Authorization` and no `traceparent`; the
+   application cannot set `Authorization`, `Cookie` or `Host`.
+7. **Per-fetch audit.** Every fetch, refusals included, is captured with the host it went to
+   (below).
+
+The workspace's network policy must allow it as well. On Databricks the serverless network
+policy is a separate allowlist the workspace operator sets; with a restricted policy only the
+domains listed there are reachable, and the rest fail as `egress_failed`. Batten cannot read
+or change that policy. Scheduling the fetch in a worker or job, and which operation may call
+it, is the application's declaration; this contract only bounds the connection.
 
 ### Client
 
@@ -119,7 +170,9 @@ The `Authorization` and `Cookie` headers cannot be set by the application. The h
 ### Audit
 
 Each call is captured as connection ID, method, status and duration. URLs with query
-strings, headers and bodies are not captured.
+strings, headers and bodies are not captured. A public fetch is captured with its host as
+well (`Authority.observe(..., host=)`, written as `GET 200 host=<name>`; `host=-` when the
+fetch was refused before its URL was read). Its path and query are not captured.
 
 ## Error Semantics
 
@@ -129,7 +182,10 @@ strings, headers and bodies are not captured.
 | Method not declared | `method_not_allowed` | No |
 | Scope closed or expired | `permission_denied` | No |
 | Person's token asked for, and nobody is signed in or there is none for the audience | `permission_denied` | No |
-| Redirect off host | `egress_refused` | No |
+| Redirect off host (not on the public-fetch connection) | `egress_refused` | No |
+| Public fetch URL not `https` on a DNS name at port 443, or `request()` on it | `invalid_request` | No |
+| Public-fetch connection not approved, or a transport without the public-address rule | `capability_unavailable` | No |
+| More public fetches than `per_minute` in 60 seconds | `rate_limited` | After the window |
 | Name resolves to a non-public address | `egress_refused` | No |
 | Total time over `timeout_ms`, or size cap | `egress_limit` | Caller decides |
 | Remote or transport failure | `egress_failed` | Caller decides |
@@ -139,3 +195,5 @@ strings, headers and bodies are not captured.
 1. Whether `umf.connect` lives here, beside CONTRACT-009, or stays a UMF extension
    package with the studio. This contract works with either.
 2. Whether a deployed host should ever allow private-network targets (today only a local operator can, with `allow_private_hosts`).
+3. Whether the public-fetch rate should be shared across replicas (a database-backed counter)
+   rather than per process.
