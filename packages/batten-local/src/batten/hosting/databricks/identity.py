@@ -46,7 +46,6 @@ from ._workspace_me import TokenVerifier, Verified, WorkspaceMe
 INTERFACE = {"id": "batten.identity", "version": "1"}
 TOKEN_HEADER = "x-forwarded-access-token"
 MAX_HEADER_BYTES = 256
-# A forwarded access token is a JWT: 1,264 bytes on the dev workspace (2026-12-09).
 MAX_TOKEN_BYTES = 8192
 SNAPSHOT = "snapshot"
 UNVERIFIED = "unverified"
@@ -121,7 +120,7 @@ class _Read:
     user: str
     name: str
     until: float
-    groups: Mapping[str, str] | None  # id: display
+    groups: Mapping[str, str] | None
 
 
 class DatabricksPersonIdentities:
@@ -169,7 +168,7 @@ class DatabricksPersonIdentities:
         self._admitted: dict[tuple[str, Actor], _Read] = {}
         self._asking: dict[tuple[str, Actor], asyncio.Task[str | None]] = {}
         self._retry: dict[str, float] = {}
-        self._added: Mapping[str, str] | None = None  # SD-033: user id by subject
+        self._added: Mapping[str, str] | None = None
 
     def admit_added(self, added: Mapping[str, str]) -> None:
         """The people the operator added to the installed tables, read at start. Before this,
@@ -200,9 +199,9 @@ class DatabricksPersonIdentities:
         if not identity_form(subject, session):
             return "malformed"
         if user_id(session) in self._roster_ids:
-            return "mismatch"  # on the roster under another login
+            return "mismatch"
         if self._workspaces and session.split("@", 1)[1] not in self._workspaces:
-            return "mismatch"  # `Me` vouches for the user id, not the workspace
+            return "mismatch"
         return Actor(subject, session=session)
 
     def resolve(self, request: Request) -> Actor | None:
@@ -354,7 +353,7 @@ class DatabricksPersonIdentities:
                 self._verified.clear()
             groups = found[2] if len(found) > 2 else None
             if groups is not None and not isinstance(groups, Mapping):
-                groups = dict.fromkeys(groups, "")  # a verifier that reads no names
+                groups = dict.fromkeys(groups, "")
             read = _Read(found[0], found[1], now + self._ttl, groups)
             self._verified[hashed] = read
         reason = self._fits(actor, read)
@@ -404,7 +403,7 @@ class DatabricksPersonIdentities:
         if read.groups is None:
             self._groups.pop(actor.subject, None)
             return None
-        if len(self._groups) >= 1024:  # `groups` uses them one window past their read
+        if len(self._groups) >= 1024:
             now = self._clock()
             self._groups = {
                 s: g for s, g in self._groups.items() if g[1] + self._ttl > now
@@ -478,7 +477,6 @@ class DatabricksIdentities(DatabricksPersonIdentities):
         return await super().check(actor, operation)
 
     def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
-        # Only a prepared worker has the snapshot; elsewhere it is a name like any other.
         return (self._worker and operation == SNAPSHOT) or super()._granted(
             entry, operation
         )

@@ -37,7 +37,7 @@ PACKAGE = "novirhyza-batten-local"
 ENTRY_POINT = "batten-databricks"
 MAX_INPUT_BYTES = 8192
 ENTRY = re.compile(r"[A-Za-z0-9._-]+:[A-Za-z0-9._-]+")
-MILLISECONDS = re.compile(r"[0-9]{12,14}")  # longer than any date written in digits
+MILLISECONDS = re.compile(r"[0-9]{12,14}")
 
 
 @dataclass(frozen=True)
@@ -46,9 +46,7 @@ class JobRequest:
     inputs: Mapping[str, object]
     run_key: str
     started_by: str = ""
-    issued_at: str | None = (
-        None  # the run's start, UTC RFC 3339 `Z`; stable across retries
-    )
+    issued_at: str | None = None
 
 
 def utc_instant(text: str) -> str | None:
@@ -145,8 +143,6 @@ async def run_job(
     if request.function not in plan.functions:
         raise ValueError("function is not declared as a job or schedule")
     warn_refused(deployment.operation_names, deployment.grants)
-    # No verifier runs as a batch service principal: group roles need one to be read, and
-    # JobIdentity never consults them, so they would only ever refuse construction here.
     identity = DatabricksIdentities(
         replace(deployment, group_roles={}, admitting=frozenset(), group_names=None)
     )
@@ -156,8 +152,6 @@ async def run_job(
     host = create_host(
         deployment.job_config,
         HostServices(identity, observations, execution, "owned"),
-        # A job is decided by its declared grants, so it reads no rows; the actions that read
-        # a record's id are reads here too.
         entitlement_source(deployment, provider, identity.groups),
     )
     gate.bind(host)
