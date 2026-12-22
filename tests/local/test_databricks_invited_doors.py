@@ -3,17 +3,24 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from batten.contracts import Actor, Observations
+from batten.contracts import Actor, Observations, OperationOutcome
+from batten.entitlements import EntitlementRow, Entitlements, parse_entitlements
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import Deployment, load
-from batten.hosting.databricks._invited import ATTEMPTS, InvitationsPlan, InvitedPeople
+from batten.hosting.databricks._invited import (
+    ATTEMPTS,
+    InvitationsPlan,
+    InvitedPeople,
+)
 from batten.hosting.databricks._join import JOIN_PATH
+from batten.hosting.databricks._stage import ServedApplication, entitlement_source
 from batten.invitations import Join, Person
 from batten.invitations.memory import MemoryStore
 from batten.postgres.invitations import PostgresInvitations
@@ -240,3 +247,51 @@ async def test_a_join_with_a_record_is_never_retried_by_the_postgresql_store() -
         with pytest.raises(OSError):
             await store.join(Join(token, who, NOW, recorded=recorded))
     assert asked == [True, False]
+
+
+ROOMS = parse_entitlements({"kinds": [{"id": "room"}], "actions": ["enter", "invite"]})
+
+
+class Rows:
+    """The application's entitlement rows, and the tables that read them."""
+
+    batch = None
+
+    def __init__(self, *rows: EntitlementRow) -> None:
+        self.rows = list(rows)
+
+    async def entitlement_rows(
+        self, table: str, subjects: Collection[str], ids: Collection[str]
+    ) -> list[EntitlementRow]:
+        return self.rows
+
+
+def room(subject: str, id: str) -> EntitlementRow:
+    return EntitlementRow("person", subject, "enter", "room", id, "allow")
+
+
+async def test_an_invited_person_is_decided_under_their_permanent_id(
+    doors: Doors,
+) -> None:
+    """SD-034 5.4: the row `joined` writes for the permanent id admits them to the invited
+    room only, and a row for the address they signed in with counts for nothing."""
+    doors.groups(OTHER)
+    assert await doors.join(await invite(doors.store)) == 200
+    assert await doors.get() == 200
+    key = doors.key()
+    rows = Rows(room(key, "room-1"), room(ANA.subject, "room-2"))
+    served = ServedApplication(cast(Any, rows), cast(Any, None), ROOMS)
+    deployment = cast(Deployment, SimpleNamespace(entitlements=ROOMS))
+    found = entitlement_source(deployment, served, doors.identity)
+    assert found is not None
+
+    async def resolve(call: object) -> OperationOutcome:
+        raise AssertionError("no kind here resolves")
+
+    decided = Entitlements(found, {}, resolve)
+    assert (await decided.decide(ANA, "enter", "room", "room-1")).allowed
+    other = await decided.decide(ANA, "enter", "room", "room-2")
+    assert other.reason == "not_entitled"
+    assert found.person(Actor("user:bo@example.org")) == "user:bo@example.org"
+    doors.identity.invited = None
+    assert found.person(ANA) == ANA.subject

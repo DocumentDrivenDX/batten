@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Generator, Mapping
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -30,6 +31,7 @@ from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 
 from ._deployment import Deployment
 from ._group_names import without_reads
+from ._invited import Doors, entitled_as
 
 Build = Callable[[TablePort, Mapping[str, str]], Execution]
 
@@ -183,13 +185,17 @@ def batch_tables(execution: object) -> BatchTablesBindingConfig | None:
 def entitlement_source(
     deployment: Deployment,
     provider: Execution,
-    groups: Callable[[Actor], Collection[str] | None],
+    doors: Doors,
 ) -> EntitlementSource | None:
     """What the host needs to check a declared `resource`: from the installed tables, or from
-    the prepared worker's store."""
+    the prepared worker's store, with the person's groups and the subject their rows name,
+    the permanent id of somebody only an invitation admits (SD-034 5.4)."""
+    groups = doors.groups
     if isinstance(provider, ServedApplication):
-        return provider.entitlements(groups)
-    return worker_entitlements(deployment.entitlements, provider, groups)
+        found = provider.entitlements(groups)
+    else:
+        found = worker_entitlements(deployment.entitlements, provider, groups)
+    return None if found is None else replace(found, person=entitled_as(doors))
 
 
 def check_execution(deployment: Deployment, build: Build | None) -> None:

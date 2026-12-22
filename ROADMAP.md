@@ -114,9 +114,8 @@ designed but not built. Nothing here is a claim about the current release.
   [SD-034](docs/helix/02-design/solution-designs/SD-034-people-admitted-by-invitation.md) (proposed). The
   Databricks host's join route and invited door are built and have never run against a workspace; the local
   host admits fixture outside people through the same door. Not built: merging an invitation into a roster or
-  group admission, a join page that asks for a role's fields, invited people with UMF tables on Databricks, the
-  Databricks host deciding an invited person's entitlements under their permanent id, and a workspace run with a
-  guest.
+  group admission, a join page that asks for a role's fields, invited people with UMF tables on Databricks, and a
+  workspace run with a guest.
   A Databricks App signs people in through the platform, so batten has no sign-in of its own there; a host
   outside Databricks Apps is a fallback only, and not built either.
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current

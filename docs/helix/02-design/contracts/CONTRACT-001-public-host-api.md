@@ -453,7 +453,8 @@ admission by invitation.
    so a second run replays the first. A run that fails is tried again at the next read, and the
    host log says how it ended (its status and code, nothing about the person).
 6. `context.person` answers for an invited person seen in the last read, with the roles of their
-   admissions; anybody else off the roster is `not_known`. `context.invitations()` is bound with
+   admissions; anybody else off the roster is `not_known`. Their entitlements are decided under
+   their permanent id (CONTRACT-035). `context.invitations()` is bound with
    the store in the stores schema and the host's entitlements; a job host binds it without a
    caller, so a job may revoke, list and remove but not create.
 
