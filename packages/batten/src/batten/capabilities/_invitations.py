@@ -2,8 +2,9 @@
 
 An operation may invite people into a role the release declares invitable, within the
 operator's ceilings, and revoke, list and remove. Each call needs the caller to be entitled to
-the scope with action `invite` (CONTRACT-035), and is audited with the invitation's id and role,
-never its link or address."""
+the scope with action `invite` (CONTRACT-035). Every audit row of a call names what it acts on:
+the invitation, its role, the scope and, for a removal, the permanent id removed. None holds the
+link or an address. The application never sees the secret's hash."""
 
 from __future__ import annotations
 
@@ -11,13 +12,13 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Protocol, TypeVar
+from urllib.parse import quote
 
 from batten.contracts import Actor, ExecutionScope, outcome_of, recorded
 from batten.entitlements import Decision
 from batten.invitations import (
     INVITE,
     Allowance,
-    Created,
     Declaration,
     Invitation,
     InvitationError,
@@ -35,6 +36,46 @@ from ._authority import Capture, ScopeAuthority, ScopeGate
 GUARD = "invitations:admit:people"
 MAX_TEXT_BYTES = 512
 T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class InvitationView:
+    """An invitation as the application sees it: the host's record without the secret's
+    hash. `email` is None for a shared link, and `limit` is its use limit."""
+
+    id: str
+    inviter: Person
+    role: str
+    scope: Scope
+    fields: tuple[str, ...]
+    email: str | None
+    limit: int
+    created_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class Issued:
+    """A new invitation and its link token, `<id>.<secret>`, returned only once."""
+
+    invitation: InvitationView
+    token: str
+
+
+def _view(found: Invitation) -> InvitationView:
+    return InvitationView(
+        found.id,
+        found.inviter,
+        found.role,
+        found.scope,
+        found.fields,
+        found.email,
+        found.limit,
+        found.created_at,
+        found.expires_at,
+        found.revoked_at,
+    )
 
 
 @dataclass(frozen=True)
@@ -78,8 +119,8 @@ class InvitationsBindingConfig:
 class Invitations(Protocol):
     """`context.invitations()`. Refusals are `InvitationError`: `not_declared`, `not_enabled`,
     `capability_unavailable`, `permission_denied`, `invalid_request`, an entitlement refusal
-    (`not_entitled`, `excluded`, `entitlement_unavailable`), `audit_unavailable`, `uncertain`,
-    or one of `plan`'s."""
+    (`not_entitled`, `excluded`, `entitlement_unavailable`), `invitation_unknown`,
+    `audit_unavailable`, `uncertain`, or one of `plan`'s."""
 
     async def create(
         self,
@@ -89,17 +130,21 @@ class Invitations(Protocol):
         lifetime: timedelta,
         email: str | None = None,
         uses: int = 1,
-    ) -> Created:
-        """A new invitation. `Created.token` is its link token, returned only here: send it or
-        show it. A person creates; `email` is required for one use and absent for a shared
-        link."""
+    ) -> Issued:
+        """A new invitation. `Issued.token` is its link token, returned only here. It travels
+        only in a URL fragment, `<app origin>/_batten/join#<token>`, a format batten owns, so
+        that no server logs it; send that link or show it, never put the token in a path or
+        query. Only the person themself creates, not a job or anybody acting for them; `email`
+        is required for one use and absent for a shared link."""
         ...
 
-    async def revoke(self, id: str) -> Invitation:
-        """Stop new joins. The people who joined stay admitted until removed."""
+    async def revoke(self, id: str) -> InvitationView:
+        """Stop new joins. The people who joined stay admitted until removed. An id that does
+        not exist and one whose scope the caller may not invite to are both
+        `invitation_unknown`, so the answer does not say which invitations exist."""
         ...
 
-    async def list(self, scope: Scope) -> tuple[Invitation, ...]: ...
+    async def list(self, scope: Scope) -> tuple[InvitationView, ...]: ...
 
     async def remove(self, person: str, scope: Scope) -> int:
         """End the live admissions of the permanent id `person` to `scope`, and say how many."""
@@ -122,9 +167,10 @@ class _Authority(ScopeAuthority):
         gate: ScopeGate,
         scope: ExecutionScope,
         capture: Capture,
+        about: str,
     ) -> None:
         super().__init__(gate, scope, capture, lambda code, _: InvitationError(code))
-        self._declared, self._allowed = declared, allowed
+        self._declared, self._allowed, self._about = declared, allowed, about
 
     async def check(self, operation: str) -> None:
         if not self._declared:
@@ -132,6 +178,23 @@ class _Authority(ScopeAuthority):
         if not self._allowed:
             raise InvitationError("not_enabled")
         await super().check(GUARD)
+
+    async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
+        """Every row of the call, refusals included, names what the call was about."""
+        await super().observe(operation, f"{outcome} {self._about}", mutation)
+
+
+def _said(value: object) -> str:
+    """A value the caller gave, safe in one audit field whatever it holds."""
+    if not isinstance(value, str) or not 0 < len(value) <= MAX_TEXT_BYTES:
+        return "-"
+    return quote(value, safe="")
+
+
+def _where(scope: object) -> str:
+    if not isinstance(scope, Scope):
+        return "scope=-"
+    return f"scope={_said(scope.kind)}:{_said(scope.id)}"
 
 
 def _text(value: object) -> str:
@@ -163,7 +226,7 @@ class _Client:
     async def _run(
         self,
         operation: str,
-        mutation: bool,
+        about: str,
         call: Callable[[], Awaitable[T]],
         said: Callable[[T], str],
     ) -> T:
@@ -175,7 +238,7 @@ class _Client:
             return result
 
         def outcome(error: BaseException | None) -> str:
-            return outcome_of(error) if error or not found else said(found[0])
+            return outcome_of(error) if error or not found else f"ok {said(found[0])}"
 
         wiring = self._wiring
         authority = _Authority(
@@ -184,11 +247,12 @@ class _Client:
             wiring.gate,
             self._scope,
             wiring.capture,
+            about,
         )
         return await recorded(
             authority,
             operation,
-            mutation,
+            operation != "invitations:list",
             run,
             lambda code, _: InvitationError(code),
             outcome,
@@ -210,8 +274,8 @@ class _Client:
         lifetime: timedelta,
         email: str | None = None,
         uses: int = 1,
-    ) -> Created:
-        async def call() -> Created:
+    ) -> Issued:
+        async def call() -> Issued:
             binding, actor = self._binding(), self._scope.principal
             name, target = _text(role), _scope(scope)
             if (
@@ -220,7 +284,7 @@ class _Client:
                 or not (email is None or isinstance(email, str))
             ):
                 raise InvitationError("invalid_request")
-            if actor.kind != "person":
+            if actor.kind != "person" or actor.delegation is not None:
                 raise InvitationError("permission_denied")
             caller = await binding.caller(actor)
             if caller is None or caller.person.subject != actor.subject:
@@ -237,41 +301,44 @@ class _Client:
                 binding.clock(),
             )
             await binding.store.add(made.invitation)
-            return made
+            return Issued(_view(made.invitation), made.token)
 
         return await self._run(
             "invitations:create",
-            True,
+            f"role={_said(role)} {_where(scope)}",
             call,
-            lambda made: (
-                f"ok invitation={made.invitation.id} role={made.invitation.role}"
-            ),
+            lambda made: f"invitation={made.invitation.id}",
         )
 
-    async def revoke(self, id: str) -> Invitation:
-        async def call() -> Invitation:
+    async def revoke(self, id: str) -> InvitationView:
+        async def call() -> InvitationView:
             binding = self._binding()
             found = await binding.store.get(_text(id))
             if found is None:
                 raise InvitationError("invitation_unknown")
-            await self._entitled(found.scope)
-            return await binding.store.revoke(found.id, binding.clock())
+            try:
+                await self._entitled(found.scope)
+            except InvitationError as error:
+                if error.code in {"not_entitled", "excluded"}:
+                    raise InvitationError("invitation_unknown") from None
+                raise
+            return _view(await binding.store.revoke(found.id, binding.clock()))
 
         return await self._run(
             "invitations:revoke",
-            True,
+            f"invitation={_said(id)}",
             call,
-            lambda done: f"ok invitation={done.id} role={done.role}",
+            lambda done: f"role={done.role} {_where(done.scope)}",
         )
 
-    async def list(self, scope: Scope) -> tuple[Invitation, ...]:
-        async def call() -> tuple[Invitation, ...]:
+    async def list(self, scope: Scope) -> tuple[InvitationView, ...]:
+        async def call() -> tuple[InvitationView, ...]:
             target = _scope(scope)
             await self._entitled(target)
-            return await self._binding().store.listed(target)
+            return tuple(_view(i) for i in await self._binding().store.listed(target))
 
         return await self._run(
-            "invitations:list", False, call, lambda found: f"ok count={len(found)}"
+            "invitations:list", _where(scope), call, lambda found: f"count={len(found)}"
         )
 
     async def remove(self, person: str, scope: Scope) -> int:
@@ -281,7 +348,10 @@ class _Client:
             return await binding.store.remove(_text(person), target, binding.clock())
 
         return await self._run(
-            "identity:removed", True, call, lambda count: f"ok removed={count}"
+            "identity:removed",
+            f"person={_said(person)} {_where(scope)}",
+            call,
+            lambda count: f"removed={count}",
         )
 
 

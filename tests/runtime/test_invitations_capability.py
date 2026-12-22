@@ -101,31 +101,57 @@ def build(
     subject: str = HOST.subject,
     kind: Any = "person",
     allowance: Allowance | None = ALLOWANCE,
+    delegation: str | None = None,
     **extra: Any,
 ):
     gate, capture, world = Gate(), Capture(), World(allowance)
     caps = HostCapabilities(gate, capture, settings, invitations=world.binding, **extra)
-    actor = Actor(subject, "s", kind)
+    actor = Actor(subject, "s", kind, delegation)
     scope = ExecutionScope(ArtifactRef("a", "d"), actor, "req-1", 10**9, "l")
     return caps.context(scope).invitations(), gate, capture, world
 
 
-async def test_an_entitled_organizer_invites_and_the_audit_names_only_id_and_role():
+CREATE = "role=guest scope=room:room-1"
+
+
+async def test_an_entitled_organizer_invites_and_the_audit_names_what_and_where():
     invitations, _, capture, world = build()
     made = await invitations.create(
         "guest", ROOM, lifetime=WEEK, email="ana@example.test"
     )
     assert made.invitation.inviter == HOST
     assert made.invitation.expires_at == NOW + WEEK
-    assert await world.store.get(made.invitation.id) == made.invitation
+    assert made.invitation.email == "ana@example.test"
+    kept = await world.store.get(made.invitation.id)
+    assert kept is not None and kept.inviter == HOST and kept.role == "guest"
     assert parse_token(made.token)[0] == made.invitation.id
     assert world.entitled.asked == [(HOST.subject, "invite", "room", "room-1")]
     assert capture.frames == [
-        ("invitations:create", "started", True),
-        ("invitations:create", f"ok invitation={made.invitation.id} role=guest", True),
+        ("invitations:create", f"started {CREATE}", True),
+        ("invitations:create", f"ok invitation={made.invitation.id} {CREATE}", True),
     ]
     said = " ".join(status for _, status, _ in capture.frames)
     assert "ana" not in said and made.token.split(".")[1] not in said
+
+
+async def test_the_application_never_sees_the_secret_hash():
+    invitations, *_ = build()
+    made = await invitations.create("member", ROOM, lifetime=WEEK, uses=2)
+    seen = [made.invitation, *await invitations.list(ROOM)]
+    seen.append(await invitations.revoke(made.invitation.id))
+    assert all(not hasattr(view, "secret_hash") for view in seen)
+    assert {view.id for view in seen} == {made.invitation.id}
+
+
+async def test_a_value_the_caller_gives_cannot_forge_an_audit_field():
+    invitations, _, capture, _ = build()
+    with pytest.raises(InvitationError, match="invalid_request"):
+        await invitations.list(Scope("room", "r-1 count=9\nx"))
+    assert capture.frames[0] == (
+        "invitations:list",
+        "started scope=room:r-1%20count%3D9%0Ax",
+        False,
+    )
 
 
 async def test_the_link_admits_the_invited_person_through_the_store():
@@ -144,7 +170,7 @@ async def test_the_link_admits_the_invited_person_through_the_store():
 async def test_a_shared_link_needs_a_role_that_allows_one():
     invitations, *_ = build()
     shared = await invitations.create("member", ROOM, lifetime=WEEK, uses=20)
-    assert shared.invitation.multiple and shared.invitation.limit == 20
+    assert shared.invitation.email is None and shared.invitation.limit == 20
     with pytest.raises(InvitationError, match="not_shareable"):
         await invitations.create("guest", ROOM, lifetime=WEEK, uses=20)
 
@@ -166,7 +192,8 @@ async def test_the_release_rules_the_ceilings_and_the_entitlement_each_refuse(
     with pytest.raises(InvitationError) as refused:
         await invitations.create(role, scope, lifetime=lifetime, uses=uses)
     assert refused.value.code == code
-    assert capture.frames[-1] == ("invitations:create", code, True)
+    where = f"role={role} scope={scope.kind}:{scope.id}"
+    assert capture.frames[-1] == ("invitations:create", f"{code} {where}", True)
     assert await world.store.listed(scope) == ()
 
 
@@ -190,7 +217,19 @@ async def test_only_a_person_creates(kind: str):
     with pytest.raises(InvitationError, match="permission_denied"):
         await invitations.create("member", ROOM, lifetime=WEEK, uses=2)
     assert world.entitled.asked == []
-    assert capture.frames[-1] == ("invitations:create", "permission_denied", True)
+    assert capture.frames[-1] == (
+        "invitations:create",
+        "permission_denied role=member scope=room:room-1",
+        True,
+    )
+
+
+async def test_nobody_acting_for_the_person_creates():
+    invitations, *_, world = build(delegation="agent:helper")
+    with pytest.raises(InvitationError, match="permission_denied"):
+        await invitations.create("member", ROOM, lifetime=WEEK, uses=2)
+    assert world.entitled.asked == []
+    assert await world.store.listed(ROOM) == ()
 
 
 async def test_a_person_the_host_cannot_name_is_refused():
@@ -249,17 +288,19 @@ async def test_revoke_list_and_remove_need_the_entitlement_and_are_audited():
     assert await invitations.list(ROOM) == (made.invitation,)
     revoked = await invitations.revoke(first)
     assert revoked.revoked_at == NOW
-    assert await invitations.remove(joined.admission.person_id, ROOM) == 1
-    assert await invitations.remove(joined.admission.person_id, ROOM) == 0
+    person = joined.admission.person_id
+    assert await invitations.remove(person, ROOM) == 1
+    assert await invitations.remove(person, ROOM) == 0
+    gone = f"person={person.replace(':', '%3A')} scope=room:room-1"
     assert capture.frames[2:] == [
-        ("invitations:list", "started", False),
-        ("invitations:list", "ok count=1", False),
-        ("invitations:revoke", "started", True),
-        ("invitations:revoke", f"ok invitation={first} role=guest", True),
-        ("identity:removed", "started", True),
-        ("identity:removed", "ok removed=1", True),
-        ("identity:removed", "started", True),
-        ("identity:removed", "ok removed=0", True),
+        ("invitations:list", "started scope=room:room-1", False),
+        ("invitations:list", "ok count=1 scope=room:room-1", False),
+        ("invitations:revoke", f"started invitation={first}", True),
+        ("invitations:revoke", f"ok role=guest {CREATE[11:]} invitation={first}", True),
+        ("identity:removed", f"started {gone}", True),
+        ("identity:removed", f"ok removed=1 {gone}", True),
+        ("identity:removed", f"started {gone}", True),
+        ("identity:removed", f"ok removed=0 {gone}", True),
     ]
     for call in (
         invitations.list(OTHER),
@@ -275,9 +316,13 @@ async def test_a_person_not_entitled_to_the_scope_cannot_revoke():
     host_store = world.store
     other, _, _, other_world = build(subject=ANA.subject)
     object.__setattr__(other_world.binding, "store", host_store)
-    with pytest.raises(InvitationError, match="not_entitled"):
+    with pytest.raises(InvitationError, match="invitation_unknown"):
         await other.revoke(made.invitation.id)
-    assert (await host_store.get(made.invitation.id)).revoked_at is None
+    kept = await host_store.get(made.invitation.id)
+    assert kept is not None and kept.revoked_at is None
+    other_world.entitled.reason = "entitlement_unavailable"
+    with pytest.raises(InvitationError, match="entitlement_unavailable"):
+        await other.revoke(made.invitation.id)
 
 
 async def test_a_batch_actor_may_revoke_list_and_remove_but_not_create():
@@ -299,14 +344,16 @@ async def test_invitations_left_off_by_the_operator_refuse_every_call():
         with pytest.raises(InvitationError, match="not_enabled"):
             await call
     assert world.entitled.asked == []
-    assert [status for _, status, _ in capture.frames] == ["not_enabled"] * 4
+    assert [status.split()[0] for _, status, _ in capture.frames] == ["not_enabled"] * 4
 
 
 async def test_an_undeclared_use_is_refused():
     invitations, _, capture, _ = build(settings={})
     with pytest.raises(InvitationError, match="not_declared"):
         await invitations.list(ROOM)
-    assert capture.frames == [("invitations:list", "not_declared", False)]
+    assert capture.frames == [
+        ("invitations:list", "not_declared scope=room:room-1", False)
+    ]
 
 
 async def test_a_closed_scope_is_refused_before_anything_is_read():
@@ -331,7 +378,7 @@ async def test_a_creation_whose_end_cannot_be_recorded_is_uncertain():
     original = capture.capture
 
     async def once(actor, operation, invocation, status, mutation):
-        if status != "started":
+        if not status.startswith("started"):
             raise OSError("audit store is down")
         await original(actor, operation, invocation, status, mutation)
 

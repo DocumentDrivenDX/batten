@@ -90,6 +90,8 @@ from ._invitations import (
     Invitations,
     InvitationsBindingConfig,
     InvitationsWiring,
+    InvitationView,
+    Issued,
 )
 from ._people import PeopleBindingConfig, PeopleError, PeopleWiring, Person, Roster
 from ._permissions import PermissionBindingConfig, PermissionRuntime
@@ -461,6 +463,8 @@ __all__ = [
     "InvocationContext",
     "Invitations",
     "InvitationsBindingConfig",
+    "InvitationView",
+    "Issued",
     "GovernedBindingConfig",
     "GraphBindingConfig",
     "JobsBindingConfig",
