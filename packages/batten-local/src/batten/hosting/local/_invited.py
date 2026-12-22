@@ -78,7 +78,8 @@ class LocalPeople(LocalIdentities):
     """The local people and the fixture outside people. An outside person has an `email` and
     no roles or operations of their own. Every call they make is refused until the door
     admits them; then their roles are those of their live admissions, their operations those
-    the grants give those roles, and their entitlements are decided under their permanent id."""
+    the grants give those roles, and their entitlements are decided under their permanent id.
+    They belong to no group in `memberships`."""
 
     def __init__(
         self,
@@ -87,6 +88,7 @@ class LocalPeople(LocalIdentities):
         max_sessions: int,
         ttl_seconds: float,
         roles: Collection[str] = (),
+        memberships: Mapping[str, Collection[str]] | None = None,
     ) -> None:
         marked = {s: e.get("outside", False) for s, e in people.items()}
         if any(type(value) is not bool for value in marked.values()):
@@ -102,6 +104,9 @@ class LocalPeople(LocalIdentities):
                 raise ValueError(
                     "an outside person has an email, no roles and no operations"
                 )
+        held = {s for members in (memberships or {}).values() for s in members}
+        if not held.isdisjoint(self.outside):
+            raise ValueError("an outside person belongs to no group")
         super().__init__(
             people, max_sessions=max_sessions, ttl_seconds=ttl_seconds, roles=roles
         )

@@ -171,9 +171,9 @@ decide(actor, action, kind, id) -> Decision(allowed, reason)
 1. **Subjects.** A set of typed pairs: `(person, <the person's subject>)`, plus `(group, <id>)` for
    each group the host's identity provider reports for the actor. The person's subject is the
    actor's sign-in subject, except for a person only an invitation admits (SD-034 5.4): theirs is
-   their permanent id, `invited:<32 hex>`, the id `joined` is given. The local host decides so;
-   the Databricks host still uses the sign-in subject and is not yet changed. When the host
-   cannot tell the permanent id the call is refused (rule 5). Groups come from:
+   their permanent id, `invited:<32 hex>`, the id `joined` is given. The local and Databricks
+   hosts both decide so. When the host cannot tell the permanent id the call is refused
+   (rule 5). Groups come from:
    - verified workspace groups on Databricks (`hosting/databricks/identity.py`, `effective`);
    - the roster's groups locally (`memberships`, or a fixture actor's `groups`). Roles are not groups.
 

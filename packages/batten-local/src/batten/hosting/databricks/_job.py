@@ -152,7 +152,7 @@ async def run_job(
     host = create_host(
         deployment.job_config,
         HostServices(identity, observations, execution, "owned"),
-        entitlement_source(deployment, provider, identity.groups),
+        entitlement_source(deployment, provider, identity),
     )
     gate.bind(host)
     async with host:

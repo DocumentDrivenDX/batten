@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 from batten.capabilities import Caller, InvitationsBindingConfig
 from batten.capabilities.compose import LateGate
@@ -24,6 +24,7 @@ from batten.hosting.invited import (
     NOT_INVITED,
     UNAVAILABLE,
     UNKNOWN,
+    Guests,
     InvitationsPlan,
     InvitedDoor,
     LateHost,
@@ -141,6 +142,38 @@ def invitations_binding(
     return invitations_config(plan, store, gate, caller)
 
 
+class Doors(Protocol):
+    """The doors of a Databricks App: the roster, the people a group admitted, and the
+    invited door where the operator allows invitations, with each person's groups."""
+
+    @property
+    def people(self) -> Mapping[str, object]: ...
+
+    @property
+    def guests(self) -> Guests: ...
+
+    @property
+    def invited(self) -> InvitedDoor | None: ...
+
+    def groups(self, actor: Actor) -> frozenset[str] | None: ...
+
+
+def entitled_as(doors: Doors) -> Callable[[Actor], str]:
+    """The subject a person's entitlement rows name (SD-034 5.4): the permanent id of somebody
+    only an invitation admits, the id `joined` was given, else their sign-in subject."""
+
+    def person(actor: Actor) -> str:
+        door = doors.invited
+        if door is None or not door.only(doors, actor.subject):
+            return actor.subject
+        held = door.held.entry(actor.subject)
+        if held is None:
+            raise RuntimeError("the person's admission is not known")
+        return str(held["key"])
+
+    return person
+
+
 def caller_of(
     people: Mapping[str, Mapping[str, Any]],
 ) -> Callable[[Actor], Awaitable[Caller | None]]:
@@ -162,7 +195,9 @@ __all__ = [
     "LateHost",
     "Runner",
     "Served",
+    "Doors",
     "caller_of",
+    "entitled_as",
     "forwarded",
     "invitations_binding",
     "invitations_plan",

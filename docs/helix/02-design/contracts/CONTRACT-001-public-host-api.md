@@ -453,13 +453,15 @@ admission by invitation.
    so a second run replays the first. A run that fails is tried again at the next read, and the
    host log says how it ended (its status and code, nothing about the person).
 6. `context.person` answers for an invited person seen in the last read, with the roles of their
-   admissions; anybody else off the roster is `not_known`. `context.invitations()` is bound with
+   admissions; anybody else off the roster is `not_known`. Their entitlements are decided under
+   their permanent id (CONTRACT-035). `context.invitations()` is bound with
    the store in the stores schema and the host's entitlements; a job host binds it without a
    caller, so a job may revoke, list and remove but not create.
 
 **Admission by invitation on the local host ([SD-034](../solution-designs/SD-034-people-admitted-by-invitation.md) slice 7).** Fixture outside
 people are entries of `LocalApplication.people` with `"outside": true` and an `email`; an entry
-that also names roles or operations refuses construction. They sign in to a local session like
+that also names roles or operations, or that a group in `memberships` lists, refuses
+construction. They sign in to a local session like
 anybody, and every call they make is refused until the door shared with the Databricks host
 admits them.
 

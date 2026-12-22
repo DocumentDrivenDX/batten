@@ -302,9 +302,7 @@ class Serving:
                             limits.timeout_seconds,
                         ),
                         HostServices(self.identities, log, execution, "owned"),
-                        entitlement_source(
-                            deployment, provider, self.identities.groups
-                        ),
+                        entitlement_source(deployment, provider, self.identities),
                     )
                     gate.bind(host)
                     self._joining(gate)

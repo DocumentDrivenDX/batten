@@ -84,6 +84,7 @@ class LocalRuntime:
             max_sessions=settings.max_sessions,
             ttl_seconds=settings.session_ttl_seconds,
             roles=application.roles,
+            memberships=application.memberships,
         )
         self.observations = LocalObservations(
             settings.data,

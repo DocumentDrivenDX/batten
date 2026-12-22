@@ -303,8 +303,7 @@ the sign-in vouched for. Then:
 - **Entitlements are decided under the permanent id** for a person only an invitation admits (owner decision,
   2026-12-22): the host asks for their rows by that id, not by the subject they signed in with, on every host, so
   the allow row `joined` writes for them is the one that admits them. Once merging (5.11, slice 4b) links them to a
-  workspace id, the surviving id is the subject of their rows. The local host decides so; the Databricks host
-  follows in its own change.
+  workspace id, the surviving id is the subject of their rows. The local and Databricks hosts both decide so.
 - **The permanent id follows the platform's user id, not the subject or the address.** The same user id under a new
   subject, for example after a change of address, is the same person and keeps the id. A subject once admitted with
   one user id is refused for any other (`mismatch`), even after removal, so a new holder of an address never gets
