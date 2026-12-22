@@ -282,3 +282,5 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
     database maps no group to a role.
 12. **UMF's question 7, answered by the owner on 2026-12-22:** a signed value is valid for 60 seconds by
     default and never above 300; an operator cannot raise the limit.
+13. **UMF's question 8, answered by the owner on 2026-12-22:** a separate login for batch work is supported
+    and not required.
