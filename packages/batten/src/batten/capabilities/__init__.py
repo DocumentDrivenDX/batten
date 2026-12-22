@@ -76,6 +76,7 @@ from ._bindings import (
 from ._browser import BrowserBindingConfig, BrowserWiring
 from ._declared import Declared, drafts_from, parse_declared, permission_drafts
 from ._directory import DirectoryBindingConfig, DirectoryWiring
+from ._executables import ExecutablesBindingConfig, ExecutablesWiring
 from ._hooks import (
     Context,
     ContextFactory,
@@ -114,6 +115,7 @@ SETTINGS_KEYS = frozenset({
     "messaging",
     "platform_assets",
     "browser",
+    "executables",
     "service_binding",
     "storage",
     "people",
@@ -197,6 +199,7 @@ class HostCapabilities:
         messaging: MessagingBindingConfig | None = None,
         platform: PlatformBindingConfig | None = None,
         browser: BrowserBindingConfig | None = None,
+        executables: ExecutablesBindingConfig | None = None,
         services: ServicesBindingConfig | None = None,
         storage: StorageBindingConfig | None = None,
         people: PeopleBindingConfig | None = None,
@@ -237,8 +240,9 @@ class HostCapabilities:
         self.platform = PlatformAssets(
             settings.get("platform_assets"), platform, gate, capture
         )
-        self.browser = BrowserWiring(
-            settings.get("browser"), browser, self._specs, gate, capture
+        self.browser, self.executables = (
+            BrowserWiring(settings.get("browser"), browser, self._specs, gate, capture),
+            ExecutablesWiring(settings, executables, gate, capture),
         )
         self._messages: tuple[Requirement, ...] = (
             parse_messaging(settings["messaging"]) if "messaging" in settings else ()
@@ -291,6 +295,7 @@ class HostCapabilities:
         check_aliases(self._agents, {a.id for a in self._aliases})
         self.platform.admit()
         self.browser.admit()
+        self.executables.admit()
         self.service_binding.admit()
         self.people.admit()
         self.invitations.admit()
@@ -454,6 +459,7 @@ __all__ = [
     "Context",
     "ContextFactory",
     "DirectoryBindingConfig",
+    "ExecutablesBindingConfig",
     "Hook",
     "HookedExecution",
     "Proceed",

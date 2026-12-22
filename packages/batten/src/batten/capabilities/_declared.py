@@ -9,6 +9,8 @@ from batten.agent import AgentDeclaration, parse_agents
 from batten.browser import Declaration as BrowserDeclaration
 from batten.browser import parse_declaration as parse_browser
 from batten.directory import parse_directory
+from batten.executables import Declaration as ExecutablesDeclaration
+from batten.executables import parse_declaration as parse_executables
 from batten.governed import SourceSpec, StatementSpec, parse_statements
 from batten.governed import parse_settings as parse_governed
 from batten.graph import GraphSpec, parse_graph
@@ -60,6 +62,7 @@ class Declared:
     batch: BatchDeclaration | None = None
     directory: frozenset[str] = frozenset()
     invitations: InvitationsDeclaration | None = None
+    executables: ExecutablesDeclaration | None = None
 
 
 def _consumer(settings: Mapping[str, object]) -> str:
@@ -115,6 +118,9 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         else frozenset(),
         parse_invitations(settings["invitations"])
         if "invitations" in settings
+        else None,
+        parse_executables(settings["executables"])
+        if "executables" in settings
         else None,
     )
 
@@ -410,6 +416,16 @@ def drafts_from(
                 "external",
             )
             for s in browser.sources
+        ]
+    if declared.executables is not None:
+        found += [
+            Draft(
+                f"executables/tool/{t.id}",
+                {"args": list(t.args), "timeout_ms": t.timeout_ms, "network": "none"},
+                True,
+                "external",
+            )
+            for t in declared.executables.tools
         ]
     if declared.platform is not None:
         found += [

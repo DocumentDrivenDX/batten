@@ -343,6 +343,16 @@
         "png"
       ]
     },
+    "executables": {
+      "tools": [
+        {
+          "id": "word-count",
+          "args": [
+            "{tool}/count.js"
+          ]
+        }
+      ]
+    },
     "service_binding": {
       "consumer": "queue@1"
     },

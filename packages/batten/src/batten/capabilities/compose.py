@@ -16,6 +16,7 @@ from batten.capabilities import (
     Capture,
     DirectoryBindingConfig,
     EgressBinding,
+    ExecutablesBindingConfig,
     GovernedBindingConfig,
     GraphBindingConfig,
     Hook,
@@ -76,6 +77,7 @@ class CapabilityBindings:
     services: ServicesBindingConfig | None = None
     permissions: PermissionBindingConfig | None = None
     browser: BrowserBindingConfig | None = None
+    executables: ExecutablesBindingConfig | None = None
     storage: StorageBindingConfig | None = None
     people: PeopleBindingConfig | None = None
     batch_tables: BatchTablesBindingConfig | None = None
@@ -123,6 +125,7 @@ def compose(
         services=bindings.services,
         permissions=bindings.permissions,
         browser=bindings.browser,
+        executables=bindings.executables,
         storage=bindings.storage,
         people=bindings.people,
         batch_tables=bindings.batch_tables,
