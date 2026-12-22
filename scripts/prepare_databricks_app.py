@@ -109,12 +109,11 @@ def read_capabilities(path: Path | None) -> dict[str, Any]:
     if path is None:
         return {}
     value = parse_json(bounded(path).decode())
-    if not isinstance(value, dict) or not set(value) <= {
-        "hooks",
-        "stores",
-        *CAPABILITY_REQUIREMENTS,
-    }:
+    if not isinstance(value, dict):
         raise ValueError("unsupported capabilities file")
+    unknown = sorted(set(value) - {"hooks", "stores", *CAPABILITY_REQUIREMENTS})
+    if unknown:
+        raise ValueError(f"unsupported capabilities file: {', '.join(unknown)}")
     return value
 
 
@@ -273,10 +272,11 @@ def prepare(
     hooks = [{"operation": name} for name in capabilities.get("hooks", [])]
     composed = bool(hooks or capability_requirements(capabilities))
     given = parse_json(bounded(identity_file).decode())
+    optional = ("groupRoles", "groupNames")
+    present = [k for k in optional if isinstance(given, dict) and k in given]
     identities = object_fields(
         given,
-        "identityBindings roles"
-        + (" groupRoles" if isinstance(given, dict) and "groupRoles" in given else ""),
+        " ".join(["identityBindings", "roles", *present]),
         "operator identity map",
     )
     consumer = pin(

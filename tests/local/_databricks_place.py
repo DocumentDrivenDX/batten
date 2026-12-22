@@ -26,6 +26,7 @@ from batten.hosting.databricks._credentials import ForwardedCredentials
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._model_serving import serving_alias
 from batten.hosting.databricks.embedded import EmbeddedHost
+from batten.hosting.databricks.identity import TokenVerifier
 from batten.model import Budget
 from batten.permissions import PermissionsError
 from batten.postgres import ConnectionSource, SourceSettings
@@ -187,24 +188,28 @@ class Place:
         self.settings = settings
         self.worker, self.endpoint = Worker(), Endpoint()
         self.hosts: list[EmbeddedHost] = []
+        self.verifier: TokenVerifier | None = None
 
     def deployment(self, mode: str = "embedded") -> Deployment:
         return load(*self.release(mode))
 
-    def release(self, mode: str) -> tuple[Path, Path, str]:
-        """The deployment directory, the bundle and the pin an operator approves."""
+    def roster(self) -> dict[str, object]:
+        """The approved environment's people: everybody in `PEOPLE`, as members."""
         people = [
             {"principal": f"user:{n}@example.org", "subject": f"{i}@456", "key": n}
             for n, i in PEOPLE.items()
         ]
-        roster = {
+        return {
             "identityBindings": people,
             "roles": [
                 {"role": "member", "principals": [p["principal"] for p in people]}
             ],
         }
+
+    def release(self, mode: str) -> tuple[Path, Path, str]:
+        """The deployment directory, the bundle and the pin an operator approves."""
         archive, directory, pin = build(
-            self.path, None, roster, self.settings, (SUBMIT,), mode
+            self.path, None, self.roster(), self.settings, (SUBMIT,), mode
         )
         return directory, archive, pin
 
@@ -238,7 +243,7 @@ class Place:
             self.conninfo,
             origin=ORIGIN,
             audit=audit,
-            verifier=None,
+            verifier=self.verifier,
             ledger_key=KEY,
             bindings=bindings or self.bindings(),
             **more,
@@ -276,7 +281,7 @@ class Place:
             deployment,
             self.conninfo,
             self.path / "first",
-            _serving.DatabricksIdentities(deployment),
+            _serving.DatabricksIdentities(deployment, self.verifier),
             self.bindings() if agents else None,
             KEY,
             (),

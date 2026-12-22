@@ -16,6 +16,7 @@ from batten.contracts import (
     SelectedExecution,
     Selection,
 )
+from batten.executables import ExecutablesContext
 from batten.governed import Catalog
 from batten.graph import Graph
 from batten.jobs import Jobs
@@ -31,8 +32,14 @@ from batten.services import Services
 from batten.tables.batch import BatchTables
 from batten.vector import Vectors
 
+from ._directory import DirectoryContext
+from ._invitations import InvitationsContext
+from ._people import PeopleContext
 
-class Context(Protocol):
+
+class Context(
+    DirectoryContext, InvitationsContext, PeopleContext, ExecutablesContext, Protocol
+):
     """What a hook may use: secrets and outbound calls bound to the call's scope."""
 
     def secrets(self) -> Secrets: ...

@@ -2,38 +2,44 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Callable
+import time
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import AbstractContextManager, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from batten.asgi import transfer_route
 from batten.capabilities import HostCapabilities
-from batten.contracts import Execution, HostConfig, HostServices
+from batten.contracts import Actor, Execution, HostConfig, HostServices
 from batten.hosting.local.artifacts import LocalObservations, warn_refused
 from batten.model import parse_aliases
 from batten.postgres import StoreFamily
+from batten.postgres.invitations import PostgresInvitations
 from batten.postgres.permissions import LedgerKeys
+from batten.postgres.transfers import PostgresTransferTokens
 from batten.runtime import Host, create_host
 from batten.umf_postgres.hosted import HostedConnection, connected
+from starlette.requests import Request
 from starlette.routing import BaseRoute
 
+from ._admission import Door
 from ._agent_store import opened_agent_store
 from ._agents import agent_route, check_agents, opened_agents
 from ._capabilities import (
     DatabricksBindings,
     check_bindings,
     effective_bindings,
-    storage_lifecycle,
     with_ledger,
     with_realtime,
 )
-from ._composition import hosted_composition
+from ._composition import hosted_composition, storage_lifecycle
 from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment
+from ._invited import InvitedPeople, LateHost, Served, caller_of
 from ._stage import check_execution, entitlement_source, stage, stage_tables
-from ._stores import durable_audit, store_family, with_settings
+from ._stores import durable_audit, roster_pins, store_family, with_settings
 from .identity import DatabricksIdentities
 
 if TYPE_CHECKING:
@@ -88,13 +94,16 @@ async def end_streams(bindings: DatabricksBindings | None) -> None:
 class Limits:
     """How much one host process does at once. The pools are database connections: the
     capability stores' and, when the stores binding names an agent schema, the agent store's.
-    `token_seconds` is the longest a person's own token is held for one request."""
+    `token_seconds` is the longest a person's own token is held for one request, and
+    `admission_seconds` how long an invited person's admissions are trusted before they are
+    read again (SD-034 5.6)."""
 
     store_connections: int = 8
     agent_connections: int = 4
     max_concurrency: int = 4
     timeout_seconds: float = 30.0
     token_seconds: float = CEILING_SECONDS
+    admission_seconds: float = 60.0
 
 
 @dataclass(frozen=True)
@@ -137,6 +146,29 @@ def agent_routes(
     ]
 
 
+def transfer_routes(started: Running, path: str) -> list[BaseRoute]:
+    """The upload and download route at `path`, when the operator gave `transfers`: as the
+    person the gate let in, with the pending tokens in the stores schema."""
+    given = None if started.live is None else started.live.transfers
+    if given is None or started.family is None or started.capabilities is None:
+        return []
+
+    def person(request: Request) -> Actor | None:
+        return getattr(request.state, "actor", None)
+
+    tokens = PostgresTransferTokens(started.family.source, started.family.scope)
+    return [
+        transfer_route(
+            given,
+            started.host,
+            person,
+            started.capabilities.stores.transfer,
+            path=path,
+            tokens=tokens,
+        )
+    ]
+
+
 class Serving:
     """A checked deployment, ready to start. Construction refuses an unsound composition."""
 
@@ -173,9 +205,41 @@ class Serving:
     ) -> AbstractContextManager[tuple[Execution, Path]]:
         if self._material is not None and self.deployment.data.tables:
             return stage_tables(
-                self.deployment, hosted, self.identities, self._material, self._own
+                self.deployment,
+                hosted,
+                self.identities,
+                self._material,
+                self._own,
+                added=self.identities.admit_added,
             )
         return stage(self.deployment, hosted, self.identities.effective_people)
+
+    def _served(self, family: StoreFamily | None, log: LocalObservations) -> Served:
+        """Who the people are for `context.invitations()` and `context.person()`; where the
+        operator allows invitations, the door that admits invited people as well."""
+        identities, plan = self.identities, self.deployment.invitations
+        if plan is not None and plan.allowance is not None and family is not None:
+            store = PostgresInvitations(family.source, self.deployment.artifact.id)
+            window = self.limits.admission_seconds
+            identities.invited = InvitedPeople(store, log, window, time.monotonic)
+
+        def invited(subject: str) -> Mapping[str, Any] | None:
+            door = identities.invited
+            return None if door is None else door.held.entry(subject)
+
+        return Served(caller_of(identities.effective_people), invited)
+
+    def _joining(self, gate: LateHost) -> None:
+        """Once the host exists, the invited door runs `joined` as the batch actor."""
+        door, plan = self.identities.invited, self.deployment.invitations
+        if door is None or plan is None:
+            return
+        joined = plan.declaration.joined
+        door.runner = gate.runner(
+            joined,
+            self.identities.batch_actor(),
+            self.deployment.job_seconds(joined),
+        )
 
     @asynccontextmanager
     async def running(
@@ -207,11 +271,16 @@ class Serving:
                     ) as agents,
                 ):
                     log.durable = durable_audit(deployment, family)
+                    pins = await roster_pins(deployment, family)
+                    if pins is not None and deployment.admitting:
+                        self.identities.open_door(Door(pins, log))
+                    served = self._served(family, log)
                     live = with_settings(
                         with_realtime(
                             with_ledger(self.bindings, family, self._keys),
                             deployment,
                             family,
+                            self.identities.effective_people,
                         ),
                         deployment,
                         family,
@@ -223,6 +292,7 @@ class Serving:
                         log,
                         provider,
                         family,
+                        served,
                     )
                     host = create_host(
                         HostConfig(
@@ -232,11 +302,10 @@ class Serving:
                             limits.timeout_seconds,
                         ),
                         HostServices(self.identities, log, execution, "owned"),
-                        entitlement_source(
-                            deployment, provider, self.identities.groups
-                        ),
+                        entitlement_source(deployment, provider, self.identities),
                     )
                     gate.bind(host)
+                    self._joining(gate)
                     async with storage_lifecycle(live), host:
                         if not await host.admit(deployment.artifact):
                             raise RuntimeError("hosted release admission refused")
@@ -265,4 +334,6 @@ class Serving:
                                 person_purposes(deployment, live),
                             )
             finally:
+                self.identities.open_door(None)
+                self.identities.invited = None
                 await log.aclose()

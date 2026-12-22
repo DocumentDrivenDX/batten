@@ -205,6 +205,7 @@ def test_a_binding_the_host_does_not_recognize_is_refused(served: Served) -> Non
         {**BINDING, "extra": 1},
         {**BINDING, "files_api": "2.0"},
         {**BINDING, "volume_root": "/Volumes/c/s"},
+        {**BINDING, "volume_root": f"{ROOT}/.batten-assigned"},
         {**BINDING, "limits": {"nonsense": 1}},
     ):
         with pytest.raises(ValueError):

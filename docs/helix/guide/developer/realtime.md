@@ -39,9 +39,19 @@ is `{channel, value, at}`; comments keep the stream open. A slow viewer's queue 
 `Limits.queue` messages and drops the oldest.
 
 Subscribing is checked against the ledger key `realtime/channel/<id>`, the key that gates
-publishing, and asked again on every keepalive (15 s): a viewer whose grant is revoked, or who
-leaves the audience, stops receiving within one keepalive and the stream ends. Each subscribe is
+publishing, and asked again on every keepalive (15 s), as is the host's own sign-in. A viewer whose
+grant is revoked, who leaves the audience, or whom the host no longer admits receives nothing more
+after one keepalive, and the stream ends within two. On the local host the last case is a person
+who was revoked (`LocalIdentities.revoke`), who signed out, or whose session expired. On the
+Databricks host it is also a person a workspace group admitted who has left it, or whose token has
+gone: `events_route(..., admitted=...)` asks the host's `still_admitted` when the stream opens and
+at each keepalive, before the audience and the ledger. Each subscribe is
 audited as `realtime:subscribe:<channel>` (`ok`, a refusal code, or `revoked`).
+
+A page that stays open longer than its session must sign in again. When the session's lifetime ends,
+the stream ends, the browser's `EventSource` connects again by itself, and that request gets 403. An
+`EventSource` does not try again after a 403: its `error` event comes with `readyState` `CLOSED`. Sign
+the person in again there, then open a new `EventSource`.
 
 ## Bind (host)
 

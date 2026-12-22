@@ -13,7 +13,7 @@ from batten.jobs import Backend as JobsBackend
 from batten.messaging import Limits as MessagingLimits
 from batten.messaging import PayloadCodec, Store
 from batten.model import AliasBinding, Spend, SpendStore
-from batten.network.egress import Caps, Transport
+from batten.network.egress import Caps, FetchRate, Transport
 from batten.notify import ChannelBinding, Directory, SendLedger
 from batten.notify.memory import MemorySendLedger
 from batten.ontology import Backend as OntologyBackend
@@ -87,11 +87,12 @@ class PersonTokens(Protocol):
 @dataclass(frozen=True)
 class EgressBinding:
     """Operator configuration. Without `person`, a connection that asks for the signed-in
-    person's token is refused at admission."""
+    person's token is refused at admission. `rates` counts public fetches across invocations."""
 
     transport: Transport
     caps: Caps = Caps()
     person: PersonTokens | None = None
+    rates: FetchRate = field(default_factory=FetchRate)
 
 
 @dataclass(frozen=True)

@@ -141,7 +141,7 @@ batch actor; people never read it directly.
 | --- | --- | --- |
 | `id` | text | Row id |
 | `subject_kind` | `person` or `group` | Who |
-| `subject` | text | The person's subject, or a group id the host's identity provider reports |
+| `subject` | text | The person's subject (for a person only an invitation admits, their permanent id), or a group id the host's identity provider reports |
 | `action` | text | A declared action, or `*` |
 | `resource_kind` | text | A declared kind |
 | `resource_id` | text | An id, or `*` for every resource of the kind |
@@ -168,8 +168,12 @@ member, or an administrator excludes someone.
 decide(actor, action, kind, id) -> Decision(allowed, reason)
 ```
 
-1. **Subjects.** A set of typed pairs: `(person, <actor's subject>)`, plus `(group, <id>)` for
-   each group the host's identity provider reports for the actor:
+1. **Subjects.** A set of typed pairs: `(person, <the person's subject>)`, plus `(group, <id>)` for
+   each group the host's identity provider reports for the actor. The person's subject is the
+   actor's sign-in subject, except for a person only an invitation admits (SD-034 5.4): theirs is
+   their permanent id, `invited:<32 hex>`, the id `joined` is given. The local and Databricks
+   hosts both decide so. When the host cannot tell the permanent id the call is refused
+   (rule 5). Groups come from:
    - verified workspace groups on Databricks (`hosting/databricks/identity.py`, `effective`);
    - the roster's groups locally (`memberships`, or a fixture actor's `groups`). Roles are not groups.
 
@@ -190,10 +194,11 @@ decide(actor, action, kind, id) -> Decision(allowed, reason)
    - Otherwise: refused, `not_entitled`. **Deny is the default.**
 5. **Failure.** A failed resolve or row read refuses with `entitlement_unavailable`. It never
    allows.
-6. **No caching beyond one invocation, with one exception.** A revoked or added row takes effect at
-   the next call. The exception (owner, 2026-12-15) is a person following an agent session: the
-   read gates of that stream may reuse an allowed decision for at most one second (Binding to
-   Tether, below).
+6. **No caching beyond one invocation, with three exceptions.** A revoked or added row takes effect
+   at the next call. The exceptions are in an agent session: the read gates of a person's stream
+   that follows it (owner, 2026-12-15), a turn's own gates, and the read gates of a turn's result
+   (both owner, 2026-12-16). Each may reuse an allowed decision on a held resource for less than one
+   second (Binding to Tether, below).
 
 ### Enforcement at `Host.invoke`
 
@@ -238,8 +243,9 @@ How a refusal reads depends on the gate that detects it:
 - **At dispatch** (the provider's `before_call`, after Tether's `call_tool` gate), it reads
   `x.batten.denied`, or `x.batten.policy_unavailable` when the check raised.
 
-A revoked held scope is normally detected at the next policy gate, but it can first be detected at
-dispatch. Either way the audit frame carries `not_entitled`.
+A revoked held scope is normally detected at the turn's first policy gate one second or more after
+the revocation, if not sooner, but it can first be detected at dispatch, which always asks. Either
+way the audit frame carries `not_entitled`.
 
 **The record, at dispatch only.** For a tool whose operation declares `resource`, the check:
 1. reads the id from the arguments;
@@ -261,19 +267,49 @@ is `agent:refusal:unknown`, because Tether's request does not name the agent. `H
 the same record again if the call goes ahead.
 
 The binding reads the entitlements from the host itself, so an application cannot leave the check
-out. Each gate resolves and decides every held resource again, except in a follower's stream.
+out. Each gate resolves and decides every held resource again, except in a running turn, in a
+read of its result and in a follower's stream.
+
+**A turn's own gates.** Tether asks many policy gates in one turn, so those gates may reuse a
+decision on a held resource:
+- only a policy gate about the turn's own session, asked inside the turn or by the `send`,
+  `confirm` or `resume` that starts it;
+- only an allowed decision. A refusal or `entitlement_unavailable` is never reused;
+- for less than one second from when the decision was asked. Reusing it does not extend it;
+- for the same actor, session, held resource and turn. A new turn starts with nothing.
+
+A dispatch reuses nothing: it decides every held resource and the record the call names each time.
+A revoked row therefore refuses a running turn at its first policy gate one second or more later,
+and any dispatch, any new turn and any other read at once.
+
+**The result of a turn.** `TurnHandle.result()` waits for the turn and then asks many read gates
+from outside it. The gates of one call may reuse a decision under the same rules. Each call starts
+with nothing and shares nothing with the turn, with a stream or with another call. A call that
+waited one second or more decides again after the wait. A revoked row therefore refuses a call that
+is already running at its first gate one second or more later, and a new call at once.
 
 **A follower's stream.** Tether asks several read gates for every event it shows a person who
 follows a session, so those gates may reuse a decision:
-- only for `read_session`, asked for an in-process `follow` or the `/events` route. The gates of a
-  turn, every dispatch and every other read decide again each time;
+- only for `read_session`, asked for an in-process `follow` or the `/events` route. It shares
+  nothing with a turn or with a read of its result. Every dispatch decides again each time, and so
+  does every read other than these three;
 - only an allowed decision. A refusal or `entitlement_unavailable` is never reused;
 - for less than one second from when the decision was asked. Reusing it does not extend it;
 - for the same actor, session, held resource and stream. A new stream starts with nothing.
 
-A revoked row therefore ends a follower's stream at its first event one second or more later, and
-refuses the turn and any dispatch at once. The application's own hook is still asked at every gate.
+A revoked row therefore ends a follower's stream at its first event one second or more later.
+
+In all three cases the application's own hook is still asked, and Tether still records its decision,
+at every gate.
 What the stream records is in [CONTRACT-033](CONTRACT-033-agent-sessions.md#audit).
+
+**One gate for one read-back.** "Every gate" means every gate Tether asks, not every message read.
+Tether asks one `read_session` gate for one load of the session's stored messages, and records it
+with their number and their first and last position (owner, 2026-12-17; Tether 0.4.1,
+[tether #115](https://github.com/DocumentDrivenDX/tether/issues/115)). The gate decides the held scope as any other does, under the reuse rules above,
+and a refusal or `entitlement_unavailable` refuses the whole load. A row revoked during a load is
+noticed at the first gate after it that may not reuse an earlier answer. The other conditions are in
+[CONTRACT-033](CONTRACT-033-agent-sessions.md#audit).
 
 ### Rules
 
@@ -328,6 +364,59 @@ What the stream records is in [CONTRACT-033](CONTRACT-033-agent-sessions.md#audi
    - Existing deployments may need a new release that declares grants. The
      [gap analysis](../gap-analysis-lakebase-databricks.md) lists what changes.
 
+### Inviting to a resource
+
+[SD-034](../solution-designs/SD-034-people-admitted-by-invitation.md) lets an application's
+operations invite people into a role on one resource. The resource is checked here: every call of
+`context.invitations()` asks `decide` for the action `invite` on its scope, as the caller. `create`,
+`list` and `remove` ask it before anything is read or written. `revoke` must first read the
+invitation to learn its scope, then asks it before anything is written; an id that does not exist
+and one whose scope the caller may not invite to are both `invitation_unknown`, so the answer does
+not say which invitations exist; the audit row keeps the real reason, `not_entitled` or `excluded`.
+A batch actor is allowed, as everywhere in this contract.
+
+Only the person themself creates an invitation: a batch actor, a service and a person actor with a
+delegation (an agent acting for them) are refused `permission_denied`, because an invitation lets
+somebody from outside in. A batch actor may list, revoke and remove.
+
+`create` returns the link token, `<id>.<secret>`, once. It travels only in a URL fragment,
+`<app origin>/_batten/join#<id>.<secret>`, a format batten owns, so that no server logs it. The
+application sends that link or shows it, and never puts the token in a path or a query. What
+`create`, `list` and `revoke` return is the invitation without the secret's hash, which stays in the
+host's record.
+
+A prepared release declares it in `capabilities.json` as `invitations`:
+
+```text
+invitations: {
+  invitable: {<role>: {inviters: [<role>], scopes: [<kind>], sharedLink?: bool}},
+  joinFields?: {<role>: [<field>]},
+  joined: <operation>
+}
+```
+
+- Every role and inviter is a role of the release, every scope is a declared `kinds[].id`, and
+  `actions` includes `invite`. `check_release` in `batten.invitations` refuses anything else with
+  `invalid_declaration`. The Databricks host calls it at start and does not start on a refusal
+  (CONTRACT-001), as the local host does with its application's declaration; they are the only
+  hosts that bind `context.invitations`.
+- `joined` names a mutation with no `resource` that is not person-only. After a person joins, the
+  host runs it as the batch actor, with `person` (the permanent id), `role`, `scope_kind`,
+  `scope_id` and `fields`, and it writes the allow row, for the permanent id, that admits them to
+  the resource.
+- The operator allows invitations per deployment (`access.invitations`,
+  `{"enabled": true, "maxLifetimeDays": 1..365, "maxUses": 1..10000}`, read by
+  `parse_allowance`). Without it every call is refused `not_enabled`.
+- With a permission ledger bound, the declaration asks for one permission,
+  `invitations/admit/people`, of risk `external`, whose parameters are the whole declaration.
+- Each call is audited as `invitations:create`, `invitations:revoke`, `invitations:list` or
+  `identity:removed`. Every row of the call, refusals included, names what it is about: for
+  `create` the role and scope, then the new invitation's id; for `revoke` the invitation, then its
+  role and scope; for `list` the scope and the count; for `identity:removed` the permanent id
+  removed, the scope and how many admissions ended. A removal that ends none is still written, with
+  `removed=0`. A value the caller gave is percent-encoded so it fills one field. No row holds the
+  link, the secret or an address. A call whose start cannot be recorded does not run.
+
 ## Error Semantics
 
 | Condition | Outcome code |
@@ -359,12 +448,15 @@ These are CI tests on local PostgreSQL with fabricated people and groups.
    - a tool call on an item in `A` that has a deny row of its own is refused at dispatch with
      `x.batten.denied` (audit `excluded`), while the session goes on.
 7. **Held-scope revocation.** After the allow row on `A` is removed:
-   - the next policy gate (a model step, or Tether's `call_tool` gate) is refused `policy_denied`;
+   - a new turn is refused `policy_denied` at once, and a running turn at its first policy gate (a
+     model step, or Tether's `call_tool` gate) one second or more after the removal;
    - a revocation first detected at dispatch (removed after the `call_tool` gate passed, before
      `before_call`) is refused `x.batten.denied`, and nothing is invoked;
    - in both cases the audit frame carries `not_entitled`.
    - a person following the session sees no event that comes one second or more after the removal,
-     while the turn, a dispatch and any other read are refused at once.
+     while a dispatch, a new read of the turn's result and any other read are refused at once.
+   - a turn with many gates inside one second resolves each held resource once for all of them, and
+     again at each dispatch. One read of the turn's result inside one second resolves it once.
 8. **Subject kinds.** A person whose subject equals the id of a group with an allow row is refused
    `not_entitled`.
 9. **Plain call.** The same operation called from the browser, with no held scope, is decided by

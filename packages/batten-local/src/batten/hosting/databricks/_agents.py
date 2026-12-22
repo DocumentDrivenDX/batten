@@ -7,10 +7,9 @@ release declares agents."""
 
 from __future__ import annotations
 
-import logging
-import time
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
@@ -21,23 +20,19 @@ from batten.model import parse_aliases
 from batten.postgres import StoreFamily
 from batten.runtime import Host
 from starlette.requests import Request
-from starlette.routing import BaseRoute
+from starlette.responses import JSONResponse
+from starlette.routing import BaseRoute, Mount
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ._agent_store import MISSING
 from ._capabilities import DatabricksBindings, model_binding
 from ._deployment import Deployment
+from ._gate import NO_STORE
 from .identity import DatabricksPersonIdentities
 
 if TYPE_CHECKING:
-    from batten.tether import (
-        AgentRuntime,
-        HostAuthenticator,
-    )
-    from tether.client import Actor as TetherActor
+    from batten.tether import AgentRuntime
     from tether.client.postgres import PostgresResources
-
-LOG = logging.getLogger("batten.agents")
-RECOVERY_SECONDS = 30.0
 
 
 def declared_agents(deployment: Deployment) -> tuple[AgentDeclaration, ...]:
@@ -131,31 +126,40 @@ async def opened_agents(
         await runtime.aclose()
 
 
-class _Recovering:
-    """The host's authenticator, which also finds the person's turns that an instance left
-    behind when it died. Their leases have expired; marked interrupted, they can be resumed."""
+_REFUSED: ContextVar[list[bool] | None] = ContextVar(
+    "batten_agent_refused", default=None
+)
+"""Set for one request to the agent API: whether `still_admitted` refused the person."""
 
-    def __init__(
-        self,
-        inner: HostAuthenticator,
-        store: PostgresResources,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        self._inner, self._store, self._clock = inner, store, clock
-        self._asked: dict[str, float] = {}
 
-    async def actor_for(self, request: Request) -> TetherActor:
-        actor = await self._inner.actor_for(request)
-        now = self._clock()
-        if now - self._asked.get(actor.id, -RECOVERY_SECONDS) >= RECOVERY_SECONDS:
-            if len(self._asked) >= 4096:
-                self._asked.clear()
-            self._asked[actor.id] = now
-            try:
-                await self._store.recover_owner(actor)
-            except Exception as error:  # the request itself meets the same store
-                LOG.warning("agent turns not recovered: %s", type(error).__name__)
-        return actor
+def _uniform(app: ASGIApp) -> ASGIApp:
+    """The agent API, whose answer to a person no longer admitted is the gate's one uniform
+    403, and not Tether's own problem document. The reason is in the audit record already. A
+    stream that has begun just ends."""
+    denied = JSONResponse(
+        {"status": "denied", "code": "denied"}, status_code=403, headers=NO_STORE
+    )
+
+    async def uniform(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await app(scope, receive, send)
+            return
+        refused, replaced = [False], [False]
+
+        async def sending(message: Message) -> None:
+            if message["type"] == "http.response.start" and refused[0]:
+                replaced[0] = True
+                await denied(scope, receive, send)
+            elif not replaced[0]:
+                await send(message)
+
+        token = _REFUSED.set(refused)
+        try:
+            await app(scope, receive, sending)
+        finally:
+            _REFUSED.reset(token)
+
+    return uniform
 
 
 def agent_route(
@@ -168,11 +172,21 @@ def agent_route(
 ) -> BaseRoute:
     """Tether's web API at `<path>/agent`, as the person `RequestGate` admitted. It matches
     everything under `path`, so it goes after every other route. The request
-    that starts a turn lends that turn the person's own token."""
+    that starts a turn lends that turn the person's own token. Each event and heartbeat of a
+    stream asks whether the host still admits the person, and reads the workspace again when the
+    last read is too old, so a stream ends when they leave an admitting group."""
     from batten.tether import HostAuthenticator, mount_api
 
     def person(request: Request) -> Actor | None:
         return getattr(request.state, "actor", None)
+
+    async def admitted(actor: Actor) -> bool:
+        if await identities.still_admitted(actor):
+            return True
+        refused = _REFUSED.get()
+        if refused is not None:
+            refused[0] = True
+        return False
 
     def roles(actor: Actor) -> frozenset[str]:
         entry = identities.effective_people[actor.subject]
@@ -182,11 +196,14 @@ def agent_route(
         person,
         roles,
         lambda request: identities.credentials.source(request.state.actor),
+        admitted=admitted,
     )
-    return mount_api(
+    mounted = mount_api(
         runtime,
-        _Recovering(authenticator, store),
+        authenticator,
         origin=origin,
         path=path,
         lend=identities.vault.lend,
+        store=store,
     )
+    return Mount(path, app=_uniform(mounted.app))

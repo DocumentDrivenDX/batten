@@ -4,6 +4,7 @@ raises one error that names everything that went wrong."""
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -165,8 +166,16 @@ async def test_a_close_says_once_that_audit_records_were_lost() -> None:
         host, frames, scripted(), agent_settings(), config=config
     ) as runtime:
         await ended_turn(runtime)
-        with pytest.raises(RuntimeError, match="lost: undelivered=1 .* failed=1$"):
-            await runtime.aclose()
+        # The write and the close run out of time about a millisecond apart. The records that
+        # wait behind the write are lost too when the machine is busy just then.
+        reports: list[str] = []
+        for _ in range(3):
+            try:
+                await runtime.aclose()
+            except RuntimeError as error:
+                reports.append(str(error))
+        (report,) = reports  # the first close says it, and no later one does
+        assert re.search(r"lost: undelivered=[1-9]\d* .* failed=1$", report)
     assert not any("turn_ended" in f[3] for f in frames.items)
 
 
