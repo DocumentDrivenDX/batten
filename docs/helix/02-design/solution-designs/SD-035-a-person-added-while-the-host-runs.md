@@ -32,7 +32,7 @@ separates people by role. This is option (b) of [SD-031](SD-031-people-added-aft
 UMF's side is UMF's own SD-034, ADR-008 and CONTRACT-087; "UMF's SD-034" below always means that
 record, not batten's SD-034, which designs admission by invitation. Its slice 1, the signer and the verifying functions, is merged and released in
 `umf-v0.10.22`; batten pins `umf-v0.10.21`. Batten is read at `501e4d8b`. The owner has answered the
-questions in section 8; some in UMF's SD-034 section 12 still wait.
+questions in section 8 and those in UMF's SD-034 section 12.
 
 ## 1. The question
 
@@ -284,3 +284,5 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
     default and never above 300; an operator cannot raise the limit.
 13. **UMF's question 8, answered by the owner on 2026-12-22:** a separate login for batch work is supported
     and not required.
+14. **UMF's question 9, answered by the owner on 2026-12-22:** a retry after the person's groups changed is
+    refused, as today. UMF's question 10 fell away with question 2. No question for G2 is open.
