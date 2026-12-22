@@ -45,7 +45,7 @@ What is asked:
 
 1. A person admitted a moment ago reads their own rows and none of another's.
 2. A forged, stale or absent identity reads nothing.
-3. Removal acts at the person's next call. Section 3.5 meets this only in part, by recommendation.
+3. Removal acts at the person's next call, or within 60 seconds for a workspace group (3.5, the owner's decision).
 4. One audit row records each person's first admission, and each saved result names the signed person.
 5. It works on the local host and on Lakebase as installed by the operator's runbook.
 
@@ -121,17 +121,14 @@ refused with the uniform refusal. The row is not a grant: removing it changes no
 ### 3.5 Removal
 
 Only the host signs, and it signs only for a person the gate admits on this call. So removal acts where the
-gate learns of it. **This design follows the recommended answer to question 3, which the owner has not
-given yet, and it differs from the request's "next call":**
+gate learns of it. The owner decided this on 2026-12-21 (question 3):
 
 - a roster change, or a person the host itself admitted and then removed or whose invitation was
   revoked: the next call;
 - removal from a workspace group: within the 60 seconds of SD-022, because the gate reads groups with the
   person's own token at most once a minute.
 
-If the owner asks for the next call everywhere, the gate reads the person's groups on every call, at the cost
-of a request to the workspace per call; this section changes with that answer. A value lives one
-transaction, so an open transaction keeps its access until it ends.
+A value lives one transaction, so an open transaction keeps its access until it ends.
 
 ### 3.6 Saved results and receipts
 
@@ -226,8 +223,8 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
 2. **Convert existing per-person installations, or install again?** Answered by the owner on 2026-12-21:
    install again. Per-person stays supported and the default, and UMF builds no conversion.
 3. **Must removal from a workspace group act at the next call, or is SD-022's 60 seconds enough?**
-   Recommended: 60 seconds for workspace groups, the next call for everything the host records itself.
-   Asking the workspace on every call costs a request per call.
+   Answered by the owner on 2026-12-21: 60 seconds for workspace groups, the very next call for everything
+   the host records itself (the roster and invitations).
 4. **May the host hold the signing key in its own process?** Recommended: yes, for now. A separate signer
    hides the key but still signs whatever the host asks.
 5. **Will the owner tag a UMF release after UMF's slice 4, and a Weft release for slice 7?** Batten cannot
