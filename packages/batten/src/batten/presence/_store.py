@@ -20,15 +20,20 @@ class CredentialStore(Protocol):
         ...
 
     async def used(
-        self, credential_id: bytes, sign_count: int, at: datetime
-    ) -> None: ...
+        self, credential_id: bytes, expected: int, sign_count: int, at: datetime
+    ) -> bool:
+        """Compare and set: record a use only while the stored counter is still
+        `expected` and the credential is usable; `False` otherwise. A shared store
+        must do this in one statement."""
+        ...
 
     async def mark_suspect(self, credential_id: bytes) -> None: ...
 
     async def remove(self, credential_id: bytes, at: datetime) -> None: ...
 
     async def hold(self, pending: Pending, limit: int) -> None:
-        """Keep `pending`; past `limit` of one subject and kind, drop the oldest."""
+        """Keep `pending`; past `limit` of one kind, subject and session, drop the
+        oldest. Expired entries may be dropped at any time."""
         ...
 
     async def look(self, kind: PendingKind, key: bytes) -> Pending | None: ...

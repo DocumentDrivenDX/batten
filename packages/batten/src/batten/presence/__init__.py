@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from batten.presence._presence import Presence, RelyingParty
+from batten.presence._client import RelyingParty, credential_ref
+from batten.presence._presence import Notice, Presence
 from batten.presence._routes import presence_routes
 from batten.presence._stepup import LocalStepUp, StepUp
 from batten.presence._store import CredentialStore
@@ -18,12 +19,14 @@ __all__ = [
     "Credential",
     "CredentialStore",
     "LocalStepUp",
+    "Notice",
     "Pending",
     "Presence",
     "PresenceRefused",
     "RelyingParty",
     "StepUp",
     "challenge_binding",
+    "credential_ref",
     "inputs_digest",
     "presence_routes",
 ]

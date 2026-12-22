@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from authenticator import SoftAuthenticator
-from batten.contracts import Actor
+from batten.contracts import Actor, audit_facts
 from batten.presence import LocalStepUp, Presence, RelyingParty
 from batten.presence.memory import MemoryCredentialStore
 
@@ -36,7 +36,10 @@ class Records:
 
     frames: list[tuple[str, str, str]] = field(default_factory=list)
     codes: dict[str, list[str]] = field(default_factory=dict)
-    enrolled: list[tuple[str, str]] = field(default_factory=list)
+    notices: list[tuple[str, str, str]] = field(default_factory=list)
+    details: list[tuple[str, str, str | None, dict[str, object]]] = field(
+        default_factory=list
+    )
 
     def deliver(self, subject: str, code: str) -> None:
         self.codes.setdefault(subject, []).append(code)
@@ -54,6 +57,19 @@ class Records:
         self, actor: Actor, operation: str, invocation: str, status: str, mutation: bool
     ) -> None:
         self.frames.append((actor.subject, operation, status))
+        facts = audit_facts()
+        self.details.append((
+            operation,
+            status,
+            facts.code if facts else None,
+            dict(facts.attributes) if facts else {},
+        ))
+
+    def notice(self, event: str, subject: str, credential: str) -> None:
+        self.notices.append((event, subject, credential))
+
+    def coded(self, operation: str) -> list[tuple[str, str | None]]:
+        return [(d[1], d[2]) for d in self.details if d[0] == operation]
 
 
 def presence_kit() -> tuple[Presence, MemoryCredentialStore, Records, Clock]:
@@ -64,10 +80,7 @@ def presence_kit() -> tuple[Presence, MemoryCredentialStore, Records, Clock]:
         store=store,
         step_up=LocalStepUp(records.deliver),
         observations=records,
-        on_enrolled=lambda subject, credential: records.enrolled.append((
-            subject,
-            credential,
-        )),
+        notice=records.notice,
         now=clock,
     )
     return presence, store, records, clock

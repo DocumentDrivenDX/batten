@@ -432,15 +432,16 @@
         "batten.presence",
         "batten.presence.memory"
       ],
-      "summary": "Person-only operations and passkeys: an operation declared person_only is admitted by the gate only with a WebAuthn assertion, with user verification, over a single-use challenge naming the application, the person, the operation and a digest of its inputs. Enrollment needs a grant from a fresh step-up, never a token; it is audited and announced. A person-only operation is never a Tether tool. Extra `presence` (webauthn).",
+      "summary": "Person-only operations and passkeys, as a library an application wires itself: an operation declared person_only is admitted by the gate, in every phase, only with a WebAuthn assertion with user verification over a single-use challenge bound to the application, person, session, operation and a digest of its inputs. Enrollment needs a grant from a fresh step-up, never a token alone, and is audited and announced; the admitted call's audit frame names the passkey. A person-only operation is never a Tether tool. Extra `presence` (webauthn).",
       "contract": "docs/helix/02-design/contracts/CONTRACT-037-person-presence.md",
       "guide": null,
       "tests": [
         "tests/presence"
       ],
       "gaps": [
-        "The credential store is in memory only; a PostgreSQL store shared by every instance is SD-036 slice 3",
-        "No IdP step-up: LocalStepUp is a local stand-in, and the Databricks host does not serve presence (SD-036 slice 4)",
+        "No shipped host wires it: the local bundle host and the Databricks host do not read person_only from a declaration or mount presence_routes; an application builds its own Host and passes the routes to create_app (SD-036 slice 5)",
+        "The credential store is in memory only and forgets credentials on restart; a PostgreSQL store shared by every instance is SD-036 slice 3",
+        "No IdP step-up: LocalStepUp is a stand-in, and the Databricks host does not serve presence (SD-036 slice 4)",
         "No browser page asks for a passkey yet; tests use a software authenticator",
         "No developer guide"
       ]

@@ -29,12 +29,16 @@ class MemoryCredentialStore:
             c for c in self._credentials.values() if c.subject == subject and c.usable
         )
 
-    async def used(self, credential_id: bytes, sign_count: int, at: datetime) -> None:
+    async def used(
+        self, credential_id: bytes, expected: int, sign_count: int, at: datetime
+    ) -> bool:
         found = self._credentials.get(credential_id)
-        if found is not None:
-            self._credentials[credential_id] = replace(
-                found, sign_count=sign_count, last_used_at=at
-            )
+        if found is None or found.sign_count != expected or not found.usable:
+            return False
+        self._credentials[credential_id] = replace(
+            found, sign_count=sign_count, last_used_at=at
+        )
+        return True
 
     async def mark_suspect(self, credential_id: bytes) -> None:
         found = self._credentials.get(credential_id)
@@ -47,11 +51,15 @@ class MemoryCredentialStore:
             self._credentials[credential_id] = replace(found, removed_at=at)
 
     async def hold(self, pending: Pending, limit: int) -> None:
+        self._pending = {
+            k: p for k, p in self._pending.items() if p.expires_at > pending.created_at
+        }
         same = sorted(
             (
                 p
                 for p in self._pending.values()
-                if p.kind == pending.kind and p.subject == pending.subject
+                if (p.kind, p.subject, p.session)
+                == (pending.kind, pending.subject, pending.session)
             ),
             key=lambda p: p.created_at,
         )

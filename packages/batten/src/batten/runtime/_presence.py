@@ -23,11 +23,15 @@ def operations_by_id(
 async def presence_failure(
     operation: Operation, call: OperationCall, presence: PresenceVerifier | None
 ) -> str | None:
-    """The refusal code for a call to `operation`, or `None` when it may go on."""
-    if not operation.person_only or call.phase != "invoke":
+    """The refusal code for a call to `operation`, or `None` when it may go on. Every
+    phase needs an assertion; a cursor or a confirmation, which the challenge does not
+    name, is refused."""
+    if not operation.person_only:
         return None
     if call.actor.kind != "person" or call.actor.delegation is not None:
         return "person_only"
+    if call.cursor is not None or call.confirmation is not None:
+        return "presence_unbound"
     if call.presence is None:
         return "presence_required"
     if presence is None:
@@ -42,4 +46,6 @@ async def gate_failure(
     if not await services.identity.check(call.actor, operation.id):
         return "denied", "denied"
     refused = await presence_failure(operation, call, services.presence)
+    if refused == "presence_unavailable":
+        return "unavailable", refused
     return None if refused is None else ("denied", refused)

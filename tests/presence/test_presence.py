@@ -7,7 +7,12 @@ from typing import cast
 import pytest
 from authenticator import SoftAuthenticator
 from batten.contracts import Actor, OperationCall
-from batten.presence import PresenceRefused, challenge_binding, inputs_digest
+from batten.presence import (
+    PresenceRefused,
+    challenge_binding,
+    credential_ref,
+    inputs_digest,
+)
 from presence_kit import APPLICATION, ORIGIN, OTHER, PERSON, RP, enroll, presence_kit
 from webauthn.helpers import base64url_to_bytes
 
@@ -169,7 +174,10 @@ async def test_a_non_person_never_gets_a_challenge() -> None:
 async def test_enrollment_is_audited_and_announced() -> None:
     presence, store, records, _ = presence_kit()
     authenticator = await enroll(presence, records)
-    assert records.enrolled == [(PERSON.subject, authenticator.credential_id)]
+    reference = credential_ref(authenticator.id)
+    assert records.notices == [("enrolled", PERSON.subject, reference)]
+    assert ("succeeded", None) in records.coded("presence:enroll")
+    assert records.details[-1][3] == {"presence_credential": reference}
     assert (PERSON.subject, "presence:step_up", "succeeded") in records.frames
     assert (PERSON.subject, "presence:enroll", "succeeded") in records.frames
     (stored,) = await store.credentials(PERSON.subject)

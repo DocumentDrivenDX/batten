@@ -3,21 +3,26 @@
 from __future__ import annotations
 
 import hmac
-import json
 import secrets
-import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import cast
 
 from batten.contracts import Actor, Observations, OperationCall
+from batten.presence._client import (
+    RelyingParty,
+    admitted,
+    capture,
+    client_challenge,
+    credential_ref,
+)
 from batten.presence._stepup import StepUp
 from batten.presence._store import CredentialStore
 from batten.presence._values import (
     CHALLENGE_SECONDS,
     GRANT_SECONDS,
+    MAX_CREDENTIALS,
     MAX_PENDING,
+    MAX_PENDING_GRANTS,
     Credential,
     Pending,
     PresenceRefused,
@@ -39,6 +44,7 @@ from webauthn.helpers import (
     parse_authenticator_data,
     parse_registration_credential_json,
 )
+from webauthn.helpers.exceptions import WebAuthnException
 from webauthn.helpers.structs import (
     AuthenticatorSelectionCriteria,
     AuthenticatorTransport,
@@ -47,16 +53,11 @@ from webauthn.helpers.structs import (
     UserVerificationRequirement,
 )
 
-MAX_PENDING_GRANTS = 4
+Notice = Callable[[str, str, str], None]
+"""`notice(event, subject, credential)`: `enrolled`, `suspect` or `removed`, for the
+application to tell the person and an owner. The credential is its `credential_ref`."""
 
-
-@dataclass(frozen=True)
-class RelyingParty:
-    """The WebAuthn relying party: `id` is the host name, `origin` the page's origin."""
-
-    id: str
-    name: str
-    origin: str
+MALFORMED = (WebAuthnException, ValueError, KeyError, TypeError)
 
 
 def _person(actor: Actor) -> None:
@@ -64,11 +65,8 @@ def _person(actor: Actor) -> None:
         raise PresenceRefused("person_only")
 
 
-def _client_challenge(client_data_json: bytes) -> bytes:
-    value = json.loads(client_data_json)
-    if not isinstance(value, dict):
-        raise ValueError("client data is not an object")
-    return base64url_to_bytes(cast(str, cast(dict[str, object], value)["challenge"]))
+def _session(actor: Actor) -> bytes:
+    return hashed(actor.session or "")
 
 
 def _descriptors(
@@ -86,7 +84,9 @@ def _descriptors(
 
 class Presence:
     """Enrollment, challenges and verification for one application. It is the host's
-    `PresenceVerifier`; its ceremonies are reached only through the browser routes."""
+    `PresenceVerifier`; its ceremonies are reached only through the browser routes.
+    Every enrollment, refusal, suspect credential and removal is captured, and the
+    `notice` is called for each enrollment, suspect credential and removal."""
 
     def __init__(
         self,
@@ -95,27 +95,30 @@ class Presence:
         relying_party: RelyingParty,
         store: CredentialStore,
         step_up: StepUp,
-        observations: Observations | None = None,
-        on_enrolled: Callable[[str, str], None] | None = None,
+        observations: Observations,
+        notice: Notice,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ):
         self._application, self._rp, self._store = application, relying_party, store
         self._step_up, self._observations = step_up, observations
-        self._on_enrolled, self._now = on_enrolled, now
+        self._notice, self._now = notice, now
 
     async def verify(self, call: OperationCall) -> str | None:
+        """`None` to admit; `presence_unavailable` when the store fails."""
         try:
             await self._verify(call)
         except PresenceRefused as refused:
             return refused.code
-        except Exception:
+        except MALFORMED:
             return "presence_invalid"
+        except Exception:
+            return "presence_unavailable"
         return None
 
     async def _verify(self, call: OperationCall) -> None:
         _person(call.actor)
         credential = parse_authentication_credential_json(dict(call.presence or {}))
-        challenge = _client_challenge(credential.response.client_data_json)
+        challenge = client_challenge(credential.response.client_data_json)
         if len(challenge) != 64:
             raise PresenceRefused("presence_invalid")
         pending = await self._store.take("assert", challenge[:32])
@@ -127,6 +130,7 @@ class Presence:
             pending is None
             or pending.expires_at <= self._now()
             or pending.subject != call.actor.subject
+            or not hmac.compare_digest(pending.session, _session(call.actor))
             or pending.operation != call.operation
             or not hmac.compare_digest(pending.digest, digest)
             or not hmac.compare_digest(challenge[32:], binding)
@@ -135,7 +139,7 @@ class Presence:
         stored = await self._store.credential(credential.raw_id)
         if stored is None or not stored.usable or stored.subject != pending.subject:
             raise PresenceRefused("presence_invalid")
-        verified = verify_authentication_response(
+        verify_authentication_response(
             credential=credential,
             expected_challenge=challenge,
             expected_rp_id=self._rp.id,
@@ -148,14 +152,42 @@ class Presence:
             credential.response.authenticator_data
         ).sign_count
         if (count or stored.sign_count) and count <= stored.sign_count:
-            await self._store.mark_suspect(stored.id)
+            await self._suspect(call.actor, stored)
             raise PresenceRefused("presence_invalid")
-        await self._store.used(stored.id, verified.new_sign_count, self._now())
+        if not await self._store.used(stored.id, stored.sign_count, count, self._now()):
+            raise PresenceRefused("presence_invalid")
+        admitted(stored.id, challenge, digest)
+
+    async def _suspect(self, actor: Actor, stored: Credential) -> None:
+        await self._store.mark_suspect(stored.id)
+        await capture(
+            self._observations,
+            actor,
+            "presence:suspect",
+            "denied",
+            "counter_rollback",
+            stored.id,
+        )
+        await self._tell(actor, "suspect", stored)
+
+    async def _tell(self, actor: Actor, event: str, stored: Credential) -> None:
+        try:
+            self._notice(event, stored.subject, credential_ref(stored.id))
+        except Exception:
+            await capture(
+                self._observations,
+                actor,
+                "presence:notice",
+                "denied",
+                "notice_failed",
+                stored.id,
+            )
 
     async def challenge(
         self, actor: Actor, operation: str, inputs: Mapping[str, object]
     ) -> dict[str, object]:
-        """WebAuthn request options for one person-only call with exactly these inputs."""
+        """WebAuthn request options for one person-only call with exactly these inputs,
+        from this session."""
         _person(actor)
         mine = await self._store.credentials(actor.subject)
         if not mine:
@@ -170,6 +202,7 @@ class Presence:
                 actor.subject,
                 now,
                 now + timedelta(seconds=CHALLENGE_SECONDS),
+                session=_session(actor),
                 operation=operation,
                 digest=digest,
             ),
@@ -195,8 +228,10 @@ class Presence:
             _person(actor)
             if not await self._step_up.finish(actor, ticket, proof):
                 raise PresenceRefused("step_up_refused")
-        except PresenceRefused:
-            await self._audit(actor, "presence:step_up", "denied")
+        except PresenceRefused as refused:
+            await capture(
+                self._observations, actor, "presence:step_up", "denied", refused.code
+            )
             raise
         grant = secrets.token_bytes(32)
         now = self._now()
@@ -207,11 +242,11 @@ class Presence:
                 actor.subject,
                 now,
                 now + timedelta(seconds=GRANT_SECONDS),
-                session=hashed(actor.session or ""),
+                session=_session(actor),
             ),
             MAX_PENDING_GRANTS,
         )
-        await self._audit(actor, "presence:step_up", "succeeded")
+        await capture(self._observations, actor, "presence:step_up", "succeeded")
         return bytes_to_base64url(grant)
 
     async def _granted(self, actor: Actor, grant: str, *, spend: bool) -> Pending:
@@ -224,21 +259,23 @@ class Presence:
             found is None
             or found.expires_at <= self._now()
             or found.subject != actor.subject
-            or not hmac.compare_digest(found.session, hashed(actor.session or ""))
+            or not hmac.compare_digest(found.session, _session(actor))
         ):
             raise PresenceRefused("no_grant")
         return found
 
     async def registration_options(self, actor: Actor, grant: str) -> dict[str, object]:
         found = await self._granted(actor, grant, spend=False)
+        mine = await self._store.credentials(actor.subject)
+        if len(mine) >= MAX_CREDENTIALS:
+            raise PresenceRefused("too_many_credentials")
         challenge = secrets.token_bytes(32)
-        now = self._now()
         await self._store.hold(
             Pending(
                 "register",
                 challenge,
                 actor.subject,
-                now,
+                self._now(),
                 found.expires_at,
                 session=found.session,
                 grant=found.key,
@@ -257,9 +294,7 @@ class Presence:
                 resident_key=ResidentKeyRequirement.PREFERRED,
                 user_verification=UserVerificationRequirement.REQUIRED,
             ),
-            exclude_credentials=_descriptors(
-                await self._store.credentials(actor.subject)
-            ),
+            exclude_credentials=_descriptors(mine),
         )
         return dict(options_to_json_dict(options))
 
@@ -267,24 +302,33 @@ class Presence:
         self, actor: Actor, grant: str, response: Mapping[str, object]
     ) -> str:
         """Verify an authenticator's attestation and store its credential; the grant is
-        spent whatever the outcome."""
+        spent whatever the outcome. Returns the credential id, base64url."""
         try:
             credential = await self._register(actor, grant, response)
-        except Exception:
-            await self._audit(actor, "presence:enroll", "denied")
+        except PresenceRefused as refused:
+            await capture(
+                self._observations, actor, "presence:enroll", "denied", refused.code
+            )
             raise
-        await self._audit(actor, "presence:enroll", "succeeded")
-        identifier = bytes_to_base64url(credential.id)
-        if self._on_enrolled is not None:
-            self._on_enrolled(actor.subject, identifier)
-        return identifier
+        await capture(
+            self._observations,
+            actor,
+            "presence:enroll",
+            "succeeded",
+            credential=credential.id,
+        )
+        await self._tell(actor, "enrolled", credential)
+        return bytes_to_base64url(credential.id)
 
     async def _register(
         self, actor: Actor, grant: str, response: Mapping[str, object]
     ) -> Credential:
         found = await self._granted(actor, grant, spend=True)
-        parsed = parse_registration_credential_json(dict(response))
-        challenge = _client_challenge(parsed.response.client_data_json)
+        try:
+            parsed = parse_registration_credential_json(dict(response))
+            challenge = client_challenge(parsed.response.client_data_json)
+        except MALFORMED as error:
+            raise PresenceRefused("attestation_invalid") from error
         pending = await self._store.take("register", challenge)
         if (
             pending is None
@@ -292,13 +336,16 @@ class Presence:
             or not hmac.compare_digest(pending.grant, found.key)
         ):
             raise PresenceRefused("no_challenge")
-        verified = verify_registration_response(
-            credential=parsed,
-            expected_challenge=challenge,
-            expected_rp_id=self._rp.id,
-            expected_origin=self._rp.origin,
-            require_user_verification=True,
-        )
+        try:
+            verified = verify_registration_response(
+                credential=parsed,
+                expected_challenge=challenge,
+                expected_rp_id=self._rp.id,
+                expected_origin=self._rp.origin,
+                require_user_verification=True,
+            )
+        except MALFORMED as error:
+            raise PresenceRefused("attestation_invalid") from error
         credential = Credential(
             id=verified.credential_id,
             subject=actor.subject,
@@ -311,8 +358,18 @@ class Presence:
             raise PresenceRefused("known_credential")
         return credential
 
-    async def _audit(self, actor: Actor, name: str, status: str) -> None:
-        if self._observations is not None:
-            await self._observations.capture(
-                actor, name, uuid.uuid4().hex, status, True
-            )
+    async def remove(self, operator: Actor, credential_id: bytes) -> bool:
+        """Remove a credential at once, as the operator; captured and announced."""
+        stored = await self._store.credential(credential_id)
+        if stored is None or stored.removed_at is not None:
+            return False
+        await self._store.remove(credential_id, self._now())
+        await capture(
+            self._observations,
+            operator,
+            "presence:remove",
+            "succeeded",
+            credential=credential_id,
+        )
+        await self._tell(operator, "removed", stored)
+        return True

@@ -45,19 +45,30 @@ class SoftAuthenticator:
             + self.count.to_bytes(4, "big")
         )
 
-    def _client(self, kind: str, challenge: str, origin: str | None) -> bytes:
+    def _client(
+        self,
+        kind: str,
+        challenge: str,
+        origin: str | None,
+        extra: dict[str, object] | None = None,
+    ) -> bytes:
         return json.dumps({
             "type": kind,
             "challenge": challenge,
             "origin": origin or self.origin,
             "crossOrigin": False,
+            **(extra or {}),
         }).encode()
 
     def create(
-        self, options: dict[str, object], *, origin: str | None = None
+        self,
+        options: dict[str, object],
+        *,
+        origin: str | None = None,
+        extra: dict[str, object] | None = None,
     ) -> dict[str, object]:
         client = self._client(
-            "webauthn.create", cast(str, options["challenge"]), origin
+            "webauthn.create", cast(str, options["challenge"]), origin, extra
         )
         data = (
             self._head(AT, None)
@@ -86,9 +97,12 @@ class SoftAuthenticator:
         origin: str | None = None,
         rp_id: str | None = None,
         count: int | None = None,
+        extra: dict[str, object] | None = None,
     ) -> dict[str, object]:
         self.count = self.count + 1 if count is None else count
-        client = self._client("webauthn.get", cast(str, options["challenge"]), origin)
+        client = self._client(
+            "webauthn.get", cast(str, options["challenge"]), origin, extra
+        )
         data = self._head(0, rp_id)
         signature = self.key.sign(
             data + hashlib.sha256(client).digest(), ec.ECDSA(hashes.SHA256())

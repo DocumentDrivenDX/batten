@@ -21,7 +21,7 @@ from batten.contracts import (
     OperationCall,
     OperationOutcome,
 )
-from batten.presence import Presence, presence_routes
+from batten.presence import Presence, credential_ref, presence_routes
 from batten.runtime import Host
 from batten.tether import OperationTool, SessionRef, operation_tools, tether_actor
 from presence_kit import APPLICATION, ORIGIN, RP, Records, presence_kit
@@ -251,7 +251,7 @@ def test_the_agent_cannot_enroll_with_the_session_alone(desk: Desk) -> None:
         {"grant": "A" * 43, "credential": authenticator.create({"challenge": "AAAA"})},
     )
     assert status == 403
-    assert desk.records.enrolled == []
+    assert desk.records.notices == []
 
 
 def test_a_bearer_request_is_refused_by_every_presence_route(desk: Desk) -> None:
@@ -324,3 +324,74 @@ async def test_a_tool_built_past_admission_is_refused_at_the_gate(
     text = await tool.run(context, tool.input_model.model_validate({}))
     assert text == "denied: presence_required"
     assert desk.effects.ran == []
+
+
+def test_the_session_alone_cannot_run_an_effect_with_observe(desk: Desk) -> None:
+    enroll(desk, desk.client)
+    for operation in PERSON_ONLY:
+        status, outcome = desk.post(
+            desk.agent(),
+            f"/api/operations/{operation}",
+            {
+                "inputs": INPUTS,
+                "phase": "observe",
+                "key": "0123456789abcdef0123456789abcdef",
+            },
+        )
+        assert (status, outcome["code"]) == (403, "presence_required")
+    assert desk.effects.ran == []
+
+
+def test_a_challenge_is_only_for_a_person_only_operation(desk: Desk) -> None:
+    enroll(desk, desk.client)
+    for operation in ("draft", "unknown"):
+        status, _ = desk.post(
+            desk.client,
+            "/api/presence/challenge",
+            {"operation": operation, "inputs": INPUTS},
+        )
+        assert status == 403
+
+
+def test_presence_must_be_an_object(desk: Desk) -> None:
+    status, _ = desk.post(
+        desk.client,
+        "/api/operations/approve",
+        {"inputs": INPUTS, "presence": "signed"},
+    )
+    assert status == 400
+    assert desk.effects.ran == []
+
+
+def test_a_refused_registration_is_403(desk: Desk) -> None:
+    _, started = desk.post(desk.client, "/api/presence/step-up", {})
+    _, finished = desk.post(
+        desk.client,
+        "/api/presence/step-up/finish",
+        {"ticket": started["ticket"], "proof": desk.records.code(PERSON)},
+    )
+    grant = finished["grant"]
+    _, options = desk.post(
+        desk.client, "/api/presence/registration-options", {"grant": grant}
+    )
+    phished = SoftAuthenticator(RP.id, ORIGIN).create(
+        options, origin="https://elsewhere.example.test"
+    )
+    status, body = desk.post(
+        desk.client, "/api/presence/register", {"grant": grant, "credential": phished}
+    )
+    assert (status, body) == (403, {"code": "denied"})
+    assert desk.records.coded("presence:enroll") == [("denied", "attestation_invalid")]
+
+
+def test_an_admitted_decision_names_its_passkey_in_the_audit(desk: Desk) -> None:
+    passkey = enroll(desk, desk.client)
+    assertion = signed(desk, desk.client, passkey, "approve", INPUTS)
+    assert invoke(desk, desk.client, "approve", INPUTS, assertion)[0] == 200
+    succeeded = [
+        d for d in desk.records.details if d[0] == "approve" and d[1] == "succeeded"
+    ]
+    assert len(succeeded) == 1
+    attributes = succeeded[0][3]
+    assert attributes["presence"] is True
+    assert attributes["presence_credential"] == credential_ref(passkey.id)

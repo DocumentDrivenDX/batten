@@ -20,8 +20,10 @@ ddx:
 
 # SD-036: Person-only operations and passkeys
 
-**Status**: Proposed. Slices 1 and 2 are built in portable `batten` and on the local host, with
-software authenticators in tests. Slices 3 and 4 are not built. The normative surface is
+**Status**: Proposed. Slices 1 and 2 are built in portable `batten`, with software authenticators in
+tests, and revised after a security review (every phase checked, session-bound challenges, evidence
+in the audit facts). No shipped host wires them: an application builds its own `Host` and mounts the
+routes (slice 5). Slices 3 to 5 are not built. The normative surface is
 [CONTRACT-037](../contracts/CONTRACT-037-person-presence.md).
 
 ## 1. The question
@@ -91,16 +93,18 @@ What is asked:
 | --- | --- | --- | --- |
 | T1 | The agent calls a person-only operation directly over HTTP with the person's credential | The gate refuses any call without a valid assertion: `denied: presence_required` | Gate, CONTRACT-037 rule 2 |
 | T2 | The agent calls it as a Tether or MCP tool | Admission refuses a tool entry that names a person-only operation; if one were built anyway, the gate still refuses it for want of an assertion | Tether admission and the gate |
-| T3 | The agent replays an assertion the person made earlier | Each challenge is single-use and expires in 120 seconds; the host consumes it on the first verification, valid or not | Challenge store |
+| T3 | The agent replays an assertion the person made earlier, or spends one from another session | Each challenge is single-use, expires in 120 seconds, and is bound to the session that asked for it; the host consumes it on the first verification, valid or not | Challenge store |
 | T4 | The agent gets the person to approve one thing and spends the assertion on another (other inputs, other operation) | The challenge binds the application, subject, operation and the SHA-256 digest of the canonical inputs; the gate recomputes all of them from the call | CONTRACT-037 challenge |
 | T5 | The agent enrolls its own software authenticator with the person's credential | Enrollment needs an enrollment grant, given only after a fresh step-up sign-in that the bearer credential cannot complete. Enrollment is not an operation, so no tool or token surface reaches it | Enrollment routes and the step-up port |
 | T6 | The agent asks for the step-up and waits for the person to finish it | The grant is bound to the subject and to the browser session that asked for it, is single-use and lasts 5 minutes. A person who finishes a step-up they did not start has been phished; the audit record and the notice to the person and an owner are the detection (3.5) | Step-up port |
-| T7 | A cloned authenticator | The signature counter must grow when it is not zero; a counter that goes back refuses the assertion and the credential is marked suspect | Verifier |
+| T7 | A cloned authenticator | The signature counter must grow when it is not zero; a counter that goes back on a valid signature refuses the assertion, marks the credential suspect, is captured and is announced. The store records each use by compare-and-set | Verifier, store |
 | T8 | A credential registered to one person used for another | A credential belongs to one subject; the gate refuses an assertion whose credential is not the actor's | Verifier |
 | T9 | A service, batch or delegated actor (a job, an application's own server) calls a person-only operation | Refused: `denied: person_only`, before any assertion is read | Gate |
 | T10 | Another origin or relying party (a phishing page) asks the authenticator for an assertion | The verifier checks the origin and the RP id hash; an authenticator does not release a credential to another RP id | Verifier, WebAuthn |
 | T11 | Enumeration: the agent learns which credentials a person has | Challenge options list the person's own credential ids only to that person's session; ids are random and carry no other data | Routes |
-| T12 | Denial of service: the agent requests challenges or step-ups in a loop | Pending challenges and step-ups are bounded per subject; the oldest is dropped | Challenge store, step-up port |
+| T12 | Denial of service: the agent requests challenges or step-ups in a loop | Pending challenges, grants and step-ups are bounded per session; the oldest of that session is dropped, so another session cannot push out the person's own. A subject past 16 step-ups is refused, and at most 10 credentials are enrolled a person | Challenge store, step-up port |
+| T13 | The agent sends the call with another phase (`observe`), a cursor or a confirmation, to get past the check or change the call after it was signed | Every phase needs an assertion; a cursor or confirmation on a person-only call is refused (`presence_unbound`) | Gate |
+| T14 | A framed page (another site embedding the application) asks for the assertion | Client data with `crossOrigin: true` or a `topOrigin` is refused; the host sends `frame-ancestors 'none'` | Verifier, ASGI guard |
 
 ### 3.5 Out of scope, stated
 
@@ -111,6 +115,14 @@ What is asked:
 - **A phished step-up.** If the person completes a step-up that the agent started, the agent can
   enroll. The record and the notices make that visible; preventing it is the IdP's job.
 - **The operator.** The operator can change the database. Audit and the notices are the control.
+- **WebAuthn shows no transaction text.** The authenticator's prompt does not say what is signed. An
+  agent that drives the person's own browser profile can ask for a challenge for its own inputs, and
+  the only barrier is the person declining a prompt they did not expect. The application's page must
+  show what it asks the person to confirm, and ask for the challenge only on the person's own click.
+- **Hosting.** The relying party is one top-level origin and its host is the RP id (CONTRACT-037
+  rule 11). Behind a single-sign-on proxy (a Databricks App) the proxy's sign-in is not a step-up. A
+  custom domain is another RP id, so moving to one means enrolling again. Attestation is `none`
+  (rule 12): any authenticator, a software one included, can enroll after a step-up.
 - **The local host's step-up.** The local host is a loopback developer host. Its step-up provider
   hands a one-time code to an out-of-band sink (the operator's terminal, a test). It shows the shape;
   it is not a production control.
@@ -124,11 +136,18 @@ it has no presence verifier. In `Host.invoke` the check comes after `Identity.ch
 entitlement read:
 
 1. the actor is a `person` with no delegation, else `denied: person_only`;
-2. the call carries an assertion, else `denied: presence_required`;
-3. the verifier accepts it for this application, subject, operation and inputs, else
+2. the call carries no cursor or confirmation, which the challenge does not name, else
+   `denied: presence_unbound`;
+3. the call carries an assertion, else `denied: presence_required`;
+4. the verifier accepts it for this application, subject, session, operation and inputs, else
    `denied: presence_invalid`.
 
-Only `phase: invoke` needs an assertion. `phase: observe` reads an outcome and has no effect.
+Every phase needs an assertion, `observe` included: the gate does not rely on an execution having
+no effect on `observe`. A retry with the same idempotency key needs a new assertion; the host then
+returns the recorded outcome.
+
+An admitted call carries `presence`, `presence_credential`, `presence_challenge` and
+`presence_digest` in its audit facts, so its frame says which passkey decided it.
 
 The assertion rides on `OperationCall.presence`, a JSON object (the browser's
 `PublicKeyCredential` as JSON). It is never stored with the call and never logged.
@@ -143,7 +162,8 @@ challenge = nonce (32 random bytes) || binding (32 bytes)
 
 The challenge itself names the operation and the digest, so an assertion is evidence on its own: a
 reviewer holding the signed client data, the public key and the call can check it without the
-host's memory. The host also keeps the pending challenge by nonce, single-use, for 120 seconds.
+host's memory. The host also keeps the pending challenge by nonce, single-use, for 120 seconds, with a hash of the
+session that asked for it.
 
 ### 4.3 Enrollment
 
@@ -156,16 +176,18 @@ Enrollment is three browser requests, none of them an operation:
    a discoverable credential preferred, the person's existing credentials excluded.
 3. **Register.** With the grant and the authenticator's response, the host verifies the attestation
    (origin, RP id, challenge, user verification) and stores the credential. The grant is spent. The
-   host records `presence:enroll` in the audit log and calls the enrollment notice with the subject
-   and the credential id, for the application to tell the person and an owner.
+   host records `presence:enroll` in the audit log, naming the credential, and calls the notice
+   with the subject and the credential, for the application to tell the person and an owner. The
+   notice is required. A refused step is recorded with its code.
 
-In this slice only the operator removes a credential, through the store; it is then refused at once.
-Removal by the person is question 3.
+In this slice only the operator removes a credential, with `Presence.remove`; it is then refused at
+once, and the removal is recorded and announced. Removal by the person is question 3. The memory
+store forgets every credential on restart; the PostgreSQL store is slice 3.
 
 ### 4.4 Step-up providers
 
-`StepUp` is a port with `start(actor, session) -> ticket` and `finish(actor, session, ticket,
-proof) -> bool`.
+`StepUp` is a port with `start(actor) -> ticket` and `finish(actor, ticket, proof) -> bool`; the
+actor carries the session reference.
 
 - **Local** (`LocalStepUp`): `start` hands a one-time code to a sink the host was given (the
   operator's terminal); `finish` compares it. Five attempts, five minutes.
@@ -193,23 +215,28 @@ application shares credentials and single-use challenges.
 | Slice | Content | State |
 | --- | --- | --- |
 | 1 | `Operation.person_only`, `OperationCall.presence`, the gate check, Tether admission, challenge derivation, verification with `webauthn` | Built |
-| 2 | Enrollment with the step-up port, `LocalStepUp`, memory store, browser routes on the local host, the proving experiment | Built |
-| 3 | PostgreSQL credential store in the host's identity schema; multi-instance single-use challenges | Not built |
+| 2 | Enrollment with the step-up port, `LocalStepUp`, memory store, browser routes an application mounts on its own `create_app`, evidence in the audit, the proving experiment | Built |
+| 3 | PostgreSQL credential store in the host's identity schema; multi-instance single-use challenges; `used` as one compare-and-set statement | Not built |
 | 4 | IdP step-up on the Databricks host; routes behind the Databricks gate; a browser page that asks for a passkey | Not built |
+| 5 | A shipped host wires it: `person_only` read from an application's declaration (bundle manifest), and the routes and verifier built by the local and Databricks hosts | Not built |
 
 ## 6. The proving experiment
 
-`tests/presence/test_proving_experiment.py`, against the local host's real ASGI app and the real gate:
+`tests/presence/test_proving_experiment.py`, against an ASGI app from `batten.asgi.create_app` with
+`LocalIdentities`, the presence routes mounted as an application would, and the real gate:
 
 - An agent holding the person's signed-in session calls each person-only operation over HTTP with no
   assertion, with an assertion made for other inputs, with one made for another operation, with one
-  already spent, and with one made by an authenticator enrolled to another person. Every call is
-  refused and recorded; no effect runs.
+  already spent, with its own unenrolled key on a challenge it asked for, and with `phase: observe`.
+  Every call is refused and recorded; no effect runs.
 - The same agent calls them as Tether tools: admission refuses the declaration. A tool built past
   admission is refused at the gate.
-- The agent tries to enroll a software authenticator with the session alone: without a grant, with a
-  guessed grant, with a grant from another person's step-up, and with a spent grant. Every attempt is
-  refused and no credential is stored.
+- The agent tries to enroll a software authenticator with the session alone: guessed step-up proofs,
+  guessed grants, and requests with a bearer header. Every attempt is refused and no credential is
+  stored. Another person's grant, another session's grant, a spent or expired grant and another
+  grant's registration challenge are refused in `tests/presence/test_presence.py` and
+  `test_presence_guards.py`.
+- The admitted call's audit frame names the passkey; a refused registration answers `403`.
 - The person steps up, enrolls an authenticator, asks for a challenge for the exact inputs, signs it
   and calls the operation: it succeeds, once.
 

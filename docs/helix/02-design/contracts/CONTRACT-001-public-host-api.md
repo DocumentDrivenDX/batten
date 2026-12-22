@@ -311,11 +311,12 @@ verified person scope and binds the owner from that scope. Ordinary commands and
 selected reads use the same host admission, dispatch, and observation interfaces.
 Schema setup and migration run through the deployment-owned binding.
 
-**Person-only operations (built; CONTRACT-037).** After `Identity.check` allows a call to an
-operation declared `person_only`, the gate also needs a passkey assertion made for that call:
-an undelegated person, and a verifier (`HostServices.presence`) that admits `OperationCall.presence`
-for the application, subject, operation and inputs. Otherwise the call is `denied` with
-`person_only`, `presence_required` or `presence_invalid`, before any entitlement read.
+**Person-only operations (built in portable `batten`; no shipped host wires them; CONTRACT-037).**
+After `Identity.check` allows a call to an operation declared `person_only`, in every phase, the
+gate also needs a passkey assertion made for that call: an undelegated person, no cursor or
+confirmation, and a verifier (`HostServices.presence`) that admits `OperationCall.presence` for the
+application, subject, session, operation and inputs. Otherwise the call is refused (`person_only`,
+`presence_unbound`, `presence_required`, `presence_invalid`) before any entitlement read.
 
 **Identity, proposed additions.** Version 1 may gain, without a major change, optional
 `Actor` claims for organisation groups and a provider that reads the identity a managed host

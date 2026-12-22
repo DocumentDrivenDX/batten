@@ -12,6 +12,8 @@ DOMAIN = "batten.presence/1"
 CHALLENGE_SECONDS = 120
 GRANT_SECONDS = 300
 MAX_PENDING = 8
+MAX_PENDING_GRANTS = 4
+MAX_CREDENTIALS = 10
 
 PendingKind = Literal["assert", "register", "grant"]
 

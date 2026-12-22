@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 import pytest
 from batten.contracts import (
@@ -156,19 +157,49 @@ async def test_the_roles_are_asked_first() -> None:
     await host.aclose()
 
 
-async def test_observe_and_other_operations_need_no_assertion() -> None:
-    verifier = Verifier("presence_invalid")
+@pytest.mark.parametrize("phase", ["observe", "Invoke", "confirm", ""])
+async def test_every_phase_needs_an_assertion(phase: str) -> None:
+    verifier = Verifier(None)
     host, effects, _ = await running(verifier)
-    draft = await host.invoke(OperationCall("draft", {"id": "c-1"}, PERSON))
-    observe = await host.invoke(
+    outcome = await host.invoke(
         OperationCall(
             "approve",
             {"id": "c-1"},
             PERSON,
             key="0123456789abcdef0123456789abcdef",
-            phase="observe",
+            phase=phase,
         )
     )
-    assert draft.status == observe.status == "succeeded"
-    assert verifier.asked == 0 and len(effects.calls) == 2
+    assert (outcome.status, outcome.code) == ("denied", "presence_required")
+    assert effects.calls == [] and verifier.asked == 0
+    await host.aclose()
+
+
+@pytest.mark.parametrize("extra", [{"cursor": "next-page"}, {"confirmation": "yes"}])
+async def test_a_cursor_or_confirmation_is_refused(extra: dict[str, str]) -> None:
+    verifier = Verifier(None)
+    host, effects, _ = await running(verifier)
+    call = OperationCall("approve", {"id": "c-1"}, PERSON, presence=SIGNED)
+    outcome = await host.invoke(replace(call, **extra))
+    assert (outcome.status, outcome.code) == ("denied", "presence_unbound")
+    assert effects.calls == [] and verifier.asked == 0
+    await host.aclose()
+
+
+async def test_a_store_outage_is_unavailable_not_a_refusal() -> None:
+    host, effects, _ = await running(Verifier("presence_unavailable"))
+    outcome = await host.invoke(
+        OperationCall("approve", {"id": "c-1"}, PERSON, presence=SIGNED)
+    )
+    assert (outcome.status, outcome.code) == ("unavailable", "presence_unavailable")
+    assert effects.calls == []
+    await host.aclose()
+
+
+async def test_other_operations_need_no_assertion() -> None:
+    verifier = Verifier("presence_invalid")
+    host, effects, _ = await running(verifier)
+    draft = await host.invoke(OperationCall("draft", {"id": "c-1"}, PERSON))
+    assert draft.status == "succeeded"
+    assert verifier.asked == 0 and len(effects.calls) == 1
     await host.aclose()
