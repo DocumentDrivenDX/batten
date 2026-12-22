@@ -21,7 +21,6 @@ from batten.hosting.databricks._deployment import (
     JOBS_REQUIREMENTS,
     MAX_ARCHIVE,
     MODULE,
-    OPTIONAL_ENVIRONMENT,
     RENDERER,
     REQUIREMENT,
     STANDALONE,
@@ -33,6 +32,7 @@ from batten.hosting.databricks._deployment import (
     object_fields,
     pin,
 )
+from batten.hosting.databricks._documents import OPTIONAL_ENVIRONMENT
 from batten.hosting.databricks._relational import (
     DataBinding,
     binding_settings,
@@ -110,12 +110,11 @@ def read_capabilities(path: Path | None) -> dict[str, Any]:
     if path is None:
         return {}
     value = parse_json(bounded(path).decode())
-    if not isinstance(value, dict) or not set(value) <= {
-        "hooks",
-        "stores",
-        *CAPABILITY_REQUIREMENTS,
-    }:
+    if not isinstance(value, dict):
         raise ValueError("unsupported capabilities file")
+    unknown = sorted(set(value) - {"hooks", "stores", *CAPABILITY_REQUIREMENTS})
+    if unknown:
+        raise ValueError(f"unsupported capabilities file: {', '.join(unknown)}")
     return value
 
 
@@ -275,8 +274,9 @@ def prepare(
     composed = bool(hooks or capability_requirements(capabilities))
     given = parse_json(bounded(identity_file).decode())
     # The operator's identity map: who is bound, the roles each holds, and optionally the
-    # roles workspace groups grant (`groupRoles`) and the companion bindings (`companions`,
-    # SD-023: `[{"id", "socket"}]`, whose roles name principal `companion:<id>`).
+    # roles workspace groups grant (`groupRoles`), what the worker sees of a person's groups
+    # (`groupNames`), and the companion bindings (`companions`, SD-023:
+    # `[{"id", "socket"}]`, whose roles name principal `companion:<id>`).
     identities = object_fields(
         given,
         "identityBindings roles"

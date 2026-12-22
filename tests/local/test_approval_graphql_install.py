@@ -158,8 +158,8 @@ def test_lintel_packages_come_from_the_local_wheels(
     assert "lintel-api==" not in text
     assert "umf-access-generated-executor==" not in text
     assert "pypi.org" not in text
-    assert "novirhyza-batten-local[lintel]==0.1.0a3" in approval
-    assert "novirhyza-batten-local[lintel]==0.1.0a3" not in prepared
+    assert "novirhyza-batten-local[lintel]==0.1.0a5" in approval
+    assert "novirhyza-batten-local[lintel]==0.1.0a5" not in prepared
 
 
 def _runtime(value: object) -> Path:
@@ -431,7 +431,7 @@ def _page_queries(origin: str, cookie: str) -> None:
     assert 'src="./requests.js"' in page
     assert "relay-runtime" not in script and "mutation" not in script
     assert re.findall(r'schemaDigest = "([0-9a-f]+)"', script) == [API_DIGEST]
-    texts = re.findall(r"text: `(query [^`]+)`", script)
+    texts = re.findall(r'"?text"?: `(query [^`]+)`', script)
     queries = {text.split("(")[0]: text for text in texts}
     assert set(queries) == {
         "query documentsRequestsQuery",

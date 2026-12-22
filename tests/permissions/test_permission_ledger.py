@@ -86,7 +86,7 @@ async def test_decisions_grant_exactly_what_was_reviewed_and_only_narrow():
             OPS,
             decision_id="d0",
             expected_version=1,
-            conditions={"timeout_ms": 60000},
+            conditions={"methods": ["GET", "POST", "DELETE"]},
         )
     assert code(widened) == "invalid_request"
     with pytest.raises(PermissionsError) as stale:
@@ -100,7 +100,7 @@ async def test_decisions_grant_exactly_what_was_reviewed_and_only_narrow():
         OPS,
         decision_id="d1",
         expected_version=1,
-        conditions={"methods": ["GET"], "timeout_ms": 1000},
+        conditions={"methods": ["GET"]},
     )
     assert status == "approved"
     assert (
@@ -117,7 +117,7 @@ async def test_decisions_grant_exactly_what_was_reviewed_and_only_narrow():
     state = ledger._state  # the narrowed parameters are what was granted
     assert next(iter(state.grants.values())).params == {
         "methods": ["GET"],
-        "timeout_ms": 1000,
+        "timeout_ms": 5000,
     }
     assert narrows({"a": [1, 2]}, {"a": [1]}) and not narrows({"a": [1]}, {"a": [1, 2]})
     assert not narrows({"a": 1}, {"b": 1})

@@ -19,7 +19,12 @@ from batten.tether import AgentBindingConfig, AgentCall, AgentRequest, Attribute
 from test_agent_sessions import call, final
 from test_desk_tools_native import desk as desk  # the fixture
 from test_desk_tools_native import signed_in, submitted
-from tether.client import ClientProtocol, ExecutionLimits, ModelResponse
+from tether.client import (
+    ClientProtocol,
+    ExecutionDenied,
+    ExecutionLimits,
+    ModelResponse,
+)
 from tether.models.testing import ScriptedModel
 
 pytestmark = pytest.mark.integration
@@ -242,13 +247,22 @@ async def test_attributes_asked_for_after_the_request_read_while_the_person_is_a
         if signed_out:
             desk.identities.logout(blake.session)
         ended.set()
-        await handle.result()
-    assert statuses == {"denied" if signed_out else "succeeded"}
-    for frame in described(desk):
-        if signed_out:
-            assert frame["omitted"] == ["attributes"] and "attributes" not in frame
+        if signed_out:  # and the policy no longer lets them read the turn
+            with pytest.raises(ExecutionDenied, match="policy_denied"):
+                await handle.result()
         else:
-            assert frame["attributes"] == {"request_state": "pending"}
+            await handle.result()
+    assert statuses == {"denied" if signed_out else "succeeded"}
+    if signed_out:
+        # The turn ends at its next gate, before the model is called.
+        assert frames(desk, "model:stream:assistant") == []
+        turns = frames(desk, f"agent:turn:{AGENT}")
+        assert [f["status"].split()[0] for f in turns] == ["turn_started", "turn_ended"]
+        for frame in turns:
+            assert frame["omitted"] == ["attributes"] and "attributes" not in frame
+        return
+    for frame in described(desk):
+        assert frame["attributes"] == {"request_state": "pending"}
 
 
 @pytest.mark.parametrize("signed_out", [False, True])

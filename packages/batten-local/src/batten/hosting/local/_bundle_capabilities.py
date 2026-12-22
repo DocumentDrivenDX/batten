@@ -27,8 +27,9 @@ from ._profile import load_profile
 from ._release_entitlements import ReleaseEntitlements
 
 # What a bundled app may declare on the local host: storage is bound here; secrets and
-# connections come from the operator's profile. Anything else is refused at start.
-BINDABLE = frozenset({"storage", "secrets", "connections"})
+# connections come from the operator's profile; the directory comes from the release's fixture
+# actors (`_directory.py`). Anything else is refused at start.
+BINDABLE = frozenset({"storage", "secrets", "connections", "directory"})
 
 _STORAGE = {
     "max_object_bytes": 64 << 20,

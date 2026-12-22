@@ -8,6 +8,7 @@ import math
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import urlencode, urlsplit
@@ -15,14 +16,23 @@ from urllib.parse import urlencode, urlsplit
 from batten.contracts import outgoing_traceparent
 from batten.secrets import Secrets, SecretsError
 
+from ._public import (
+    PATH,
+    PUBLIC_HEADERS,
+    UNREACHABLE,
+    FetchRate,
+    has_unsafe_chars,
+    isolated_transport,
+    public_url,
+)
 from ._values import (
     FORBIDDEN_HEADERS,
+    METHODS,
     ConnectionSpec,
     EgressError,
     Response,
 )
 
-PATH = re.compile(r"^/(?!/)[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$")
 TOKEN = re.compile(r"[\x21-\x7e]+")
 HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
@@ -53,13 +63,24 @@ class Transport(Protocol):
 
 class Authority(Protocol):
     async def observe(
-        self, connection: str, method: str, status: int | str, duration_ms: int
-    ) -> None: ...
+        self,
+        connection: str,
+        method: str,
+        status: int | str,
+        duration_ms: int,
+        *,
+        host: str | None = None,
+    ) -> None:
+        """`host` is given for every call on the public-fetch connection, and only there."""
+        ...
 
 
 Permit = Callable[[str, str | None, str | None], Awaitable[bool]]
 """Asked before each request with the host, the secret purpose (or None) and the audience of
 the person's token (or None): is the approval still live?"""
+
+PublicPermit = Callable[[str], Awaitable[bool]]
+"""Asked before each public fetch with the connection id: is its approval still live?"""
 
 PersonToken = Callable[[str, str], Awaitable[str | None]]
 """Asked with the audience and the host for the signed-in person's token; None when there is
@@ -80,6 +101,9 @@ class Caps:
     approved_hosts: frozenset[str] = frozenset()
     secret_hosts: Mapping[str, frozenset[str]] = field(default_factory=dict)
     person_hosts: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    public_fetch: Mapping[str, int] = field(default_factory=dict)
+    """The public-fetch connections the operator approved, each with the most fetches a
+    minute it allows; the declaration may ask for fewer, never more."""
 
 
 class Connection:
@@ -93,7 +117,14 @@ class Connection:
         gate: Callable[[], bool] | None = None,
         permit: Permit | None = None,
         person: PersonToken | None = None,
+        public_permit: PublicPermit | None = None,
+        rates: FetchRate | None = None,
     ) -> None:
+        self._public_permit = public_permit
+        self._rates = rates or FetchRate()
+        self._per_minute = min(
+            spec.public_per_minute or 0, caps.public_fetch.get(spec.id, 0)
+        )
         self._person = person
         self._gate = gate
         self._permit = permit
@@ -115,27 +146,85 @@ class Connection:
         json: object = None,
         headers: Mapping[str, str] | None = None,
     ) -> Response:
+        """A request to the connection's own host. The public-fetch connection has none, and
+        refuses this with `invalid_request`; it uses `fetch`."""
+
+        def route() -> tuple[str, str]:
+            host = self._spec.host
+            if host is None:
+                raise EgressError("invalid_request", self._spec.id)
+            return host, _target(path, query, self._spec.id)
+
+        return await self._call(method, route, json, headers)
+
+    async def fetch(
+        self, url: str, *, headers: Mapping[str, str] | None = None
+    ) -> Response:
+        """GET one `https://` URL on any public host, port 443, on the public-fetch connection
+        only. Each fetch is approved, rate limited and audited with its host. A redirect is
+        returned, not followed: fetching its `Location` is another fetch."""
+
+        def route() -> tuple[str, str]:
+            if not self._spec.public:
+                raise EgressError("invalid_request", self._spec.id)
+            return public_url(url, self._spec.id)
+
+        return await self._call("GET", route, None, headers)
+
+    async def _call(
+        self,
+        method: str,
+        route: Callable[[], tuple[str, str]],
+        json: object,
+        headers: Mapping[str, str] | None,
+    ) -> Response:
         name = self._spec.id
+        started = time.monotonic()
+        host: str | None = None
+        try:
+            await self._allowed(method)
+            host, target = route()
+            body = None if json is None else jsonlib.dumps(json).encode()
+            sent = await self._headers(headers, body is not None)
+            if self._spec.public and not self._rates.take(name, self._per_minute):
+                raise EgressError("rate_limited", name)
+        except EgressError as error:
+            with suppress(Exception):
+                await self._observe(method, error.code, started, host)
+            raise
+        started = time.monotonic()
+        start_failed = False
+        try:
+            await self._observe(method, "started", started, host)
+        except Exception:
+            start_failed = True
+        except BaseException:
+            del sent
+            raise
+        if start_failed:
+            del sent
+            raise EgressError("audit_unavailable", name)
+        sending = self._send(host, method, target, sent, body, started)
+        del sent
+        return await sending
+
+    async def _allowed(self, method: str) -> None:
+        spec, name = self._spec, self._spec.id
         if self._gate is not None and not self._gate():
             raise EgressError("permission_denied", name)
-        if self._permit is not None and not await self._permit(
-            self._spec.host, self._spec.secret_purpose, self._spec.person_audience
+        if spec.host is None:
+            if self._public_permit is not None and not await self._public_permit(name):
+                raise EgressError("permission_denied", name)
+        elif self._permit is not None and not await self._permit(
+            spec.host, spec.secret_purpose, spec.person_audience
         ):
             raise EgressError("permission_denied", name)
-        if method not in self._spec.methods:
+        if method not in spec.methods:
             raise EgressError("method_not_allowed", name)
-        target = _target(path, query, name)
-        body = None if json is None else jsonlib.dumps(json).encode()
-        sent = await self._headers(headers, body is not None)
-        started = time.monotonic()
-        try:
-            await self._observe(method, "started", started)
-        except Exception:
-            raise EgressError("audit_unavailable", name) from None
-        return await self._send(method, target, sent, body, started)
 
     async def _send(
         self,
+        host: str,
         method: str,
         target: str,
         sent: dict[str, str],
@@ -143,50 +232,81 @@ class Connection:
         started: float,
     ) -> Response:
         outcome: int | str = "egress_failed"
-        cancelled = False
+        dispatched = False
+        keep = False
+        pending = [sent]
+        del sent
         try:
             if self._spec.person_audience is not None:
                 # Recorded first: getting the token may itself call another service.
-                token = await self._person_token(self._spec.person_audience, started)
-                sent = {**sent, "Authorization": f"Bearer {token}"}
-            raw = await self._transport.send(
-                host=self._spec.host,
+                token = await self._person_token(
+                    self._spec.person_audience, host, started
+                )
+                pending[0] = {**pending[0], "Authorization": f"Bearer {token}"}
+                del token
+            timeout_ms = self._remaining(started)
+            dispatched = True
+            call = self._transport.send(
+                host=host,
                 method=method,
                 target=target,
-                headers=sent,
+                headers=pending[0],
                 body=body,
-                timeout_ms=self._remaining(started),
+                timeout_ms=timeout_ms,
                 max_bytes=self._bytes,
             )
-            outcome = self._check(raw)
+            pending.clear()
+            raw = await call
+            outcome = self._check(raw, host)
             return Response(raw.status, dict(raw.headers), raw.body)
         except EgressError as error:
-            outcome = error.code
+            outcome, keep = error.code, not dispatched
+            if self._spec.public and error.code in UNREACHABLE:
+                raise EgressError("egress_failed", self._spec.id) from None
             raise
         except asyncio.CancelledError:
-            outcome, cancelled = "cancelled", True
+            outcome, keep = "cancelled", True
             raise
         finally:
+            pending.clear()
+            audit_failed = False
             try:
-                await self._observe(method, outcome, started)
+                await self._observe(method, outcome, started, host)
             except Exception:
-                if not cancelled:
-                    lost = "audit_unavailable" if method == "GET" else "uncertain"
-                    raise EgressError(lost, self._spec.id) from None
+                audit_failed = True
+            if audit_failed and not keep:
+                lost = "audit_unavailable" if method == "GET" else "uncertain"
+                raise EgressError(lost, self._spec.id) from None
 
-    def _check(self, raw: RawResponse) -> int | str:
+    def _check(self, raw: RawResponse, host: str) -> int | str:
         if raw.truncated or len(raw.body) > self._bytes:
             raise EgressError("egress_limit", self._spec.id)
-        location = {k.lower(): v for k, v in raw.headers.items()}.get("location")
-        if 300 <= raw.status < 400 and location and not self._same_host(location):
-            raise EgressError("egress_refused", self._spec.id)
+        if 300 <= raw.status < 400:
+            locations = [v for k, v in raw.headers.items() if k.lower() == "location"]
+            if len(locations) > 1:
+                raise EgressError("egress_refused", self._spec.id)
+            if not self._spec.public and any(
+                not self._same_host(loc, host) for loc in locations
+            ):
+                raise EgressError("egress_refused", self._spec.id)
         return raw.status
 
-    def _same_host(self, location: str) -> bool:
-        parts = urlsplit(location)
+    def _same_host(self, location: str, expected: str) -> bool:
+        location = location.strip(" \t")
+        if not location or has_unsafe_chars(location):
+            return False
+        try:
+            parts = urlsplit(location)
+        except ValueError:
+            return False
         if not parts.scheme and not parts.netloc:
-            return not location.startswith("//")
-        return parts.scheme == "https" and (parts.hostname or "") == self._spec.host
+            if location.startswith("//"):
+                return False
+            return ":" not in parts.path.split("/", 1)[0]
+        if parts.scheme != "https":
+            return False
+        host, sep, port = parts.netloc.partition(":")
+        return host.lower() == expected and (not sep or port.lstrip("0") == "443")
 
     async def _headers(
         self, extra: Mapping[str, str] | None, has_body: bool
@@ -196,6 +316,7 @@ class Connection:
             if (
                 HEADER_NAME.fullmatch(key) is None
                 or key.lower() in FORBIDDEN_HEADERS
+                or (self._spec.public and key.lower() not in PUBLIC_HEADERS)
                 or "\r" in value
                 or "\n" in value
             ):
@@ -203,7 +324,7 @@ class Connection:
             sent[key] = value
         if has_body:
             sent.setdefault("Content-Type", "application/json")
-        trace = outgoing_traceparent()
+        trace = None if self._spec.public else outgoing_traceparent()
         if trace is not None and "traceparent" not in {key.lower() for key in sent}:
             sent["traceparent"] = trace
         purpose = self._spec.secret_purpose
@@ -221,14 +342,14 @@ class Connection:
             raise EgressError("egress_limit", self._spec.id)
         return left
 
-    async def _person_token(self, audience: str, started: float) -> str:
+    async def _person_token(self, audience: str, host: str, started: float) -> str:
         """The person's token for this host, or a refusal. Never a secret, never the
         application's own credential."""
         token, left = None, self._remaining(started)
         if self._person is not None:
             try:
                 async with asyncio.timeout(left / 1000):
-                    token = await self._person(audience, self._spec.host)
+                    token = await self._person(audience, host)
             except TimeoutError:
                 raise EgressError("egress_limit", self._spec.id) from None
             except Exception:
@@ -236,6 +357,7 @@ class Connection:
         if token is None:
             raise EgressError("permission_denied", self._spec.id)
         if not TOKEN.fullmatch(token):
+            del token
             raise EgressError("egress_failed", self._spec.id)
         return token
 
@@ -243,14 +365,32 @@ class Connection:
         if self._secrets is None:
             raise EgressError("egress_failed", self._spec.id)
         try:
-            return (await self._secrets.resolve(purpose)).reveal()
+            secret = await self._secrets.resolve(purpose)
         except SecretsError:
             raise EgressError("egress_failed", self._spec.id) from None
+        token = secret.reveal()
+        if not TOKEN.fullmatch(token):
+            del token, secret
+            raise EgressError("egress_failed", self._spec.id)
+        return token
 
-    async def _observe(self, method: str, outcome: int | str, started: float) -> None:
-        if self._authority is not None:
-            elapsed = int((time.monotonic() - started) * 1000)
-            await self._authority.observe(self._spec.id, method, outcome, elapsed)
+    async def _observe(
+        self, method: str, outcome: int | str, started: float, host: str | None
+    ) -> None:
+        if self._authority is None:
+            return
+        elapsed = int((time.monotonic() - started) * 1000)
+        verb = _audit_method(method)
+        if self._spec.public:
+            await self._authority.observe(
+                self._spec.id, verb, outcome, elapsed, host=host or "-"
+            )
+        else:
+            await self._authority.observe(self._spec.id, verb, outcome, elapsed)
+
+
+def _audit_method(method: str) -> str:
+    return method if isinstance(method, str) and method in METHODS else "-"
 
 
 def _target(path: str, query: Mapping[str, str] | None, name: str) -> str:
@@ -289,11 +429,20 @@ def create_egress(
     gate: Callable[[], bool] | None = None,
     permit: Permit | None = None,
     person: PersonToken | None = None,
+    public_permit: PublicPermit | None = None,
+    rates: FetchRate | None = None,
 ) -> Egress:
     """Admit the declarations: refuse unapproved hosts, a secret or a person's token not
-    approved for its host, and a missing source for either."""
+    approved for its host, and a missing source for either. The public-fetch connection needs
+    the operator's approval of its id and a transport that keeps the public-address rule."""
     caps = caps or Caps()
+    rates = rates or FetchRate()
+    fetcher = isolated_transport(transport) if any(s.public for s in specs) else None
     for spec in specs:
+        if spec.host is None:
+            if spec.id not in caps.public_fetch or fetcher is None:
+                raise EgressError("capability_unavailable", spec.id)
+            continue
         if spec.host not in caps.approved_hosts:
             raise EgressError("capability_unavailable", spec.id)
         purpose = spec.secret_purpose
@@ -308,7 +457,16 @@ def create_egress(
             raise EgressError("capability_unavailable", spec.id)
     return Egress({
         spec.id: Connection(
-            spec, transport, caps, secrets, authority, gate, permit, person
+            spec,
+            fetcher if spec.public and fetcher is not None else transport,
+            caps,
+            secrets,
+            authority,
+            gate,
+            permit,
+            person,
+            public_permit,
+            rates,
         )
         for spec in specs
     })

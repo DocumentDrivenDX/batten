@@ -18,11 +18,13 @@ CODES = frozenset({
     "deployment_unsettled",
     "asset_not_ready",
     "capability_unavailable",
+    "audit_unavailable",
 })
 
 
 class AssetError(Exception):
-    """A refusal with a stable code from CONTRACT-010's table (or `capability_unavailable`)."""
+    """A refusal with a stable code from CONTRACT-010's table (or `capability_unavailable`
+    or `audit_unavailable`)."""
 
     def __init__(self, code: str, detail: str = "") -> None:
         code = code if code in CODES else "asset_denied"  # e.g. permission_denied

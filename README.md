@@ -5,7 +5,7 @@ operations once; Batten hosts them behind a public operation API with identity,
 audit capture, bounded concurrency and an ASGI transport, on top of UMF and Weft
 tables stored in PostgreSQL 18.
 
-**Status: alpha (0.1.0a3).** What CI tests today, on Linux: the host runtime, the ASGI
+**Status: alpha (0.1.0a4).** What CI tests today, on Linux: the host runtime, the ASGI
 registry and operation endpoints, the local object store and the UMF table provider
 (compiling the approval model with released `umf-codegen`) on Python 3.11, the
 Databricks Apps default, and the example approval desk end to end on a real pgserver
@@ -67,7 +67,10 @@ the script again to install without it.
 
 ## Packages
 
-All distributions share one version and one `v*` release tag.
+All distributions share one version and one `v*` release tag. Each distribution
+publishes from its own job under its own `pypi-<project name>` environment, so
+failed publish jobs can be re-run after registering the next batch of PyPI
+trusted publishers without duplicating files (`.github/workflows/release.yml`).
 
 | PyPI name | Import | What it is |
 |---|---|---|

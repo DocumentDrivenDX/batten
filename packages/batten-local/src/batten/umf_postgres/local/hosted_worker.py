@@ -132,13 +132,18 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         return call.actor.subject in self.principals
 
     def _receipt_identity(self, call: OperationCall) -> object:
+        """Who called, as the worker saw them. A retry with the same key after the roles, or
+        the groups the host passes, changed is refused as `invocation_conflict`."""
         identity = self.principals[call.actor.subject]
-        return [
+        found = [
             call.actor.subject,
             identity["id"],
             identity["key"],
             sorted(identity["roles"]),
         ]
+        if "attributes" in identity:
+            found.append(sorted(identity["attributes"].get("groups", [])))
+        return found
 
     def _identity_input(self, call: OperationCall) -> dict[str, Any]:
         return {

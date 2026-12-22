@@ -198,7 +198,7 @@ def test_the_host_builds_a_broker_with_a_relay_from_the_audiences(
     tmp_path: Path,
 ) -> None:
     deployment = deploy(tmp_path, declared())
-    built = with_realtime(operator(), deployment, family())
+    built = with_realtime(operator(), deployment, family(), deployment.identities)
     assert built is not None and built.realtime is not None
     assert built.realtime.broker.has_relay
 
@@ -215,7 +215,10 @@ def test_the_broker_the_host_built_is_not_a_second_broker(tmp_path: Path) -> Non
     )
     made = family()
     built = with_realtime(
-        with_ledger(DatabricksBindings(), made, LedgerKeys(b"k" * 32)), deployment, made
+        with_ledger(DatabricksBindings(), made, LedgerKeys(b"k" * 32)),
+        deployment,
+        made,
+        deployment.identities,
     )
     assert built is not None and built.host_realtime
     check_bindings(deployment, built)
@@ -235,7 +238,7 @@ def test_an_operator_broker_is_never_replaced_by_the_host_one(tmp_path: Path) ->
             Broker(AudienceAccess({"invoices": "everyone"}, lambda _s: True))
         ),
     )
-    kept = with_realtime(given, deployment, family())
+    kept = with_realtime(given, deployment, family(), deployment.identities)
     assert kept is given and not kept.host_realtime
 
 
@@ -250,7 +253,7 @@ def test_without_audiences_the_operator_broker_stands(tmp_path: Path) -> None:
             Broker(AudienceAccess({"invoices": "everyone"}, lambda _s: True))
         ),
     )
-    assert with_realtime(given, plain, family()) is given
+    assert with_realtime(given, plain, family(), plain.identities) is given
 
 
 def test_two_realtime_brokers_are_refused(tmp_path: Path) -> None:
@@ -333,7 +336,10 @@ async def test_two_hosts_on_one_database_share_a_realtime_message(
     try:
         for source in sources:
             built = with_realtime(
-                operator(), deployment, StoreFamily(source, "example.app")
+                operator(),
+                deployment,
+                StoreFamily(source, "example.app"),
+                deployment.identities,
             )
             assert built is not None and built.realtime is not None
             broker = built.realtime.broker

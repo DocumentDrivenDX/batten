@@ -68,9 +68,43 @@ if the scratch server is still running, then remove that temporary directory.
 Use the scratch path here. Your application data is in the separate `--data`
 directory.
 
+### Keep agent sessions
+
+Name a schema in `LocalApplication(agent_schema="batten_agent")` and install the `tether` extra of
+`novirhyza-batten-local`. The sessions of your agents are then kept in the local PostgreSQL and
+survive a restart. Without it they live in memory.
+
+```python
+await local.initialize()                     # once: the tables and the agent schema
+await local.open()
+store = local.agent_store
+runtime = await AgentRuntime.open(..., binding=replace(binding, storage=store.storage))
+api = mount_api(runtime, authenticator, origin=origin, store=store)
+local.mount(api, drain=runtime.aclose)
+```
+
+- **Creating the schema.** `LocalRuntime.initialize` creates it with the other tables. For a data
+  directory you already have, or after an upgrade of Tether, stop the host and call
+  `await local.provision_agent_store()`. Running it again changes nothing. `open` never creates or
+  migrates the schema: it refuses one that is missing or out of date. On Databricks no application
+  code creates it: an operator runs `--provision` or `stores-migrate` with an identity of their own.
+- **After a crash.** `store=` gives the local host the recovery of the Databricks host. A turn
+  whose process was killed becomes `interrupted` within about 30 seconds of its lease ending (a
+  lease lasts 30 seconds), the next time the person uses the app, and can be resumed.
+- **When you revoke a person.** `local.identities.revoke(subject)` ends the session streams they
+  have open in a page: at the next event, which they do not get, or at the next heartbeat (15
+  seconds). This needs an authenticator that asks the host each time, as
+  `HostAuthenticator(lambda request: local.identities.resolve(request.cookies.get("batten_local")))`
+  does. It also stops a turn of theirs that is running, and a stream your own code reads with
+  `runtime.client(actor).follow`, the next time the agent policy is asked: before each model and tool
+  call and before streamed text is handed over. Text that was not handed over by then is never shown.
+  Signing out does the same for what was started from that session. The audit record says
+  `person_not_admitted`.
+
 ### Move files
 
-Give one `Transfers` value to your hook and to `LocalApplication.transfers`. The hook decides who
+Give one `Transfers` value to your hook and to the host: `LocalApplication.transfers`, or
+`DatabricksBindings.transfers` on Databricks. The hook decides who
 may move which object and returns a token; the host moves the bytes to or from the storage
 resource you declared.
 
@@ -81,7 +115,7 @@ transfers = Transfers()
 
 
 async def attach(call, context, proceed):
-    token = transfers.upload(
+    token = await transfers.upload(
         call,
         resource="attachments",
         key=uuid4().hex,
@@ -99,11 +133,41 @@ cannot carry the header, so read the response as a blob and save it.
 A token works once, for that person's session, for 60 seconds. If an attempt fails, invoke the
 operation again for a new one. An upload never replaces an object, so choose a fresh key, and
 record the attachment in a second operation that finds the object with `stat`. `upload` and
-`download` raise `ValueError` for an unusable value and `RuntimeError` when too many tokens are
-pending.
+`download` raise `ValueError` for an unusable value, `RuntimeError` when too many tokens are
+pending and `StorageError` when the token store cannot answer.
 
-The store's `max_chunk_bytes` must be at least 64 KiB for uploads. Only the local host serves
-transfers.
+The store's `max_chunk_bytes` must be at least 64 KiB for uploads.
+
+**When the store cannot refuse to replace.** Unity Catalog Volumes cannot, so an `upload` token is
+refused there when it is used. Let the host name the object instead:
+
+```python
+token, object_id = await transfers.upload_assigned(
+    call, resource="attachments", size_bytes=call.inputs["size"], media_type="application/pdf",
+)
+```
+
+Return the token and record the id. The id is not a storage key: pass it to
+`transfers.download_assigned(call, object_id=...)`, or in a hook to
+`context.assigned("attachments")`, which has `open_read`, `stat` and `delete` and cannot write. The
+object is in a namespace, `.batten-assigned`, that only the host's upload route writes. `upload`,
+`download` and `context.storage` refuse a key there, and a listing leaves it out.
+
+Where the store can enforce create-only, the host still uses it, so declare the `create_only`
+feature. On Volumes the write has no condition. There, that nothing is replaced rests on the
+host-assigned name and the closed namespace, not on the store. A person or program that writes to
+the volume outside Batten is not bound by it. This is tested with a fake Files API only. The
+Files API host that carries real Volumes traffic is an operator-configured destination that is
+not address-checked; see *Export the audit record* below.
+
+**On Databricks**, the standalone host serves `/api/transfers` and the embedded host serves
+`transfers` under the path where you mount `batten.api`, both behind the request gate. List
+`transfers` in the stores binding's `components` and run `stores-migrate`. Pending tokens are then
+rows in the stores schema, so any instance can serve a token that another issued, and only one
+does. The release must declare the storage resource; with the `person` authority its bytes move
+under the signed-in person's own token. A token belongs to the person, not to one browser session,
+because the Apps proxy forwards no session. This is tested on local PostgreSQL and has not run on
+a workspace.
 
 ### Give one operation more time
 
@@ -149,7 +213,8 @@ batten.serve(app)
   the person who sent the request and are recorded. A capability context lasts at most the host's
   time limit, 30 seconds by default.
 - **`batten.api`** serves `session`, `credentials`, `readiness`, `operations/<operation>` and, when the release
-  declares them, `realtime/<channel>` and the agent API at `agent/...`, under the path you mount it at.
+  declares them, `realtime/<channel>` and the agent API at `agent/...`, under the path you mount it
+  at. It serves `transfers` when the operator binds it ([move files](#move-files)).
 - **Health.** `/healthz` answers without a person and says only `ok`. Only something inside the
   App can ask it: the Databricks Apps proxy answers that path itself, 200 with no body, whatever
   state the host is in. From outside, use `readiness`. It tells a signed-in person whether the
@@ -298,6 +363,14 @@ application cannot turn the export on or off. If the collector fails, calls cont
 `audit.jsonl` gains a frame with `"type": "export"` that states the failure and the number of
 frames lost.
 
+**Operator-trusted destinations.** The collector address above and the Files API host that
+Databricks Volumes reach are set by the operator alone: no application and no end user can
+choose either destination. Neither connection passes through the resolved-address rule that
+capability egress applies; the always-on address policy of `batten.hosting.databricks._egress`
+covers application egress only. A deployer must therefore point the OTLP endpoint and the Files
+API host only at destinations they trust, because nothing on these two paths refuses an address
+that resolves to a private, loopback or link-local range.
+
 A Databricks App can send the copy to Unity Catalog. Turn on the App's telemetry export and choose
 its tables; Databricks then runs a collector inside the App that speaks gRPC only. Set
 `BATTEN_OTLP_PROTOCOL=grpc` and `BATTEN_OTLP_ENDPOINT` to the address the App finds in
@@ -353,7 +426,13 @@ given and one as the stream opens. Plan for this before you go live:
   reason `audit_unavailable`. The turn goes on. A browser's `EventSource` then connects again by
   itself; close it on `stream_failed` if you want to tell the person instead.
 - **A streamed piece of text is three events**, so it makes three rows, and a fourth for the turn's
-  own check.
+  own check. Text that arrives while a check runs is joined into one piece of up to 1,000
+  characters, so a slower database gives fewer and larger pieces. The first piece never waits. A
+  single piece of more than 1,000 characters from the provider passes as it is.
+- **Text that waits is dropped when the model call is closed**, up to 64 pieces and one being read. A
+  follower never sees it. If the turn was cancelled or the model's time ran out, they get a
+  `reply_reset` event (`cancelled` or `outage`): discard the text of that reply. If a check refused,
+  the text stops and the turn ends, with no `reply_reset`.
 - **What the record does not show:** each separate check of one event (two to four are made), checks
   for an event that was never sent, and the checks of a heartbeat every 15 seconds. A refused check
   is always recorded.
@@ -364,30 +443,39 @@ carry a `traceparent` of their own, so a service that records it can be matched 
 
 ### Let an agent take longer turns
 
-Tether reads a turn's result from its stored entries, at most `max_lookup_entries` of them: 2,000
-unless you set it. That fits the default `max_steps` with one tool call in each step. A turn
-past that does its work, but the API answers 500 when its result is read. Each step stores more
-entries than the one before. With one tool call in each step, measured on a small fabricated turn:
+Tether reads a turn's result from its stored entries, at most `max_lookup_entries` of them (2,000
+unless you set it) and at most `client_limits.max_read_bytes` in all (1 MiB unless you set it).
+Under these defaults the bytes end it first, near 1,800 entries of the size below, so a turn of
+fewer than 2,000 entries may already be too long. The default `max_steps` with one tool call in
+each step fits both. A turn past either limit does its work, but the API answers 500 when its
+result is read. Each step adds about 23 entries, and each further tool call in a step about 5.
+Measured with Tether 0.4.1 on a small fabricated turn on PostgreSQL:
 
 | Steps with a tool call | Entries | Bytes |
 | --- | --- | --- |
-| 13 | 899 | 0.35 MB |
-| 14 | 1,008 | 0.39 MB |
-| 19 (the default `max_steps` of 20) | 1,643 | 0.62 MB |
-| 19, two calls in each step | 2,327 | 0.85 MB |
-| 19, three calls in each step | 3,011 | 1.09 MB |
-| 40 | 5,948 | 2.1 MB |
+| 13 | 326 | 0.18 MB |
+| 19 (the default `max_steps` of 20) | 464 | 0.26 MB |
+| 19, three calls in each step | 654 | 0.37 MB |
+| 40 | 947 | 0.57 MB |
+| 40, five calls in each step | 1,747 | 1.03 MB |
+| 40, six calls in each step | 1,947 | 1.14 MB, past the default bytes |
+| 40, seven calls in each step | 2,147 | 1.26 MB |
 
-Raise it in the operator's binding, up to 10,000:
+Raise both together in the operator's binding, the entries up to 10,000; raising one alone does not
+let a longer turn be read:
 
 ```python
 ClientLimits(max_lookup_entries=3_000, max_read_bytes=2 * 1024 * 1024)
 ```
 
+The Databricks hosts open the agent store to match. On the local host, give the same limits to the
+application, `LocalApplication(agent_schema=..., agent_client_limits=limits)`. Without them the
+store reads 2,000 entries of a turn, and a binding that asks for more is refused at start.
+
 Batten raises nothing else with it, so check these too:
 
-- `client_limits.max_read_bytes` bounds the bytes of the same read (1 MiB in Tether). Entries about as
-  small as those above reach it near 2,700, and near 2,400 when names and ids are long. The
+- `client_limits.max_read_bytes` bounds the bytes of the same read (1 MiB in Tether). Entries of the
+  size above, about 590 bytes each, reach it near 1,800, and sooner when names and ids are long. The
   messages of the result, tool results included, must fit in the same number of bytes. The store reads at most 4 MiB at once, whatever you set.
 - A follower can replay the last 10,000 changes of a person, across their sessions. A turn makes nearly
   one change for each entry, so a follower that reconnects late in a very long turn may have to
@@ -435,14 +523,99 @@ class and never a header value or the token.
 In `token` mode a person's workspace groups can grant roles. The environment's optional
 `groupRoles` maps a group's SCIM id to declared roles (`[{"group": "123456789012345",
 "roles": ["admin"]}]`); the groups come from the workspace's `Me` answer to the person's own
-token, are re-read at most every 60 seconds, and a group never admits a person who is not in
-the roster. If the read fails the request is refused. A group header from a client is ignored,
+token, are re-read at most every 60 seconds, and without `admit` (below) a group never admits a person
+who is not in the roster. If the read fails the request is refused. A group header from a client is ignored,
 and `groupRoles` without `token` verification is refused at start. The `Me` read now has a
 64 KiB cap (was 4 KiB), a 5 s total deadline and a stricter parse (a malformed `groups` list
 fails verification); these apply to every `token`-mode deployment, including the approval
 app. The effective roles (roster plus group-granted) reach the hosted worker's identity
 input, its receipts and `/session`, so a `policy` authorization sees them; a receipt
 records the roles held at the call, so a retry after a group change is a different identity.
+
+### Let the worker see a person's groups
+
+A prepared worker's rules read `user.groups`. Set `groupNames` in the operator's identity map
+(beside `groupRoles`) and the host passes the person's groups to the worker as
+`attributes.groups`, from the same `Me` answer. It applies only to a prepared worker: a
+deployment that serves UMF tables has none, and its tables never see the list, so there
+`groupNames` decides nothing (it only adds the list to what `/session` shows).
+
+| `groupNames` | The worker sees |
+| --- | --- |
+| absent | no `groups` attribute |
+| `[{"group": "123456789012345", "name": "editors"}]` | the id of every group, and the `name` of each listed one. `[]` gives ids alone |
+| `"workspace"` | the id and the display name of every group |
+
+The list is sorted and has no duplicates. A `name` starts with a lowercase letter and has up to 64
+of `a-z`, `0-9`, `_` and `-`, so it can never equal an id; ids and names are each listed once.
+The `workspace` form leaves out a display name that is empty, all digits, not printable or over
+256 bytes, and still passes its id. With it, whoever can rename or create a workspace group can
+change who a rule names. Prefer the list form.
+
+- **Store the id.** Keep a group in a record as `GroupIdentity.id`, and compare it with
+  `user.groups`; on Databricks that is the SCIM id, locally the group's one value. Use a mapped
+  `name` only in the release's own rules.
+- It needs `token` verification; the start is refused otherwise, and for a malformed `groupNames`.
+- A person whose groups could not be read is refused. More than 1,000 groups is a failed read.
+- A job's batch actor gets an empty list.
+- The receipt identity has the list, so a retry with the same key after the person joined or
+  left **any** group, or with `workspace` after a rename, is refused as `invocation_conflict`.
+- On the local host a fixture actor that declares both `groups` and `attributes.groups` must
+  declare the same groups, or the host refuses to start.
+
+### Let a workspace group decide who may enter
+
+Add `"admit": true` to an entry of `groupRoles`, and everybody in that group may use the
+application, with the roles of their groups. Nobody has to be named, and `identityBindings` may be
+empty:
+
+```json
+"groupRoles": [{"group": "123456789012345", "roles": ["member"], "admit": true}]
+```
+
+It needs `token` verification, a prepared worker or UMF tables, and a stores binding whose `components` list
+`audit` and `identity` (run `stores-migrate`). `audit` keeps the record of each admission in the
+database, because an App's own disk does not outlive a restart. The start is refused otherwise, for
+`"admit"` with any value other than `true` (leave it out instead of writing `false`). With UMF tables a group admits only the people you
+have [added](#add-a-person-to-installed-tables) with `tables-migrate --add-person`, and the host learns of them
+when it starts again. Somebody in the group whom you have not added is refused, with `not_added` in the
+record.
+
+- **Choose the group with care.** Whoever can change its membership decides who gets in. Keep that
+  with the operator and those the operator names, not with the application's administrator.
+- **The roster says which workspace this is.** `Me` vouches for a person's user id and email, but
+  not for the workspace part of the forwarded `<user id>@<workspace id>`. Where the roster has people,
+  somebody a group admits must come with one of their workspace ids. With an empty roster, the host
+  takes that part from the Apps proxy, as it does the email header.
+- **The workspace must show the group.** The host reads only the person's own `Me`. A group that is not
+  in that answer admits nobody.
+- **Leaving the group ends access within 60 seconds** of the workspace reporting it. A call that is
+  running then ends as `uncertain` if it changes data. An agent's turn ends at its next gate, and a
+  session stream at its next event or 15-second heartbeat, also when nothing happens in it. Both
+  read the workspace again with the token they still hold, so a person who stays in the group keeps
+  them. When the token has gone, after at most 900 seconds, they end too. An open realtime channel ends at its next
+  keepalive (15 seconds) after that, as `revoked`, and the audience `everyone` counts them.
+- **The record has a row for each admission**, `identity:admitted`, about once a minute for somebody who
+  is active, with the ids of the groups. A refusal is `identity:refused` with its reason.
+- **A login belongs to the first person who used it.** The host pins it to their workspace user id.
+  When the login passes to somebody else, or the same person comes back with a new user id, they are
+  refused as `mismatch`. First remove what the old person was given: entitlement rows, then the
+  application's own records. Then put the new user id on the roster, or release the pin as the
+  provisioning identity:
+
+  ```sh
+  batten-databricks person-release BUNDLE DEPLOYMENT ana@example.com               # shows the pinned user id
+  batten-databricks person-release BUNDLE DEPLOYMENT ana@example.com --user-id ID  # deletes the pin
+  ```
+
+  A running host may still admit the old person for up to 60 seconds. A login that was given access and
+  never signed in has no pin. People on the roster are pinned at each start once `identity` is listed, so
+  list it before you take somebody off the roster.
+- **A notification to somebody a group admitted is refused**, because addresses come from the roster.
+- **The App and its jobs need the same environment.** A job asking about somebody off the roster gets the
+  error `not_known` ([jobs](jobs.md)).
+
+This is tested with a fake workspace and local PostgreSQL 18, and not run on a workspace.
 
 ## Let an application's own server call its host
 
@@ -596,8 +769,9 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
   `tether` extra. The host opens it at start, refuses one that is missing or at another revision,
   and never migrates it.
-- **Tables (`HostedTables`).** `tables-prepare` builds the initial migration and its matching table
-  binding; [Install UMF tables](#install-umf-tables) has the whole sequence.
+- **Tables (`HostedTables`).** `tables-prepare` builds a migration and its matching table binding;
+  [Install UMF tables](#install-umf-tables) and [Upgrade UMF tables](#upgrade-umf-tables) have the
+  whole sequences.
   Install the pinned `umf-migration-runtime` wheel in the
   operator environment. Pass `--prepared-migration FILE --artifact-sha256 A --binding FILE
   --binding-sha256 B --approve-digest D` to `tables-migrate BUNDLE DEPLOYMENT --login ROLE`.
@@ -670,7 +844,7 @@ another machine than the install.
 6. Install, where the `umf-migration-runtime` wheel is installed, as the provisioning identity
    (`BATTEN_PROVISION_DATABASE_URL`, or on Lakebase `BATTEN_PROVISION_USER`). If the deployment has a
    stores binding, run `stores-migrate` first, or after this step with `--platform-extension`
-   ([which order](#serve-umf-tables)).
+   ([which order](#two-orders-on-lakebase)).
 
    ```sh
    batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE --install \
@@ -683,7 +857,9 @@ another machine than the install.
 
 - **No seed sets.** Both commands refuse a model that declares one, and name it. The installed model
   must be the release's, so release it with `"seedSets": []`.
-- **The first install only.** `tables-prepare` does not build an upgrade.
+- **Keep the files.** Keep the release's model and `migration.json`. The next upgrade is built from them.
+
+### Two orders on Lakebase
 
 On Lakebase, with `vector` in the stores binding, two orders work. Use the first when you can, because it
 needs no later change.
@@ -713,6 +889,104 @@ empty tables and no App. Installs, host reads and a later upgrade that adds a co
 not Batten's commands then: the files for the upgrades, and the change of the list in the second order.
 A rehearsal is not a recorded result; that run remains.
 
+### Add a person to installed tables
+
+Each person needs a database role of their own. The people in `roles.json` get one at installation.
+To add one later, run as the provisioning identity, the one that installed the tables:
+
+```sh
+batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE \
+  --add-person cam@example.org --user-id 1234567890 --group reviewers
+```
+
+- **Who may be added.** Somebody the approved environment would let in: on the roster with this
+  workspace user id, or, where a group admits, anybody off the roster. The gate still checks the group
+  at every sign-in.
+- **What it does,** in one transaction: a role named `<module>_u<user id>`, never the login, so a login
+  that passes to somebody else cannot name the old person's rows; the person role and each `--group`'s
+  database role (a group name of the UMF configuration's `groupRoles`); the runtime login's right to act
+  as it; the installation's list of people; a row in `batten_tables.people_added` with the login, user id,
+  role, groups, time and the session user who added them. Then UMF checks the whole role set. Any
+  refusal changes nothing.
+- **Again** for the same person, user id and groups, it prints `unchanged` and changes nothing. It does
+  not grant again what you revoked by hand, so `unchanged` does not mean the host may use the role. If
+  the record and the role are there but the person is missing from the installation's people, it puts
+  them back and prints `repaired`.
+- **It refuses** `not_admissible`, `malformed`, `unknown_group`, `collision` (the login, user id or role
+  name is already used, also by the people installed with the tables), `limit` (1,024 people),
+  `not_runtime_login` (`--login` is not the login these tables were installed for),
+  `runtime_login_too_strong` (the runtime login is a superuser, may create roles or administers any table
+  role, a group role included; it must not) and `not_permitted` (this identity may not create or grant the role, for example
+  where the roles were adopted at installation).
+- **A login can be given to one person only.** If the roster later gives an added login another
+  workspace user id, the host does not start: the new person would act as the first one's role and read
+  their rows. Put the right user id back on the roster.
+- **Restart the host** afterwards. It reads the people when it starts. Before that, somebody a group
+  admits is refused with `not_added` in the record, and a roster person gets `unavailable` at each table
+  call. No new release is needed.
+- **Upgrades** check the added person as any other.
+- **Removing a person is not built.** Take them off the roster or out of the group. To make sure the host
+  cannot act as the role, `REVOKE <role> FROM <runtime login>` as the provisioning identity and restart.
+  Do not drop the role: stored rows name it. The command goes on working: for that person it prints
+  `unchanged` and grants nothing again.
+- **Logins are compared exactly.** `Dan@example.org` and `dan@example.org` are two people to the gate and
+  to the command; they share no rows. Use the login exactly as the workspace forwards it.
+- **A replayed install** (`--install --expected-replay-head`) is refused once somebody was added: the
+  install it would replay is done.
+- **A mistyped login** (the gate compares the email exactly) holds the user id, so the corrected login is
+  refused as `collision`. Nobody can sign in with the wrong login, so its role names no row. As the
+  provisioning identity, in one transaction: `SELECT pg_advisory_xact_lock(1952542053, 1)`;
+  `REVOKE <role> FROM <runtime login>`; delete its row from `batten_tables.people_added`; remove the
+  login from `people` in `batten_tables.installation`; `DROP ROLE <role>`. Then add the right login.
+  Do this only for a role that no row names.
+
+This ran on local PostgreSQL 18 with Lakebase imitated, and not on a workspace.
+
+### Upgrade UMF tables
+
+An upgrade changes installed tables to the model of a new release. Each upgrade's file holds every
+earlier migration too, and UMF compares them with the history in the database.
+
+1. Make the new model. Put the field of a new column at the end of the module's `elements`, and name it
+   in the record's `members` and the table's `columns`. UMF refuses a field put among the existing
+   ones, and a new model without a change.
+2. Prepare the new release and set the two variables as for the install. `BATTEN_ENVIRONMENT_SHA256`
+   is now the new release's.
+3. Build the two files. `old.umf.json` is the model that is installed, and `migration.json` is the file
+   of the last install or upgrade. Use an id that no earlier migration has, and the same
+   configuration. The [tolerated lists](#change-the-tolerated-lists-later) change in a migration of
+   their own.
+
+   ```sh
+   batten-databricks tables-prepare BUNDLE DEPLOYMENT --configuration configuration.json \
+     --previous-model old.umf.json --previous-migration migration.json --migration-id 002 \
+     --prepared-migration migration-002.json --binding binding-002.json
+   ```
+
+4. Have someone read `migration-002.json`. The SQL that will run is in `steps` of its last plan.
+5. Get the database's head, as the provisioning identity. This changes nothing. `plan.json` names the
+   new model: `{"model": "new.umf.json"}`.
+
+   ```sh
+   batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE --plan \
+     --previous-model old.umf.json --migration-id 002 --config plan.json
+   ```
+
+   It prints `digest`, `head` and `tolerated`, which is empty here. `digest` must be the `approve-digest` of step 3. If it is not, stop.
+6. Upgrade. `A`, `B` and `D` are from step 3, and `H` is the `head` of step 5.
+
+   ```sh
+   batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE \
+     --prepared-migration migration-002.json --artifact-sha256 A --binding binding-002.json \
+     --binding-sha256 B --approve-digest D --expected-head H
+   ```
+
+7. Deploy the new release. From step 6 until then the old one answers table calls with `unavailable`,
+   and does not start again.
+
+`tables-prepare` refuses the same things as for an install, and a previous migration that does not end
+at the previous model. This ran on local PostgreSQL 18 only, with two upgrades in a row.
+
 ### Serve UMF tables
 
 With the provider `batten.umf_postgres.hosted`, the standalone and the embedded host answer the
@@ -741,10 +1015,11 @@ is not accepted here, because no worker would decide it.
    and for the host. Each refuses a deployment that does not match.
 2. Run `stores-migrate` when the deployment has a stores binding. Do this first: it closes the
    functions of pgvector, which would stop the next step. With `--platform-extension` it leaves them
-   open, and the next step must name the extension. On Lakebase [the other order](#install-umf-tables)
+   open, and the next step must name the extension. On Lakebase [the other order](#two-orders-on-lakebase)
    works too.
 3. [Install the tables](#install-umf-tables). The keys of `people` are the subjects the host gives
-   people, `user:<email>`. A person in the roster but not there gets `unavailable`.
+   people, `user:<email>`. A person in the roster but not there gets `unavailable` until you
+   [add them](#add-a-person-to-installed-tables).
 4. Set `BATTEN_HOST_MATERIAL` from a secret, the same value on every instance. A cursor made under
    one value is refused under another.
 
@@ -786,7 +1061,7 @@ object that holds `schema` and `ownerRole`. The role names here are made up:
   database.
 - **`toleratedExtensions`**: extensions whose functions every role can execute because the platform owns
   them. Leave it out when the database does not have the extension yet, or will not: a name that is not
-  there is refused ([the two orders](#install-umf-tables)).
+  there is refused ([the two orders](#two-orders-on-lakebase)).
 - **Where it goes.** For `tables-migrate`, in the file given to `tables-prepare --configuration`. It is
   then inside the artifact whose digest you approve, under `next.configuration` of the plan, so read it
   there first. For `batten tables-install`, in `configuration` in the `--config` file too.
@@ -809,7 +1084,7 @@ extension does not stop the host. A grant to a role that is not named does: a ru
 no host starts.
 
 This is tested on local PostgreSQL 18 with the platform's functions, roles and extension imitated, and
-[rehearsed on Lakebase](#install-umf-tables). A recorded workspace run remains.
+[rehearsed on Lakebase](#two-orders-on-lakebase). A recorded workspace run remains.
 
 ### Run an application's own operations
 
@@ -909,7 +1184,8 @@ new instance fails with `head-view-catalog-mismatch`. A new function or extensio
 1. Move every host and tool that uses this database to UMF 0.10.21 first. 0.10.20 refuses a
    database with such a change in its history.
 2. See what would change. Give `tables-migrate --plan` the whole new configuration in its `--config`
-   file, beside `model`, with the same model as `--previous-model` and a new `--migration-id`:
+   file, beside `model`, with the same model as `--previous-model` and a new
+   `--migration-id`, one that no earlier migration has:
 
    ```json
    {"model": "application.umf.json", "configuration": {"schema": "...", "toleratedExtensions": ["vector"]}}
@@ -917,8 +1193,17 @@ new instance fails with `head-view-catalog-mismatch`. A new function or extensio
 
    It prints the plan's `digest`, the installed `head` and, under `tolerated`, the names each list
    gains and loses.
-3. Prepare the artifact in the authoring environment with UMF's `prepare_table_migrations`. It takes
-   every plan of this installation so far, then this one. Batten has no command for this step.
+3. Build the artifact and its table binding from the installed release, as for
+   [any upgrade](#upgrade-umf-tables). `configuration.json` holds the whole new configuration, and
+   `migration.json` is the file of the last install or upgrade. Give the `--migration-id` of step 2,
+   here `002`. `approve-digest` must be the `digest` of step 2.
+
+   ```sh
+   batten-databricks tables-prepare BUNDLE DEPLOYMENT --configuration configuration.json \
+     --previous-model application.umf.json --previous-migration migration.json --migration-id 002 \
+     --prepared-migration migration-002.json --binding binding-002.json
+   ```
+
 4. Read the artifact against the database. This changes nothing:
 
    ```sh

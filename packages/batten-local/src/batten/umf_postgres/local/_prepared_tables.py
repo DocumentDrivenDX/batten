@@ -9,7 +9,7 @@ from batten.umf_postgres.hosted_tables import META_SCHEMA, read_installation
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from .provision import provision_table_roles
+from .provision import act_as, provision_table_roles
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -102,6 +102,13 @@ def refuse_seed_sets(plans: list[dict[str, Any]], approved: str) -> None:
             )
 
 
+def lock_tables(admin: Any) -> None:
+    """One change of the installed table set at a time, in this database: an install, an
+    upgrade or an added person. Each reads the installation row after it, in the same
+    transaction, so none writes back a row another has changed since."""
+    admin.execute("SELECT pg_catalog.pg_advisory_xact_lock(1952542053, 1)")
+
+
 def store(
     admin: Any,
     metadata: dict[str, Any],
@@ -128,11 +135,7 @@ def store(
     if login is None:
         return
     for role in person_roles:
-        admin.execute(
-            sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
-                sql.Identifier(role), sql.Identifier(login)
-            )
-        )
+        act_as(admin, role, login)
     admin.execute(
         sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
             sql.Identifier(META_SCHEMA), sql.Identifier(login)
@@ -196,8 +199,7 @@ def install(
         "adoptRoles": adopt_roles,
     }
     with admin.transaction():
-        # Serialize installation claims across schemas in this database.
-        admin.execute("SELECT pg_catalog.pg_advisory_xact_lock(1952542053, 1)")
+        lock_tables(admin)
         if replay_head is None:
             if admin.execute(
                 "SELECT pg_catalog.to_regclass('batten_tables.installation')"
@@ -310,6 +312,7 @@ def apply_upgrade(
     bundle = selected["bundle"]
     configuration = check_binding(bundle, binding)
     with admin.transaction():
+        lock_tables(admin)
         installed = read_installation(admin)
         if installed.get("installationSettings", {}).get("runtimeRole", login) != login:
             raise ValueError("prepared table upgrade must retain the runtime role")

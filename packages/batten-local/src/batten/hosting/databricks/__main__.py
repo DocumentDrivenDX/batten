@@ -48,13 +48,21 @@ from ._job_command import job_command
 from ._job_principal import application_id
 from ._job_settings import for_definition
 from ._permissions_cli import permissions_command
+from ._person_cli import person_release_command
 from ._platform_cli import platform_command
 from ._realtime import host_built_route, realtime_route
 from ._receipts_cli import receipts_prune_command
 from ._relational import ConnectionBudget, connection_for, provisioning_connection
 from ._routes import credentials_reply, operation_reply, session_reply
 from ._server import serve
-from ._serving import Limits, Running, Serving, agent_routes, hostname_of
+from ._serving import (
+    Limits,
+    Running,
+    Serving,
+    agent_routes,
+    hostname_of,
+    transfer_routes,
+)
 from ._stores import (
     migrate_arguments,
     provision_stores,
@@ -117,6 +125,7 @@ def app_routes(
     bindings: DatabricksBindings | None,
     keepalive: float,
     log: Callable[[], Observations],
+    identities: DatabricksIdentities,
 ) -> list[BaseRoute]:
     """The app's routes. Declared realtime channels stream as the forwarded person, and
     each subscribe is audited on `log()`."""
@@ -128,7 +137,14 @@ def app_routes(
         Route("/api/operations/{operation}", invoke, methods=["POST"]),
     ]
     if bindings is not None and bindings.realtime is not None:
-        routes.append(realtime_route(bindings.realtime.broker, keepalive, log))
+        routes.append(
+            realtime_route(
+                bindings.realtime.broker,
+                keepalive,
+                log,
+                admitted=identities.still_admitted,
+            )
+        )
     return routes
 
 
@@ -151,7 +167,7 @@ def create_app(
     `bindings` with a durable permission ledger, or this refuses to build. With a `verifier`,
     a request is admitted only when its forwarded token belongs to the forwarded person.
     Declared realtime channels are served as server-sent events at `/api/realtime/<channel>`,
-    and declared agents at `/api/agent`.
+    declared agents at `/api/agent`, and uploads and downloads at `/api/transfers`.
     A stores binding with `permissions` builds the ledger and needs `ledger_key`; `authors`
     are recorded on every request the host submits. `store_connections` is the size of the
     stores' pool and `agent_connections` of the agent store's, when the binding names an
@@ -193,9 +209,14 @@ def create_app(
             app.state.assets = assets_for(deployment, started.root)
             app.router.routes.extend(
                 host_built_route(
-                    started.live, given, realtime_keepalive, lambda: started.log
+                    started.live,
+                    given,
+                    realtime_keepalive,
+                    lambda: started.log,
+                    admitted=identities.still_admitted,
                 )
             )
+            app.router.routes.extend(transfer_routes(started, "/api/transfers"))
             app.router.routes.extend(agent_routes(started, identities, origin, "/api"))
             app.state.host, app.state.scoped = started.host, deployment.composed
             app.state.purposes = started.purposes
@@ -203,7 +224,7 @@ def create_app(
 
     app = Starlette(
         lifespan=lifespan,
-        routes=app_routes(given, realtime_keepalive, lambda: app.state.log),
+        routes=app_routes(given, realtime_keepalive, lambda: app.state.log, identities),
     )
     app.state.identities, app.state.drain = identities, drain
     app.state.companions = [
@@ -321,6 +342,7 @@ def main() -> None:
         **data_commands(admit),
         "platform": lambda argv: platform_command(argv, admit),
         "receipts-prune": lambda argv: receipts_prune_command(argv, admit),
+        "person-release": lambda argv: person_release_command(argv, admit),
     }
     if len(sys.argv) > 1 and sys.argv[1] in commands:
         run_command(sys.argv[1], commands[sys.argv[1]], sys.argv[2:])

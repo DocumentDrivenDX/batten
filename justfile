@@ -8,6 +8,9 @@ test:
 check:
     uv run python scripts/check.py
 
+check-comments base="origin/main":
+    uv run --script skills/helix/scripts/check-comments.py --base {{quote(base)}}
+
 # Build original pinned platform SDKs and install the isolated application cohort.
 approval-prepare:
     uv run python scripts/prepare_approval.py
