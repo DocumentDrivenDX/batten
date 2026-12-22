@@ -73,6 +73,7 @@ digest, never to a display name or free text.
 | Capability | Permission (kind) | Risk class | Params | Default approvers |
 | --- | --- | --- | --- | --- |
 | Egress | `egress/host/<host>` | external | methods, limits | operator |
+| Egress, public fetch (CONTRACT-029) | `egress/public/<connection>` | external | hosts (any public), port 443, GET, per_minute, limits | operator |
 | Egress + secrets | `secrets/send/<purpose>@<host>` | credential | purpose, host | operator and secret owner |
 | Egress as the person | `egress/person/<audience>@<host>` | credential | audience, host | operator and secret owner |
 | Secrets | `secrets/use/<purpose>` | credential | purpose | secret owner |
@@ -104,7 +105,7 @@ approvers. A request names the risk class its capability assigns; an application
 - **Decision** `{id, request, outcome, approver, role, decided_at, conditions, expires_at,
   note, expected_version}`. `outcome` is `approve` or `deny`. `conditions` may only **narrow**
   the request, and only for the fields a use-time reader enforces: `columns` on a governed
-  table and `methods` on an egress host; a condition on any other field is refused as
+  table, `methods` on an egress host and `per_minute` on the public-fetch connection; a condition on any other field is refused as
   `invalid_request`. The resulting grant shows both the request and the narrowed params. A
   decision cannot widen.
 - **Grant** `{id, request, params, valid_from, valid_until, decisions}` derived from the

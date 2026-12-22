@@ -125,7 +125,11 @@ def _egress(declared: Declared) -> list[Draft]:
     found: dict[str, Draft] = {}
     by_host: dict[str, list[ConnectionSpec]] = {}
     for spec in declared.connections:
-        by_host.setdefault(spec.host, []).append(spec)
+        if spec.host is None:
+            key = f"egress/public/{spec.id}"
+            found[key] = Draft(key, _public_params(spec), True, "external")
+        else:
+            by_host.setdefault(spec.host, []).append(spec)
     for host, specs in by_host.items():
         params: dict[str, object] = {
             "methods": sorted(frozenset[str]().union(*(s.methods for s in specs)))
@@ -146,6 +150,23 @@ def _egress(declared: Declared) -> list[Draft]:
                     drawn: dict[str, object] = {name: value, "host": host}
                     found[pair] = Draft(pair, drawn, True, "credential")
     return list(found.values())
+
+
+def _public_params(spec: ConnectionSpec) -> dict[str, object]:
+    """What the approver of the public-fetch connection sees: any public host on port 443,
+    GET only, what leaves with each fetch, the rate asked for and any lower limits."""
+    params: dict[str, object] = {
+        "hosts": "any public host",
+        "port": 443,
+        "methods": ["GET"],
+        "sends": "URL path and query chosen by the application; any secret it may read can leave this way",
+        "per_minute": spec.public_per_minute,
+    }
+    for name in ("timeout_ms", "response_bytes"):
+        value = getattr(spec, name)
+        if value is not None:
+            params[name] = value
+    return params
 
 
 def _jobs(declared: Declared) -> list[Draft]:

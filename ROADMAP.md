@@ -90,6 +90,15 @@ designed but not built. Nothing here is a claim about the current release.
   (`tables-migrate --add-person`, SD-033). The person's groups reach a prepared worker
   with `groupNames` (slice 1). Not built: group claims on the local host and a general identity
   provider.
+- **Person-only operations and passkeys, remaining work.** `batten.presence` (extra `presence`)
+  ships `Operation.person_only`, the gate's passkey check, enrollment after a step-up, an
+  in-memory credential store and browser routes an application mounts on its own ASGI app, tested
+  with software authenticators ([SD-036](docs/helix/02-design/solution-designs/SD-036-person-only-operations-and-passkeys.md),
+  CONTRACT-037). No shipped host wires it: neither the local bundle host nor the Databricks host
+  reads `person_only` from a declaration or mounts the routes. Not built: a PostgreSQL credential store shared by every instance, an IdP step-up
+  (the local step-up is a stand-in), presence on the Databricks host, a browser page that asks for a
+  passkey, and a run with a real authenticator. A browser refuses WebAuthn on an IP-address origin,
+  so the local host's `127.0.0.1` origin cannot use a real passkey.
 - **People added after a table install, remaining work.** The operator adds one named person to an
   installed UMF table set with `tables-migrate --add-person` (SD-033), and the host learns of them when
   it starts again. It ran on local PostgreSQL 18 with Lakebase imitated, not on a workspace. Not built:

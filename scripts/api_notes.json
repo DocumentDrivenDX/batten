@@ -49,6 +49,7 @@
     "outcome_of": "How the audit words the end of a call: `ok`, the refusal's own code, `cancelled` or `failed`. Never an exception's text.",
     "recorded": "Runs a capability call under the host's required audit: permission, a `started` frame, the call, then how it ended. Without the first frame the call does not run.",
     "WORKSPACE_PERSON": "The prefix of a workspace person's permanent id, followed by their workspace user id. The one place it is defined (SD-035).",
-    "INVITED_PERSON": "The prefix of the permanent id the host makes for a person admitted by invitation, followed by 32 random hex digits. No platform id has it, so the two kinds never collide (SD-034, SD-035)."
+    "INVITED_PERSON": "The prefix of the permanent id the host makes for a person admitted by invitation, followed by 32 random hex digits. No platform id has it, so the two kinds never collide (SD-034, SD-035).",
+    "PresenceVerifier": "Admits a call to a person-only operation (CONTRACT-037): `verify(call)` answers `None`, or the refusal code the gate returns as `denied`. `batten.presence.Presence` is the WebAuthn one."
   }
 }

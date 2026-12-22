@@ -171,6 +171,7 @@ class HostServices:
     execution: Execution
     ownership: str = 'borrowed'
     monotonic: Callable[[], float] = field(default=time.monotonic, repr=False)
+    presence: PresenceVerifier | None = None
 ```
 
 
@@ -216,6 +217,7 @@ class Operation:
     attributes: tuple[tuple[str, str], ...] = ()
     timeout_seconds: float | None = None
     resource: Resource | None = None
+    person_only: bool = False
 ```
 
 
@@ -234,6 +236,7 @@ class OperationCall:
     confirmation: str | None = None
     issued_at: str | None = None
     cursor: str | None = None
+    presence: Mapping[str, object] | None = field(default=None, repr=False)
     def snapshot(self) -> OperationCall
 ```
 
@@ -277,6 +280,16 @@ def outgoing_traceparent() -> str | None
 class PreparedSelectedExecution(RequestScopedSelectedExecution, Protocol):
     def prepare_selected(self, scope: ExecutionScope, calls: tuple[SelectedCallSpec, ...]) -> object
     def open_prepared_request(self, scope: ExecutionScope, prepared: object) -> AbstractAsyncContextManager[None]
+```
+
+
+### `PresenceVerifier`
+
+*protocol.* Admits a call to a person-only operation (CONTRACT-037): `verify(call)` answers `None`, or the refusal code the gate returns as `denied`. `batten.presence.Presence` is the WebAuthn one.
+
+```python
+class PresenceVerifier(Protocol):
+    async def verify(self, call: OperationCall) -> str | None
 ```
 
 

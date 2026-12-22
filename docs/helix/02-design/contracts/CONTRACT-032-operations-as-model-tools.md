@@ -75,8 +75,8 @@ For each tool entry in an agent declaration:
 | effect | `read_only` when `Operation.mutation` is false, otherwise `effectful` |
 | approval | `always_ask` when the entry says so. An effectful tool without it follows the agent's approval mode |
 
-Admission refuses a declaration whose operation is unknown, or whose entry lacks a description or
-schema. The schema uses the subset `batten.model` checks structured output
+Admission refuses a declaration whose operation is unknown or person-only (CONTRACT-037), or
+whose entry lacks a description or schema. The schema uses the subset `batten.model` checks structured output
 with (`type`, `properties`, `required`, `items`, `enum`, `additionalProperties`), its `type` is
 `object`, and it names no `actor` or `scope` property. Two agents of one application that use the
 same tool name must declare the same entry, because Tether keeps one tool registry per client.
@@ -141,6 +141,7 @@ Tether's own `is_error` result, `invalid_arguments`.
 | Condition | Where | Code |
 | --- | --- | --- |
 | Operation unknown | admission | `invalid_declaration` |
+| Operation person-only (CONTRACT-037) | admission | `invalid_declaration`, detail `person_only` |
 | Missing description or schema | admission | `invalid_declaration` |
 | Arguments fail the tool schema | Tether, no invoke | `invalid_arguments` |
 | Host refuses | tool result | the host's code |

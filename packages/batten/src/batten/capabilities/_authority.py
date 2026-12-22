@@ -126,15 +126,22 @@ class EgressAudit:
         self._scope, self._capture = scope, capture
 
     async def observe(
-        self, connection: str, method: str, status: int | str, duration_ms: int
+        self,
+        connection: str,
+        method: str,
+        status: int | str,
+        duration_ms: int,
+        *,
+        host: str | None = None,
     ) -> None:
         scope = self._scope
         verb = method if method in _EGRESS_METHODS else "-"
+        outcome = f"{verb} {status}" if host is None else f"{verb} {status} host={host}"
         await self._capture.capture(
             scope.principal,
             f"egress:{connection}",
             scope.request_id,
-            f"{verb} {status}",
+            outcome,
             verb in _EGRESS_MUTATIONS,
         )
 
