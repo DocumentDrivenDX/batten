@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
 import psycopg
 import pytest
@@ -20,7 +21,7 @@ from batten.invitations import (
     Scope,
     plan,
 )
-from batten.postgres import ConnectionSource, SourceSettings
+from batten.postgres import ConnectionSource, SourceSettings, StoreUnavailable
 from batten.postgres.audit import COMPONENT as AUDIT
 from batten.postgres.audit import PostgresAudit
 from batten.postgres.identity import COMPONENT
@@ -287,3 +288,80 @@ async def test_joins_recorded_in_the_audit_never_wait_for_a_second_connection(
         assert await source.run(rows) == count
     finally:
         await source.aclose()
+
+
+async def audit_rows(source: ConnectionSource) -> int:
+    async def work(cur):
+        await cur.execute(q(f"SELECT count(*) FROM {SCHEMA}.audit_events"))
+        return (await cur.fetchone())[0]
+
+    return await source.run(work)
+
+
+@pytest.fixture
+async def sources(pg_server: PgServer, new_database):
+    """Two sources over one database, as two components of one host could be."""
+    conninfo = pg_server.conninfo(LOGIN, new_database(True))
+    made = [ConnectionSource(SourceSettings(conninfo, SCHEMA)) for _ in range(2)]
+    for source in made:
+        await source.prepare([COMPONENT, AUDIT])
+    yield made
+    for source in made:
+        await source.aclose()
+
+
+async def test_a_record_that_swallows_a_database_error_keeps_no_join(sources) -> None:
+    source = sources[0]
+    store = PostgresInvitations(source, "app")
+    made = shared(2)
+    await store.add(made.invitation)
+
+    async def failing(cur):
+        await cur.execute(q("SELECT 1 / 0"))
+
+    async def swallowed(joined: Joined) -> None:
+        with pytest.raises(psycopg.Error):
+            await source.run(failing)
+
+    with pytest.raises(StoreUnavailable):
+        await store.join(Join(made.token, person(1), NOW, recorded=swallowed))
+    assert await store.admissions(person(1).user_id) == ()
+    assert (await store.join(Join(made.token, person(1), NOW))).new
+
+
+async def test_only_the_joins_own_source_shares_its_transaction(sources) -> None:
+    mine, other = sources
+    store = PostgresInvitations(mine, "app")
+    made = shared(2)
+    await store.add(made.invitation)
+    frame = {
+        "actor": "user:p1@example.test",
+        "operation": "identity:admitted",
+        "invocation": "i",
+        "status": "ok",
+        "mutation": True,
+    }
+
+    async def both(joined: Joined) -> None:
+        await PostgresAudit(other, "app").append(frame)
+        await PostgresAudit(mine, "app").append(frame)
+        raise OSError("record refused")
+
+    with pytest.raises(OSError):
+        await store.join(Join(made.token, person(1), NOW, recorded=both))
+    assert await audit_rows(other) == 1
+    assert await store.admissions(person(1).user_id) == ()
+
+
+async def test_sharing_ends_with_its_block(sources) -> None:
+    source = sources[0]
+    lent = object()
+    with source.sharing(cast(Any, lent)):
+        pass
+    seen: list[object] = []
+
+    async def work(cur):
+        seen.append(cur)
+
+    await source.run(work)
+    assert seen and seen[0] is not lent

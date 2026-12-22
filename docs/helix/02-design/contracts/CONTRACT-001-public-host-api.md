@@ -424,7 +424,8 @@ admission by invitation.
 1. **The start is refused** when `access.invitations` is given and the release declares no
    invitations, when `check_release` refuses the declaration, with UMF tables (SD-034 5.9),
    without `audit` and `identity` in the stores binding, without the jobs service principal, and
-   where the release lists its jobs and `joined` is not one of them.
+   where the release lists its jobs and `joined` is not one of them, and where the jobs service
+   principal holds none of the roles the `joined` action names.
 2. **The doors are asked in order:** the roster, the admitting groups, then invitations. An invited
    person is who the forwarded headers say; their own token is never held for them and never
    asked about, so they reach nothing that needs it. Their groups are none.
@@ -449,7 +450,8 @@ admission by invitation.
    The roles are those of every live admission and the key is the permanent id `invited:<32 hex>`.
 5. **`joined` runs as the jobs service principal** after each admission is first read, with the
    permanent id, the role, the scope and the given fields, keyed by the invitation and the user id
-   so a second run replays the first. A run that fails is tried again at the next read.
+   so a second run replays the first. A run that fails is tried again at the next read, and the
+   host log says how it ended (its status and code, nothing about the person).
 6. `context.person` answers for an invited person seen in the last read, with the roles of their
    admissions; anybody else off the roster is `not_known`. `context.invitations()` is bound with
    the store in the stores schema and the host's entitlements; a job host binds it without a
