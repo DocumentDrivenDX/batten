@@ -20,7 +20,8 @@ ddx:
 
 # SD-024: Re-admitting a release on the Databricks host when its tables are unchanged
 
-**Status**: Proposed. Nothing in it is built.
+**Status**: Proposed. Slice 1 is built and tested on local PostgreSQL 18. It has not run on Lakebase
+(slice 3), so it is not support there.
 
 ## 1. Why
 
