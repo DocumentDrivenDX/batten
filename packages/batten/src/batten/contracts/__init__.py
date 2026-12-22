@@ -33,6 +33,10 @@ class Actor:
     delegation: str | None = field(default=None, repr=False)
 
 
+WORKSPACE_PERSON = "workspace-user:"
+INVITED_PERSON = "invited:"
+
+
 @dataclass(frozen=True)
 class ArtifactRef:
     id: str
@@ -304,6 +308,8 @@ class ShutdownReport:
 
 __all__ = [
     "Actor",
+    "INVITED_PERSON",
+    "WORKSPACE_PERSON",
     "ArtifactRef",
     "AuditFacts",
     "EffectAuthority",

@@ -266,7 +266,9 @@
     "outgoing_traceparent",
     "recorded",
     "Resource",
-    "resource_id"
+    "resource_id",
+    "INVITED_PERSON",
+    "WORKSPACE_PERSON"
   ],
   "batten.lintel": [
     "D1Admission",
@@ -1117,7 +1119,6 @@
     "InvitationError",
     "Join",
     "Joined",
-    "PERSON_PREFIX",
     "Person",
     "Request",
     "RoleRule",
@@ -1132,5 +1133,8 @@
   ],
   "batten.invitations.memory": [
     "MemoryStore"
+  ],
+  "batten.postgres.invitations": [
+    "PostgresInvitations"
   ]
 }

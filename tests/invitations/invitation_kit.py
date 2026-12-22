@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
-from batten.invitations import Person, Request, RoleRule, Rules, Scope, Store
-from batten.invitations.memory import MemoryStore
+from batten.invitations import Person, Request, RoleRule, Rules, Scope
 
 NOW = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
 ROOM = Scope("room", "room-1")
@@ -47,6 +45,3 @@ def for_ana(
 
 def shared(uses: int = 2) -> Request:
     return Request("member", ROOM, timedelta(days=7), uses=uses)
-
-
-STORES: dict[str, Callable[[], Store]] = {"memory": MemoryStore}

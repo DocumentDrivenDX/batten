@@ -8,8 +8,10 @@ from collections.abc import Iterable, Mapping, Set
 from pathlib import Path
 from typing import Any, cast
 
+from batten.contracts import WORKSPACE_PERSON
+
 SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")
-GROUP_KEY = "workspace-user:"
+GROUP_KEY = WORKSPACE_PERSON
 """A person whom a group admits has this prefix and their workspace user id as their key."""
 
 

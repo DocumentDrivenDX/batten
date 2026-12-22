@@ -1,18 +1,18 @@
 """One conformance suite, every invitation store: joining, uses, revocation and removal
-(SD-034, 5.2, 5.5 and 5.7). Add a new provider to `STORES` in the kit."""
+(SD-034, 5.2, 5.5 and 5.7). Add a new provider to the `stores` fixture."""
 
 from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
 import pytest
+from batten.contracts import INVITED_PERSON, WORKSPACE_PERSON
 from batten.invitations import (
-    PERSON_PREFIX,
     Created,
     InvitationError,
     Join,
@@ -22,6 +22,10 @@ from batten.invitations import (
     Store,
     plan,
 )
+from batten.invitations.memory import MemoryStore
+from batten.postgres import ConnectionSource, SourceSettings
+from batten.postgres.identity import COMPONENT as IDENTITY
+from batten.postgres.invitations import PostgresInvitations
 from invitation_kit import (
     ANA,
     BEN,
@@ -32,22 +36,32 @@ from invitation_kit import (
     OTHER_ROOM,
     ROOM,
     RULES,
-    STORES,
     for_ana,
     shared,
 )
+from pgsupport import SCHEMA
 
-pytestmark = pytest.mark.anyio
+Stores = Callable[[str], Store]
+
+
+@pytest.fixture(
+    params=["memory", pytest.param("postgres", marks=pytest.mark.integration)]
+)
+async def stores(request: pytest.FixtureRequest) -> AsyncIterator[Stores]:
+    """Makes stores that share nothing, one per application name."""
+    if request.param == "memory":
+        yield lambda _: MemoryStore()
+        return
+    database = request.getfixturevalue("store_database")
+    source = ConnectionSource(SourceSettings(database, SCHEMA, max_size=8))
+    await source.prepare([IDENTITY])
+    yield lambda application: PostgresInvitations(source, application)
+    await source.aclose()
 
 
 @pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
-@pytest.fixture(params=list(STORES), ids=list(STORES))
-def store(request: pytest.FixtureRequest) -> Store:
-    return STORES[request.param]()
+def store(stores: Stores) -> Store:
+    return stores("test.app")
 
 
 async def created(store: Store, request: Request) -> Created:
@@ -284,28 +298,25 @@ async def test_a_person_keeps_one_minted_id_across_invitations(store: Store) -> 
     )
     ben = await store.join(joining(await created(store, shared()), BEN))
     person = first.admission.person_id
-    assert person.startswith(PERSON_PREFIX)
-    assert len(person) == len(PERSON_PREFIX) + 32
+    assert person.startswith(INVITED_PERSON)
+    assert len(person) == len(INVITED_PERSON) + 32
     assert second.admission.person_id == person
     assert ben.admission.person_id not in {person, BEN.user_id, BEN.email}
     assert ANA.email not in person and ANA.user_id not in person
 
 
-async def test_the_person_id_has_its_own_prefix_and_is_not_made_from_the_address() -> (
-    None
-):
-    assert PERSON_PREFIX == "invited:"
+async def test_the_person_id_has_its_own_prefix_and_is_not_made_from_the_address(
+    stores: Stores,
+) -> None:
+    assert (INVITED_PERSON, WORKSPACE_PERSON) == ("invited:", "workspace-user:")
     ids = []
-    for factory in STORES.values():
-        store = factory()
+    for application in ("first.app", "second.app"):
+        store = stores(application)
         joined = await store.join(joining(await created(store, for_ana()), ANA))
         ids.append(joined.admission.person_id)
-        other = factory()
-        again = await other.join(joining(await created(other, for_ana()), ANA))
-        ids.append(again.admission.person_id)
     for person in ids:
         assert re.fullmatch(r"invited:[0-9a-f]{32}", person)
-        assert not person.startswith(("user:", "workspace-user:", "account-user:"))
+        assert not person.startswith(("user:", WORKSPACE_PERSON, "account-user:"))
     assert len(set(ids)) == len(ids)
 
 
