@@ -273,10 +273,6 @@ def prepare(
     hooks = [{"operation": name} for name in capabilities.get("hooks", [])]
     composed = bool(hooks or capability_requirements(capabilities))
     given = parse_json(bounded(identity_file).decode())
-    # The operator's identity map: who is bound, the roles each holds, and optionally the
-    # roles workspace groups grant (`groupRoles`), what the worker sees of a person's groups
-    # (`groupNames`), and the companion bindings (`companions`, SD-023:
-    # `[{"id", "socket"}]`, whose roles name principal `companion:<id>`).
     identities = object_fields(
         given,
         "identityBindings roles"

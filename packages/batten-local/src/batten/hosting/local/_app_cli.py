@@ -340,7 +340,6 @@ async def _run(
         extras.companions, getattr(args, "companion", None) or []
     )
     for companion in companions:
-        # On the local host a companion is the fixture identity of the same id: its roles.
         if companion.id not in people:
             raise ValueError(
                 f"companion {companion.id} needs a fixture identity of the same id"

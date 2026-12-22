@@ -50,9 +50,6 @@ def sockets() -> Generator[Path]:
         yield root
 
 
-# ---------- the local host ----------
-
-
 async def test_the_local_host_serves_a_companion_as_its_fixture_identity(
     tmp_path: Path, sockets: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -136,9 +133,6 @@ async def test_the_local_host_needs_a_fixture_identity_for_its_companion(
         await _run(args, artifact, command, tmp_path, tmp_path, extras, {}, grants)
 
 
-# ---------- the Databricks host ----------
-
-
 def test_the_deployment_binds_a_declared_companion(
     tmp_path: Path, sockets: Path
 ) -> None:
@@ -150,7 +144,6 @@ def test_the_deployment_binds_a_declared_companion(
     assert companion == Companion(
         "helper", frozenset({"chores", "roled"}), sockets / "helper.sock"
     )
-    # What the hosted worker is given for the companion's calls.
     assert deployment.identities["companion:helper"] == {
         "id": "companion:helper",
         "key": "helper",
@@ -231,7 +224,6 @@ def test_the_standalone_host_serves_its_companion(
         forwarded = companion.post(
             "/api/operations/chores", json=call, headers={**bearer, **person}
         )
-        # The person's own route is unchanged; the companion's token admits no one there.
         public = client.post("/api/operations/roled", json=call)
         as_companion = client.post(
             "/api/operations/chores",
@@ -252,15 +244,11 @@ def test_the_standalone_host_serves_its_companion(
         ("chores", "companion:helper", "service"),
         ("roled", USER, "person"),
     ]
-    # The token is in no audit record.
     audit = tmp_path / "audit"
     written = "".join(
         p.read_text(errors="ignore") for p in audit.rglob("*") if p.is_file()
     )
     assert token not in written
-
-
-# ---------- beside groups, and when asked whether it is still admitted ----------
 
 
 async def test_a_companion_beside_group_roles_is_admitted_for_its_start_only(
@@ -282,8 +270,8 @@ async def test_a_companion_beside_group_roles_is_admitted_for_its_start_only(
     first = identities.companion_actor("helper")
     assert await identities.still_admitted(first)
     assert await identities.check(first, "chores")
-    assert not await identities.check(first, "roled")  # listed, but a member's
-    assert not await identities.check(first, "bare")  # not listed for it
+    assert not await identities.check(first, "roled")
+    assert not await identities.check(first, "bare")
     entry = identities.effective_people["companion:helper"]
     assert (entry["roles"], entry["attributes"]) == (["worker"], {"groups": []})
     second = identities.companion_actor("helper")
