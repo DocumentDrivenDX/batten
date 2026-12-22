@@ -84,9 +84,9 @@ def test_the_environment_names_groups_by_id_and_only_declared_roles(
     (tmp_path / "none").mkdir()
     assert admitted(tmp_path / "none").group_roles == {}
     for bad in (
-        [{"group": GROUP, "roles": ["root"]}],  # undeclared role
+        [{"group": GROUP, "roles": ["root"]}],
         [{"group": GROUP, "roles": []}],
-        [{"group": "admins", "roles": ["worker"]}],  # a name, not an id
+        [{"group": "admins", "roles": ["worker"]}],
         [{"group": GROUP, "roles": ["worker"]}] * 2,
         [{"group": GROUP, "roles": ["worker"], "extra": 1}],
         {"group": GROUP},
@@ -107,7 +107,7 @@ def test_a_job_deployment_with_group_roles_builds_identities_with_no_verifier(
 ) -> None:
     """The batch job path (`_job.run_job`) has no verifier and `JobIdentity` never consults
     group roles, so it must not hit `test_group_roles_need_a_verifier`'s refusal."""
-    assert deployment.group_roles  # the fixture declares some
+    assert deployment.group_roles
     DatabricksIdentities(replace(deployment, group_roles={}))
 
 
@@ -119,14 +119,12 @@ async def test_a_group_grant_allows_and_removal_revokes_within_the_window(
     identity = DatabricksIdentities(
         deployment, workspace.verifier(), clock=lambda: now[0]
     )
-    assert not await identity.check(PERSON, "run")  # nothing read yet: fail closed
+    assert not await identity.check(PERSON, "run")
     assert await enter(identity)
     assert await identity.check(PERSON, "run")
-    assert await identity.check(PERSON, "submit")  # roster role kept
-    workspace.groups = frozenset()  # removed from the group
-    assert await enter(identity) and await identity.check(
-        PERSON, "run"
-    )  # within window
+    assert await identity.check(PERSON, "submit")
+    workspace.groups = frozenset()
+    assert await enter(identity) and await identity.check(PERSON, "run")
     now[0] = 61.0
     assert await enter(identity)
     assert not await identity.check(PERSON, "run")
@@ -162,9 +160,7 @@ async def test_a_failed_group_read_refuses_and_drops_the_grant(
         deployment, workspace.verifier(), clock=lambda: now[0]
     )
     assert await enter(identity) and await identity.check(PERSON, "run")
-    workspace.groups = None  # the workspace cannot answer
-    # Well within the original 60s window: an uncached token forces a fresh, failing
-    # verification here, isolating that the drop is real and not just the window expiring.
+    workspace.groups = None
     now[0] = 30.0
     assert not await identity.verified(PERSON, "a-different-uncached-token")
     assert not await identity.check(PERSON, "run")
@@ -298,9 +294,7 @@ async def test_the_worker_the_receipt_and_session_see_the_effective_roles(
     )
     worker = hosted_worker(tmp_path, identity.effective_people)
     call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
-    assert worker._identity_input(call)["identity"]["roles"] == [
-        "member"
-    ]  # not read yet
+    assert worker._identity_input(call)["identity"]["roles"] == ["member"]
     assert await enter(identity)
     assert worker._identity_input(call)["identity"]["roles"] == ["member", "worker"]
     assert worker._receipt_identity(call) == [
@@ -316,8 +310,8 @@ async def test_the_worker_the_receipt_and_session_see_the_effective_roles(
     }
     shown = json.loads(bytes((await session(Request(scope))).body))
     assert shown["actor"]["roles"] == ["member", "worker"]
-    assert deployment.identities[USER]["roles"] == ["member"]  # the roster is untouched
-    now[0] = 61.0  # the grant lapses with its window
+    assert deployment.identities[USER]["roles"] == ["member"]
+    now[0] = 61.0
     assert worker._identity_input(call)["identity"]["roles"] == ["member"]
 
 

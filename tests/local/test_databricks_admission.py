@@ -136,7 +136,7 @@ def place(tmp_path: Path) -> Place:
 async def test_a_member_of_an_admitting_group_is_admitted_without_being_named(
     place: Place, tmp_path: Path
 ) -> None:
-    assert place.identity.people == {}  # the roster may be empty
+    assert place.identity.people == {}
     assert await place.get() == 200
     assert await place.identity.check(ANA, "run")
     assert await place.identity.check(ANA, "snapshot")
@@ -151,7 +151,7 @@ async def test_a_member_of_an_admitting_group_is_admitted_without_being_named(
         }
     }
     assert place.log.frames == [(ANA.subject, "identity:admitted", "admitted")]
-    assert place.log.groups == [GROUP]  # the admitting one, by id, and no other
+    assert place.log.groups == [GROUP]
     worker = hosted_worker(tmp_path, place.identity.effective_people)
     asked = OperationCall("run", {}, ANA, "k1")
     assert worker._accepts(asked)
@@ -176,7 +176,7 @@ async def test_leaving_the_group_ends_access_within_the_window(place: Place) -> 
     assert await place.get() == 403
     assert not await place.identity.check(ANA, "run")
     assert place.log.reasons()[0] == "no_admitting_group"
-    place.groups(GROUP)  # and joining again admits again
+    place.groups(GROUP)
     place.now = 2 * WINDOW
     assert await place.get() == 200
 
@@ -188,7 +188,6 @@ async def test_nobody_is_admitted_by_a_group_the_operator_did_not_mark(
     place = Place(deploy(tmp_path, [{"group": GROUP, "roles": ["worker"]}]))
     assert await place.get() == 403
     assert (place.log.reasons(), place.reads) == (["unknown"], 0)
-    # With another group marked, they are asked about and still refused.
     both = [{"group": GROUP, "roles": ["worker"]}, {**ADMITS, "group": "999"}]
     place = Place(deploy(tmp_path / "both", both))
     assert await place.get() == 403
@@ -211,14 +210,13 @@ async def test_every_refusal_is_the_same_outside_and_has_its_reason_in_the_recor
 
     await refused("unverified", token=None)
     await refused("unverified", token="unheard-of")
-    await refused("unverified", token="wrong")  # somebody else's token
+    await refused("unverified", token="wrong")
     await refused("unverified", token="no-groups")
     await refused("no_admitting_group", token="outside")
     await refused("malformed", Actor("user:ana@example.org", "ana"))
     await refused("malformed", Actor("user:a,b@example.org", "11@456"))
-    # Their user id is on the roster under another login.
     await refused("mismatch", Actor("user:new@example.org", PERSON.session))
-    await refused("mismatch", Actor(USER, "11@456"))  # the roster wins
+    await refused("mismatch", Actor(USER, "11@456"))
     place.pins.broken = True
     await refused("pin_unavailable")
     place.pins.broken = False
@@ -226,7 +224,7 @@ async def test_every_refusal_is_the_same_outside_and_has_its_reason_in_the_recor
     await refused("mismatch")
     assert place.log.admitted() == [] and place.seen == []
     place.pins.held.clear()
-    place.log.broken = True  # no record, no admission
+    place.log.broken = True
     assert await place.get() == 403
     place.log.broken = False
     assert await place.get() == 200
@@ -247,12 +245,12 @@ async def test_a_long_call_reads_again_with_the_token_it_holds(place: Place) -> 
     """What `Host.invoke` asks after a provider that took longer than the window."""
     assert await place.get() == 200
     with place.identity.vault.hold(ANA, TOKEN) as end:
-        place.now = 3 * WINDOW  # so long that the entry is gone too
+        place.now = 3 * WINDOW
         assert ANA.subject not in place.identity.effective_people
         assert await place.identity.check(ANA, "run")
         assert place.reads == 2 and len(place.log.admitted()) == 2
         place.groups(OTHER)
-        assert await place.identity.check(ANA, "run")  # still within the window
+        assert await place.identity.check(ANA, "run")
         place.now += WINDOW
         assert not await place.identity.check(ANA, "run")
         assert place.log.frames[-1] == (
@@ -275,10 +273,10 @@ async def test_the_worker_finds_the_entry_of_a_call_that_was_just_allowed(
     worker = hosted_worker(tmp_path, place.identity.effective_people)
     asked = OperationCall("run", {}, ANA, "k1")
     assert await place.get() == 200
-    place.now = WINDOW + 1  # `check` allowed it a moment ago
+    place.now = WINDOW + 1
     assert worker._accepts(asked)
     assert worker._identity_input(asked)["identity"]["roles"] == ["worker"]
-    assert not await place.identity.check(ANA, "run")  # the entry admits nobody
+    assert not await place.identity.check(ANA, "run")
     place.now = 2 * WINDOW
     assert not worker._accepts(asked)
 
@@ -296,8 +294,8 @@ async def test_a_roster_person_keeps_a_group_role_in_a_long_call(
         place.answers.clear()
         place.now = 2 * WINDOW
         assert not await place.identity.check(PERSON, "run")
-        assert await place.identity.check(PERSON, "snapshot")  # still on the roster
-        assert place.reads == 3  # a failed read is not repeated at every check
+        assert await place.identity.check(PERSON, "snapshot")
+        assert place.reads == 3
         place.now += 10
         await place.identity.check(PERSON, "run")
         assert place.reads == 4
@@ -400,7 +398,7 @@ async def test_each_token_of_a_person_is_read_on_its_own(place: Place) -> None:
     place.now = WINDOW + 1
     assert await place.get() == 403
     place.now = 109
-    assert await place.get(token="second") == 200  # its read is from 50
+    assert await place.get(token="second") == 200
     place.now = 110
     assert await place.get(token="second") == 403
     assert place.log.reasons() == ["no_admitting_group", "no_admitting_group"]
@@ -410,7 +408,7 @@ async def test_a_group_admits_only_from_the_workspace_of_the_roster(
     tmp_path: Path,
 ) -> None:
     """`Me` vouches for the user id, and the roster says which workspace this is."""
-    place = Place(deploy(tmp_path, [ADMITS]))  # its roster is in workspace 456
+    place = Place(deploy(tmp_path, [ADMITS]))
     elsewhere = Actor(ANA.subject, "11@999")
     assert await place.get(elsewhere) == 403
     assert place.log.reasons() == ["mismatch"] and place.reads == 0
@@ -428,5 +426,4 @@ async def test_what_is_kept_about_people_seen_once_is_pruned(place: Place) -> No
         place.now = float(number)
         who = Actor(f"user:p{number}@example.org", f"{number}@456")
         assert await place.get(who, token) == 200
-    # Only the reads of the last two windows are still of use.
     assert len(place.identity._groups) <= 1100 - 1024 + 2 * WINDOW + 1

@@ -185,9 +185,7 @@ class Place:
 
 @asynccontextmanager
 async def started(app: Starlette) -> AsyncGenerator[httpx.AsyncClient]:
-    app.middleware_stack = (
-        app.build_middleware_stack()
-    )  # a server's first call does this
+    app.middleware_stack = app.build_middleware_stack()
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -370,7 +368,7 @@ async def test_on_volumes_an_assigned_object_cannot_be_created_or_replaced_by_ke
         new = await sam.issue("attach_new")
         hidden = f".batten-assigned/{new['id']}"
         assert await sam.issue("overwrite", hidden) == {"code": "denied"}
-        assert files.targets == []  # nobody creates it before the upload arrives
+        assert files.targets == []
         assert (await sam.put(new["token"])).status_code == 200
         assert (await sam.put(new["token"])).status_code == 403
         assert await sam.issue("overwrite", hidden) == {"code": "denied"}
@@ -380,7 +378,7 @@ async def test_on_volumes_an_assigned_object_cannot_be_created_or_replaced_by_ke
         got = await sam.get((await sam.issue("fetch_new", new["id"]))["token"])
         assert (got.status_code, got.content) == (200, BODY)
         seen = {"keys": [new["id"]], "id": new["id"], "size": len(BODY)}
-        assert await sam.issue("look", new["id"]) == seen  # the listing hides the rest
+        assert await sam.issue("look", new["id"]) == seen
         assert set(files.authorization) == {"Bearer tok-sam"}
         sent = len(files.authorization)
         tokenless = Person(client, KIM)
@@ -392,9 +390,7 @@ async def test_transfers_are_checked_for_a_release_with_no_hooks_or_settings(
     place: Place,
 ) -> None:
     stores = {**STORES, "components": ["audit", "transfers"]}
-    embedded = (
-        place.mode == "embedded"
-    )  # only that mode may list stores for this release
+    embedded = place.mode == "embedded"
     directory, archive, approval = place._built(
         {"stores": stores} if embedded else None
     )

@@ -100,7 +100,7 @@ async def test_the_workspace_form_passes_display_names_it_can_tell_from_an_id(
 ) -> None:
     groups = {
         **NAMED,
-        "901": "12345",  # all digits: it could be taken for an id
+        "901": "12345",
         "902": "two\nlines",
         "903": "x" * 257,
         "904": "",
@@ -186,7 +186,7 @@ async def test_a_retry_after_any_group_change_is_invocation_conflict(
     call = OperationCall(operation="submit", inputs={}, actor=PERSON, key="k1")
     assert await identity.verified(PERSON, TOKEN)
     assert worker._write(receipts, call).status == "succeeded"
-    again = worker._write(receipts, call)  # the same person and groups: recovered
+    again = worker._write(receipts, call)
     assert (again.status, again.result["status"]) == ("succeeded", "recovered")
     first = worker._scope(call)
     workspace.groups = {EDITORS: "Editors", OTHER: "Finance team"}
@@ -206,7 +206,7 @@ async def test_a_failed_read_refuses_where_the_worker_sees_groups(
     assert not await identity.check(PERSON, "submit")
 
     async def no_groups(token: str) -> Verified | None:
-        return "123", "person@example.org"  # verified, but no groups read
+        return "123", "person@example.org"
 
     unread = DatabricksIdentities(deployment, no_groups)
     assert await unread.verified(PERSON, TOKEN)
@@ -300,7 +300,7 @@ async def test_a_call_past_two_windows_reads_the_groups_again_without_group_role
         deployment, workspace.verifier(), clock=lambda: now[0]
     )
     assert await identity.verified(PERSON, TOKEN)
-    now[0] = 2 * 60.0 + 10  # past the read and the window after it
+    now[0] = 2 * 60.0 + 10
     with identity.vault.hold(PERSON, TOKEN):
         assert await identity.check(PERSON, "submit")
     assert workspace.reads == 2
