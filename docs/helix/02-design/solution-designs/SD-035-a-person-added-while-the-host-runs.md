@@ -31,8 +31,8 @@ person on 2026-12-21, after pausing it on 2026-12-18, and accepted that the data
 separates people by role. This is option (b) of [SD-031](SD-031-people-added-after-a-table-install.md).
 UMF's side is UMF's own SD-034, ADR-008 and CONTRACT-087; "UMF's SD-034" below always means that
 record, not batten's SD-034, which designs admission by invitation. Its slice 1, the signer and the verifying functions, is merged and released in
-`umf-v0.10.22`; batten pins `umf-v0.10.21`. Batten is read at `501e4d8b`. The questions in section 8 and
-UMF's SD-034 section 12 wait for the owner.
+`umf-v0.10.22`; batten pins `umf-v0.10.21`. Batten is read at `501e4d8b`. The owner has answered the
+questions in section 8; some in UMF's SD-034 section 12 still wait.
 
 ## 1. The question
 
@@ -152,6 +152,7 @@ with no new data directory and no change to the tables.
 - **The database trusts the host.** A wrong subject from the host shows one person another's rows. Code
   in the host process that can read the key can sign as anybody. PostgreSQL's logs show the shared role.
   UMF's SD-034 section 8 states this; the owner accepted it.
+- **On Lakebase, platform administrators can read the key** and so sign as anyone (5.1).
 - **Group rules and `currentPrincipal`.** UMF's first shared release refuses `memberOf`, `memberOfRole` and
   `currentPrincipal`. Until UMF's slice 5 and a Weft release (its slice 6), a shared model uses `owner`,
   `allow`, `deny`, `via` and `related` rules, and a command takes the owner column as a parameter that the
@@ -189,9 +190,41 @@ then check that the platform accepts `SECURITY DEFINER` functions in `plpgsql` w
 which roles the platform's event triggers grant on the key table, and whether the installer can revoke
 them; that the runtime login, the person role and the batch role cannot read the key; that the person role
 can read its own backend's `virtualxid` lock in `pg_locks`; that the fixed examples verify and every bad
-value is refused; and that a rule calling the functions keeps one verification per query. Nothing is run on
-a workspace until the owner answers question 6. It answers UMF's question about managed services early,
+value is refused; and that a rule calling the functions keeps one verification per query. The owner allowed
+it on the dev workspace on 2026-12-21 (question 6), on one scratch project that is deleted afterwards. It answers UMF's question about managed services early,
 and its findings go into slice 1 here and UMF's slice 2.
+
+**It ran on 2026-12-22**, on a scratch project with PostgreSQL 18.7, as one job, with the key table, the
+functions and one table of a small model compiled by UMF's slice 2 draft; the project was deleted and
+purged afterwards. What held: every statement installed, `SECURITY DEFINER` functions in `sql` and
+`plpgsql` with a fixed `search_path` included; the platform's event trigger granted on the data table and
+the installer's revoke left the key table with the owner's rights only; the runtime login could switch to
+the person and batch roles only, and neither it nor they could read the key; the six fixed examples
+verified; the person role read its own `virtualxid` lock; a person saw only their own rows and could not
+insert one for another; no value, a forged value and a batch value as a person saw nothing; a person's
+transaction switched to the batch role saw nothing; a signed batch identity saw every row; the rule
+verified once per query; a bad value raised `28000` from the session function. Statement logging is off
+on the platform (`log_statement` none, no duration logging, no parameters on error) and the provisioning
+identity may not change it, so it can neither turn it off nor on; the server log could not be read. **What
+did not hold as written:** the platform's role `databricks_superuser`, which is not a PostgreSQL
+superuser, can still reach the key. On Lakebase the operator therefore names it in UMF's
+`identityKeyReaders`, or the installation is refused as `identity-key-exposed`.
+
+That is a trade-off the owner should see plainly. Every member of `databricks_superuser` can read the key
+and so sign as any person: the platform's administrators, and the installing identity, which is a member
+of it (SD-031 6.1). The run did not ask by which path the role reads the table. The table's grants named
+the owner only, and the role is not a member of the owner role, so in PostgreSQL the path that remains is
+the predefined roles `pg_read_all_data` and `pg_write_all_data`, which the role is taken to hold; a later
+run checks this with `pg_has_role`. The runtime login must not be a member of `databricks_superuser`, of
+those predefined roles or of any role in `identityKeyReaders`; CONTRACT-087 requires the installation to be
+refused if the login can reach the key, and UMF's slice 2 adds that check by the login's name.
+
+The run had limits. The statement log and the server log could not be read, so that the key is not logged
+is inferred from the settings, not observed. `pg_stat_statements` is not installed there. The installer
+cannot turn statement logging off, so before the key is written UMF must read `log_statement` and refuse
+when it is `all` or `mod`. UMF's slice 3, which adds and changes keys, adds this; it tightens
+CONTRACT-087, which today lets the operator either turn logging off or treat the log as secret. The run used the unmerged draft of UMF's
+slice 2, and no host was running: the job played the host's part.
 
 Slices 1 to 6 meet section 1 for models without group rules. Slice 7 is needed only by an application
 whose rules name a group.
@@ -225,9 +258,13 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
 3. **Must removal from a workspace group act at the next call, or is SD-022's 60 seconds enough?**
    Answered by the owner on 2026-12-21: 60 seconds for workspace groups, the very next call for everything
    the host records itself (the roster and invitations).
-4. **May the host hold the signing key in its own process?** Recommended: yes, for now. A separate signer
-   hides the key but still signs whatever the host asks.
-5. **Will the owner tag a UMF release after UMF's slice 4, and a Weft release for slice 7?** Batten cannot
-   use unreleased UMF. Recommended: one UMF release after slice 4, a pre-release tag being enough.
-6. **May the early check (5.1) and slice 6 run on the dev workspace?** Recommended: yes, on a scratch
-   Lakebase project, as SD-031 6.1 did.
+4. **May the host hold the signing key in its own process?** Answered by the owner on 2026-12-21: yes. The
+   host loads it from the secret store at start. A separate signing service can come later without changing
+   rows.
+5. **Will the owner tag a UMF release after UMF's slice 4, and a Weft release for slice 7?** Answered by the
+   owner on 2026-12-21: one UMF pre-release after UMF's slice 4 is merged and reviewed, and the owner is asked
+   again with the review's result before any tag. Weft only when an application needs group rules.
+6. **May the early check (5.1) and slice 6 run on the dev workspace?** Answered by the owner on 2026-12-21:
+   yes, on a scratch Lakebase project that is deleted afterwards.
+7. **UMF's question 1, answered by the owner on 2026-12-21:** a signed value works only in the one
+   transaction it was made for.
