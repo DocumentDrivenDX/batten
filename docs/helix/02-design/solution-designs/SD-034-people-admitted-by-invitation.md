@@ -330,7 +330,7 @@ Working days for one engineer, including tests and review rounds.
 | 2 | Invitation rules and store port, portable, with an in-memory store and a conformance suite (#234) | both | — | 3 |
 | 3 | The PostgreSQL store in the stores binding; the App's login cannot delete or clear | both | 2 | 2 |
 | 3a | A half-day probe on the dev workspace with a guest of the identity provider: the forwarded id and email, whether `Me` answers, the `CAN USE` setting | (a) | a test guest and account user | 1 |
-| 4 | Declarations and `context.invitations`: `invitable`, `joinFields`, the `joined` hook, `access.invitations`, audit rows, contract text | both | 2, questions 1 and 2 | 5 |
+| 4 | Declarations and `context.invitations`: `invitable`, `joinFields`, the `joined` hook, `access.invitations`, audit rows, contract text | both | 2, question 2 | 5 |
 | 5a | The invited door on the Databricks host: the join route, the gate, `still_admitted`, `context.person` | (a) | 3, 3a, 4, question 4 | 4 |
 | 5b | Fallback only: the invited door on a host outside Apps, over its verified sign-in | (b) | 3, 4, that host and its verifier | 3 |
 | 6 | Removal ending streams and turns; `no_platform_token` | both | 5a or 5b | 2 |
@@ -370,12 +370,13 @@ account's identity provider as guests, and the App lets all account users, or a 
 A workspace with PrivateLink may block such people; slice 3a checks the dev workspace with a test guest, which the
 owner or the account administrator supplies.
 
+1. **Decided, 2026-12-22: an application's own operation may admit people, by invitation, within the release's and
+   the operator's limits.** The release declares which roles can be invited and by whom; the operator turns
+   invitations on per deployment, with a ceiling on lifetime and uses; every invitation and admission is audited.
+   This sets aside SD-031's recommendation that an application admit nobody. Slice 4 builds it as 5.3 describes.
+
 Still open:
 
-1. **May an application's own operation admit people, by invitation?** SD-031 recommended not, so that a fault in an
-   application is no way past the gate. **Recommended: yes, within limits**: the release declares which roles can be
-   invited and by whom, the operator turns it on per deployment with a ceiling on lifetime and uses, and every
-   invitation and admission is audited.
 2. **May a link that anybody can use (the shared link) admit people?** **Recommended: yes, only for roles the release
    marks for it, always with an expiry and a use limit.** On a Databricks App each person must still be a guest
    first, so it saves no onboarding step there; it saves the inviter writing one invitation per person.
