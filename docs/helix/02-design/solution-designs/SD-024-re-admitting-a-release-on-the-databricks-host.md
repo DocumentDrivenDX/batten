@@ -119,14 +119,15 @@ It prints the digests as JSON, and which rights are left over from the release b
 the real run would, and it holds the write lock as briefly.
 
 **A pin with no tables digest.** An installation made before this change records only the
-release. There are two ways on:
+release, so the operator must also give the installed one, with `--installed BUNDLE DEPLOYMENT
+SHA256`. `SHA256` is the approved digest of *its* environment document. The bundle's manifest
+digest must equal the pin, and the application document that environment approves must pin the
+install plan.
 
-- **Run `readmit` once with the installed release itself**, before building the next one. The pin
-  is already that release, so its approved plan is what was installed. The command records the
-  digest and changes nothing else.
-- **Give the installed release** with `--installed BUNDLE DEPLOYMENT SHA256`, where `SHA256` is
-  the approved digest of *its* environment document. The bundle's manifest digest must equal the
-  pin, and the application document that environment approves must pin the install plan.
+The command never takes the plan on trust, also not from a release whose digest is the pinned
+one. The pin does not cover the plan. Preparing the same bundle's documents again compiles the
+plan again, and a newer UMF may word it differently from what was installed. So the operator
+keeps the approved documents of the release that made the database.
 
 The installed deployment is not admitted as a deployment. Its host document pins the versions of
 the installed packages, so after an upgrade of Batten the full admission always refuses it. The
@@ -142,7 +143,7 @@ The stores schema is not touched. A release that needs a newer stores schema run
 | --- | --- |
 | `tables_changed` | the install plan differs. With `--installed` the message lists the statements that differ. Without it only a digest of the old plan is known, and the message says so |
 | `receipts_changed` | the new release has another receipt profile |
-| `no_table_digest` | an older pin, and `--installed` not given |
+| `no_table_digest` | a pin made before this change, and `--installed` not given |
 | `installed_release_differs` | the bundle given with `--installed` is not the one pinned |
 | `not_admitted` | `--withdraw` with a release that is not the pinned one |
 | `outbox_missing` | the release emits, and the stores schema has no messaging tables. Run `stores-migrate` first |
@@ -231,7 +232,8 @@ A deployment without the `audit` component has the history alone.
      the pin as it was;
    - a release that starts to declare entitlements, on a record and policy installed before, gets
      the batch role. One that stops keeps it until `--withdraw`;
-   - an older pin is adopted both ways, and refused without either;
+   - an older pin is adopted with the installed release given, and refused without it, also after
+     an upgrade of Batten;
    - `--check` changes nothing.
 
    **This slice alone is not support on Lakebase**, and the guide will not say it is.
