@@ -45,11 +45,14 @@ class MemoryStore:
         id, secret = parse_token(join.token)
         async with self._lock:
             invitation = self._invitations.get(id)
-            mine = tuple(
-                a for a in self._admissions if a.subject == join.person.subject
+            person = join.person
+            known = tuple(
+                a
+                for a in self._admissions
+                if a.subject == person.subject or a.user_id == person.user_id
             )
             uses = sum(1 for a in self._admissions if a.invitation_id == id)
-            joined = decide(join, invitation, secret, mine, uses)
+            joined = decide(join, invitation, secret, known, uses)
             if joined.new:
                 self._admissions.append(joined.admission)
             return joined
@@ -64,18 +67,15 @@ class MemoryStore:
                 self._invitations[id] = invitation
             return invitation
 
-    async def admissions(self, subject: str) -> tuple[Admission, ...]:
-        return tuple(a for a in self._admissions if a.subject == subject)
+    async def admissions(self, user_id: str) -> tuple[Admission, ...]:
+        return tuple(a for a in self._admissions if a.user_id == user_id)
 
-    async def remove(
-        self, subject: str, user_id: str, scope: Scope, at: datetime
-    ) -> int:
+    async def remove(self, person_id: str, scope: Scope, at: datetime) -> int:
         async with self._lock:
             count = 0
             for n, a in enumerate(self._admissions):
                 if (
-                    a.subject == subject
-                    and a.user_id == user_id
+                    a.person_id == person_id
                     and a.scope == scope
                     and a.removed_at is None
                 ):

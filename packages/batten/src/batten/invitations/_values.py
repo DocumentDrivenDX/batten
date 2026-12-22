@@ -112,9 +112,13 @@ class Created:
 
 @dataclass(frozen=True)
 class Admission:
-    """One person admitted by one invitation. `person_id` is the permanent id the host gave them
-    at their first admission, never reused and never their address; every later admission of the
-    same signed-in person carries it too."""
+    """One person admitted by one invitation.
+
+    `person_id` is the permanent id the host gave them at their first admission, never reused and
+    never made from their address. It follows the platform's user id: every later admission with
+    the same `user_id` carries it, also under another subject, for example after a change of
+    address. A subject once admitted with one user id is never admitted with another, removed
+    admissions included, so a new holder of an address never gets the old holder's id."""
 
     invitation_id: str
     person_id: str
@@ -240,20 +244,22 @@ def decide(
     join: Join,
     invitation: Invitation | None,
     secret: str,
-    admissions: tuple[Admission, ...],
+    known: tuple[Admission, ...],
     uses: int,
 ) -> Joined:
-    """Whether `join` admits the person. `admissions` are every admission of the person's subject;
-    `uses` counts this invitation's admissions. A store calls this inside the step that records the
-    outcome, so that two joins never both take the last use."""
+    """Whether `join` admits the person. `known` are every admission, removed ones included, whose
+    subject or user id is the person's; `uses` counts this invitation's admissions, removed ones
+    included. A store calls this inside the step that records the outcome, so that two joins never
+    both take the last use, and one user id never gets two permanent ids."""
     if invitation is None or not secret_matches(invitation, secret):
         raise InvitationError("invitation_unknown")
     person = join.person
     if join.on_roster:
         raise InvitationError("on_roster")
-    if any(a.user_id != person.user_id for a in admissions):
+    if any(a.subject == person.subject and a.user_id != person.user_id for a in known):
         raise InvitationError("mismatch")
-    mine = [a for a in admissions if a.invitation_id == invitation.id]
+    theirs = [a for a in known if a.user_id == person.user_id]
+    mine = [a for a in theirs if a.invitation_id == invitation.id]
     live = [a for a in mine if a.removed_at is None]
     if live:
         return Joined(live[0], new=False)
@@ -272,7 +278,7 @@ def decide(
     return Joined(
         Admission(
             invitation_id=invitation.id,
-            person_id=admissions[0].person_id if admissions else mint_person_id(),
+            person_id=theirs[0].person_id if theirs else mint_person_id(),
             subject=person.subject,
             user_id=person.user_id,
             role=invitation.role,

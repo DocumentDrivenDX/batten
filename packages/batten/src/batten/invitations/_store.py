@@ -31,12 +31,10 @@ class Store(Protocol):
         are refused `invitation_unknown`."""
         ...
 
-    async def admissions(self, subject: str) -> tuple[Admission, ...]:
-        """Every admission of `subject`, removed ones included, oldest first."""
+    async def admissions(self, user_id: str) -> tuple[Admission, ...]:
+        """Every admission with the platform's `user_id`, removed ones included, oldest first."""
         ...
 
-    async def remove(
-        self, subject: str, user_id: str, scope: Scope, at: datetime
-    ) -> int:
+    async def remove(self, person_id: str, scope: Scope, at: datetime) -> int:
         """Mark the person's live admissions to `scope` removed, once each, and say how many."""
         ...

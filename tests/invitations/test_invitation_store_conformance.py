@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable
 from dataclasses import replace
 from datetime import timedelta
@@ -70,6 +71,10 @@ def joining(
     return Join(token or made.token, person, NOW + later, given, on_roster)
 
 
+async def person_of(store: Store, person: Person) -> str:
+    return (await store.admissions(person.user_id))[0].person_id
+
+
 async def refused(awaited: Awaitable[Any]) -> str:
     with pytest.raises(InvitationError) as error:
         await awaited
@@ -87,7 +92,7 @@ async def test_the_invited_address_joins_with_the_role_and_scope_only(
     assert (admission.role, admission.scope) == ("guest", ROOM)
     assert admission.invitation_id == made.invitation.id
     assert dict(admission.fields) == {"title": "Reviewer"}
-    assert await store.admissions(ANA.subject) == (admission,)
+    assert await store.admissions(ANA.user_id) == (admission,)
 
 
 async def test_the_same_person_opening_the_link_again_is_already_in(
@@ -97,7 +102,7 @@ async def test_the_same_person_opening_the_link_again_is_already_in(
     first = await store.join(joining(made, ANA))
     again = await store.join(joining(made, ANA, later=timedelta(days=9)))
     assert again == Joined(first.admission, new=False)
-    assert len(await store.admissions(ANA.subject)) == 1
+    assert len(await store.admissions(ANA.user_id)) == 1
 
 
 async def test_a_second_person_on_a_single_use_invitation_is_refused(
@@ -106,7 +111,7 @@ async def test_a_second_person_on_a_single_use_invitation_is_refused(
     made = await created(store, shared(uses=1))
     await store.join(joining(made, BEN))
     assert await refused(store.join(joining(made, CAL))) == "invitation_used"
-    assert await store.admissions(CAL.subject) == ()
+    assert await store.admissions(CAL.user_id) == ()
 
 
 async def test_an_address_invitation_admits_no_other_address(store: Store) -> None:
@@ -225,14 +230,14 @@ async def test_removal_acts_on_the_scope_and_a_removed_person_cannot_rejoin_by_t
     await store.join(joining(made, ANA))
     await store.join(joining(other, ANA))
     removed = await store.remove(
-        ANA.subject, ANA.user_id, ROOM, NOW + timedelta(hours=1)
+        await person_of(store, ANA), ROOM, NOW + timedelta(hours=1)
     )
     assert removed == 1
     assert (
-        await store.remove(ANA.subject, ANA.user_id, ROOM, NOW + timedelta(hours=2))
+        await store.remove(await person_of(store, ANA), ROOM, NOW + timedelta(hours=2))
         == 0
     )
-    held = {a.scope: a.removed_at for a in await store.admissions(ANA.subject)}
+    held = {a.scope: a.removed_at for a in await store.admissions(ANA.user_id)}
     assert held == {ROOM: NOW + timedelta(hours=1), OTHER_ROOM: None}
     assert (
         await refused(store.join(joining(made, ANA, later=timedelta(hours=3))))
@@ -243,11 +248,11 @@ async def test_removal_acts_on_the_scope_and_a_removed_person_cannot_rejoin_by_t
 async def test_a_new_invitation_admits_a_removed_person_again(store: Store) -> None:
     made = await created(store, for_ana())
     await store.join(joining(made, ANA))
-    await store.remove(ANA.subject, ANA.user_id, ROOM, NOW + timedelta(hours=1))
+    await store.remove(await person_of(store, ANA), ROOM, NOW + timedelta(hours=1))
     again = await created(store, for_ana())
     joined = await store.join(joining(again, ANA, later=timedelta(hours=2)))
     assert joined.new and joined.admission.removed_at is None
-    live = [a for a in await store.admissions(ANA.subject) if a.removed_at is None]
+    live = [a for a in await store.admissions(ANA.user_id) if a.removed_at is None]
     assert [a.invitation_id for a in live] == [again.invitation.id]
 
 
@@ -284,3 +289,80 @@ async def test_a_person_keeps_one_minted_id_across_invitations(store: Store) -> 
     assert second.admission.person_id == person
     assert ben.admission.person_id not in {person, BEN.user_id, BEN.email}
     assert ANA.email not in person and ANA.user_id not in person
+
+
+async def test_the_person_id_has_its_own_prefix_and_is_not_made_from_the_address() -> (
+    None
+):
+    assert PERSON_PREFIX == "invited:"
+    ids = []
+    for factory in STORES.values():
+        store = factory()
+        joined = await store.join(joining(await created(store, for_ana()), ANA))
+        ids.append(joined.admission.person_id)
+        other = factory()
+        again = await other.join(joining(await created(other, for_ana()), ANA))
+        ids.append(again.admission.person_id)
+    for person in ids:
+        assert re.fullmatch(r"invited:[0-9a-f]{32}", person)
+        assert not person.startswith(("user:", "workspace-user:", "account-user:"))
+    assert len(set(ids)) == len(ids)
+
+
+async def test_the_person_id_follows_the_user_id_under_a_new_address(
+    store: Store,
+) -> None:
+    first = await store.join(joining(await created(store, shared()), ANA))
+    moved = Person("user:ana.new@example.test", ANA.user_id, "ana.new@example.test")
+    again = await store.join(
+        joining(await created(store, for_ana(email=moved.email)), moved)
+    )
+    assert again.new
+    assert again.admission.person_id == first.admission.person_id
+    assert again.admission.subject == moved.subject
+    assert len(await store.admissions(ANA.user_id)) == 2
+
+
+async def test_a_new_holder_of_a_removed_persons_address_is_refused(
+    store: Store,
+) -> None:
+    made = await created(store, shared(uses=5))
+    await store.join(joining(made, ANA))
+    await store.remove(await person_of(store, ANA), ROOM, NOW + timedelta(hours=1))
+    successor = replace(ANA, user_id="9999")
+    later = timedelta(hours=2)
+    assert (
+        await refused(store.join(joining(made, successor, later=later))) == "mismatch"
+    )
+    fresh = await created(store, for_ana())
+    assert (
+        await refused(store.join(joining(fresh, successor, later=later))) == "mismatch"
+    )
+    assert await store.admissions(successor.user_id) == ()
+
+
+async def test_a_removed_admission_does_not_free_a_use(store: Store) -> None:
+    made = await created(store, shared(uses=1))
+    await store.join(joining(made, ANA))
+    await store.remove(await person_of(store, ANA), ROOM, NOW + timedelta(hours=1))
+    later = timedelta(hours=2)
+    assert (
+        await refused(store.join(joining(made, BEN, later=later))) == "invitation_used"
+    )
+
+
+async def test_one_person_joining_two_invitations_at_once_gets_one_id(
+    store: Store,
+) -> None:
+    for n in range(10):
+        person = Person(f"user:p{n}@example.test", str(5000 + n), f"p{n}@example.test")
+        first = await created(store, for_ana(email=person.email))
+        second = await created(store, for_ana(email=person.email, scope=OTHER_ROOM))
+        a, b = await asyncio.gather(
+            store.join(joining(first, person)), store.join(joining(second, person))
+        )
+        assert a.new and b.new
+        assert a.admission.person_id == b.admission.person_id
+        held = await store.admissions(person.user_id)
+        assert {h.scope for h in held} == {ROOM, OTHER_ROOM}
+        assert len({h.person_id for h in held}) == 1
