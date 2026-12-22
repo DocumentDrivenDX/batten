@@ -338,11 +338,17 @@ async def compose_capabilities(
     ledger = Ledger(bindings.ledger, bindings.policy)
     application, revision = deployment.artifact.id, deployment.artifact.digest
     settings = deployment.settings
+    operator = bindings.browser
     await ledger.submit(
         application,
         revision,
         hashlib.sha256(revision.encode()).hexdigest(),
-        permission_drafts(settings),
+        permission_drafts(
+            settings,
+            None
+            if operator is None
+            else {n: s.hosts for n, s in operator.chromium.sources.items()},
+        ),
         requested_by=REQUESTED_BY,
         authors=bindings.authors,
     )

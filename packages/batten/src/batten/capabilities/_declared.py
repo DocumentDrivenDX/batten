@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from batten.agent import AgentDeclaration, parse_agents
@@ -230,8 +230,13 @@ def _agents(declared: Declared) -> list[Draft]:
     return found
 
 
-def drafts_from(declared: Declared) -> tuple[Draft, ...]:
-    """The permissions a manifest asks for, by capability. Deterministic and pure."""
+def drafts_from(
+    declared: Declared,
+    browser_hosts: Mapping[str, Sequence[str]] | None = None,
+) -> tuple[Draft, ...]:
+    """The permissions a manifest asks for, by capability. Deterministic and pure.
+    `browser_hosts` names, per source id, the hosts of the operator's binding, so the
+    browser draft shows what a render can reach; without it the list is empty."""
     found = _egress(declared) + _jobs(declared) + _agents(declared)
     found += [
         Draft(f"secrets/use/{s.purpose}", {}, s.required, "credential")
@@ -346,6 +351,7 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
         )
     if declared.browser is not None:
         browser = declared.browser
+        bound = browser_hosts or {}
         found += [
             Draft(
                 f"browser/source/{s.id}",
@@ -353,6 +359,7 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
                     "connection": s.connection,
                     "formats": sorted(browser.formats),
                     "max_pages": browser.max_pages,
+                    "hosts": sorted(bound.get(s.id, ())),
                 },
                 True,
                 "external",
@@ -375,9 +382,13 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
     return tuple(found)
 
 
-def permission_drafts(settings: Mapping[str, object]) -> tuple[Draft, ...]:
-    """The permissions a manifest's capability settings ask for; submit them to the ledger."""
-    return drafts_from(parse_declared(settings))
+def permission_drafts(
+    settings: Mapping[str, object],
+    browser_hosts: Mapping[str, Sequence[str]] | None = None,
+) -> tuple[Draft, ...]:
+    """The permissions a manifest's capability settings ask for; submit them to the ledger.
+    Pass `browser_hosts` when the operator's browser binding is available."""
+    return drafts_from(parse_declared(settings), browser_hosts)
 
 
 def guard_names(declared: Declared) -> dict[str, str]:

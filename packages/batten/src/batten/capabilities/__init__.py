@@ -216,7 +216,12 @@ class HostCapabilities:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
         declared = parse_declared(settings) if permissions else Declared()
-        asked = drafts_from(declared)
+        asked = drafts_from(
+            declared,
+            None
+            if browser is None
+            else {name: spec.hosts for name, spec in browser.sources.items()},
+        )
         self.permissions = PermissionRuntime(
             permissions, frozenset(d.key for d in asked), declared
         )
