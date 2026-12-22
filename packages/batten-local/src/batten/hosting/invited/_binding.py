@@ -23,8 +23,6 @@ from batten.invitations import (
     Scope,
     Store,
 )
-from batten.postgres import StoreFamily
-from batten.postgres.invitations import PostgresInvitations
 from batten.runtime import Host
 
 from ._door import Runner, Who
@@ -169,27 +167,14 @@ class Served:
     invited: Callable[[str], Mapping[str, Any] | None]
 
 
-async def _nobody(actor: Actor) -> Caller | None:
-    return None
-
-
-def invitations_binding(
-    plan: InvitationsPlan | None,
-    application: str,
-    family: StoreFamily | None,
+def invitations_config(
+    plan: InvitationsPlan,
+    store: Store | None,
     gate: LateGate,
-    served: Served | None,
-) -> InvitationsBindingConfig | None:
-    """`context.invitations()` on a host: the store in the stores schema, the
-    host's entitlements through `gate` once it is bound, and the caller where people are
-    `served`. A job host has no caller, so it may revoke, list and remove but not create."""
-    if plan is None:
-        return None
+    caller: Callable[[Actor], Awaitable[Caller | None]],
+) -> InvitationsBindingConfig:
+    """`context.invitations()` over `store`. Where the operator left invitations off, every
+    call is refused `not_enabled` and the store is not used."""
     entitled = gate if isinstance(gate, LateHost) else LateHost()
-    store: Store = _Off()
-    if plan.allowance is not None:
-        if family is None:
-            raise ValueError("invitations need the stores binding")
-        store = PostgresInvitations(family.source, application)
-    caller = _nobody if served is None else served.caller
-    return InvitationsBindingConfig(store, entitled, caller, plan.allowance)
+    found: Store = _Off() if store is None or plan.allowance is None else store
+    return InvitationsBindingConfig(found, entitled, caller, plan.allowance)

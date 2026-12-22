@@ -5,6 +5,7 @@ again."""
 
 from __future__ import annotations
 
+import html
 import json
 
 from starlette.requests import ClientDisconnect, Request
@@ -12,21 +13,21 @@ from starlette.requests import ClientDisconnect, Request
 JOIN_PATH = "/_batten/join"
 SCRIPT_PATH = "/_batten/join.js"
 MAX_BODY_BYTES = 4096
-PAGE = """<!doctype html>
+_PAGE = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Join</title>
-<script src="/_batten/join.js" defer></script>
+<script src="{script}" defer></script>
 </head>
 <body>
 <main><p id="status">Joining…</p></main>
 </body>
 </html>
 """
-SCRIPT = """(function () {
+_SCRIPT = """(function () {
   var status = document.getElementById("status");
   var token = window.location.hash.slice(1);
   window.history.replaceState(null, "", window.location.pathname);
@@ -36,7 +37,7 @@ SCRIPT = """(function () {
     return;
   }
   window
-    .fetch("/_batten/join", {
+    .fetch({join}, {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": "application/json" },
@@ -45,7 +46,7 @@ SCRIPT = """(function () {
     .then(
       function (response) {
         if (response.ok) {
-          window.location.replace("/");
+          window.location.replace({home});
         } else {
           status.textContent =
             "This invitation cannot be used. Ask the person who invited you for a new one.";
@@ -57,6 +58,22 @@ SCRIPT = """(function () {
     );
 })();
 """
+
+
+def page(script: str) -> str:
+    """The join page, loading its script from `script`."""
+    return _PAGE.replace("{script}", html.escape(script))
+
+
+def script(join: str, home: str) -> str:
+    """The page's script: it posts the token to `join`, then opens `home`."""
+    return _SCRIPT.replace("{join}", json.dumps(join)).replace(
+        "{home}", json.dumps(home)
+    )
+
+
+PAGE = page(SCRIPT_PATH)
+SCRIPT = script(JOIN_PATH, "/")
 STATIC = {"cache-control": "no-store", "x-content-type-options": "nosniff"}
 
 

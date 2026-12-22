@@ -1,0 +1,312 @@
+"""People admitted by invitation on the local host (SD-034 5.10), with the fabricated shared-requests
+application, against local PostgreSQL 18: a fixture outside person opens a link, `joined` runs
+as the worker through the host, and they decide only the request they were invited to."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+from collections.abc import AsyncGenerator
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import cast
+
+import httpx2 as httpx
+import pytest
+from _stream import free_port, serving
+from batten.contracts import Actor, OperationCall, OperationOutcome
+from batten.hosting.invited import InvitedDoor
+from batten.hosting.local import LocalRuntime, LocalSettings
+from batten.hosting.local._invited import LocalPeople
+from shared_requests import PEOPLE, SharedRequests, application, assets, grant
+
+integration = pytest.mark.integration
+
+
+def runtime(data: Path, hooks: SharedRequests, *, allowed: bool = True) -> LocalRuntime:
+    given = application(hooks, assets(data.parent / "assets"), allowed=allowed)
+    settings = LocalSettings(data, free_port(), 4, 60.0, 65536, 16, 600.0)
+    return LocalRuntime(given, settings)
+
+
+@pytest.fixture(scope="module")
+def initialized(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One initialized data directory with the invitation store. Each test copies it."""
+    data = tmp_path_factory.mktemp("shared") / "data"
+
+    async def initialize() -> None:
+        local = runtime(data, SharedRequests())
+        try:
+            await local.initialize()
+        finally:
+            await local.aclose()
+
+    asyncio.run(initialize())
+    return data
+
+
+@dataclass
+class Opened:
+    local: LocalRuntime
+    hooks: SharedRequests
+    keys: int = 0
+
+    @property
+    def server(self) -> str:
+        return self.local.tables.server.get_uri()
+
+    async def call(
+        self, who: str, operation: str, **inputs: object
+    ) -> OperationOutcome:
+        identities = self.local.identities
+        actor = identities.resolve(identities.login(who))
+        assert actor is not None
+        self.keys += 1
+        key = f"{self.keys:032x}"
+        host = self.local.host
+        scope = await host.open_scope(actor, key)
+        try:
+            return await host.invoke(
+                OperationCall(operation, inputs, actor, key, scope=scope)
+            )
+        finally:
+            await host.close_scope(scope)
+
+
+async def opened(
+    initialized: Path, tmp_path: Path, *, allowed: bool = True
+) -> AsyncGenerator[Opened, None]:
+    shutil.copytree(initialized, tmp_path / "data")
+    hooks = SharedRequests()
+    local = runtime(tmp_path / "data", hooks, allowed=allowed)
+    await local.open()
+    hooks.server = lambda: local.tables.server.get_uri()
+    try:
+        await local.host.start()
+        assert await local.host.admit(local.application.artifact)
+        yield Opened(local, hooks)
+    finally:
+        await local.aclose()
+
+
+@pytest.fixture
+async def shared(initialized: Path, tmp_path: Path) -> AsyncGenerator[Opened, None]:
+    async for found in opened(initialized, tmp_path):
+        yield found
+
+
+@pytest.fixture
+async def closed(initialized: Path, tmp_path: Path) -> AsyncGenerator[Opened, None]:
+    async for found in opened(initialized, tmp_path, allowed=False):
+        yield found
+
+
+def client(local: LocalRuntime) -> httpx.AsyncClient:
+    origin = f"http://127.0.0.1:{local.settings.port}"
+    return httpx.AsyncClient(
+        base_url=f"{origin}/apps/shared-requests/", headers={"origin": origin}
+    )
+
+
+def frames(local: LocalRuntime) -> list[dict[str, object]]:
+    lines = (local.settings.data / "audit.jsonl").read_text().splitlines()
+    return [json.loads(line) for line in lines]
+
+
+@integration
+async def test_an_outside_person_joins_and_decides_only_the_invited_request(
+    shared: Opened,
+) -> None:
+    local = shared.local
+    grant(shared.server, "rowan", "*", "*")
+    issued = await shared.call(
+        "rowan", "invite", request="r1", email="dana@example.org"
+    )
+    assert issued.status == "succeeded", issued
+    token = str(issued.result["token"])
+    assert (await shared.call("dana", "decide", id="r1")).code == "denied"
+
+    async with serving(local.asgi(), local.settings.port), client(local) as dana:
+        assert (await dana.post("api/local-session", json={"actor": "dana"})).is_success
+        shown = await dana.get("_batten/join")
+        assert shown.status_code == 200
+        assert 'src="/apps/shared-requests/_batten/join.js"' in shown.text
+        code = (await dana.get("_batten/join.js")).text
+        assert (
+            '"/apps/shared-requests/api/_batten/join"' in code
+            and '"/apps/shared-requests/"' in code
+        )
+        joined = await dana.post(
+            "api/_batten/join", json={"token": token, "fields": {}}
+        )
+        assert joined.json() == {"status": "joined"}, joined.text
+        opened = await dana.post("api/operations/decide", json={"inputs": {"id": "r1"}})
+        assert opened.json()["result"] == {"id": "r1"}, opened.text
+        other = await dana.post("api/operations/decide", json={"inputs": {"id": "r2"}})
+        assert other.json()["code"] == "not_entitled"
+        invite = await dana.post(
+            "api/operations/invite", json={"inputs": {"request": "r1"}}
+        )
+        assert invite.status_code == 403
+
+    (given,) = shared.hooks.joined
+    assert given["role"] == "guest" and given["scope_id"] == "r1"
+    assert str(given["person"]).startswith("invited:")
+    admitted = [f for f in frames(local) if f.get("operation") == "identity:admitted"]
+    assert any("invitation=" in json.dumps(f) for f in admitted)
+
+
+@integration
+async def test_another_outside_person_cannot_use_the_link(shared: Opened) -> None:
+    local = shared.local
+    grant(shared.server, "rowan", "*", "*")
+    issued = await shared.call(
+        "rowan", "invite", request="r1", email="dana@example.org"
+    )
+    token = str(issued.result["token"])
+    async with serving(local.asgi(), local.settings.port), client(local) as eli:
+        assert (await eli.post("api/local-session", json={"actor": "eli"})).is_success
+        refused = await eli.post(
+            "api/_batten/join", json={"token": token, "fields": {}}
+        )
+        assert refused.status_code == 403
+        bad = await eli.post("api/_batten/join", json={"token": "x.y", "fields": {}})
+        assert bad.status_code == 403
+        opened = await eli.post("api/operations/decide", json={"inputs": {"id": "r1"}})
+        assert opened.status_code == 403
+    assert shared.hooks.joined == []
+
+
+@integration
+async def test_a_person_on_the_roster_is_not_given_a_second_id(shared: Opened) -> None:
+    """Until merging (SD-034 5.11) a roster person who opens a link is refused."""
+    local = shared.local
+    grant(shared.server, "rowan", "*", "*")
+    issued = await shared.call("rowan", "invite", request="r1", uses=2)
+    token = str(issued.result["token"])
+    async with serving(local.asgi(), local.settings.port), client(local) as rowan:
+        assert (
+            await rowan.post("api/local-session", json={"actor": "rowan"})
+        ).is_success
+        refused = await rowan.post(
+            "api/_batten/join", json={"token": token, "fields": {}}
+        )
+        assert refused.status_code == 403
+    assert shared.hooks.joined == []
+
+
+@integration
+async def test_a_join_without_a_session_is_refused(shared: Opened) -> None:
+    local = shared.local
+    grant(shared.server, "rowan", "*", "*")
+    issued = await shared.call("rowan", "invite", request="r1", uses=2)
+    body = {"token": str(issued.result["token"]), "fields": {}}
+    async with serving(local.asgi(), local.settings.port), client(local) as nobody:
+        found = await nobody.post("api/_batten/join", json=body)
+        assert found.status_code == 403
+        assert (
+            await nobody.post("api/local-session", json={"actor": "dana"})
+        ).is_success
+        origin = {"origin": "http://127.0.0.1:1"}
+        foreign = await nobody.post("api/_batten/join", json=body, headers=origin)
+        assert foreign.status_code == 403
+    assert shared.hooks.joined == []
+
+
+@integration
+async def test_without_the_allowance_nobody_is_invited(closed: Opened) -> None:
+    local = closed.local
+    grant(closed.server, "rowan", "*", "*")
+    refused = await closed.call(
+        "rowan", "invite", request="r1", email="dana@example.org"
+    )
+    assert refused.code == "not_enabled"
+    assert (await closed.call("dana", "decide", id="r1")).code == "denied"
+    async with serving(local.asgi(), local.settings.port), client(local) as dana:
+        assert (await dana.post("api/local-session", json={"actor": "dana"})).is_success
+        assert (await dana.get("_batten/join")).status_code == 404
+        posted = await dana.post("api/_batten/join", json={"token": "a.b"})
+        assert posted.status_code in {403, 404}
+    assert closed.hooks.joined == []
+
+
+def test_the_start_refuses_a_worker_that_may_not_call_joined(tmp_path: Path) -> None:
+    given = application(SharedRequests(), assets(tmp_path / "assets"))
+    people = {**PEOPLE, "worker": {"profile": {"name": "Worker"}, "operations": []}}
+    settings = LocalSettings(tmp_path / "data", free_port(), 4, 60.0, 65536, 16, 600.0)
+    with pytest.raises(ValueError, match="may not call `joined`"):
+        LocalRuntime(replace(given, people=people), settings)
+    LocalRuntime(replace(given, people=people, invitations=None), settings)
+
+
+class Held:
+    def __init__(self, entry: dict[str, object]) -> None:
+        self.entry = lambda subject: entry if subject == "ana" else None
+
+
+class Door:
+    """Admits Ana as a guest whose permanent id is `invited:1`."""
+
+    held = Held({"key": "invited:1", "roles": ["guest"]})
+
+    async def admit(self, actor: Actor) -> str | None:
+        return None
+
+
+async def test_an_admitted_outside_person_holds_what_their_roles_give() -> None:
+    entry = {"profile": {}, "outside": True, "email": "a@example.org", "operations": []}
+    people = LocalPeople(
+        {"ana": entry, "rowan": PEOPLE["rowan"]},
+        max_sessions=4,
+        ttl_seconds=60.0,
+        roles=("member",),
+    )
+    actor = people.resolve(people.login("ana"))
+    assert actor is not None
+    assert not await people.check(actor, "decide")
+    with pytest.raises(RuntimeError):
+        people.person(actor)
+    people.door = cast(InvitedDoor, Door())
+    people.grants = {"decide": frozenset({"guest"})}
+    assert await people.check(actor, "decide")
+    assert not await people.check(actor, "invite")
+    assert not people.can("ana", "decide")
+    assert people.person(actor) == "invited:1"
+    assert people.entry("ana") == {"key": "invited:1", "roles": ["guest"]}
+    rowan = people.resolve(people.login("rowan"))
+    assert rowan is not None and people.person(rowan) == "rowan"
+    people.revoke("ana")
+    assert people.entry("ana") is None and not await people.check(actor, "decide")
+
+
+def test_an_allowance_needs_declared_invitations(tmp_path: Path) -> None:
+    given = application(SharedRequests(), assets(tmp_path / "assets"))
+    settings = LocalSettings(tmp_path / "data", free_port(), 4, 60.0, 65536, 16, 600.0)
+    with pytest.raises(ValueError, match="needs declared invitations"):
+        LocalRuntime(replace(given, capability_settings={}), settings)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"profile": {}, "outside": True, "operations": []},
+        {
+            "profile": {},
+            "outside": True,
+            "email": "a@example.org",
+            "operations": ["decide"],
+        },
+        {
+            "profile": {},
+            "outside": True,
+            "email": "a@example.org",
+            "roles": [],
+            "operations": [],
+        },
+        {"profile": {}, "outside": "yes", "email": "a@example.org", "operations": []},
+    ],
+)
+def test_an_outside_person_holds_nothing_of_their_own(entry: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        LocalPeople({"ana": entry}, max_sessions=1, ttl_seconds=1.0)

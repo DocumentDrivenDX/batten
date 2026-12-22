@@ -457,6 +457,28 @@ admission by invitation.
    the store in the stores schema and the host's entitlements; a job host binds it without a
    caller, so a job may revoke, list and remove but not create.
 
+**Admission by invitation on the local host ([SD-034](../solution-designs/SD-034-people-admitted-by-invitation.md) slice 7).** Fixture outside
+people are entries of `LocalApplication.people` with `"outside": true` and an `email`; an entry
+that also names roles or operations refuses construction. They sign in to a local session like
+anybody, and every call they make is refused until the door shared with the Databricks host
+admits them.
+
+1. **Off by default.** Without `LocalApplication.invitations` every call of `context.invitations()`
+   is refused `not_enabled` and there is no join route. Giving it where the application declares no
+   `invitations` refuses construction, as do a declaration `check_release` refuses, grants that
+   name an undeclared operation or role, and a `job_subject` whose operations leave out `joined`.
+2. **Joining.** `GET <app>/_batten/join` and `<app>/_batten/join.js` serve the same page as on
+   Databricks; it posts to `POST <app>/api/_batten/join`, where the local session cookie is sent,
+   with the loopback, host and origin checks of every local request. The checks, the limits, the
+   record and the uniform `403` are those of the Databricks host. A person on the roster is refused
+   `on_roster`.
+3. **Holding.** An admitted outside person's roles are those of their live admissions, read again
+   at most once a minute, and their operations those `LocalApplication.invitations.grants` give
+   those roles. Their entitlements are decided under their permanent id (CONTRACT-035). They are
+   left out of the directory and of the realtime audiences.
+4. **`joined` runs as `job_subject`'s batch actor** after each admission is first read, as on
+   Databricks.
+
 A major version changes only for a breaking change; additive changes keep the same
 major. A provider lists the majors it supports in the inventory.
 

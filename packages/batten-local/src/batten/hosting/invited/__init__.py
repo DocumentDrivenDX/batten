@@ -10,7 +10,7 @@ from ._binding import (
     LateHost,
     Served,
     caller_of,
-    invitations_binding,
+    invitations_config,
     joined_operations,
 )
 from ._door import (
@@ -34,7 +34,9 @@ from ._page import (
     SCRIPT,
     SCRIPT_PATH,
     STATIC,
+    page,
     read_body,
+    script,
 )
 
 __all__ = [
@@ -61,7 +63,9 @@ __all__ = [
     "Served",
     "Who",
     "caller_of",
-    "invitations_binding",
+    "invitations_config",
     "joined_operations",
+    "page",
     "read_body",
+    "script",
 ]

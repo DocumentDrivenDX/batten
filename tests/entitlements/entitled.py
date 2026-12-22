@@ -74,6 +74,8 @@ class Application:
         self.rows_error: Exception | None = None
         self.answer: OperationOutcome | None = None
         self.on_locate: Callable[[], None] | None = None
+        self.invited: dict[str, str] = {}
+        self.unknown: set[str] = set()
 
     async def check(self, actor: Actor, operation: str) -> bool:
         return operation not in self.denied
@@ -125,7 +127,14 @@ class Application:
             parse_entitlements(settings),
             self.read,
             lambda actor: self.groups.get(actor.subject, set()),
+            self.person,
         )
+
+    def person(self, actor: Actor) -> str:
+        """The subject a person's rows name: `invited` maps a sign-in to a permanent id."""
+        if actor.subject in self.unknown:
+            raise RuntimeError("the person's admission is not known")
+        return self.invited.get(actor.subject, actor.subject)
 
     @asynccontextmanager
     async def host(self, max_concurrency: int = 4) -> AsyncGenerator[Host]:

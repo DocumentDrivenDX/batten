@@ -141,7 +141,7 @@ batch actor; people never read it directly.
 | --- | --- | --- |
 | `id` | text | Row id |
 | `subject_kind` | `person` or `group` | Who |
-| `subject` | text | The person's subject, or a group id the host's identity provider reports |
+| `subject` | text | The person's subject (for a person only an invitation admits, their permanent id), or a group id the host's identity provider reports |
 | `action` | text | A declared action, or `*` |
 | `resource_kind` | text | A declared kind |
 | `resource_id` | text | An id, or `*` for every resource of the kind |
@@ -168,8 +168,12 @@ member, or an administrator excludes someone.
 decide(actor, action, kind, id) -> Decision(allowed, reason)
 ```
 
-1. **Subjects.** A set of typed pairs: `(person, <actor's subject>)`, plus `(group, <id>)` for
-   each group the host's identity provider reports for the actor:
+1. **Subjects.** A set of typed pairs: `(person, <the person's subject>)`, plus `(group, <id>)` for
+   each group the host's identity provider reports for the actor. The person's subject is the
+   actor's sign-in subject, except for a person only an invitation admits (SD-034 5.4): theirs is
+   their permanent id, `invited:<32 hex>`, the id `joined` is given. The local host decides so;
+   the Databricks host still uses the sign-in subject and is not yet changed. When the host
+   cannot tell the permanent id the call is refused (rule 5). Groups come from:
    - verified workspace groups on Databricks (`hosting/databricks/identity.py`, `effective`);
    - the roster's groups locally (`memberships`, or a fixture actor's `groups`). Roles are not groups.
 
@@ -394,10 +398,12 @@ invitations: {
 - Every role and inviter is a role of the release, every scope is a declared `kinds[].id`, and
   `actions` includes `invite`. `check_release` in `batten.invitations` refuses anything else with
   `invalid_declaration`. The Databricks host calls it at start and does not start on a refusal
-  (CONTRACT-001); it is the only host that binds `context.invitations`.
+  (CONTRACT-001), as the local host does with its application's declaration; they are the only
+  hosts that bind `context.invitations`.
 - `joined` names a mutation with no `resource` that is not person-only. After a person joins, the
   host runs it as the batch actor, with `person` (the permanent id), `role`, `scope_kind`,
-  `scope_id` and `fields`, and it writes the allow row that admits them to the resource.
+  `scope_id` and `fields`, and it writes the allow row, for the permanent id, that admits them to
+  the resource.
 - The operator allows invitations per deployment (`access.invitations`,
   `{"enabled": true, "maxLifetimeDays": 1..365, "maxUses": 1..10000}`, read by
   `parse_allowance`). Without it every call is refused `not_enabled`.
