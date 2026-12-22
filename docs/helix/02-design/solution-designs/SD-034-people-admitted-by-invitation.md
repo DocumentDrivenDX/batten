@@ -30,8 +30,8 @@ ddx:
 
 # SD-034: People who are not workspace users, admitted by invitation
 
-**Status**: Proposed. Slice 2 is in [#234](https://github.com/DocumentDrivenDX/batten/pull/234). The rest
-is not built. The owner decided on 2026-12-21 to host on Databricks Apps until that proves impossible, with
+**Status**: Proposed. Slice 2 is in [#234](https://github.com/DocumentDrivenDX/batten/pull/234) and slice 3,
+the PostgreSQL store, in [#237](https://github.com/DocumentDrivenDX/batten/pull/237). The rest is not built. The owner decided on 2026-12-21 to host on Databricks Apps until that proves impossible, with
 outside people as guests of the account's identity provider. So:
 
 - **(a) A Databricks App is the design.** The platform signs everybody in, and outside people are users of the
@@ -111,6 +111,41 @@ So, on a Databricks App:
 | Members who join by an emailed link | The link admits; it does not sign anybody in. Each member must also be a guest first. For a large or open membership that is the real cost, and batten cannot remove it |
 | People from a client's own identity provider | Met only if the account's identity provider federates with the client's, as guests or across tenants. Batten registers nothing |
 
+**What a guest can sign in with.** The owner requires that guests can use personal Microsoft accounts or similar.
+From the Entra documentation, read on 2026-12-22, a guest of a workforce tenant can redeem and sign in with:
+
+| Identity | In Entra | In Databricks |
+| --- | --- | --- |
+| A work account in another Entra tenant | On by default ([identity providers](https://learn.microsoft.com/en-us/entra/external-id/identity-providers)) | Guests are accepted and provisioned just in time; the username is the guest's email ([automatic identity management](https://learn.microsoft.com/en-us/azure/databricks/admin/users-groups/automatic-identity-management)). Not tried |
+| A personal Microsoft account (outlook.com, live.com, or a work address registered as one) | On by default, "No further configuration is needed" ([Microsoft account](https://learn.microsoft.com/en-us/entra/external-id/microsoft-account)) | Nothing documented against it. Not tried |
+| An emailed one-time passcode | On by default ([one-time passcode](https://learn.microsoft.com/en-us/entra/external-id/one-time-passcode)); codes last 30 minutes, sessions 24 hours | Nothing documented against it. Not tried |
+| A Gmail account | Needs an administrator to set up Google federation ([Google](https://learn.microsoft.com/en-us/entra/external-id/google-federation)) | Not tried |
+| Another directory by SAML or WS-Fed | Needs an administrator to set up federation per domain ([SAML/WS-Fed](https://learn.microsoft.com/en-us/entra/external-id/direct-federation)) | Not tried |
+| Facebook | Not for redeeming invitations | — |
+
+Databricks documents no limit for any of these guest kinds, and says nothing about Apps and guests. Whether each
+reaches an App, and what it forwards, is what slice 3a finds out.
+
+**How Databricks names a person, and where that is not one person.** The same page
+([automatic identity management](https://learn.microsoft.com/en-us/azure/databricks/admin/users-groups/automatic-identity-management)),
+read on 2026-12-22, says:
+
+- "Users created in your tenant: Azure Databricks uses the UPN as the username." A member's username is their user
+  principal name, not their mail attribute.
+- For guests, "Azure Databricks prefers the email as the username, and falls back to the UPN when the guest object
+  has no email."
+- "A guest user can sign in with a token that carries a username from their home tenant, while the guest object in
+  your tenant has neither a UPN nor an email that equals that username." Such a guest's username, and so the email
+  the App is given, may differ from the address they were invited at.
+- When two Entra objects have an email equal to the username and neither UPN matches, for example a member and a
+  guest with one address, Databricks "matches one of them arbitrarily", and "syncs can flip between the matched
+  users over time". The page's advice is "don't keep multiple Microsoft Entra ID objects that share an email."
+
+So one Databricks username is not always one human. That bears on the merge (5.11) and on question 7.
+
+That `X-Forwarded-Email` is the account username is expected, not documented: the headers page says only "the user
+email provided by the IdP". Slice 3a confirms it.
+
 ### 2.2 (b) The fallback: a host outside Databricks Apps
 
 Only if (a) proves impossible. A separate study describes running the application's batten host on a container
@@ -126,6 +161,34 @@ On such a host the identity provider sends any emailed passcode, and a client's 
 federated in the external tenant. Batten builds no emailed link of its own. What this design adds there is the
 invitation on top of the verified sign-in: it is the same as on Databricks except for who the person is when they
 arrive (5.4).
+
+### 2.3 Pages for people who are not signed in
+
+The owner decided that the pages for people who are not signed in stay on Cloudflare: the public site and the
+invitation landing page. Only signed-in traffic reaches the Databricks App. An invitation link works across the
+split like this:
+
+1. The invitation email links to the landing page on the public site, with the link token in the fragment:
+   `<public site>/join#<id>.<secret>`. A browser never sends a fragment to a server, so the secret is in no
+   Cloudflare log.
+2. The landing page is static. It explains what happens next (sign in through the firm's sign-in, as a guest if
+   they are not a member) and its button opens the App at `<app origin>/_batten/join#<id>.<secret>`, copying the
+   fragment in the browser.
+3. The Apps proxy signs the person in, through guest redemption the first time. A fragment is never sent to the
+   proxy, so it is in none of its logs. **Whether the fragment survives that sign-in is not known.** A browser keeps
+   a fragment across plain redirects, but a first sign-in is not that: guest redemption, the passcode page and the
+   consent screen are pages the person acts on, and a fragment is normally lost there. Slice 3a finds out.
+4. The App's join page, served to the signed-in person, reads the fragment and posts it to the join route, which
+   does 5.2. Then the page drops the fragment from the address bar.
+5. **If the fragment was lost**, the join page, opened with none, tells the person to open the link in their email
+   again. The second time they are already signed in, and the fragment arrives. Nothing else is needed.
+
+So the secret never appears in a URL that a server sees, on either side. Any script on the landing page can read
+the fragment, so the page loads no third-party script. The landing page belongs to the application's public site,
+not to batten, and Cloudflare learns nothing but that the page was opened. Batten owns the link format the page
+copies, `<app origin>/_batten/join#<id>.<secret>`, and the App's join page and route behind it; the format changes
+only with this design. Before the person can sign in, the firm's tenant must
+have them as a guest; whether Entra's own invitation, or a sign-up flow, does that is not batten's (2.1).
 
 ## 3. What exists today
 
@@ -152,6 +215,7 @@ Paths are in `packages/batten-local/src/batten/hosting/databricks/`.
    looks the same to them.
 4. Each person has one permanent id, never reused and never their address. Workspace people keep their workspace
    user id; invited people get an id the host makes, with a prefix no platform id has (the owner's decision).
+   Somebody admitted by both kinds of door keeps the first id they were given (5.11).
 5. Removing a person or revoking an invitation acts at the next call, and ends streams and agent turns as group
    removal does.
 6. An application's code cannot admit somebody the release and the operator did not allow it to.
@@ -175,21 +239,24 @@ An invitation is a host record, not an application record:
 | `expires_at` | Required. At most the operator's ceiling |
 | `revoked_at` | Set by revocation, never cleared |
 
-The link is `<app origin>/_batten/join/<id>.<secret>`. The secret is compared in constant time against its hash.
+The link carries `<id>.<secret>` in a URL fragment only, so no server logs the secret (2.3). The secret is compared
+in constant time against its hash.
 
 ### 5.2 Joining
 
 The person opens the link, signed in as the host requires (5.4). The host then, in one step of its store:
 
 1. finds the invitation and checks the secret; a wrong secret looks like no invitation;
-2. refuses a person the roster or an admitting group admits (5.6);
+2. for a person the roster or an admitting group admits, refuses with `on_roster`, as slices 2 and 3 build and
+   test it. Slice 4b replaces that refusal with the merge of 5.11, which attaches the admission to their existing
+   id, and changes those tests with it;
 3. refuses a subject that was ever admitted with another platform user id, removed admissions included;
 4. if this person already joined by this invitation and was not removed, lets them in again; if they were
    removed, refuses;
 5. checks revocation, expiry, the address (compared after lowercasing the whole address) and the remaining uses;
 6. checks the given fields against the declared ones;
 7. records the admission, with the person's permanent id: the one of their user id's earlier admissions, or a new
-   one.
+   `invited:` one.
 
 Then it writes the required audit row `identity:admitted` with the invitation id and the role. If that row cannot be
 written, the person is refused. After that the host runs the application's declared `joined` hook as the batch
@@ -198,7 +265,7 @@ scope, with a named action and not `*`, so entitlements stay in the application'
 passes the gate and is refused `not_entitled`. A failed hook is retried at the person's next call.
 
 A refusal is the uniform `403`. The reason goes to the audit record only, as SD-022 limits it:
-`invitation_unknown`, `on_roster`, `mismatch`, `removed`, `invitation_revoked`, `invitation_expired`,
+`invitation_unknown`, `on_roster` (until slice 4b), `merge_refused` (from slice 4b), `mismatch`, `removed`, `invitation_revoked`, `invitation_expired`,
 `email_mismatch`, `invitation_used`, `fields_invalid`, `audit_unavailable`.
 
 ### 5.3 What the release declares and the operator allows
@@ -253,15 +320,9 @@ columns.
 
 The doors are asked in order: the roster, the admitting groups, then invitations.
 
-- **A person the roster or an admitting group admits is a workspace person.** They keep their workspace user id and
-  their roles, and an invitation is refused for them at joining (`on_roster`). The inviter grants them the scope with
-  an allow row instead. That keeps one key per person at any time.
-- **An invited person who later comes onto the roster or into an admitting group** would otherwise get their
-  workspace user id, and lose the rows they own under their invited id. As proposed (question 4), the host does not
-  start while a roster login has live invited admissions, and the group door refuses such a person
-  (`invited_person`), until the operator removes those admissions. That refusal is the group door's only: the
-  person stays admitted by their invitations, with their invited id and roles, as if they were in no admitting
-  group.
+- **One person has one permanent id, whichever door admits them** (question 4, decided: merge). A workspace person
+  who opens an invitation, and an invited person who later comes onto the roster or into an admitting group, are
+  merged as 5.11 says. They hold the union of the roles of every door that admits them.
 - **Somebody else** with live admissions is admitted with the union of their admissions' roles. Roles are global in
   `Identity.check`; "only the invited role on the invited resource" is kept by the allow rows the `joined` hook
   writes for each scope.
@@ -296,6 +357,66 @@ The local host's people are development identities fixed at `init`. It gains fix
 workspace users, who can open invitation links over loopback through the same code and tables. That is where the
 browser test runs.
 
+### 5.11 One person, one id: merging on a verified email
+
+The owner decided that an invited person who later becomes a workspace person, or the reverse, is one person with
+one id, and that the merge key is a verified email address. No invited person is admitted without one.
+
+**Which id survives.** The first permanent id the person was given, and no other is ever signed for them:
+
+- **Workspace first.** A workspace person who opens an invitation joins under their `workspace-user:` id. No
+  `invited:` id is made for them.
+- **Invitation first.** An invited person whom the roster or an admitting group later admits keeps their `invited:`
+  id. The host records their `workspace-user:` id as a link to it and signs the `invited:` id for them, so their
+  rows, receipts and audit stay under one id.
+
+Because the second id is never signed, nothing was ever written under it: no history needs moving. The permanent id
+is still never reused and is never the address (SD-035, question 1); the email only finds the person to link.
+
+**Where the email comes from, and how it is verified.**
+
+- **For an invitation with an address**, the email the sign-in gives must equal the invited address (5.2). That
+  is the check that carries weight. Who delivers the link proves nothing: the application sends it or shows it
+  (5.3), and a shown or forwarded link says nothing about a mailbox.
+- **For a shared link**, which carries no address, the host must verify the email itself before admitting (question
+  6).
+- **For the workspace side**, the email is the one the identity provider gives the platform. On a Databricks App that
+  is `X-Forwarded-Email`, expected to be the account user's username (2.1, to be confirmed by slice 3a): a member's
+  UPN, and a guest's email, or their UPN when the guest object has none. Databricks gives no separate verified flag
+  (question 7). On a host outside Apps it is the token's email with the
+  issuer's verified claim.
+
+**When the merge happens, and when it is refused.** This is about two doors: the moment one door would admit
+somebody whom another door already admitted. The host looks for a person with the same platform user id, then with
+the same verified email:
+
+| What it finds at another door | Result |
+| --- | --- |
+| A person with the same user id and the same email | The same person: merge, if not merged already |
+| A person with the same email and another user id | Refused, `merge_refused`, until the operator decides (question 5) |
+| A person with the same user id and another email (a change of email) | Refused, `merge_refused`; the operator settles it |
+| Nobody | A new person, with the id of the door that admits them |
+
+Within the invited door alone, 5.4 holds as slices 2 and 3 build it: the same user id under a new subject, for
+example after a change of address, is the same invited person and keeps the id, because no second door is
+involved and nothing is merged.
+
+On a Databricks App the account has one user per username, so a workspace person and a guest with the same
+username have the same user id. That does not make them one human: a member's username is the UPN, a guest's is
+their email, and when the tenant keeps two objects with one email Databricks matches one of them arbitrarily (2.1).
+The merge is safe only where the tenant keeps no two objects that share an email, which question 7 asks the owner
+to rely on. Off Apps, where one human can arrive from two issuers with two subjects, the email is what finds the
+person.
+
+**How the merge is done.** In one transaction under the application's join lock: write the link `workspace-user:<id>
+→ invited:<id>` (or attach the admission to the workspace id), keyed so that a second run finds it and changes
+nothing; then the required audit row `identity:merged` with both ids, the door and the invitation if any. If the
+audit row cannot be written, nothing commits and the person is refused. A link is never removed by the App's login.
+
+**Why it cannot take over an identity.** The email alone never links: the platform user id must match too, or the
+operator must link by hand. Claiming an address in a form, or a new account created with someone's old address,
+finds nobody to merge with automatically.
+
 ## 6. What depends on the way of hosting
 
 Column (b) is the fallback, recorded so that the common part stays valid for it.
@@ -329,9 +450,10 @@ Working days for one engineer, including tests and review rounds.
 | 1 | This record | both | — | 1 |
 | 2 | Invitation rules and store port, portable, with an in-memory store and a conformance suite (#234) | both | — | 3 |
 | 3 | The PostgreSQL store in the stores binding; the App's login cannot delete or clear | both | 2 | 2 |
-| 3a | A half-day probe on the dev workspace with a guest of the identity provider: the forwarded id and email, whether `Me` answers, the `CAN USE` setting | (a) | a test guest and account user | 1 |
-| 4 | Declarations and `context.invitations`: `invitable`, `joinFields`, the `joined` hook, `access.invitations`, audit rows, contract text | both | 2, questions 1 and 2 | 5 |
-| 5a | The invited door on the Databricks host: the join route, the gate, `still_admitted`, `context.person` | (a) | 3, 3a, 4, question 4 | 4 |
+| 3a | A probe on the dev workspace with one test guest of each kind in 2.1 (personal Microsoft account, one-time passcode, another Entra tenant; Gmail if Google federation is set up): redemption, first visit to an App shared with all account users, the forwarded email and id, and whether the email is the account username, whether `Me` answers, the consent screen, the fragment surviving sign-in, and what a guest who signs in with a home-tenant username is given | (a) | test guests from the owner or an administrator | 1.5 |
+| 4 | Declarations and `context.invitations`: `invitable`, `joinFields`, the `joined` hook, `access.invitations`, audit rows, contract text | both | 2 | 5 |
+| 4b | Merging (5.11): the link table, lookup by user id then email, the refusals, `identity:merged`, and shared-link email verification if question 6 is answered yes. It replaces the `on_roster` refusal of slices 2 and 3 and changes their tests | both | 3, 4, questions 5 to 7 | 4 |
+| 5a | The invited door on the Databricks host: the join route, the gate, `still_admitted`, `context.person` | (a) | 3, 3a, 4, 4b | 4 |
 | 5b | Fallback only: the invited door on a host outside Apps, over its verified sign-in | (b) | 3, 4, that host and its verifier | 3 |
 | 6 | Removal ending streams and turns; `no_platform_token` | both | 5a or 5b | 2 |
 | 7 | The local host: fixture outside people, the join route, a browser test | both | 3, 4 | 3 |
@@ -340,11 +462,11 @@ Working days for one engineer, including tests and review rounds.
 
 | Total | Days | With 20 percent |
 | --- | --- | --- |
-| Common (1, 2, 3, 4, 6, 7, 8) | 18 | 22 |
-| Way (a) adds 3a, 5a, 9 | 7 | 8 |
+| Common (1, 2, 3, 4, 4b, 6, 7, 8) | 22 | 26 |
+| Way (a) adds 3a, 5a, 9 | 7.5 | 9 |
 | Way (b) adds 5b | 3 | 4 |
 
-So about **30 days for the design, (a)**. The fallback (b) instead of (a) would be 26, or 34 if both were built.
+So about **35 days for the design, (a)**. The fallback (b) instead of (a) would be 30, or 39 if both were built.
 **Not included:** the shared role (SD-035) that slice 8 and any use with UMF tables wait for; and, for the fallback,
 the host outside Apps and its sign-in verifier, which are separate requests and larger than this design. Slice 5b is
 built only if the fallback is taken. Slices 2 and 3 need no owner answer.
@@ -359,7 +481,10 @@ CONTRACT-024 (`no_platform_token`) and CONTRACT-035 (action `invite`).
 - A second person using a single-use invitation is refused, and the audit says `invitation_used`.
 - A person removed while a stream is open sees it end within one heartbeat.
 - The audit row of each admission carries the invitation id.
-- A person on the roster or in an admitting group is admitted as before, and an invitation is refused for them.
+- A person on the roster or in an admitting group is admitted as before; an invitation they open adds its role
+  under their existing id.
+- An invited person who later comes onto the roster keeps their `invited:` id, and an email that arrives with a new
+  user id is refused until the operator links it.
 - One person invited to two resources holds both, with one permanent id.
 - A host with `access.invitations` and UMF tables does not start, until slice 8.
 
@@ -370,22 +495,39 @@ account's identity provider as guests, and the App lets all account users, or a 
 A workspace with PrivateLink may block such people; slice 3a checks the dev workspace with a test guest, which the
 owner or the account administrator supplies.
 
+1. **Decided, 2026-12-22: an application's own operation may admit people, by invitation, within the release's and
+   the operator's limits.** The release declares which roles can be invited and by whom; the operator turns
+   invitations on per deployment, with a ceiling on lifetime and uses; every invitation and admission is audited.
+   This sets aside SD-031's recommendation that an application admit nobody. Slice 4 builds it as 5.3 describes.
+
+2. **Decided, 2026-12-22: a link that anybody can use (the shared link) may admit people,** only for roles the
+   release marks as allowed for shared links, always with an expiry and a use limit, and audited for each person it
+   admits. The operator's ceilings apply. On a Databricks App each person must still be a guest first.
+3. **Decided, 2026-12-22: invited people never use a workspace token,** even where the platform forwards one; their
+   access comes only from their invitations (5.8).
+
+4. **Decided, 2026-12-22: merge.** An invited person who later becomes a workspace person or joins an admitting
+   group, or a workspace person who joins by invitation, is one person with one permanent id. Every invited person
+   is tied to a verified email, which is the merge key; no account is made without a verified email. 5.11 is the
+   design.
+
 Still open:
 
-1. **May an application's own operation admit people, by invitation?** SD-031 recommended not, so that a fault in an
-   application is no way past the gate. **Recommended: yes, within limits**: the release declares which roles can be
-   invited and by whom, the operator turns it on per deployment with a ceiling on lifetime and uses, and every
-   invitation and admission is audited.
-2. **May a link that anybody can use (the shared link) admit people?** **Recommended: yes, only for roles the release
-   marks for it, always with an expiry and a use limit.** On a Databricks App each person must still be a guest
-   first, so it saves no onboarding step there; it saves the inviter writing one invitation per person.
-3. **Should invited people always be treated as having no workspace token, even if the platform forwards one?**
-   **Recommended: yes.** Their access then never depends on workspace rights they might have elsewhere, and the
-   refusal is the same on every host.
-4. **Should an invited person who later comes onto the roster or into an admitting group keep their invited id?**
-   The doors would otherwise give them their workspace user id, and the rows they own under the invited id would no
-   longer be theirs. **Recommended: refuse to put them on the roster or in an admitting group while they hold live
-   invited admissions**, and have the operator remove those first; rare enough to be a manual step, and it keeps one
-   id per person.
+5. **When a verified email the host knows arrives with a new platform user id, should the host merge them?** That
+   happens when an account is deleted and made again, or when an address passes to somebody else, and the two cannot
+   be told apart. **Recommended: refuse until the operator confirms**, with an audited operator command that links
+   them; never merge automatically on the email alone.
+6. **A shared link carries no address. Should the host send a one-time confirmation link to the signed-in person's
+   email, and admit them only when that same signed-in person opens it?** It is the only way the host itself verifies
+   the email, as the decision on question 4 asks. **Recommended: yes**, valid 30 minutes, single use, sent through
+   the application's notification channel. Without it, a shared link would rely on the identity provider's email
+   alone.
+7. **On a Databricks App, may the host treat the email the platform forwards as verified by the identity provider?**
+   Databricks gives no verified flag. A member's username is their UPN, which the tenant itself assigns; a guest's address is proven when they
+   redeem with a one-time code, and by Microsoft or Google for their accounts. **Recommended: yes, for the guest kinds
+   slice 3a shows to work**, and refuse a merge for any other. One case makes the forwarded email no proof of who
+   signed in: when the tenant keeps two objects with one email, for example a member and a guest, Databricks matches
+   one of them arbitrarily (2.1). So the recommendation holds only if the operator keeps no two objects in the
+   tenant that share an email, as Databricks advises; batten cannot see that from the App.
 
 Whether batten should build its own emailed link is not a question: on a Databricks App it cannot sign anybody in.
