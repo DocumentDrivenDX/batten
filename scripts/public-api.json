@@ -300,7 +300,8 @@
     "resource_id",
     "INVITED_PERSON",
     "WORKSPACE_PERSON",
-    "PresenceVerifier"
+    "PresenceVerifier",
+    "surfaced"
   ],
   "batten.lintel": [
     "D1Admission",
@@ -1097,7 +1098,8 @@
     "ToolEntry",
     "check_agents",
     "check_aliases",
-    "parse_agents"
+    "parse_agents",
+    "parse_tool_entry"
   ],
   "batten.tether": [
     "AgentBindingConfig",
@@ -1235,5 +1237,19 @@
   ],
   "batten.presence.memory": [
     "MemoryCredentialStore"
+  ],
+  "batten.mcp": [
+    "BATTEN_MCP_NAMESPACE",
+    "CatalogError",
+    "KEY_META",
+    "MCP_REVISION",
+    "McpHttp",
+    "McpServer",
+    "McpTool",
+    "ToolCatalog",
+    "check_catalog",
+    "mcp_key",
+    "parse_catalog",
+    "serve_stdio"
   ]
 }
