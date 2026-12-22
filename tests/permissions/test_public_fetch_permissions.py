@@ -73,7 +73,7 @@ def test_the_request_shows_the_approver_any_public_host_get_and_the_rate():
         "hosts": "any public host",
         "port": 443,
         "methods": ["GET"],
-        "sends": "URL path and query chosen by the application; any secret it may read can leave this way",
+        "sends": "URL path and query, and values of the allowed headers up to 256 characters each, chosen by the application; any secret it may read can leave this way",
         "per_minute": 5,
         "response_bytes": 2_000_000,
     }

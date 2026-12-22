@@ -34,6 +34,7 @@ PUBLIC_HEADERS = frozenset({
     "if-modified-since",
     "range",
 })
+PUBLIC_HEADER_LENGTH = 256
 UNREACHABLE = frozenset({"egress_refused", "egress_failed"})
 PATH = re.compile(r"^/(?!/)[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$")
 
@@ -95,7 +96,10 @@ def isolated_transport(transport: T) -> T | None:
     isolated = getattr(transport, "isolated", None)
     if not callable(isolated):
         return None
-    fetcher = isolated()
+    try:
+        fetcher = isolated()
+    except Exception:
+        return None
     return fetcher if _public_only(fetcher) else None
 
 

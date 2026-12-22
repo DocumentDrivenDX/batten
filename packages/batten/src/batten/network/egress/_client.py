@@ -18,6 +18,7 @@ from batten.secrets import Secrets, SecretsError
 
 from ._public import (
     PATH,
+    PUBLIC_HEADER_LENGTH,
     PUBLIC_HEADERS,
     UNREACHABLE,
     FetchRate,
@@ -46,7 +47,12 @@ class RawResponse:
 
 
 class Transport(Protocol):
-    """Sends one request over TLS to `host` port 443 and never follows redirects."""
+    """Sends one request over TLS to `host` port 443 and never follows redirects.
+
+    To serve the public-fetch connection a transport also has `isolated()`, returning the
+    transport public fetches use: its own pools, and an `address_policy` whose `check`
+    refuses every kind of private answer. Without it, or when it raises, that connection is
+    `capability_unavailable` at admission."""
 
     async def send(
         self,
@@ -317,6 +323,7 @@ class Connection:
                 HEADER_NAME.fullmatch(key) is None
                 or key.lower() in FORBIDDEN_HEADERS
                 or (self._spec.public and key.lower() not in PUBLIC_HEADERS)
+                or (self._spec.public and len(value) > PUBLIC_HEADER_LENGTH)
                 or "\r" in value
                 or "\n" in value
             ):
