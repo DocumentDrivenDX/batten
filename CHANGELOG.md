@@ -60,6 +60,14 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
   host loop for up to two minutes (CONTRACT-020 rule 2). It now bisects the
   timeline between the last firing and now; `none` is unchanged.
 - Security hardening.
+- `batten.mcp` (CONTRACT-039, new wheel `novirhyza-batten-mcp`): an application
+  can offer declared operations as MCP tools to an outside agent acting as the
+  signed-in person, over stdio or streamable HTTP, from a tool catalog declared
+  apart from any agent. The official MCP SDK serves the protocol, revision
+  2026-07-28 only. A catalog may not name a person-only operation. Every call
+  goes through the host's checks and audit like a browser call. Audit
+  frames now carry `via` (`mcp` or `tether`) and, for MCP, the client's
+  declared name. No host serves it yet.
 
 ### Upgrading and packaging
 

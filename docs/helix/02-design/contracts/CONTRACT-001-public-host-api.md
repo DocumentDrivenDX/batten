@@ -233,7 +233,9 @@ frame. What the host knows beyond those arguments travels in a context variable
   session, such as creating one, is not described. The frames of the operation a tool invokes
   are the host's own and carry that operation's slots.
 - *Frame fields.* An audit frame carries `at_ns`, and `code`, `attributes`, `omitted`,
-  `trace_id` and `span_id` when known. A refused call has its `code` and a span. The
+  `trace_id`, `span_id`, `via` and `client` when known. `via` names the surface a call came
+  through (`mcp`, `tether`) and `client` the name an MCP client declared; both are facts the
+  surface sets with `batten.contracts.surfaced`, and `client` is never identity (CONTRACT-039). A refused call has its `code` and a span. The
   `started` frame is written before the span opens, so it has no `span_id`; `invocation`
   joins it to the rest.
 - *Incoming trace.* One valid version 00 W3C `traceparent` header on an admitted request

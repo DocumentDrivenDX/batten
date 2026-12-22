@@ -171,7 +171,7 @@ ROOTS = {
     ),
     "app.approval": ("contracts", "runtime", "tables", "asgi", "hosting.local"),
     "app.embedded": ("hosting.databricks",),
-    "mcp": ("contracts",),
+    "mcp": ("contracts", "agent", "model"),
     "presence": ("contracts",),
     "secrets": (),
     "ontology": ("contracts",),
@@ -290,7 +290,7 @@ VENDORS = {
         "tether",
     },
     "app.embedded": {"starlette"},
-    "mcp": {"mcp"},
+    "mcp": {"mcp", "mcp_types", "starlette"},
     "presence": {"webauthn", "starlette"},
     "realtime.sse": {"starlette"},
 }
