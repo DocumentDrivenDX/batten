@@ -189,8 +189,8 @@ then check that the platform accepts `SECURITY DEFINER` functions in `plpgsql` w
 which roles the platform's event triggers grant on the key table, and whether the installer can revoke
 them; that the runtime login, the person role and the batch role cannot read the key; that the person role
 can read its own backend's `virtualxid` lock in `pg_locks`; that the fixed examples verify and every bad
-value is refused; and that a rule calling the functions keeps one verification per query. Nothing is run on
-a workspace until the owner answers question 6. It answers UMF's question about managed services early,
+value is refused; and that a rule calling the functions keeps one verification per query. The owner allowed
+it on the dev workspace on 2026-12-21 (question 6), on one scratch project that is deleted afterwards. It answers UMF's question about managed services early,
 and its findings go into slice 1 here and UMF's slice 2.
 
 Slices 1 to 6 meet section 1 for models without group rules. Slice 7 is needed only by an application
@@ -225,9 +225,13 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
 3. **Must removal from a workspace group act at the next call, or is SD-022's 60 seconds enough?**
    Answered by the owner on 2026-12-21: 60 seconds for workspace groups, the very next call for everything
    the host records itself (the roster and invitations).
-4. **May the host hold the signing key in its own process?** Recommended: yes, for now. A separate signer
-   hides the key but still signs whatever the host asks.
-5. **Will the owner tag a UMF release after UMF's slice 4, and a Weft release for slice 7?** Batten cannot
-   use unreleased UMF. Recommended: one UMF release after slice 4, a pre-release tag being enough.
-6. **May the early check (5.1) and slice 6 run on the dev workspace?** Recommended: yes, on a scratch
-   Lakebase project, as SD-031 6.1 did.
+4. **May the host hold the signing key in its own process?** Answered by the owner on 2026-12-21: yes. The
+   host loads it from the secret store at start. A separate signing service can come later without changing
+   rows.
+5. **Will the owner tag a UMF release after UMF's slice 4, and a Weft release for slice 7?** Answered by the
+   owner on 2026-12-21: one UMF pre-release after UMF's slice 4 is merged and reviewed, and the owner is asked
+   again with the review's result before any tag. Weft only when an application needs group rules.
+6. **May the early check (5.1) and slice 6 run on the dev workspace?** Answered by the owner on 2026-12-21:
+   yes, on a scratch Lakebase project that is deleted afterwards.
+7. **UMF's question 1, answered by the owner on 2026-12-21:** a signed value works only in the one
+   transaction it was made for.
