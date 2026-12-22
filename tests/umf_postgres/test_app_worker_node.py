@@ -93,7 +93,7 @@ def test_an_old_node_is_refused_even_with_the_opt_in(
 
 
 def test_a_comma_in_a_path_is_refused(tmp_path: Path) -> None:
-    app = provider(tmp_path / "bundle")
+    app = provider(tmp_path / "bundle", allow_ungated_network=True)
     app.source = tmp_path / "a,b.json"
     with pytest.raises(ValueError, match="comma"):
         app._argv()
