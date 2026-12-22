@@ -1109,5 +1109,28 @@
     "Kind",
     "check_operations",
     "parse_entitlements"
+  ],
+  "batten.invitations": [
+    "Admission",
+    "Created",
+    "Invitation",
+    "InvitationError",
+    "Join",
+    "Joined",
+    "PERSON_PREFIX",
+    "Person",
+    "Request",
+    "RoleRule",
+    "Rules",
+    "Scope",
+    "Store",
+    "decide",
+    "hash_secret",
+    "mint_person_id",
+    "parse_token",
+    "plan"
+  ],
+  "batten.invitations.memory": [
+    "MemoryStore"
   ]
 }

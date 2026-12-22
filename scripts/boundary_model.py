@@ -48,6 +48,8 @@ ROOTS = {
     ),
     "directory": ("contracts",),
     "directory.memory": ("contracts", "directory"),
+    "invitations": (),
+    "invitations.memory": ("invitations",),
     "permissions": ("contracts",),
     "permissions.sqlite": ("permissions",),
     "services": ("contracts",),

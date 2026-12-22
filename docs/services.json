@@ -403,6 +403,27 @@
       ]
     },
     {
+      "id": "invitations",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.invitations",
+        "batten.invitations.memory"
+      ],
+      "summary": "Portable invitation rules and store: who may invite into which declared role and resource, a link whose secret is kept only as a hash, single-use and shared links with an expiry and a use limit, joining as one decision with a permanent host-minted person id, revocation, removal, an in-memory store and a conformance suite every store must pass.",
+      "contract": null,
+      "guide": null,
+      "tests": [
+        "tests/invitations"
+      ],
+      "gaps": [
+        "No host serves it yet: no join route, gate, audit rows, PostgreSQL store or declarations; the design is SD-034 (proposed)",
+        "No contract text yet; CONTRACT-001 and CONTRACT-035 change with the slices that build the host part",
+        "No developer guide"
+      ]
+    },
+    {
       "id": "graph",
       "status": "shipped",
       "kind": "module",
