@@ -272,7 +272,8 @@ async def test_a_changed_executable_or_asset_is_refused(script, tmp_path):
 
 
 async def test_the_process_group_is_killed_when_the_program_exits(script):
-    tool = make(script, LocalRunner(), limits=Limits(wall_clock_ms=10_000)).tool("t")
+    runner = LocalRunner(Isolation("none"))
+    tool = make(script, runner, limits=Limits(wall_clock_ms=10_000)).tool("t")
     started = time.monotonic()
     ran = await tool.run(["child"])
     assert time.monotonic() - started < 5
