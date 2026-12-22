@@ -280,3 +280,5 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
     operator names `databricks_superuser` in `identityKeyReaders`. Other managed services are not checked.
 11. **UMF's question 6, answered by the owner on 2026-12-22:** the host signs the in-app roles; the
     database maps no group to a role.
+12. **UMF's question 7, answered by the owner on 2026-12-22:** a signed value is valid for 60 seconds by
+    default and never above 300; an operator cannot raise the limit.
