@@ -30,311 +30,349 @@ ddx:
 
 # SD-034: People who are not workspace users, admitted by invitation
 
-**Status**: Proposed. Nothing in it is built. It has five questions for the owner (section 9), and
-slices 4 onward wait for their answers. Batten is read at `501e4d8b`. Its UMF tables part waits for
-the shared database role with a signed person, which the owner paused on 2026-12-18 and has since
-agreed to resume; that is a separate design and is not repeated here.
+**Status**: Proposed. Slice 2 is in [#234](https://github.com/DocumentDrivenDX/batten/pull/234). The rest
+is not built. It keeps two ways of hosting open, because the choice between them is not made yet:
+
+- **(a) A Databricks App**, where the platform signs everybody in and outside people must be users of the
+  Databricks account;
+- **(b) A batten host outside Databricks Apps**, where batten verifies sign-ins from identity providers the
+  operator registers. That host and its sign-in are separate requests, not part of this design.
+
+Everything that does not depend on the choice is designed once (section 5) and can be built now. Batten is read at
+`501e4d8b`. The part about UMF tables waits for the shared database role with a signed person, designed in SD-035
+([#232](https://github.com/DocumentDrivenDX/batten/pull/232)).
 
 ## 1. The question
 
-Some applications serve people outside the platform's directory: people at another organization
-who join by invitation, people who join through a link shared with them, and people who sign in
-with their own organization's identity provider. Today batten admits only the people an approved
-environment lists, and on Databricks also the members of a workspace group the operator marks with
-`admit` (SD-022). Both are workspace users.
+Some applications serve people outside the platform's directory:
 
-This design adds a third way in, next to those two: **an invitation**, created by an operation the
-application authorizes, and used by the person it names. They then pass the same gate, roles,
-entitlements and audit as everybody else.
+- people at another organization who join by invitation;
+- people who join through a link shared with them;
+- people who sign in with their own organization's identity provider.
 
-## 2. What the platform allows
+Today batten admits only the people an approved environment lists, and on Databricks also the members of a
+workspace group the operator marks with `admit` (SD-022). Both are workspace users.
 
-This decides the shape of the design, so it comes first. From the Databricks documentation on app
-permissions and app authorization, read on 2026-12-21:
+This design adds a third way in: **an invitation**. An operation the application authorizes creates it, and the
+person it names uses it. They then pass the same gate, roles, entitlements and audit as everybody else.
 
-- "You can't make Databricks apps public. Anonymous access and bypassing single sign-on (SSO) are
-  not supported."
+## 2. What each way of hosting allows
+
+### 2.1 (a) A Databricks App
+
+From the Databricks documentation, read on 2026-12-21:
+
+- "You can't make Databricks apps public. Anonymous access and bypassing single sign-on (SSO) are not supported."
   ([permissions](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/permissions))
-- Users of the Databricks account who have no access to any workspace can be granted `CAN USE` on
-  an app. For outside collaborators the documentation suggests identity federation with SCIM and
-  just-in-time provisioning, "to onboard users through your identity provider without granting full
-  workspace access". Users provisioned that way "must still authenticate through your
-  organization's identity provider".
-  ([permissions](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/permissions))
-- The app gets the signed-in person in `X-Forwarded-Email` and `X-Forwarded-User`, and a token
-  only under user authorization, which is in preview and needs a scope the person consents to.
-  ([auth](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/auth),
-  [headers](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/http-headers))
+- Users of the Databricks account with no access to any workspace can be granted `CAN USE` on an app. For outside
+  collaborators the page points to identity federation with SCIM and just-in-time provisioning, which creates the
+  account user at their first sign-in through the account's single sign-on
+  ([JIT](https://docs.databricks.com/aws/en/security/auth/jit)).
+- "Access depends on the workspace authentication policy. For example, if PrivateLink is enabled, Databricks might
+  fall back to workspace-level authentication. In this case, access is blocked for users who connect through the
+  Databricks public endpoint." (same page)
+- Where the account has single sign-on, every user signs in through it, and one configuration serves the account
+  ([SSO](https://docs.databricks.com/aws/en/security/auth/single-sign-on/)). Without it, Databricks offers its
+  own one-time passcode by email, and Google or Microsoft accounts, but only to people who are already account users
+  ([email sign-in](https://docs.databricks.com/aws/en/security/auth/email-login)).
+- The app gets the person in `X-Forwarded-Email` and `X-Forwarded-User`, "the user identifier provided by the IdP"
+  ([headers](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/http-headers)), and a token only with
+  user authorization ([auth](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/auth)).
 
 So, on a Databricks App:
 
-1. **Batten cannot run its own sign-in.** Every request reaches the App through the platform's
-   proxy, already signed in through the account's identity provider. An emailed one-time link or
-   an OIDC provider of another organization cannot replace that step.
-2. **A person who is not a workspace user can still use the App,** if they are a user of the
-   Databricks account. That is the only kind of outside person a Databricks App can serve.
-3. **How someone becomes an account user is outside batten:** the account's identity provider, and
-   whoever manages it, decide. With just-in-time provisioning it needs no Databricks administrator
-   per person, but the person must be able to sign in to that identity provider, for example as a
-   guest of it.
-4. **Such a person has no use for a workspace token.** They can reach no workspace data, and the
-   documentation does not say whether they get a token at all.
+1. **Batten cannot run its own sign-in.** Every request reaches the App through the platform's proxy, already
+   signed in. Databricks' own emailed passcode is not a substitute: it signs in only people who are already account
+   users, and with single sign-on it is not offered.
+2. **An outside person must be a user of the Databricks account.** They need no workspace access.
+3. **How they become one is outside batten.** With single sign-on and just-in-time provisioning no Databricks
+   administrator acts per person, but somebody must let them sign in to the account's identity provider, for
+   example as a guest of it.
+4. **Somebody must let them use the App.** With "Only people with access can use", each invited person is stopped
+   by Databricks before batten sees the link, and adding each one is a step per person. The workable setting is
+   "Anyone in my organization can use" (the `All account users` group), or one group the identity provider fills.
+   That brings every account user to batten's gate, which refuses anybody the roster, a group or an invitation does
+   not admit.
+5. **A workspace with PrivateLink may block account users with no workspace access** altogether.
+6. **Removing a person in batten leaves the account user and the guest in place.** Offboarding there is outside
+   batten.
 
-Batten's own sign-in, by an emailed link or a registered OIDC provider, is therefore possible only on
-a host that is not behind the Apps proxy. The local development host is one, and it is loopback
-only. Whether a deployed host outside the proxy is wanted is question 2.
+**The need is only partly met this way:**
+
+| Need | On a Databricks App |
+| --- | --- |
+| Client people who join by invitation | Met, once each is a guest of the account's identity provider, and so an account user |
+| Members who join by an emailed link | The link admits; it does not sign anybody in. Each member must also be a guest first. For a large or open membership that is the real cost, and batten cannot remove it |
+| People from a client's own identity provider | Met only if the account's identity provider federates with the client's, as guests or across tenants. Batten registers nothing |
+
+### 2.2 (b) A host outside Databricks Apps
+
+A separate study recommends running the application's batten host on a container platform, with outside people
+signing in through an external tenant of an identity provider, and firm staff through the workforce tenant. That
+needs batten work that is not in this design:
+
+- a standalone host that does not rely on the Apps proxy;
+- a sign-in verifier for several operator-registered OIDC issuers, with a host session;
+- a delegated workspace token for staff;
+- admission of self-registered people with no invitation, and account deletion.
+
+On such a host the identity provider sends any emailed passcode, and a client's own identity provider is
+federated in the external tenant. Batten builds no emailed link of its own. What this design adds there is the
+invitation on top of the verified sign-in: it is the same as on Databricks except for who the person is when they
+arrive (5.4).
 
 ## 3. What exists today
 
 Paths are in `packages/batten-local/src/batten/hosting/databricks/`.
 
-- **The roster** (`identity.py`, `ForwardedPeople`): the forwarded email and user id must match an
-  entry of the approved environment. Roles come from the entry, and from `groupRoles` in `token`
-  verification.
-- **Admission by group** (`identity.py`, `_admission.py`; SD-022): somebody off the roster is
-  admitted while the workspace's SCIM `Me`, read with their own token, puts them in an admitting
-  group. The login is pinned to the workspace user id in the stores schema (component `identity`),
-  each admission writes `identity:admitted`, and refusals are one uniform `403` with the reason in
-  the audit record only. `Me` needs a token that the workspace accepts, which an account user with
-  no workspace access may not have.
-- **What outlives a request asks again** (SD-022 slices 3 and 4): an agent turn at each gate, and
-  a stream at each event and each 15-second heartbeat, call `still_admitted`.
-- **UMF tables** give each person a database role. The operator adds one with
-  `tables-migrate --add-person` (SD-033), keyed by workspace user id, and the host learns of it at
-  its next start.
-- **Entitlements** (CONTRACT-035) are UMF records the application writes through its own
-  operations. A person with no allow row is refused `not_entitled`.
-- **`batten.notify`** sends email through operator-approved channels.
+- **The roster** (`identity.py`, `ForwardedPeople`): the forwarded email and user id must match an entry of the
+  approved environment.
+- **Admission by group** (`identity.py`, `_admission.py`; SD-022): somebody off the roster is admitted while the
+  workspace's SCIM `Me`, read with their own token, puts them in an admitting group. The login is pinned to the
+  workspace user id in the stores schema (component `identity`), each admission writes `identity:admitted`, and
+  refusals are one uniform `403` with the reason in the audit record only.
+- **What outlives a request asks again** (SD-022 slices 3 and 4): an agent turn at each gate, and a stream at each
+  event and each 15-second heartbeat, call `still_admitted`.
+- **UMF tables** give each person a database role. The operator adds one with `tables-migrate --add-person`
+  (SD-033), keyed by workspace user id, and the host learns of it at its next start.
+- **Entitlements** (CONTRACT-035) are UMF records the application writes through its own operations. A person with
+  no allow row is refused `not_entitled`.
 
 ## 4. What any answer must keep
 
 1. Deny by default. No invitation, no admission.
 2. The roster and the admitting groups work as today, and win over an invitation.
-3. An admitted person passes the same `Identity.check`, CONTRACT-035 decision and audit as any
-   other. A refusal looks the same to them.
-4. Two people never share a subject. A person who comes back is the same person only when the
-   platform's stable id for them is the same.
-5. Removing a person or revoking an invitation acts at the next call, and ends streams and agent
-   turns as group removal does.
+3. An admitted person passes the same `Identity.check`, CONTRACT-035 decision and audit as anybody else. A refusal
+   looks the same to them.
+4. Each person has one permanent id, never reused and never their address. Workspace people keep their workspace
+   user id; invited people get an id the host makes, with a prefix no platform id has (the owner's decision).
+5. Removing a person or revoking an invitation acts at the next call, and ends streams and agent turns as group
+   removal does.
 6. An application's code cannot admit somebody the release and the operator did not allow it to.
 
-## 5. The design
+## 5. Common to both ways
 
 ### 5.1 Invitations
 
-An invitation is a host record, not an application record. It holds:
+An invitation is a host record, not an application record:
 
 | Field | Holds |
 | --- | --- |
 | `id` | Random, 128 bits. It appears in the audit record |
 | `secret_hash` | SHA-256 of the 256-bit secret in the link. The secret itself is never stored |
-| `inviter` | The subject and user id of the person whose operation created it |
-| `email` | The address it is for, or none for a multiple-use invitation |
+| `inviter` | The person whose operation created it |
+| `email` | The address it is for, or none for a shared link |
 | `role` | One role the release declares invitable (5.3) |
 | `scope` | One resource, `{kind, id}`, of a kind the release declares (CONTRACT-035) |
-| `fields` | Names of the fields the release declares for this role, which the person gives when they join |
-| `uses` | `single`, or `multiple` with a limit |
+| `fields` | The fields the release declares for this role, which the person gives when they join |
+| `limit` | 1 for an address, or the use limit of a shared link |
 | `expires_at` | Required. At most the operator's ceiling |
 | `revoked_at` | Set by revocation, never cleared |
 
-The link is `<app origin>/_batten/join/<id>.<secret>`. The secret is compared in constant time
-against its hash.
+The link is `<app origin>/_batten/join/<id>.<secret>`. The secret is compared in constant time against its hash.
 
 ### 5.2 Joining
 
-The person opens the link. On Databricks the proxy has already signed them in, so the host knows
-their forwarded email and user id. The host then, in one transaction in the stores schema:
+The person opens the link, signed in as the host requires (5.4). The host then, in one step of its store:
 
-1. finds the invitation by id and checks the secret, the expiry, revocation and remaining uses;
-2. for an invitation with an `email`, checks that the signed-in email equals it, compared after
-   lowercasing the whole address;
-3. refuses a person on the roster (they already have their roles), and a login that is pinned to
-   another user id (SD-022);
-4. pins the login to the user id, as SD-022 does, so a later holder of the same login is another
-   person;
-5. writes the admission row (5.5) and counts the use;
-6. writes the required audit row `identity:admitted` with the invitation id and the role. If it
-   cannot be written, nothing commits and the person is refused.
+1. finds the invitation and checks the secret; a wrong secret looks like no invitation;
+2. refuses a person the roster or an admitting group admits (5.6);
+3. refuses another platform user id on a subject that already has admissions;
+4. if this person already joined by this invitation and was not removed, lets them in again; if they were
+   removed, refuses;
+5. checks revocation, expiry, the address (compared after lowercasing the whole address) and the remaining uses;
+6. checks the given fields against the declared ones;
+7. records the admission, with the person's permanent id: the one from their earlier admissions, or a new one.
 
-Then the host runs the application's declared `joined` hook as the batch actor, with the person,
-the role, the scope and the given fields. That hook writes the CONTRACT-035 allow row for the scope,
-so entitlements stay in the application's records, as today. Until it has, the person passes the
-gate and is refused `not_entitled`. A failed hook is retried at the person's next call.
+Then it writes the required audit row `identity:admitted` with the invitation id and the role. If that row cannot be
+written, the person is refused. After that the host runs the application's declared `joined` hook as the batch
+actor, with the person, the role, the scope and the given fields. That hook writes the CONTRACT-035 allow row for the
+scope, with a named action and not `*`, so entitlements stay in the application's records. Until it has, the person
+passes the gate and is refused `not_entitled`. A failed hook is retried at the person's next call.
 
-A refusal is the uniform `403`. The reason (`invitation_unknown`, `invitation_expired`,
-`invitation_used`, `invitation_revoked`, `email_mismatch`, `on_roster`, `mismatch`,
-`audit_unavailable`) goes to the audit record only, as SD-022 limits it.
-
-**A second use of a single-use invitation** by the same person is not an error: they are already
-admitted, and the link takes them in. By anybody else it is `invitation_used`.
+A refusal is the uniform `403`. The reason goes to the audit record only, as SD-022 limits it:
+`invitation_unknown`, `on_roster`, `mismatch`, `removed`, `invitation_revoked`, `invitation_expired`,
+`email_mismatch`, `invitation_used`, `fields_invalid`, `audit_unavailable`.
 
 ### 5.3 What the release declares and the operator allows
 
 The release declares, under its authorization:
 
-- `invitable`: the roles an invitation may give, each with the roles that may invite into it and
-  the resource kinds it may be scoped to, and whether a multiple-use invitation may give it;
-- `joinFields`: per role, the fields a person gives when they join (name and type, at most a few);
+- `invitable`: the roles an invitation may give, each with the roles that may invite into it, the resource kinds it
+  may be scoped to, and whether a shared link may give it;
+- `joinFields`: per role, the fields a person gives when they join;
 - the `joined` hook.
 
 The operator allows it in the approved environment with `access.invitations`:
-`{"enabled": true, "maxLifetimeDays": 30, "maxUses": 200}`. Without it no invitation is created or
-honoured, and nothing new is read. The start is refused with `access.invitations` and without
-`audit` and `identity` in the stores binding, as for admission by group.
+`{"enabled": true, "maxLifetimeDays": 30, "maxUses": 200}`. Without it no invitation is created or honoured, and
+nothing new is read. The start is refused with `access.invitations` and without `audit` and `identity` in the stores
+binding, as for admission by group.
 
-An application's operation creates an invitation through `context.invitations.create(...)`, which
-refuses a role the caller may not invite into, a scope kind the role is not declared for, a lifetime
-over the ceiling, and a caller who is not entitled to the scope (CONTRACT-035, action `invite`). It
-returns the link once. The application sends it, for example with `batten.notify`, or shows it.
-`context.invitations.revoke(id)` and `list(scope)` complete it. Each writes an audit row.
+An application's operation creates an invitation through `context.invitations.create(...)`. It refuses a role the
+caller may not invite into, a scope kind the role is not declared for, a lifetime or use count over the ceiling, and
+a caller who is not entitled to the scope (CONTRACT-035, action `invite`). It returns the link once. The application
+sends it, for example with `batten.notify`, or shows it. `revoke(id)` and `list(scope)` complete it, and each writes
+an audit row.
 
 ### 5.4 Who the person is
 
-On Databricks an invited person is a user of the account. Their subject is `user:<email>` and their
-key is `account-user:<user id>`, so their form is the roster's and a workspace group's, and the
-user id keeps them apart: the platform never gives two people one user id. A workspace user who
-opens an invitation is admitted by it like anybody else, unless the roster has them.
+The store never decides who somebody is. The host gives it a subject, the platform's stable user id and the address
+the sign-in vouched for, and the store keys admissions by them. Then:
 
-They are admitted on the forwarded headers and the pin, not on `Me`. `Me` with the token of a
-person who has no workspace access is not known to answer; slice 9 checks it.
-
-On a host with batten's own sign-in (question 2), the subject would be `person:<id>`, an id the host
-makes at first sign-in, with the email address or the OIDC issuer and subject bound to it. That
-prefix is never `user:`, so it cannot collide with a workspace person.
+- **The permanent id** of an invited person is `invited:<32 hex>`, made at their first admission and carried by every
+  later one. It is the id the host signs for them in the shared database role (SD-035), and the subject of their
+  `owner` rows.
+- **On a Databricks App** the subject is `user:<email>` and the user id is `X-Forwarded-User`. Whether that is a
+  stable id of the form the pin holds for an account user with no workspace access, and whether a guest's forwarded
+  email equals the invited address, is not known; slice 3a checks both before the door is built.
+- **On a host outside Apps** the subject and the user id are the verified issuer and subject, never the address.
+  That host's sign-in design says how they are written.
 
 ### 5.5 What the host keeps
 
-Three tables in the stores schema, component `identity`, beside SD-022's pins:
+Two tables in the stores schema, component `identity`, beside SD-022's pins:
 
 - `invitations`, as in 5.1;
-- `admitted`: subject, user id, role, scope, invitation id, joined at, removed at;
-- `invitation_uses`: invitation id, subject, at. It lets a multiple-use invitation be counted and
-  audited.
+- `admitted`: permanent id, subject, user id, role, scope, given fields, invitation id, joined at, removed at.
 
-The App's login may insert rows and set `revoked_at` and `removed_at` once. It cannot delete rows or
-clear those columns.
+The App's login may insert rows and set `revoked_at` and `removed_at` once. It cannot delete rows or clear those
+columns.
 
 ### 5.6 The gate
 
-`DatabricksPersonIdentities` gains the invited door after the roster and the admitting groups:
+The doors are asked in order: the roster, the admitting groups, then invitations.
 
-- a person off the roster, in no admitting group, whose `(subject, user id)` has an `admitted` row
-  that is not removed, is admitted with that row's role;
-- the host reads the row at most every 60 seconds per person, the same window as `Me`, and
-  `still_admitted` uses the same read, so removal reaches streams and turns as group removal does;
-- a row that cannot be read refuses that person only (`admitted_unavailable`).
-
-`context.person(subject)` in a job answers for invited people from the same table.
+- **A person the roster or an admitting group admits is a workspace person.** They keep their workspace user id and
+  their roles, and an invitation is refused for them at joining (`on_roster`). The inviter grants them the scope with
+  an allow row instead. That keeps one key per person at any time.
+- **An invited person who later comes onto the roster or into an admitting group** would otherwise get their
+  workspace user id, and lose the rows they own under their invited id. As proposed (question 5), the host does not
+  start while a roster login has live invited admissions, and the group door refuses such a person
+  (`invited_person`), until the operator removes those admissions.
+- **Somebody else** with live admissions is admitted with the union of their admissions' roles. Roles are global in
+  `Identity.check`; "only the invited role on the invited resource" is kept by the allow rows the `joined` hook
+  writes for each scope.
+- The host reads the person's admissions at most every 60 seconds, the same window as `Me`, and `still_admitted`
+  uses the same read, so removal reaches streams and turns as group removal does. A read that fails refuses that
+  person only (`admitted_unavailable`).
+- `context.person(subject)` in a job answers for invited people from the same table.
 
 ### 5.7 Removal
 
-`context.invitations.remove(subject, scope)` sets `removed_at` and writes `identity:removed`. The
-person is refused at their next call, and within 60 seconds on every instance. An open stream ends at
-its next heartbeat, and an agent turn at its next gate. Revoking an invitation stops new joins and
-leaves the people who joined admitted, unless they are removed too.
+`context.invitations.remove(person, scope)` sets `removed_at` on their live admissions to that scope and writes
+`identity:removed`. The person loses the role at their next call, and within 60 seconds on every instance; with no
+live admission left they are refused. An open stream ends at its next heartbeat, and an agent turn at its next gate.
+Revoking an invitation stops new joins and leaves the people who joined admitted, unless they are removed too.
 
 ### 5.8 No workspace token
 
-An invited person never acts with a workspace token, even where the platform forwards one: governed
-data and model calls "as the person" are refused `no_platform_token`, before any call. An agent they
-start must use a model alias the operator marks for this, which is a separate design.
+An invited person never acts with a workspace token, even where the platform forwards one: governed data and model
+calls "as the person" are refused `no_platform_token`, before any call. An agent they start must use a model alias
+the operator marks for this, which is a separate request.
 
 ### 5.9 UMF tables
 
-An invited person needs to read and write UMF rows on their first call. The per-person database
-roles cannot give them that without the operator (SD-033), and SD-033 keys on workspace user ids.
-So:
-
-- **until the shared role with a signed person is built**, the host refuses to start with
-  `access.invitations` and UMF tables;
-- **after it**, the signed person is the invited person's subject and user id, as for anybody else,
-  and nothing here changes.
+An invited person needs to read and write UMF rows on their first call. The per-person database roles cannot give
+them that without the operator (SD-033), which keys on workspace user ids. So until the shared role with a signed
+person (SD-035) is built, the host refuses to start with `access.invitations` and UMF tables. After it, the signed
+person is the invited person's permanent id, and nothing here changes.
 
 ### 5.10 The local host
 
-The local host's people are development identities fixed at `init`. It gains fixture outside
-people, marked as not workspace users, who can open invitation links over loopback through the
-same code (5.2 to 5.7) and the same tables in its PostgreSQL. That is where the browser test runs.
+The local host's people are development identities fixed at `init`. It gains fixture outside people, marked as not
+workspace users, who can open invitation links over loopback through the same code and tables. That is where the
+browser test runs.
 
-### 5.11 Batten's own sign-in
+## 6. What depends on the way of hosting
 
-Only if question 2 is answered yes. In outline: an emailed one-time link (15 minutes, single use,
-hashed, sent through `batten.notify`) and per-organization OIDC providers the operator registers
-(authorization code with PKCE, the issuer and subject as the binding, the email only to match an
-invitation), both ending in a host session cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, a row per
-session so removal acts at the next call). It would need a host that is not behind the Apps proxy,
-and that host does not exist.
+| | (a) Databricks App | (b) Host outside Apps |
+| --- | --- | --- |
+| Sign-in | The platform's proxy | Batten's verifier for registered issuers (separate request) |
+| Who can be invited | Account users only (2.1) | Anybody an operator-registered issuer verifies |
+| Subject and user id | `user:<email>` and `X-Forwarded-User` | The issuer and its subject |
+| Operator step | `CAN USE` for all account users or one group; guests in the identity provider | Registering the issuers |
+| Unknown to check first | The forwarded id and email of a guest (slice 3a) | Covered by that host's own design |
+| Removal outside batten | The guest and the account user | The account in the external tenant |
 
-## 6. Dependencies
+## 7. Dependencies
 
 | On | For | State |
 | --- | --- | --- |
-| The shared database role with a signed person (UMF and batten) | Invited people with UMF tables (5.9) | UMF slice 1 merged; UMF slices 2 to 5 and 7, a UMF release, then batten's part |
-| The account's identity provider | Outside people becoming account users on Databricks | Outside batten (question 1) |
+| The shared database role with a signed person, SD-035 ([#232](https://github.com/DocumentDrivenDX/batten/pull/232)), and UMF's slices behind it | Invited people with UMF tables (5.9) | Being designed; UMF slice 1 merged, UMF slices 2 to 5 and 7 and a UMF release to come |
+| (a) The account's identity provider and `CAN USE` | Outside people on a Databricks App | Outside batten (question 1) |
+| (b) A standalone host and a verifier for registered issuers | Outside people on a host outside Apps | Separate requests, not estimated here |
 | A model alias for people with no token | Agents started by invited people | A separate request |
-| The Databricks identity directory provider | Names instead of ids for invited people | On the roadmap; not needed to join |
 
-UMF itself needs no change for this design. What it needs from UMF comes through the shared role:
-`owner` rules compare the signed person, and `via` and `related` compose as CONTRACT-087 of UMF
-says. The `memberOf` and `memberOfRole` rules come in a later UMF slice than `owner`, so an
-application whose rows are shared by group waits for that slice.
+UMF itself needs no change for this design. What it needs from UMF comes through the shared role.
 
-## 7. Slices
+## 8. Slices
 
-Estimates are working days for one engineer, including tests and review rounds.
+Working days for one engineer, including tests and review rounds.
 
-| # | Slice | Needs | Days |
-| --- | --- | --- | --- |
-| 1 | This record | — | 1 |
-| 2 | Invitation rules and store port, portable: the records, creation limits, joining as a pure decision, revocation, removal, an in-memory store and a conformance suite | — | 3 |
-| 3 | The PostgreSQL store in the stores binding, with the App's login unable to delete or clear | 2 | 2 |
-| 4 | Declarations and `context.invitations`: `invitable`, `joinFields`, the `joined` hook, `access.invitations`, the audit rows | 2, questions 3 and 4 | 4 |
-| 5 | The invited door on the Databricks host: the join route, the gate, `still_admitted`, `context.person`, the refusals | 3, 4, question 1 | 4 |
-| 6 | Removal ending streams and turns; `no_platform_token` | 5 | 2 |
-| 7 | The local host: fixture outside people, the join route, a browser test | 3, 4 | 3 |
-| 8 | Invited people with UMF tables: lift the refusal of 5.9 | 5, the shared role | 2 |
-| 9 | A workspace run with an account user who has no workspace access: the forwarded headers and user id they arrive with, whether `Me` answers, joining, removal | 5, 6, a test account user | 2 |
-| | **Total** | | **23** |
-| 10 | Batten's own sign-in: emailed link and sessions | question 2 | 5 |
-| 11 | Per-organization OIDC providers | 10 | 5 |
+| # | Slice | Way | Needs | Days |
+| --- | --- | --- | --- | --- |
+| 1 | This record | both | — | 1 |
+| 2 | Invitation rules and store port, portable, with an in-memory store and a conformance suite (#234) | both | — | 3 |
+| 3 | The PostgreSQL store in the stores binding; the App's login cannot delete or clear | both | 2 | 2 |
+| 3a | A half-day probe on the dev workspace with a guest of the identity provider: the forwarded id and email, whether `Me` answers, the `CAN USE` setting | (a) | a test guest and account user | 1 |
+| 4 | Declarations and `context.invitations`: `invitable`, `joinFields`, the `joined` hook, `access.invitations`, audit rows, contract text | both | 2, questions 2 and 3 | 5 |
+| 5a | The invited door on the Databricks host: the join route, the gate, `still_admitted`, `context.person` | (a) | 3, 3a, 4, question 1 | 4 |
+| 5b | The invited door on a host outside Apps, over its verified sign-in | (b) | 3, 4, that host and its verifier | 3 |
+| 6 | Removal ending streams and turns; `no_platform_token` | both | 5a or 5b | 2 |
+| 7 | The local host: fixture outside people, the join route, a browser test | both | 3, 4 | 3 |
+| 8 | Invited people with UMF tables: lift the refusal of 5.9 | both | 5a or 5b, SD-035 built | 2 |
+| 9 | A workspace run of joining and removal with a guest | (a) | 5a, 6 | 2 |
 
-With 20 percent for what is not known yet, about 28 days, and 40 with slices 10 and 11. Slices 2 and 3
-need no owner answer. Slices 4 to 7 can follow each other or run in two pairs.
+| Total | Days | With 20 percent |
+| --- | --- | --- |
+| Common (1, 2, 3, 4, 6, 7, 8) | 18 | 22 |
+| Way (a) adds 3a, 5a, 9 | 7 | 8 |
+| Way (b) adds 5b | 3 | 4 |
 
-Contracts change with the slice that builds each part: CONTRACT-001 (who is admitted), CONTRACT-021
-(a job's answer), CONTRACT-024 (`no_platform_token`) and CONTRACT-035 (action `invite`).
+So about 30 days for (a), 26 for (b) and 34 for both. **Not included:** the shared role (SD-035) that slice 8 and any
+use with UMF tables wait for; and, for (b), the host outside Apps and its sign-in verifier, which are separate
+requests and larger than this design. Slices 2 and 3 need no owner answer and stay valid whichever way is chosen.
 
-## 8. Acceptance
+Contracts change with the slice that builds each part: CONTRACT-001 (who is admitted), CONTRACT-021 (a job's answer),
+CONTRACT-024 (`no_platform_token`) and CONTRACT-035 (action `invite`).
 
-- An invited address opens the link, signs in as the platform requires, and holds only the invited
-  role on the invited resource. Another resource is `not_entitled`.
+## 9. Acceptance
+
+- An invited address opens the link, signed in as the host requires, and holds only the invited role on the invited
+  resource. Another resource is `not_entitled`.
 - A second person using a single-use invitation is refused, and the audit says `invitation_used`.
 - A person removed while a stream is open sees it end within one heartbeat.
 - The audit row of each admission carries the invitation id.
-- A person on the roster or in an admitting group is admitted as before, and an invitation changes
-  nothing for them.
+- A person on the roster or in an admitting group is admitted as before, and an invitation is refused for them.
+- One person invited to two resources holds both, with one permanent id.
 - A host with `access.invitations` and UMF tables does not start, until slice 8.
 
-## 9. Questions for the owner
+## 10. Questions for the owner
 
-1. **On Databricks, an outside person must first be a user of the firm's Databricks account.** The
-   App cannot be public and cannot run its own sign-in; everyone signs in through the account's
-   identity provider. An outside person can be one without any workspace access, and with
-   just-in-time provisioning no Databricks administrator acts per person, but somebody must let them
-   sign in to that identity provider, for example by making them a guest of it. Is that acceptable
-   as the way outside people reach a Databricks App? **Recommended: yes**, and ask whoever runs the
-   identity provider whether guests can be invited without a ticket per person. The alternative is a
-   front door outside Databricks, which the separate study of public Apps may or may not allow.
-2. **Should batten build its own sign-in now, by emailed link and by each organization's OIDC
-   provider?** **Recommended: not now.** No host that batten deploys can use it: a Databricks App
-   signs people in itself. Build slices 10 and 11 when a host outside the Apps proxy exists.
-3. **May an application's own operation admit people, by invitation?** SD-031 recommended not, so
-   that a fault in an application is no way past the gate. **Recommended: yes, within limits**: the
-   release declares which roles can be invited and by whom, the operator turns it on per
-   deployment with a ceiling on lifetime and uses, and every invitation and admission is audited.
-4. **May a link that anybody can use (the shared link) admit people?** **Recommended: yes, only for
-   roles the release marks for it, always with an expiry and a use limit**, and each person who joins
-   is audited with the invitation id. On Databricks they must still be account users.
-5. **Should invited people always be treated as having no workspace token, even if the platform
-   forwards one?** **Recommended: yes.** Their access then never depends on workspace rights they
-   might have elsewhere, and the refusal is the same on every host.
+The choice between (a) and (b) is being made separately. The questions that choice settles are marked.
+
+1. **Settled by the hosting choice, if it is (b). Otherwise:** on a Databricks App, an outside person must first be
+   a user of the firm's Databricks account, through the account's identity provider, for example as a guest, and
+   the App must let all account users (or one group the identity provider fills) use it. A workspace with
+   PrivateLink may block such people altogether. Members invited by email and people from a client's own identity
+   provider are met only as guests (2.1). Is that acceptable? **Recommended: yes, if (a) is chosen**, after the
+   probe of slice 3a with a test guest, which the owner or the account administrator supplies.
+2. **May an application's own operation admit people, by invitation?** SD-031 recommended not, so that a fault in an
+   application is no way past the gate. **Recommended: yes, within limits**: the release declares which roles can be
+   invited and by whom, the operator turns it on per deployment with a ceiling on lifetime and uses, and every
+   invitation and admission is audited.
+3. **May a link that anybody can use (the shared link) admit people?** **Recommended: yes, only for roles the release
+   marks for it, always with an expiry and a use limit.** On a Databricks App each person must still be a guest
+   first, so there it saves no onboarding step; on a host outside Apps it admits anybody a registered issuer
+   verifies.
+4. **Should invited people always be treated as having no workspace token, even if the platform forwards one?**
+   **Recommended: yes.** Their access then never depends on workspace rights they might have elsewhere, and the
+   refusal is the same on every host.
+5. **Should an invited person who later comes onto the roster or into an admitting group keep their invited id?**
+   Today the doors would give them their workspace user id, and the rows they own under the invited id would no
+   longer be theirs. **Recommended: refuse to put them on the roster or in an admitting group while they hold live
+   invited admissions**, and have the operator remove those first; rare enough to be a manual step, and it keeps one
+   id per person.
+
+Whether batten should build its own emailed link is no longer a question: on a Databricks App it cannot sign anybody
+in, and on a host outside Apps the identity provider sends the passcodes.
