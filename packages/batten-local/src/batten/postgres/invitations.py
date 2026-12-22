@@ -7,7 +7,9 @@ permanent ids. That transaction is always READ COMMITTED, whatever the database'
 statement after the lock then sees every join committed before it. Under a snapshot taken before
 the lock, as repeatable read takes it, the lock would protect nothing. The join's record is
 written before COMMIT, so a record that fails rolls the admission back; such a join is not
-retried, so the record is not written twice. The runtime role can insert rows and set a revocation or a removal once; it cannot
+retried, so the record is not written twice. A record kept on this source is written on the
+join's own transaction (`ConnectionSource.sharing`), so a join holding the lock never waits
+for a second connection from the pool. The runtime role can insert rows and set a revocation or a removal once; it cannot
 delete a row or change anything else."""
 
 from __future__ import annotations
@@ -214,7 +216,8 @@ class PostgresInvitations:
                     ),
                 )
             if join.recorded is not None:
-                await join.recorded(joined)
+                with self._source.sharing(cur):
+                    await join.recorded(joined)
             return joined
 
         return await self._source.run(work, retry=join.recorded is None)

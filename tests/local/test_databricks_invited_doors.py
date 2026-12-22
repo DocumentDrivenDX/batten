@@ -5,7 +5,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from batten.contracts import Actor, Observations
@@ -13,7 +14,9 @@ from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._invited import ATTEMPTS, InvitationsPlan, InvitedPeople
 from batten.hosting.databricks._join import JOIN_PATH
+from batten.invitations import Join, Person
 from batten.invitations.memory import MemoryStore
+from batten.postgres.invitations import PostgresInvitations
 from test_databricks_admission import ADMITS, ANA, NOBODY, OTHER, WINDOW, Place, deploy
 from test_databricks_groups import GROUP
 from test_databricks_identity import ORIGIN, Log
@@ -199,3 +202,41 @@ async def test_a_join_whose_record_cannot_be_written_keeps_nothing(
     assert (await send(place.app, as_ana(ORIGIN), JOIN_PATH, "POST", body))[0] == 200
     assert len(await place.store.admissions("11")) == 1
     assert (await send(place.app, as_ana()))[0] == 200
+
+
+async def test_a_wrong_secret_is_refused_before_the_door_and_not_counted(
+    deployment: Deployment,
+) -> None:
+    place = Invited(deployment)
+    token = await place.invite(email="ana@example.org")
+    wrong = token.split(".")[0] + "." + "A" * 43
+    for _ in range(2 * ATTEMPTS):
+        body = {"token": wrong}
+        assert (await send(place.app, as_ana(ORIGIN), JOIN_PATH, "POST", body))[
+            0
+        ] == 403
+    assert set(place.rows("identity:refused")) == {"invitation_unknown"}
+    assert place.rows("identity:admitted") == []
+    body = {"token": token}
+    assert (await send(place.app, as_ana(ORIGIN), JOIN_PATH, "POST", body))[0] == 200
+
+
+async def test_a_join_with_a_record_is_never_retried_by_the_postgresql_store() -> None:
+    asked: list[bool] = []
+
+    async def run(work: object, *, retry: bool = True) -> object:
+        asked.append(retry)
+        raise OSError("not reached")
+
+    source = SimpleNamespace(settings=SimpleNamespace(schema="s"), run=run)
+    store = PostgresInvitations(cast(Any, source), "app")
+    token = "0" * 32 + "." + "A" * 43
+    who = Person(ANA.subject, "11", "ana@example.org")
+
+    async def record(joined: object) -> None:
+        return None
+
+    for recorded in (None, record):
+        with pytest.raises(OSError):
+            await store.join(Join(token, who, NOW, recorded=recorded))
+    assert asked == [True, False]
