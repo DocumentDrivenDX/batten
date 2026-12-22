@@ -1,7 +1,7 @@
 # Pinned executables
 
 `batten.executables` implements `batten.executables/1`
-([CONTRACT-037](../../02-design/contracts/CONTRACT-037-pinned-executables.md)): an application runs
+([CONTRACT-040](../../02-design/contracts/CONTRACT-040-pinned-executables.md)): an application runs
 a program that is not Python, such as a JavaScript tool under Bun, on a directory of its own files,
 and reads back what the program printed and wrote. The operator pins the program by sha256.
 
@@ -20,9 +20,10 @@ settings = {
 }
 ```
 
-`args` is a fixed prefix. `{tool}/<name>` names a support file the operator pins (an asset); the
-runner puts the assets in a read-only directory and replaces `{tool}` with its path. `timeout_ms` can
-only lower the operator's ceiling. The declaration names no path, digest or host. With a permission
+`args` is the prefix, and it must be exactly the one the operator approves: under an interpreter the
+prefix decides which program runs. `{tool}/<name>` names a support file the operator pins (an asset);
+the runner puts the assets in a read-only directory and replaces `{tool}` with its path. `timeout_ms`
+can only lower the operator's ceiling. The declaration names no path, digest or host. With a permission
 ledger each tool is the request `executables/tool/<id>` (risk `external`).
 
 ## Approve (the operator)
@@ -39,15 +40,23 @@ binding = ExecutablesBindingConfig({
         "/opt/tools/bun",
         "<sha256 of /opt/tools/bun>",
         "operator",
+        ("{tool}/stemma.js",),
         {"stemma.js": Asset("/opt/tools/stemma.js", "<sha256 of stemma.js>")},
     )
 })
 ```
 
 Record the digests when you install the files (`digest_of(path)` computes one); do not compute them
-at start-up from whatever is there. `LocalRunner()` uses `sandbox-exec` on macOS and `unshare` on
-Linux to keep the program off the network. Where neither works (`runner.isolation.kind == "none"`)
-admission refuses the tool unless the binding sets `unisolated=True`.
+at start-up from whatever is there. The runner copies each pinned file into the run while hashing it,
+and runs the copy. `LocalRunner()` uses `sandbox-exec` on macOS and `unshare` on Linux. Where neither
+works (`runner.isolation.kind == "none"`) admission refuses the tool unless the binding sets
+`unisolated=True`.
+
+**What the program can still see.** On macOS it can read the start-up environment of the host
+process, so do not keep a database password or signing key in the environment of a macOS host that
+runs tools. On Linux it can read and write the host user's files and reach a Unix socket by its path,
+such as a local database socket; run the host as a user that owns nothing else. See rule 4 and the
+residual risk in the contract.
 
 ## Use
 
@@ -56,7 +65,7 @@ from batten.executables import tool
 
 async def check_project(call, context, proceed):
     ran = await tool(context, "stemma").run(
-        ["check", "--format", "json"],
+        ["check", "{work}/project", "--format", "json"],
         files={"project/records/a.yml": record_bytes},
     )
     report = json.loads(ran.stdout)
@@ -67,12 +76,15 @@ async def check_project(call, context, proceed):
 - **Files in, files out.** `files` maps relative paths to bytes. `Ran.files` holds the files the run
   created or changed, `removed` the inputs it deleted, and `skipped` links and other non-regular files,
   which are never followed.
-- **No network.** The program cannot open a socket, loopback included. Fetch through
-  `context.egress()` and pass the bytes in as a file.
-- **Nothing of the host.** The program sees only `HOME`, `TMPDIR`, `PATH` (the assets' directory) and
-  `LANG`, and its working directory holds only your files.
-- **Nothing outlives the call.** The program's process group is killed when it exits and on timeout,
-  and its directory is removed.
+- **Your files are not the working directory.** The program starts in an empty private directory, so
+  a `bunfig.toml` or `.env` among your files configures nothing. Name your files' directory with
+  `{work}`, as above.
+- **No network.** The program cannot open a socket. Fetch through `context.egress()` and pass the
+  bytes in as a file.
+- **Four environment variables.** `HOME`, `TMPDIR`, `PATH` (the assets' directory) and `LANG`.
+- **What outlives the call.** The program's process group is killed when it exits and on timeout, and
+  its directory is removed. On Linux a process the program detaches dies too. On macOS a process the
+  program starts in a new session can outlive the call.
 
 `ExecutableError.code` is `unknown_tool`, `invalid_request`, `run_limit`, `unavailable`,
 `backpressure`, `capability_unavailable`, `permission_denied` or `audit_unavailable`.
@@ -85,7 +97,7 @@ tool. The operator sets them in `ToolBinding.limits`.
 
 ## What is not covered
 
-On Linux writes are not confined to the run directory. No memory or CPU ceiling is enforced. A process
-the program starts in a new session escapes the group kill. A program the tool calls in turn (such as
-`git`) is not on `PATH` unless it is pinned as an asset. See the contract's residual risk and open
-questions.
+On macOS the host's start-up environment is readable and a detached process can outlive the call. On
+Linux the host user's files and path-named Unix sockets are reachable. No memory, CPU or disk ceiling
+is enforced. A program the tool calls in turn (such as `git`) is not on `PATH` unless it is pinned as
+an asset. See the contract's residual risk and open questions.

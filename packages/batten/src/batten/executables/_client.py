@@ -1,4 +1,4 @@
-"""Client for `batten.executables/1` (CONTRACT-037): run an operator-pinned program on a
+"""Client for `batten.executables/1` (CONTRACT-040): run an operator-pinned program on a
 directory of the caller's files.
 
 The library enforces the contract and refuses to run without a runner the operator declared.
@@ -31,6 +31,7 @@ from ._values import (
     ToolSpec,
     asset_of,
     check_args,
+    check_caller_args,
     check_files,
     path_ok,
 )
@@ -65,12 +66,14 @@ class Authority(Protocol):
 @dataclass(frozen=True)
 class ToolBinding:
     """The operator's approval of one tool: the runner, the pinned executable and assets,
-    the ceilings, and who approved it."""
+    the exact argument prefix, the ceilings, and who approved it. The prefix decides what
+    program runs under an interpreter; a declaration with any other prefix is refused."""
 
     runner: Runner
     executable: str
     sha256: str
     approved_by: str
+    args: tuple[str, ...] = ()
     assets: Mapping[str, Asset] = field(default_factory=dict)
     limits: Limits = Limits()
     unisolated: bool = False
@@ -106,14 +109,15 @@ def _approved(spec: ToolSpec, binding: ToolBinding) -> bool:
             for name, asset in binding.assets.items()
         )
         and named <= set(binding.assets)
+        and tuple(spec.args) == tuple(binding.args)
         and (binding.runner.network_denied or binding.unisolated)
     )
 
 
 def admit(declaration: Declaration, bindings: Mapping[str, ToolBinding]) -> None:
     """Refuse with `unknown_tool` unless every declared tool is bound with a declared runner
-    that denies the network (or an explicit `unisolated`), a pinned executable, and every
-    asset its arguments name."""
+    that denies the network (or an explicit `unisolated`), a pinned executable, the very
+    argument prefix the operator approved, and every asset that prefix names."""
     for spec in declaration.tools:
         binding = bindings.get(spec.id)
         if binding is None or not _approved(spec, binding):
@@ -163,7 +167,8 @@ class Executables:
     ) -> Ran:
         binding = self._bindings[spec.id]
         limits = binding.limits
-        argv = check_args([*spec.args, *check_args(args)])
+        caller = check_caller_args(args)
+        check_args([*spec.args, *caller])
         check_files(files, limits)
         if not isinstance(stdin, bytes) or len(stdin) > limits.input_bytes:
             raise ExecutableError("invalid_request", "stdin")
@@ -173,16 +178,16 @@ class Executables:
         inward = (len(files), sum(len(d) for d in files.values()) + len(stdin))
 
         async def run() -> Ran:
-            ran = await self._run(spec, binding, argv, files, stdin)
+            ran = await self._run(spec, binding, caller, files, stdin)
             seen["exit"] = ran.exit_code
             seen["out_files"] = len(ran.files)
             seen["out_bytes"] = sum(len(d) for d in ran.files.values())
             return ran
 
         def outcome(error: BaseException | None) -> str:
-            # CONTRACT-037
+            # CONTRACT-040
             return (
-                f"{outcome_of(error)} exit={seen['exit']} sha256={binding.sha256[:12]}"
+                f"{outcome_of(error)} exit={seen['exit']} sha256={binding.sha256}"
                 f" in={inward[0]}/{inward[1]}"
                 f" out={seen['out_files']}/{seen['out_bytes']}"
                 f" ms={self._ms(started)} by={binding.approved_by}"
@@ -199,7 +204,7 @@ class Executables:
         self,
         spec: ToolSpec,
         binding: ToolBinding,
-        argv: tuple[str, ...],
+        caller: tuple[str, ...],
         files: Mapping[str, bytes],
         stdin: bytes,
     ) -> Ran:
@@ -210,7 +215,8 @@ class Executables:
             binding.executable,
             binding.sha256,
             tuple(sorted(binding.assets.items())),
-            argv,
+            tuple(binding.args),
+            caller,
             tuple(sorted(files.items())),
             stdin,
             limits,

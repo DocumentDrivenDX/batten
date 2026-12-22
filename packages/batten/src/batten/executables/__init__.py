@@ -25,6 +25,7 @@ from ._values import (
     check_files,
     parse_declaration,
     path_ok,
+    resolve,
 )
 
 __all__ = [
@@ -49,5 +50,6 @@ __all__ = [
     "create_executables",
     "parse_declaration",
     "path_ok",
+    "resolve",
     "tool",
 ]

@@ -1,5 +1,6 @@
-"""The local runner: a fresh directory per run, pins checked, the program in its own
-process group under the machine's network isolation, and the directory removed after."""
+"""The local runner: a fresh directory per run, the executable and assets copied from the
+bytes that matched their pins, the program in its own process group under the machine's
+isolation, and the directory removed after."""
 
 from __future__ import annotations
 
@@ -17,18 +18,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from batten.executables import (
-    Asset,
     ExecutableError,
     Finished,
     Job,
     Limits,
     asset_of,
+    resolve,
 )
 
 from ._isolation import Isolation, probe
 
 PREFIX = "batten-exec-"
 EXIT_POLL = 0.02
+CHUNK = 1 << 20
 
 
 def digest_of(path: str) -> str:
@@ -43,6 +45,7 @@ def digest_of(path: str) -> str:
 @dataclass(frozen=True)
 class _Run:
     root: Path
+    bin: Path
     tool: Path
     work: Path
     home: Path
@@ -62,12 +65,16 @@ def _write_new(path: Path, data: bytes, mode: int) -> None:
 
 def _materialize(job: Job) -> _Run:
     root = Path(os.path.realpath(tempfile.mkdtemp(prefix=PREFIX)))
-    run = _Run(root, root / "tool", root / "work", root / "home", root / "tmp")
+    run = _Run(
+        root, root / "bin", root / "tool", root / "work", root / "home", root / "tmp"
+    )
     try:
-        for directory in (run.tool, run.work, run.home, run.tmp):
+        for directory in (run.bin, run.tool, run.work, run.home, run.tmp):
             directory.mkdir(mode=0o700)
+        _copy_pinned(job.executable, job.sha256, run.bin / Path(job.executable).name)
         for name, asset in job.assets:
-            _place_asset(run.tool / name, asset)
+            _copy_pinned(asset.path, asset.sha256, run.tool / name)
+        run.bin.chmod(0o500)
         run.tool.chmod(0o500)
         for path, data in job.files:
             target = run.work / path
@@ -79,15 +86,41 @@ def _materialize(job: Job) -> _Run:
     return run
 
 
-def _place_asset(target: Path, asset: Asset) -> None:
-    """Read the asset once and write the bytes that matched the pin."""
+def _copy_pinned(source: str, sha256: str, target: Path) -> None:
+    """Copy a pinned file into the run, hashing the bytes as they are written; the copy
+    is what runs, so a file replaced after the check is never the one started."""
+    hasher = hashlib.sha256()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     try:
-        data = Path(asset.path).read_bytes()
+        with (
+            open(source, "rb") as reader,
+            os.fdopen(os.open(target, flags, 0o700), "wb") as writer,
+        ):
+            while chunk := reader.read(CHUNK):
+                hasher.update(chunk)
+                writer.write(chunk)
     except OSError:
-        raise ExecutableError("unavailable", "asset missing") from None
-    if hashlib.sha256(data).hexdigest() != asset.sha256:
-        raise ExecutableError("unavailable", "asset does not match its pin")
-    _write_new(target, data, 0o500)
+        raise ExecutableError("unavailable", "pinned file missing") from None
+    if hasher.hexdigest() != sha256:
+        raise ExecutableError("unavailable", "pinned file does not match its pin")
+    target.chmod(0o500)
+
+
+async def _make_run(job: Job) -> _Run:
+    """`_materialize` on a worker thread; a directory made as the caller is cancelled is
+    removed."""
+    work = asyncio.ensure_future(asyncio.to_thread(_materialize, job))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        work.add_done_callback(
+            lambda done: (
+                None
+                if done.cancelled() or done.exception() is not None
+                else _remove(done.result().root)
+            )
+        )
+        raise
 
 
 def _remove(root: Path) -> None:
@@ -129,15 +162,28 @@ def _collect(
             skipped.append(relative)
             continue
         present.add(relative)
-        data = path.read_bytes()
-        if inputs.get(relative) == data:
+        given = inputs.get(relative)
+        size = os.lstat(path).st_size
+        if given is not None and size == len(given) and _read(path, size) == given:
             continue
+        room = limits.output_bytes - total
+        if size > room or len(files) >= limits.output_files:
+            raise ExecutableError("run_limit", "output")
+        data = _read(path, room)
         total += len(data)
         files.append((relative, data))
-        if len(files) > limits.output_files or total > limits.output_bytes:
-            raise ExecutableError("run_limit", "output")
     removed = tuple(sorted(set(inputs) - present))
     return tuple(sorted(files)), removed, tuple(sorted(skipped))
+
+
+def _read(path: Path, room: int) -> bytes:
+    """At most `room` bytes of a regular file, not following a link; more is `run_limit`."""
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(descriptor, "rb") as handle:
+        data = handle.read(room + 1)
+    if len(data) > room:
+        raise ExecutableError("run_limit", "output")
+    return data
 
 
 async def _read_capped(
@@ -189,7 +235,7 @@ class LocalRunner:
     async def run(self, job: Job) -> Finished:
         if job.network:
             raise ExecutableError("unavailable", "network is not granted in version 1")
-        run = await asyncio.to_thread(_materialize, job)
+        run = await _make_run(job)
         try:
             return await self._start(job, run)
         finally:
@@ -197,22 +243,17 @@ class LocalRunner:
 
     def _argv(self, job: Job, run: _Run) -> list[str]:
         named = dict(job.assets)
-        argv = [job.executable]
-        for arg in job.argv:
-            name = asset_of(arg)
-            if name is not None and name not in named:
-                raise ExecutableError("unknown_tool", "asset not bound")
-            argv.append(str(run.tool / name) if name is not None else arg)
-        return self.isolation.wrap(argv, run.writable)
+        if any(asset_of(arg) not in named for arg in job.prefix if asset_of(arg)):
+            raise ExecutableError("unknown_tool", "asset not bound")
+        if any(asset_of(arg) is not None for arg in job.args):
+            raise ExecutableError("invalid_request", "args")
+        tool, work = str(run.tool), str(run.work)
+        argv = [str(run.bin / Path(job.executable).name)]
+        argv += [resolve(arg, tool, work) for arg in (*job.prefix, *job.args)]
+        return self.isolation.wrap(argv, run.root, run.writable)
 
     async def _start(self, job: Job, run: _Run) -> Finished:
         argv = self._argv(job, run)
-        try:
-            found = await asyncio.to_thread(digest_of, job.executable)
-        except OSError:
-            raise ExecutableError("unavailable", "executable missing") from None
-        if found != job.sha256:
-            raise ExecutableError("unavailable", "executable does not match its pin")
         environment = {
             "HOME": str(run.home),
             "TMPDIR": str(run.tmp),
@@ -226,7 +267,7 @@ class LocalRunner:
                 stdout=PIPE,
                 stderr=PIPE,
                 env=environment,
-                cwd=run.work,
+                cwd=run.home,
                 start_new_session=True,
             )
         except OSError:

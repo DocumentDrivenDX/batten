@@ -63,7 +63,7 @@ def edge(source: str, target: str, symbol: str) -> None:
                 and symbol in {"run", "SubprocessError"}
             )
             and not (
-                # CONTRACT-037
+                # CONTRACT-040
                 source == "batten.pinned._isolation"
                 and target == "subprocess"
                 and symbol in {"run", "SubprocessError"}

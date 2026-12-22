@@ -1,4 +1,4 @@
-"""Declared tools, the operator's ceilings and the run value types (CONTRACT-037)."""
+"""Declared tools, the operator's ceilings and the run value types (CONTRACT-040)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ ASSET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 PERSON = re.compile(r"[A-Za-z0-9_.@-]{1,128}")
 TOOL_PREFIX = "{tool}/"
+WORK = "{work}"
 MAX_ARGS = 256
 MAX_ARG = 4096
 MAX_PATH = 1024
@@ -63,14 +64,16 @@ class Asset:
 
 @dataclass(frozen=True)
 class Job:
-    """What a runner is asked to do. `argv` excludes the executable; an entry that begins
-    with `{tool}/` names an asset and the runner resolves it."""
+    """What a runner is asked to do. `prefix` is the operator's approved prefix, where
+    `{tool}/<name>` names an asset; `args` are the caller's. In both, `{work}` alone or
+    followed by `/` names the directory that holds the caller's files."""
 
     id: str
     executable: str
     sha256: str
     assets: tuple[tuple[str, Asset], ...]
-    argv: tuple[str, ...]
+    prefix: tuple[str, ...]
+    args: tuple[str, ...]
     files: tuple[tuple[str, bytes], ...]
     stdin: bytes
     limits: Limits
@@ -144,6 +147,24 @@ def check_args(args: Sequence[str]) -> tuple[str, ...]:
 def asset_of(arg: str) -> str | None:
     """The asset an argument names, or None when it names none."""
     return arg.removeprefix(TOOL_PREFIX) if arg.startswith(TOOL_PREFIX) else None
+
+
+def resolve(arg: str, tool: str, work: str) -> str:
+    """An argument with its placeholders replaced by the run's directories."""
+    name = asset_of(arg)
+    if name is not None:
+        return f"{tool}/{name}"
+    if arg == WORK or arg.startswith(WORK + "/"):
+        return work + arg.removeprefix(WORK)
+    return arg
+
+
+def check_caller_args(args: Sequence[str]) -> tuple[str, ...]:
+    """The caller's arguments: bounded, and never naming an asset."""
+    found = check_args(args)
+    if any(arg.startswith("{tool}") for arg in found):
+        raise ExecutableError("invalid_request", "args")
+    return found
 
 
 def _tool(item: object) -> ToolSpec:

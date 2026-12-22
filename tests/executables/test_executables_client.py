@@ -58,6 +58,7 @@ def binding(runner, **changes):
         "/opt/tools/bun",
         SHA,
         "operator",
+        ("{tool}/stemma.js", "check"),
         {"stemma.js": Asset("/opt/tools/stemma.js", ASSET_SHA)},
     )
     return replace(base, **changes)
@@ -97,6 +98,9 @@ def test_admission_needs_a_pinned_approval_and_a_runner_off_the_network():
         {"stemma": binding(Runner(), assets={})},
         {"stemma": binding(Runner(), assets={"stemma.js": Asset("rel", ASSET_SHA)})},
         {"stemma": binding(Runner(denied=False))},
+        {"stemma": binding(Runner(), args=())},
+        {"stemma": binding(Runner(), args=("{tool}/stemma.js",))},
+        {"stemma": binding(Runner(), args=("{tool}/stemma.js", "check", "-e"))},
     ):
         with pytest.raises(ExecutableError) as refused:
             admit(declaration, bad)
@@ -116,7 +120,8 @@ async def test_a_run_passes_the_pins_prefix_files_and_lowered_timeout():
     assert ran.exit_code == 0 and ran.files == {"out.txt": b"x"}
     job = runner.jobs[0]
     assert job.executable == "/opt/tools/bun" and job.sha256 == SHA
-    assert job.argv == ("{tool}/stemma.js", "check", "--format", "json")
+    assert job.prefix == ("{tool}/stemma.js", "check")
+    assert job.args == ("--format", "json")
     assert job.files == (("p/a.md", b"a"),) and job.stdin == b"in"
     assert job.wall_clock_ms == 5000 and job.network is False
     assert dict(job.assets)["stemma.js"].sha256 == ASSET_SHA
@@ -168,7 +173,7 @@ async def test_inputs_and_arguments_are_bounded():
 
 async def test_a_timeout_kills_the_job_and_is_a_run_limit():
     runner = Runner(delay=5)
-    declared = {"tools": [{"id": "stemma", "timeout_ms": 20}]}
+    declared = {"tools": [{**DECLARED["tools"][0], "timeout_ms": 20}]}
     executables = create_executables(
         parse_declaration(declared), {"stemma": binding(runner)}, Concurrency()
     )
@@ -324,3 +329,56 @@ async def test_a_run_is_a_permission_and_revocation_stops_the_next_run(tmp_path:
     with pytest.raises(ExecutableError) as denied:
         await tool.run()
     assert denied.value.code == "permission_denied" and len(runner.jobs) == 1
+
+
+async def test_an_application_cannot_widen_the_approved_prefix():
+    runner = Runner()
+    for declared in (
+        {"tools": [{"id": "stemma"}]},
+        {"tools": [{"id": "stemma", "args": ["-e", "code"]}]},
+    ):
+        with pytest.raises(ExecutableError) as refused:
+            create_executables(
+                parse_declaration(declared), {"stemma": binding(runner)}, Concurrency()
+            )
+        assert refused.value.code == "unknown_tool"
+    assert runner.jobs == []
+
+
+async def test_a_caller_argument_cannot_name_an_asset():
+    runner = Runner()
+    executables = create_executables(
+        parse_declaration(DECLARED), {"stemma": binding(runner)}, Concurrency()
+    )
+    for args in (["{tool}/stemma.js"], ["{tool}/nope"], ["{tool}"]):
+        with pytest.raises(ExecutableError) as refused:
+            await executables.tool("stemma").run(args)
+        assert refused.value.code == "invalid_request"
+    await executables.tool("stemma").run(["{work}/project"])
+    assert runner.jobs[0].args == ("{work}/project",)
+
+
+async def test_timeout_ms_only_lowers_the_operator_ceiling():
+    runner = Runner()
+    declared = {"tools": [{**DECLARED["tools"][0], "timeout_ms": 10**9}]}
+    executables = create_executables(
+        parse_declaration(declared),
+        {"stemma": binding(runner, limits=Limits(wall_clock_ms=5000))},
+        Concurrency(),
+    )
+    await executables.tool("stemma").run()
+    assert runner.jobs[0].wall_clock_ms == 5000
+
+
+def test_creating_the_client_admits_first():
+    with pytest.raises(ExecutableError) as refused:
+        create_executables(parse_declaration(DECLARED), {}, Concurrency())
+    assert refused.value.code == "unknown_tool"
+
+
+async def test_the_audit_names_the_whole_digest():
+    capture = Capture()
+    config = ExecutablesBindingConfig({"stemma": binding(Runner())})
+    caps = HostCapabilities(Gate(), capture, SETTINGS, executables=config)
+    await caps.context(scope()).executables().tool("stemma").run()
+    assert any(f"sha256={SHA} " in status for _, status in capture.frames)

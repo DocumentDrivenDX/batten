@@ -1160,6 +1160,7 @@
     "create_executables",
     "parse_declaration",
     "path_ok",
+    "resolve",
     "tool"
   ],
   "batten.pinned": [

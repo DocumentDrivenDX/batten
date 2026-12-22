@@ -21,6 +21,7 @@ def executables_binding() -> ExecutablesBindingConfig:
             "/opt/lab/bun",
             "c" * 64,
             "ops",
+            ("{tool}/count.js",),
             {"count.js": Asset("/opt/lab/count.js", "d" * 64)},
         )
     })

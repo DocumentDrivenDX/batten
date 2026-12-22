@@ -1328,12 +1328,12 @@
       "package": null,
       "imports": [],
       "summary": "An app runs an operator-pinned program that is not Python, such as a JavaScript tool under Bun, on a directory of its files and reads back the output and the files written. The client and its enforcement are built (module executables) and the local runner is built (module pinned); HostCapabilities admits and serves the capability when a host passes a binding, but neither host builds one yet, so the capability stays designed.",
-      "contract": "docs/helix/02-design/contracts/CONTRACT-037-pinned-executables.md",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-040-pinned-executables.md",
       "guide": "docs/helix/guide/developer/pinned-executables.md",
       "tests": [],
       "gaps": [
         "No host builds a binding: the local host and the Databricks host refuse to start an application that declares a tool",
-        "No Databricks runner; whether an App allows the network isolation is unknown (CONTRACT-037 open question 3)",
+        "No Databricks runner; whether an App allows the network isolation is unknown (CONTRACT-040 open question 3)",
         "Reached from Python hooks only, not from TypeScript hooks"
       ],
       "interface": {
@@ -1396,14 +1396,14 @@
         "batten.executables"
       ],
       "summary": "Declared tools and the operator's per-tool approval: a required runner, the executable and support files pinned by sha256, ceilings the declaration can only lower, and an approver; strict input paths, argument and size bounds, per-tool concurrency, a timeout that kills the run, output held to the ceilings, audit without arguments or contents, and the permission ledger key executables/tool/<id>.",
-      "contract": "docs/helix/02-design/contracts/CONTRACT-037-pinned-executables.md",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-040-pinned-executables.md",
       "guide": "docs/helix/guide/developer/pinned-executables.md",
       "tests": [
         "tests/executables/test_executables_client.py"
       ],
       "gaps": [
         "Tested against a fake runner here; the local runner in the pinned module is tested with a real pinned Bun",
-        "No network grant: version 1 never lets a program reach the network (CONTRACT-037 open question 1)"
+        "No network grant: version 1 never lets a program reach the network (CONTRACT-040 open question 1)"
       ]
     },
     {
@@ -1414,17 +1414,17 @@
       "imports": [
         "batten.pinned"
       ],
-      "summary": "The local runner for pinned executables: a fresh directory per run (read-only assets, the caller's files, private home and temporary directories), the executable's pin checked immediately before it starts, an environment of four variables, its own process group killed at the end of every run, network denied by sandbox-exec on macOS (which also confines writes) or by a new network namespace through unshare on Linux, and the directory removed afterwards.",
-      "contract": "docs/helix/02-design/contracts/CONTRACT-037-pinned-executables.md",
+      "summary": "The local runner for pinned executables: a fresh directory per run with the executable and assets copied from the bytes that matched their pins (the copy runs), the caller's files in work/ and an empty private home/ as the working directory, four environment variables, output size-checked before reading, its own process group killed at the end of every run, sandbox-exec on macOS (no sockets, no writes outside the run, no file contents outside system directories and the run) or user, network, pid and mount namespaces through unshare on Linux, and the directory removed afterwards.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-040-pinned-executables.md",
       "guide": "docs/helix/guide/developer/pinned-executables.md",
       "tests": [
         "tests/executables/test_pinned_runner.py"
       ],
       "gaps": [
-        "Tested with a pinned Bun on macOS (sandbox-exec); CI runs the same tests on Ubuntu 24.04, where the network test skips when unshare cannot make a network namespace",
-        "On Linux writes are not confined to the run directory",
-        "No memory or CPU ceiling",
-        "A process the program starts in a new session escapes the group kill"
+        "Linux isolation is unproven in CI: the Ubuntu 24.04 runner refuses unprivileged user namespaces, so the runner reports no isolation and those tests skip; they passed in a Linux container that allows the namespaces, run by hand",
+        "On macOS the host's start-up environment and that of other non-system processes of the same user are readable (sysctl KERN_PROCARGS2), and a process started in a new session can outlive the run",
+        "On Linux the host user's files and path-named Unix sockets are reachable",
+        "No memory, CPU or disk ceiling"
       ]
     },
     {
