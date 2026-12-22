@@ -41,11 +41,11 @@ modules ship: the client in `batten.executables` and the local runner in `batten
 [the guide](../../guide/developer/pinned-executables.md). The client, admission, the
 operator's approval of the exact prefix, limits, concurrency, refusals, audit and the
 permission ledger key `executables/tool/<id>` are tested against a fake runner. The local
-runner is tested with a real pinned Bun on macOS (`sandbox-exec`) and, in a Linux container
-that allows unprivileged user namespaces, with `unshare`, both run by hand. CI runs only on
-Ubuntu 24.04, which refuses those namespaces: there the runner reports no isolation, so CI
-executes neither the Linux nor the macOS isolation, only the check of the `unshare` flag
-list and of the profile text. Open question 5 proposes the CI step that changes this. `HostCapabilities` admits and serves the
+runner is tested with a real pinned Bun on Linux with `unshare` in every pull request: the CI
+check job lifts `kernel.apparmor_restrict_unprivileged_userns` on its Ubuntu 24.04 runner for
+that one step and fails if the isolation tests skip, so network denial, the hidden host and the
+detached child are shown on Linux there. CI has no macOS runner: the `sandbox-exec` isolation is
+run by hand on macOS, and CI checks only the profile text. `HostCapabilities` admits and serves the
 capability when a host passes a binding; neither the local host nor the Databricks host
 builds one yet, so both refuse to start an application that declares one.
 
@@ -241,8 +241,7 @@ as the host.
    on "the project in the current directory" must take the directory as an argument
    (`{work}/project`). Recommendation: the evidence tool accepts a project path, rather than
    the runner offering the caller's directory as the working directory.
-5. Linux in CI. The Ubuntu 24.04 runner refuses unprivileged user namespaces, so the Linux
-   isolation tests skip there. Recommendation: one CI step that runs
+5. Linux in CI. Decided: the CI check job runs
    `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` before the
-   `tests/executables` tests, so network denial, the hidden host and the detached child are
-   shown on Linux in every pull request.
+   `tests/executables` tests and fails if the isolation tests skip. macOS isolation stays a
+   manual run, since CI has no macOS runner.

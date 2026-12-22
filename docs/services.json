@@ -1447,7 +1447,7 @@
         "tests/executables/test_pinned_runner.py"
       ],
       "gaps": [
-        "Isolation is unproven in CI: CI runs only on Ubuntu 24.04, which refuses unprivileged user namespaces, so the runner reports no isolation and CI executes neither the Linux nor the macOS isolation, only the check of the unshare flag list and of the profile text. Both passed by hand (macOS, and a Linux container that allows the namespaces). The ci.yml step that would run them is proposed in CONTRACT-040 open question 5",
+        "macOS isolation is unproven in CI: CI has no macOS runner, so the sandbox-exec isolation passed by hand only and CI checks the profile text. Linux isolation (unshare) runs in the CI check job, which lifts kernel.apparmor_restrict_unprivileged_userns for that step and fails if the isolation tests skip",
         "On macOS a process started in a new session can outlive the run",
         "On Linux the host user's files and path-named Unix sockets are reachable",
         "No memory, CPU or disk ceiling"
