@@ -1,17 +1,21 @@
-"""The join page and route of an App that admits people by invitation (SD-034 2.3 and 5.2).
-
-The page reads the link token from the fragment, drops it from the address bar and posts it
-to the route; it loads no script but its own. With no fragment it tells the person to open
-the link in their email again."""
+"""The join route of an App that admits people by invitation (SD-034 2.3 and 5.2), with the
+shared join page (`batten.hosting.invited`)."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Awaitable, Callable
 from typing import cast
 
 from batten.contracts import Actor
-from starlette.requests import ClientDisconnect, Request
+from batten.hosting.invited import (
+    JOIN_PATH,
+    PAGE,
+    SCRIPT,
+    SCRIPT_PATH,
+    STATIC,
+    read_body,
+)
+from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from ._admission import NO_GROUP, NOT_ADDED
@@ -21,72 +25,6 @@ OUTSIDE = frozenset({NO_GROUP, NOT_ADDED})
 """The answers that say no door but invitations admits the person. Anything else, an
 unverified read included, refuses the join: a member of an admitting group whom the host
 could not read would otherwise get a second permanent id (SD-034 5.2 step 2)."""
-
-JOIN_PATH = "/_batten/join"
-SCRIPT_PATH = "/_batten/join.js"
-MAX_BODY_BYTES = 4096
-PAGE = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Join</title>
-<script src="/_batten/join.js" defer></script>
-</head>
-<body>
-<main><p id="status">Joining…</p></main>
-</body>
-</html>
-"""
-SCRIPT = """(function () {
-  var status = document.getElementById("status");
-  var token = window.location.hash.slice(1);
-  window.history.replaceState(null, "", window.location.pathname);
-  if (!token) {
-    status.textContent =
-      "This page needs the link from your invitation. Open the link in your email again.";
-    return;
-  }
-  window
-    .fetch("/_batten/join", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: token, fields: {} }),
-    })
-    .then(
-      function (response) {
-        if (response.ok) {
-          window.location.replace("/");
-        } else {
-          status.textContent =
-            "This invitation cannot be used. Ask the person who invited you for a new one.";
-        }
-      },
-      function () {
-        status.textContent = "Joining failed. Open the link in your email again.";
-      },
-    );
-})();
-"""
-_STATIC = {"cache-control": "no-store", "x-content-type-options": "nosniff"}
-
-
-async def _body(request: Request) -> object:
-    """The posted JSON, or None when it is too large or not JSON."""
-    received = b""
-    try:
-        async for chunk in request.stream():
-            received += chunk
-            if len(received) > MAX_BODY_BYTES:
-                return None
-    except ClientDisconnect:
-        return None
-    try:
-        return json.loads(received)
-    except ValueError:
-        return None
 
 
 def _before(
@@ -122,8 +60,8 @@ async def join_response(
     if request.method != "POST":
         script = request.url.path == SCRIPT_PATH
         kind = "text/javascript" if script else "text/html"
-        return Response(SCRIPT if script else PAGE, media_type=kind, headers=_STATIC)
-    body = await _body(request)
+        return Response(SCRIPT if script else PAGE, media_type=kind, headers=STATIC)
+    body = await read_body(request)
     given = body if isinstance(body, dict) else {}
     token, fields = given.get("token"), given.get("fields", {})
     reason = await door.check(found, token, fields)
@@ -137,6 +75,6 @@ async def join_response(
     on_roster = group is None
     if await door.join(found, cast(str, token), cast(dict, fields), on_roster):
         return JSONResponse(
-            {"status": "denied", "code": "denied"}, status_code=403, headers=_STATIC
+            {"status": "denied", "code": "denied"}, status_code=403, headers=STATIC
         )
-    return JSONResponse({"status": "joined"}, headers=_STATIC)
+    return JSONResponse({"status": "joined"}, headers=STATIC)
