@@ -11,10 +11,13 @@ from batten.capabilities import (
     PermissionBindingConfig,
     permission_drafts,
 )
+from batten.capabilities._browser import BrowserWiring
+from batten.capabilities._declared import parse_declared
+from batten.capabilities._permissions import _public
 from batten.contracts import Actor, ArtifactRef, ExecutionScope
 from batten.network.egress import Caps, EgressError, RawResponse
 from batten.network.egress.address import PUBLIC_ONLY
-from batten.permissions import Approver, Ledger, PermissionsError, Policy
+from batten.permissions import Approver, Item, Ledger, PermissionsError, Policy
 from batten.permissions.sqlite import SqliteEventStore
 
 SHA = "a" * 64
@@ -55,6 +58,9 @@ class Transport:
         self.calls.append(kwargs)
         return RawResponse(200, {}, b"ok")
 
+    def isolated(self):
+        return self
+
 
 def scope():
     return ExecutionScope(ArtifactRef("a", "d"), Actor("sam"), "req-1", 10**9, "l")
@@ -67,6 +73,7 @@ def test_the_request_shows_the_approver_any_public_host_get_and_the_rate():
         "hosts": "any public host",
         "port": 443,
         "methods": ["GET"],
+        "sends": "URL path and query chosen by the application; any secret it may read can leave this way",
         "per_minute": 5,
         "response_bytes": 2_000_000,
     }
@@ -132,10 +139,33 @@ async def test_the_approver_may_lower_the_rate(tmp_path: Path):
     assert len(transport.calls) == 2
 
 
-async def test_the_approver_cannot_raise_the_rate(tmp_path: Path):
-    with pytest.raises(PermissionsError) as widened:
-        await _host(tmp_path, Transport(), Capture(), {"per_minute": 6})
-    assert widened.value.code == "invalid_request"
+@pytest.mark.parametrize("rate", [6, 0, -1, 2.5, True])
+async def test_the_approver_cannot_raise_the_rate_or_write_a_rate_that_is_not_one(
+    tmp_path: Path, rate
+):
+    with pytest.raises(PermissionsError) as refused:
+        await _host(tmp_path, Transport(), Capture(), {"per_minute": rate})
+    assert refused.value.code == "invalid_request"
+
+
+@pytest.mark.parametrize("rate", [0, -1, 2.5, True, "5", None])
+def test_a_stored_rate_that_is_not_a_positive_integer_approves_nothing(rate):
+    (spec,) = parse_declared(SETTINGS).connections
+    item = Item(KEY, True, "approved", "r", params={"per_minute": rate})
+    assert _public({KEY: item}, parse_declared(SETTINGS)) == {}
+    good = Item(KEY, True, "approved", "r", params={"per_minute": 4})
+    assert _public({KEY: good}, parse_declared(SETTINGS)) == {spec.id: 4}
+
+
+def test_a_browser_source_cannot_render_through_the_public_connection():
+    wiring = BrowserWiring(
+        {"sources": [{"id": "brand", "connection": "pages"}]},
+        None,
+        parse_declared(SETTINGS).connections,
+        Gate(),
+        Capture(),
+    )
+    assert "pages" not in wiring._links
 
 
 async def test_revoking_stops_the_next_fetch_before_the_wire(tmp_path: Path):

@@ -35,6 +35,26 @@ ENFORCED_CONDITIONS: Mapping[str, frozenset[str]] = {
 }
 
 
+def _check_conditions(
+    key: str, current: Mapping[str, object], conditions: Mapping[str, object]
+) -> frozenset[str]:
+    """The fields a condition may name for `key`, after checking that these name only those,
+    only narrow, and keep a rate a positive integer."""
+    allowed = next(
+        (v for k, v in ENFORCED_CONDITIONS.items() if key.startswith(k)), frozenset()
+    )
+    if not set(conditions) <= allowed:
+        raise PermissionsError("invalid_request", "condition is not enforced")
+    if not narrows(current, conditions):
+        raise PermissionsError("invalid_request", "conditions widen the request")
+    rate = conditions.get("per_minute", 1)
+    if type(rate) is not int or rate < 1:
+        raise PermissionsError(
+            "invalid_request", "per_minute must be a positive integer"
+        )
+    return allowed
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -302,14 +322,7 @@ class Ledger:
             and matching(state.envelopes, req.key, "deny") is not None
         ):
             raise PermissionsError("permission_denied")
-        allowed = next(
-            (v for k, v in ENFORCED_CONDITIONS.items() if req.key.startswith(k)),
-            frozenset(),
-        )
-        if not set(conditions) <= allowed:
-            raise PermissionsError("invalid_request", "condition is not enforced")
-        if not narrows(current, conditions):
-            raise PermissionsError("invalid_request", "conditions widen the request")
+        allowed = _check_conditions(req.key, current, conditions)
         if expires is not None and moment(expires) <= self._clock():
             raise PermissionsError("invalid_request", "expiry")
         decision = Decision(

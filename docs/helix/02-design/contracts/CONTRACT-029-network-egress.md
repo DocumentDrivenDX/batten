@@ -45,7 +45,8 @@ unspecified, multicast and reserved answers, and IPv4-mapped, 6to4, Teredo and w
 NAT64 (`64:ff9b::/96`) forms of them, are refused as `egress_refused` before any connection.
 Public-only egress also rejects the whole local-use NAT64 prefix (`64:ff9b:1::/48`), while the
 chromium embedded IPv4 deny check handles only the well-known NAT64 prefix (`64:ff9b::/96`), and
-site-specific NAT64 translation prefixes require deployment network controls. One bad answer
+site-specific NAT64 translation prefixes require deployment network controls. The Azure platform address `168.63.129.16` is refused as well, in both
+policies. One bad answer
 refuses the name. The socket goes to the checked address and TLS still verifies the certificate against
 the approved name, so a changed DNS answer between check and connect cannot be used. The
 refusal carries no address. The rule is on by default on every host. A local operator may set
@@ -127,31 +128,54 @@ What the host keeps:
    ledger that is `Caps.public_fetch`, a map from connection id to the most fetches a minute
    allowed (the local profile's `egress.public_fetch`). With a ledger it is the grant
    `egress/public/<id>`, required, risk `external`, whose params show the approver
-   `hosts: "any public host"`, `port: 443`, `methods: ["GET"]`, `per_minute` and any lower
-   limits; the approver may lower `per_minute` as a condition, never raise it. The ledger is
-   asked again before every fetch, so revoking stops the next one. On a ledger-bound host the
-   grant is the only approval: `Caps.public_fetch` from the binding is replaced.
-2. **The address rule.** Every fetch resolves the URL's name and applies the public-address
+   `hosts: "any public host"`, `port: 443`, `methods: ["GET"]`, what it `sends`, `per_minute`
+   and any lower limits. The approver may lower `per_minute` as a condition to another
+   positive integer, never raise it; zero, a negative number or a fraction is refused at the
+   decision. The ledger is asked again before every fetch, so revoking stops the next one. The
+   approved rate is read when the host starts: a grant revoked and approved again at a lower
+   rate takes effect at the next start, as `methods` on an approved host does. On a
+   ledger-bound host the grant is the only approval: `Caps.public_fetch` from the binding is
+   replaced.
+2. **An outbound data channel, stated.** The URL's host, path and query are the
+   application's choice, so anything the application can read, a secret it may resolve
+   (`secrets/use/<purpose>`) included, can leave in them to any public host. The pairing of
+   secrets with hosts does not confine a revealed secret once this connection is approved.
+   The approver's params say so (`sends`). Request headers are limited to `Accept`,
+   `Accept-Language`, `User-Agent`, `If-None-Match`, `If-Modified-Since` and `Range`; any
+   other header, `traceparent` included, is `invalid_request`. The audit records the host
+   only, so what left in a path or query cannot be reconstructed from it.
+3. **The address rule.** Every fetch resolves the URL's name and applies the public-address
    policy above before connecting, and TLS verifies the certificate against that name.
-   Admission refuses the connection (`capability_unavailable`) unless the transport's
-   `address_policy` refuses private, loopback, link-local and unique-local answers, so a
-   local `allow_private_hosts` never applies to it.
-3. **The URL rule.** `Connection.fetch(url, *, headers)` takes one absolute URL: scheme
-   `https`, a DNS name that matches the host pattern (no address literals, no user
-   information, no trailing dot), no port other than 443, no fragment, and a path and query of
-   printable ASCII. Anything else is `invalid_request` before any lookup. `request()` on this
-   connection, and `fetch()` on any other, are `invalid_request`.
-4. **A rate limit.** At most the lower of the declared and the approved `per_minute` fetches
+   Admission refuses the connection (`capability_unavailable`) unless the transport offers
+   `isolated()`, a transport for public fetches whose `address_policy` refuses every kind of
+   private answer (tried with one address of each kind it must refuse). `HttpsTransport`
+   returns one with the public-address policy whatever its own setting, so a local
+   `allow_private_hosts` never applies to public fetches.
+4. **Own pools.** Public fetches run on that isolated transport's own send and lookup
+   threads (`HttpsTransport(public_concurrent=4)`). A hostile name server or a slow host
+   chosen by a URL holds only those, and never delays a connection to an approved host.
+5. **One answer for unreachable.** A name that resolves to a non-public address and a name
+   that does not resolve, or any other failure to reach the host, are both `egress_failed`
+   to the application, so it cannot map internal names. The audit frame keeps the real code
+   (`egress_refused` or `egress_failed`).
+6. **The URL rule.** `Connection.fetch(url, *, headers)` takes one absolute URL of at most
+   8192 characters: scheme `https`, a DNS name that matches the host pattern (no address
+   literals, no user information, no trailing dot, and a last label of letters, so a
+   punycode top-level domain is refused), no port other than 443, no fragment, and a path and
+   query of printable ASCII. Anything else is `invalid_request` before any lookup. `request()`
+   on this connection, and `fetch()` on any other, are `invalid_request`.
+7. **A rate limit.** At most the lower of the declared and the approved `per_minute` fetches
    in any 60 seconds; the next is `rate_limited` and is not sent. The count lives in the host
    binding (`EgressBinding.rates`), so it spans invocations in one process; replicas count
    apart. A refused URL or header does not count.
-5. **Redirects.** A redirect is returned to the application, not followed and not refused
-   (two `Location` headers are still `egress_refused`). Fetching its `Location` is another
+8. **Redirects.** A redirect is returned to the application, not followed and not refused
+   (two `Location` headers are still refused, as `egress_failed`). Fetching its `Location` is another
    fetch, under every rule here.
-6. **No credential, no trace.** The host adds no `Authorization` and no `traceparent`; the
-   application cannot set `Authorization`, `Cookie` or `Host`.
-7. **Per-fetch audit.** Every fetch, refusals included, is captured with the host it went to
-   (below).
+9. **No credential, no trace.** The host adds no `Authorization` and no `traceparent`, and
+   the header list above keeps the application from adding them. A compressed body is
+   returned and counted as sent; the host never inflates it.
+10. **Per-fetch audit.** Every fetch, refusals included, is captured with the host it went
+    to (below).
 
 The workspace's network policy must allow it as well. On Databricks the serverless network
 policy is a separate allowlist the workspace operator sets; with a restricted policy only the
@@ -183,7 +207,8 @@ fetch was refused before its URL was read). Its path and query are not captured.
 | Scope closed or expired | `permission_denied` | No |
 | Person's token asked for, and nobody is signed in or there is none for the audience | `permission_denied` | No |
 | Redirect off host (not on the public-fetch connection) | `egress_refused` | No |
-| Public fetch URL not `https` on a DNS name at port 443, or `request()` on it | `invalid_request` | No |
+| Public fetch to a name that is non-public, missing or unreachable | `egress_failed` (audit keeps `egress_refused` or `egress_failed`) | Caller decides |
+| Public fetch URL not `https` on a DNS name at port 443, a header not on its list, or `request()` on it | `invalid_request` | No |
 | Public-fetch connection not approved, or a transport without the public-address rule | `capability_unavailable` | No |
 | More public fetches than `per_minute` in 60 seconds | `rate_limited` | After the window |
 | Name resolves to a non-public address | `egress_refused` | No |

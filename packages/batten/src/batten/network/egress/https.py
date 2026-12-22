@@ -98,6 +98,7 @@ class HttpsTransport:
         connect: Connect = _connect,
         wrap: Wrap = _wrap,
         max_concurrent: int = 8,
+        public_concurrent: int = 4,
     ) -> None:
         self._policy = policy or (
             PRIVATE_ALLOWED if allow_private_hosts else PUBLIC_ONLY
@@ -105,6 +106,9 @@ class HttpsTransport:
         self._resolver = resolver
         self._connect = connect
         self._wrap = wrap
+        self._public_concurrent = public_concurrent
+        self._public: HttpsTransport | None = None
+        self._public_lock = threading.Lock()
         # Egress has its own bounded pools, so slow servers cannot starve the default
         # executor that storage and database calls use. Name resolution cannot be
         # interrupted: it runs on a smaller pool and is abandoned at the deadline, so the
@@ -120,6 +124,22 @@ class HttpsTransport:
     def address_policy(self) -> AddressPolicy:
         """The policy applied to every answer; a host that must keep it on checks this."""
         return self._policy
+
+    def isolated(self) -> HttpsTransport:
+        """The transport for the public-fetch connection: the same rules, its own pools, and
+        always the public-address policy. Its hosts and name servers are chosen by a URL, so a
+        stalled lookup or a slow host holds only these threads, never an approved host's."""
+        with self._public_lock:
+            if self._public is None:
+                self._public = HttpsTransport(
+                    resolver=self._resolver,
+                    policy=PUBLIC_ONLY,
+                    connect=self._connect,
+                    wrap=self._wrap,
+                    max_concurrent=self._public_concurrent,
+                    public_concurrent=self._public_concurrent,
+                )
+            return self._public
 
     async def send(
         self,

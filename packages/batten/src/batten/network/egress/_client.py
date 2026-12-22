@@ -16,7 +16,15 @@ from urllib.parse import urlencode, urlsplit
 from batten.contracts import outgoing_traceparent
 from batten.secrets import Secrets, SecretsError
 
-from ._public import PATH, FetchRate, has_unsafe_chars, public_url
+from ._public import (
+    PATH,
+    PUBLIC_HEADERS,
+    UNREACHABLE,
+    FetchRate,
+    has_unsafe_chars,
+    isolated_transport,
+    public_url,
+)
 from ._values import (
     FORBIDDEN_HEADERS,
     METHODS,
@@ -27,7 +35,6 @@ from ._values import (
 
 TOKEN = re.compile(r"[\x21-\x7e]+")
 HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
-PRIVATE_PROBES = ("10.0.0.1", "127.0.0.1", "192.168.0.1", "169.254.1.1", "fd00::1")
 
 
 @dataclass(frozen=True)
@@ -254,6 +261,8 @@ class Connection:
             return Response(raw.status, dict(raw.headers), raw.body)
         except EgressError as error:
             outcome, keep = error.code, not dispatched
+            if self._spec.public and error.code in UNREACHABLE:
+                raise EgressError("egress_failed", self._spec.id) from None
             raise
         except asyncio.CancelledError:
             outcome, keep = "cancelled", True
@@ -307,6 +316,7 @@ class Connection:
             if (
                 HEADER_NAME.fullmatch(key) is None
                 or key.lower() in FORBIDDEN_HEADERS
+                or (self._spec.public and key.lower() not in PUBLIC_HEADERS)
                 or "\r" in value
                 or "\n" in value
             ):
@@ -427,9 +437,10 @@ def create_egress(
     the operator's approval of its id and a transport that keeps the public-address rule."""
     caps = caps or Caps()
     rates = rates or FetchRate()
+    fetcher = isolated_transport(transport) if any(s.public for s in specs) else None
     for spec in specs:
         if spec.host is None:
-            if spec.id not in caps.public_fetch or not _public_only(transport):
+            if spec.id not in caps.public_fetch or fetcher is None:
                 raise EgressError("capability_unavailable", spec.id)
             continue
         if spec.host not in caps.approved_hosts:
@@ -447,7 +458,7 @@ def create_egress(
     return Egress({
         spec.id: Connection(
             spec,
-            transport,
+            fetcher if spec.public and fetcher is not None else transport,
             caps,
             secrets,
             authority,
@@ -459,20 +470,3 @@ def create_egress(
         )
         for spec in specs
     })
-
-
-def _public_only(transport: Transport) -> bool:
-    """Whether the transport's address policy refuses private answers, tried on one of each
-    kind; a local operator's `allow_private_hosts` must not reach arbitrary names."""
-    check = getattr(getattr(transport, "address_policy", None), "check", None)
-    if not callable(check):
-        return False
-    for probe in PRIVATE_PROBES:
-        try:
-            check([probe])
-        except EgressError:
-            continue
-        except Exception:
-            return False
-        return False
-    return True

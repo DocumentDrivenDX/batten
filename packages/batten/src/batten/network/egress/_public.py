@@ -5,10 +5,36 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
+from typing import TypeVar
 from urllib.parse import urlsplit
 
 from ._values import HOST, EgressError
 
+T = TypeVar("T")
+PRIVATE_PROBES = (
+    "10.0.0.1",
+    "172.16.0.1",
+    "192.168.0.1",
+    "127.0.0.1",
+    "169.254.1.1",
+    "169.254.169.254",
+    "100.64.0.1",
+    "0.0.0.0",
+    "::1",
+    "fe80::1",
+    "fd00::1",
+    "::ffff:10.0.0.1",
+    "64:ff9b::a00:1",
+)
+PUBLIC_HEADERS = frozenset({
+    "accept",
+    "accept-language",
+    "user-agent",
+    "if-none-match",
+    "if-modified-since",
+    "range",
+})
+UNREACHABLE = frozenset({"egress_refused", "egress_failed"})
 PATH = re.compile(r"^/(?!/)[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$")
 
 
@@ -61,3 +87,30 @@ def public_url(url: str, name: str) -> tuple[str, str]:
             raise EgressError("invalid_request", name)
         target += "?" + parts.query
     return host, target
+
+
+def isolated_transport(transport: T) -> T | None:
+    """The transport's own transport for public fetches (`isolated()`: separate pools), when
+    it has one whose address policy refuses every kind of private answer."""
+    isolated = getattr(transport, "isolated", None)
+    if not callable(isolated):
+        return None
+    fetcher = isolated()
+    return fetcher if _public_only(fetcher) else None
+
+
+def _public_only(transport: object) -> bool:
+    """Whether the transport's address policy refuses private answers, tried on one of each
+    kind; a local operator's `allow_private_hosts` must not reach arbitrary names."""
+    check = getattr(getattr(transport, "address_policy", None), "check", None)
+    if not callable(check):
+        return False
+    for probe in PRIVATE_PROBES:
+        try:
+            check([probe])
+        except EgressError:
+            continue
+        except Exception:
+            return False
+        return False
+    return True

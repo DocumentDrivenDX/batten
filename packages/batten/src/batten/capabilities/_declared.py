@@ -148,11 +148,12 @@ def _egress(declared: Declared) -> list[Draft]:
 
 def _public_params(spec: ConnectionSpec) -> dict[str, object]:
     """What the approver of the public-fetch connection sees: any public host on port 443,
-    GET only, the rate asked for and any lower limits."""
+    GET only, what leaves with each fetch, the rate asked for and any lower limits."""
     params: dict[str, object] = {
         "hosts": "any public host",
         "port": 443,
         "methods": ["GET"],
+        "sends": "URL path and query chosen by the application; any secret it may read can leave this way",
         "per_minute": spec.public_per_minute,
     }
     for name in ("timeout_ms", "response_bytes"):

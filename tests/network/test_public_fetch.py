@@ -2,6 +2,9 @@
 one declared, operator-approved connection, GET only, no credential, with the address rule, a
 rate limit and an audit frame naming the host of every fetch."""
 
+import asyncio
+import threading
+
 import pytest
 from batten.network.egress import (
     Caps,
@@ -11,7 +14,9 @@ from batten.network.egress import (
     create_egress,
     parse_connections,
 )
-from batten.network.egress.address import PUBLIC_ONLY
+from batten.network.egress import _client as client_module
+from batten.network.egress import _public as public_module
+from batten.network.egress.address import PRIVATE_ALLOWED, PUBLIC_ONLY
 from batten.network.egress.https import HttpsTransport
 from fake_net import PUBLIC, Net, Resolver, reply
 
@@ -31,6 +36,9 @@ class Fake:
     async def send(self, **kwargs):
         self.calls.append(kwargs)
         return self.response
+
+    def isolated(self):
+        return self
 
 
 class Audit:
@@ -104,16 +112,89 @@ def test_admission_needs_the_operator_approval_of_that_connection():
         pages(caps=Caps(approved_hosts=frozenset({"api.example.com"})))
 
 
-def test_admission_needs_a_transport_that_keeps_the_public_address_rule():
+def test_admission_needs_a_transport_with_isolated_pools_that_keep_the_address_rule():
     class Unchecked:
+        address_policy = PUBLIC_ONLY
+
         async def send(self, **kwargs):
             raise AssertionError
 
     with refused("capability_unavailable"):
         pages(Unchecked())
-    with refused("capability_unavailable"):
-        pages(HttpsTransport(allow_private_hosts=True))
     assert pages(HttpsTransport()) is not None
+
+
+class OneThrough:
+    """A policy that refuses every private answer except one."""
+
+    def __init__(self, through):
+        self.through = through
+
+    def check(self, addresses):
+        if list(addresses) == [self.through]:
+            return list(addresses)
+        return PUBLIC_ONLY.check(addresses)
+
+
+@pytest.mark.parametrize("through", public_module.PRIVATE_PROBES)
+def test_a_policy_that_lets_any_one_kind_of_private_answer_through_is_refused(through):
+    class Leaky(Fake):
+        address_policy = OneThrough(through)
+
+    with refused("capability_unavailable"):
+        pages(Leaky())
+
+
+@pytest.mark.parametrize(
+    "probe",
+    ["::1", "fe80::1", "100.64.0.1", "169.254.169.254", "::ffff:10.0.0.1"],
+)
+def test_the_probes_cover_every_kind_the_address_rule_refuses(probe):
+    assert probe in public_module.PRIVATE_PROBES
+    with refused("egress_refused"):
+        PUBLIC_ONLY.check([probe])
+
+
+def test_the_public_fetch_pools_keep_the_address_rule_even_with_private_hosts_allowed():
+    shared = HttpsTransport(allow_private_hosts=True)
+    fetcher = shared.isolated()
+    assert fetcher is not shared and fetcher is shared.isolated()
+    assert fetcher.address_policy is PUBLIC_ONLY
+    assert pages(shared) is not None
+
+
+async def test_stalled_public_fetches_leave_approved_hosts_their_own_threads():
+    release = threading.Event()
+
+    def resolver(host, port):
+        if host != "api.example.com":
+            release.wait(5)
+        return [PUBLIC]
+
+    net = Net(reply(200, b"ok"))
+    transport = HttpsTransport(
+        resolver=resolver, connect=net.connect, wrap=net.wrap, max_concurrent=2
+    )
+    specs = parse_connections([
+        PUBLIC_ITEM,
+        {"id": "crm", "host": "api.example.com", "methods": ["GET"]},
+    ])
+    caps = Caps(
+        approved_hosts=frozenset({"api.example.com"}), public_fetch={"pages": 600}
+    )
+    egress = create_egress(specs, transport, caps)
+    fetch = egress.connection("pages")
+    stalled = [
+        asyncio.ensure_future(fetch.fetch(f"https://slow{i}.example.org/"))
+        for i in range(3)
+    ]
+    try:
+        await asyncio.sleep(0.05)
+        reply_ = await egress.connection("crm").request("GET", "/x")
+        assert reply_.status == 200
+    finally:
+        release.set()
+        await asyncio.gather(*stalled, return_exceptions=True)
 
 
 async def test_a_fetch_goes_to_the_host_and_target_of_the_url():
@@ -172,16 +253,54 @@ async def test_the_public_connection_has_no_request_and_others_have_no_fetch():
     assert fake.calls == []
 
 
-async def test_no_credential_and_no_trace_header_reach_a_public_host():
+async def test_no_credential_and_no_trace_header_reach_a_public_host(monkeypatch):
+    trace = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
+    monkeypatch.setattr(client_module, "outgoing_traceparent", lambda: trace)
     fake = Fake()
     connection = pages(fake)
     await connection.fetch("https://docs.example.org/", headers={"Accept": "text/html"})
     sent = {k.lower() for k in fake.calls[0]["headers"]}
     assert "authorization" not in sent and "traceparent" not in sent
-    for name in ("Authorization", "Cookie", "Host"):
-        with refused("invalid_request"):
-            await connection.fetch("https://docs.example.org/", headers={name: "x"})
-    assert len(fake.calls) == 1
+    specs = parse_connections([
+        {"id": "crm", "host": "api.example.com", "methods": ["GET"]}
+    ])
+    caps = Caps(approved_hosts=frozenset({"api.example.com"}))
+    await create_egress(specs, fake, caps).connection("crm").request("GET", "/")
+    assert fake.calls[1]["headers"]["traceparent"] == trace
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Authorization",
+        "Cookie",
+        "Host",
+        "traceparent",
+        "X-Data",
+        "Metadata-Flavor",
+        "X-aws-ec2-metadata-token-ttl-seconds",
+        "Proxy-Connection",
+    ],
+)
+async def test_only_a_short_list_of_headers_may_go_to_a_public_host(name):
+    fake = Fake()
+    with refused("invalid_request"):
+        await pages(fake).fetch("https://docs.example.org/", headers={name: "x"})
+    assert fake.calls == []
+
+
+async def test_the_listed_headers_go_out():
+    fake = Fake()
+    allowed = {
+        "Accept": "text/html",
+        "Accept-Language": "en",
+        "User-Agent": "capture",
+        "If-None-Match": '"e"',
+        "If-Modified-Since": "Tue, 22 Dec 2026 00:00:00 GMT",
+        "Range": "bytes=0-99",
+    }
+    await pages(fake).fetch("https://docs.example.org/", headers=allowed)
+    assert set(allowed) <= set(fake.calls[0]["headers"])
 
 
 async def test_a_redirect_is_returned_and_following_it_is_another_fetch():
@@ -195,8 +314,10 @@ async def test_a_redirect_is_returned_and_following_it_is_another_fetch():
 
 async def test_two_location_headers_are_still_refused():
     fake = Fake(RawResponse(302, {"Location": "/a", "location": "/b"}, b""))
-    with refused("egress_refused"):
-        await pages(fake).fetch("https://docs.example.org/")
+    audit = Audit()
+    with refused("egress_failed"):
+        await pages(fake, authority=audit).fetch("https://docs.example.org/")
+    assert audit.events[-1][2] == "egress_refused"
 
 
 async def test_the_rate_is_the_lower_of_the_declaration_and_the_approval():
@@ -211,7 +332,10 @@ async def test_the_rate_is_the_lower_of_the_declaration_and_the_approval():
         await connection.fetch("https://docs.example.org/")
     assert len(fake.calls) == 3
     assert audit.events[-1] == ("pages", "GET", "rate_limited", "docs.example.org")
-    clock.now += 60
+    clock.now += 59.9
+    with refused("rate_limited"):
+        await connection.fetch("https://docs.example.org/")
+    clock.now += 0.1
     await connection.fetch("https://docs.example.org/")
     assert len(fake.calls) == 4
 
@@ -287,8 +411,31 @@ async def test_the_address_rule_refuses_a_name_with_any_non_public_answer(answer
     transport = HttpsTransport(
         resolver=Resolver(answer), connect=net.connect, wrap=net.wrap
     )
-    with refused("egress_refused"):
-        await pages(transport).fetch("https://metadata.example.org/latest")
+    audit = Audit()
+    with refused("egress_failed"):
+        await pages(transport, authority=audit).fetch("https://internal.example.org/x")
+    assert net.connects == []
+    assert audit.events[-1][2:] == ("egress_refused", "internal.example.org")
+
+
+async def test_a_private_name_and_a_missing_name_look_the_same_to_the_caller():
+    def resolver(host, port):
+        if host == "missing.example.org":
+            raise OSError("no such name")
+        return ["10.0.0.5"]
+
+    net = Net(reply(200, b"x"))
+    transport = HttpsTransport(resolver=resolver, connect=net.connect, wrap=net.wrap)
+    audit = Audit()
+    connection = pages(transport, authority=audit)
+    seen = []
+    for name in ("private.example.org", "missing.example.org"):
+        with pytest.raises(EgressError) as error:
+            await connection.fetch(f"https://{name}/")
+        seen.append((error.value.code, str(error.value)))
+    assert seen[0] == seen[1] == ("egress_failed", "egress_failed: pages")
+    outcomes = [e[2] for e in audit.events if e[2] != "started"]
+    assert outcomes == ["egress_refused", "egress_failed"]
     assert net.connects == []
 
 
@@ -313,3 +460,17 @@ async def test_a_query_outside_printable_ascii_is_refused():
         with refused("invalid_request"):
             await pages(fake).fetch(url)
     assert fake.calls == []
+
+
+async def test_a_url_over_the_length_cap_is_refused():
+    fake = Fake()
+    url = "https://docs.example.org/" + "a" * 8192
+    with refused("invalid_request"):
+        await pages(fake).fetch(url)
+    assert fake.calls == []
+
+
+def test_the_azure_platform_address_is_refused_by_both_policies():
+    for policy in (PUBLIC_ONLY, PRIVATE_ALLOWED):
+        with refused("egress_refused"):
+            policy.check(["168.63.129.16"])
