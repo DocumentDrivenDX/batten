@@ -43,7 +43,7 @@ operator's approval of the exact prefix, limits, concurrency, refusals, audit an
 permission ledger key `executables/tool/<id>` are tested against a fake runner. The local
 runner is tested with a real pinned Bun on Linux with `unshare` in every pull request: the CI
 check job lifts `kernel.apparmor_restrict_unprivileged_userns` on its Ubuntu 24.04 runner for
-that one step and fails if the isolation tests skip, so network denial, the hidden host and the
+the rest of the check job and fails if the isolation tests skip, so network denial, the hidden host and the
 detached child are shown on Linux there. CI has no macOS runner: the `sandbox-exec` isolation is
 run by hand on macOS, and CI checks only the profile text. `HostCapabilities` admits and serves the
 capability when a host passes a binding; neither the local host nor the Databricks host
@@ -243,5 +243,6 @@ as the host.
    the runner offering the caller's directory as the working directory.
 5. Linux in CI. Decided: the CI check job runs
    `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` before the
-   `tests/executables` tests and fails if the isolation tests skip. macOS isolation stays a
+   `tests/executables` tests, which leaves it lifted for the rest of the check job, and fails
+   if the isolation tests skip. macOS isolation stays a
    manual run, since CI has no macOS runner.
