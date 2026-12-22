@@ -63,7 +63,6 @@ ADMISSIONS_BY_SUBJECT = (
     "CREATE INDEX invitation_admissions_subject"
     " ON {schema}.invitation_admissions (application, subject)"
 )
-# The runtime role may set a revocation or a removal once, and change nothing else.
 ONCE = (
     "CREATE FUNCTION {schema}.store_set_once() RETURNS trigger LANGUAGE plpgsql AS $body$"
     " DECLARE stamp text := TG_ARGV[0]; BEGIN"
