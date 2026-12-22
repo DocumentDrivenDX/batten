@@ -99,7 +99,10 @@ with UMF's two-key rotation: add the new key, switch the host, remove the old on
    as no access.
 5. Batch work signs kind `batch`. A person's value never satisfies a batch rule.
 
-The subject is text that is never given to another person (question 1). Owner columns hold it, so the
+The subject is a permanent id that is never given to another person, and never an email address
+(question 1, answered): the workspace user id for workspace people, and an id the host mints for people
+admitted by invitation, each under its own prefix so the two never collide. Batten defines the two
+prefixes in one place, shared with the invitation path. Owner columns hold it, so the
 application's map from role to subject is no longer needed on this profile, and CONTRACT-035 access rows
 can be written for a person before their first visit.
 
@@ -190,9 +193,9 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
 
 ## 8. Questions for the owner
 
-1. **What text names a person in rows?** Recommended: an id that is never reused, not an email address:
-   the workspace user id on Databricks and an id the host mints for people admitted by invitation, each
-   with a prefix so the two never collide.
+1. **What text names a person in rows?** Answered by the owner on 2026-12-21: a permanent id that is
+   never reused, not the email address. The workspace user id for workspace people, and an id the host
+   mints for invited people, with a different prefix.
 2. **Convert existing per-person installations, or install again?** Recommended: install again. No
    installation holds real data, and conversion is UMF's largest slice.
 3. **Must removal from a workspace group act at the next call, or is SD-022's 60 seconds enough?**
