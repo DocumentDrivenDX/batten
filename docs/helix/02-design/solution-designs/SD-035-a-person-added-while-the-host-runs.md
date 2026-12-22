@@ -79,13 +79,16 @@ installer, as the provisioning identity:
 
 - creates the owner, person and batch roles, and no role for anybody;
 - grants the runtime login `SET` on the person role and the batch role, and nothing else;
-- generates a signing key and writes it straight to two places: UMF's key table, as a bound parameter in a
-  session with statement logging off, and the host's secret store (a Databricks secret on that host, a file
+- generates a signing key and writes it straight to two places: UMF's key table, as a bound parameter,
+  and the host's secret store (a Databricks secret on that host, a file
   readable by its owner only on the local host). **The key is never printed or logged**, because on
   Lakebase the installer runs as a job whose output is kept. The command prints only the key's id and a
   fingerprint, a SHA-256 digest of the key under a fixed label, from which the key cannot be recovered;
   the host logs the same fingerprint at start, so the operator can see that both hold the same key. If either
-  write fails, nothing is committed and the command refuses;
+  write fails, nothing is committed and the command refuses. Before the key table is written, the installer
+  checks the session's logging settings and refuses with UMF's `identity-key-logged` if a statement,
+  duration, sampled or error log line could carry the key; it does not change the settings, which the
+  installing identity on Lakebase may not do (5.1);
 - runs UMF's checks, including that the runtime login, the person role and the batch role cannot read the
   key.
 
