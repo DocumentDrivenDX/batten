@@ -94,10 +94,12 @@ class Refusing:
 @dataclass
 class SharedRequests:
     """The hooks, and what `joined` was given. `server` gives the local cluster's address
-    once the host is open; `joined` writes its row there as the application's batch role."""
+    once the host is open; `joined` writes its row there as the application's batch role,
+    or fails without writing it while `refusing`."""
 
     server: Callable[[], str] = lambda: ""
     joined: list[dict[str, Any]] = field(default_factory=list)
+    refusing: bool = False
 
     async def invite(
         self, call: OperationCall, context: Context, proceed: Proceed
@@ -121,6 +123,8 @@ class SharedRequests:
     ) -> OperationOutcome:
         given = dict(call.inputs)
         self.joined.append(given)
+        if self.refusing:
+            return OperationOutcome("failed", call.key or "", {}, "joined_refused")
         grant(self.server(), str(given["person"]), "decide", str(given["scope_id"]))
         return OperationOutcome("succeeded", call.key or "", {})
 

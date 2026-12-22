@@ -460,7 +460,8 @@ admission by invitation.
 
 **Admission by invitation on the local host ([SD-034](../solution-designs/SD-034-people-admitted-by-invitation.md) slice 7).** Fixture outside
 people are entries of `LocalApplication.people` with `"outside": true` and an `email`; an entry
-that also names roles or operations refuses construction. They sign in to a local session like
+that also names roles or operations, or that a group in `memberships` lists, refuses
+construction. They sign in to a local session like
 anybody, and every call they make is refused until the door shared with the Databricks host
 admits them.
 

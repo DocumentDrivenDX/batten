@@ -15,7 +15,8 @@ from typing import cast
 import httpx2 as httpx
 import pytest
 from _stream import free_port, serving
-from batten.contracts import Actor, OperationCall, OperationOutcome
+from batten.capabilities import Context, Proceed
+from batten.contracts import Actor, Operation, OperationCall, OperationOutcome
 from batten.hosting.invited import InvitedDoor
 from batten.hosting.local import LocalRuntime, LocalSettings
 from batten.hosting.local._invited import LocalPeople
@@ -158,6 +159,43 @@ async def test_an_outside_person_joins_and_decides_only_the_invited_request(
 
 
 @integration
+async def test_a_joined_that_fails_is_logged_and_run_again_at_the_next_read(
+    shared: Opened, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Through the real runner: the admission stands, the person holds nothing `joined`
+    would have given them, and the host log says how the run ended."""
+    local, hooks = shared.local, shared.hooks
+    grant(shared.server, "rowan", "*", "*")
+    issued = await shared.call(
+        "rowan", "invite", request="r1", email="dana@example.org"
+    )
+    hooks.refusing = True
+    with caplog.at_level("WARNING", "batten.hosting.local"):
+        async with serving(local.asgi(), local.settings.port), client(local) as dana:
+            assert (
+                await dana.post("api/local-session", json={"actor": "dana"})
+            ).is_success
+            body = {"token": str(issued.result["token"]), "fields": {}}
+            assert (await dana.post("api/_batten/join", json=body)).is_success
+            refused = await dana.post(
+                "api/operations/decide", json={"inputs": {"id": "r1"}}
+            )
+            assert refused.json()["code"] == "not_entitled"
+            assert len(hooks.joined) == 1
+            assert "joined ended failed (joined_refused)" in caplog.text
+            assert "dana" not in caplog.text and "invited:" not in caplog.text
+            hooks.refusing = False
+            door = local.identities.door
+            assert door is not None
+            door.held.clear()
+            decided = await dana.post(
+                "api/operations/decide", json={"inputs": {"id": "r1"}}
+            )
+            assert decided.json()["result"] == {"id": "r1"}, decided.text
+    assert len(hooks.joined) == 2 and hooks.joined[0] == hooks.joined[1]
+
+
+@integration
 async def test_another_outside_person_cannot_use_the_link(shared: Opened) -> None:
     local = shared.local
     grant(shared.server, "rowan", "*", "*")
@@ -278,6 +316,60 @@ async def test_an_admitted_outside_person_holds_what_their_roles_give() -> None:
     assert rowan is not None and people.person(rowan) == "rowan"
     people.revoke("ana")
     assert people.entry("ana") is None and not await people.check(actor, "decide")
+
+
+def test_an_outside_person_belongs_to_no_group(tmp_path: Path) -> None:
+    given = application(SharedRequests(), assets(tmp_path / "assets"))
+    settings = LocalSettings(tmp_path / "data", free_port(), 4, 60.0, 65536, 16, 600.0)
+    with pytest.raises(ValueError, match="belongs to no group"):
+        LocalRuntime(replace(given, memberships={"reviewers": ["dana"]}), settings)
+
+
+FIND = Operation("find", False)
+
+
+async def find(
+    call: OperationCall, context: Context, proceed: Proceed
+) -> OperationOutcome:
+    found = await context.directory().find_user_identities(str(call.inputs["text"]))
+    people = [p.subject for p in found.items]
+    return OperationOutcome("succeeded", call.key or "", {"people": people})
+
+
+async def test_outside_people_are_not_in_the_directory_or_the_audiences(
+    tmp_path: Path,
+) -> None:
+    """Neither the directory nor the realtime audience `everyone` lists them."""
+    given = application(SharedRequests(), assets(tmp_path / "assets"))
+    (tmp_path / "data").mkdir()
+    rowan = {**PEOPLE["rowan"], "operations": ["find"], "directory": "all"}
+    declared = {
+        **given.capability_settings,
+        "directory": {"read": ["people"]},
+        "realtime": {"channels": [{"id": "news", "payload": "notice"}]},
+    }
+    local = LocalRuntime(
+        replace(
+            given,
+            operations=(*given.operations, FIND),
+            people={**PEOPLE, "rowan": rowan},
+            capability_settings=declared,
+            hooks={**given.hooks, "find": find},
+        ),
+        LocalSettings(tmp_path / "data", free_port(), 4, 60.0, 65536, 16, 600.0),
+    )
+    actor = local.identities.resolve(local.identities.login("rowan"))
+    assert actor is not None
+    broker = local._broker
+    assert broker is not None
+    async with local.host:
+        assert await local.host.admit(local.application.artifact)
+        for text, people in (("Dana", []), ("Eli", []), ("Rowan", ["rowan"])):
+            call = OperationCall("find", {"text": text}, actor)
+            found = await local.host.invoke_scoped(call)
+            assert found.result == {"people": people}, found
+        assert await broker.permitted("news", "rowan")
+        assert not await broker.permitted("news", "dana")
 
 
 def test_an_allowance_needs_declared_invitations(tmp_path: Path) -> None:
