@@ -222,7 +222,8 @@ refused if the login can reach the key, and UMF's slice 2 adds that check by the
 The run had limits. The statement log and the server log could not be read, so that the key is not logged
 is inferred from the settings, not observed. `pg_stat_statements` is not installed there. The installer
 cannot turn statement logging off, so before the key is written UMF must read `log_statement` and refuse
-when it is `all` or `mod`; UMF's slice 2 adds this. The run used the unmerged draft of UMF's
+when it is `all` or `mod`. UMF's slice 3, which adds and changes keys, adds this; it tightens
+CONTRACT-087, which today lets the operator either turn logging off or treat the log as secret. The run used the unmerged draft of UMF's
 slice 2, and no host was running: the job played the host's part.
 
 Slices 1 to 6 meet section 1 for models without group rules. Slice 7 is needed only by an application
