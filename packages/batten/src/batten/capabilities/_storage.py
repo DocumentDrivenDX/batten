@@ -24,6 +24,7 @@ from batten.tables.batch import BatchTables
 from ._authority import Capture, ScopeGate, StorageAuthority
 from ._bindings import StorageBindingConfig
 from ._directory import DirectoryWiring
+from ._invitations import Invitations, InvitationsWiring
 from ._people import PeopleWiring, Person
 from ._tables import BatchTablesWiring
 
@@ -128,6 +129,7 @@ class _Owner(Protocol):
     people: PeopleWiring
     tables: BatchTablesWiring
     directory: DirectoryWiring
+    invitations: InvitationsWiring
 
 
 OwnerT = TypeVar("OwnerT", bound=_Owner)
@@ -174,6 +176,9 @@ class ScopedClients(Generic[OwnerT]):
 
     def directory(self) -> IdentityDirectory:
         return self._once("directory", self._owner.directory.build)
+
+    def invitations(self) -> Invitations:
+        return self._once("invitations", self._owner.invitations.build)
 
     async def aclose(self) -> None:
         """Close every store this scope opened. A provider allows a limited number of open

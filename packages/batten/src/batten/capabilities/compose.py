@@ -20,6 +20,7 @@ from batten.capabilities import (
     GraphBindingConfig,
     Hook,
     HostCapabilities,
+    InvitationsBindingConfig,
     JobsBindingConfig,
     MessagingBindingConfig,
     ModelBindingConfig,
@@ -79,6 +80,7 @@ class CapabilityBindings:
     people: PeopleBindingConfig | None = None
     batch_tables: BatchTablesBindingConfig | None = None
     directory: DirectoryBindingConfig | None = None
+    invitations: InvitationsBindingConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,7 @@ def compose(
         people=bindings.people,
         batch_tables=bindings.batch_tables,
         directory=bindings.directory,
+        invitations=bindings.invitations,
     )
     wrapped = with_hooks(execution, hooks, capabilities) if hooks else execution
     return Composition(capabilities, wrapped)

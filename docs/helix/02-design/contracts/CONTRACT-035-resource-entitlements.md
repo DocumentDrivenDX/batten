@@ -360,6 +360,40 @@ noticed at the first gate after it that may not reuse an earlier answer. The oth
    - Existing deployments may need a new release that declares grants. The
      [gap analysis](../gap-analysis-lakebase-databricks.md) lists what changes.
 
+### Inviting to a resource
+
+[SD-034](../solution-designs/SD-034-people-admitted-by-invitation.md) lets an application's
+operations invite people into a role on one resource. The resource is checked here: every call of
+`context.invitations()` asks `decide` for the action `invite` on its scope, as the caller, before
+anything is read or written. A batch actor is allowed, as everywhere in this contract. Only a person
+creates an invitation; a batch actor may list, revoke and remove.
+
+A prepared release declares it in `capabilities.json` as `invitations`:
+
+```text
+invitations: {
+  invitable: {<role>: {inviters: [<role>], scopes: [<kind>], sharedLink?: bool}},
+  joinFields?: {<role>: [<field>]},
+  joined: <operation>
+}
+```
+
+- Every role and inviter is a role of the release, every scope is a declared `kinds[].id`, and
+  `actions` includes `invite`. `check_release` in `batten.invitations` refuses anything else with
+  `invalid_declaration`. A host is to call it at start; none serves invitations yet.
+- `joined` names a mutation with no `resource` that is not person-only. After a person joins, the
+  host runs it as the batch actor, with the person, role, scope and fields, and it writes the allow
+  row that admits them to the resource. That run belongs to the host's join route, which is not
+  built yet.
+- The operator allows invitations per deployment (`access.invitations`,
+  `{"enabled": true, "maxLifetimeDays": 1..365, "maxUses": 1..10000}`, read by
+  `parse_allowance`). Without it every call is refused `not_enabled`.
+- With a permission ledger bound, the declaration asks for one permission,
+  `invitations/admit/people`, of risk `external`, whose parameters are the whole declaration.
+- Each call is audited as `invitations:create`, `invitations:revoke`, `invitations:list` or
+  `identity:removed`, with the invitation's id and role or a count, never its link or address. A
+  call whose start cannot be recorded does not run.
+
 ## Error Semantics
 
 | Condition | Outcome code |

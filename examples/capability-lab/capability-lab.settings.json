@@ -389,6 +389,35 @@
         "groups",
         "members"
       ]
+    },
+    "invitations": {
+      "invitable": {
+        "reviewer": {
+          "inviters": [
+            "owner"
+          ],
+          "scopes": [
+            "report"
+          ],
+          "sharedLink": false
+        },
+        "reader": {
+          "inviters": [
+            "owner",
+            "reviewer"
+          ],
+          "scopes": [
+            "report"
+          ],
+          "sharedLink": true
+        }
+      },
+      "joinFields": {
+        "reviewer": [
+          "organization"
+        ]
+      },
+      "joined": "grant_invited"
     }
   }
 }

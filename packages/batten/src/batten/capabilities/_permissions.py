@@ -27,6 +27,7 @@ GUARDED = {
     "people": "people/read",
     "tables": "tables/batch",
     "directory": "directory/read",
+    "invitations": "invitations/admit",
 }
 SINGLE = frozenset({"graph", "ontology", "services"})
 _UNGRANTED = (

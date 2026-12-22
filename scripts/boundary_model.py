@@ -201,6 +201,8 @@ ROOTS = {
     "capabilities": (
         "contracts",
         "directory",
+        "entitlements",
+        "invitations",
         "agent",
         "secrets",
         "network.egress",

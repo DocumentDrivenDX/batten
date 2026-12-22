@@ -439,7 +439,11 @@
     "StorageBindingConfig",
     "VectorBindingConfig",
     "permission_drafts",
-    "with_hooks"
+    "with_hooks",
+    "Caller",
+    "Entitled",
+    "Invitations",
+    "InvitationsBindingConfig"
   ],
   "batten.capabilities.compose": [
     "CapabilityBindings",
@@ -1132,7 +1136,14 @@
     "hash_secret",
     "mint_person_id",
     "parse_token",
-    "plan"
+    "plan",
+    "Allowance",
+    "Declaration",
+    "INVITE",
+    "check_release",
+    "parse_allowance",
+    "parse_declaration",
+    "rules"
   ],
   "batten.invitations.memory": [
     "MemoryStore"
