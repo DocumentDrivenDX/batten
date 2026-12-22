@@ -52,9 +52,8 @@ and runs the copy. `LocalRunner()` uses `sandbox-exec` on macOS and `unshare` on
 works (`runner.isolation.kind == "none"`) admission refuses the tool unless the binding sets
 `unisolated=True`.
 
-**What the program can still see.** On macOS it can read the start-up environment of the host
-process, so do not keep a database password or signing key in the environment of a macOS host that
-runs tools. On Linux it can read and write the host user's files and reach a Unix socket by its path,
+**What the program can still see.** On macOS the sandbox hides other processes' environment, the
+host's included, and files outside system directories and the run. On Linux it can read and write the host user's files and reach a Unix socket by its path,
 such as a local database socket; run the host as a user that owns nothing else. See rule 4 and the
 residual risk in the contract.
 
@@ -97,7 +96,6 @@ tool. The operator sets them in `ToolBinding.limits`.
 
 ## What is not covered
 
-On macOS the host's start-up environment is readable and a detached process can outlive the call. On
-Linux the host user's files and path-named Unix sockets are reachable. No memory, CPU or disk ceiling
+On macOS a detached process can outlive the call. On Linux the host user's files and path-named Unix sockets are reachable. No memory, CPU or disk ceiling
 is enforced. A program the tool calls in turn (such as `git`) is not on `PATH` unless it is pinned as
 an asset. See the contract's residual risk and open questions.

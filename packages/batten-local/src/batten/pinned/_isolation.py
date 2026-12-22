@@ -33,8 +33,7 @@ def _quoted(path: Path | str) -> str:
 def profile(root: Path, writable: tuple[Path, ...]) -> str:
     """Deny every socket; every write except under `writable` and a few devices; reading
     the contents of anything but system directories and the run's `root`; and another
-    process's information. It cannot hide another process's start-up arguments and
-    environment from `sysctl(KERN_PROCARGS2)` (CONTRACT-040, residual risk)."""
+    process's information, start-up arguments and environment, the host's included."""
     writes = " ".join(f"(subpath {_quoted(p)})" for p in writable)
     devices = " ".join(f"(literal {_quoted(d)})" for d in DEVICES)
     reads = " ".join(f"(subpath {_quoted(p)})" for p in (*SYSTEM, root))
@@ -43,6 +42,7 @@ def profile(root: Path, writable: tuple[Path, ...]) -> str:
         f"(deny file-write*)(allow file-write* {writes} {devices})"
         f'(deny file-read-data)(allow file-read-data (literal "/") {reads})'
         "(deny process-info* (target others))"
+        '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))'
     )
 
 

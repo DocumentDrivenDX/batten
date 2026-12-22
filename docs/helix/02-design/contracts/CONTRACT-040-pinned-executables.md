@@ -42,9 +42,10 @@ modules ship: the client in `batten.executables` and the local runner in `batten
 operator's approval of the exact prefix, limits, concurrency, refusals, audit and the
 permission ledger key `executables/tool/<id>` are tested against a fake runner. The local
 runner is tested with a real pinned Bun on macOS (`sandbox-exec`) and, in a Linux container
-that allows unprivileged user namespaces, with `unshare`. CI's Ubuntu 24.04 runner refuses
-those namespaces, so there the runner reports no isolation and the Linux isolation tests
-skip; network denial on Linux is not executed by CI. `HostCapabilities` admits and serves the
+that allows unprivileged user namespaces, with `unshare`, both run by hand. CI runs only on
+Ubuntu 24.04, which refuses those namespaces: there the runner reports no isolation, so CI
+executes neither the Linux nor the macOS isolation, only the check of the `unshare` flag
+list and of the profile text. Open question 5 proposes the CI step that changes this. `HostCapabilities` admits and serves the
 capability when a host passes a binding; neither the local host nor the Databricks host
 builds one yet, so both refuse to start an application that declares one.
 
@@ -153,11 +154,10 @@ bytes. Context is host-authenticated invocation context; a client cannot supply 
 4. **Isolation, by platform.**
    - macOS (`sandbox-exec`): every socket is denied, loopback and Unix sockets included;
      writes are denied outside `work/`, `home/` and `tmp/`; reading the contents of files
-     is denied outside system directories and the run; information about other processes
-     is denied. **Not hidden:** the start-up arguments and environment of the host process
-     and of other processes of the same user that are not system binaries, which the kernel
-     returns through `sysctl(KERN_PROCARGS2)` whatever the profile says. Secrets in the
-     host's environment are readable by the program on macOS.
+     is denied outside system directories and the run; information about other processes,
+     and their start-up arguments and environment (the `kern.procargs` sysctls), the host
+     process's included, is denied. **Not confined:** a process the program starts in a new
+     session can outlive the run (rule 5).
    - Linux (`unshare`): new user, network, pid and mount namespaces with a private `/proc`.
      The network namespace has only a down loopback, so every IP socket fails; other
      processes, the host included, are invisible; a child the program detaches dies with
@@ -219,10 +219,7 @@ cannot isolate and the binding does not say `unisolated`.
 ## Residual risk
 
 Without a container the program runs as the host's operating-system user, and what that
-exposes depends on the platform (rule 4). On macOS the host's start-up environment is
-readable, so a host that keeps a database password or a signing key in its environment
-gives it to any approved program; run such a host on Linux, or keep those secrets out of
-its environment. On Linux the host user's files and path-named Unix sockets are reachable,
+exposes depends on the platform (rule 4). On Linux the host user's files and path-named Unix sockets are reachable,
 and a concurrent run of the same user could rewrite another run's copy of the executable
 before it starts; run the host as a user that owns nothing else. On macOS a process the
 program starts in a new session can outlive the run. Disk use under `work/`, `home/` and

@@ -54,17 +54,18 @@ if (mode === "files") {
 } else if (mode === "read") {
   try { console.log("read " + fs.readFileSync(a, "utf8")); }
   catch (e) { console.log("refused " + e.code); }
-} else if (mode === "environ") {
+} else if (mode === "environ" || mode === "parent") {
+  const target = mode === "parent" ? String(process.ppid) : a;
   let text = "";
   try {
     if (process.platform === "linux") {
-      text = fs.readFileSync(`/proc/${a}/environ`, "latin1");
+      text = fs.readFileSync(`/proc/${target}/environ`, "latin1");
     } else {
       const { dlopen, FFIType, ptr } = require("bun:ffi");
       const { symbols } = dlopen("/usr/lib/libSystem.B.dylib", {
         sysctl: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.i32 },
       });
-      const mib = new Int32Array([1, 49, Number(a)]);
+      const mib = new Int32Array([1, 49, Number(target)]);
       const buffer = new Uint8Array(1 << 18);
       const size = new BigUint64Array([BigInt(buffer.length)]);
       if (symbols.sysctl(ptr(mib), 3, ptr(buffer), ptr(size), null, 0) === 0) {
@@ -72,7 +73,8 @@ if (mode === "files") {
       }
     }
   } catch (e) { text = ""; }
-  console.log(text.includes("FABRICATED_DB_PASSWORD") ? "leaked" : "hidden");
+  if (mode === "parent") console.log(text.length > 0 ? "data" : "none");
+  else console.log(text.includes("FABRICATED_DB_PASSWORD") ? "leaked" : "hidden");
 } else if (mode === "child" || mode === "detached") {
   const child = require("child_process").spawn("/bin/sleep", [b || "30"], {
     detached: mode === "detached", stdio: "ignore",
@@ -218,11 +220,8 @@ async def test_the_network_is_denied_loopback_included(script):
         assert control.stdout == b"connected\n"
 
 
-@pytest.mark.skipif(
-    LocalRunner().isolation.kind != "unshare",
-    reason="needs a pid namespace; macOS cannot hide it (CONTRACT-040 residual risk)",
-)
-async def test_another_processs_environment_is_hidden_on_linux(script, planted):
+@pytest.mark.skipif(not ISOLATED, reason="no isolation on this machine")
+async def test_the_hosts_and_another_processs_environment_are_hidden(script, planted):
     ran = await make(script, LocalRunner()).tool("t").run(["environ", str(planted)])
     assert ran.stdout == b"hidden\n", ran.stderr
     control = (
@@ -231,6 +230,10 @@ async def test_another_processs_environment_is_hidden_on_linux(script, planted):
         .run(["environ", str(planted)])
     )
     assert control.stdout == b"leaked\n"
+    host = await make(script, LocalRunner()).tool("t").run(["parent"])
+    assert host.stdout == b"none\n", host.stderr
+    seen = await make(script, LocalRunner(Isolation("none"))).tool("t").run(["parent"])
+    assert seen.stdout == b"data\n"
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="reads are confined on macOS only")
@@ -360,6 +363,7 @@ def test_the_macos_profile_denies_sockets_reads_and_other_processes():
         "(deny file-write*)",
         "(deny file-read-data)",
         "(deny process-info* (target others))",
+        '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))',
     ):
         assert rule in text
     with pytest.raises(ValueError):
