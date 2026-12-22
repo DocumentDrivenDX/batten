@@ -39,6 +39,8 @@ ROOTS = {
     "truss": ("graph",),
     "lakebase": ("contracts",),
     "browser": ("contracts",),
+    "executables": ("contracts",),
+    "pinned": ("contracts", "executables"),
     "nodehook": ("contracts", "capabilities", "network.egress", "jobs", "storage"),
     "chromium": (
         "contracts",
@@ -201,6 +203,7 @@ ROOTS = {
     "capabilities": (
         "contracts",
         "directory",
+        "executables",
         "agent",
         "secrets",
         "network.egress",

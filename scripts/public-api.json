@@ -439,7 +439,8 @@
     "StorageBindingConfig",
     "VectorBindingConfig",
     "permission_drafts",
-    "with_hooks"
+    "with_hooks",
+    "ExecutablesBindingConfig"
   ],
   "batten.capabilities.compose": [
     "CapabilityBindings",
@@ -1139,6 +1140,38 @@
   ],
   "batten.postgres.invitations": [
     "PostgresInvitations"
+  ],
+  "batten.executables": [
+    "Asset",
+    "Authority",
+    "Concurrency",
+    "Declaration",
+    "ExecutableError",
+    "Executables",
+    "ExecutablesContext",
+    "Finished",
+    "Job",
+    "Limits",
+    "Ran",
+    "Runner",
+    "Tool",
+    "ToolBinding",
+    "ToolSpec",
+    "admit",
+    "asset_of",
+    "check_files",
+    "create_executables",
+    "parse_declaration",
+    "path_ok",
+    "resolve",
+    "tool"
+  ],
+  "batten.pinned": [
+    "Isolation",
+    "LocalRunner",
+    "digest_of",
+    "probe",
+    "profile"
   ],
   "batten.presence": [
     "Credential",
