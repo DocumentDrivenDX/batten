@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from batten.invitations import (
+    PERSON_PREFIX,
     Created,
     InvitationError,
     Join,
@@ -265,3 +266,21 @@ async def test_invitations_are_listed_by_scope_oldest_first(store: Store) -> Non
     await store.add(elsewhere.invitation)
     listed = await store.listed(ROOM)
     assert [i.id for i in listed] == [first.invitation.id, later.invitation.id]
+
+
+async def test_a_person_keeps_one_minted_id_across_invitations(store: Store) -> None:
+    first = await store.join(joining(await created(store, for_ana()), ANA))
+    second = await store.join(
+        joining(
+            await created(store, for_ana(scope=OTHER_ROOM)),
+            ANA,
+            later=timedelta(hours=1),
+        )
+    )
+    ben = await store.join(joining(await created(store, shared()), BEN))
+    person = first.admission.person_id
+    assert person.startswith(PERSON_PREFIX)
+    assert len(person) == len(PERSON_PREFIX) + 32
+    assert second.admission.person_id == person
+    assert ben.admission.person_id not in {person, BEN.user_id, BEN.email}
+    assert ANA.email not in person and ANA.user_id not in person
