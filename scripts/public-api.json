@@ -268,7 +268,8 @@
     "Resource",
     "resource_id",
     "INVITED_PERSON",
-    "WORKSPACE_PERSON"
+    "WORKSPACE_PERSON",
+    "PresenceVerifier"
   ],
   "batten.lintel": [
     "D1Admission",
@@ -1138,5 +1139,23 @@
   ],
   "batten.postgres.invitations": [
     "PostgresInvitations"
+  ],
+  "batten.presence": [
+    "Credential",
+    "CredentialStore",
+    "LocalStepUp",
+    "Notice",
+    "Pending",
+    "Presence",
+    "PresenceRefused",
+    "RelyingParty",
+    "StepUp",
+    "challenge_binding",
+    "credential_ref",
+    "inputs_digest",
+    "presence_routes"
+  ],
+  "batten.presence.memory": [
+    "MemoryCredentialStore"
   ]
 }
