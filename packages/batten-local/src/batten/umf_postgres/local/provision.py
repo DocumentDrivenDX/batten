@@ -130,6 +130,23 @@ def grant_runtime(
     )
 
 
+def acts_as_batch(connection: psycopg.Connection[Any], login: str) -> bool:
+    """Whether `login` may act as the batch role."""
+    return connection.execute(
+        "SELECT EXISTS (SELECT 1 FROM pg_auth_members m"
+        " JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles r ON r.oid = m.member"
+        " WHERE g.rolname = 'batten_guard_batch' AND r.rolname = %s)",
+        (login,),
+    ).fetchone() == (True,)
+
+
+def withdraw_batch(connection: psycopg.Connection[Any], login: str) -> None:
+    """The other half of `grant_runtime`: the login may no longer act as the batch role."""
+    connection.execute(
+        sql.SQL("REVOKE batten_guard_batch FROM {}").format(sql.Identifier(login))
+    )
+
+
 def create_login_role(
     connection: psycopg.Connection[Any], client_id: str, database: str
 ) -> None:
@@ -202,5 +219,7 @@ __all__ = [
     "create_login_role",
     "flags_of",
     "grant_runtime",
+    "acts_as_batch",
     "preflight",
+    "withdraw_batch",
 ]

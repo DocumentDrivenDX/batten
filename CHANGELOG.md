@@ -3,6 +3,10 @@
 All distributions share one version and one `v*` tag. Versions before 0.1.0a3 were
 separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
+## Unreleased
+
+- New operator command `batten-databricks readmit BUNDLE DEPLOYMENT --login ROLE` (SD-024, slice 1): it pins a new release of a prepared worker on the database of the one before it when the install plan is unchanged, so a change to actions, rules or pages keeps the rows, receipts and staged messages. It adds the rights the new release needs, and `--withdraw`, run after the deploy, takes away those it does not. `--check` runs every step and rolls back. A changed plan is refused as `tables_changed`. The pin now records a digest of the installed plan. For a database provisioned before this version, give the installed release and its approved documents with `--installed`. Tested on local PostgreSQL 18, not on Lakebase.
+
 ## 0.1.0a4
 
 ### Application hosting and data

@@ -315,7 +315,7 @@ named.
 | On Volumes, an upload does not replace an object only because the host assigns the key. A writer outside the host is not bound | #117 |
 | Frames described in the background are lost if the host dies first | #112 |
 | A model with seed rows, or an index step that forbids a transaction, is refused at install | UMF |
-| A prepared release that starts to declare entitlements has a new digest and cannot be provisioned into the database of the old one | #143 |
+| A prepared release that starts to declare entitlements can use the database of the old one only when the entitlement record and its policy were already installed (`batten-databricks readmit`, SD-024) | #143 |
 | A stop that takes longer than the platform's 15 seconds is killed; a turn that ignores cancellation can use 10 of them | #122 |
 | A job asking about a person knows the pinned roster only: not workspace groups, and not a person the workspace deactivated. Where a group admits people it gets `not_known` for everybody else | #144, R11 |
 | Lakebase is reached only from inside the workspace, so the operator's database steps run as a job there. On ARM machines they need `SSL_CERT_FILE` set to the system bundle | #165 |

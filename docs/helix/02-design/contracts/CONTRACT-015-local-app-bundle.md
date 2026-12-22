@@ -188,6 +188,11 @@ required field with a literal storage default. Re-admission refuses new tables
 and changes to existing fields, types, keys or database rules. Refusals identify
 the affected table and field when applicable.
 
+On a hosted database `batten-databricks readmit` pins a new release only when its
+install plan is the one installed, statement for statement, and its receipts have the
+same profile (SD-024). It takes no additions. The pin, its history row and, where the
+stores binding lists `audit`, the audit row commit in one transaction.
+
 Bundled stores have no deployed UMF migration history or installation
 reference. Batten interprets the supported install statements in a disposable
 PostgreSQL cluster with no application data. It generates the additions from

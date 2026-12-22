@@ -12,7 +12,8 @@ import hashlib
 import json
 import secrets
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from typing import Any, LiteralString, cast
 
 import psycopg
@@ -167,6 +168,26 @@ def _runtime(connection: psycopg.Connection[Any]) -> None:
     )
 
 
+@contextmanager
+def as_owner(
+    connection: psycopg.Connection[Any], schema: str
+) -> Generator[None, None, None]:
+    """Act as the owner of `schema`, where that is another role the administrator can
+    `SET ROLE` to. An error ends the transaction, and the role with it."""
+    owner = connection.execute(
+        "SELECT pg_get_userbyid(nspowner), current_user FROM pg_namespace WHERE nspname = %s",
+        (schema,),
+    ).fetchone()
+    switch = owner is not None and owner[0] != owner[1]
+    if switch:
+        connection.execute(
+            sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(owner[0]))
+        )
+    yield
+    if switch:
+        connection.execute("RESET ROLE")
+
+
 def link(connection: psycopg.Connection[Any], target: StageTarget) -> None:
     """Pair the guard schema with the outbox in `target.schema`, in the caller's transaction.
 
@@ -175,15 +196,24 @@ def link(connection: psycopg.Connection[Any], target: StageTarget) -> None:
     the messaging tables exist. Only the schema's owner may read and grant there; on a managed
     database that is a role the administrator can `SET ROLE` to (the stores migration gave it
     that), not the administrator itself."""
-    owner = connection.execute(
-        "SELECT pg_get_userbyid(nspowner), current_user FROM pg_namespace WHERE nspname = %s",
-        (target.schema,),
-    ).fetchone()
-    switch = owner is not None and owner[0] != owner[1]
-    if switch:
-        connection.execute(
-            sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(owner[0]))
-        )
+    with as_owner(connection, target.schema):
+        nonce = _share(connection, target)
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS batten_guard.messaging_installation"
+        " (id boolean PRIMARY KEY DEFAULT TRUE CHECK (id), messaging_nonce text NOT NULL)"
+    )
+    connection.execute(
+        "INSERT INTO batten_guard.messaging_installation (messaging_nonce) VALUES (%s)"
+        " ON CONFLICT (id) DO UPDATE SET messaging_nonce = EXCLUDED.messaging_nonce",
+        (nonce,),
+    )
+    connection.execute(
+        "GRANT SELECT ON batten_guard.messaging_installation TO batten_guard_runner"
+    )
+
+
+def _share(connection: psycopg.Connection[Any], target: StageTarget) -> str:
+    """The outbox's nonce, made when it has none, and the runner's rights on the outbox."""
     row = connection.execute(
         target.q("SELECT messaging_nonce FROM {s}.messaging_installation")
     ).fetchone()
@@ -206,20 +236,23 @@ def link(connection: psycopg.Connection[Any], target: StageTarget) -> None:
                 table=sql.Identifier(table),
             )
         )
-    if switch:
-        connection.execute("RESET ROLE")
-    connection.execute(
-        "CREATE TABLE IF NOT EXISTS batten_guard.messaging_installation"
-        " (id boolean PRIMARY KEY DEFAULT TRUE CHECK (id), messaging_nonce text NOT NULL)"
-    )
-    connection.execute(
-        "INSERT INTO batten_guard.messaging_installation (messaging_nonce) VALUES (%s)"
-        " ON CONFLICT (id) DO UPDATE SET messaging_nonce = EXCLUDED.messaging_nonce",
-        (nonce,),
-    )
-    connection.execute(
-        "GRANT SELECT ON batten_guard.messaging_installation TO batten_guard_runner"
-    )
+    return nonce
+
+
+def unlink(connection: psycopg.Connection[Any], target: StageTarget) -> None:
+    """The other half of `link`, in the caller's transaction: the runner loses its rights on
+    the outbox and the guard schema its half of the pairing. Staged messages stay."""
+    with as_owner(connection, target.schema):
+        for table, _ in _GRANTS:
+            connection.execute(
+                sql.SQL("REVOKE ALL ON {}.{} FROM batten_guard_runner").format(
+                    sql.Identifier(target.schema), sql.Identifier(table)
+                )
+            )
+        connection.execute(
+            target.q("REVOKE USAGE ON SCHEMA {s} FROM batten_guard_runner")
+        )
+    connection.execute("DROP TABLE batten_guard.messaging_installation")
 
 
 def verify(connection: psycopg.Connection[Any], target: StageTarget = TARGET) -> None:
@@ -302,5 +335,6 @@ __all__ = [
     "link",
     "message_ids",
     "stage_all",
+    "unlink",
     "verify",
 ]

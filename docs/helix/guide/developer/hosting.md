@@ -718,6 +718,25 @@ Lakebase deployment includes `databricks-sdk` (`pip install novirhyza-batten-loc
   elsewhere, with exact attributes, instead of creating them. The runtime role may `SET ROLE`
   to `batten_guard_runner` but inherits nothing from it. The same holds for `batten_guard_batch`
   when the release declares entitlements, and only then.
+- **A new release on the same database** (prepared workers). A database is pinned to one release, and
+  a host refuses to start on another's. When the tables are unchanged, move the pin:
+
+  ```sh
+  batten-databricks readmit BUNDLE DEPLOYMENT --login ROLE --check   # every step, rolled back
+  batten-databricks readmit BUNDLE DEPLOYMENT --login ROLE           # then deploy the new release
+  batten-databricks readmit BUNDLE DEPLOYMENT --login ROLE --withdraw
+  ```
+
+  `BUNDLE DEPLOYMENT` is the new release. The connection is the provisioning identity's, and `ROLE`
+  the one you gave `--provision`. Rows, receipts and staged messages stay. The last step is for a
+  release that stops declaring entitlements or emitting: the second one lists such rights as
+  `left_over`. Deploy soon after the second step, because the old release keeps serving but cannot
+  restart. To roll back, run the command with the old release. A release that changes a table, a row
+  policy or a grant is refused as `tables_changed`; there are no release migrations yet, so it needs
+  a new database. A database provisioned by an older Batten also needs
+  `--installed BUNDLE DEPLOYMENT SHA256`: the release that is installed, its approved documents and
+  the approved digest of its environment document. Keep them. Tested on local PostgreSQL 18, and not
+  run on Lakebase.
 - **Agent sessions.** `"agent": {"schema": "batten_agent"}` in the stores binding's settings keeps
   Tether's session store (CONTRACT-033) in a schema of its own in the same database. It needs the
   `tether` extra. The host opens it at start, refuses one that is missing or at another revision,

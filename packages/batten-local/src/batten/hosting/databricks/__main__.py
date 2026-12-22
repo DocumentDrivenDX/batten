@@ -45,6 +45,7 @@ from ._job_settings import for_definition
 from ._permissions_cli import permissions_command
 from ._person_cli import person_release_command
 from ._platform_cli import platform_command
+from ._readmit_cli import readmit_command
 from ._realtime import host_built_route, realtime_route
 from ._receipts_cli import receipts_prune_command
 from ._relational import ConnectionBudget, connection_for, provisioning_connection
@@ -306,6 +307,7 @@ def main() -> None:
         "stores-migrate": stores_migrate_command,
         **data_commands(admit),
         "platform": lambda argv: platform_command(argv, admit),
+        "readmit": lambda argv: readmit_command(argv, admit),
         "receipts-prune": lambda argv: receipts_prune_command(argv, admit),
         "person-release": lambda argv: person_release_command(argv, admit),
     }
