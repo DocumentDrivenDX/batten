@@ -21,13 +21,15 @@ from psycopg import sql
 
 from . import NativeBinding, UmfTableProvider, create_umf_provider
 from .batch import UmfBatchTables
-from .entitlement_rows import read_as_batch
+from .entitlement_rows import APPLICATION, read_as_batch
 from .hosted import HostedConnection
 
 if TYPE_CHECKING:
     from umf_access.unified import AsyncSession, SessionIdentity
 
 META_SCHEMA = "batten_tables"
+ADDED = "people_added"  # who the operator added after installation (SD-033)
+NOT_INSTALLED = "tables are not installed; run tables-migrate --install"
 T = TypeVar("T")
 
 
@@ -39,9 +41,24 @@ def read_installation(connection: psycopg.Connection[Any]) -> dict[str, Any]:
         )
     ).fetchone()
     if row is None:
-        raise ValueError("tables are not installed; run tables-migrate --install")
+        raise ValueError(NOT_INSTALLED)
     metadata: dict[str, Any] = row[0]
     return metadata
+
+
+def read_added(connection: psycopg.Connection[Any]) -> dict[str, str]:
+    """The workspace user id of each person the operator added after installation. An
+    installation nobody was added to has no such table, and nobody."""
+    if connection.execute(
+        "SELECT pg_catalog.to_regclass(%s)", (f"{META_SCHEMA}.{ADDED}",)
+    ).fetchone() == (None,):
+        return {}
+    rows = connection.execute(
+        sql.SQL("SELECT subject, user_id FROM {}.{}").format(
+            sql.Identifier(META_SCHEMA), sql.Identifier(ADDED)
+        )
+    ).fetchall()
+    return {subject: user_id for subject, user_id in rows}
 
 
 def host_material(raw: str) -> bytes:
@@ -66,6 +83,10 @@ async def _settled(work: Callable[[], T]) -> T:
 
 
 class HostedTables:
+    """`people=False` is for a process that nobody signs in to, such as a job (ADR-018). UMF
+    then knows no person, so no session can be opened as one, and the login must be allowed to
+    act as the batch role."""
+
     def __init__(
         self,
         connection: HostedConnection,
@@ -75,16 +96,21 @@ class HostedTables:
         batch: BatchDeclaration | None = None,
         *,
         entitlements: bool = False,
+        people: bool = True,
+        added: Callable[[dict[str, str]], None] | None = None,
     ):
         """`batch` lists the table commands that run as the batch role. `entitlements` is True
         when the application declares them (CONTRACT-035); only then may the host read their
-        rows as that role."""
+        rows as that role. `added` is told, at each start, whom the operator added to the
+        tables after installation (SD-033)."""
         if len(material) != 64:
             raise ValueError("invalid host material")
         self.connection, self.model, self._material = connection, model, material
+        self._people, self._added = people, added
         self._session: AsyncSession | None = None
         self._entitled = entitlements
         self.metadata: dict[str, Any] = {}
+        self.added: dict[str, str] = {}  # read with the installation, at start
         self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
         self.provider: UmfTableProvider = create_umf_provider(
             self._native, authority, self.batch.writes
@@ -94,12 +120,16 @@ class HostedTables:
         from umf_access.unified import SessionIdentity, observe_table_head_async
 
         await _settled(self._open)
+        if self._added is not None:
+            self._added(self.added)
         await self.provider.prepare()
         if self._session is None:
             raise RuntimeError("native session was not prepared")
         await observe_table_head_async(
             self._session,
-            SessionIdentity("person", next(iter(self.metadata["people"]))),
+            SessionIdentity("person", next(iter(self.metadata["people"])))
+            if self._people
+            else SessionIdentity("batch", APPLICATION),
             self.metadata["bundle"],
             self.metadata["reference"],
         )
@@ -108,8 +138,19 @@ class HostedTables:
         with self.connection.connect() as db:
             if db.info.server_version // 10000 != 18:
                 raise ValueError("PostgreSQL 18 required")
-            self.metadata = read_installation(db)
-            for role in self.batch.registry(self.metadata, self._entitled).values():
+            try:
+                self.metadata = read_installation(db)
+            except psycopg.errors.UndefinedTable:
+                raise ValueError(NOT_INSTALLED) from None
+            # Only people the installation still lists: a row without its place in `people`
+            # (a half state that `--add-person` repairs) admits nobody.
+            people = self.metadata["people"]
+            self.added = (
+                {s: u for s, u in read_added(db).items() if s in people}
+                if self._people
+                else {}
+            )
+            for role in self._batch_roles().values():
                 if db.execute(
                     "SELECT pg_has_role(current_user, %s, 'SET')", (role,)
                 ).fetchone() != (True,):
@@ -129,6 +170,10 @@ class HostedTables:
         ) as connection:
             yield connection
 
+    def _batch_roles(self) -> dict[str, str]:
+        """The batch registry. A host that knows no people acts as the batch role itself."""
+        return self.batch.registry(self.metadata, self._entitled or not self._people)
+
     def _native(self) -> NativeBinding:
         from umf_access.unified import AsyncSession, NativeTableBinding, SessionPolicy
 
@@ -136,8 +181,8 @@ class HostedTables:
         session = AsyncSession(
             self._connect,
             SessionPolicy(
-                metadata["people"],
-                self.batch.registry(metadata, self._entitled),
+                metadata["people"] if self._people else {},
+                self._batch_roles(),
                 metadata["bundle"]["configuration"]["schema"],
                 catalog_only=True,
             ),
@@ -174,4 +219,4 @@ class HostedTables:
         await self.provider.aclose()
 
 
-__all__ = ["HostedTables", "host_material", "read_installation"]
+__all__ = ["HostedTables", "host_material", "read_added", "read_installation"]

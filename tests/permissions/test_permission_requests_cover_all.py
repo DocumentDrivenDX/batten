@@ -107,6 +107,55 @@ async def test_an_undeclared_name_is_refused_not_passed_through():
     assert not await guard.allowed("services:use:x")
 
 
+async def test_schedules_map_separately_from_jobs_and_follow_run_as_grants():
+    keys = frozenset({"jobs/run-as/run-job", "jobs/run-as/run-schedule"})
+    live = Live({"jobs/run-as/run-job", "jobs/run-as/run-schedule"})
+    guard = PermissionGuard(
+        cast(LiveGrants, live),
+        keys,
+        functions={"sync": "run-job", "nightly": "run-job"},
+        schedules={"daily": "run-schedule", "nightly": "run-schedule"},
+    )
+    for op in (
+        "schedules:pause:daily",
+        "schedules:resume:daily",
+        "schedules:read:daily",
+        "schedules:fire:daily",
+    ):
+        assert await guard.allowed(op)
+    assert live.asked[-4:] == ["jobs/run-as/run-schedule"] * 4
+    assert guard._key("jobs:start:nightly") == "jobs/run-as/run-job"
+    assert guard._key("schedules:pause:nightly") == "jobs/run-as/run-schedule"
+    assert guard._key("jobs:start:daily") is None
+    assert guard._key("schedules:pause:sync") is None
+    for refused in (
+        "jobs:start:daily",
+        "schedules:pause:sync",
+        "schedules:pause:missing",
+        "schedules:pause",
+        "schedules",
+    ):
+        assert not await guard.allowed(refused)
+    live.approved.discard("jobs/run-as/run-schedule")
+    for op in (
+        "schedules:pause:daily",
+        "schedules:resume:daily",
+        "schedules:read:daily",
+        "schedules:fire:daily",
+    ):
+        assert not await guard.allowed(op)
+    assert await guard.allowed("jobs:start:sync")
+
+
+async def test_unknown_operation_prefixes_fail_closed():
+    live = Live(set())
+    guard = PermissionGuard(cast(LiveGrants, live), frozenset())
+    assert not await guard.allowed("unknown:op:target")
+    assert not await guard.allowed("bogus")
+    assert not await guard.allowed("")
+    assert live.asked == []
+
+
 async def test_revoking_the_graph_write_stops_writes_but_not_reads(tmp_path: Path):
     settings = {"graph_data": SETTINGS["graph_data"]}
     ledger = Ledger(

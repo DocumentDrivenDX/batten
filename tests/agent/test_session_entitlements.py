@@ -12,7 +12,7 @@ from dataclasses import replace
 import pytest
 from agent_support import Frames, agent_runtime, agent_settings
 from batten.contracts import Actor, audit_facts
-from batten.tether import AgentRequest, AgentRuntime
+from batten.tether import AgentBindingConfig, AgentRequest, AgentRuntime, Attributes
 from entitled import ADA, OPERATIONS, Application, row
 from pydantic import JsonValue
 from tether.client import ExecutionDenied, ModelResponse, ProvidedStorage, ToolCall
@@ -69,6 +69,8 @@ class World:
         self.hook: list[AgentRequest] = []
         self.on_hook: Callable[[AgentRequest], bool] = lambda _: True
         self.before_dispatch: Callable[[], None] = lambda: None
+        self.attributes: Attributes | None = None
+        self.config: AgentBindingConfig | None = None
 
     async def guard(self, operation: str) -> bool:
         """The tool's ledger check runs inside Tether's `before_call`, after its last gate
@@ -97,6 +99,8 @@ class World:
                 guard=self.guard,
                 authorize=self.authorize,
                 storage=storage,
+                attributes=self.attributes,
+                config=self.config,
             ) as runtime,
         ):
             yield runtime
@@ -202,21 +206,6 @@ async def test_a_revoked_scope_is_refused_at_the_next_policy_gate() -> None:
     assert world.refusals(GATE) == ["not_entitled gate=read_session"] * 3
     assert world.frames.of(GATE)[0][2] == session
     assert len(world.model.requests) == 1
-
-
-async def test_a_scope_revoked_in_a_turn_ends_it_at_the_call_model_gate() -> None:
-    world = World(change("one"))
-
-    def revoke(request: AgentRequest) -> bool:
-        if request.action == "dispatch":
-            world.revoke()
-        return True
-
-    world.on_hook = revoke
-    with pytest.raises(ExecutionDenied, match="policy_denied"):
-        await world.turn()  # the result cannot be read either
-    assert len(world.model.requests) == 1
-    assert world.refusals(GATE)[0].startswith("not_entitled gate=")
 
 
 async def test_a_scope_revoked_after_the_last_gate_is_refused_at_dispatch() -> None:

@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import aclosing
 
 from batten.capabilities import ModelBindingConfig
 from batten.contracts import Actor as HostActor
@@ -38,6 +39,7 @@ from tether.client import (
     TokenUsage,
 )
 
+from ._ahead import read_ahead
 from ._identity import HostCredential
 from ._span import AgentCall, Attributes, CallSpan, Capture, described
 
@@ -201,13 +203,14 @@ class AliasModel:
                 raise ModelAttemptDenied("audit_unavailable") from None
             # Always: without a span of its own the call names none, never the one it was given.
             sent = sent.model_copy(update={"traceparent": span.traceparent})
-            async for item in self._answer(port, sent, alias, held):
-                if not isinstance(item, ModelResponse):
-                    yield item
-                    continue
-                final = item  # held until the ending is recorded
-                if item.usage is not None:
-                    outcome = "ok" + _usage(item.usage).audited()
+            async with aclosing(self._answer(port, sent, alias, held)) as answer:
+                async for item in answer:
+                    if not isinstance(item, ModelResponse):
+                        yield item
+                        continue
+                    final = item  # held until the ending is recorded
+                    if item.usage is not None:
+                        outcome = "ok" + _usage(item.usage).audited()
         except ModelAttemptDenied as error:
             outcome, ended = error.reason, error
             raise
@@ -281,19 +284,21 @@ class AliasModel:
 
     async def _answer(
         self, port: ModelPort, sent: ModelRequest, alias: str, held: str
-    ) -> AsyncIterator[StreamItem]:
-        """Stream the provider's answer and settle what it cost. A call that failed before it
-        answered costs nothing. One cut short after that, or whose usage the provider does not
-        report, keeps its estimate, because the provider did work and did not say how much."""
+    ) -> AsyncGenerator[StreamItem]:
+        """Stream the provider's answer, with the text that waits joined (`read_ahead`), and
+        settle what it cost. A call that failed before it answered costs nothing. One cut short
+        after that, or whose usage the provider does not report, keeps its estimate, because the
+        provider did work and did not say how much."""
         answered = False
         try:
-            async for item in port.stream(sent):
-                answered = True
-                if isinstance(item, ModelResponse) and item.usage is not None:
-                    estimate = _estimate(sent, sent.max_output_tokens)
-                    used = _usage(item.usage).cost(estimate)
-                    await self._settle(alias, held, used)
-                yield item
+            async with aclosing(read_ahead(port, sent)) as items:
+                async for item in items:
+                    answered = True
+                    if isinstance(item, ModelResponse) and item.usage is not None:
+                        estimate = _estimate(sent, sent.max_output_tokens)
+                        used = _usage(item.usage).cost(estimate)
+                        await self._settle(alias, held, used)
+                    yield item
         except Exception:
             if not answered:
                 await self._settle(alias, held, 0)

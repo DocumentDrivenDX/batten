@@ -399,8 +399,12 @@ async def test_render_is_a_permission_and_revocation_stops_the_next_render(
     ledger = Ledger(
         SqliteEventStore(tmp_path / "p.db"), Policy(), lambda: datetime.now(UTC)
     )
-    drafts = permission_drafts(SETTINGS)
+    drafts = permission_drafts(SETTINGS, {"brand": binding(Sandbox()).hosts})
     assert [(d.key, d.risk) for d in drafts] == [("browser/source/brand", "external")]
+    assert drafts[0].params["hosts"] == [
+        "brand.example.com",
+        "docs.example.com/public",
+    ]
     requests = await ledger.submit(
         "review-queue", "r1", SHA, drafts, requested_by="author"
     )

@@ -182,10 +182,8 @@ async def test_audit_names_the_resource_and_operation_only(
 async def test_the_databricks_host_prepares_providers_then_closes_them(
     tmp_path: Path, limits: Limits
 ) -> None:
-    from batten.hosting.databricks._capabilities import (
-        DatabricksBindings,
-        storage_lifecycle,
-    )
+    from batten.hosting.databricks._capabilities import DatabricksBindings
+    from batten.hosting.databricks._composition import storage_lifecycle
     from batten.permissions.sqlite import SqliteEventStore
 
     events: list[str] = []

@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from batten.agent import AgentDeclaration, parse_agents
 from batten.browser import Declaration as BrowserDeclaration
 from batten.browser import parse_declaration as parse_browser
+from batten.directory import parse_directory
+from batten.executables import Declaration as ExecutablesDeclaration
+from batten.executables import parse_declaration as parse_executables
 from batten.governed import SourceSpec, StatementSpec, parse_statements
 from batten.governed import parse_settings as parse_governed
 from batten.graph import GraphSpec, parse_graph
+from batten.invitations import Declaration as InvitationsDeclaration
+from batten.invitations import parse_declaration as parse_invitations
 from batten.jobs import JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.messaging import Requirement as MessagingRequirement
 from batten.messaging import parse_requirements as parse_messaging
@@ -29,6 +34,8 @@ from batten.storage import Requirement as StorageRequirement
 from batten.storage import parse_requirements as parse_storage
 from batten.tables.batch import BatchDeclaration, parse_batch_tables
 from batten.vector import CollectionSpec, parse_collections
+
+from ._people import parse_people
 
 
 @dataclass(frozen=True)
@@ -51,7 +58,11 @@ class Declared:
     consumer: str = ""
     storage: tuple[StorageRequirement, ...] = ()
     agents: tuple[AgentDeclaration, ...] = ()
+    people: bool = False
     batch: BatchDeclaration | None = None
+    directory: frozenset[str] = frozenset()
+    invitations: InvitationsDeclaration | None = None
+    executables: ExecutablesDeclaration | None = None
 
 
 def _consumer(settings: Mapping[str, object]) -> str:
@@ -98,8 +109,18 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         _consumer(settings),
         parse_storage(settings["storage"]) if "storage" in settings else (),
         parse_agents(settings["agents"]) if "agents" in settings else (),
+        "people" in settings and parse_people(settings["people"]),
         parse_batch_tables(settings["batch_tables"])
         if "batch_tables" in settings
+        else None,
+        parse_directory(settings["directory"])
+        if "directory" in settings
+        else frozenset(),
+        parse_invitations(settings["invitations"])
+        if "invitations" in settings
+        else None,
+        parse_executables(settings["executables"])
+        if "executables" in settings
         else None,
     )
 
@@ -110,7 +131,11 @@ def _egress(declared: Declared) -> list[Draft]:
     found: dict[str, Draft] = {}
     by_host: dict[str, list[ConnectionSpec]] = {}
     for spec in declared.connections:
-        by_host.setdefault(spec.host, []).append(spec)
+        if spec.host is None:
+            key = f"egress/public/{spec.id}"
+            found[key] = Draft(key, _public_params(spec), True, "external")
+        else:
+            by_host.setdefault(spec.host, []).append(spec)
     for host, specs in by_host.items():
         params: dict[str, object] = {
             "methods": sorted(frozenset[str]().union(*(s.methods for s in specs)))
@@ -131,6 +156,23 @@ def _egress(declared: Declared) -> list[Draft]:
                     drawn: dict[str, object] = {name: value, "host": host}
                     found[pair] = Draft(pair, drawn, True, "credential")
     return list(found.values())
+
+
+def _public_params(spec: ConnectionSpec) -> dict[str, object]:
+    """What the approver of the public-fetch connection sees: any public host on port 443,
+    GET only, what leaves with each fetch, the rate asked for and any lower limits."""
+    params: dict[str, object] = {
+        "hosts": "any public host",
+        "port": 443,
+        "methods": ["GET"],
+        "sends": "URL path and query chosen by the application; any secret it may read can leave this way",
+        "per_minute": spec.public_per_minute,
+    }
+    for name in ("timeout_ms", "response_bytes"):
+        value = getattr(spec, name)
+        if value is not None:
+            params[name] = value
+    return params
 
 
 def _jobs(declared: Declared) -> list[Draft]:
@@ -221,8 +263,29 @@ def _agents(declared: Declared) -> list[Draft]:
     return found
 
 
-def drafts_from(declared: Declared) -> tuple[Draft, ...]:
-    """The permissions a manifest asks for, by capability. Deterministic and pure."""
+def _invitations(declared: InvitationsDeclaration) -> Draft:
+    """One permission for the whole declaration: what it lets the application's operations
+    admit, so the approver sees every role an outsider could be given."""
+    roles = {
+        role: {
+            "inviters": sorted(rule.inviters),
+            "scopes": sorted(rule.scope_kinds),
+            "sharedLink": rule.shareable,
+            "joinFields": list(rule.fields),
+        }
+        for role, rule in sorted(declared.roles.items())
+    }
+    params = {"roles": roles, "joined": declared.joined}
+    return Draft("invitations/admit/people", params, True, "external")
+
+
+def drafts_from(
+    declared: Declared,
+    browser_hosts: Mapping[str, Sequence[str]] | None = None,
+) -> tuple[Draft, ...]:
+    """The permissions a manifest asks for, by capability. Deterministic and pure.
+    `browser_hosts` names, per source id, the hosts of the operator's binding, so the
+    browser draft shows what a render can reach; without it the list is empty."""
     found = _egress(declared) + _jobs(declared) + _agents(declared)
     found += [
         Draft(f"secrets/use/{s.purpose}", {}, s.required, "credential")
@@ -301,6 +364,14 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
         for c in declared.collections
     ]
     found += [_storage(r) for r in declared.storage] + _batch(declared)
+    if declared.people:
+        found.append(Draft("people/read/roster", {}, True, "data"))
+    found += [
+        Draft(f"directory/read/{kind}", {}, True, "data")
+        for kind in sorted(declared.directory)
+    ]
+    if declared.invitations is not None:
+        found.append(_invitations(declared.invitations))
     if declared.graph is not None:
         graph = declared.graph
         params: dict[str, object] = {
@@ -331,6 +402,7 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
         )
     if declared.browser is not None:
         browser = declared.browser
+        bound = browser_hosts or {}
         found += [
             Draft(
                 f"browser/source/{s.id}",
@@ -338,11 +410,22 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
                     "connection": s.connection,
                     "formats": sorted(browser.formats),
                     "max_pages": browser.max_pages,
+                    "hosts": sorted(bound.get(s.id, ())),
                 },
                 True,
                 "external",
             )
             for s in browser.sources
+        ]
+    if declared.executables is not None:
+        found += [
+            Draft(
+                f"executables/tool/{t.id}",
+                {"args": list(t.args), "timeout_ms": t.timeout_ms, "network": "none"},
+                True,
+                "external",
+            )
+            for t in declared.executables.tools
         ]
     if declared.platform is not None:
         found += [
@@ -360,9 +443,14 @@ def drafts_from(declared: Declared) -> tuple[Draft, ...]:
     return tuple(found)
 
 
-def permission_drafts(settings: Mapping[str, object]) -> tuple[Draft, ...]:
-    """The permissions a manifest's capability settings ask for; submit them to the ledger."""
-    return drafts_from(parse_declared(settings))
+def permission_drafts(
+    settings: Mapping[str, object],
+    browser_hosts: Mapping[str, Sequence[str]] | None = None,
+) -> tuple[Draft, ...]:
+    """The permissions a manifest's capability settings ask for; submit them to the ledger.
+    An external host caller that holds the operator's browser binding passes `browser_hosts`;
+    a caller without one submits browser requests that name no hosts."""
+    return drafts_from(parse_declared(settings), browser_hosts)
 
 
 def guard_names(declared: Declared) -> dict[str, str]:

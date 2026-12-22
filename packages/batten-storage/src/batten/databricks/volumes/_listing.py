@@ -194,7 +194,8 @@ class Listing:
         frame = state.frames[-1]
         _, recursive, detail, _ = state.options
         key = frame.prefix + entry.name
-        if entry.name == RESERVED and not frame.prefix:
+        # A colon makes the key unreachable through stat and delete, so never list it.
+        if ":" in entry.name or (entry.name == RESERVED and not frame.prefix):
             return None
         try:
             await scope.authorize("list", key + "/" if entry.directory else key)
