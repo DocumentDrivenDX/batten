@@ -12,7 +12,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from batten.capabilities import Caller
+from batten.capabilities import Caller, InvitationsBindingConfig
+from batten.capabilities.compose import LateGate
 from batten.contracts import Actor, Observations
 from batten.hosting.invited import (
     ADMITTED,
@@ -28,7 +29,7 @@ from batten.hosting.invited import (
     LateHost,
     Runner,
     Served,
-    invitations_binding,
+    invitations_config,
     joined_operations,
 )
 from batten.hosting.invited import caller_of as shared_caller
@@ -39,6 +40,8 @@ from batten.invitations import (
     parse_allowance,
     parse_declaration,
 )
+from batten.postgres import StoreFamily
+from batten.postgres.invitations import PostgresInvitations
 
 from ._documents import user_id
 from ._release import Release
@@ -111,6 +114,31 @@ class InvitedPeople(InvitedDoor):
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         super().__init__(store, log, window, clock, now, forwarded, _LOG)
+
+
+async def _nobody(actor: Actor) -> Caller | None:
+    return None
+
+
+def invitations_binding(
+    plan: InvitationsPlan | None,
+    application: str,
+    family: StoreFamily | None,
+    gate: LateGate,
+    served: Served | None,
+) -> InvitationsBindingConfig | None:
+    """`context.invitations()` on a Databricks App or job: the store in the stores schema, the
+    host's entitlements through `gate` once it is bound, and the caller where people are
+    `served`. A job host has no caller, so it may revoke, list and remove but not create."""
+    if plan is None:
+        return None
+    store: Store | None = None
+    if plan.allowance is not None:
+        if family is None:
+            raise ValueError("invitations need the stores binding")
+        store = PostgresInvitations(family.source, application)
+    caller = _nobody if served is None else served.caller
+    return invitations_config(plan, store, gate, caller)
 
 
 def caller_of(

@@ -36,7 +36,7 @@ max-public-methods = 15
 [tool.ty.environment]
 python = ".venv"
 python-version = "3.11"
-extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-tether/src", "packages/batten-local/src", "packages/batten-lintel/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets", "tests/agent", "tests/entitlements", "tests/directory", "tests/presence"]
+extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-tether/src", "packages/batten-local/src", "packages/batten-lintel/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets", "tests/agent", "tests/entitlements", "tests/directory", "tests/presence", "tests/invited"]
 
 [tool.ty.analysis]
 # `umf-truss` is an optional dependency (ADR-017): the `truss` extra of novirhyza-batten-local.
@@ -47,7 +47,7 @@ include = ["packages", "scripts", "tests", "docs/helix/site", "examples/approval
 
 [tool.pytest.ini_options]
 markers = ["integration: requires actual native services and installed browser artifacts", "workspace: runs against the Databricks dev workspace; operator-run only"]
-pythonpath = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-tether/src", "packages/batten-local/src", "packages/batten-lintel/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets", "tests/agent", "tests/entitlements", "tests/directory", "tests/presence"]
+pythonpath = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-tether/src", "packages/batten-local/src", "packages/batten-lintel/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets", "tests/agent", "tests/entitlements", "tests/directory", "tests/presence", "tests/invited"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
