@@ -30,6 +30,7 @@ from batten.entitlements import EntitlementSource
 from batten.runtime._audit import audit_call, outcome_code
 from batten.runtime._entitled import bind_entitlements, entitlement_failure
 from batten.runtime._limits import call_limit, check_limits, job_limit, scope_limits
+from batten.runtime._presence import gate_failure, operations_by_id
 from batten.runtime._scope_close import close_scope, release_when_ended
 from batten.runtime._scoped import invoke_scoped
 from batten.runtime._selected_session import (
@@ -55,7 +56,7 @@ class Host:
         """`entitlements` is required when an operation declares a resource
         (CONTRACT-035)."""
         check_limits(config)
-        operations = {op.id: op for op in config.operations}
+        operations = operations_by_id(config.operations, services.presence)
         if len(operations) != len(config.operations) or services.ownership not in {
             "owned",
             "borrowed",
@@ -303,9 +304,9 @@ class Host:
             or call.operation not in self.operations
         ):
             return "denied", "not_admitted"
-        if not await self.services.identity.check(call.actor, call.operation):
-            return "denied", "denied"
         operation = self.operations[call.operation]
+        if refused := await gate_failure(self.services, operation, call):
+            return refused
         if operation.resource is not None:
             # A full host says so before it reads anything. It is asked again below,
             # because other calls may start while this one reads.

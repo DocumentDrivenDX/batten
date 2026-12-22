@@ -153,6 +153,8 @@ def operation_tools(
             operation = by_id.get(entry.operation)
             if operation is None:
                 raise AgentError("invalid_declaration", "operation")
+            if operation.person_only:
+                raise AgentError("invalid_declaration", "person_only")
             # An agent declared `manual` asks before every change (CONTRACT-033 approval).
             asks = entry.always_ask or (
                 operation.mutation and agent.approval == "manual"
