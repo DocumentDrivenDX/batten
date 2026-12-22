@@ -172,7 +172,7 @@ class IdentityDirectory:
             lambda: None,
             lambda: self._backend.current(self._actor),
         )
-        if found is None:  # `_one` has already refused it
+        if found is None:
             raise DirectoryError("unavailable")
         return found
 
