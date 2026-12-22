@@ -32,7 +32,7 @@ separates people by role. This is option (b) of [SD-031](SD-031-people-added-aft
 UMF's side is UMF's own SD-034, ADR-008 and CONTRACT-087; "UMF's SD-034" below always means that
 record, not batten's SD-034, which designs admission by invitation. Its slice 1, the signer and the verifying functions, is merged and released in
 `umf-v0.10.22`; batten pins `umf-v0.10.21`. Batten is read at `501e4d8b`. The owner has answered the
-questions in section 8; some in UMF's SD-034 section 12 still wait.
+questions in section 8 and those in UMF's SD-034 section 12.
 
 ## 1. The question
 
@@ -79,13 +79,16 @@ installer, as the provisioning identity:
 
 - creates the owner, person and batch roles, and no role for anybody;
 - grants the runtime login `SET` on the person role and the batch role, and nothing else;
-- generates a signing key and writes it straight to two places: UMF's key table, as a bound parameter in a
-  session with statement logging off, and the host's secret store (a Databricks secret on that host, a file
+- generates a signing key and writes it straight to two places: UMF's key table, as a bound parameter,
+  and the host's secret store (a Databricks secret on that host, a file
   readable by its owner only on the local host). **The key is never printed or logged**, because on
   Lakebase the installer runs as a job whose output is kept. The command prints only the key's id and a
   fingerprint, a SHA-256 digest of the key under a fixed label, from which the key cannot be recovered;
   the host logs the same fingerprint at start, so the operator can see that both hold the same key. If either
-  write fails, nothing is committed and the command refuses;
+  write fails, nothing is committed and the command refuses. Before the key table is written, the installer
+  checks the session's logging settings and refuses with UMF's `identity-key-logged` if a statement,
+  duration, sampled or error log line could carry the key; it does not change the settings, which the
+  installing identity on Lakebase may not do (5.1);
 - runs UMF's checks, including that the runtime login, the person role and the batch role cannot read the
   key.
 
@@ -269,3 +272,17 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
    yes, on a scratch Lakebase project that is deleted afterwards.
 7. **UMF's question 1, answered by the owner on 2026-12-21:** a signed value works only in the one
    transaction it was made for.
+8. **UMF's question 2, answered by the owner on 2026-12-22:** a row rule shows nothing for a missing or bad
+   identity value and raises no error. UMF calls still get the error from the session check.
+9. **UMF's question 3, answered by the owner on 2026-12-22:** the keyed hash is HMAC-SHA-256 built on
+   PostgreSQL's own `sha256`; no extension is needed.
+10. **UMF's question 4, settled for Lakebase by the hand check (5.1), with no further owner decision:** the
+    operator names `databricks_superuser` in `identityKeyReaders`. Other managed services are not checked.
+11. **UMF's question 6, answered by the owner on 2026-12-22:** the host signs the in-app roles; the
+    database maps no group to a role.
+12. **UMF's question 7, answered by the owner on 2026-12-22:** a signed value is valid for 60 seconds by
+    default and never above 300; an operator cannot raise the limit.
+13. **UMF's question 8, answered by the owner on 2026-12-22:** a separate login for batch work is supported
+    and not required.
+14. **UMF's question 9, answered by the owner on 2026-12-22:** a retry after the person's groups changed is
+    refused, as today. UMF's question 10 fell away with question 2. No question for G2 is open.
