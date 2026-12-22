@@ -28,6 +28,7 @@ from ._values import (
     mint_person_id,
     parse_token,
     plan,
+    secret_matches,
 )
 
 __all__ = [
@@ -53,6 +54,7 @@ __all__ = [
     "parse_allowance",
     "parse_declaration",
     "parse_token",
+    "secret_matches",
     "plan",
     "rules",
 ]

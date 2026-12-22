@@ -290,17 +290,23 @@ class DatabricksPersonIdentities:
         """Whether `refusal` has no reason to refuse."""
         return await self.refusal(actor, token) is None
 
-    async def refusal(self, actor: Actor, token: str | None) -> str | None:
+    async def refusal(
+        self, actor: Actor, token: str | None, *, invited: bool = True
+    ) -> str | None:
         """None when the person is admitted, else the reason class for the audit record. The
         doors are asked in order: the roster, the admitting groups, then invitations. An
         invited person is admitted by the forwarded headers and their live admissions; their
-        token is not asked about (SD-034 5.4 and 5.8)."""
+        token is not asked about (SD-034 5.4 and 5.8). Without `invited` the last door is not
+        asked, and `no_admitting_group` means a fresh read found them in no admitting group."""
         if actor.subject in self.people or not self._inviting:
             return await self._verify(actor, token)
+        reason: str | None = NO_GROUP
         if self._admitting and self._verifier is not None:
             reason = await self._verify(actor, token)
             if reason not in NOT_BY_GROUP:
                 return reason
+        if not invited:
+            return reason
         if self.invited is None:
             return UNAVAILABLE
         return await self.invited.admit(actor)

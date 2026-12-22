@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import re
 import secrets
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -133,20 +133,25 @@ class Admission:
 
 
 @dataclass(frozen=True)
+class Joined:
+    admission: Admission
+    new: bool
+
+
+@dataclass(frozen=True)
 class Join:
-    """A person opening a link. `on_roster` is the host's: such a person already has roles."""
+    """A person opening a link. `on_roster` is the host's: such a person already has roles.
+
+    `recorded` is the host's record of a join the store lets in. The store calls it within the
+    join's one step, before anything is kept; when it raises, nothing is kept and the join
+    raises it too (SD-034 5.2: the person is refused when the row cannot be written)."""
 
     token: str
     person: Person
     at: datetime
     fields: Mapping[str, str] = field(default_factory=dict)
     on_roster: bool = False
-
-
-@dataclass(frozen=True)
-class Joined:
-    admission: Admission
-    new: bool
+    recorded: Callable[[Joined], Awaitable[None]] | None = None
 
 
 def mint_person_id() -> str:

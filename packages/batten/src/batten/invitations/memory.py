@@ -53,6 +53,8 @@ class MemoryStore:
             )
             uses = sum(1 for a in self._admissions if a.invitation_id == id)
             joined = decide(join, invitation, secret, known, uses)
+            if join.recorded is not None:
+                await join.recorded(joined)
             if joined.new:
                 self._admissions.append(joined.admission)
             return joined

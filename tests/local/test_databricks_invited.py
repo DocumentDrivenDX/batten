@@ -70,6 +70,22 @@ def deployment(tmp_path: Path) -> Deployment:
     return replace(loaded, invitations=InvitationsPlan(DECLARATION, ALLOWANCE))
 
 
+async def invite(
+    store: MemoryStore, role: str = "guest", email: str | None = None
+) -> str:
+    """A link into `ROOM`: one use for an address, two for a shared link."""
+    uses = 2 if email is None else 1
+    made = plan(
+        rules(DECLARATION, ALLOWANCE),
+        INVITER,
+        frozenset({"member"}),
+        Request(role, ROOM, timedelta(days=7), email, uses),
+        NOW,
+    )
+    await store.add(made.invitation)
+    return made.token
+
+
 class Place:
     """An inviting host's identity behind the real gate, over the in-memory store."""
 
@@ -95,16 +111,7 @@ class Place:
         self.door.runner = runner
 
     async def invite(self, role: str = "guest", email: str | None = None) -> str:
-        uses = 2 if email is None else 1
-        made = plan(
-            rules(DECLARATION, ALLOWANCE),
-            INVITER,
-            frozenset({"member"}),
-            Request(role, ROOM, timedelta(days=7), email, uses),
-            NOW,
-        )
-        await self.store.add(made.invitation)
-        return made.token
+        return await invite(self.store, role, email)
 
     def rows(self, operation: str) -> list[str]:
         return [s for _, o, s, _ in self.log.frames if o == operation]
@@ -228,13 +235,14 @@ async def test_a_join_without_the_app_headers_is_refused_before_the_door(
         None,
     ],
 )
-async def test_a_bad_token_is_refused_uniformly_and_recorded(
+async def test_a_bad_token_is_refused_uniformly_before_the_door(
     deployment: Deployment, body: object
 ) -> None:
     place = Place(deployment)
     status, said, _ = await send(place.app, as_ana(ORIGIN), JOIN_PATH, "POST", body)
     assert status == 403 and said == b'{"status":"denied","code":"denied"}'
-    assert place.rows("identity:admitted")[-1].startswith("invitation_unknown ")
+    assert place.rows("identity:refused") == ["invitation_unknown"]
+    assert place.rows("identity:admitted") == []
     assert (await send(place.app, as_ana()))[0] == 403
 
 

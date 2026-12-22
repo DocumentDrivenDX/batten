@@ -7,6 +7,7 @@ forwards, as a roster person is, and never by their own workspace token (SD-034 
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -23,7 +24,6 @@ from batten.contracts import (
     Observations,
     OperationCall,
     outcome_of,
-    recorded,
 )
 from batten.entitlements import Decision
 from batten.invitations import (
@@ -41,6 +41,7 @@ from batten.invitations import (
     parse_allowance,
     parse_declaration,
     parse_token,
+    secret_matches,
 )
 from batten.postgres import StoreFamily
 from batten.postgres.invitations import PostgresInvitations
@@ -55,6 +56,11 @@ ADMITTED = "identity:admitted"
 NOT_INVITED = "not_invited"
 UNAVAILABLE = "admitted_unavailable"
 JOIN_UNAVAILABLE = "join_unavailable"
+AUDIT_UNAVAILABLE = "audit_unavailable"
+UNKNOWN = "invitation_unknown"
+LIMITED = "join_limited"
+ATTEMPTS = 5
+"""How many joins one person may try in a window once `check` has let them through."""
 _KEYS = uuid.UUID("6f1b52c4-3c55-4f0b-9a35-2a3f7c1d9e10")
 _LOG = logging.getLogger("batten.hosting.databricks")
 
@@ -180,6 +186,7 @@ class InvitedPeople:
         self._store, self._log, self._window = store, log, window
         self._clock, self._now = clock, now
         self._ran: set[tuple[str, str]] = set()
+        self._attempts: dict[str, tuple[float, int]] = {}
         self.runner: Runner | None = None
 
     def admitted(self, actor: Actor) -> bool:
@@ -239,62 +246,84 @@ class InvitedPeople:
             if succeeded:
                 self._ran.add(done)
 
+    async def check(self, actor: Actor, token: object, fields: object) -> str | None:
+        """Why a join is refused before anything about it is recorded, or None: a token or
+        fields not well formed, an id no invitation has or a wrong secret (all
+        `invitation_unknown`), a store that cannot be read (`join_unavailable`), or more than
+        `ATTEMPTS` joins by one person in a window (`join_limited`). The gate records these
+        as it records its own refusals, so a stranger cannot fill the record."""
+        if (
+            not isinstance(token, str)
+            or not isinstance(fields, Mapping)
+            or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in fields.items()
+            )
+        ):
+            return UNKNOWN
+        try:
+            id, secret = parse_token(token)
+            found = await self._store.get(id)
+        except InvitationError:
+            return UNKNOWN
+        except Exception:
+            return JOIN_UNAVAILABLE
+        if found is None or not secret_matches(found, secret):
+            return UNKNOWN
+        return self._attempt(actor.subject)
+
+    def _attempt(self, subject: str) -> str | None:
+        now = self._clock()
+        if len(self._attempts) >= 1024:
+            self._attempts = {
+                s: t for s, t in self._attempts.items() if t[0] + self._window > now
+            }
+        since, count = self._attempts.get(subject, (now, 0))
+        if since + self._window <= now:
+            since, count = now, 0
+        self._attempts[subject] = (since, count + 1)
+        return LIMITED if count >= ATTEMPTS else None
+
     async def join(
         self,
         actor: Actor,
-        token: object,
-        fields: object,
+        token: str,
+        fields: Mapping[str, str],
         on_roster: bool,
     ) -> str | None:
-        """Admit the signed-in person by the link token, under the required audit row
-        `identity:admitted`, or say why not. Nothing is recorded when its start cannot be."""
-        try:
-            about = (
-                f"invitation={parse_token(token)[0]}" if isinstance(token, str) else ""
-            )
-        except InvitationError:
-            about = ""
-        record = _Record(self._log, actor, about or "invitation=-")
+        """Admit the signed-in person by a link `check` let through, under the required audit
+        row `identity:admitted`, or say why not. Nothing is done when the start of the record
+        cannot be written, and the admission is not kept when its end cannot be: the store
+        writes that row within the join (SD-034 5.2)."""
+        record = _Record(self._log, actor, f"invitation={parse_token(token)[0]}")
         session = actor.session or ""
         email = actor.subject.removeprefix("user:")
         person = Person(actor.subject, user_id(session), email)
-        given = fields if isinstance(fields, Mapping) else None
+        unwritten: list[BaseException] = []
 
-        async def call() -> Joined:
-            if (
-                not isinstance(token, str)
-                or given is None
-                or not all(
-                    isinstance(k, str) and isinstance(v, str) for k, v in given.items()
-                )
-            ):
-                raise InvitationError("invitation_unknown")
-            return await self._store.join(
-                Join(token, person, self._now(), dict(given), on_roster)
-            )
-
-        seen: list[Joined] = []
-
-        async def run() -> Joined:
-            seen.append(await call())
-            return seen[0]
-
-        def outcome(error: BaseException | None) -> str:
-            return outcome_of(error) if error or not seen else _joined(seen[0])
+        async def closing(joined: Joined) -> None:
+            try:
+                await record.observe(ADMITTED, _joined(joined), True)
+            except Exception as error:
+                unwritten.append(error)
+                raise
 
         try:
-            await recorded(
-                record,
-                ADMITTED,
-                True,
-                run,
-                lambda code, _: InvitationError(code),
-                outcome,
-            )
-        except InvitationError as error:
-            return error.code
+            await record.observe(ADMITTED, "started", True)
         except Exception:
-            return JOIN_UNAVAILABLE
+            return AUDIT_UNAVAILABLE
+        try:
+            await self._store.join(
+                Join(token, person, self._now(), dict(fields), on_roster, closing)
+            )
+        except Exception as error:
+            if unwritten:
+                return AUDIT_UNAVAILABLE
+            code = (
+                error.code if isinstance(error, InvitationError) else JOIN_UNAVAILABLE
+            )
+            with contextlib.suppress(Exception):
+                await record.observe(ADMITTED, outcome_of(error), True)
+            return code
         self.held.end(actor)
         return None
 

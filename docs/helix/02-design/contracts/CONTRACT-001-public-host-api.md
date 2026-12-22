@@ -431,10 +431,19 @@ admission by invitation.
 3. **Joining.** `GET /_batten/join` and `/_batten/join.js` serve a page that loads no other script:
    it reads the link token from the fragment, drops it from the address bar and posts it, with the
    given fields, to `POST /_batten/join`. That post needs the App's host and origin as any other
-   does. With no fragment the page says to open the link in the email again. The join is one step
-   of the store, under the required row `identity:admitted`, whose every line names the invitation
-   and whose last says the permanent id, role and scope or the reason. A refusal is the uniform
-   `403` with the reason in the audit record only. A roster person is refused `on_roster`.
+   does. With no fragment the page says to open the link in the email again. A refusal is the
+   uniform `403` with the reason in the audit record only.
+   - Before anything about the join is written, the host checks the link: a token or fields not
+     well formed, an id no invitation has and a wrong secret are all `invitation_unknown`. It then
+     reads the person's groups as at any other admission, with the token the request holds, unless
+     a read is less than a minute old. A member of an admitting group, like a roster person, is
+     refused `on_roster`; a read that fails refuses the join. These refusals, and `join_limited`
+     for a person past five joins a minute, are recorded as `identity:refused`, at most ten a
+     minute for each reason, so a stranger cannot fill the record.
+   - The join is one step of the store, under the required row `identity:admitted`, whose every
+     line names the invitation. Its first line is written before the store is asked; its last,
+     with the permanent id, role and scope or the reason, within the store's step, so an
+     admission whose last line cannot be written is not kept (`audit_unavailable`).
 4. **The admission is read again** at most once a minute. A read that fails refuses that person
    only (`admitted_unavailable`); one that finds no live admission refuses them (`not_invited`).
    The roles are those of every live admission and the key is the permanent id `invited:<32 hex>`.
