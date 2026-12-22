@@ -65,7 +65,7 @@ from batten.tables import TablePort
 from batten.vector import Limits as VectorLimits
 
 from ._agent_operator import AgentOperator
-from ._browser import BrowserOperator, browser_binding, check_browser
+from ._browser import BrowserOperator, bound_hosts, browser_binding, check_browser
 from ._deployment import Deployment
 from ._egress import PersonExchange, with_person
 from ._notify import notify_binding
@@ -342,7 +342,7 @@ async def compose_capabilities(
         application,
         revision,
         hashlib.sha256(revision.encode()).hexdigest(),
-        permission_drafts(settings),
+        permission_drafts(settings, bound_hosts(bindings.browser)),
         requested_by=REQUESTED_BY,
         authors=bindings.authors,
     )
