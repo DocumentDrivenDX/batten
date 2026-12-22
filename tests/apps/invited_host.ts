@@ -22,7 +22,7 @@ export class InvitedHost {
     return host;
   }
   async start(): Promise<void> {
-    const paths = ['packages/batten-storage/src', 'packages/batten/src', 'packages/batten-local/src', 'tests/local'];
+    const paths = ['packages/batten-storage/src', 'packages/batten/src', 'packages/batten-local/src', 'tests/invited'];
     const child = spawn(join(root, '.venv/bin/python'), [join(root, 'tests/apps/invited_host.py'), join(this.workspace, 'data'), String(this.port)], {
       cwd: this.workspace, stdio: ['ignore', 'pipe', 'pipe'],
       env: {PYTHONPATH: paths.map(path => join(root, path)).join(':')},

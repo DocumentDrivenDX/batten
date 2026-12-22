@@ -110,7 +110,7 @@ class SharedRequests:
                 scope,
                 lifetime=timedelta(days=1),
                 email=None if email is None else str(email),
-                uses=int(call.inputs.get("uses", 1)),
+                uses=int(str(call.inputs.get("uses", 1))),
             )
         except InvitationError as error:
             return OperationOutcome("failed", call.key or "", {}, error.code)
@@ -121,7 +121,7 @@ class SharedRequests:
     ) -> OperationOutcome:
         given = dict(call.inputs)
         self.joined.append(given)
-        grant(self.server(), given["person"], "decide", given["scope_id"])
+        grant(self.server(), str(given["person"]), "decide", str(given["scope_id"]))
         return OperationOutcome("succeeded", call.key or "", {})
 
     async def decide(
