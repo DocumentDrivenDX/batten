@@ -246,8 +246,8 @@ A deployment without the `audit` component has the history alone.
 
 - The provisioning command and pin, built.
 - #143's grant rule for entitlements, built.
-- The contract text that changes when slice 1 is built: CONTRACT-015 (what a hosted store does
-  with a new release) and CONTRACT-035 ("a database holds one release").
+- The text that changes when slice 1 is built: CONTRACT-015 (what a hosted store does with a new
+  release), and the entitlements and hosting guides, which say a new release needs a new database.
 
 ## 8. Questions for the owner, with a recommendation for each
 
