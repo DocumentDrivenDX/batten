@@ -39,7 +39,6 @@ def test_readmission_refuses_any_other_comment(
 def test_readmission_accepts_table_and_field_descriptions(
     tmp_path: Path, old: list[str]
 ) -> None:
-    # The install compiler describes records and fields with COMMENT ON.
     new, pins = release(
         tmp_path,
         "described",

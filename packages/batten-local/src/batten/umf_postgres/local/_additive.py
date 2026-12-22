@@ -160,7 +160,6 @@ def _new_fields(table: str, old: Table, new: Table) -> dict[str, Column]:
 _IDENTIFIER = r'(?:"(?:[^"]|"")+"|[a-z_][a-z_0-9]*)'
 _SCHEMA = r'(?:"app_data"|app_data)'
 _TABLE = rf"{_SCHEMA}\.{_IDENTIFIER}"
-# A description is one string literal, or NULL to clear it; nothing may follow it.
 _TEXT = r"""(?:[Ee]'(?:\\[\s\S]|''|[^'\\])*'|'(?:''|[^'])*'|NULL)"""
 _INSTALL = re.compile(
     rf"CREATE TABLE {_TABLE}\s*\("
