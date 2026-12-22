@@ -156,7 +156,9 @@ object is in a namespace, `.batten-assigned`, that only the host's upload route 
 Where the store can enforce create-only, the host still uses it, so declare the `create_only`
 feature. On Volumes the write has no condition. There, that nothing is replaced rests on the
 host-assigned name and the closed namespace, not on the store. A person or program that writes to
-the volume outside Batten is not bound by it. This is tested with a fake Files API only.
+the volume outside Batten is not bound by it. This is tested with a fake Files API only. The
+Files API host that carries real Volumes traffic is an operator-configured destination that is
+not address-checked; see *Export the audit record* below.
 
 **On Databricks**, the standalone host serves `/api/transfers` and the embedded host serves
 `transfers` under the path where you mount `batten.api`, both behind the request gate. List
@@ -360,6 +362,14 @@ The copy holds people's subject ids, so treat the collector as an audit store. A
 application cannot turn the export on or off. If the collector fails, calls continue and
 `audit.jsonl` gains a frame with `"type": "export"` that states the failure and the number of
 frames lost.
+
+**Operator-trusted destinations.** The collector address above and the Files API host that
+Databricks Volumes reach are set by the operator alone: no application and no end user can
+choose either destination. Neither connection passes through the resolved-address rule that
+capability egress applies; the always-on address policy of `batten.hosting.databricks._egress`
+covers application egress only. A deployer must therefore point the OTLP endpoint and the Files
+API host only at destinations they trust, because nothing on these two paths refuses an address
+that resolves to a private, loopback or link-local range.
 
 A Databricks App can send the copy to Unity Catalog. Turn on the App's telemetry export and choose
 its tables; Databricks then runs a collector inside the App that speaks gRPC only. Set

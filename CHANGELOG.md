@@ -42,6 +42,10 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
   instances. OpenTelemetry export supports OTLP/HTTP and OTLP/gRPC. Capability
   calls now record both a start and an outcome, which changes audit event
   counts for consumers.
+- Documented that the OTLP collector endpoint and the Databricks Files API
+  host are operator-trusted destinations that capability egress's address
+  policy does not check; a deployer must point them only at destinations they
+  trust.
 - Shutdown drains open streams and closes providers even if one cleanup fails.
   Hosts enforce a shared database connection limit, and jobs and operations
   support configurable time limits.
