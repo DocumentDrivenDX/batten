@@ -17,6 +17,7 @@ from chromium_support import SANDBOX, job, stub
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "killpg"), reason="needs POSIX groups")
 ATTESTED = Attested(frozenset({SANDBOX}))
+PIN_MISMATCH = "browser binary does not match its pin"
 
 
 def sandbox_for(pin, **changes) -> ChromiumSandbox:
@@ -176,6 +177,7 @@ async def test_a_same_size_rewrite_with_restored_mtime_is_caught_on_the_next_ren
     with pytest.raises(BrowserError) as error:
         await box.render(job())
     assert error.value.code == "unavailable"
+    assert error.value.detail == PIN_MISMATCH
 
 
 async def test_a_swap_after_the_check_and_before_the_spawn_is_refused(tmp_path):
@@ -191,3 +193,24 @@ async def test_a_swap_after_the_check_and_before_the_spawn_is_refused(tmp_path):
     with pytest.raises(BrowserError) as error:
         await box.render(job())
     assert error.value.code == "unavailable"
+    assert error.value.detail == PIN_MISMATCH
+
+
+async def test_a_pin_rejection_leaves_no_proxy_listener_open(tmp_path):
+    pin = stub(tmp_path, "time.sleep(1)\n")
+    (tmp_path / "jobs").mkdir()
+    ports: list[int] = []
+
+    class Recording(ChromiumSandbox):
+        def _spawn(self, job, directory, port):
+            ports.append(port)
+            self.pin.path.write_text(self.pin.path.read_text() + "# swapped\n")
+            return super()._spawn(job, directory, port)
+
+    box = Recording(pin, ATTESTED, root=tmp_path / "jobs")
+    with pytest.raises(BrowserError) as error:
+        await box.render(job())
+    assert error.value.detail == PIN_MISMATCH
+    assert len(ports) == 1
+    with pytest.raises(OSError):
+        await asyncio.open_connection("127.0.0.1", ports[0])

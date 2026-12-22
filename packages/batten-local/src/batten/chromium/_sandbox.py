@@ -100,7 +100,6 @@ class ChromiumSandbox:
             or sys.platform == "win32"
         ):
             raise BrowserError("unavailable", "binding does not match provider")
-        self.pin.verify()
 
     async def render(self, job: Job) -> bytes:
         self._check(job)
@@ -180,7 +179,11 @@ class ChromiumSandbox:
             job.hosts, self.resolver, self.policy, job.requests, self._dialer(), refuse
         )
         port = await proxy.start()
-        process, read_fd, write_fd = self._spawn(job, directory, port)
+        try:
+            process, read_fd, write_fd = self._spawn(job, directory, port)
+        except BaseException:
+            await proxy.stop()
+            raise
         group = self.last_group = process.pid
         write_lock(directory, group)
         self._running[job.id] = _Running(group)
