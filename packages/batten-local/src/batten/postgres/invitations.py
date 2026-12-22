@@ -3,7 +3,9 @@ application. The tables are version 2 of the `identity` component (`batten.postg
 
 A join is decided by `batten.invitations.decide` inside one transaction that holds the
 application's join lock, so two joins never both take the last use and one user id never gets two
-permanent ids. The runtime role can insert rows and set a revocation or a removal once; it cannot
+permanent ids. That transaction is always READ COMMITTED, whatever the database's default: each
+statement after the lock then sees every join committed before it. Under a snapshot taken before
+the lock, as repeatable read takes it, the lock would protect nothing. The runtime role can insert rows and set a revocation or a removal once; it cannot
 delete a row or change anything else."""
 
 from __future__ import annotations
@@ -49,6 +51,7 @@ LISTED: LiteralString = (
     " WHERE application = %s AND scope_kind = %s AND scope_id = %s"
     " ORDER BY created_at, id"
 )
+READ_COMMITTED: LiteralString = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
 LOCK: LiteralString = "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))"
 KNOWN: LiteralString = (
     "SELECT " + ADMISSION_COLUMNS + " FROM {}"
@@ -175,6 +178,7 @@ class PostgresInvitations:
         person = join.person
 
         async def work(cur: AsyncCursor[Any]) -> Joined:
+            await cur.execute(READ_COMMITTED)
             await cur.execute(LOCK, (f"batten.invitations:{self._application}",))
             invitation = await self._get(cur, id)
             await cur.execute(
