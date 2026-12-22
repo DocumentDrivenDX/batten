@@ -272,3 +272,5 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
    yes, on a scratch Lakebase project that is deleted afterwards.
 7. **UMF's question 1, answered by the owner on 2026-12-21:** a signed value works only in the one
    transaction it was made for.
+8. **UMF's question 2, answered by the owner on 2026-12-22:** a row rule shows nothing for a missing or bad
+   identity value and raises no error. UMF calls still get the error from the session check.
