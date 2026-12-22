@@ -274,3 +274,9 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
    transaction it was made for.
 8. **UMF's question 2, answered by the owner on 2026-12-22:** a row rule shows nothing for a missing or bad
    identity value and raises no error. UMF calls still get the error from the session check.
+9. **UMF's question 3, answered by the owner on 2026-12-22:** the keyed hash is HMAC-SHA-256 built on
+   PostgreSQL's own `sha256`; no extension is needed.
+10. **UMF's question 4, settled for Lakebase by the hand check (5.1), with no further owner decision:** the
+    operator names `databricks_superuser` in `identityKeyReaders`. Other managed services are not checked.
+11. **UMF's question 6, answered by the owner on 2026-12-22:** the host signs the in-app roles; the
+    database maps no group to a role.
