@@ -203,6 +203,8 @@ ROOTS = {
     "capabilities": (
         "contracts",
         "directory",
+        "entitlements",
+        "invitations",
         "executables",
         "agent",
         "secrets",

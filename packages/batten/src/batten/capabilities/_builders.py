@@ -13,11 +13,13 @@ from batten.governed import (
     create_catalog,
 )
 from batten.graph import Graph, GraphError, GraphSpec, create_graph
+from batten.jobs import Jobs, JobsError, JobSpec, ScheduleSpec, create_jobs
 from batten.messaging import Messaging, MessagingError, Requirement, create_messaging
 from batten.model import AliasSpec, ModelError, Models, create_models
 from batten.network.egress import Authority as EgressAuthority
 from batten.network.egress import ConnectionSpec, Egress, create_egress
 from batten.notify import ChannelSpec, Notifications, NotifyError, create_notify
+from batten.ontology import Ontology, OntologyError, OntologySpec, create_ontology
 from batten.realtime import ChannelSpec as RealtimeSpec
 from batten.realtime import Realtime, RealtimeError, create_realtime
 from batten.secrets import Secrets
@@ -28,9 +30,11 @@ from ._bindings import (
     EgressBinding,
     GovernedBindingConfig,
     GraphBindingConfig,
+    JobsBindingConfig,
     MessagingBindingConfig,
     ModelBindingConfig,
     NotifyBindingConfig,
+    OntologyBindingConfig,
     RealtimeBindingConfig,
     VectorBindingConfig,
 )
@@ -191,3 +195,29 @@ def messaging(
         scope.principal,
         authority,
     )
+
+
+def ontology(
+    spec: OntologySpec | None,
+    binding: OntologyBindingConfig | None,
+    scope: ExecutionScope,
+    gate: ScopeGate,
+    capture: Capture,
+) -> Ontology:
+    if spec is None or binding is None:
+        raise OntologyError("unknown_ontology_item")
+    authority = ScopeAuthority(gate, scope, capture, OntologyError)
+    return create_ontology(spec, binding.backend, scope.principal, authority)
+
+
+def jobs(
+    specs: tuple[tuple[JobSpec, ...], tuple[ScheduleSpec, ...]],
+    binding: JobsBindingConfig | None,
+    scope: ExecutionScope,
+    gate: ScopeGate,
+    capture: Capture,
+) -> Jobs:
+    if binding is None:
+        raise JobsError(UNAVAILABLE)
+    authority = ScopeAuthority(gate, scope, capture, JobsError)
+    return create_jobs(*specs, binding.backend, scope.principal, authority)

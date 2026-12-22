@@ -453,7 +453,7 @@ Working days for one engineer, including tests and review rounds.
 | 3a | A probe on the dev workspace with one test guest of each kind in 2.1 (personal Microsoft account, one-time passcode, another Entra tenant; Gmail if Google federation is set up): redemption, first visit to an App shared with all account users, the forwarded email and id, and whether the email is the account username, whether `Me` answers, the consent screen, the fragment surviving sign-in, and what a guest who signs in with a home-tenant username is given | (a) | test guests from the owner or an administrator | 1.5 |
 | 4 | Declarations and `context.invitations`: `invitable`, `joinFields`, the `joined` hook, `access.invitations`, audit rows, contract text | both | 2 | 5 |
 | 4b | Merging (5.11): the link table, lookup by user id then email, the refusals, `identity:merged`, and shared-link email verification if question 6 is answered yes. It replaces the `on_roster` refusal of slices 2 and 3 and changes their tests | both | 3, 4, questions 5 to 7 | 4 |
-| 5a | The invited door on the Databricks host: the join route, the gate, `still_admitted`, `context.person` | (a) | 3, 3a, 4, 4b | 4 |
+| 5a | The invited door on the Databricks host: the join route, the gate, `still_admitted`, `context.person`, the binding of `context.invitations`, and the start refused by `check_release` for a declaration the release does not match | (a) | 3, 3a, 4, 4b | 4 |
 | 5b | Fallback only: the invited door on a host outside Apps, over its verified sign-in | (b) | 3, 4, that host and its verifier | 3 |
 | 6 | Removal ending streams and turns; `no_platform_token` | both | 5a or 5b | 2 |
 | 7 | The local host: fixture outside people, the join route, a browser test | both | 3, 4 | 3 |

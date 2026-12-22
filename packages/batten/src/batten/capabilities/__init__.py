@@ -21,7 +21,6 @@ from batten.jobs import (
     JobsError,
     JobSpec,
     ScheduleSpec,
-    create_jobs,
     parse_jobs,
     parse_schedules,
 )
@@ -40,25 +39,15 @@ from batten.ontology import (
     Ontology,
     OntologyError,
     OntologySpec,
-    create_ontology,
     parse_ontology,
 )
 from batten.platform import Assets
 from batten.realtime import ChannelSpec as RealtimeChannelSpec
 from batten.realtime import Realtime, RealtimeError
 from batten.realtime import parse_channels as parse_realtime
-from batten.secrets import (
-    Secrets,
-    create_secrets,
-    parse_requirements,
-)
+from batten.secrets import Secrets, create_secrets, parse_requirements
 from batten.services import Services
-from batten.vector import (
-    CollectionSpec,
-    VectorError,
-    Vectors,
-    parse_collections,
-)
+from batten.vector import CollectionSpec, VectorError, Vectors, parse_collections
 
 from . import _builders as builders
 from ._assets import PlatformAssets, PlatformBindingConfig
@@ -66,7 +55,6 @@ from ._authority import (
     Capture,
     EgressAudit,
     NoSource,
-    ScopeAuthority,
     ScopeGate,
     SecretsAuthority,
 )
@@ -97,6 +85,15 @@ from ._hooks import (
     Proceed,
     with_hooks,
 )
+from ._invitations import (
+    Caller,
+    Entitled,
+    Invitations,
+    InvitationsBindingConfig,
+    InvitationsWiring,
+    InvitationView,
+    Issued,
+)
 from ._people import PeopleBindingConfig, PeopleError, PeopleWiring, Person, Roster
 from ._permissions import PermissionBindingConfig, PermissionRuntime
 from ._services import ServicesBindingConfig, ServicesWiring
@@ -124,6 +121,7 @@ SETTINGS_KEYS = frozenset({
     "people",
     "batch_tables",
     "directory",
+    "invitations",
     "agents",  # served by batten.tether, which validates it at admission
 })
 
@@ -207,6 +205,7 @@ class HostCapabilities:
         people: PeopleBindingConfig | None = None,
         batch_tables: BatchTablesBindingConfig | None = None,
         directory: DirectoryBindingConfig | None = None,
+        invitations: InvitationsBindingConfig | None = None,
         permissions: PermissionBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
@@ -230,7 +229,10 @@ class HostCapabilities:
         self._messaging_binding, self._vector_binding = messaging, vector
         self.stores = StorageWiring(settings.get("storage"), storage, gate, capture)
         self.tables = BatchTablesWiring(settings, batch_tables, gate, capture)
-        self.people = PeopleWiring(settings, people, gate, capture)
+        self.people, self.invitations = (
+            PeopleWiring(settings, people, gate, capture),
+            InvitationsWiring(settings, invitations, gate, capture),
+        )
         self.directory = DirectoryWiring(settings, directory, gate, capture)
         self.service_binding = ServicesWiring(
             settings.get("service_binding"), services, gate, capture
@@ -296,6 +298,7 @@ class HostCapabilities:
         self.executables.admit()
         self.service_binding.admit()
         self.people.admit()
+        self.invitations.admit()
         sound = self._messaging_binding
         if sound is not None and not all(
             r.features <= sound.features and set(r.profiles) <= set(sound.codecs)
@@ -393,14 +396,12 @@ class HostCapabilities:
         )
 
     def build_ontology(self, scope: ExecutionScope) -> Ontology:
-        spec, binding = self._ontology_spec, self._ontology_binding
-        if spec is None or binding is None:
-            raise OntologyError("unknown_ontology_item")
-        return create_ontology(
-            spec,
-            binding.backend,
-            scope.principal,
-            ScopeAuthority(self._gate, scope, self._capture, OntologyError),
+        return builders.ontology(
+            self._ontology_spec,
+            self._ontology_binding,
+            scope,
+            self._gate,
+            self._capture,
         )
 
     @property
@@ -412,15 +413,9 @@ class HostCapabilities:
         return self._schedule_specs
 
     def build_jobs(self, scope: ExecutionScope) -> Jobs:
-        binding = self._jobs_binding
-        if binding is None:
-            raise JobsError("capability_unavailable")
-        return create_jobs(
-            self._job_specs,
-            self._schedule_specs,
-            binding.backend,
-            scope.principal,
-            ScopeAuthority(self._gate, scope, self._capture, JobsError),
+        specs = (self._job_specs, self._schedule_specs)
+        return builders.jobs(
+            specs, self._jobs_binding, scope, self._gate, self._capture
         )
 
     def context(self, scope: ExecutionScope) -> InvocationContext:
@@ -459,6 +454,7 @@ class HostCapabilities:
 __all__ = [
     "BatchTablesBindingConfig",
     "BrowserBindingConfig",
+    "Caller",
     "Capture",
     "Context",
     "ContextFactory",
@@ -468,8 +464,13 @@ __all__ = [
     "HookedExecution",
     "Proceed",
     "EgressBinding",
+    "Entitled",
     "HostCapabilities",
     "InvocationContext",
+    "Invitations",
+    "InvitationsBindingConfig",
+    "InvitationView",
+    "Issued",
     "GovernedBindingConfig",
     "GraphBindingConfig",
     "JobsBindingConfig",

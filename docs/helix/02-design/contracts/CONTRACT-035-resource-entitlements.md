@@ -360,6 +360,57 @@ noticed at the first gate after it that may not reuse an earlier answer. The oth
    - Existing deployments may need a new release that declares grants. The
      [gap analysis](../gap-analysis-lakebase-databricks.md) lists what changes.
 
+### Inviting to a resource
+
+[SD-034](../solution-designs/SD-034-people-admitted-by-invitation.md) lets an application's
+operations invite people into a role on one resource. The resource is checked here: every call of
+`context.invitations()` asks `decide` for the action `invite` on its scope, as the caller. `create`,
+`list` and `remove` ask it before anything is read or written. `revoke` must first read the
+invitation to learn its scope, then asks it before anything is written; an id that does not exist
+and one whose scope the caller may not invite to are both `invitation_unknown`, so the answer does
+not say which invitations exist. A batch actor is allowed, as everywhere in this contract.
+
+Only the person themself creates an invitation: a batch actor, a service and a person actor with a
+delegation (an agent acting for them) are refused `permission_denied`, because an invitation lets
+somebody from outside in. A batch actor may list, revoke and remove.
+
+`create` returns the link token, `<id>.<secret>`, once. It travels only in a URL fragment,
+`<app origin>/_batten/join#<id>.<secret>`, a format batten owns, so that no server logs it. The
+application sends that link or shows it, and never puts the token in a path or a query. What
+`create`, `list` and `revoke` return is the invitation without the secret's hash, which stays in the
+host's record.
+
+A prepared release declares it in `capabilities.json` as `invitations`:
+
+```text
+invitations: {
+  invitable: {<role>: {inviters: [<role>], scopes: [<kind>], sharedLink?: bool}},
+  joinFields?: {<role>: [<field>]},
+  joined: <operation>
+}
+```
+
+- Every role and inviter is a role of the release, every scope is a declared `kinds[].id`, and
+  `actions` includes `invite`. `check_release` in `batten.invitations` refuses anything else with
+  `invalid_declaration`. No host serves invitations yet; calling it at start is a requirement of
+  SD-034 slice 5a, the first host that binds `context.invitations`.
+- `joined` names a mutation with no `resource` that is not person-only. After a person joins, the
+  host runs it as the batch actor, with the person, role, scope and fields, and it writes the allow
+  row that admits them to the resource. That run belongs to the host's join route, which is not
+  built yet.
+- The operator allows invitations per deployment (`access.invitations`,
+  `{"enabled": true, "maxLifetimeDays": 1..365, "maxUses": 1..10000}`, read by
+  `parse_allowance`). Without it every call is refused `not_enabled`.
+- With a permission ledger bound, the declaration asks for one permission,
+  `invitations/admit/people`, of risk `external`, whose parameters are the whole declaration.
+- Each call is audited as `invitations:create`, `invitations:revoke`, `invitations:list` or
+  `identity:removed`. Every row of the call, refusals included, names what it is about: for
+  `create` the role and scope, then the new invitation's id; for `revoke` the invitation, then its
+  role and scope; for `list` the scope and the count; for `identity:removed` the permanent id
+  removed, the scope and how many admissions ended. A removal that ends none is still written, with
+  `removed=0`. A value the caller gave is percent-encoded so it fills one field. No row holds the
+  link, the secret or an address. A call whose start cannot be recorded does not run.
+
 ## Error Semantics
 
 | Condition | Outcome code |

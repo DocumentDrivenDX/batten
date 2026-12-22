@@ -418,8 +418,9 @@
         "tests/invitations"
       ],
       "gaps": [
-        "No host serves it yet: no join route, gate, audit rows or declarations; the design is SD-034 (proposed). The PostgreSQL store is batten.postgres.invitations",
-        "No contract text yet; CONTRACT-001 and CONTRACT-035 change with the slices that build the host part",
+        "No host serves it yet: no join route, gate or host binding, so no host offers context.invitations; the design is SD-034 (proposed). The release declaration, the operator allowance and context.invitations are in batten.invitations and batten.capabilities; the PostgreSQL store is batten.postgres.invitations",
+        "Reached from Python hooks only, not from TypeScript hooks",
+        "CONTRACT-035 covers inviting to a resource; CONTRACT-001 changes with the slice that builds the join route",
         "No developer guide"
       ]
     },
