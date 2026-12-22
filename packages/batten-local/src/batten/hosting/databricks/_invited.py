@@ -23,6 +23,7 @@ from batten.contracts import (
     ExecutionScope,
     Observations,
     OperationCall,
+    OperationOutcome,
     outcome_of,
 )
 from batten.entitlements import Decision
@@ -72,6 +73,13 @@ class InvitationsPlan:
 
     declaration: Declaration
     allowance: Allowance | None
+
+
+def joined_operations(plan: InvitationsPlan | None) -> frozenset[str]:
+    """The operation the jobs service principal runs for invitations, where they are allowed."""
+    if plan is None or plan.allowance is None:
+        return frozenset()
+    return frozenset({plan.declaration.joined})
 
 
 def invitations_plan(
@@ -153,7 +161,7 @@ def _joined(found: Joined) -> str:
     )
 
 
-Runner = Callable[[Admission], Awaitable[bool]]
+Runner = Callable[[Admission], Awaitable[OperationOutcome]]
 
 
 class _Others(Protocol):
@@ -239,12 +247,18 @@ class InvitedPeople:
             if done in self._ran:
                 continue
             try:
-                succeeded = await runner(admission)
+                outcome = await runner(admission)
             except Exception as error:
                 _LOG.warning("invitations: joined failed: %s", type(error).__name__)
-                succeeded = False
-            if succeeded:
+                continue
+            if outcome.status == "succeeded":
                 self._ran.add(done)
+            else:
+                _LOG.warning(
+                    "invitations: joined ended %s (%s); tried again at the next read",
+                    outcome.status,
+                    outcome.code or "-",
+                )
 
     async def check(self, actor: Actor, token: object, fields: object) -> str | None:
         """Why a join is refused before anything about it is recorded, or None: a token or
@@ -359,10 +373,10 @@ class LateHost(LateGate):
         """Run `operation` as `actor` for one admission: the permanent id, the role, the
         scope and the given fields, keyed by the invitation and the user id."""
 
-        async def run(admission: Admission) -> bool:
+        async def run(admission: Admission) -> OperationOutcome:
             host = self._found
             if host is None:
-                return False
+                return OperationOutcome("failed", "", {}, "host_unavailable")
             text = f"{admission.invitation_id}:{admission.user_id}"
             key = uuid.uuid5(_KEYS, text).hex
             scope = await host.open_scope(
@@ -392,7 +406,7 @@ class LateHost(LateGate):
                 )
             finally:
                 await host.close_scope(scope)
-            return outcome.status == "succeeded"
+            return outcome
 
         return run
 

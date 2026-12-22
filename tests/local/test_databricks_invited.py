@@ -13,7 +13,7 @@ from typing import Any, cast
 
 import pytest
 from batten.capabilities import PeopleError, Person
-from batten.contracts import Actor, Observations
+from batten.contracts import Actor, Observations, OperationOutcome
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._invited import (
@@ -104,9 +104,12 @@ class Place:
         self.ran: list[Admission] = []
         self.failing = False
 
-        async def runner(admission: Admission) -> bool:
+        async def runner(admission: Admission) -> OperationOutcome:
             self.ran.append(admission)
-            return not self.failing
+            status = "failed" if self.failing else "succeeded"
+            return OperationOutcome(
+                status, "", {}, "joined_refused" if self.failing else None
+            )
 
         self.door.runner = runner
 
@@ -188,14 +191,17 @@ async def test_a_person_joins_by_the_link_and_is_then_admitted(
 
 
 async def test_joined_runs_once_and_again_after_it_failed(
-    deployment: Deployment,
+    deployment: Deployment, caplog: pytest.LogCaptureFixture
 ) -> None:
     place = Place(deployment)
     token = await place.invite()
     place.failing = True
     await send(place.app, as_ana(ORIGIN), JOIN_PATH, "POST", {"token": token})
-    await send(place.app, as_ana())
+    with caplog.at_level("WARNING", "batten.hosting.databricks"):
+        await send(place.app, as_ana())
     assert len(place.ran) == 1
+    assert "joined ended failed (joined_refused)" in caplog.text
+    assert token not in caplog.text and "ana" not in caplog.text
     place.failing, place.now = False, 121.0
     await send(place.app, as_ana())
     place.now = 242.0
@@ -441,3 +447,16 @@ async def test_the_jobs_principal_may_run_joined_only_where_invitations_are_allo
     assert await on.check(on.batch_actor(), "grant_invited")
     assert not await closed.check(closed.batch_actor(), "grant_invited")
     assert await closed.check(closed.batch_actor(), "submit")
+    roles = {"kind": "roles", "profile": "p", "roles": ["member"]}
+    actions = (actions[0], {"id": "grant_invited", "authorization": roles})
+    (tmp_path / "member").mkdir()
+    archive, directory, approval = build(
+        tmp_path / "member", JOBS_PLAN, identities(), actions=actions
+    )
+    held = replace(
+        load(directory, archive, approval),
+        invitations=InvitationsPlan(DECLARATION, ALLOWANCE),
+    )
+    with pytest.raises(ValueError, match="may not call `joined`"):
+        DatabricksIdentities(held)
+    DatabricksIdentities(replace(held, invitations=InvitationsPlan(DECLARATION, None)))
