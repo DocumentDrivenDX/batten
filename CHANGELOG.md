@@ -42,6 +42,10 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
   instances. OpenTelemetry export supports OTLP/HTTP and OTLP/gRPC. Capability
   calls now record both a start and an outcome, which changes audit event
   counts for consumers.
+- Documented that the OTLP collector endpoint and the Databricks Files API
+  host are operator-trusted destinations that capability egress's address
+  policy does not check; a deployer must point them only at destinations they
+  trust.
 - Shutdown drains open streams and closes providers even if one cleanup fails.
   Hosts enforce a shared database connection limit, and jobs and operations
   support configurable time limits.
@@ -99,6 +103,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 ## Development log for 0.1.0a4
 
 - Fixed: the browser permission request (`browser/source/<id>`) named no hosts, though CONTRACT-027 lists `hosts` among its params, so the approver never saw what a render could reach. Where the operator's binding is available — the host's admission and the Databricks host's submit — the request now carries the binding's approved hosts, sorted; a source with no connection renders the binding's first host, which the list shows. `permission_drafts` and `drafts_from` take the hosts per source id as an argument; a caller without a binding gets an empty list.
+- Fixed: an `owner:<prefix>` role matched permission keys by raw string prefix, so `owner:governed/table/orders` also decided `governed/table/orders_archive`. It now decides only the key the prefix names, keys under it separated by `/`, and a prefix that already ends in `/` or `.` as before. A request outside those is refused with `approval_insufficient`, and `Ledger.pending` no longer lists it.
 - Permission ledger: `Ledger.decide` now refuses an approval when a deny envelope matches the request's key, including for a request that was already pending when the envelope was added; denial records still work, and grants made before an envelope stay, as rule 5 of CONTRACT-027 intends. Approval `conditions` are now accepted only for fields a use-time reader enforces — `columns` on `governed/table/*` and `methods` on `egress/host/*` — and any other condition is refused as `invalid_request` instead of being stored and ignored; each field joins the list as it gains enforcement. Grants already stored with other narrowed fields stay approved and are not enforced; revoke them.
 - Fixed: `batten-databricks platform` no longer follows redirects when it calls the workspace API with the operator's own token. The token goes only to the configured workspace host, and a redirect answer is reported as `workspace call failed`, like any other failed call.
 - Followers replaying a session no longer take slots in Tether's audit queue. Batten's audit sink now answers Tether 0.4.2's `accepts_audit`, so Tether no longer queues a record the sink would throw away. Those are a follower's allowed `read_session` gates (Tether's reason `other`, from batten's `followed`), which batten's own row for each event sent stands for, and the kinds batten has never written: session start and settings, user and assistant messages, context, model attempt and receipt, effect and client-call records. Every record that becomes an `agent:*` frame is still queued: a turn's and a read's gates, every refusal, model and tool calls, approvals, and turn and session ends. The rows written are the same as before. Tether's `audit_stats` counts the declined records as `declined`.
