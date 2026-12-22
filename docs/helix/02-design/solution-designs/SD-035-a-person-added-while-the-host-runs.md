@@ -31,8 +31,8 @@ person on 2026-12-21, after pausing it on 2026-12-18, and accepted that the data
 separates people by role. This is option (b) of [SD-031](SD-031-people-added-after-a-table-install.md).
 UMF's side is UMF's own SD-034, ADR-008 and CONTRACT-087; "UMF's SD-034" below always means that
 record, not batten's SD-034, which designs admission by invitation. Its slice 1, the signer and the verifying functions, is merged and released in
-`umf-v0.10.22`; batten pins `umf-v0.10.21`. Batten is read at `501e4d8b`. The questions in section 8 and
-UMF's SD-034 section 12 wait for the owner.
+`umf-v0.10.22`; batten pins `umf-v0.10.21`. Batten is read at `501e4d8b`. The owner has answered the
+questions in section 8; some in UMF's SD-034 section 12 still wait.
 
 ## 1. The question
 
@@ -152,6 +152,7 @@ with no new data directory and no change to the tables.
 - **The database trusts the host.** A wrong subject from the host shows one person another's rows. Code
   in the host process that can read the key can sign as anybody. PostgreSQL's logs show the shared role.
   UMF's SD-034 section 8 states this; the owner accepted it.
+- **On Lakebase, platform administrators can read the key** and so sign as anyone (5.1).
 - **Group rules and `currentPrincipal`.** UMF's first shared release refuses `memberOf`, `memberOfRole` and
   `currentPrincipal`. Until UMF's slice 5 and a Weft release (its slice 6), a shared model uses `owner`,
   `allow`, `deny`, `via` and `related` rules, and a command takes the owner column as a parameter that the
@@ -208,6 +209,21 @@ identity may not change it, so it can neither turn it off nor on; the server log
 did not hold as written:** the platform's role `databricks_superuser`, which is not a PostgreSQL
 superuser, can still reach the key. On Lakebase the operator therefore names it in UMF's
 `identityKeyReaders`, or the installation is refused as `identity-key-exposed`.
+
+That is a trade-off the owner should see plainly. Every member of `databricks_superuser` can read the key
+and so sign as any person: the platform's administrators, and the installing identity, which is a member
+of it (SD-031 6.1). The run did not ask by which path the role reads the table. The table's grants named
+the owner only, and the role is not a member of the owner role, so in PostgreSQL the path that remains is
+the predefined roles `pg_read_all_data` and `pg_write_all_data`, which the role is taken to hold; a later
+run checks this with `pg_has_role`. The runtime login must not be a member of `databricks_superuser`, of
+those predefined roles or of any role in `identityKeyReaders`; CONTRACT-087 requires the installation to be
+refused if the login can reach the key, and UMF's slice 2 adds that check by the login's name.
+
+The run had limits. The statement log and the server log could not be read, so that the key is not logged
+is inferred from the settings, not observed. `pg_stat_statements` is not installed there. The installer
+cannot turn statement logging off, so before the key is written UMF must read `log_statement` and refuse
+when it is `all` or `mod`; UMF's slice 2 adds this. The run used the unmerged draft of UMF's
+slice 2, and no host was running: the job played the host's part.
 
 Slices 1 to 6 meet section 1 for models without group rules. Slice 7 is needed only by an application
 whose rules name a group.
