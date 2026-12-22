@@ -49,8 +49,10 @@ A host that opens `HostedTables` itself passes `entitlements=True`. Its login mu
 act as the batch role, and no install grants that: an operator runs `batten-databricks
 tables-migrate BUNDLE DEPLOYMENT --login ROLE --grant-batch` once. Without it the tables do not
 open. A local host needs no grant, and for a prepared release that declares
-entitlements `--provision` gives it. A prepared release that adds them is a new release, and a
-database holds one: provision a new database for it. A host does not start on the old one.
+entitlements `--provision` gives it. A prepared release that adds them is a new release. When
+an earlier release already installed the record and its policy, `batten-databricks readmit` pins it on
+the same database and gives that right. When it did not, the tables have changed: provision a new
+database for it. A host does not start on the old one.
 
 A person row's `subject` is the person's permanent id, the string the host puts in
 `call.person_id`: `workspace-user:<workspace user number>` on Databricks, `invited:<32 hex>` for a
