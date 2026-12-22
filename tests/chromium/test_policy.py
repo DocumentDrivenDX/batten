@@ -41,6 +41,44 @@ def test_allow_private_is_off_by_default_and_opts_in():
     assert not AddressPolicy(allow_private=True, deny=["10.0.0.0/8"]).allows("10.0.0.1")
 
 
+@pytest.mark.parametrize(
+    "address",
+    [
+        "::ffff:168.63.129.16",
+        "64:ff9b::168.63.129.16",
+        "64:ff9b::a83f:8110",
+        "2002:a83f:8110::1",
+    ],
+)
+def test_extra_denied_is_blocked_inside_embedded_ipv4_forms(address):
+    assert not POLICY.allows(address)
+    assert not AddressPolicy(allow_private=True).allows(address)
+    assert not POLICY.all_allowed(["93.184.216.34", address])
+
+
+def test_operator_deny_list_checks_embedded_ipv4_and_outer_ipv6():
+    public_deny = AddressPolicy(deny=["93.184.216.0/24"])
+    for blocked in (
+        "::ffff:93.184.216.34",
+        "64:ff9b::93.184.216.34",
+        "2002:5db8:d822::1",
+    ):
+        assert not public_deny.allows(blocked)
+    assert public_deny.allows("64:ff9b::8.8.8.8")
+    assert public_deny.allows("2002:0808:0808::1")
+
+    private_deny = AddressPolicy(allow_private=True, deny=["10.0.0.0/8"])
+    for blocked in (
+        "::ffff:10.0.0.1",
+        "64:ff9b::10.0.0.1",
+        "2002:0a00:0001::1",
+    ):
+        assert not private_deny.allows(blocked)
+
+    assert not AddressPolicy(deny=["64:ff9b::/96"]).allows("64:ff9b::8.8.8.8")
+    assert not AddressPolicy(deny=["2002::/16"]).allows("2002:0808:0808::1")
+
+
 def _policy(budget=10):
     return RequestPolicy(["brand.example.com/public", "docs.example.com"], budget)
 

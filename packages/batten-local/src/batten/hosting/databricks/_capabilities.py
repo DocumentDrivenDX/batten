@@ -11,10 +11,10 @@ admission while a required one is not approved, and checks the ledger on every c
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncGenerator, Callable, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass, field, replace
 
+from batten.asgi import Transfers
 from batten.capabilities import (
     BrowserBindingConfig,
     EgressBinding,
@@ -26,6 +26,7 @@ from batten.capabilities import (
     ModelBindingConfig,
     NotifyBindingConfig,
     OntologyBindingConfig,
+    PeopleBindingConfig,
     PermissionBindingConfig,
     PlatformBindingConfig,
     RealtimeBindingConfig,
@@ -58,17 +59,20 @@ from batten.postgres.realtime import PostgresRealtimeRelay
 from batten.postgres.services import PostgresBindingStore
 from batten.postgres.vector import PostgresVectorStore
 from batten.realtime import AudienceAccess, Broker
-from batten.storage import StorageProvider
+from batten.tables import TablePort
 from batten.vector import Limits as VectorLimits
 
 from ._agent_operator import AgentOperator
-from ._browser import BrowserOperator, browser_binding, check_browser
+from ._browser import BrowserOperator, bound_hosts, browser_binding, check_browser
 from ._deployment import Deployment
 from ._egress import PersonExchange, with_person
+from ._invited import Served, invitations_binding
 from ._notify import notify_binding
+from ._people import PinnedRoster
 from ._platform import PlatformOperator, platform_binding
 from ._services import ServicesBinding
-from ._stores_binding import check_stores
+from ._stage import batch_tables
+from ._stores_binding import check_stores, check_transfers
 
 REQUESTED_BY = "databricks-host"
 
@@ -138,18 +142,21 @@ class DatabricksBindings:
     sources and, only when the Apps container cannot run the browser sandbox, the explicit
     `allow_nosandbox` approval. The child environment is scrubbed in every case.
 
+    `transfers` is what hooks issue tokens from; it needs stores `transfers` and `storage`.
+
     `egress` should come from `egress_binding()` in `_egress.py`; `check_bindings` refuses a
     transport that does not report the public-address policy (`address_policy`).
     `person_exchange` lets a declared connection carry the signed-in person's own token.
 
     `agents` (`_agent_operator.py`) is needed when the release declares agents, with a `model` whose
     aliases agents can use (`_model_serving.serving_alias`) and an agent schema in the stores
-    binding. Only a host that serves people runs agents; a job does not."""
+    binding. Only a host that serves people runs agents; a job does not.
+
+    `execution` is the application's own code (`LocalApplication.execution`), needed exactly
+    when the bundle declares `operations`."""
 
     ledger: Store | None = None
-    host_ledger: bool = field(
-        default=False, init=False
-    )  # the host built `ledger` from the stores binding
+    host_ledger: bool = field(default=False, init=False)
     authors: tuple[str, ...] = ()
     policy: Policy = field(default_factory=Policy)
     hooks: Mapping[str, Hook] = field(default_factory=dict)
@@ -161,9 +168,7 @@ class DatabricksBindings:
     agents: AgentOperator | None = None
     governed: Executor | None = None
     realtime: RealtimeBindingConfig | None = None
-    host_realtime: bool = field(
-        default=False, init=False
-    )  # the host built `realtime` from the stores binding
+    host_realtime: bool = field(default=False, init=False)
     jobs_api: object | None = None
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
     storage: StorageBindingConfig | None = None
@@ -173,6 +178,8 @@ class DatabricksBindings:
     messaging: MessagingOperator | None = None
     platform: PlatformOperator | None = None
     browser: BrowserOperator | None = None
+    transfers: Transfers | None = None
+    execution: Callable[[TablePort, Mapping[str, str]], Execution] | None = None
 
 
 def effective_bindings(
@@ -213,9 +220,9 @@ def with_realtime(
     bindings: DatabricksBindings | None,
     deployment: Deployment,
     family: StoreFamily | None,
+    people: Container[str],
 ) -> DatabricksBindings | None:
-    """Give the bindings a broker that relays through the family when the stores binding
-    declares audiences."""
+    """A relaying broker when the stores binding declares audiences; `everyone` is `people`."""
     plan = deployment.stores
     if (
         bindings is None
@@ -227,7 +234,7 @@ def with_realtime(
     ):
         return bindings
     relay = PostgresRealtimeRelay(family.source, family.scope)
-    access = AudienceAccess(plan.audiences, deployment.identities.__contains__)
+    access = AudienceAccess(plan.audiences, people.__contains__)
     built = replace(
         bindings, realtime=RealtimeBindingConfig(Broker(access, relay=relay))
     )
@@ -273,8 +280,14 @@ def one_broker(deployment: Deployment, bindings: DatabricksBindings) -> None:
 
 def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     """Refuse early, before the app serves, anything that would leave a gate open."""
-    if not deployment.composed:
-        return
+    if bindings is not None:
+        given, storage = bindings.transfers, bindings.storage
+        check_transfers(given, storage, deployment.settings, deployment.stores)
+    if deployment.composed:
+        _composed(deployment, bindings)
+
+
+def _composed(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     if bindings is None:
         raise ValueError(
             "deployment declares hooks or capabilities; operator bindings required"
@@ -311,6 +324,7 @@ async def compose_capabilities(
     execution: Execution,
     gate: LateGate,
     family: StoreFamily | None = None,
+    served: Served | None = None,
 ) -> Composition:
     """Submit the manifest's requests, read the grants, and build capabilities behind them.
 
@@ -326,7 +340,7 @@ async def compose_capabilities(
         application,
         revision,
         hashlib.sha256(revision.encode()).hexdigest(),
-        permission_drafts(settings),
+        permission_drafts(settings, bound_hosts(bindings.browser)),
         requested_by=REQUESTED_BY,
         authors=bindings.authors,
     )
@@ -346,7 +360,9 @@ async def compose_capabilities(
             if bindings.governed is None
             else GovernedBindingConfig(bindings.governed, credentials),
             jobs=_jobs(deployment, bindings),
+            batch_tables=batch_tables(execution),
             storage=bindings.storage,
+            people=PeopleBindingConfig(PinnedRoster(deployment, served)),
             graph=bindings.graph,
             vector=_vector(deployment, bindings, family),
             services=_services(deployment, bindings, family),
@@ -354,6 +370,13 @@ async def compose_capabilities(
             platform=await _platform(deployment, bindings, family),
             browser=await _browser(deployment, bindings, capture),
             permissions=PermissionBindingConfig(ledger, application, revision, grants),
+            invitations=invitations_binding(
+                deployment.invitations,
+                application,
+                family,
+                gate,
+                served,
+            ),
         ),
         execution,
         bindings.hooks,
@@ -457,29 +480,8 @@ def _jobs(
     plan = deployment.jobs
     if plan is None or bindings.jobs_api is None or bindings.jobs_task is None:
         return None
+    tasks = JsonFactories(bindings.jobs_task)
     backend = DatabricksJobs(
-        bindings.jobs_api,
-        JsonFactories(bindings.jobs_task),
-        plan.prefix,
-        plan.jobs,
-        plan.schedules,
+        bindings.jobs_api, tasks, plan.prefix, plan.jobs, plan.schedules
     )
     return JobsBindingConfig(backend)
-
-
-@asynccontextmanager
-async def storage_lifecycle(
-    bindings: DatabricksBindings | None,
-) -> AsyncGenerator[None, None]:
-    """Prepare every bound storage provider before the host serves; close them after."""
-    binding = None if bindings is None else bindings.storage
-    providers = [] if binding is None else list(binding.resources.values())
-    opened: list[StorageProvider] = []
-    try:
-        for provider in providers:
-            await provider.prepare()
-            opened.append(provider)
-        yield
-    finally:
-        for provider in reversed(opened):
-            await provider.aclose()

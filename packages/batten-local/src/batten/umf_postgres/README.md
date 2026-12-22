@@ -45,6 +45,29 @@ A model is one module with any number of tables. Row rules that cross tables (`r
 them to exclude a person. The install refuses a field the pinned table operations cannot
 carry, such as `json`.
 
+### The application's batch actor
+
+UMF keeps one registry of native roles for people and one for batches. Both classes leave the
+batch registry empty unless they are opened with one of two declarations, and both use its one entry.
+(`HostedTables(people=False)`, for a job, fills it too, and leaves the other registry empty.)
+
+`batch=` (`batten.tables.batch.BatchDeclaration`) lists the table commands the application runs as
+itself. Then `provider` refuses the listed writes to every actor, and `tables.batch` runs the listed
+commands as the installed batch role. A listed read still runs through `provider` as the person who
+asks, under their own row rules. `tables.batch` checks no
+caller, live call or grant: a host binds it (`BatchTablesBindingConfig`) and never hands it to an
+application's execution, which gets `provider`. An application reaches it from a hook, with
+`context.batch_tables()`; see the
+[hosting guide](../../../../../docs/helix/guide/developer/hosting.md).
+
+`entitlements=True` lets them read the application's entitlement rows
+(`entitlement_rows(table, subjects, ids)`, CONTRACT-035) as that role, never as the person. Neither declaration gives what the other does. `local.worker_entitlements`
+reads them for a prepared release.
+
+With either declaration a hosted login must be allowed to act as the batch role. No install grants
+that: an operator runs `tables-migrate --grant-batch` (`local.tables.grant_batch`) once, and
+`HostedTables` does not open without it.
+
 ### Hosted connections
 
 `hosted.HostedConnection` is the one place a deployed host reaches PostgreSQL: it checks
@@ -59,12 +82,18 @@ session was established.
 
 `local.provision` creates the three `NOLOGIN` guard roles (`create_guard_roles`, or
 `adopt` roles made another way and verify their attributes), grants the runtime login
-`SET ROLE` to the runner without inheriting it (`grant_runtime`), creates a Lakebase
+`SET ROLE` to the runner without inheriting it, and to the batch role too when the release
+declares entitlements (`grant_runtime`), creates a Lakebase
 service-principal login (`create_login_role`) and reports what provisioning needs
 without creating anything (`preflight`). `local.tables` installs (`install_tables`) and
 upgrades (`plan_upgrade`, then `apply_upgrade` with the digest the operator saw).
 `batten-databricks tables-migrate` drives these; see the command's `--install`, `--plan`,
-`--approve-digest` and `--expected-head` options.
+`--approve-digest` and `--expected-head` options. An upgrade may change the installed
+configuration only in UMF's three tolerated lists, in a migration that does nothing else
+(`tolerated_change`); `describe_prepared_upgrade` shows the names before anyone approves.
+`prepare_install` and `prepare_upgrade` build the files a prepared install and a prepared upgrade
+take, without a database (`batten-databricks tables-prepare`), and refuse a model with seed sets
+(`refuse_seed_sets`).
 
 ## Generated routes
 

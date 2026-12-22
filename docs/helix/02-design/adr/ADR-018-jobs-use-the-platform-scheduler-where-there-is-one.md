@@ -76,14 +76,20 @@ signed in, cannot.
 - Semantics differ slightly by backend: Databricks reports concurrency overflow after the
   fact; it cannot express a cron restricting both day-of-month and weekday; it does not
   recheck access at firing.
-- Local runs are bounded by the host's per-call timeout.
+- A run has the time of an ordinary call unless the operator sets a ceiling for jobs
+  (CONTRACT-021).
 - The Databricks entry point exists (`batten-databricks job`) and extends admission: the
   application declares `jobs`/`schedules`, the host binds them with one service principal.
   It asks the workspace who it is signed in as and refuses, before it opens the database or
   records anything, unless that is the bound service principal. A person who runs the command
   or owns the job is refused, so the record never names a principal that did not act. The
-  printed job definitions set `run_as` to that principal. It has not run as a service
-  principal on a workspace.
+  printed job definitions set `run_as` to that principal. It ran as one on the dev workspace
+  on 2026-12-15, started by hand and by the schedule.
+- The stock entry point has no operator bindings, so it refuses a release with hooks. An
+  application that embeds the host starts such a job from its own entry point (`job_main`), which
+  hands over its bindings and goes through the same checks.
+- The printed definitions carry the approved, non-secret settings as task parameters, because
+  serverless compute has no environment variables. A secret is refused there.
 
 **Drift signals to watch**: a second store implementation whose tests differ from the
 shared suite; a backend that re-executes `interrupted` runs.

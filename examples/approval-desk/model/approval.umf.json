@@ -110,6 +110,131 @@
           ],
           "extensions": {},
           "name": "Request"
+        },
+        {
+          "id": "entitlement_id",
+          "kind": "field",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {},
+          "name": "entitlement_id"
+        },
+        {
+          "id": "entitlement_subject_kind",
+          "kind": "field",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {},
+          "name": "entitlement_subject_kind"
+        },
+        {
+          "id": "entitlement_subject",
+          "kind": "field",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {},
+          "name": "entitlement_subject"
+        },
+        {
+          "id": "entitlement_action",
+          "kind": "field",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {},
+          "name": "entitlement_action"
+        },
+        {
+          "id": "entitlement_resource_kind",
+          "kind": "field",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {},
+          "name": "entitlement_resource_kind"
+        },
+        {
+          "id": "entitlement_resource_id",
+          "kind": "field",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {},
+          "name": "entitlement_resource_id"
+        },
+        {
+          "id": "entitlement_effect",
+          "kind": "field",
+          "scalarType": "string",
+          "cardinality": "one",
+          "nullability": "required",
+          "extensions": {},
+          "name": "entitlement_effect"
+        },
+        {
+          "id": "entitlement_expires_at",
+          "kind": "field",
+          "scalarType": "timestamp",
+          "cardinality": "one",
+          "nullability": "absent-allowed",
+          "extensions": {},
+          "name": "entitlement_expires_at"
+        },
+        {
+          "id": "Entitlement",
+          "kind": "record",
+          "members": [
+            {
+              "module": "approval",
+              "element": "entitlement_id"
+            },
+            {
+              "module": "approval",
+              "element": "entitlement_subject_kind"
+            },
+            {
+              "module": "approval",
+              "element": "entitlement_subject"
+            },
+            {
+              "module": "approval",
+              "element": "entitlement_action"
+            },
+            {
+              "module": "approval",
+              "element": "entitlement_resource_kind"
+            },
+            {
+              "module": "approval",
+              "element": "entitlement_resource_id"
+            },
+            {
+              "module": "approval",
+              "element": "entitlement_effect"
+            },
+            {
+              "module": "approval",
+              "element": "entitlement_expires_at"
+            }
+          ],
+          "keys": [
+            {
+              "id": "primary",
+              "name": "primary",
+              "primary": true,
+              "fields": [
+                {
+                  "module": "approval",
+                  "element": "entitlement_id"
+                }
+              ]
+            }
+          ],
+          "extensions": {},
+          "name": "Entitlement"
         }
       ],
       "extensions": {
@@ -277,9 +402,295 @@
                   }
                 }
               }
+            },
+            {
+              "id": "entitlements",
+              "record": {
+                "module": "approval",
+                "element": "Entitlement"
+              },
+              "name": "entitlements",
+              "columns": [
+                {
+                  "field": {
+                    "module": "approval",
+                    "element": "entitlement_id"
+                  },
+                  "name": "id",
+                  "nativeType": {
+                    "kind": "text"
+                  },
+                  "immutable": true
+                },
+                {
+                  "field": {
+                    "module": "approval",
+                    "element": "entitlement_subject_kind"
+                  },
+                  "name": "subject_kind",
+                  "nativeType": {
+                    "kind": "text"
+                  }
+                },
+                {
+                  "field": {
+                    "module": "approval",
+                    "element": "entitlement_subject"
+                  },
+                  "name": "subject",
+                  "nativeType": {
+                    "kind": "text"
+                  }
+                },
+                {
+                  "field": {
+                    "module": "approval",
+                    "element": "entitlement_action"
+                  },
+                  "name": "action",
+                  "nativeType": {
+                    "kind": "text"
+                  }
+                },
+                {
+                  "field": {
+                    "module": "approval",
+                    "element": "entitlement_resource_kind"
+                  },
+                  "name": "resource_kind",
+                  "nativeType": {
+                    "kind": "text"
+                  }
+                },
+                {
+                  "field": {
+                    "module": "approval",
+                    "element": "entitlement_resource_id"
+                  },
+                  "name": "resource_id",
+                  "nativeType": {
+                    "kind": "text"
+                  }
+                },
+                {
+                  "field": {
+                    "module": "approval",
+                    "element": "entitlement_effect"
+                  },
+                  "name": "effect",
+                  "nativeType": {
+                    "kind": "text"
+                  }
+                },
+                {
+                  "field": {
+                    "module": "approval",
+                    "element": "entitlement_expires_at"
+                  },
+                  "name": "expires_at",
+                  "nativeType": {
+                    "kind": "timestamptz"
+                  }
+                }
+              ],
+              "indexes": [],
+              "checks": [
+                {
+                  "name": "entitlement_subject_kind",
+                  "expression": {
+                    "op": "in",
+                    "arg": {
+                      "op": "field",
+                      "field": {
+                        "module": "approval",
+                        "element": "entitlement_subject_kind"
+                      }
+                    },
+                    "values": [
+                      {
+                        "string": "person"
+                      },
+                      {
+                        "string": "group"
+                      }
+                    ]
+                  },
+                  "id": "entitlement_subject_kind"
+                },
+                {
+                  "name": "entitlement_action",
+                  "expression": {
+                    "op": "in",
+                    "arg": {
+                      "op": "field",
+                      "field": {
+                        "module": "approval",
+                        "element": "entitlement_action"
+                      }
+                    },
+                    "values": [
+                      {
+                        "string": "decide"
+                      },
+                      {
+                        "string": "*"
+                      }
+                    ]
+                  },
+                  "id": "entitlement_action"
+                },
+                {
+                  "name": "entitlement_resource_kind",
+                  "expression": {
+                    "op": "in",
+                    "arg": {
+                      "op": "field",
+                      "field": {
+                        "module": "approval",
+                        "element": "entitlement_resource_kind"
+                      }
+                    },
+                    "values": [
+                      {
+                        "string": "request"
+                      }
+                    ]
+                  },
+                  "id": "entitlement_resource_kind"
+                },
+                {
+                  "name": "entitlement_effect",
+                  "expression": {
+                    "op": "in",
+                    "arg": {
+                      "op": "field",
+                      "field": {
+                        "module": "approval",
+                        "element": "entitlement_effect"
+                      }
+                    },
+                    "values": [
+                      {
+                        "string": "allow"
+                      },
+                      {
+                        "string": "deny"
+                      }
+                    ]
+                  },
+                  "id": "entitlement_effect"
+                }
+              ],
+              "foreignKeys": [],
+              "policy": {
+                "mode": "native-rls",
+                "person": {
+                  "select": {
+                    "kind": "deny"
+                  },
+                  "insert": {
+                    "kind": "deny"
+                  },
+                  "update": {
+                    "kind": "deny"
+                  },
+                  "delete": {
+                    "kind": "deny"
+                  }
+                },
+                "batch": {
+                  "select": {
+                    "kind": "allow"
+                  },
+                  "insert": {
+                    "kind": "allow"
+                  },
+                  "update": {
+                    "kind": "allow"
+                  },
+                  "delete": {
+                    "kind": "allow"
+                  }
+                }
+              }
             }
           ],
-          "seedSets": [],
+          "seedSets": [
+            {
+              "id": "reviewers",
+              "conflict": "error",
+              "rows": [
+                {
+                  "table": "entitlements",
+                  "values": [
+                    {
+                      "field": {
+                        "module": "approval",
+                        "element": "entitlement_id"
+                      },
+                      "value": {
+                        "string": "reviewers-decide"
+                      }
+                    },
+                    {
+                      "field": {
+                        "module": "approval",
+                        "element": "entitlement_subject_kind"
+                      },
+                      "value": {
+                        "string": "group"
+                      }
+                    },
+                    {
+                      "field": {
+                        "module": "approval",
+                        "element": "entitlement_subject"
+                      },
+                      "value": {
+                        "string": "reviewers"
+                      }
+                    },
+                    {
+                      "field": {
+                        "module": "approval",
+                        "element": "entitlement_action"
+                      },
+                      "value": {
+                        "string": "decide"
+                      }
+                    },
+                    {
+                      "field": {
+                        "module": "approval",
+                        "element": "entitlement_resource_kind"
+                      },
+                      "value": {
+                        "string": "request"
+                      }
+                    },
+                    {
+                      "field": {
+                        "module": "approval",
+                        "element": "entitlement_resource_id"
+                      },
+                      "value": {
+                        "string": "*"
+                      }
+                    },
+                    {
+                      "field": {
+                        "module": "approval",
+                        "element": "entitlement_effect"
+                      },
+                      "value": {
+                        "string": "allow"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
           "commands": [
             {
               "version": "umf.table-operation/0.1",

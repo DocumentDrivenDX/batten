@@ -343,8 +343,23 @@
         "png"
       ]
     },
+    "executables": {
+      "tools": [
+        {
+          "id": "word-count",
+          "args": [
+            "{tool}/count.js"
+          ]
+        }
+      ]
+    },
     "service_binding": {
       "consumer": "queue@1"
+    },
+    "people": {
+      "operations": [
+        "read"
+      ]
     },
     "agents": {
       "agents": [
@@ -368,6 +383,51 @@
           "max_steps": 4
         }
       ]
+    },
+    "batch_tables": {
+      "writes": [
+        "put_reader"
+      ],
+      "reads": [
+        "list_readers"
+      ]
+    },
+    "directory": {
+      "read": [
+        "self",
+        "people",
+        "groups",
+        "members"
+      ]
+    },
+    "invitations": {
+      "invitable": {
+        "reviewer": {
+          "inviters": [
+            "owner"
+          ],
+          "scopes": [
+            "report"
+          ],
+          "sharedLink": false
+        },
+        "reader": {
+          "inviters": [
+            "owner",
+            "reviewer"
+          ],
+          "scopes": [
+            "report"
+          ],
+          "sharedLink": true
+        }
+      },
+      "joinFields": {
+        "reviewer": [
+          "organization"
+        ]
+      },
+      "joined": "grant_invited"
     }
   }
 }

@@ -28,6 +28,7 @@ EGRESS = {
     "approved_hosts",
     "secret_hosts",
     "allow_private_hosts",
+    "public_fetch",
 }
 
 
@@ -125,10 +126,28 @@ def _egress(section: Mapping[str, object]) -> EgressBinding:
     private = section.get("allow_private_hosts", False)
     if type(private) is not bool:
         raise ValueError("profile field egress.allow_private_hosts must be a boolean")
-    return EgressBinding(
-        HttpsTransport(allow_private_hosts=private),
-        Caps(cast("int", timeout), cast("int", size), approved, secret_hosts),
+    caps = Caps(
+        cast("int", timeout),
+        cast("int", size),
+        approved,
+        secret_hosts,
+        public_fetch=_public_fetch(section.get("public_fetch", {})),
     )
+    return EgressBinding(HttpsTransport(allow_private_hosts=private), caps)
+
+
+def _public_fetch(value: object) -> dict[str, int]:
+    """Public-fetch connection ids, each with the most fetches a minute allowed."""
+    if not isinstance(value, dict):
+        raise ValueError("profile field egress.public_fetch must be an object")
+    found: dict[str, int] = {}
+    for name, rate in cast("dict[object, object]", value).items():
+        if not isinstance(name, str) or type(rate) is not int or rate < 1:
+            raise ValueError(
+                "profile field egress.public_fetch maps connection ids to positive integers"
+            )
+        found[name] = rate
+    return found
 
 
 def _hosts(value: object, field: str) -> frozenset[str]:

@@ -5,16 +5,21 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import psycopg
 from batten.contracts import Identity
+from batten.entitlements import EntitlementRow
+from batten.tables.batch import BatchDeclaration
 from batten.umf_postgres import NativeBinding, UmfTableProvider, create_umf_provider
+from batten.umf_postgres.batch import UmfBatchTables
+from batten.umf_postgres.entitlement_rows import read_as_batch
 from opentelemetry.trace import TracerProvider
 from pgserver.postgres_server import get_server
+from psycopg import sql
 
 from ._local_install import PreparedLocalInstall
 
@@ -58,6 +63,19 @@ async def initialize(
     )
 
 
+def _create_login(administrator: str, login: str) -> None:
+    with psycopg.connect(administrator, autocommit=True) as admin:
+        if admin.execute(
+            "SELECT 1 FROM pg_roles WHERE rolname = %s", (login,)
+        ).fetchone():
+            return
+        admin.execute(
+            sql.SQL(
+                "CREATE ROLE {} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION"
+            ).format(sql.Identifier(login))
+        )
+
+
 class LocalTables:
     def __init__(
         self,
@@ -65,13 +83,18 @@ class LocalTables:
         model: Path,
         authority: Identity,
         tracer_provider: TracerProvider | None = None,
+        batch: BatchDeclaration | None = None,
+        *,
+        entitlements: bool = False,
     ):
         self.data, self.model, self.tracer_provider = data, model, tracer_provider
         self.server: Any = None
         self._uri = ""
         self._session: AsyncSession | None = None
+        self._entitled = entitlements
         self.metadata: dict[str, Any] = {}
-        self.provider = create_umf_provider(self._native, authority)
+        self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
+        self.provider = create_umf_provider(self._native, authority, self.batch.writes)
 
     async def open(self) -> None:
         from umf_access.unified import SessionIdentity, observe_table_head_async
@@ -96,6 +119,32 @@ class LocalTables:
             raise ValueError("installed model differs; startup never migrates")
         self.server = get_server(self.data / "pgdata", cleanup_mode="stop")
         self._uri = self.server.get_uri()
+
+    @asynccontextmanager
+    async def administrator(self, login: str) -> AsyncGenerator[str]:
+        """The administrator's connection string, to create a capability store in the
+        initialized cluster before the host opens it. `login`, created here if it is missing,
+        is the role that then opens the store; it owns nothing."""
+        if self.server is not None:
+            raise ValueError("a store is created before the local host opens")
+        if not (self.data / "pgdata/PG_VERSION").is_file():
+            raise ValueError("explicit local initialization required")
+        server = await settled(
+            lambda: get_server(self.data / "pgdata", cleanup_mode="stop")
+        )
+        try:
+            await settled(lambda: _create_login(server.get_uri(), login))
+            yield server.get_uri()
+        finally:
+            await settled(server.cleanup)
+
+    def conninfo(self, login: str) -> str:
+        """The open cluster's connection string for `login`."""
+        if self.server is None:
+            raise RuntimeError("the local host is not open")
+        return self.server.get_postmaster_info().get_uri(
+            user=login, database="postgres"
+        )
 
     @asynccontextmanager
     async def _connection(self, identity: SessionIdentity) -> AsyncGenerator[Any, None]:
@@ -123,7 +172,7 @@ class LocalTables:
         metadata = self.metadata
         settings = SessionPolicy(
             metadata["people"],
-            {},
+            self.batch.registry(metadata, self._entitled),
             metadata["bundle"]["configuration"]["schema"],
             catalog_only=True,
         )
@@ -132,7 +181,7 @@ class LocalTables:
         material = (self.data / "host-material.bin").read_bytes()
         if len(material) != 64:
             raise ValueError("invalid local host material")
-        return cast(
+        native = cast(
             NativeBinding,
             NativeTableBinding(
                 session,
@@ -143,12 +192,23 @@ class LocalTables:
                 outcome_secret=material[32:],
             ),
         )
+        self.batch.bind(native)
+        return native
+
+    async def entitlement_rows(
+        self, table: str, subjects: Collection[str], ids: Collection[str]
+    ) -> list[EntitlementRow]:
+        """Rows of the application's entitlement record, read as its batch role."""
+        if not self._entitled:  # the batch role may be there for `batch_tables` alone
+            raise RuntimeError("the application declares no entitlements")
+        return await read_as_batch(self._session, self.metadata, table, subjects, ids)
 
     @property
     def subjects(self) -> dict[str, str]:
         return {role: subject for subject, role in self.metadata["people"].items()}
 
     async def aclose(self) -> None:
+        self.batch.bind(None)
         await self.provider.aclose()
         if self.server is not None:
             await settled(self.server.cleanup)

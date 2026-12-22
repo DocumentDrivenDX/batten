@@ -39,6 +39,34 @@ def _table_roles(configuration: dict[str, Any], people: dict[str, str]) -> list[
     ]
 
 
+def create_table_role(admin: Any, role: str) -> None:
+    """A table role: no login and no special right. Every person's role is made this way, at
+    installation and when the operator adds one later."""
+    admin.execute(
+        sql.SQL(
+            "CREATE ROLE {} NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION"
+        ).format(sql.Identifier(role))
+    )
+
+
+def inherit(admin: Any, granted: str, member: str) -> None:
+    """`member` inherits what `granted` may do, and may not act as it."""
+    admin.execute(
+        sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
+            sql.Identifier(granted), sql.Identifier(member)
+        )
+    )
+
+
+def act_as(admin: Any, role: str, login: str) -> None:
+    """The runtime login may `SET ROLE` to `role` and inherits nothing from it."""
+    admin.execute(
+        sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
+            sql.Identifier(role), sql.Identifier(login)
+        )
+    )
+
+
 def provision_table_roles(
     admin: Any,
     configuration: dict[str, Any],
@@ -54,17 +82,9 @@ def provision_table_roles(
             if flags_of(admin, role) != (False,) * len(FLAGS):
                 raise ValueError("adopted role is missing or has unexpected attributes")
             continue
-        admin.execute(
-            sql.SQL(
-                "CREATE ROLE {} NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION"
-            ).format(sql.Identifier(role))
-        )
+        create_table_role(admin, role)
     for role in people.values():
-        admin.execute(
-            sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
-                sql.Identifier(configuration["personRole"]), sql.Identifier(role)
-            )
-        )
+        inherit(admin, configuration["personRole"], role)
     # A provisioner without SUPERUSER is only ADMIN of roles it creates; it must be able to
     # SET ROLE to the owner to create the schema and run the migration as it.
     admin.execute(
@@ -74,12 +94,7 @@ def provision_table_roles(
     )
     for group, subjects in memberships.items():
         for subject in subjects:
-            admin.execute(
-                sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
-                    sql.Identifier(configuration["groupRoles"][group]),
-                    sql.Identifier(people[subject]),
-                )
-            )
+            inherit(admin, configuration["groupRoles"][group], people[subject])
     admin.execute(
         sql.SQL("CREATE SCHEMA {} AUTHORIZATION {}").format(
             sql.Identifier(configuration["schema"]),
@@ -102,11 +117,15 @@ def create_guard_roles(connection: psycopg.Connection[Any], *, adopt: bool) -> N
             )
 
 
-def grant_runtime(connection: psycopg.Connection[Any], login: str) -> None:
-    """The runtime login may `SET ROLE` to the runner but inherits nothing from it."""
+def grant_runtime(
+    connection: psycopg.Connection[Any], login: str, *, entitlements: bool = False
+) -> None:
+    """The runtime login may `SET ROLE` to the runner but inherits nothing from it. With
+    `entitlements` the same holds for the batch role, as which the host reads their rows."""
+    roles = ["batten_guard_runner", *(["batten_guard_batch"] if entitlements else [])]
     connection.execute(
-        sql.SQL("GRANT batten_guard_runner TO {} WITH INHERIT FALSE, SET TRUE").format(
-            sql.Identifier(login)
+        sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
+            sql.SQL(", ").join(map(sql.Identifier, roles)), sql.Identifier(login)
         )
     )
 

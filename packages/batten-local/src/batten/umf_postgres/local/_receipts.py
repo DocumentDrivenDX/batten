@@ -8,6 +8,7 @@ from typing import Any
 
 import psycopg
 from batten.contracts import OperationCall, OperationOutcome
+from batten.umf_postgres.hosted import connect_once
 from psycopg import sql
 
 from ._instant import parse_instant
@@ -18,7 +19,7 @@ def prune_sync(
 ) -> int:
     """Delete receipts older than `cutoff`, advancing the horizon in the same transaction
     that holds the action lock. The wait for the lock is bounded."""
-    with psycopg.connect(uri, connect_timeout=5) as connection:
+    with connect_once(uri, connect_timeout=5) as connection:
         connection.execute(
             sql.SQL("SET LOCAL statement_timeout = {}").format(
                 sql.Literal(int(lock_wait_ms))
