@@ -8,11 +8,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from batten.contracts import INVITED_PERSON
+
 ID_BYTES = 16
 SECRET_BYTES = 32
 MAX_FIELD_BYTES = 512
 _TOKEN = re.compile(r"^([0-9a-f]{32})\.([A-Za-z0-9_-]{43})$")
-PERSON_PREFIX = "invited:"
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 
@@ -150,7 +151,7 @@ class Joined:
 
 def mint_person_id() -> str:
     """A new id for an invited person. Its prefix keeps it apart from any platform's user ids."""
-    return PERSON_PREFIX + secrets.token_hex(ID_BYTES)
+    return INVITED_PERSON + secrets.token_hex(ID_BYTES)
 
 
 def hash_secret(secret: str) -> str:

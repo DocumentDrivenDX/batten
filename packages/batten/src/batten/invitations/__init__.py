@@ -3,7 +3,6 @@ no provider, and assumes no way of signing in: the host says who the person is."
 
 from ._store import Store
 from ._values import (
-    PERSON_PREFIX,
     Admission,
     Created,
     Invitation,
@@ -23,7 +22,6 @@ from ._values import (
 )
 
 __all__ = [
-    "PERSON_PREFIX",
     "Admission",
     "Created",
     "Invitation",

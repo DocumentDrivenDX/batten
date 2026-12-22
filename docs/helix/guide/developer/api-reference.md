@@ -184,6 +184,15 @@ class Identity(Protocol):
 ```
 
 
+### `INVITED_PERSON`
+
+*constant.* The prefix of the permanent id the host makes for a person admitted by invitation, followed by 32 random hex digits. No platform id has it, so the two kinds never collide (SD-034, SD-035).
+
+```python
+INVITED_PERSON = 'invited:'
+```
+
+
 ### `Observations`
 
 *protocol.* Port for audit. `scope` wraps one invocation; `capture` records its actor, operation, invocation id, status and whether it mutates. The host records refusals too; if the final capture fails the outcome is `capture_unavailable`: `unavailable`, or `uncertain` for a mutation.
@@ -390,6 +399,15 @@ class ShutdownReport:
 ```python
 class StandingIdentity(Identity, Protocol):
     async def still_admitted(self, actor: Actor) -> bool
+```
+
+
+### `WORKSPACE_PERSON`
+
+*constant.* The prefix of a workspace person's permanent id, followed by their workspace user id. The one place it is defined (SD-035).
+
+```python
+WORKSPACE_PERSON = 'workspace-user:'
 ```
 
 

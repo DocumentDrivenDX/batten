@@ -5,7 +5,8 @@ admits is on no roster that would notice, so the host keeps a pin: the first vis
 user id, and another user id with that login is refused until an operator releases the pin.
 
 Version 1 is additive, so a process that does not know this component keeps running. The runtime
-role may not delete a pin; `release` runs as the schema's owner."""
+role may not delete a pin; `release` runs as the schema's owner. Version 2, also additive, adds the
+tables of `batten.postgres.invitations`."""
 
 from __future__ import annotations
 
@@ -33,6 +34,54 @@ CREATE = (
     " first_admitted timestamptz, last_admitted timestamptz,"
     " PRIMARY KEY (application, subject))"
 )
+INVITATIONS = (
+    "CREATE TABLE {schema}.invitations ("
+    ' application text COLLATE "C" NOT NULL, id text COLLATE "C" NOT NULL,'
+    ' secret_hash text COLLATE "C" NOT NULL, inviter_subject text COLLATE "C" NOT NULL,'
+    ' inviter_user_id text COLLATE "C" NOT NULL, inviter_email text NOT NULL,'
+    ' role text COLLATE "C" NOT NULL, scope_kind text COLLATE "C" NOT NULL,'
+    ' scope_id text COLLATE "C" NOT NULL, fields text[] NOT NULL,'
+    ' email text COLLATE "C", use_limit integer NOT NULL CHECK (use_limit > 0),'
+    " created_at timestamptz NOT NULL, expires_at timestamptz NOT NULL,"
+    " revoked_at timestamptz, PRIMARY KEY (application, id))"
+)
+ADMISSIONS = (
+    "CREATE TABLE {schema}.invitation_admissions ("
+    ' application text COLLATE "C" NOT NULL, invitation_id text COLLATE "C" NOT NULL,'
+    ' person_id text COLLATE "C" NOT NULL, subject text COLLATE "C" NOT NULL,'
+    ' user_id text COLLATE "C" NOT NULL, role text COLLATE "C" NOT NULL,'
+    ' scope_kind text COLLATE "C" NOT NULL, scope_id text COLLATE "C" NOT NULL,'
+    " fields jsonb NOT NULL, joined_at timestamptz NOT NULL, removed_at timestamptz,"
+    " PRIMARY KEY (application, invitation_id, user_id),"
+    " FOREIGN KEY (application, invitation_id) REFERENCES {schema}.invitations)"
+)
+ADMISSIONS_BY_USER = (
+    "CREATE INDEX invitation_admissions_user"
+    " ON {schema}.invitation_admissions (application, user_id)"
+)
+ADMISSIONS_BY_SUBJECT = (
+    "CREATE INDEX invitation_admissions_subject"
+    " ON {schema}.invitation_admissions (application, subject)"
+)
+ONCE = (
+    "CREATE FUNCTION {schema}.store_set_once() RETURNS trigger LANGUAGE plpgsql AS $body$"
+    " DECLARE stamp text := TG_ARGV[0]; BEGIN"
+    " IF to_jsonb(OLD) ->> stamp IS NOT NULL"
+    " OR to_jsonb(NEW) ->> stamp IS NULL"
+    " OR to_jsonb(OLD) - stamp IS DISTINCT FROM to_jsonb(NEW) - stamp THEN"
+    " RAISE EXCEPTION 'only % may be set, once', stamp USING ERRCODE = 'restrict_violation';"
+    " END IF; RETURN NEW; END $body$"
+)
+ONCE_PRIVATE = "REVOKE ALL ON FUNCTION {schema}.store_set_once() FROM PUBLIC"
+REVOKE_ONCE = (
+    "CREATE TRIGGER invitations_revoke_once BEFORE UPDATE ON {schema}.invitations"
+    " FOR EACH ROW EXECUTE FUNCTION {schema}.store_set_once('revoked_at')"
+)
+REMOVE_ONCE = (
+    "CREATE TRIGGER invitation_admissions_remove_once"
+    " BEFORE UPDATE ON {schema}.invitation_admissions"
+    " FOR EACH ROW EXECUTE FUNCTION {schema}.store_set_once('removed_at')"
+)
 COMPONENT = Component(
     "identity",
     (
@@ -40,6 +89,24 @@ COMPONENT = Component(
             1,
             (CREATE,),
             (Grant("identity_pins", ("SELECT", "INSERT", "UPDATE")),),
+            additive=True,
+        ),
+        Migration(
+            2,
+            (
+                INVITATIONS,
+                ADMISSIONS,
+                ADMISSIONS_BY_USER,
+                ADMISSIONS_BY_SUBJECT,
+                ONCE,
+                ONCE_PRIVATE,
+                REVOKE_ONCE,
+                REMOVE_ONCE,
+            ),
+            (
+                Grant("invitations", ("SELECT", "INSERT", "UPDATE")),
+                Grant("invitation_admissions", ("SELECT", "INSERT", "UPDATE")),
+            ),
             additive=True,
         ),
     ),
