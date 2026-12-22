@@ -70,7 +70,7 @@ Paths are in `packages/batten-local/src/batten/`.
 
 A table installation is either **per-person**, as today and the default, or **shared**. The choice is
 made when the tables are installed and recorded in the installation row. Nothing converts one into the
-other (question 2). The per-person profile, SD-033's command and the approval example do not change.
+other: an installation that should be shared is installed again (question 2, answered). The per-person profile, SD-033's command and the approval example do not change.
 
 ### 3.2 Installation on the shared profile
 
@@ -152,8 +152,8 @@ with no new data directory and no change to the tables.
 
 UMF's SD-034 slices 2 to 4 make its first shared release: the installation profile and its checks, the
 shared session policy with signing in the Python driver, and saved results by subject. Slice 5 (group
-rules) and slice 6 (Weft's `currentPrincipal`) follow; slice 7 runs on Lakebase. UMF's conversion slice is
-not needed if question 2 is answered as recommended. Batten can use each UMF slice only after a UMF release
+rules) and slice 6 (Weft's `currentPrincipal`) follow; slice 7 runs on Lakebase. UMF builds no conversion
+slice (question 2). Batten can use each UMF slice only after a UMF release
 that the owner tags.
 
 ## 5. Slices
@@ -196,8 +196,8 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
 1. **What text names a person in rows?** Answered by the owner on 2026-12-21: a permanent id that is
    never reused, not the email address. The workspace user id for workspace people, and an id the host
    mints for invited people, with a different prefix.
-2. **Convert existing per-person installations, or install again?** Recommended: install again. No
-   installation holds real data, and conversion is UMF's largest slice.
+2. **Convert existing per-person installations, or install again?** Answered by the owner on 2026-12-21:
+   install again. Per-person stays supported and the default, and UMF builds no conversion.
 3. **Must removal from a workspace group act at the next call, or is SD-022's 60 seconds enough?**
    Recommended: 60 seconds for workspace groups, the next call for everything the host records itself.
    Asking the workspace on every call costs a request per call.
