@@ -30,13 +30,6 @@ PROVIDER = "batten.databricks.platform"
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*")
 _REF = re.compile(r"(uc:table|uc:volume|job):([A-Za-z0-9_.-]+)")
 
-
-# -- the admitted subset of databricks.yml ----------------------------------------------
-# The entry file must be JSON, which every YAML parser reads, so no YAML dependency is
-# needed. Resources are limited to jobs, pipelines, schemas and volumes. Anything that could
-# run code on the operator's machine, or create a resource Batten does not own (tables, for
-# one), is refused before the first native call.
-
 KINDS = frozenset({"jobs", "pipelines", "schemas", "volumes"})
 TOP = frozenset({"bundle", "variables", "resources", "targets", "workspace"})
 FORBIDDEN = frozenset({
@@ -344,8 +337,6 @@ class BundleProvider:
             root, replace(marker, phases=(*marker.phases, phase))
         )
         return state.run_id
-
-    # -- inspection ---------------------------------------------------------------
 
     def supports_predicates(self, predicates: set[Ref]) -> bool:
         return all(p.sha256 in self._bind.readiness for p in predicates)

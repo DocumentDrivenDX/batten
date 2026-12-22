@@ -1,0 +1,62 @@
+name: Nightly CI watch
+
+# The nightly schedule is the anchor that lets pushes to main and documentation-
+# only pull requests skip the native suite, so a silent nightly failure would
+# leave main untested without anyone knowing. Every completed scheduled CI run
+# lands here: a red (or cancelled) night opens one tracked issue and later red
+# nights comment on it; a passing night closes it. Completions of any other CI
+# run skip the job below without a runner, so this costs about nothing per week.
+
+on:
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: ci-nightly-watch
+  cancel-in-progress: false
+
+jobs:
+  report:
+    # GitHub reports cron runs as 'schedule'; some payloads say 'scheduled'.
+    if: >-
+      github.event.workflow_run.event == 'schedule' ||
+      github.event.workflow_run.event == 'scheduled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Track the nightly outcome as an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          CREATED_AT: ${{ github.event.workflow_run.created_at }}
+        run: |
+          set -euo pipefail
+          gh label create ci-nightly --color B60205 \
+            --description 'Nightly CI outcomes' >/dev/null 2>&1 || true
+          open_issue=$(gh issue list --label ci-nightly --state open \
+            --json number --jq '([.[].number][0]) // empty')
+          if [ "$CONCLUSION" = 'success' ]; then
+            if [ -n "$open_issue" ]; then
+              gh issue comment "$open_issue" \
+                --body "Nightly CI passed again: $RUN_URL"
+              gh issue close "$open_issue" --reason completed
+            fi
+            exit 0
+          fi
+          body=$(printf 'Nightly CI ended **%s** (run created %s): %s\n\nWhile this stays open, main lands without a post-merge native run: code pull requests still exercise the full suite pre-merge, and the next scheduled run will either close this issue or add to it.' \
+            "$CONCLUSION" "$CREATED_AT" "$RUN_URL")
+          if [ -n "$open_issue" ]; then
+            gh issue comment "$open_issue" --body "$body"
+          else
+            # Fall back to an unlabelled issue if label handling is not
+            # permitted, so a nightly failure is still filed somewhere.
+            gh issue create --title 'Nightly CI is failing' \
+              --label ci-nightly --body "$body" ||
+              gh issue create --title 'Nightly CI is failing' --body "$body"
+          fi

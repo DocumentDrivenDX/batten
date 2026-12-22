@@ -1,4 +1,4 @@
-"""An operator-configured OTLP/HTTP copy of audit frames and spans, in OTLP's JSON encoding.
+"""An operator-configured OTLP copy of audit frames and spans: HTTP with JSON, or gRPC.
 
 It reads only the redacted frames the host has already written locally, so nothing reaches a
 collector that is not in `audit.jsonl` or `spans.jsonl`. Delivery is best effort: the queue is
@@ -15,12 +15,14 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from threading import Condition, Lock, Thread
-from typing import cast
+from typing import Protocol, cast
 from urllib.error import HTTPError
 from urllib.parse import unquote, urlsplit
 
 Frame = dict[str, object]
+Sent = tuple[str | None, int]
 
+JSON, GRPC = "http/json", "grpc"
 QUEUE = 2048
 BATCH = 256
 TIMEOUT_SECONDS = 5.0
@@ -28,6 +30,8 @@ MAX_BACKOFF_SECONDS = 30.0
 MAX_REPLY = 65_536
 RETRYABLE = {429, 502, 503, 504}
 REJECTED = {"traces": "rejectedSpans", "logs": "rejectedLogRecords"}
+# A gRPC name is sent in lower case, `grpc-` is gRPC's own, and a `-bin` value is bytes.
+_METADATA = re.compile(r"(?!grpc-)[a-z0-9_.-]+(?<!-bin)")
 _HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 
 
@@ -35,12 +39,13 @@ _HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 class OtlpSettings:
     endpoint: str
     headers: Mapping[str, str] = field(default_factory=dict, repr=False)
+    protocol: str = JSON
 
 
 def operator_settings() -> OtlpSettings | None:
     """`BATTEN_OTLP_ENDPOINT` turns the export on; `BATTEN_OTLP_HEADERS` is `name=value`
-    pairs, comma separated and percent-encoded. An invalid value refuses the host's start
-    and is never echoed."""
+    pairs, comma separated and percent-encoded; `BATTEN_OTLP_PROTOCOL` is `http/json` (the
+    default) or `grpc`. An invalid value refuses the host's start and is never echoed."""
     try:
         endpoint = os.environ["BATTEN_OTLP_ENDPOINT"].rstrip("/")
     except KeyError:
@@ -49,6 +54,12 @@ def operator_settings() -> OtlpSettings | None:
         raw = os.environ["BATTEN_OTLP_HEADERS"]
     except KeyError:
         raw = ""
+    try:
+        protocol = os.environ["BATTEN_OTLP_PROTOCOL"]
+    except KeyError:
+        protocol = JSON
+    if protocol not in {JSON, GRPC}:
+        raise ValueError("BATTEN_OTLP_PROTOCOL must be http/json or grpc")
     url = urlsplit(endpoint)
     loopback = url.hostname in {"127.0.0.1", "::1", "localhost"}
     if (
@@ -61,6 +72,8 @@ def operator_settings() -> OtlpSettings | None:
         raise ValueError(
             "BATTEN_OTLP_ENDPOINT must be an https URL, or http on loopback"
         )
+    if protocol == GRPC and url.path:
+        raise ValueError("BATTEN_OTLP_ENDPOINT has no path when the protocol is grpc")
     headers: dict[str, str] = {}
     for item in filter(None, (part.strip() for part in raw.split(","))):
         name, separator, encoded = item.partition("=")
@@ -72,8 +85,10 @@ def operator_settings() -> OtlpSettings | None:
             or not value.isprintable()
         ):
             raise ValueError("BATTEN_OTLP_HEADERS must be name=value pairs")
+        if protocol == GRPC and _METADATA.fullmatch(name.lower()) is None:
+            raise ValueError("BATTEN_OTLP_HEADERS has a name that gRPC cannot send")
         headers[name] = value
-    return OtlpSettings(endpoint, headers)
+    return OtlpSettings(endpoint, headers, protocol)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -142,7 +157,7 @@ def _log(frame: Frame) -> Frame:
     return record
 
 
-def encode(signal: str, frames: list[Frame], application: str) -> bytes:
+def encode(signal: str, frames: list[Frame], application: str) -> Frame:
     resource = {
         "attributes": _attributes({
             "service.name": "batten",
@@ -151,7 +166,7 @@ def encode(signal: str, frames: list[Frame], application: str) -> bytes:
     }
     scope = {"name": "batten.audit"}
     if signal == "traces":
-        body: Frame = {
+        return {
             "resourceSpans": [
                 {
                     "resource": resource,
@@ -159,16 +174,57 @@ def encode(signal: str, frames: list[Frame], application: str) -> bytes:
                 }
             ]
         }
-    else:
-        body = {
-            "resourceLogs": [
-                {
-                    "resource": resource,
-                    "scopeLogs": [{"scope": scope, "logRecords": [*map(_log, frames)]}],
-                }
-            ]
-        }
-    return json.dumps(body, separators=(",", ":")).encode()
+    return {
+        "resourceLogs": [
+            {
+                "resource": resource,
+                "scopeLogs": [{"scope": scope, "logRecords": [*map(_log, frames)]}],
+            }
+        ]
+    }
+
+
+class Sender(Protocol):
+    def send(self, signal: str, body: Frame, count: int, timeout: float) -> Sent:
+        """The failure code, if any, and how many of `count` frames are lost for good."""
+        ...
+
+    def close(self) -> None: ...
+
+
+class _HttpSender:
+    def __init__(self, settings: OtlpSettings) -> None:
+        self._settings = settings
+        self._opener = urllib.request.build_opener(_NoRedirect())
+
+    def send(self, signal: str, body: Frame, count: int, timeout: float) -> Sent:
+        request = urllib.request.Request(
+            f"{self._settings.endpoint}/v1/{signal}",
+            data=json.dumps(body, separators=(",", ":")).encode(),
+            headers={**self._settings.headers, "content-type": "application/json"},
+        )
+        try:
+            with self._opener.open(request, timeout=timeout) as response:
+                return None, _rejected(signal, response.read(MAX_REPLY), count)
+        except HTTPError as error:
+            error.close()
+            return f"http_{error.code}", 0 if error.code in RETRYABLE else count
+        except (OSError, http.client.HTTPException):
+            return "unreachable", 0
+
+    def close(self) -> None: ...
+
+
+def _sender(settings: OtlpSettings) -> Sender:
+    if settings.protocol == JSON:
+        return _HttpSender(settings)
+    try:
+        from ._otlp_grpc import GrpcSender
+    except ModuleNotFoundError as missing:
+        raise ValueError(
+            "BATTEN_OTLP_PROTOCOL=grpc needs the `otlp-grpc` extra"
+        ) from missing
+    return GrpcSender(settings.endpoint, settings.headers)
 
 
 class OtlpExport:
@@ -184,9 +240,9 @@ class OtlpExport:
         *,
         interval: float = 1.0,
     ) -> None:
-        self._settings, self._application, self._note = settings, application, note
+        self._application, self._note = application, note
+        self._sender = _sender(settings)
         self._interval = interval
-        self._opener = urllib.request.build_opener(_NoRedirect())
         self._queues: dict[str, deque[Frame]] = {"traces": deque(), "logs": deque()}
         self._dropped = {"traces": 0, "logs": 0}
         self._reported = {"traces": 0, "logs": 0}
@@ -209,7 +265,9 @@ class OtlpExport:
                 else:
                     self._queues[signal].append(frame)
             if self._thread is None and not self._closing:
-                self._thread = Thread(target=self._run, name="batten-otlp", daemon=True)
+                self._thread = Thread(
+                    target=self._work, name="batten-otlp", daemon=True
+                )
                 self._thread.start()
             self._ready.notify()
 
@@ -254,6 +312,12 @@ class OtlpExport:
             except OSError:
                 pass  # required capture reports its own failure to the next call
 
+    def _work(self) -> None:
+        try:
+            self._run()
+        finally:
+            self._sender.close()
+
     def _run(self) -> None:
         delay = self._interval
         while True:
@@ -297,7 +361,7 @@ class OtlpExport:
         """Post this signal's queue. False when the collector should be tried again later."""
         while batch := self._take(signal):
             code, lost = self._post(signal, batch)
-            retry = code in {"unreachable", *(f"http_{n}" for n in RETRYABLE)}
+            retry = code is not None and lost == 0
             if self._settle(signal, batch, retry, lost):
                 self._report(signal, "stopped", code)
                 return False
@@ -318,21 +382,9 @@ class OtlpExport:
             self._failing[signal] = code
             self._report(signal, "failing", code)
 
-    def _post(self, signal: str, batch: list[Frame]) -> tuple[str | None, int]:
-        """The failure code, if any, and how many frames of the batch are lost for good."""
-        request = urllib.request.Request(
-            f"{self._settings.endpoint}/v1/{signal}",
-            data=encode(signal, batch, self._application),
-            headers={**self._settings.headers, "content-type": "application/json"},
-        )
-        try:
-            with self._opener.open(request, timeout=TIMEOUT_SECONDS) as response:
-                return None, _rejected(signal, response.read(MAX_REPLY), len(batch))
-        except HTTPError as error:
-            error.close()
-            return f"http_{error.code}", 0 if error.code in RETRYABLE else len(batch)
-        except (OSError, http.client.HTTPException):
-            return "unreachable", 0
+    def _post(self, signal: str, batch: list[Frame]) -> Sent:
+        body = encode(signal, batch, self._application)
+        return self._sender.send(signal, body, len(batch), TIMEOUT_SECONDS)
 
 
 def _rejected(signal: str, reply: bytes, sent: int) -> int:

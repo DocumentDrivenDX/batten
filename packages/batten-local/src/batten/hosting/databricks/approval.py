@@ -30,7 +30,6 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import urlsplit
 
-import uvicorn
 from batten.asgi.approval import Identify, StaticRoles, approval_app
 from batten.hosting.local.artifacts import LocalObservations, parse_json
 from batten.lakebase import LakebasePin
@@ -42,6 +41,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 
 from ._relational import PREPARED_LAKEBASE, DataBinding, connection_for, lakebase_pin
+from ._server import serve
 from ._stores import ledger_key
 from .identity import DatabricksIdentities, ForwardedPeople, TokenVerifier, WorkspaceMe
 
@@ -193,7 +193,7 @@ def main() -> None:
         port = int(os.environ["DATABRICKS_APP_PORT"])
     except (KeyError, OSError, ValueError) as error:
         sys.exit(f"approval app refused: {error}")
-    uvicorn.run(app, host="0.0.0.0", port=port, proxy_headers=False, access_log=False)
+    serve(app, port)
 
 
 __all__ = [

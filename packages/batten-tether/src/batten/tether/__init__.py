@@ -22,7 +22,12 @@ from ._provider import BattenProvider
 from ._runtime import AgentBindingConfig, AgentRuntime, agent_spec
 from ._span import AgentCall, Attributes
 from ._states import Fact, FactContext, StateUnavailable, state_digest
-from ._store import DEFAULT_SCHEMA, agent_store, provision_agent_store
+from ._store import (
+    DEFAULT_SCHEMA,
+    AgentStoreUnavailable,
+    agent_store,
+    provision_agent_store,
+)
 from ._tools import (
     BATTEN_TOOL_NAMESPACE,
     OperationTool,
@@ -37,6 +42,7 @@ __all__ = [
     "BATTEN_TOOL_NAMESPACE",
     "DEFAULT_SCHEMA",
     "agent_spec",
+    "AgentStoreUnavailable",
     "agent_store",
     "AgentBindingConfig",
     "AgentCall",

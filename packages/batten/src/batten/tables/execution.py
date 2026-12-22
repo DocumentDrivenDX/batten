@@ -12,6 +12,7 @@ from . import TablePort
 _REFUSALS = {
     "DENIED": "denied",
     "INVALID": "invalid",
+    "INVALID_CURSOR": "invalid",
     "PRECONDITION_FAILED": "precondition_failed",
     "CONFLICT": "precondition_failed",
     "WRITE_OUTCOME_UNKNOWN": "uncertain",
@@ -38,6 +39,7 @@ class TableExecution:
             call.phase not in {"invoke", "observe"}
             or (operation.mutation and not call.key)
             or (not operation.mutation and call.phase != "invoke")
+            or (operation.mutation and call.cursor is not None)
         ):
             return OperationOutcome("invalid", invocation, {}, "invalid")
         response = await self.tables.execute(
@@ -47,6 +49,7 @@ class TableExecution:
             key=call.key,
             phase=call.phase,
             mutation=operation.mutation,
+            cursor=call.cursor,
         )
         error = response.get("error")
         if isinstance(error, dict):
@@ -71,12 +74,30 @@ class TableExecution:
 def _mutation(result: Mapping[str, object], invocation: str) -> OperationOutcome:
     status = result.get("status")
     if status in ("applied", "recovered") and result.get("durability") == "committed":
+        if _changed_nothing(result):
+            return OperationOutcome("precondition_failed", invocation, {}, "no_row")
         return OperationOutcome("succeeded", invocation, {"status": status})
     if status == "not-observed" and result.get("durability") == "not-observed":
         return OperationOutcome(
             "uncertain", invocation, {"status": status}, "outcome_not_observed"
         )
     return OperationOutcome("uncertain", invocation, {}, "provider_unconfirmed")
+
+
+def _changed_nothing(result: Mapping[str, object]) -> bool:
+    """Whether the receipt counts no row: an update or delete whose row does not match, or
+    that the row policy hides, is not a success."""
+    receipt = result.get("receipt")
+    effects = (
+        cast(dict[str, object], receipt).get("effects")
+        if isinstance(receipt, dict)
+        else None
+    )
+    return (
+        isinstance(effects, list)
+        and bool(effects)
+        and all(e == {"integerToken": "0"} for e in cast(list[object], effects))
+    )
 
 
 def _unconfirmed(operation: Operation, invocation: str) -> OperationOutcome:

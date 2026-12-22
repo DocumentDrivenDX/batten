@@ -21,6 +21,7 @@ class MemoryStore:
         self._runs: dict[str, RunRecord] = {}
         self._inputs: dict[str, Mapping[str, object]] = {}
         self._keys: dict[tuple[str, str], str] = {}
+        self._schedule_keys: dict[tuple[str, str], str] = {}
         self._flagged: set[str] = set()
         self._armed: dict[str, datetime] = {}
         self._state: dict[str, ScheduleState] = {}
@@ -44,6 +45,8 @@ class MemoryStore:
         now: datetime,
     ) -> tuple[RunRecord, bool]:
         existing = self._keys.get((spec.id, run_key))
+        if existing is None and schedule is not None:
+            existing = self._schedule_keys.get((schedule, run_key))
         if existing is not None:
             return self._runs[existing], False
         if (
@@ -57,6 +60,8 @@ class MemoryStore:
         )
         self._runs[run_id], self._inputs[run_id] = record, dict(inputs)
         self._keys[(spec.id, run_key)] = run_id
+        if schedule is not None:
+            self._schedule_keys[(schedule, run_key)] = run_id
         return record, True
 
     async def claim(self, limit: int, now: datetime) -> list[Claimed]:

@@ -3,18 +3,27 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import random
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Generator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, TypeVar
 
 import psycopg
+from batten.umf_postgres.hosted import (
+    DatabaseUnreachable,
+    connection_failure,
+    unreachable,
+)
 from psycopg import AsyncConnection, AsyncCursor, errors, sql
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 from ._model import (
+    PLATFORM_TABLE,
     Component,
     StoreUnavailable,
     check_component,
@@ -25,7 +34,9 @@ from ._model import (
 )
 
 T = TypeVar("T")
+LOG = logging.getLogger("batten.postgres")
 ATTEMPTS = 3
+UNKNOWN = StoreUnavailable().code
 RETRYABLE = (
     errors.SerializationFailure,
     errors.DeadlockDetected,
@@ -66,19 +77,41 @@ class SourceSettings:
 Password = Callable[[], Awaitable[str]]
 
 
-def _connection_class(password: Password | None) -> type[AsyncConnection[Any]]:
+def _connection_class(
+    password: Password | None, failed: Callable[[str], None]
+) -> type[AsyncConnection[Any]]:
     """A connection class that asks `password` for a fresh credential on every new
-    connection, so a short-lived token never outlives its pool entry."""
-    if password is None:
-        return AsyncConnection
+    connection, so a short-lived token never outlives its pool entry. The pool logs the error
+    of a connection it could not make, so that error is only the code given to `failed`."""
 
     class Fresh(AsyncConnection[Any]):
         @classmethod
         async def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:
-            kwargs["password"] = await password()
-            return await super().connect(conninfo, **kwargs)
+            try:
+                if password is not None:
+                    kwargs["password"] = await password()
+                made = await super().connect(conninfo, **kwargs)
+            except Exception as error:
+                code = connection_failure(error)
+                failed(code)
+                raise DatabaseUnreachable(code) from None
+            failed(UNKNOWN)
+            return made
 
     return Fresh
+
+
+async def _check(connection: AsyncConnection[Any]) -> None:
+    """The pool's own check, whose error it logs too."""
+    try:
+        await AsyncConnectionPool.check_connection(connection)
+    except psycopg.Error as error:
+        raise unreachable(error) from None
+
+
+_SHARED: ContextVar[tuple[ConnectionSource, AsyncCursor[Any]] | None] = ContextVar(
+    "batten.postgres.shared", default=None
+)
 
 
 class ConnectionSource:
@@ -92,6 +125,7 @@ class ConnectionSource:
     ) -> None:
         self.settings, self._password, self._name = settings, password, name
         self._pool: AsyncConnectionPool[Any] | None = None
+        self._failure = UNKNOWN  # why the last connection was not made
         self._setup = raw(
             "SET LOCAL ROLE {}; SET LOCAL search_path = pg_catalog; "
             "SET LOCAL statement_timeout = {}; SET LOCAL lock_timeout = {}; "
@@ -114,22 +148,25 @@ class ConnectionSource:
                 timeout=s.acquire_timeout_s,
                 max_lifetime=s.max_lifetime_s,
                 max_idle=s.max_idle_s,
-                connection_class=_connection_class(self._password),
+                connection_class=_connection_class(self._password, self._failed),
                 kwargs={
                     "prepare_threshold": None,
                     "autocommit": False,
                     "application_name": self._name,
                 },
-                check=AsyncConnectionPool.check_connection,
+                check=_check,
                 name=self._name,
             )
             try:
                 await pool.open(wait=True, timeout=s.acquire_timeout_s)
             except PoolTimeout:
                 await pool.close()
-                raise StoreUnavailable from None
+                raise StoreUnavailable(code=self._failure) from None
             self._pool = pool
         return self._pool
+
+    def _failed(self, code: str) -> None:
+        self._failure = code
 
     async def aclose(self) -> None:
         pool, self._pool = self._pool, None
@@ -150,7 +187,7 @@ class ConnectionSource:
                 async with conn.cursor() as cur:
                     await self._check_database(cur, schema, components)
         except (PoolTimeout, psycopg.OperationalError):
-            raise StoreUnavailable from None
+            raise StoreUnavailable(code=self._failure) from None
 
     async def _check_role(self, conn: AsyncConnection[Any]) -> None:
         try:
@@ -190,6 +227,18 @@ class ConnectionSource:
         installed = {(r[0], r[1]): (r[2], r[3]) for r in await cur.fetchall()}
         for component in components:
             _check_installed(component, installed)
+        await _report_platform(cur, schema)
+
+    @contextmanager
+    def sharing(self, cur: AsyncCursor[Any]) -> Generator[None]:
+        """Within the block, `run` on this source does its work on `cur`, in the transaction
+        already open there, instead of taking a second connection from the pool: it commits
+        or rolls back with that transaction and is not retried on its own."""
+        held = _SHARED.set((self, cur))
+        try:
+            yield
+        finally:
+            _SHARED.reset(held)
 
     async def run(
         self, work: Callable[[AsyncCursor[Any]], Awaitable[T]], *, retry: bool = True
@@ -198,7 +247,10 @@ class ConnectionSource:
         may run up to three times when the database fails before COMMIT. A failure during
         COMMIT is `StoreUnavailable(ambiguous=True)` and is never retried. Cancelling the
         caller waits for the transaction to settle first, so a commit is never abandoned
-        half way."""
+        half way. Inside `sharing`, the work joins the shared transaction instead."""
+        shared = _SHARED.get()
+        if shared is not None and shared[0] is self:
+            return await work(shared[1])
         task = asyncio.ensure_future(self._attempts(work, retry))
         try:
             return await asyncio.shield(task)
@@ -240,7 +292,7 @@ class ConnectionSource:
                     raise StoreUnavailable(ambiguous=True) from None
                 return result
         except PoolTimeout:
-            raise StoreUnavailable from None
+            raise StoreUnavailable(code=self._failure) from None
 
 
 async def database_now(
@@ -269,6 +321,22 @@ class StoreFamily:
     def __post_init__(self) -> None:
         if not SCOPE.fullmatch(self.scope):
             raise ValueError("unsupported store scope")
+
+
+async def _report_platform(cur: AsyncCursor[Any], schema: str) -> None:
+    """Say at each start what the operator accepted with `--platform-extension`. A schema an
+    older release migrated has no such table."""
+    table = sql.Identifier(schema, PLATFORM_TABLE)
+    await cur.execute("SELECT to_regclass(%s)", (table.as_string(cur),))
+    if await cur.fetchone() == (None,):
+        return
+    await cur.execute(sql.SQL("SELECT extension FROM {} ORDER BY 1").format(table))
+    for row in await cur.fetchall():
+        LOG.warning(
+            "every database role can execute the functions of extension %s; the operator "
+            "accepted this",
+            row[0],
+        )
 
 
 def _check_installed(

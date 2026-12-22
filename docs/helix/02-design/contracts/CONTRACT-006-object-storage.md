@@ -193,6 +193,10 @@ Keys name regular byte objects only. Native directory/ancestor collisions return
 namespace is managed by its adapter; arbitrary preexisting files are not imported.
 Backend paths, volume names and physical encoding never appear in public results.
 
+The segment `.batten-assigned` is reserved at every depth for objects the host names
+([CONTRACT-012](CONTRACT-012-local-operation-host.md), file transfers). The host refuses an
+application's key or prefix that contains it as `denied` and omits it from listings.
+
 A list prefix is empty for the whole namespace, or a valid key followed by `/`.
 `reviews/` includes descendant objects; `reviews` is invalid as a prefix. A key
 may be listed only when that actor can discover it. A denied namespace fails

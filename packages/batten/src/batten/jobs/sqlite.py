@@ -29,6 +29,17 @@ CREATE TABLE IF NOT EXISTS runs (
   UNIQUE (job, run_key));
 CREATE INDEX IF NOT EXISTS runs_job ON runs (job, created_at);
 CREATE INDEX IF NOT EXISTS runs_schedule ON runs (schedule, created_at);
+CREATE INDEX IF NOT EXISTS runs_schedule_key
+  ON runs (schedule, run_key) WHERE schedule IS NOT NULL;
+CREATE TRIGGER IF NOT EXISTS runs_unique_schedule_key
+  BEFORE INSERT ON runs
+  WHEN NEW.schedule IS NOT NULL
+    AND EXISTS (
+      SELECT 1 FROM runs WHERE schedule = NEW.schedule AND run_key = NEW.run_key
+    )
+  BEGIN
+    SELECT RAISE(ABORT, 'UNIQUE constraint failed: runs.schedule, runs.run_key');
+  END;
 CREATE TABLE IF NOT EXISTS schedules (
   id TEXT PRIMARY KEY, armed_at TEXT NOT NULL,
   paused INTEGER NOT NULL DEFAULT 0, suspended TEXT);
@@ -115,6 +126,12 @@ class SqliteStore:
                 f"SELECT {_COLUMNS} FROM runs WHERE job = ? AND run_key = ?",
                 (spec.id, run_key),
             ).fetchone()
+            if row is None and schedule is not None:
+                row = db.execute(
+                    f"SELECT {_COLUMNS} FROM runs WHERE schedule = ? AND run_key = ? "
+                    "ORDER BY created_at, rowid LIMIT 1",
+                    (schedule, run_key),
+                ).fetchone()
             if row is not None:
                 return _record(row), False
             active = db.execute(

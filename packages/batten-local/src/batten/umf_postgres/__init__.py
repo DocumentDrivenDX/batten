@@ -60,9 +60,52 @@ class NativeBinding(Protocol):
     def for_identity(self, identity: SessionIdentity) -> AuthenticatedTransport: ...
 
 
+def table_request(
+    native: NativeBinding,
+    operation: str,
+    inputs: Mapping[str, object],
+    *,
+    key: str | None,
+    mutation: bool,
+    phase: str = "invoke",
+    cursor: str | None = None,
+    size: int | None = None,
+) -> dict[str, object]:
+    call: dict[str, object] = {"kind": "single", "inputs": dict(inputs)}
+    if cursor is not None:
+        call["cursor"] = cursor
+    if size is not None:
+        call["size"] = size
+    return {
+        "contract": "umf.access/1",
+        "schema": native.schema,
+        "kind": "table",
+        "module": native.module,
+        "operation": operation,
+        "call": call,
+        "phase": phase,
+        "mutation": mutation,
+        "idempotency_key": key,
+    }
+
+
 class UmfTableProvider:
-    def __init__(self, factory: Callable[[], NativeBinding], authority: Identity):
+    """The `TablePort` an application's execution holds: it only ever acts as a person.
+    The commands in `reserved`, the writes of the application's batch actor, are refused here
+    for every actor. `LocalTables.batch` and `HostedTables.batch` run them, for the host to
+    bind. A read the batch actor also uses is not reserved: here it runs as the person.
+
+    A local job's actor is of kind `batch` and names a declared person, so it acts as that
+    person. One that names nobody here, such as the application's batch actor, is refused."""
+
+    def __init__(
+        self,
+        factory: Callable[[], NativeBinding],
+        authority: Identity,
+        reserved: frozenset[str] = frozenset(),
+    ):
         self._factory, self._authority = factory, authority
+        self._reserved = reserved
         self._native: NativeBinding | None = None
 
     async def prepare(self) -> None:
@@ -81,41 +124,43 @@ class UmfTableProvider:
         cursor: str | None = None,
         size: int | None = None,
     ) -> Mapping[str, object]:
-        if not await self._authority.check(actor, "tables." + operation):
+        if operation in self._reserved or not await self._authority.check(
+            actor, "tables." + operation
+        ):
             return {"error": {"code": "DENIED"}}
         native = self._native
         if native is None:
             raise RuntimeError("provider is not prepared")
-        from umf_access.unified import SessionIdentity
+        from umf_access.unified import SessionError, SessionIdentity
 
-        call: dict[str, object] = {"kind": "single", "inputs": dict(inputs)}
-        if cursor is not None:
-            call["cursor"] = cursor
-        if size is not None:
-            call["size"] = size
-        request: dict[str, object] = {
-            "contract": "umf.access/1",
-            "schema": native.schema,
-            "kind": "table",
-            "module": native.module,
-            "operation": operation,
-            "call": call,
-            "phase": phase,
-            "mutation": mutation,
-            "idempotency_key": key,
-        }
-        return await native.for_identity(
-            SessionIdentity("person", actor.subject)
-        ).execute(request)
+        request = table_request(
+            native,
+            operation,
+            inputs,
+            key=key,
+            phase=phase,
+            mutation=mutation,
+            cursor=cursor,
+            size=size,
+        )
+        try:
+            person = native.for_identity(SessionIdentity("person", actor.subject))
+        except SessionError:
+            if actor.kind != "batch":
+                raise
+            return {"error": {"code": "DENIED"}}
+        return await person.execute(request)
 
     async def aclose(self) -> None:
         self._native = None
 
 
 def create_umf_provider(
-    factory: Callable[[], NativeBinding], authority: Identity
+    factory: Callable[[], NativeBinding],
+    authority: Identity,
+    reserved: frozenset[str] = frozenset(),
 ) -> UmfTableProvider:
-    return UmfTableProvider(factory, authority)
+    return UmfTableProvider(factory, authority, reserved)
 
 
 __all__ = [

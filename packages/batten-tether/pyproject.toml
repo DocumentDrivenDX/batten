@@ -4,21 +4,21 @@ build-backend = "hatchling.build"
 
 [project]
 name = "novirhyza-batten-tether"
-version = "0.1.0a3"
+version = "0.1.0a5"
 description = "Batten binding for Tether agent sessions: model aliases, operation tools, workflow states"
 requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]
 authors = [{name = "Synaptiq"}]
 dependencies = [
-  "novirhyza-batten==0.1.0a3",
-  "novirhiza-tether==0.3.2",
-  "novirhiza-tether-web-api==0.3.2",
+  "novirhyza-batten==0.1.0a5",
+  "novirhiza-tether==0.4.2",
+  "novirhiza-tether-web-api==0.4.2",
 ]
 
 [project.optional-dependencies]
-postgres = ["novirhiza-tether[postgres]==0.3.2"]
-openai = ["novirhiza-tether[openai]==0.3.2"]
+postgres = ["novirhiza-tether[postgres]==0.4.2"]
+openai = ["novirhiza-tether[openai]==0.4.2"]
 
 [project.urls]
 Repository = "https://github.com/DocumentDrivenDX/batten"

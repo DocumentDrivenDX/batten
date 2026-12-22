@@ -22,9 +22,8 @@ Install these wheels with the Batten local `authoring` extra in the build
 environment that generates the deployment documents. In the app source
 directory's `requirements.txt`, list the runtime wheels
 as `./wheels/<filename>.whl` and pin the same dependencies used for document
-generation's runtime cohort. Resolve for Databricks Apps' Linux and Python version. For
-`pgserver-pg18==18.6.1`, include the release wheel index shown in the Batten
-quickstart. The App supplies Node.js for the bundled worker. [Databricks Apps environment](https://learn.microsoft.com/en-us/azure/databricks/dev-tools/databricks-apps/system-env)
+generation's runtime cohort. Resolve for Databricks Apps' Linux and Python version.
+The App supplies Node.js for the bundled worker. [Databricks Apps environment](https://learn.microsoft.com/en-us/azure/databricks/dev-tools/databricks-apps/system-env)
 
 Copy the original `time-tracker.bab` into the app source directory. Build the
 hosted worker and renderer from the Studio checkout with its dependencies
@@ -85,10 +84,10 @@ To run declared functions in Databricks jobs, pass `--jobs FILE` to the preparat
 script. The file holds `jobs`, `schedules`, `prefix` and `resource`. Add exactly one
 `service-principal:<id>` entry, with its roles, to the identities file; it is not a user and
 is excluded from App access. Print job definitions with
-`python -m batten.hosting.databricks job-definitions`, create them with
-`databricks jobs create --json`, and give each job `BATTEN_DATABASE_URL`,
-`BATTEN_ENVIRONMENT_SHA256`, `BATTEN_POSTGRES_RESOURCE` and `BATTEN_AUDIT_DIRECTORY`. This
-path has not been run against a workspace. See `docs/helix/guide/developer/jobs.md`.
+`python -m batten.hosting.databricks job-definitions` and create them with
+`databricks jobs create --json`. The definitions carry the approved settings; the compute must
+set `BATTEN_DATABASE_URL`, which is a secret, unless the deployment is pinned to a Lakebase
+endpoint. See `docs/helix/guide/developer/jobs.md`.
 
 ## Identity verification
 

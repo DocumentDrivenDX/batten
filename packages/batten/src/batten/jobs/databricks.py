@@ -29,7 +29,6 @@ from batten.jobs import (
     to_quartz,
 )
 
-# Set by the backend per job; a caller's value would change when or how a job starts.
 RESERVED = frozenset({
     "name",
     "tasks",
@@ -41,6 +40,7 @@ RESERVED = frozenset({
     "max_concurrent_runs",
 })
 PARAMETERS = ("function", "inputs", "run_key", "started_by")
+START_SECONDS = 600
 _QUEUED = {"PENDING", "QUEUED", "BLOCKED", "WAITING_FOR_RETRY"}
 _RUNNING = {"RUNNING", "TERMINATING"}
 _RESULTS = {
@@ -183,8 +183,7 @@ class DatabricksJobs:
         self._schedules = {schedule.id: schedule for schedule in schedules}
         self._ids: dict[str, int] = {}
         self._max_input_bytes = max_input_bytes
-        # Job-level fields a task cannot carry, such as `environments` for serverless
-        # compute, `run_as` or `tags`. Fields the backend owns are refused (RESERVED).
+        # https://docs.databricks.com/api/jobs/v2/create-job : run_as, tags and environments are job-level settings, not carried by a task.
         self._extra = dict(job_settings or {})
         if RESERVED & self._extra.keys():
             raise ValueError("job_settings names a field the backend owns")
@@ -224,7 +223,7 @@ class DatabricksJobs:
         if schedule is not None:
             fields["schedule"] = schedule
         if spec is not None and spec.timeout_ms is not None:
-            fields["timeout_seconds"] = -(-spec.timeout_ms // 1000)
+            fields["timeout_seconds"] = START_SECONDS - (-spec.timeout_ms // 1000)
         return fields
 
     def definitions(self) -> dict[str, Mapping[str, object]]:
