@@ -18,7 +18,7 @@ from batten.governed import GovernedError
 
 T = TypeVar("T")
 DENIED = ("PERMISSION_DENIED", "INSUFFICIENT_PERMISSIONS", "UNAUTHORIZED")
-# The platform refused the request itself, so no statement exists.
+# CONTRACT-017
 REFUSED = (
     "BAD_REQUEST",
     "INVALID_PARAMETER_VALUE",
@@ -184,7 +184,7 @@ class StatementRun:
             if not done:
                 raise _NotSent
             return sending.result()
-        except _NotSent:  # known, for a write too: it did not happen and never will
+        except _NotSent:  # CONTRACT-017
             raise GovernedError("unavailable", "not_sent") from None
         except Exception as error:
             code = text(getattr(error, "error_code", "")).upper()
@@ -242,7 +242,7 @@ class StatementRun:
         state = state_of(response)
         if state == "SUCCEEDED":
             return
-        if state != "FAILED":  # cancelled, or ended with nothing to read
+        if state != "FAILED":
             raise self.unknown(state or "state")
         error = getattr(getattr(response, "status", None), "error", None)
         code = text(getattr(error, "error_code", "")) + text(
@@ -257,7 +257,7 @@ class StatementRun:
         try:
             await self._asked(left, self.api.cancel_execution, id)
         except Exception:
-            return  # the platform ends it at its own limit
+            return
 
     async def _cancel_sent(self, sending: asyncio.Task[object]) -> None:
         try:
@@ -280,7 +280,7 @@ class StatementRun:
 def _dropped(task: asyncio.Task[Any]) -> None:
     _LEFT_BEHIND.discard(task)
     if not task.cancelled():
-        task.exception()  # seen, so it is not logged as lost
+        task.exception()  # https://docs.python.org/3/library/asyncio-task.html : retrieved here, so asyncio does not log it as lost
 
 
 def _rows(result: object) -> list[list[object]]:

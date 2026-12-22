@@ -65,7 +65,7 @@ from batten.tables import TablePort
 from batten.vector import Limits as VectorLimits
 
 from ._agent_operator import AgentOperator
-from ._browser import BrowserOperator, browser_binding, check_browser
+from ._browser import BrowserOperator, bound_hosts, browser_binding, check_browser
 from ._deployment import Deployment
 from ._egress import PersonExchange, with_person
 from ._notify import notify_binding
@@ -157,7 +157,6 @@ class DatabricksBindings:
     when the bundle declares `operations`."""
 
     ledger: Store | None = None
-    # the host built `ledger` from the stores binding
     host_ledger: bool = field(default=False, init=False)
     authors: tuple[str, ...] = ()
     policy: Policy = field(default_factory=Policy)
@@ -170,7 +169,6 @@ class DatabricksBindings:
     agents: AgentOperator | None = None
     governed: Executor | None = None
     realtime: RealtimeBindingConfig | None = None
-    # the host built `realtime` from the stores binding
     host_realtime: bool = field(default=False, init=False)
     jobs_api: object | None = None
     jobs_task: Callable[[str, str], dict[str, object]] | None = None
@@ -283,7 +281,7 @@ def one_broker(deployment: Deployment, bindings: DatabricksBindings) -> None:
 
 def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
     """Refuse early, before the app serves, anything that would leave a gate open."""
-    if bindings is not None:  # also for a release with no hooks or settings
+    if bindings is not None:
         given, storage = bindings.transfers, bindings.storage
         check_transfers(given, storage, deployment.settings, deployment.stores)
     if deployment.composed:
@@ -342,7 +340,7 @@ async def compose_capabilities(
         application,
         revision,
         hashlib.sha256(revision.encode()).hexdigest(),
-        permission_drafts(settings),
+        permission_drafts(settings, bound_hosts(bindings.browser)),
         requested_by=REQUESTED_BY,
         authors=bindings.authors,
     )

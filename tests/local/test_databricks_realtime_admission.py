@@ -123,7 +123,7 @@ async def served(
     deployment = load(directory, archive, approval)
     store = DurableStore()
     given = Broker(Anyone())
-    if kind == BUILT:  # approved as the host will build it
+    if kind == BUILT:
         bindings = DatabricksBindings(store)
         asking = with_realtime(bindings, deployment, family(), set())
     else:
@@ -189,7 +189,7 @@ async def test_a_channel_of_somebody_a_group_admitted_ends_when_they_leave(
         assert response.status_code == 200
         reader = Reader(response)
         await reader.until(b": open\n\n")
-        for _ in range(2):  # still in the group: the channel goes on past two windows
+        for _ in range(2):
             host.now += WINDOW
             await keepalives(reader, 2)
         broker.publish(broker.spec("invoices"), {"id": "still"}, None)
@@ -201,7 +201,7 @@ async def test_a_channel_of_somebody_a_group_admitted_ends_when_they_leave(
             host.now += _serving.Limits().token_seconds + WINDOW
         await asyncio.wait_for(reader.rest(), 3)
         await eventually(lambda: broker.count() == 0)
-        if ending == "left the group":  # a new request is refused at the gate
+        if ending == "left the group":
             again = await client.get("/api/realtime/invoices", headers=headers(**ANA))
             assert (again.status_code, again.json()) == (403, UNIFORM)
     outcomes = [s for _, s, _ in host.rows("realtime:subscribe:invoices")]
@@ -209,7 +209,7 @@ async def test_a_channel_of_somebody_a_group_admitted_ends_when_they_leave(
     reasons = [s for _, s, _ in host.rows("identity:refused")]
     expected = "no_admitting_group" if ending == "left the group" else "unverified"
     assert reasons and reasons[0] == expected
-    assert len(host.rows("identity:admitted")) >= 3  # one for each read of `Me`
+    assert len(host.rows("identity:admitted")) >= 3
 
 
 @pytest.mark.integration

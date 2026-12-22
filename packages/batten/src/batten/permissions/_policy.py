@@ -12,7 +12,9 @@ from ._values import Approver, Request
 @dataclass(frozen=True)
 class Rule:
     """Roles that may decide, how many distinct approvers are needed, and the longest a grant
-    lasts. `owner` accepts a role `owner:<prefix>` whose prefix starts the permission key."""
+    lasts. `owner` accepts a role `owner:<prefix>` that covers the permission key itself and
+    its own segment boundary: children under `<prefix>/`, or a `<prefix>` ending in `/` or
+    `.` followed by anything."""
 
     roles: frozenset[str]
     approvers: int = 1
@@ -54,7 +56,14 @@ def holds(approver: Approver, request: Request, rule: Rule) -> str | None:
         if role in rule.roles:
             return role
         if role.startswith("owner:") and "owner" in rule.roles:
-            if request.key.startswith(role[len("owner:") :]):
+            prefix = role[len("owner:") :]
+            key = request.key
+            if (
+                key == prefix
+                or key.startswith(prefix)
+                and prefix.endswith(("/", "."))
+                or key.startswith(f"{prefix}/")
+            ):
                 return role
     return None
 
