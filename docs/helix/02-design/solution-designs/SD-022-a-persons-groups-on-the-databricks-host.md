@@ -50,7 +50,7 @@ main at `307fb56a`, and holds what the owner decided on 2026-12-17 and 2026-12-1
 | Configuration binds an application's roles to groups | `groupRoles` in the approved environment. It also says which groups admit: without `admit` a group admits nobody |
 | Nobody is added by name | The roster may be empty. It stays for deployments that have one. With UMF tables the operator adds each person by name (2026-12-18, below) |
 | An application's administrator does not admit people from inside the application, and does not manage the admitting group | There is no such call here, and [SD-032](SD-032-managing-groups-and-members.md) excludes every group in `groupRoles` from its actions |
-| Admission by group with UMF tables waits | Refused at start until UMF supports one shared database role with a signed person. A UMF design of that has started. It is not part of this design |
+| Admission by group with UMF tables waits | Refused at start until UMF supports one shared database role with a signed person. That is resumed and designed in [SD-035](SD-035-a-person-added-while-the-host-runs.md), not built. It is not part of this design |
 | Spare database roles are rejected | [SD-031](SD-031-people-added-after-a-table-install.md) is on hold, and nothing here depends on it |
 
 ### What the owner decided on 2026-12-18
@@ -64,7 +64,10 @@ This replaces the row above on admission by group with UMF tables.
   SD-033 and built (#204).
 - **The first deployment has two people, fixed when its tables are installed.** It needs none of this.
 - **One shared database role with a signed person is paused by the owner.** UMF's first slice of it is
-  merged and stays. Nothing more is built there, and nothing here waits for it.
+  merged and stays. Nothing more is built there, and nothing here waits for it. *On 2026-12-21 the owner
+  resumed it, for installations that choose it at install; the design is
+  [SD-035](SD-035-a-person-added-while-the-host-runs.md), and with it a group admits anybody in it to such
+  an installation.*
 - **Without UMF tables nothing changes.** With a prepared worker a group admits people without naming
   them, as slice 2 built it (#193).
 
@@ -531,8 +534,9 @@ otherwise.
 4. **Should a group admit people to a deployment that serves UMF tables?** *Answered on 2026-12-17: not
    yet. Answered again on 2026-12-18: only people the operator has added.* A person in an admitting group
    is let in only once the operator has added them with one small command, so their database role exists.
-   Nobody is created from group membership. The shared database role with a signed person is paused, and
-   SD-031's spare roles are rejected. The command is `tables-migrate --add-person` (SD-033, #204), and it
+   Nobody is created from group membership. SD-031's spare roles are rejected. The shared database role with
+   a signed person, paused then, was resumed on 2026-12-21 for installations that choose it
+   ([SD-035](SD-035-a-person-added-while-the-host-runs.md)). The command is `tables-migrate --add-person` (SD-033, #204), and it
    adds roster people too.
 5. **Should `context.person` get the new code `not_known`?** Recommended: yes. Answering `None` removes
    too much, and `unavailable` looks like an outage, so one such person would fail a whole run.

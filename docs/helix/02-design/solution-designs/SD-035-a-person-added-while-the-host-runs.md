@@ -1,6 +1,6 @@
 ---
 ddx:
-  id: SD-034
+  id: SD-035
   type: solution-design
   activity: design
   authoring:
@@ -24,13 +24,13 @@ ddx:
       kind: informed_by
 ---
 
-# SD-034: A person added while the host runs, through UMF's shared person role
+# SD-035: A person added while the host runs, through UMF's shared person role
 
 **Status**: Proposed. Nothing in it is built. The owner resumed one shared database role with a signed
 person on 2026-12-21, after pausing it on 2026-12-18, and accepted that the database then no longer
 separates people by role. This is option (b) of [SD-031](SD-031-people-added-after-a-table-install.md).
-UMF's side is UMF's own SD-034, ADR-008 and CONTRACT-087 (called "UMF's SD-034" here, to keep it apart
-from this record). Its slice 1, the signer and the verifying functions, is merged and released in
+UMF's side is UMF's own SD-034, ADR-008 and CONTRACT-087; "UMF's SD-034" below always means that
+record, not batten's SD-034, which designs admission by invitation. Its slice 1, the signer and the verifying functions, is merged and released in
 `umf-v0.10.22`; batten pins `umf-v0.10.21`. Batten is read at `501e4d8b`. The questions in section 8 and
 UMF's SD-034 section 12 wait for the owner.
 
@@ -45,7 +45,7 @@ What is asked:
 
 1. A person admitted a moment ago reads their own rows and none of another's.
 2. A forged, stale or absent identity reads nothing.
-3. Removal acts at the person's next call.
+3. Removal acts at the person's next call. Section 3.5 meets this only in part, by recommendation.
 4. One audit row records each person's first admission, and each saved result names the signed person.
 5. It works on the local host and on Lakebase as installed by the operator's runbook.
 
@@ -79,14 +79,19 @@ installer, as the provisioning identity:
 
 - creates the owner, person and batch roles, and no role for anybody;
 - grants the runtime login `SET` on the person role and the batch role, and nothing else;
-- generates a signing key, writes it to UMF's key table through UMF's installer, and prints it once for the
-  operator to store as the host's secret (a Databricks secret on that host, a file readable by its owner
-  only on the local host);
+- generates a signing key and writes it straight to two places: UMF's key table, as a bound parameter in a
+  session with statement logging off, and the host's secret store (a Databricks secret on that host, a file
+  readable by its owner only on the local host). **The key is never printed or logged**, because on
+  Lakebase the installer runs as a job whose output is kept. The command prints only the key's id and a
+  fingerprint, a SHA-256 digest of the key under a fixed label, from which the key cannot be recovered;
+  the host logs the same fingerprint at start, so the operator can see that both hold the same key. If either
+  write fails, nothing is committed and the command refuses;
 - runs UMF's checks, including that the runtime login, the person role and the batch role cannot read the
   key.
 
 `people` is empty and `--add-person` refuses with `shared_profile`. A key change is a second command
-with UMF's two-key rotation: add the new key, switch the host, remove the old one.
+with UMF's two-key rotation: add the new key, switch the host, remove the old one. It too writes the key
+only to the two stores and prints only the fingerprint.
 
 ### 3.3 One call
 
@@ -116,9 +121,17 @@ refused with the uniform refusal. The row is not a grant: removing it changes no
 ### 3.5 Removal
 
 Only the host signs, and it signs only for a person the gate admits on this call. So removal acts where the
-gate learns of it: at the next call for a roster change or a person the host itself admitted, and within
-the 60 seconds of SD-022 for a workspace group (question 3). A value lives one transaction, so an open
-transaction keeps its access until it ends.
+gate learns of it. **This design follows the recommended answer to question 3, which the owner has not
+given yet, and it differs from the request's "next call":**
+
+- a roster change, or a person the host itself admitted and then removed or whose invitation was
+  revoked: the next call;
+- removal from a workspace group: within the 60 seconds of SD-022, because the gate reads groups with the
+  person's own token at most once a minute.
+
+If the owner asks for the next call everywhere, the gate reads the person's groups on every call, at the cost
+of a request to the workspace per call; this section changes with that answer. A value lives one
+transaction, so an open transaction keeps its access until it ends.
 
 ### 3.6 Saved results and receipts
 
@@ -160,7 +173,8 @@ that the owner tags.
 
 | Slice | Content | Needs | Days |
 | --- | --- | --- | --- |
-| 0 | This record, and the status lines in SD-031, SD-033 and the roadmap | — | 1 |
+| 0 | This record, and the status lines in SD-022, SD-031, SD-033 and the roadmap | — | 1 |
+| L | An early check by hand on a scratch Lakebase project (5.1) | the owner's answer to question 6 | 1 |
 | 1 | Shared installation (3.2): profile, key, grants, checks, key rotation | UMF release with slices 2 to 4 | 4 to 5 |
 | 2 | Signing per call (3.3, 3.6) on the provider, batch work, receipts | slice 1 | 3 to 4 |
 | 3 | First admission and its audit row (3.4), removal (3.5) | slice 2 | 2 to 3 |
@@ -168,6 +182,19 @@ that the owner tags.
 | 5 | Local host (3.8) and a shared test model with native and browser tests | slice 2 | 2 to 3 |
 | 6 | A run on Lakebase as the runbook installs it | slices 4, 5; UMF slice 7 | 2 |
 | 7 | Group rules and `currentPrincipal` on the shared profile | UMF slice 5, Weft release | 2 |
+
+### 5.1 The early check on Lakebase
+
+UMF's slice 1 is released (`umf-v0.10.22`), so its verifying functions and key table can be tried on
+Lakebase before anything else is built, as SD-031 6.1 tried the role statements. As the provisioning
+identity, in a job on a scratch project: install slice 1's key table and functions with a fabricated key;
+then check that the platform accepts `SECURITY DEFINER` functions in `plpgsql` with a fixed `search_path`;
+which roles the platform's event triggers grant on the key table, and whether the installer can revoke
+them; that the runtime login, the person role and the batch role cannot read the key; that the person role
+can read its own backend's `virtualxid` lock in `pg_locks`; that the fixed examples verify and every bad
+value is refused; and that a rule calling the functions keeps one verification per query. Nothing is run on
+a workspace until the owner answers question 6. It answers UMF's question about managed services early,
+and its findings go into slice 1 here and UMF's slice 2.
 
 Slices 1 to 6 meet section 1 for models without group rules. Slice 7 is needed only by an application
 whose rules name a group.
@@ -205,5 +232,5 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
    hides the key but still signs whatever the host asks.
 5. **Will the owner tag a UMF release after UMF's slice 4, and a Weft release for slice 7?** Batten cannot
    use unreleased UMF. Recommended: one UMF release after slice 4, a pre-release tag being enough.
-6. **May slice 6 run on the dev workspace?** Recommended: yes, on a scratch Lakebase project, as SD-031 6.1
-   did.
+6. **May the early check (5.1) and slice 6 run on the dev workspace?** Recommended: yes, on a scratch
+   Lakebase project, as SD-031 6.1 did.

@@ -395,4 +395,4 @@ Decided on 2026-12-21, replacing the pause above:
 - One shared database role with a signed person is resumed, and the owner accepts that the database then
   trusts the person the host signs instead of separating people by role. An installation chooses it at
   install; per-person installations and the operator's command stay. The design is
-  [SD-034](solution-designs/SD-034-a-person-added-while-the-host-runs.md); nothing is built.
+  [SD-035](solution-designs/SD-035-a-person-added-while-the-host-runs.md); nothing is built.

@@ -26,7 +26,7 @@ ddx:
 [SD-022](SD-022-a-persons-groups-on-the-databricks-host.md): for now the operator adds a person to an
 application with UMF tables with one small command, and a group admits only people the operator has
 added. One shared database role with a signed person was paused, and was resumed on 2026-12-21 for
-installations that choose it ([SD-034](SD-034-a-person-added-while-the-host-runs.md)); this command stays
+installations that choose it ([SD-035](SD-035-a-person-added-while-the-host-runs.md)); this command stays
 for per-person installations. Spare roles
 ([SD-031](SD-031-people-added-after-a-table-install.md)) are rejected. Batten is read at `9b357310`, and UMF
 at the pinned `umf-v0.10.21`. It covers the UMF-tables part of R11 in the

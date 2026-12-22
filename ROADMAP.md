@@ -96,7 +96,7 @@ designed but not built. Nothing here is a claim about the current release.
   groups, and adding people on the local development host, whose people are fixed at `init`. Spare roles
   ([SD-031](docs/helix/02-design/solution-designs/SD-031-people-added-after-a-table-install.md)) are
   rejected. One shared database role with a signed person, which needs neither, is designed in
-  [SD-034](docs/helix/02-design/solution-designs/SD-034-a-person-added-while-the-host-runs.md) and not
+  [SD-035](docs/helix/02-design/solution-designs/SD-035-a-person-added-while-the-host-runs.md) and not
   built; it waits for UMF's slices 2 to 4 and a UMF release.
 - **An identity directory, remaining work.** `batten.directory` ships a read-only port for the current
   person, other people and groups, an in-memory provider that the local host fills from its own people
