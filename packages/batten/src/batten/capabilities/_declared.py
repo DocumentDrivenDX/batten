@@ -387,7 +387,8 @@ def permission_drafts(
     browser_hosts: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[Draft, ...]:
     """The permissions a manifest's capability settings ask for; submit them to the ledger.
-    Pass `browser_hosts` when the operator's browser binding is available."""
+    An external host caller that holds the operator's browser binding passes `browser_hosts`;
+    a caller without one submits browser requests that name no hosts."""
     return drafts_from(parse_declared(settings), browser_hosts)
 
 
