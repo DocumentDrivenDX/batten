@@ -40,7 +40,7 @@ class ReadOnlyStore:
     )
 
     async def aclose(self) -> None:
-        return None  # the scope that opened the store closes it when the hook ends
+        return None
 
 
 class ReadContext:

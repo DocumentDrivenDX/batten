@@ -1,4 +1,3 @@
-// A read that tries to write: it returns the code its store refused with.
 export default async function hook(call, context) {
   try {
     await context.storage("definitions").write(`apps/${call.inputs.app}.json`, "{}");

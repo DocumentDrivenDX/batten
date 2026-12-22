@@ -56,9 +56,7 @@ def _gates_network() -> bool:
         return False
 
 
-UNGATED = (
-    not _gates_network()
-)  # Node before 25: tests opt in, as local development does
+UNGATED = not _gates_network()
 
 
 def settings(reads: object) -> bytes:
@@ -184,7 +182,7 @@ async def test_a_read_hook_answers_with_a_definition_it_reads_from_storage(
         assert outcome.result == {"definition": DEFINITION}
         missing = await app.call("ana", "open_app", {"app": "app.other"}, None)
         assert (missing.status, missing.code) == ("invalid", "unknown_app")
-        assert app.worker.calls == ["save"]  # the read never reached the worker
+        assert app.worker.calls == ["save"]
         frames = app.audit("open_app")
         assert frames and all(frame["mutation"] is False for frame in frames)
         assert [f["status"] for f in frames] == [

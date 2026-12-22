@@ -1,4 +1,3 @@
-// Answers a read: the definition stored for the app the caller names. It never proceeds.
 export default async function hook(call, context) {
   let found;
   try {

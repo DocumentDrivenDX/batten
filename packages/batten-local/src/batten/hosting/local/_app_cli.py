@@ -139,7 +139,6 @@ def _prepared(
     command = PreparedCommand(_digest(files["manifest.json"]), value)
     extras = BundleCapabilities.read(files, pins)
     extras.check_reads(operations)
-    # A read names the roles that may call it, as an action does; ids never collide.
     return artifact, command, title, extras, {**action_grants(doc), **extras.reads}
 
 

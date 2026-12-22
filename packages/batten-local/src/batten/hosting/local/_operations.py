@@ -9,7 +9,6 @@ from batten.contracts import Operation, attribute_slots
 from ._grants import _roles
 
 Slots = Mapping[str, tuple[tuple[str, str], ...]]
-# A read a hook answers, by operation id: the roles that may call it.
 Reads = Mapping[str, frozenset[str]]
 
 
