@@ -52,7 +52,7 @@ class Operation:
     attributes: tuple[tuple[str, str], ...] = ()
     timeout_seconds: float | None = None  # capped by HostConfig.max_operation_seconds
     resource: Resource | None = None  # what the caller must be entitled to
-    person_only: bool = False  # needs a passkey assertion for the call (CONTRACT-037)
+    person_only: bool = False
 
     def __post_init__(self) -> None:
         check_slots(self.attributes)
