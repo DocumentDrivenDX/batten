@@ -183,12 +183,13 @@ The person opens the link, signed in as the host requires (5.4). The host then, 
 
 1. finds the invitation and checks the secret; a wrong secret looks like no invitation;
 2. refuses a person the roster or an admitting group admits (5.6);
-3. refuses another platform user id on a subject that already has admissions;
+3. refuses a subject that was ever admitted with another platform user id, removed admissions included;
 4. if this person already joined by this invitation and was not removed, lets them in again; if they were
    removed, refuses;
 5. checks revocation, expiry, the address (compared after lowercasing the whole address) and the remaining uses;
 6. checks the given fields against the declared ones;
-7. records the admission, with the person's permanent id: the one from their earlier admissions, or a new one.
+7. records the admission, with the person's permanent id: the one of their user id's earlier admissions, or a new
+   one.
 
 Then it writes the required audit row `identity:admitted` with the invitation id and the role. If that row cannot be
 written, the person is refused. After that the host runs the application's declared `joined` hook as the batch
@@ -223,11 +224,15 @@ an audit row.
 ### 5.4 Who the person is
 
 The store never decides who somebody is. The host gives it a subject, the platform's stable user id and the address
-the sign-in vouched for, and the store keys admissions by them. Then:
+the sign-in vouched for. Then:
 
-- **The permanent id** of an invited person is `invited:<32 hex>`, made at their first admission and carried by every
-  later one. It is the id the host signs for them in the shared database role (SD-035), and the subject of their
-  `owner` rows.
+- **The permanent id** of an invited person is `invited:<32 hex>`, random, made at their first admission and carried
+  by every later one. It is the id the host signs for them in the shared database role (SD-035), and the subject of
+  their `owner` rows.
+- **The permanent id follows the platform's user id, not the subject or the address.** The same user id under a new
+  subject, for example after a change of address, is the same person and keeps the id. A subject once admitted with
+  one user id is refused for any other (`mismatch`), even after removal, so a new holder of an address never gets
+  the old holder's id or rows. The store looks admissions up by user id and removes by permanent id.
 - **On a Databricks App** the subject is `user:<email>` and the user id is `X-Forwarded-User`. Whether that is a
   stable id of the form the pin holds for an account user with no workspace access, and whether a guest's forwarded
   email equals the invited address, is not known; slice 3a checks both before the door is built.
@@ -254,7 +259,9 @@ The doors are asked in order: the roster, the admitting groups, then invitations
 - **An invited person who later comes onto the roster or into an admitting group** would otherwise get their
   workspace user id, and lose the rows they own under their invited id. As proposed (question 4), the host does not
   start while a roster login has live invited admissions, and the group door refuses such a person
-  (`invited_person`), until the operator removes those admissions.
+  (`invited_person`), until the operator removes those admissions. That refusal is the group door's only: the
+  person stays admitted by their invitations, with their invited id and roles, as if they were in no admitting
+  group.
 - **Somebody else** with live admissions is admitted with the union of their admissions' roles. Roles are global in
   `Identity.check`; "only the invited role on the invited resource" is kept by the allow rows the `joined` hook
   writes for each scope.
