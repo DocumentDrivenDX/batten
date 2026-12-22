@@ -12,6 +12,7 @@ from batten.permissions import (
     PermissionsError,
     Policy,
     Rule,
+    holds,
     narrows,
 )
 from batten.permissions.sqlite import SqliteEventStore
@@ -156,6 +157,39 @@ async def test_nobody_approves_their_own_request_or_outside_their_role():
             table.id, "deny", other, decision_id="e", expected_version=2
         )
     assert code(scoped) == "approval_insufficient"
+    assert await ledger.pending(OWNER) == ()
+
+
+async def test_an_owner_role_stops_at_its_own_key_boundary():
+    ledger, _ = build()
+    (table, child, sibling) = await submit(
+        ledger,
+        [
+            Draft("governed/table/orders", {"columns": ["id"]}, True, "data"),
+            Draft("governed/table/orders/x", {}, False, "data"),
+            Draft("governed/table/orders_archive", {}, False, "data"),
+        ],
+        requested_by="mallory",
+    )
+    assert (
+        await ledger.decide(
+            table.id, "approve", OWNER, decision_id="t", expected_version=1
+        )
+        == "approved"
+    )
+    assert (
+        await ledger.decide(
+            child.id, "approve", OWNER, decision_id="c", expected_version=1
+        )
+        == "approved"
+    )
+    rule = Policy().rule("data")
+    assert holds(OWNER, sibling, rule) is None
+    with pytest.raises(PermissionsError) as refused:
+        await ledger.decide(
+            sibling.id, "approve", OWNER, decision_id="s", expected_version=1
+        )
+    assert code(refused) == "approval_insufficient"
     assert await ledger.pending(OWNER) == ()
 
 
