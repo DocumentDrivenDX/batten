@@ -193,6 +193,22 @@ value is refused; and that a rule calling the functions keeps one verification p
 it on the dev workspace on 2026-12-21 (question 6), on one scratch project that is deleted afterwards. It answers UMF's question about managed services early,
 and its findings go into slice 1 here and UMF's slice 2.
 
+**It ran on 2026-12-22**, on a scratch project with PostgreSQL 18.7, as one job, with the key table, the
+functions and one table of a small model compiled by UMF's slice 2 draft; the project was deleted and
+purged afterwards. What held: every statement installed, `SECURITY DEFINER` functions in `sql` and
+`plpgsql` with a fixed `search_path` included; the platform's event trigger granted on the data table and
+the installer's revoke left the key table with the owner's rights only; the runtime login could switch to
+the person and batch roles only, and neither it nor they could read the key; the six fixed examples
+verified; the person role read its own `virtualxid` lock; a person saw only their own rows and could not
+insert one for another; no value, a forged value and a batch value as a person saw nothing; a person's
+transaction switched to the batch role saw nothing; a signed batch identity saw every row; the rule
+verified once per query; a bad value raised `28000` from the session function. Statement logging is off
+on the platform (`log_statement` none, no duration logging, no parameters on error) and the provisioning
+identity may not change it, so it can neither turn it off nor on; the server log could not be read. **What
+did not hold as written:** the platform's role `databricks_superuser`, which is not a PostgreSQL
+superuser, can still reach the key. On Lakebase the operator therefore names it in UMF's
+`identityKeyReaders`, or the installation is refused as `identity-key-exposed`.
+
 Slices 1 to 6 meet section 1 for models without group rules. Slice 7 is needed only by an application
 whose rules name a group.
 
