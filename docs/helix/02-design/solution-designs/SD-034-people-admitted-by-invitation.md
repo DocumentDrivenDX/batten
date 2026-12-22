@@ -111,6 +111,21 @@ So, on a Databricks App:
 | Members who join by an emailed link | The link admits; it does not sign anybody in. Each member must also be a guest first. For a large or open membership that is the real cost, and batten cannot remove it |
 | People from a client's own identity provider | Met only if the account's identity provider federates with the client's, as guests or across tenants. Batten registers nothing |
 
+**What a guest can sign in with.** The owner requires that guests can use personal Microsoft accounts or similar.
+From the Entra documentation, read on 2026-12-22, a guest of a workforce tenant can redeem and sign in with:
+
+| Identity | In Entra | In Databricks |
+| --- | --- | --- |
+| A work account in another Entra tenant | On by default ([identity providers](https://learn.microsoft.com/en-us/entra/external-id/identity-providers)) | Guests are accepted and provisioned just in time; the username is the guest's email ([automatic identity management](https://learn.microsoft.com/en-us/azure/databricks/admin/users-groups/automatic-identity-management)). Not tried |
+| A personal Microsoft account (outlook.com, live.com, or a work address registered as one) | On by default, "No further configuration is needed" ([Microsoft account](https://learn.microsoft.com/en-us/entra/external-id/microsoft-account)) | Nothing documented against it. Not tried |
+| An emailed one-time passcode | On by default ([one-time passcode](https://learn.microsoft.com/en-us/entra/external-id/one-time-passcode)); codes last 30 minutes, sessions 24 hours | Nothing documented against it. Not tried |
+| A Gmail account | Needs an administrator to set up Google federation ([Google](https://learn.microsoft.com/en-us/entra/external-id/google-federation)) | Not tried |
+| Another directory by SAML or WS-Fed | Needs an administrator to set up federation per domain ([SAML/WS-Fed](https://learn.microsoft.com/en-us/entra/external-id/direct-federation)) | Not tried |
+| Facebook | Not for redeeming invitations | — |
+
+Databricks documents no limit for any of these guest kinds, and says nothing about Apps and guests. Whether each
+reaches an App, and what it forwards, is what slice 3a finds out.
+
 ### 2.2 (b) The fallback: a host outside Databricks Apps
 
 Only if (a) proves impossible. A separate study describes running the application's batten host on a container
@@ -126,6 +141,27 @@ On such a host the identity provider sends any emailed passcode, and a client's 
 federated in the external tenant. Batten builds no emailed link of its own. What this design adds there is the
 invitation on top of the verified sign-in: it is the same as on Databricks except for who the person is when they
 arrive (5.4).
+
+### 2.3 Pages for people who are not signed in
+
+The owner decided that the pages for people who are not signed in stay on Cloudflare: the public site and the
+invitation landing page. Only signed-in traffic reaches the Databricks App. An invitation link works across the
+split like this:
+
+1. The invitation email links to the landing page on the public site, with the link token in the fragment:
+   `<public site>/join#<id>.<secret>`. A browser never sends a fragment to a server, so the secret is in no
+   Cloudflare log.
+2. The landing page is static. It explains what happens next (sign in through the firm's sign-in, as a guest if
+   they are not a member) and its button opens the App at `<app origin>/_batten/join#<id>.<secret>`, copying the
+   fragment in the browser.
+3. The Apps proxy signs the person in, through guest redemption the first time. The fragment survives the
+   redirects in the browser and never reaches the proxy or its access logs.
+4. The App's join page, served to the signed-in person, reads the fragment and posts it to the join route, which
+   does 5.2. Then the page drops the fragment from the address bar.
+
+So the secret never appears in a URL that a server sees, on either side. The landing page needs no batten code,
+and Cloudflare learns nothing but that the page was opened. Before the person can sign in, the firm's tenant must
+have them as a guest; whether Entra's own invitation, or a sign-up flow, does that is not batten's (2.1).
 
 ## 3. What exists today
 
@@ -176,7 +212,8 @@ An invitation is a host record, not an application record:
 | `expires_at` | Required. At most the operator's ceiling |
 | `revoked_at` | Set by revocation, never cleared |
 
-The link is `<app origin>/_batten/join/<id>.<secret>`. The secret is compared in constant time against its hash.
+The link carries `<id>.<secret>` in a URL fragment only, so no server logs the secret (2.3). The secret is compared
+in constant time against its hash.
 
 ### 5.2 Joining
 
@@ -376,7 +413,7 @@ Working days for one engineer, including tests and review rounds.
 | 1 | This record | both | — | 1 |
 | 2 | Invitation rules and store port, portable, with an in-memory store and a conformance suite (#234) | both | — | 3 |
 | 3 | The PostgreSQL store in the stores binding; the App's login cannot delete or clear | both | 2 | 2 |
-| 3a | A half-day probe on the dev workspace with a guest of the identity provider: the forwarded id and email, whether `Me` answers, the `CAN USE` setting | (a) | a test guest and account user | 1 |
+| 3a | A probe on the dev workspace with one test guest of each kind in 2.1 (personal Microsoft account, one-time passcode, another Entra tenant; Gmail if Google federation is set up): redemption, first visit to an App shared with all account users, the forwarded email and id, whether `Me` answers, the consent screen, and the fragment surviving sign-in | (a) | test guests from the owner or an administrator | 1.5 |
 | 4 | Declarations and `context.invitations`: `invitable`, `joinFields`, the `joined` hook, `access.invitations`, audit rows, contract text | both | 2 | 5 |
 | 4b | Merging (5.11): the link table, lookup by user id then email, the refusals, `identity:merged`, and shared-link email verification if question 6 is answered yes | both | 3, 4, questions 5 to 7 | 4 |
 | 5a | The invited door on the Databricks host: the join route, the gate, `still_admitted`, `context.person` | (a) | 3, 3a, 4, 4b | 4 |
@@ -389,10 +426,10 @@ Working days for one engineer, including tests and review rounds.
 | Total | Days | With 20 percent |
 | --- | --- | --- |
 | Common (1, 2, 3, 4, 4b, 6, 7, 8) | 22 | 26 |
-| Way (a) adds 3a, 5a, 9 | 7 | 8 |
+| Way (a) adds 3a, 5a, 9 | 7.5 | 9 |
 | Way (b) adds 5b | 3 | 4 |
 
-So about **34 days for the design, (a)**. The fallback (b) instead of (a) would be 30, or 38 if both were built.
+So about **35 days for the design, (a)**. The fallback (b) instead of (a) would be 30, or 38 if both were built.
 **Not included:** the shared role (SD-035) that slice 8 and any use with UMF tables wait for; and, for the fallback,
 the host outside Apps and its sign-in verifier, which are separate requests and larger than this design. Slice 5b is
 built only if the fallback is taken. Slices 2 and 3 need no owner answer.
