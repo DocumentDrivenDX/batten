@@ -7,8 +7,8 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 
 from batten.jobs import ScheduleSpec
-from batten.network.egress import Permit
-from batten.permissions import GrantSet, Ledger, LiveGrants, PermissionsError
+from batten.network.egress import Permit, PublicPermit
+from batten.permissions import GrantSet, Item, Ledger, LiveGrants, PermissionsError
 
 from ._authority import PermissionGate, ScopeGate
 from ._bindings import EgressBinding
@@ -145,6 +145,9 @@ class PermissionGuard:
                 return False
         return True
 
+    async def public(self, connection: str) -> bool:
+        return await self._live.allowed(f"egress/public/{connection}")
+
 
 def _guarded_key(parts: list[str]) -> str | None:
     if len(parts) <= 2:
@@ -162,6 +165,20 @@ def _agent_key(parts: list[str]) -> str | None:
     if len(parts) == 4 and parts[1] == "tool":
         return f"agent/tool/{parts[2]}/{parts[3]}"
     return None
+
+
+def _public(approved: Mapping[str, Item], declared: Declared) -> dict[str, int]:
+    """Each approved public-fetch connection and its rate: the approved `per_minute`, which
+    an approver may lower, or what was asked for."""
+    found: dict[str, int] = {}
+    for spec in declared.connections:
+        item = approved.get(f"egress/public/{spec.id}")
+        if spec.host is not None or item is None:
+            continue
+        rate = item.params.get("per_minute", spec.public_per_minute)
+        if isinstance(rate, int) and not isinstance(rate, bool) and rate > 0:
+            found[spec.id] = rate
+    return found
 
 
 def _paired(keys: Iterable[str], prefix: str) -> dict[str, frozenset[str]]:
@@ -206,6 +223,11 @@ class PermissionRuntime:
         return None if self._guard is None else self._guard.egress
 
     @property
+    def public_permit(self) -> PublicPermit | None:
+        """Asked before every public fetch; None when no ledger is bound."""
+        return None if self._guard is None else self._guard.public
+
+    @property
     def operation_guard(self) -> Callable[[str], Awaitable[bool]] | None:
         """Asks the ledger whether an operation name may run; None when no ledger is bound."""
         return None if self._guard is None else self._guard.allowed
@@ -225,8 +247,9 @@ class PermissionRuntime:
     def egress(
         self, binding: EgressBinding | None, declared: Declared
     ) -> EgressBinding | None:
-        """Hosts, and the hosts each secret and each person's token may go to, come from
-        approved grants, never from the binding."""
+        """Hosts, the hosts each secret and each person's token may go to, and the
+        public-fetch connection with its rate, come from approved grants, never from the
+        binding."""
         grants = self._binding.grants if self._binding else None
         if grants is None or binding is None:
             return binding
@@ -235,6 +258,8 @@ class PermissionRuntime:
             k.split("/", 2)[2] for k in approved if k.startswith("egress/host/")
         )
         for spec in declared.connections:
+            if spec.host is None:
+                continue
             item = approved.get(f"egress/host/{spec.host}")
             allowed = item.params.get("methods") if item else None
             if isinstance(allowed, list) and not spec.methods <= set(map(str, allowed)):
@@ -244,6 +269,7 @@ class PermissionRuntime:
             approved_hosts=hosts,
             secret_hosts=_paired(approved, "secrets/send/"),
             person_hosts=_paired(approved, "egress/person/"),
+            public_fetch=_public(approved, declared),
         )
         return replace(binding, caps=caps)
 

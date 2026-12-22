@@ -16,7 +16,7 @@ from batten.graph import Graph, GraphError, GraphSpec, create_graph
 from batten.messaging import Messaging, MessagingError, Requirement, create_messaging
 from batten.model import AliasSpec, ModelError, Models, create_models
 from batten.network.egress import Authority as EgressAuthority
-from batten.network.egress import ConnectionSpec, Egress, Permit, create_egress
+from batten.network.egress import ConnectionSpec, Egress, create_egress
 from batten.notify import ChannelSpec, Notifications, NotifyError, create_notify
 from batten.realtime import ChannelSpec as RealtimeSpec
 from batten.realtime import Realtime, RealtimeError, create_realtime
@@ -34,6 +34,7 @@ from ._bindings import (
     RealtimeBindingConfig,
     VectorBindingConfig,
 )
+from ._permissions import PermissionRuntime
 
 UNAVAILABLE = "capability_unavailable"
 
@@ -44,10 +45,11 @@ def egress(
     secrets: Secrets | None,
     authority: EgressAuthority | None,
     gate: Callable[[], bool],
-    permit: Permit | None,
+    rules: PermissionRuntime,
     actor: Actor | None,
 ) -> Egress:
-    """`actor` is whose token a connection may carry; None at admission, when nobody asks."""
+    """`actor` is whose token a connection may carry; None at admission, when nobody asks.
+    `rules` asks the ledger, when one is bound, before every request and every fetch."""
     if binding is None:
         return Egress({})
     tokens = binding.person
@@ -64,8 +66,10 @@ def egress(
         secrets,
         authority,
         gate,
-        permit,
+        rules.egress_permit,
         None if tokens is None else person,
+        rules.public_permit,
+        binding.rates,
     )
 
 
