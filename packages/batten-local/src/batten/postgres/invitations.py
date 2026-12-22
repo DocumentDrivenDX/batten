@@ -5,7 +5,11 @@ A join is decided by `batten.invitations.decide` inside one transaction that hol
 application's join lock, so two joins never both take the last use and one user id never gets two
 permanent ids. That transaction is always READ COMMITTED, whatever the database's default: each
 statement after the lock then sees every join committed before it. Under a snapshot taken before
-the lock, as repeatable read takes it, the lock would protect nothing. The runtime role can insert rows and set a revocation or a removal once; it cannot
+the lock, as repeatable read takes it, the lock would protect nothing. The join's record is
+written before COMMIT, so a record that fails rolls the admission back; such a join is not
+retried, so the record is not written twice. A record kept on this source is written on the
+join's own transaction (`ConnectionSource.sharing`), so a join holding the lock never waits
+for a second connection from the pool. The runtime role can insert rows and set a revocation or a removal once; it cannot
 delete a row or change anything else."""
 
 from __future__ import annotations
@@ -211,9 +215,12 @@ class PostgresInvitations:
                         a.removed_at,
                     ),
                 )
+            if join.recorded is not None:
+                with self._source.sharing(cur):
+                    await join.recorded(joined)
             return joined
 
-        return await self._source.run(work)
+        return await self._source.run(work, retry=join.recorded is None)
 
     async def revoke(self, id: str, at: datetime) -> Invitation:
         async def work(cur: AsyncCursor[Any]) -> Invitation:

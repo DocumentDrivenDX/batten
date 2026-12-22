@@ -1140,6 +1140,7 @@
     "mint_person_id",
     "parse_token",
     "plan",
+    "secret_matches",
     "Allowance",
     "Declaration",
     "INVITE",

@@ -53,7 +53,11 @@ def principals(
     env: dict[str, Any], declared: Set[str], *, admitting: bool = False
 ) -> dict[str, dict[str, Any]]:
     """The roster. With `admitting`, a group admits people too, so it may be empty."""
-    access = object_fields(env["access"], "use manage", "access policy")
+    given = env["access"]
+    invited = (
+        " invitations" if isinstance(given, dict) and "invitations" in given else ""
+    )
+    access = object_fields(given, "use manage" + invited, "access policy")
     entries = access["use"]
     if (
         access["manage"] != []

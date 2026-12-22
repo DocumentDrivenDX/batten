@@ -123,6 +123,8 @@ ROOTS = {
         "postgres.settings",
         "postgres.audit",
         "postgres.identity",
+        "postgres.invitations",
+        "invitations",
         "postgres.model",
         "postgres.transfers",
         "postgres.messaging",

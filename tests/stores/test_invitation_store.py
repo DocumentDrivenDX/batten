@@ -21,6 +21,8 @@ from batten.invitations import (
     plan,
 )
 from batten.postgres import ConnectionSource, SourceSettings
+from batten.postgres.audit import COMPONENT as AUDIT
+from batten.postgres.audit import PostgresAudit
 from batten.postgres.identity import COMPONENT
 from batten.postgres.invitations import PostgresInvitations
 from pgsupport import LOGIN, SCHEMA, PgServer, q
@@ -240,3 +242,48 @@ async def test_a_fresh_row_takes_only_its_stamp_and_only_a_value(
         db.execute(q(f"SET ROLE {SCHEMA}_runtime"))
         db.execute(q(f"UPDATE {SCHEMA}.invitations SET revoked_at = now()"))
         db.execute(q(f"UPDATE {SCHEMA}.invitation_admissions SET removed_at = now()"))
+
+
+@pytest.mark.parametrize("pool", [1, 3])
+async def test_joins_recorded_in_the_audit_never_wait_for_a_second_connection(
+    pg_server: PgServer, new_database, pool: int
+) -> None:
+    """More joins than connections, each writing its record to the audit table on the same
+    source: every one is admitted and recorded, none waits on the pool it holds."""
+    conninfo = pg_server.conninfo(LOGIN, new_database(True))
+    settings = SourceSettings(conninfo, SCHEMA, max_size=pool, acquire_timeout_s=5.0)
+    source = ConnectionSource(settings)
+    try:
+        await source.prepare([COMPONENT, AUDIT])
+        store, audit = PostgresInvitations(source, "app"), PostgresAudit(source, "app")
+        count = 4 * pool + 4
+        made = shared(count)
+        await store.add(made.invitation)
+
+        async def record(joined: Joined) -> None:
+            await audit.append({
+                "actor": joined.admission.subject,
+                "operation": "identity:admitted",
+                "invocation": joined.admission.user_id,
+                "status": f"ok person={joined.admission.person_id}",
+                "mutation": True,
+            })
+
+        joins = [
+            store.join(Join(made.token, person(n), NOW, recorded=record))
+            for n in range(count)
+        ]
+        results = await asyncio.wait_for(asyncio.gather(*joins), timeout=30)
+        assert all(r.new for r in results)
+
+        async def rows(cur):
+            await cur.execute(
+                q(
+                    f"SELECT count(*) FROM {SCHEMA}.audit_events WHERE application = 'app'"
+                )
+            )
+            return (await cur.fetchone())[0]
+
+        assert await source.run(rows) == count
+    finally:
+        await source.aclose()

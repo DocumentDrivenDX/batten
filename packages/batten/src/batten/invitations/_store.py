@@ -23,7 +23,8 @@ class Store(Protocol):
 
     async def join(self, join: Join) -> Joined:
         """Decide `join` with `decide` and record a new admission, as one step: two joins of an
-        invitation with one use left never both succeed."""
+        invitation with one use left never both succeed. A join that `decide` lets in, new or
+        not, is given to `join.recorded` within that step, and is not kept when it raises."""
         ...
 
     async def revoke(self, id: str, at: datetime) -> Invitation:

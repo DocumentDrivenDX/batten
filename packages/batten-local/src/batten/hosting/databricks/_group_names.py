@@ -97,10 +97,15 @@ def without_reads(
     return {s: {**e, "attributes": {"groups": []}} for s, e in people.items()}
 
 
-class _Guests(Protocol):
+class _Held(Protocol):
     def entry(self, subject: str) -> dict[str, Any] | None: ...
 
     def subjects(self) -> list[str]: ...
+
+
+class _Invited(Protocol):
+    @property
+    def held(self) -> _Held: ...
 
 
 class _Identities(Protocol):
@@ -110,32 +115,43 @@ class _Identities(Protocol):
     def people(self) -> Mapping[str, Mapping[str, object]]: ...
 
     @property
-    def guests(self) -> _Guests: ...
+    def guests(self) -> _Held: ...
+
+    @property
+    def invited(self) -> _Invited | None: ...
 
     def effective(self, subject: str, entry: Mapping[str, Any]) -> dict[str, Any]: ...
 
 
+def _subjects(found: _Identities) -> list[str]:
+    invited = [] if found.invited is None else found.invited.held.subjects()
+    return [*found.people, *found.guests.subjects(), *invited]
+
+
 class EffectivePeople(Mapping[str, dict[str, Any]]):
     """A read-only view of the roster whose entries carry effective roles, and of the people a
-    group admitted. With `groupNames`, each entry also carries `attributes.groups`."""
+    group or an invitation admitted. With `groupNames`, each entry also carries `attributes.groups`."""
 
     def __init__(self, identities: _Identities) -> None:
         self._identities = identities
 
     def __getitem__(self, subject: str) -> dict[str, Any]:
         found = self._identities
-        entry = found.people.get(subject) or found.guests.entry(subject)
+        invited = found.invited
+        entry = (
+            found.people.get(subject)
+            or found.guests.entry(subject)
+            or (invited.held.entry(subject) if invited is not None else None)
+        )
         if entry is None:
             raise KeyError(subject)
         return found.effective(subject, entry)
 
     def __iter__(self) -> Iterator[str]:
-        found = self._identities
-        return iter([*found.people, *found.guests.subjects()])
+        return iter(_subjects(self._identities))
 
     def __len__(self) -> int:
-        found = self._identities
-        return len(found.people) + len(found.guests.subjects())
+        return len(_subjects(self._identities))
 
 
 __all__ = [

@@ -368,7 +368,8 @@ operations invite people into a role on one resource. The resource is checked he
 `list` and `remove` ask it before anything is read or written. `revoke` must first read the
 invitation to learn its scope, then asks it before anything is written; an id that does not exist
 and one whose scope the caller may not invite to are both `invitation_unknown`, so the answer does
-not say which invitations exist. A batch actor is allowed, as everywhere in this contract.
+not say which invitations exist; the audit row keeps the real reason, `not_entitled` or `excluded`.
+A batch actor is allowed, as everywhere in this contract.
 
 Only the person themself creates an invitation: a batch actor, a service and a person actor with a
 delegation (an agent acting for them) are refused `permission_denied`, because an invitation lets
@@ -392,12 +393,11 @@ invitations: {
 
 - Every role and inviter is a role of the release, every scope is a declared `kinds[].id`, and
   `actions` includes `invite`. `check_release` in `batten.invitations` refuses anything else with
-  `invalid_declaration`. No host serves invitations yet; calling it at start is a requirement of
-  SD-034 slice 5a, the first host that binds `context.invitations`.
+  `invalid_declaration`. The Databricks host calls it at start and does not start on a refusal
+  (CONTRACT-001); it is the only host that binds `context.invitations`.
 - `joined` names a mutation with no `resource` that is not person-only. After a person joins, the
-  host runs it as the batch actor, with the person, role, scope and fields, and it writes the allow
-  row that admits them to the resource. That run belongs to the host's join route, which is not
-  built yet.
+  host runs it as the batch actor, with `person` (the permanent id), `role`, `scope_kind`,
+  `scope_id` and `fields`, and it writes the allow row that admits them to the resource.
 - The operator allows invitations per deployment (`access.invitations`,
   `{"enabled": true, "maxLifetimeDays": 1..365, "maxUses": 1..10000}`, read by
   `parse_allowance`). Without it every call is refused `not_enabled`.

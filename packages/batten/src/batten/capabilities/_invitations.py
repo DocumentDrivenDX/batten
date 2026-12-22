@@ -184,6 +184,14 @@ class _Authority(ScopeAuthority):
         await super().observe(operation, f"{outcome} {self._about}", mutation)
 
 
+class _Masked(InvitationError):
+    """`invitation_unknown` to the caller, with the real reason kept for the audit row."""
+
+    def __init__(self, real: str) -> None:
+        super().__init__("invitation_unknown")
+        self.real = real
+
+
 def _said(value: object) -> str:
     """A value the caller gave, safe in one audit field whatever it holds."""
     if not isinstance(value, str) or not 0 < len(value) <= MAX_TEXT_BYTES:
@@ -238,6 +246,8 @@ class _Client:
             return result
 
         def outcome(error: BaseException | None) -> str:
+            if isinstance(error, _Masked):
+                return error.real
             return outcome_of(error) if error or not found else f"ok {said(found[0])}"
 
         wiring = self._wiring
@@ -320,7 +330,7 @@ class _Client:
                 await self._entitled(found.scope)
             except InvitationError as error:
                 if error.code in {"not_entitled", "excluded"}:
-                    raise InvitationError("invitation_unknown") from None
+                    raise _Masked(error.code) from None
                 raise
             return _view(await binding.store.revoke(found.id, binding.clock()))
 

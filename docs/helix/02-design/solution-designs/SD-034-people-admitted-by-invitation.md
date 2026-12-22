@@ -31,7 +31,10 @@ ddx:
 # SD-034: People who are not workspace users, admitted by invitation
 
 **Status**: Proposed. Slice 2 is in [#234](https://github.com/DocumentDrivenDX/batten/pull/234) and slice 3,
-the PostgreSQL store, in [#237](https://github.com/DocumentDrivenDX/batten/pull/237). The rest is not built. The owner decided on 2026-12-21 to host on Databricks Apps until that proves impossible, with
+the PostgreSQL store, in [#237](https://github.com/DocumentDrivenDX/batten/pull/237). Slice 4, the declaration
+and `context.invitations`, is in [#246](https://github.com/DocumentDrivenDX/batten/pull/246), and slice 5a, the
+invited door on the Databricks host, is described in CONTRACT-001. Slices 3a and 4b, and so the merge of 5.11 and
+whether the fragment survives a first sign-in, are not built. The owner decided on 2026-12-21 to host on Databricks Apps until that proves impossible, with
 outside people as guests of the account's identity provider. So:
 
 - **(a) A Databricks App is the design.** The platform signs everybody in, and outside people are users of the
