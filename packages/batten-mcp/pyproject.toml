@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "novirhyza-batten-mcp"
-version = "0.1.0a4"
+version = "0.1.0a5"
 description = "Batten MCP server: declared operations as MCP tools for an agent acting as the signed-in person"
 requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]
 authors = [{name = "Synaptiq"}]
-dependencies = ["novirhyza-batten==0.1.0a4", "mcp==2.4.0"]
+dependencies = ["novirhyza-batten==0.1.0a5", "mcp==2.4.0"]
 
 [project.urls]
 Repository = "https://github.com/DocumentDrivenDX/batten"

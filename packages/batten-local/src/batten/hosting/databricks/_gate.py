@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from ._join import JOIN_PATH, SCRIPT_PATH, join_response
 from .identity import TOKEN_HEADER, DatabricksPersonIdentities
 
 NO_STORE = {"cache-control": "no-store", "x-content-type-options": "nosniff"}
@@ -60,8 +61,12 @@ class RequestGate:
 
     An admitted request carries the person as `request.state.actor` and no longer carries the
     token header. The token is held for that person until the last part of the response is
-    handed over, or the client is seen to have left. Work after that does not have it.
-    A WebSocket is refused: nothing checks a message on one after it opens."""
+    handed over, or the client is seen to have left. Work after that does not have it. The
+    token of a person only an invitation admits is never held (SD-034 5.8).
+    A WebSocket is refused: nothing checks a message on one after it opens.
+
+    Where invitations admit people, `/_batten/join` and its script are answered here for a
+    forwarded person whom nothing admits yet (`_join.py`), and nothing else is."""
 
     def __init__(
         self,
@@ -128,6 +133,16 @@ class RequestGate:
                 MutableHeaders(scope=message).update(self._headers)
             await send(message)
 
+        if scope["path"] in {JOIN_PATH, SCRIPT_PATH} and self._identities.invited:
+            joined = await join_response(
+                Request(scope, receive),
+                self._identities,
+                self._hostname,
+                self._origin,
+                self.refuse,
+            )
+            await joined(scope, receive, sending)
+            return
         request = Request(scope)
         actor, reason = await self.refusal(request)
         if actor is None:
@@ -136,6 +151,9 @@ class RequestGate:
             return
         request.state.actor = actor
         token = self._identities.token_of(request)
+        door = self._identities.invited
+        if door is not None and door.only(self._identities, actor.subject):
+            token = None
         # Handlers and logs below this point never see the token header.
         kept = [
             (name, value)

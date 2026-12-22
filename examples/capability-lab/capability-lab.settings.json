@@ -343,6 +343,16 @@
         "png"
       ]
     },
+    "executables": {
+      "tools": [
+        {
+          "id": "word-count",
+          "args": [
+            "{tool}/count.js"
+          ]
+        }
+      ]
+    },
     "service_binding": {
       "consumer": "queue@1"
     },
@@ -389,6 +399,35 @@
         "groups",
         "members"
       ]
+    },
+    "invitations": {
+      "invitable": {
+        "reviewer": {
+          "inviters": [
+            "owner"
+          ],
+          "scopes": [
+            "report"
+          ],
+          "sharedLink": false
+        },
+        "reader": {
+          "inviters": [
+            "owner",
+            "reviewer"
+          ],
+          "scopes": [
+            "report"
+          ],
+          "sharedLink": true
+        }
+      },
+      "joinFields": {
+        "reviewer": [
+          "organization"
+        ]
+      },
+      "joined": "grant_invited"
     }
   }
 }

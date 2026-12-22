@@ -27,6 +27,17 @@ async def decide(
         return await host.entitlements.decide(actor, "change", kind, id)
 
 
+async def test_an_invited_person_is_decided_under_their_permanent_id() -> None:
+    """SD-034 5.4: rows for the sign-in subject no longer count, and an unknown id refuses."""
+    app = Application(row("invited:1", "item", "one"))
+    app.invited["ada"] = "invited:1"
+    assert (await decide(app)).reason == "allowed"
+    app.rows = [row("ada", "item", "one")]
+    assert (await decide(app)).reason == "not_entitled"
+    app.unknown.add("ada")
+    assert (await decide(app)).reason == "entitlement_unavailable"
+
+
 @pytest.mark.parametrize(
     ("rows", "reason"),
     [

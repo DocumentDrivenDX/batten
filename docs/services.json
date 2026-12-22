@@ -293,7 +293,8 @@
         "batten.hosting.databricks.identity",
         "batten.hosting.databricks.embedded",
         "batten.hosting.databricks.prepared",
-        "batten.hosting.databricks.approval"
+        "batten.hosting.databricks.approval",
+        "batten.hosting.invited"
       ],
       "summary": "The Databricks request gate resolves a forwarded person against the roster and declared grants. It can serve a prepared Batten Host, with its own verified identity service, over the shared operation transport. The installed host supplies the batch identity and request token vault. An application that owns the HTTP app can embed the host instead (`batten.hosting.databricks.embedded`). Operators can deploy the permission approval app separately and manage decisions with the permissions commands. A standalone deployment is described by a host descriptor (CONTRACT-004) whose `app-data` binding names consumer, requirement, provider, placement, ownership, resource and settings; The host admits the `app-data` data binding only with an exact provider and settings pair (`tests/local/test_databricks_relational.py`); other profile checks in `_deployment.py` are not tested individually. The Databricks providers themselves belong to their capabilities (object-storage, governed-data, scheduled-jobs, secrets, platform-assets, ai-model, the PostgreSQL stores), not to a separate `batten.databricks` module.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md",
@@ -418,8 +419,14 @@
         "tests/invitations"
       ],
       "gaps": [
-        "No host serves it yet: no join route, gate, audit rows or declarations; the design is SD-034 (proposed). The PostgreSQL store is batten.postgres.invitations",
-        "No contract text yet; CONTRACT-001 and CONTRACT-035 change with the slices that build the host part",
+        "Only the Databricks host serves it (the join route, the invited door and context.invitations, CONTRACT-001); the local host does not. The design is SD-034 (proposed). The release declaration, the operator allowance and context.invitations are in batten.invitations and batten.capabilities; the PostgreSQL store is batten.postgres.invitations",
+        "A roster person or a group-admitted person who opens an invitation is refused on_roster: merging (SD-034 5.11, slice 4b) is not built",
+        "Where a group admits people, a join needs a read of the person's groups with their own token; whether the workspace answers that read for a guest is not known (SD-034 slice 3a), and a join whose read fails is refused",
+        "Never run against a Databricks workspace: whether the link fragment survives a guest's first sign-in is not known (SD-034 slice 3a)",
+        "The join page asks for no fields, so a role that declares joinFields cannot be joined from it yet",
+        "Refused with UMF tables until the shared database role with a signed person is built (SD-034 5.9)",
+        "Reached from Python hooks only, not from TypeScript hooks",
+        "CONTRACT-035 covers inviting to a resource; CONTRACT-001 the invited door on Databricks",
         "No developer guide"
       ]
     },
@@ -1369,6 +1376,32 @@
       ]
     },
     {
+      "id": "pinned-executables",
+      "status": "designed",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An app runs an operator-pinned program that is not Python, such as a JavaScript tool under Bun, on a directory of its files and reads back the output and the files written. The client and its enforcement are built (module executables) and the local runner is built (module pinned); HostCapabilities admits and serves the capability when a host passes a binding, but neither host builds one yet, so the capability stays designed.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-040-pinned-executables.md",
+      "guide": "docs/helix/guide/developer/pinned-executables.md",
+      "tests": [],
+      "gaps": [
+        "No host builds a binding: the local host and the Databricks host refuse to start an application that declares a tool",
+        "No Databricks runner; whether an App allows the network isolation is unknown (CONTRACT-040 open question 3)",
+        "Reached from Python hooks only, not from TypeScript hooks"
+      ],
+      "interface": {
+        "id": "batten.executables",
+        "version": "1"
+      },
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/pinned-executables.schema.json",
+      "implemented_by": [
+        "executables",
+        "pinned"
+      ]
+    },
+    {
       "id": "browser",
       "status": "shipped",
       "kind": "module",
@@ -1407,6 +1440,46 @@
         "The local provider is qualified on macOS and, with supplied libraries, on x86-64 Ubuntu 22.04 in a Databricks App; only linux64 159.0.8154.59 is pinned in pins.json, so elsewhere an operator supplies the binary and its sha256",
         "Databricks serverless (aarch64): the Chrome for Testing arm64 build needs system libraries the node lacks. Run on the dev workspace on 2026-12-10 with scripts/workspace_browser.py (operator-run, serverless job; probes/browser_entry.py), Chrome for Testing 159.0.8154.59. First run, linux64 (x86-64) build: archive size, md5 and sha256 matched (asserted by the script) but the job died with `OSError: [Errno 8] Exec format error` (hand-observed from the job log): the serverless nodes are aarch64 (Ubuntu 24.04, kernel 6.6.162.1-1.azl3, uid 1007). That exposed a Batten bug, fixed: platform_key() returned linux64 on any Linux, and pins.json had no linux-arm64 key. Second run, linux-arm64 build (archive sha256 d5ab64c278bdc6902aa45101a5b35901436e6f1334c4792a5272a1f1976f1359): the archive checked out, but the browser did not start with or without its sandbox. Verbatim: `error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file: No such file or directory` (exit 127); missing: libatk-1.0.so.0, libXcomposite.so.1, libXdamage.so.1, libXfixes.so.3, libxkbcommon.so.0, libatspi.so.0. So the binding and the conformance catalogue never ran on the workspace. App run, first (2026-12-10, scripts/probes/browser_probe.py with the arm64 archive fetched by the App; a short-lived batten-test-browser-* App, since deleted): the App is x86_64 (Ubuntu 22.04.5, kernel 6.6.161.1-1.azl3, uid 1000), so the arm64 binary died with `[Errno 8] Exec format error` (hand-observed from the probe report). App runs, 2026-12-10 (scripts/workspace_browser.py --app-only with scripts/probes/browser_probe.py; short-lived batten-test-browser-* Apps, all deleted; Chrome for Testing 159.0.8154.59 linux64 and Ubuntu 22.04 .deb files fetched by the App). Earlier runs failed: with the first 17 files the browser did not start (`error while loading shared libraries: libnspr4.so`, exit 127; libasound2 and libdbus-1-3 had been replaced in the archive and answered 404, hand-observed); `ldd` named seven more missing libraries, and the first list had been built by a script that followed no dependencies. With the corrected list the binding built but qualification stopped at `redirect-to-internal: process group left behind`: the App's PID 1 (`lha-runtime`) does not reap orphans, and the qualification check counted dead zombies as live (Batten bug, fixed in qualify.py; also fixed: the start-up self-check did not pass `libraries`, so a binary that needs supplied libraries failed it with `unknown_source`). Final run, 19 .deb files (4,061,772 bytes) plus the zip: asserted by the script (RESULT lines and the exit code): archive size and md5 matched; every .deb matched its size and sha256 and unpacked; the extracted binary's sha256 b133931445d6038cf0a929f82b9b8f10b67904366df54d294c09affcdd0bda61 equals pins.json linux64; the browser started with its sandbox and without it; no missing shared libraries (ldd); the provider's host binding built from the operator binding code (`check_browser`, `build_browser_binding`, libraries as LD_LIBRARY_PATH); the conformance catalogue qualified with the sandbox against the loopback HTTPS fixture. Hand-observed, not asserted: Ubuntu 22.04.5 x86_64, uid 1000, NoNewPrivs 1, kernel 6.6.161.1-1.azl3; killed browsers leave zombies the container never reaps (about 40 after one catalogue run); one deploy attempt failed with an unreported CLI error and passed on retry. Not covered: a Batten host process serving a render request in the App, the mock-free path through DatabricksBindings.browser, and anything over several instances.",
         "Real-browser tests are integration tests and need a Playwright-installed chrome-headless-shell"
+      ]
+    },
+    {
+      "id": "executables",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.executables"
+      ],
+      "summary": "Declared tools and the operator's per-tool approval: a required runner, the executable and support files pinned by sha256, ceilings the declaration can only lower, and an approver; strict input paths, argument and size bounds, per-tool concurrency, a timeout that kills the run, output held to the ceilings, audit without arguments or contents, and the permission ledger key executables/tool/<id>.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-040-pinned-executables.md",
+      "guide": "docs/helix/guide/developer/pinned-executables.md",
+      "tests": [
+        "tests/executables/test_executables_client.py"
+      ],
+      "gaps": [
+        "Tested against a fake runner here; the local runner in the pinned module is tested with a real pinned Bun",
+        "No network grant: version 1 never lets a program reach the network (CONTRACT-040 open question 1)"
+      ]
+    },
+    {
+      "id": "pinned",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.pinned"
+      ],
+      "summary": "The local runner for pinned executables: a fresh directory per run with the executable and assets copied from the bytes that matched their pins (the copy runs), the caller's files in work/ and an empty private home/ as the working directory, four environment variables, output size-checked before reading, its own process group killed at the end of every run, sandbox-exec on macOS (no sockets, no writes outside the run, no file contents outside system directories and the run, no other process's information, arguments or environment) or user, network, pid and mount namespaces through unshare on Linux, and the directory removed afterwards.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-040-pinned-executables.md",
+      "guide": "docs/helix/guide/developer/pinned-executables.md",
+      "tests": [
+        "tests/executables/test_pinned_runner.py"
+      ],
+      "gaps": [
+        "macOS isolation is unproven in CI: CI has no macOS runner, so the sandbox-exec isolation passed by hand only and CI checks the profile text. Linux isolation (unshare) runs in the CI check job, which lifts kernel.apparmor_restrict_unprivileged_userns for the rest of the check job and fails if the isolation tests skip",
+        "On macOS a process started in a new session can outlive the run",
+        "On Linux the host user's files and path-named Unix sockets are reachable",
+        "No memory, CPU or disk ceiling"
       ]
     },
     {

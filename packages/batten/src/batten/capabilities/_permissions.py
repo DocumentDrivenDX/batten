@@ -23,10 +23,12 @@ GUARDED = {
     "governed": "governed/table",
     "platform": "platform/requirement",
     "browser": "browser/source",
+    "executables": "executables/tool",
     "storage": "storage/resource",
     "people": "people/read",
     "tables": "tables/batch",
     "directory": "directory/read",
+    "invitations": "invitations/admit",
 }
 SINGLE = frozenset({"graph", "ontology", "services"})
 _UNGRANTED = (

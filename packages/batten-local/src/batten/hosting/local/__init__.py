@@ -4,16 +4,11 @@ from __future__ import annotations
 
 import shutil
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from batten.asgi import (
-    AppListing,
-    LocalIdentities,
-    Transfers,
     create_app,
     create_registry,
     transfer_route,
@@ -21,41 +16,24 @@ from batten.asgi import (
 from batten.capabilities import (
     BatchTablesBindingConfig,
     BrowserBindingConfig,
-    EgressBinding,
-    GovernedBindingConfig,
-    GraphBindingConfig,
-    Hook,
     JobsBindingConfig,
-    MessagingBindingConfig,
-    ModelBindingConfig,
-    NotifyBindingConfig,
-    OntologyBindingConfig,
-    PermissionBindingConfig,
-    PlatformBindingConfig,
     RealtimeBindingConfig,
-    SecretsBinding,
-    ServicesBindingConfig,
-    StorageBindingConfig,
-    VectorBindingConfig,
 )
-from batten.capabilities.compose import CapabilityBindings, LateGate, compose
+from batten.capabilities.compose import CapabilityBindings, compose
 from batten.chromium import ChromiumConfig, build_browser_binding
 from batten.contracts import (
     Actor,
-    ArtifactRef,
-    Execution,
     HostConfig,
     HostServices,
-    Operation,
 )
 from batten.entitlements import EntitlementSource, parse_entitlements
+from batten.hosting.invited import LateHost
 from batten.jobs import StoreBackend
 from batten.jobs.sqlite import SqliteStore
 from batten.realtime import Audience, AudienceAccess, Broker, parse_channels
 from batten.realtime.sse import audit_to, events_route
 from batten.runtime import create_host
 from batten.storage import StorageProvider
-from batten.tables import TablePort
 from batten.tables.batch import parse_batch_tables
 from batten.umf_postgres.local import LocalTables, PreparedLocalInstall, initialize
 from starlette.applications import Starlette
@@ -63,11 +41,13 @@ from starlette.requests import Request
 from starlette.routing import BaseRoute
 
 from ._agent_store import LocalAgentStore
+from ._application import LocalApplication as LocalApplication
 from ._audiences import AUDIENCES_FILE, read_audiences, write_audiences
 from ._closing import Closing
 from ._directory import people_directory
 from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
+from ._invited import LocalInvitations, LocalInvited, LocalPeople, local_plan
 from ._jobs import LocalJobs
 from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
@@ -79,49 +59,7 @@ from ._settings import LocalSettings
 from .graphql import GraphqlExposure, GraphqlOperation
 
 if TYPE_CHECKING:
-    from tether.client import ClientLimits
     from tether.client.postgres import PostgresResources
-
-
-@dataclass(frozen=True)
-class LocalApplication:
-    listing: AppListing
-    artifact: ArtifactRef
-    model: Path
-    assets: Path
-    operations: tuple[Operation, ...]
-    people: Mapping[str, Mapping[str, object]]
-    native_people: dict[str, str]
-    memberships: dict[str, list[str]]
-    database: dict[str, object]
-    execution: Callable[[TablePort, Mapping[str, str]], Execution]
-    capability_settings: Mapping[str, object] = field(default_factory=dict)
-    secrets: SecretsBinding | None = None
-    egress: EgressBinding | None = None
-    ontology: OntologyBindingConfig | None = None
-    notify: NotifyBindingConfig | None = None
-    graph: GraphBindingConfig | None = None
-    realtime: RealtimeBindingConfig | None = None
-    realtime_audiences: Mapping[str, Audience] | None = None
-    realtime_keepalive: float = 15.0
-    governed: GovernedBindingConfig | None = None
-    models: ModelBindingConfig | None = None
-    vectors: VectorBindingConfig | None = None
-    messaging: MessagingBindingConfig | None = None
-    platform: PlatformBindingConfig | None = None
-    services: ServicesBindingConfig | None = None
-    permissions: PermissionBindingConfig | None = None
-    browser: BrowserBindingConfig | ChromiumConfig | None = None
-    storage: StorageBindingConfig | None = None
-    hooks: Mapping[str, Hook] = field(default_factory=dict)
-    job_subject: str | None = None
-    job_interval_seconds: float = 15.0
-    graphql: GraphqlExposure | None = None
-    transfers: Transfers | None = None
-    entitlements: Mapping[str, object] | None = None
-    agent_schema: str | None = None
-    agent_client_limits: ClientLimits | None = None
-    roles: frozenset[str] = frozenset()  # what `people` entries may name
 
 
 class LocalRuntime:
@@ -141,11 +79,12 @@ class LocalRuntime:
             if application.entitlements is None
             else parse_entitlements(application.entitlements)
         )
-        self.identities = LocalIdentities(
+        self.identities = LocalPeople(
             application.people,
             max_sessions=settings.max_sessions,
             ttl_seconds=settings.session_ttl_seconds,
             roles=application.roles,
+            memberships=application.memberships,
         )
         self.observations = LocalObservations(
             settings.data,
@@ -172,9 +111,10 @@ class LocalRuntime:
                 application.agent_client_limits,
             )
         )
+        self._invited = self._invitations(application)
         subjects = {r: s for s, r in application.native_people.items()}
         execution = application.execution(self.tables.provider, subjects)
-        gate = LateGate()
+        gate = LateHost()
         # Refuses construction when declared secrets or connections cannot be admitted.
         composed = compose(
             gate,
@@ -197,10 +137,11 @@ class LocalRuntime:
                 permissions=application.permissions,
                 browser=self._browser_binding(),
                 storage=application.storage,
+                invitations=self._invited.binding(gate),
                 people=bind_people(self.identities, application.job_subject),
                 batch_tables=BatchTablesBindingConfig(self.tables.batch),
                 directory=people_directory(
-                    application.people,
+                    self._inside(),
                     application.memberships,
                     application.job_subject,
                     self.identities.revoked,
@@ -230,9 +171,44 @@ class LocalRuntime:
             self._entitlements(),
         )
         gate.bind(self.host)
+        job = application.job_subject
+        self._invited.joining(
+            gate,
+            None if job is None else self.identities.service(job),
+            settings.max_job_seconds or settings.timeout_seconds,
+        )
         self.jobs = self._build_jobs()
         self._mounted: list[BaseRoute] = []
         self._drains: list[Drain] = []
+
+    def _invitations(self, application: LocalApplication) -> LocalInvited:
+        job, given = application.job_subject, application.invitations
+        entry = None if job is None else application.people.get(job)
+        plan = local_plan(
+            application.capability_settings,
+            given,
+            roles=application.roles,
+            operations={
+                operation.id: operation for operation in application.operations
+            },
+            entitlements=application.entitlements,
+            job_operations=None
+            if entry is None
+            else cast(list[str], entry["operations"]),
+        )
+        return LocalInvited(
+            plan,
+            self.identities,
+            self.tables,
+            self.observations,
+            application.artifact.id,
+            {} if given is None else given.grants,
+        )
+
+    def _inside(self) -> dict[str, Mapping[str, object]]:
+        """The people who are not outside people, for the directory and realtime audiences."""
+        outside = self.identities.outside
+        return {s: e for s, e in self.application.people.items() if s not in outside}
 
     def _entitlements(self) -> EntitlementSource | None:
         """The declared entitlements, with rows from the application's own tables and the
@@ -246,6 +222,7 @@ class LocalRuntime:
                 settings.grants, subjects, ids
             ),
             lambda actor: {g for g, m in memberships.items() if actor.subject in m},
+            self.identities.person,
         )
 
     def mount(self, *routes: BaseRoute, drain: Drain | None = None) -> None:
@@ -271,9 +248,10 @@ class LocalRuntime:
         if given is not None or "realtime" not in self.application.capability_settings:
             self._broker = given.broker if given else None
             return given
-        people = self.application.people
         self._audiences = self._realtime_audiences()
-        self._broker = Broker(AudienceAccess(self._audiences, people.__contains__))
+        self._broker = Broker(
+            AudienceAccess(self._audiences, self._inside().__contains__)
+        )
         return RealtimeBindingConfig(self._broker)
 
     def _realtime_audiences(self) -> Mapping[str, Audience]:
@@ -328,9 +306,13 @@ class LocalRuntime:
         )
         if self._broker is not None and self._audiences is not None:
             write_audiences(self.settings.data / AUDIENCES_FILE, self._audiences)
-        if self._agents is not None:
+        store = self._invited.store
+        if self._agents is not None or store is not None:
             try:
-                await self.provision_agent_store()
+                if self._agents is not None:
+                    await self.provision_agent_store()
+                if store is not None:
+                    await store.provision()
             except BaseException:
                 shutil.rmtree(self.settings.data)  # made just now; init can run again
                 raise
@@ -366,6 +348,8 @@ class LocalRuntime:
                 raise ValueError("installed native identity profile changed")
             if self._agents is not None:
                 await self._agents.open()
+            if self._invited.store is not None:
+                await self._invited.store.open()
             await self.observations.capture(
                 Actor("system"), "startup", incident, "succeeded", False
             )
@@ -375,6 +359,8 @@ class LocalRuntime:
                 await self.jobs.start()
         except BaseException:
             await self._close_storage()
+            if self._invited.store is not None:
+                await self._invited.store.aclose()
             if self._agents is not None:
                 await self._agents.aclose()
             await self.tables.aclose()
@@ -404,6 +390,7 @@ class LocalRuntime:
         return (
             *self._realtime_routes(),
             *self._transfer_routes(),
+            *self._invited.routes(self.host),
             *graphql_routes(
                 self.host,
                 self.identities,
@@ -473,6 +460,8 @@ class LocalRuntime:
         A cancel during the drain is raised after the rest is closed, and one later at once."""
         jobs = () if self.jobs is None else (self.jobs.aclose,)
         agents = () if self._agents is None else (self._agents.aclose,)
+        store = self._invited.store
+        invited = () if store is None else (store.aclose,)
         storage = (provider.aclose for provider in self._storage_providers())
         with Closing() as closing:
             await closing.always(self.drain)  # streams end before the host drains
@@ -480,7 +469,7 @@ class LocalRuntime:
             report = await self.host.aclose()
             if report.state != "closed":
                 raise RuntimeError("local host still draining; resources retained")
-            await closing.run(*storage, *agents)
+            await closing.run(*storage, *agents, *invited)
             await closing.run(self.tables.aclose, self.observations.aclose)
 
 
@@ -490,6 +479,7 @@ __all__ = [
     "GraphqlExposure",
     "GraphqlOperation",
     "LocalApplication",
+    "LocalInvitations",
     "LocalRuntime",
     "LocalSettings",
     "PermissionsProfile",

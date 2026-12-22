@@ -9,9 +9,13 @@ from batten.agent import AgentDeclaration, parse_agents
 from batten.browser import Declaration as BrowserDeclaration
 from batten.browser import parse_declaration as parse_browser
 from batten.directory import parse_directory
+from batten.executables import Declaration as ExecutablesDeclaration
+from batten.executables import parse_declaration as parse_executables
 from batten.governed import SourceSpec, StatementSpec, parse_statements
 from batten.governed import parse_settings as parse_governed
 from batten.graph import GraphSpec, parse_graph
+from batten.invitations import Declaration as InvitationsDeclaration
+from batten.invitations import parse_declaration as parse_invitations
 from batten.jobs import JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.messaging import Requirement as MessagingRequirement
 from batten.messaging import parse_requirements as parse_messaging
@@ -57,6 +61,8 @@ class Declared:
     people: bool = False
     batch: BatchDeclaration | None = None
     directory: frozenset[str] = frozenset()
+    invitations: InvitationsDeclaration | None = None
+    executables: ExecutablesDeclaration | None = None
 
 
 def _consumer(settings: Mapping[str, object]) -> str:
@@ -110,6 +116,12 @@ def parse_declared(settings: Mapping[str, object]) -> Declared:
         parse_directory(settings["directory"])
         if "directory" in settings
         else frozenset(),
+        parse_invitations(settings["invitations"])
+        if "invitations" in settings
+        else None,
+        parse_executables(settings["executables"])
+        if "executables" in settings
+        else None,
     )
 
 
@@ -251,6 +263,22 @@ def _agents(declared: Declared) -> list[Draft]:
     return found
 
 
+def _invitations(declared: InvitationsDeclaration) -> Draft:
+    """One permission for the whole declaration: what it lets the application's operations
+    admit, so the approver sees every role an outsider could be given."""
+    roles = {
+        role: {
+            "inviters": sorted(rule.inviters),
+            "scopes": sorted(rule.scope_kinds),
+            "sharedLink": rule.shareable,
+            "joinFields": list(rule.fields),
+        }
+        for role, rule in sorted(declared.roles.items())
+    }
+    params = {"roles": roles, "joined": declared.joined}
+    return Draft("invitations/admit/people", params, True, "external")
+
+
 def drafts_from(
     declared: Declared,
     browser_hosts: Mapping[str, Sequence[str]] | None = None,
@@ -342,6 +370,8 @@ def drafts_from(
         Draft(f"directory/read/{kind}", {}, True, "data")
         for kind in sorted(declared.directory)
     ]
+    if declared.invitations is not None:
+        found.append(_invitations(declared.invitations))
     if declared.graph is not None:
         graph = declared.graph
         params: dict[str, object] = {
@@ -386,6 +416,16 @@ def drafts_from(
                 "external",
             )
             for s in browser.sources
+        ]
+    if declared.executables is not None:
+        found += [
+            Draft(
+                f"executables/tool/{t.id}",
+                {"args": list(t.args), "timeout_ms": t.timeout_ms, "network": "none"},
+                True,
+                "external",
+            )
+            for t in declared.executables.tools
         ]
     if declared.platform is not None:
         found += [

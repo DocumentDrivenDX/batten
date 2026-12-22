@@ -93,7 +93,7 @@ wheels = [
 
 [[package]]
 name = "batten-development"
-version = "0.1.0a4"
+version = "0.1.0a5"
 source = { virtual = "." }
 
 [package.dev-dependencies]
@@ -725,7 +725,7 @@ wheels = [
 
 [[package]]
 name = "novirhyza-batten"
-version = "0.1.0a4"
+version = "0.1.0a5"
 source = { editable = "packages/batten" }
 dependencies = [
     { name = "novirhyza-batten-storage" },
@@ -749,7 +749,7 @@ provides-extras = ["presence"]
 
 [[package]]
 name = "novirhyza-batten-d1"
-version = "0.1.0a4"
+version = "0.1.0a5"
 source = { editable = "packages/batten-d1" }
 dependencies = [
     { name = "novirhyza-batten" },
@@ -760,7 +760,7 @@ requires-dist = [{ name = "novirhyza-batten", editable = "packages/batten" }]
 
 [[package]]
 name = "novirhyza-batten-mcp"
-version = "0.1.0a4"
+version = "0.1.0a5"
 source = { editable = "packages/batten-mcp" }
 dependencies = [
     { name = "mcp" },
@@ -775,12 +775,12 @@ requires-dist = [
 
 [[package]]
 name = "novirhyza-batten-storage"
-version = "0.1.0a4"
+version = "0.1.0a5"
 source = { editable = "packages/batten-storage" }
 
 [[package]]
 name = "novirhyza-batten-tether"
-version = "0.1.0a4"
+version = "0.1.0a5"
 source = { editable = "packages/batten-tether" }
 dependencies = [
     { name = "novirhiza-tether" },

@@ -54,6 +54,16 @@ jobs:
           uv pip install --python .venv/bin/python .cache/generated-wheels/*.whl
       - name: Boundaries, lint, types and unit tests
         run: uv run --no-sync python scripts/check.py
+      # CONTRACT-040
+      - name: Pinned executables under Linux namespaces
+        run: |
+          set -o pipefail
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          uv run --no-sync pytest tests/executables -rs | tee "$RUNNER_TEMP/executables.log"
+          if grep -E "SKIPPED.*(Bun binary|no isolation|pid namespace)" "$RUNNER_TEMP/executables.log"; then
+            echo "Linux isolation did not run."
+            exit 1
+          fi
       - name: Comment and suppression contract
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

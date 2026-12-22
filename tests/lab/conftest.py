@@ -72,6 +72,8 @@ from batten.storage import StorageProvider
 from batten.storage.local import create_store, initialize
 from batten.vector.sqlite import SqliteVectorStore
 from lab_directory import directory_binding
+from lab_executables import executables_binding
+from lab_invitations import invitations_binding
 from pgrelay import PgRelayBus
 from pgsupport import SCHEMA
 from platform_databricks import platform as databricks_platform
@@ -426,6 +428,8 @@ async def bindings_for(
         ),
         "batch_tables": BatchTablesBindingConfig(BatchPort()),
         "directory": directory_binding(),
+        "invitations": invitations_binding(),
+        "executables": executables_binding(),
         "storage": StorageBindingConfig({OPERATOR["storage"]["resource"]: provider}),
         "platform": await platform(tmp_path, platform_host),
         "services": ServicesBindingConfig(
