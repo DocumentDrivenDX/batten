@@ -109,8 +109,9 @@ only to the two stores and prints only the fingerprint.
 
 The subject is a permanent id that is never given to another person, and never an email address
 (question 1, answered): the workspace user id for workspace people, and an id the host mints for people
-admitted by invitation, each under its own prefix so the two never collide. Batten defines the two
-prefixes in one place, shared with the invitation path. Owner columns hold it, so the
+admitted by invitation, each under its own prefix so the two never collide: `workspace-user:<workspace
+user id>` and `invited:<32 hex>`. Batten defines the two prefixes in one place (`WORKSPACE_PERSON` and
+`INVITED_PERSON`), shared with the invitation path. Owner columns hold it, so the
 application's map from role to subject is no longer needed on this profile, and CONTRACT-035 access rows
 can be written for a person before their first visit.
 
@@ -276,8 +277,9 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
    identity value and raises no error. UMF calls still get the error from the session check.
 9. **UMF's question 3, answered by the owner on 2026-12-22:** the keyed hash is HMAC-SHA-256 built on
    PostgreSQL's own `sha256`; no extension is needed.
-10. **UMF's question 4, settled for Lakebase by the hand check (5.1), with no further owner decision:** the
-    operator names `databricks_superuser` in `identityKeyReaders`. Other managed services are not checked.
+10. **UMF's question 4, settled for Lakebase by the hand check (5.1), whose result the owner accepted:** the
+    operator names `databricks_superuser` in `identityKeyReaders`, and its members can sign as anyone. Other
+    managed services are not checked.
 11. **UMF's question 6, answered by the owner on 2026-12-22:** the host signs the in-app roles; the
     database maps no group to a role.
 12. **UMF's question 7, answered by the owner on 2026-12-22:** a signed value is valid for 60 seconds by
