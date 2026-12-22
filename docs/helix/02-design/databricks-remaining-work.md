@@ -389,3 +389,10 @@ Decided on 2026-12-18, replacing the last point above:
   and stays; nothing more is built there.
 - Without UMF tables nothing changes: with a prepared worker a group admits people without naming them
   (#193).
+
+Decided on 2026-12-21, replacing the pause above:
+
+- One shared database role with a signed person is resumed, and the owner accepts that the database then
+  trusts the person the host signs instead of separating people by role. An installation chooses it at
+  install; per-person installations and the operator's command stay. The design is
+  [SD-035](solution-designs/SD-035-a-person-added-while-the-host-runs.md); nothing is built.

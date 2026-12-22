@@ -1,0 +1,233 @@
+---
+ddx:
+  id: SD-035
+  type: solution-design
+  activity: design
+  authoring:
+    home: repo
+  links:
+    - id: batten.prd
+      kind: derived_from
+    - id: CONTRACT-001
+      kind: informed_by
+    - id: CONTRACT-021
+      kind: informed_by
+    - id: CONTRACT-035
+      kind: informed_by
+    - id: SD-022
+      kind: informed_by
+    - id: SD-031
+      kind: informed_by
+    - id: SD-033
+      kind: informed_by
+    - id: batten.databricks-remaining-work
+      kind: informed_by
+---
+
+# SD-035: A person added while the host runs, through UMF's shared person role
+
+**Status**: Proposed. Nothing in it is built. The owner resumed one shared database role with a signed
+person on 2026-12-21, after pausing it on 2026-12-18, and accepted that the database then no longer
+separates people by role. This is option (b) of [SD-031](SD-031-people-added-after-a-table-install.md).
+UMF's side is UMF's own SD-034, ADR-008 and CONTRACT-087; "UMF's SD-034" below always means that
+record, not batten's SD-034, which designs admission by invitation. Its slice 1, the signer and the verifying functions, is merged and released in
+`umf-v0.10.22`; batten pins `umf-v0.10.21`. Batten is read at `501e4d8b`. The questions in section 8 and
+UMF's SD-034 section 12 wait for the owner.
+
+## 1. The question
+
+A person admitted at the gate must read and write UMF tables on their first call: no operator command,
+no restart and no change of roles in the database. Today each person needs a database role of their own,
+made at installation or by `tables-migrate --add-person` ([SD-033](SD-033-operator-adds-a-person-to-installed-tables.md)),
+and the host learns of them when it starts again. The local host's people are fixed at `init`.
+
+What is asked:
+
+1. A person admitted a moment ago reads their own rows and none of another's.
+2. A forged, stale or absent identity reads nothing.
+3. Removal acts at the person's next call, or within 60 seconds for a workspace group (3.5, the owner's decision).
+4. One audit row records each person's first admission, and each saved result names the signed person.
+5. It works on the local host and on Lakebase as installed by the operator's runbook.
+
+## 2. What exists today
+
+Paths are in `packages/batten-local/src/batten/`.
+
+- **One role per person.** `people` in the installation row maps a subject to a role. The runtime login
+  may `SET ROLE` to each one. An `owner` row rule compares a stored role name with `CURRENT_USER`.
+- **The registry is fixed at start.** `HostedTables` (`umf_postgres/hosted_tables.py`) reads `people`
+  and `people_added` once and builds UMF's `SessionPolicy`. The provider asks it for a session by subject
+  (`umf_postgres/__init__.py`, `for_identity`). An unknown subject is refused.
+- **Applications see role names.** The host hands each application a map from role to subject, because
+  owner columns hold role names.
+- **The Databricks gate** admits by roster or by an admitting group (SD-022). With UMF tables a group
+  admits only people the operator added (SD-033, CONTRACT-001 rule 9).
+- **The local host** takes its people from the application's `people` at `init`.
+
+## 3. The design
+
+### 3.1 Two profiles, chosen at installation
+
+A table installation is either **per-person**, as today and the default, or **shared**. The choice is
+made when the tables are installed and recorded in the installation row. Nothing converts one into the
+other: an installation that should be shared is installed again (question 2, answered). The per-person profile, SD-033's command and the approval example do not change.
+
+### 3.2 Installation on the shared profile
+
+`tables-prepare` and `tables-migrate --install` take the shared profile from the UMF configuration. The
+installer, as the provisioning identity:
+
+- creates the owner, person and batch roles, and no role for anybody;
+- grants the runtime login `SET` on the person role and the batch role, and nothing else;
+- generates a signing key and writes it straight to two places: UMF's key table, as a bound parameter in a
+  session with statement logging off, and the host's secret store (a Databricks secret on that host, a file
+  readable by its owner only on the local host). **The key is never printed or logged**, because on
+  Lakebase the installer runs as a job whose output is kept. The command prints only the key's id and a
+  fingerprint, a SHA-256 digest of the key under a fixed label, from which the key cannot be recovered;
+  the host logs the same fingerprint at start, so the operator can see that both hold the same key. If either
+  write fails, nothing is committed and the command refuses;
+- runs UMF's checks, including that the runtime login, the person role and the batch role cannot read the
+  key.
+
+`people` is empty and `--add-person` refuses with `shared_profile`. A key change is a second command
+with UMF's two-key rotation: add the new key, switch the host, remove the old one. It too writes the key
+only to the two stores and prints only the fingerprint.
+
+### 3.3 One call
+
+1. The gate admits the person, as today. Its answer is the subject, the declared roles, and the groups.
+2. The provider opens a UMF session under UMF's shared policy, which names the person role and the batch
+   role and no people.
+3. Inside the transaction UMF reads the connection's facts and the host signs a statement: kind `person`,
+   the subject, the declared roles, and only the groups the release's entitlements or rules name.
+4. UMF checks the value before the operation and at the end. Row rules verify it and treat anything else
+   as no access.
+5. Batch work signs kind `batch`. A person's value never satisfies a batch rule.
+
+The subject is a permanent id that is never given to another person, and never an email address
+(question 1, answered): the workspace user id for workspace people, and an id the host mints for people
+admitted by invitation, each under its own prefix so the two never collide. Batten defines the two
+prefixes in one place, shared with the invitation path. Owner columns hold it, so the
+application's map from role to subject is no longer needed on this profile, and CONTRACT-035 access rows
+can be written for a person before their first visit.
+
+### 3.4 First admission
+
+The host keeps one row per subject in the identity store (`batten_identity.people_seen`: subject, first
+admission time, the admitting path). On a call from a subject with no row it writes a required audit row
+`identity:first_admission` with the subject and the path, then the row. If either write fails, the call is
+refused with the uniform refusal. The row is not a grant: removing it changes nothing but the next audit.
+
+### 3.5 Removal
+
+Only the host signs, and it signs only for a person the gate admits on this call. So removal acts where the
+gate learns of it. The owner decided this on 2026-12-21 (question 3):
+
+- a roster change, or a person the host itself admitted and then removed or whose invitation was
+  revoked: the next call;
+- removal from a workspace group: within the 60 seconds of SD-022, because the gate reads groups with the
+  person's own token at most once a minute.
+
+A value lives one transaction, so an open transaction keeps its access until it ends.
+
+### 3.6 Saved results and receipts
+
+UMF stores each saved result under the signed kind and subject. Batten's receipts and audit frames carry
+the same subject. A retry after the person's groups changed is refused, as today.
+
+### 3.7 The Databricks host
+
+On a shared installation SD-022's group path admits anybody in an admitting group, with no
+`people_added` row, and CONTRACT-001 rule 9 does not apply. The runtime login is checked at start as
+SD-033 3.1 checks it, and must also be unable to read the key.
+
+### 3.8 The local host
+
+On a shared installation the tables no longer limit who the local host can serve. A person its gate admits
+after `init`, by a new development identity or later by invitation, reads and writes on their first call,
+with no new data directory and no change to the tables.
+
+### 3.9 What it does not cover
+
+- **The database trusts the host.** A wrong subject from the host shows one person another's rows. Code
+  in the host process that can read the key can sign as anybody. PostgreSQL's logs show the shared role.
+  UMF's SD-034 section 8 states this; the owner accepted it.
+- **Group rules and `currentPrincipal`.** UMF's first shared release refuses `memberOf`, `memberOfRole` and
+  `currentPrincipal`. Until UMF's slice 5 and a Weft release (its slice 6), a shared model uses `owner`,
+  `allow`, `deny`, `via` and `related` rules, and a command takes the owner column as a parameter that the
+  host fills with the signed subject. The approval example uses both, so it stays per-person, and the
+  shared profile is tested with a model of its own.
+
+## 4. What UMF builds
+
+UMF's SD-034 slices 2 to 4 make its first shared release: the installation profile and its checks, the
+shared session policy with signing in the Python driver, and saved results by subject. Slice 5 (group
+rules) and slice 6 (Weft's `currentPrincipal`) follow; slice 7 runs on Lakebase. UMF builds no conversion
+slice (question 2). Batten can use each UMF slice only after a UMF release
+that the owner tags.
+
+## 5. Slices
+
+| Slice | Content | Needs | Days |
+| --- | --- | --- | --- |
+| 0 | This record, and the status lines in SD-022, SD-031, SD-033 and the roadmap | — | 1 |
+| L | An early check by hand on a scratch Lakebase project (5.1) | the owner's answer to question 6 | 1 |
+| 1 | Shared installation (3.2): profile, key, grants, checks, key rotation | UMF release with slices 2 to 4 | 4 to 5 |
+| 2 | Signing per call (3.3, 3.6) on the provider, batch work, receipts | slice 1 | 3 to 4 |
+| 3 | First admission and its audit row (3.4), removal (3.5) | slice 2 | 2 to 3 |
+| 4 | Databricks host on a shared installation (3.7), CONTRACT-001 | slice 3 | 2 to 3 |
+| 5 | Local host (3.8) and a shared test model with native and browser tests | slice 2 | 2 to 3 |
+| 6 | A run on Lakebase as the runbook installs it | slices 4, 5; UMF slice 7 | 2 |
+| 7 | Group rules and `currentPrincipal` on the shared profile | UMF slice 5, Weft release | 2 |
+
+### 5.1 The early check on Lakebase
+
+UMF's slice 1 is released (`umf-v0.10.22`), so its verifying functions and key table can be tried on
+Lakebase before anything else is built, as SD-031 6.1 tried the role statements. As the provisioning
+identity, in a job on a scratch project: install slice 1's key table and functions with a fabricated key;
+then check that the platform accepts `SECURITY DEFINER` functions in `plpgsql` with a fixed `search_path`;
+which roles the platform's event triggers grant on the key table, and whether the installer can revoke
+them; that the runtime login, the person role and the batch role cannot read the key; that the person role
+can read its own backend's `virtualxid` lock in `pg_locks`; that the fixed examples verify and every bad
+value is refused; and that a rule calling the functions keeps one verification per query. Nothing is run on
+a workspace until the owner answers question 6. It answers UMF's question about managed services early,
+and its findings go into slice 1 here and UMF's slice 2.
+
+Slices 1 to 6 meet section 1 for models without group rules. Slice 7 is needed only by an application
+whose rules name a group.
+
+## 6. Tests
+
+On local PostgreSQL 18, with Lakebase imitated where SD-033 does so:
+
+- a person unknown at installation reads and writes only their own rows on their first call, with no
+  restart, and a second new person in parallel sees none of them;
+- direct SQL as the runtime login with no value, a changed value, another key, an expired value, or a
+  value from an earlier transaction reads nothing and writes nothing;
+- the runtime login cannot reach the key or `SET ROLE` to anything but the person and batch roles;
+- the first call writes `identity:first_admission` once; a failed audit write refuses the call;
+- a person removed from the roster is refused at the next call; one removed from a group within 60 seconds;
+- a retry after a restart returns the saved result and runs nothing twice;
+- a per-person installation behaves exactly as before.
+
+## 7. Contracts
+
+CONTRACT-001 (who is admitted on a shared installation, first admission), CONTRACT-021 (a job's batch
+identity) and CONTRACT-035 (access rows by subject) change with the slice that builds each part.
+
+## 8. Questions for the owner
+
+1. **What text names a person in rows?** Answered by the owner on 2026-12-21: a permanent id that is
+   never reused, not the email address. The workspace user id for workspace people, and an id the host
+   mints for invited people, with a different prefix.
+2. **Convert existing per-person installations, or install again?** Answered by the owner on 2026-12-21:
+   install again. Per-person stays supported and the default, and UMF builds no conversion.
+3. **Must removal from a workspace group act at the next call, or is SD-022's 60 seconds enough?**
+   Answered by the owner on 2026-12-21: 60 seconds for workspace groups, the very next call for everything
+   the host records itself (the roster and invitations).
+4. **May the host hold the signing key in its own process?** Recommended: yes, for now. A separate signer
+   hides the key but still signs whatever the host asks.
+5. **Will the owner tag a UMF release after UMF's slice 4, and a Weft release for slice 7?** Batten cannot
+   use unreleased UMF. Recommended: one UMF release after slice 4, a pre-release tag being enough.
+6. **May the early check (5.1) and slice 6 run on the dev workspace?** Recommended: yes, on a scratch
+   Lakebase project, as SD-031 6.1 did.

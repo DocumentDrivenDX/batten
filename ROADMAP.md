@@ -95,7 +95,9 @@ designed but not built. Nothing here is a claim about the current release.
   a host that learns of an added person without a restart, removing a person or changing their database
   groups, and adding people on the local development host, whose people are fixed at `init`. Spare roles
   ([SD-031](docs/helix/02-design/solution-designs/SD-031-people-added-after-a-table-install.md)) are
-  rejected, and one shared database role with a signed person is paused by the owner.
+  rejected. One shared database role with a signed person, which needs neither, is designed in
+  [SD-035](docs/helix/02-design/solution-designs/SD-035-a-person-added-while-the-host-runs.md) and not
+  built; it waits for UMF's slices 2 to 4 and a UMF release.
 - **People who are not workspace users.** Admission by an invitation that an application's operation
   creates, for users of the Databricks account with no workspace access (guests of the account's identity
   provider), is designed in

@@ -27,8 +27,8 @@ ddx:
 # SD-031: Adding people to an installed UMF table set
 
 **Status**: Rejected by the owner on 2026-12-17, and on hold. Nothing in it is built, and nothing should
-be built from it. On 2026-12-18 the owner paused one shared database role with a signed person too: UMF's
-first slice of it is merged and stays, and nothing more is built there. For now the operator adds a person
+be built from it. On 2026-12-18 the owner paused one shared database role with a signed person too, and on
+2026-12-21 resumed it, as option (b) here, in [SD-035](SD-035-a-person-added-while-the-host-runs.md). For now the operator adds a person
 to an application with UMF tables with one small command, close to option (c) here, and a group admits
 only people the operator has added ([SD-022](SD-022-a-persons-groups-on-the-databricks-host.md)). The text
 stays as the record of what was considered. It answers the question
