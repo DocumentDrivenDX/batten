@@ -129,6 +129,7 @@ class ChromiumSandbox:
     def _spawn(
         self, job: Job, directory: Path, port: int
     ) -> tuple[subprocess.Popen[bytes], int, int]:
+        self.pin.verify()
         profile = directory / "profile"
         profile.mkdir(mode=0o700)
         to_child, from_parent = os.pipe()

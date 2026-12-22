@@ -159,3 +159,35 @@ def test_a_killed_process_nobody_has_waited_for_is_not_left_behind():
         assert _gone(child.pid)
     finally:
         child.wait()
+
+
+async def test_a_same_size_rewrite_with_restored_mtime_is_caught_on_the_next_render(
+    tmp_path,
+):
+    pin = stub(tmp_path, "time.sleep(1)\n")
+    box = sandbox_for(pin, root=tmp_path / "jobs")
+    (tmp_path / "jobs").mkdir()
+    pin.verify()
+    info = pin.path.stat()
+    original = pin.path.read_bytes()
+    pin.path.write_bytes(original.replace(b"sleep(1)", b"sleep(2)"))
+    os.utime(pin.path, ns=(info.st_atime_ns, info.st_mtime_ns))
+    assert pin.path.stat().st_size == info.st_size
+    with pytest.raises(BrowserError) as error:
+        await box.render(job())
+    assert error.value.code == "unavailable"
+
+
+async def test_a_swap_after_the_check_and_before_the_spawn_is_refused(tmp_path):
+    pin = stub(tmp_path, "time.sleep(1)\n")
+    (tmp_path / "jobs").mkdir()
+
+    class Swapped(ChromiumSandbox):
+        def _check(self, job):
+            super()._check(job)
+            self.pin.path.write_text(self.pin.path.read_text() + "# swapped\n")
+
+    box = Swapped(pin, ATTESTED, root=tmp_path / "jobs")
+    with pytest.raises(BrowserError) as error:
+        await box.render(job())
+    assert error.value.code == "unavailable"
