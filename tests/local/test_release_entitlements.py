@@ -170,6 +170,7 @@ async def test_the_local_prepared_runner(
             postgres_install=tmp_path / "plan.json",
             postgres_install_sha256=_deployment.digest(plan),
             allow_ungated_network=False,
+            max_request_bytes=None,
             operation="rename",
             actor=actor,
             inputs=json.dumps(inputs(item)),
