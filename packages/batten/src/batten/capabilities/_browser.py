@@ -30,15 +30,6 @@ class BrowserBindingConfig:
     throttle: Throttle = field(default_factory=Throttle)
 
 
-def bound_hosts(
-    binding: BrowserBindingConfig | None,
-) -> dict[str, tuple[str, ...]] | None:
-    """The hosts the operator approved per source id, for the permission draft."""
-    if binding is None:
-        return None
-    return {name: spec.hosts for name, spec in binding.sources.items()}
-
-
 class BrowserWiring:
     def __init__(
         self,

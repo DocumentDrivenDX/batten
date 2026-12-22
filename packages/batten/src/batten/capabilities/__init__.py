@@ -92,7 +92,7 @@ from ._bindings import (
     StorageBindingConfig,
     VectorBindingConfig,
 )
-from ._browser import BrowserBindingConfig, BrowserWiring, bound_hosts
+from ._browser import BrowserBindingConfig, BrowserWiring
 from ._declared import Declared, drafts_from, parse_declared, permission_drafts
 from ._directory import DirectoryBindingConfig, DirectoryWiring
 from ._hooks import (
@@ -216,7 +216,7 @@ class HostCapabilities:
         if not set(settings) <= SETTINGS_KEYS:
             raise ValueError("unknown capability setting")
         declared = parse_declared(settings) if permissions else Declared()
-        asked = drafts_from(declared, bound_hosts(browser))
+        asked = drafts_from(declared)
         self.permissions = PermissionRuntime(
             permissions, frozenset(d.key for d in asked), declared
         )
