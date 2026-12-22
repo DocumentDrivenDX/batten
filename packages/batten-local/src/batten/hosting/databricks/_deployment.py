@@ -31,6 +31,7 @@ from ._documents import (
     principals,
 )
 from ._group_names import GroupNames, group_names
+from ._invited import InvitationsPlan, invitations_plan
 from ._relational import DataBinding, binding_settings, data_binding
 from ._release import MAX_ARCHIVE as MAX_ARCHIVE
 from ._release import read_release
@@ -71,6 +72,7 @@ CAPABILITY_REQUIREMENTS = {
     "browser": "batten.browser",
     "people": "batten.identity",
     "batch_tables": "batten.tables.batch",
+    "invitations": "batten.invitations",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 HOST_TIMEOUT_SECONDS = 30.0
@@ -195,6 +197,7 @@ class Deployment:
     own_operations: bool = False
     entitlements: EntitlementSettings | None = None
     group_names: GroupNames = None  # what the worker sees of a person's groups (SD-022)
+    invitations: InvitationsPlan | None = None
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -404,6 +407,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     settings = declared_settings(extras, release.command, stores)
     if admitting:
         check_admission(stores, release.command is not None or data.tables)
+    invited = invitations_plan(
+        settings, env["access"], release, stores, data.tables, plan is not None
+    )
     return Deployment(
         release.artifact,
         release.command,
@@ -428,6 +434,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         release.own_operations,
         release.entitlements,
         group_names(env),
+        invited,
     )
 
 

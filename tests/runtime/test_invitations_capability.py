@@ -314,10 +314,11 @@ async def test_a_person_not_entitled_to_the_scope_cannot_revoke():
     invitations, *_, world = build()
     made = await invitations.create("member", ROOM, lifetime=WEEK, uses=2)
     host_store = world.store
-    other, _, _, other_world = build(subject=ANA.subject)
+    other, _, other_capture, other_world = build(subject=ANA.subject)
     object.__setattr__(other_world.binding, "store", host_store)
     with pytest.raises(InvitationError, match="invitation_unknown"):
         await other.revoke(made.invitation.id)
+    assert other_capture.frames[-1][1].startswith("not_entitled ")
     kept = await host_store.get(made.invitation.id)
     assert kept is not None and kept.revoked_at is None
     other_world.entitled.reason = "entitlement_unavailable"

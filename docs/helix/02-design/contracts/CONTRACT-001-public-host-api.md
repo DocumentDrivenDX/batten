@@ -416,6 +416,36 @@ asked with their own token, says they are in that group.
    `revoked`. The audience `everyone` of the broker the host builds counts the roster and the
    people a group admitted.
 
+**Admission by invitation on Databricks ([SD-034](../solution-designs/SD-034-people-admitted-by-invitation.md) slice 5a).** Where the release declares
+`invitations` (CONTRACT-035) and the approved environment allows them with `access.invitations`,
+a person whom neither the roster nor an admitting group admits is admitted while they hold a live
+admission by invitation.
+
+1. **The start is refused** when `access.invitations` is given and the release declares no
+   invitations, when `check_release` refuses the declaration, with UMF tables (SD-034 5.9),
+   without `audit` and `identity` in the stores binding, without the jobs service principal, and
+   where the release lists its jobs and `joined` is not one of them.
+2. **The doors are asked in order:** the roster, the admitting groups, then invitations. An invited
+   person is who the forwarded headers say; their own token is never held for them and never
+   asked about, so they reach nothing that needs it. Their groups are none.
+3. **Joining.** `GET /_batten/join` and `/_batten/join.js` serve a page that loads no other script:
+   it reads the link token from the fragment, drops it from the address bar and posts it, with the
+   given fields, to `POST /_batten/join`. That post needs the App's host and origin as any other
+   does. With no fragment the page says to open the link in the email again. The join is one step
+   of the store, under the required row `identity:admitted`, whose every line names the invitation
+   and whose last says the permanent id, role and scope or the reason. A refusal is the uniform
+   `403` with the reason in the audit record only. A roster person is refused `on_roster`.
+4. **The admission is read again** at most once a minute. A read that fails refuses that person
+   only (`admitted_unavailable`); one that finds no live admission refuses them (`not_invited`).
+   The roles are those of every live admission and the key is the permanent id `invited:<32 hex>`.
+5. **`joined` runs as the jobs service principal** after each admission is first read, with the
+   permanent id, the role, the scope and the given fields, keyed by the invitation and the user id
+   so a second run replays the first. A run that fails is tried again at the next read.
+6. `context.person` answers for an invited person seen in the last read, with the roles of their
+   admissions; anybody else off the roster is `not_known`. `context.invitations()` is bound with
+   the store in the stores schema and the host's entitlements; a job host binds it without a
+   caller, so a job may revoke, list and remove but not create.
+
 A major version changes only for a breaking change; additive changes keep the same
 major. A provider lists the majors it supports in the inventory.
 

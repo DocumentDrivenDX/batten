@@ -418,9 +418,13 @@
         "tests/invitations"
       ],
       "gaps": [
-        "No host serves it yet: no join route, gate or host binding, so no host offers context.invitations; the design is SD-034 (proposed). The release declaration, the operator allowance and context.invitations are in batten.invitations and batten.capabilities; the PostgreSQL store is batten.postgres.invitations",
+        "Only the Databricks host serves it (the join route, the invited door and context.invitations, CONTRACT-001); the local host does not. The design is SD-034 (proposed). The release declaration, the operator allowance and context.invitations are in batten.invitations and batten.capabilities; the PostgreSQL store is batten.postgres.invitations",
+        "A roster person or a group-admitted person who opens an invitation is refused on_roster: merging (SD-034 5.11, slice 4b) is not built",
+        "Never run against a Databricks workspace: whether the link fragment survives a guest's first sign-in is not known (SD-034 slice 3a)",
+        "The join page asks for no fields, so a role that declares joinFields cannot be joined from it yet",
+        "Refused with UMF tables until the shared database role with a signed person is built (SD-034 5.9)",
         "Reached from Python hooks only, not from TypeScript hooks",
-        "CONTRACT-035 covers inviting to a resource; CONTRACT-001 changes with the slice that builds the join route",
+        "CONTRACT-035 covers inviting to a resource; CONTRACT-001 the invited door on Databricks",
         "No developer guide"
       ]
     },

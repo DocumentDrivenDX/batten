@@ -11,8 +11,7 @@ admission while a required one is not approved, and checks the ledger on every c
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncGenerator, Callable, Container, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass, field, replace
 
 from batten.asgi import Transfers
@@ -60,7 +59,6 @@ from batten.postgres.realtime import PostgresRealtimeRelay
 from batten.postgres.services import PostgresBindingStore
 from batten.postgres.vector import PostgresVectorStore
 from batten.realtime import AudienceAccess, Broker
-from batten.storage import StorageProvider
 from batten.tables import TablePort
 from batten.vector import Limits as VectorLimits
 
@@ -68,6 +66,7 @@ from ._agent_operator import AgentOperator
 from ._browser import BrowserOperator, bound_hosts, browser_binding, check_browser
 from ._deployment import Deployment
 from ._egress import PersonExchange, with_person
+from ._invited import Served, invitations_binding
 from ._notify import notify_binding
 from ._people import PinnedRoster
 from ._platform import PlatformOperator, platform_binding
@@ -325,6 +324,7 @@ async def compose_capabilities(
     execution: Execution,
     gate: LateGate,
     family: StoreFamily | None = None,
+    served: Served | None = None,
 ) -> Composition:
     """Submit the manifest's requests, read the grants, and build capabilities behind them.
 
@@ -362,7 +362,7 @@ async def compose_capabilities(
             jobs=_jobs(deployment, bindings),
             batch_tables=batch_tables(execution),
             storage=bindings.storage,
-            people=PeopleBindingConfig(PinnedRoster(deployment)),
+            people=PeopleBindingConfig(PinnedRoster(deployment, served)),
             graph=bindings.graph,
             vector=_vector(deployment, bindings, family),
             services=_services(deployment, bindings, family),
@@ -370,6 +370,13 @@ async def compose_capabilities(
             platform=await _platform(deployment, bindings, family),
             browser=await _browser(deployment, bindings, capture),
             permissions=PermissionBindingConfig(ledger, application, revision, grants),
+            invitations=invitations_binding(
+                deployment.invitations,
+                application,
+                family,
+                gate,
+                served,
+            ),
         ),
         execution,
         bindings.hooks,
@@ -478,21 +485,3 @@ def _jobs(
         bindings.jobs_api, tasks, plan.prefix, plan.jobs, plan.schedules
     )
     return JobsBindingConfig(backend)
-
-
-@asynccontextmanager
-async def storage_lifecycle(
-    bindings: DatabricksBindings | None,
-) -> AsyncGenerator[None, None]:
-    """Prepare every bound storage provider before the host serves; close them after."""
-    binding = None if bindings is None else bindings.storage
-    providers = [] if binding is None else list(binding.resources.values())
-    opened: list[StorageProvider] = []
-    try:
-        for provider in providers:
-            await provider.prepare()
-            opened.append(provider)
-        yield
-    finally:
-        for provider in reversed(opened):
-            await provider.aclose()
