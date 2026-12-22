@@ -53,7 +53,6 @@ ACTIONS: tuple[dict[str, object], ...] = (
         "authorization": {"kind": "roles", "profile": "p", "roles": ["worker"]},
     },
 )
-# `chores` is the worker's and listed; `roled` is listed but a member's; `bare` is not listed.
 DECLARED = {"companions": [{"id": "helper", "operations": ["chores", "roled"]}]}
 
 
@@ -156,9 +155,6 @@ def _people(socket: Path | None, roles: list[str] | None = None) -> dict[str, ob
     return people
 
 
-# ---------- the declaration and the binding ----------
-
-
 @pytest.mark.parametrize(
     "value",
     [
@@ -191,9 +187,6 @@ def test_a_binding_the_release_does_not_declare_refuses_start() -> None:
     with pytest.raises(ValueError, match="absolute socket path"):
         bind_companions(declared, [{"id": "helper", "socket": "/" + "x" * 120}])
     assert bind_companions(declared, []) == ()
-
-
-# ---------- the socket, its token and its refusals ----------
 
 
 class Recorded:
@@ -294,7 +287,6 @@ async def test_the_socket_admits_only_this_starts_token(sockets: Path) -> None:
         ("not_listed", "companion:helper"),
     ]
     assert token not in repr(recorded.refused)
-    # The host stopped: its token and socket are gone.
     assert not companion.token_file.exists() and not companion.socket.exists()
 
 

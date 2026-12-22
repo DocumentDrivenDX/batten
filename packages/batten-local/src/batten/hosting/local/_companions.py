@@ -45,7 +45,6 @@ from starlette.types import Receive, Scope, Send
 COMPANION_ID = re.compile(r"[a-z][a-z0-9-]{0,62}")
 OPERATION_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 ROUTE = re.compile(r"/api/operations/([^/]+)")
-# A Unix socket path fits in `sun_path`: 104 bytes on macOS, 108 on Linux, with its NUL.
 MAX_SOCKET_BYTES = 100
 SNAPSHOT = "snapshot"
 
@@ -239,7 +238,7 @@ class CompanionListener:
     def open(self) -> socket.socket:
         """A new start: a fresh token written beside the socket, and the socket bound."""
         _private_directory(self.companion.socket.parent)
-        token = secrets.token_urlsafe(32)  # 256 bits
+        token = secrets.token_urlsafe(32)
         _write_private(self.companion.token_file, token)
         self._hash, self._actor = _digest(token), self._new_actor()
         return _listen(self.companion.socket)

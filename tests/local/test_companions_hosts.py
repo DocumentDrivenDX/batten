@@ -46,9 +46,6 @@ def sockets() -> Generator[Path]:
         yield root
 
 
-# ---------- the local host ----------
-
-
 async def test_the_local_host_serves_a_companion_as_its_fixture_identity(
     tmp_path: Path, sockets: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -132,9 +129,6 @@ async def test_the_local_host_needs_a_fixture_identity_for_its_companion(
         await _run(args, artifact, command, tmp_path, tmp_path, extras, {}, grants)
 
 
-# ---------- the Databricks host ----------
-
-
 def test_the_deployment_binds_a_declared_companion(
     tmp_path: Path, sockets: Path
 ) -> None:
@@ -146,7 +140,6 @@ def test_the_deployment_binds_a_declared_companion(
     assert companion == Companion(
         "helper", frozenset({"chores", "roled"}), sockets / "helper.sock"
     )
-    # What the hosted worker is given for the companion's calls.
     assert deployment.identities["companion:helper"] == {
         "id": "companion:helper",
         "key": "helper",
@@ -227,7 +220,6 @@ def test_the_standalone_host_serves_its_companion(
         forwarded = companion.post(
             "/api/operations/chores", json=call, headers={**bearer, **person}
         )
-        # The person's own route is unchanged; the companion's token admits no one there.
         public = client.post("/api/operations/roled", json=call)
         as_companion = client.post(
             "/api/operations/chores",
@@ -248,9 +240,73 @@ def test_the_standalone_host_serves_its_companion(
         ("chores", "companion:helper", "service"),
         ("roled", USER, "person"),
     ]
-    # The token is in no audit record.
     audit = tmp_path / "audit"
     written = "".join(
         p.read_text(errors="ignore") for p in audit.rglob("*") if p.is_file()
     )
     assert token not in written
+
+
+async def test_a_companion_beside_group_roles_is_admitted_for_its_start_only(
+    tmp_path: Path, sockets: Path
+) -> None:
+    """Groups never decide about a companion: nobody is asked about it, and the worker sees no
+    groups for it. Work that outlives a call may ask whether it is still admitted."""
+    people = {
+        **_people(sockets / "helper.sock"),
+        "groupRoles": [{"group": "7", "roles": ["member"]}],
+        "groupNames": [],
+    }
+    archive, directory, approval = _deployment_for(tmp_path, DECLARED, people)
+
+    async def never(token: str) -> None:
+        raise AssertionError("the workspace was asked about a companion")
+
+    identities = DatabricksIdentities(load(directory, archive, approval), never)
+    first = identities.companion_actor("helper")
+    assert await identities.still_admitted(first)
+    assert await identities.check(first, "chores")
+    assert not await identities.check(first, "roled")
+    assert not await identities.check(first, "bare")
+    entry = identities.effective_people["companion:helper"]
+    assert (entry["roles"], entry["attributes"]) == (["worker"], {"groups": []})
+    second = identities.companion_actor("helper")
+    assert not await identities.still_admitted(first)
+    assert not await identities.check(first, "chores")
+    assert await identities.still_admitted(second)
+    assert not await identities.still_admitted(replace(second, kind="person"))
+
+
+def test_a_companion_may_be_bound_where_only_groups_admit_people(
+    sockets: Path,
+) -> None:
+    env = {
+        "access": {"use": [], "manage": []},
+        "identityBindings": [],
+        "roles": [{"role": "worker", "principals": ["companion:helper"]}],
+    }
+    bound = [Companion("helper", frozenset({"chores"}), sockets / "helper.sock")]
+    assert set(principals(env, {"worker"}, bound, admitting=True)) == {
+        "companion:helper"
+    }
+    with pytest.raises(ValueError, match="explicit application users"):
+        principals(env, {"worker"}, bound)
+
+
+async def test_a_local_companion_is_still_admitted_until_revoked_or_replaced() -> None:
+    identities = LocalIdentities(
+        {"helper": {"profile": {}, "operations": ["chores", "roled"]}},
+        max_sessions=1,
+        ttl_seconds=60.0,
+    )
+    first = identities.companion("helper", frozenset({"chores"}))
+    assert first is not None
+    assert await identities.still_admitted(first)
+    assert await identities.check(first, "chores")
+    assert not await identities.check(first, "roled")
+    second = identities.companion("helper", frozenset({"chores"}))
+    assert second is not None
+    assert not await identities.still_admitted(first)
+    identities.revoke("helper")
+    assert not await identities.still_admitted(second)
+    assert not await identities.check(second, "chores")

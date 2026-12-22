@@ -320,7 +320,6 @@ def prepare(
     hooks = [{"operation": name} for name in capabilities.get("hooks", [])]
     composed = bool(hooks or capability_requirements(capabilities))
     given = parse_json(bounded(identity_file).decode())
-    # SD-023: `companions` binds an application's own server to a socket (`[{"id","socket"}]`).
     optional = ("groupRoles", "groupNames", "companions")
     present = [k for k in optional if isinstance(given, dict) and k in given]
     identities = object_fields(
