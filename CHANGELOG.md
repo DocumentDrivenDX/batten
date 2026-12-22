@@ -3,6 +3,10 @@
 All distributions share one version and one `v*` tag. Versions before 0.1.0a3 were
 separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
+## Unreleased
+
+- Fixed: `batten run --readmit` refused every release whose records or fields have a description, with `unsupported PostgreSQL install statement N`, because UMF's install compiler writes descriptions as `COMMENT ON TABLE` and `COMMENT ON COLUMN`. Readmission now accepts exactly those two, for a table in `app_data` and a single string literal or `NULL`; a comment on anything else is still refused. Descriptions are checked against the candidate tables and not copied to the store: the store keeps the ones it was installed with. Tested on local PostgreSQL 18.
+
 ## 0.1.0a4
 
 ### Application hosting and data
