@@ -8,6 +8,7 @@ import asyncio
 import base64
 import binascii
 import hashlib
+import logging
 from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,18 +20,23 @@ from batten.entitlements import EntitlementRow
 from batten.tables.batch import BatchDeclaration
 from psycopg import sql
 
-from . import NativeBinding, UmfTableProvider, create_umf_provider
+from . import Identify, NativeBinding, UmfTableProvider, create_umf_provider
 from .batch import UmfBatchTables
 from .entitlement_rows import APPLICATION, read_as_batch
 from .hosted import HostedConnection
+from .signing import batch_identity, check_shared, fingerprint, shared_profile
 
 if TYPE_CHECKING:
     from umf_access.unified import AsyncSession, SessionIdentity
+    from umf_access.unified.signed_identity import IdentitySigner
 
 META_SCHEMA = "batten_tables"
 ADDED = "people_added"  # who the operator added after installation (SD-033)
 NOT_INSTALLED = "tables are not installed; run tables-migrate --install"
+UNSIGNED = "a shared installation needs the host's identity key"
+NOT_SHARED = "an identity key applies to a shared installation only"
 T = TypeVar("T")
+LOG = logging.getLogger(__name__)
 
 
 def read_installation(connection: psycopg.Connection[Any]) -> dict[str, Any]:
@@ -85,7 +91,11 @@ async def _settled(work: Callable[[], T]) -> T:
 class HostedTables:
     """`people=False` is for a process that nobody signs in to, such as a job (ADR-018). UMF
     then knows no person, so no session can be opened as one, and the login must be allowed to
-    act as the batch role."""
+    act as the batch role.
+
+    A shared installation (SD-035) needs `signer`, the host's identity key, and `identify`,
+    who each call is for; every transaction is then signed for that person, or for the
+    application as batch. A per-person installation refuses them."""
 
     def __init__(
         self,
@@ -98,6 +108,8 @@ class HostedTables:
         entitlements: bool = False,
         people: bool = True,
         added: Callable[[dict[str, str]], None] | None = None,
+        signer: IdentitySigner | None = None,
+        identify: Identify | None = None,
     ):
         """`batch` lists the table commands that run as the batch role. `entitlements` is True
         when the application declares them (CONTRACT-035); only then may the host read their
@@ -105,6 +117,9 @@ class HostedTables:
         tables after installation (SD-033)."""
         if len(material) != 64:
             raise ValueError("invalid host material")
+        if (signer is None) != (identify is None):
+            raise ValueError("an identity key and who each call is for go together")
+        self._signer = signer
         self.connection, self.model, self._material = connection, model, material
         self._people, self._added = people, added
         self._session: AsyncSession | None = None
@@ -113,7 +128,7 @@ class HostedTables:
         self.added: dict[str, str] = {}  # read with the installation, at start
         self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
         self.provider: UmfTableProvider = create_umf_provider(
-            self._native, authority, self.batch.writes
+            self._native, authority, self.batch.writes, identify
         )
 
     async def open(self) -> None:
@@ -125,11 +140,15 @@ class HostedTables:
         await self.provider.prepare()
         if self._session is None:
             raise RuntimeError("native session was not prepared")
+        if self._signer is not None:
+            identity: Any = batch_identity()
+        elif self._people:
+            identity = SessionIdentity("person", next(iter(self.metadata["people"])))
+        else:
+            identity = SessionIdentity("batch", APPLICATION)
         await observe_table_head_async(
             self._session,
-            SessionIdentity("person", next(iter(self.metadata["people"])))
-            if self._people
-            else SessionIdentity("batch", APPLICATION),
+            identity,
             self.metadata["bundle"],
             self.metadata["reference"],
         )
@@ -142,6 +161,7 @@ class HostedTables:
                 self.metadata = read_installation(db)
             except psycopg.errors.UndefinedTable:
                 raise ValueError(NOT_INSTALLED) from None
+            self._check_profile()
             # Only people the installation still lists: a row without its place in `people`
             # (a half state that `--add-person` repairs) admits nobody.
             people = self.metadata["people"]
@@ -162,6 +182,21 @@ class HostedTables:
         if digest != self.metadata["bundle"]["sourceDigest"]:
             raise ValueError("installed model differs; startup never migrates")
 
+    def _check_profile(self) -> None:
+        configuration = self.metadata["bundle"]["configuration"]
+        if not shared_profile(configuration):
+            if self._signer is not None:
+                raise ValueError(NOT_SHARED)
+            return
+        if self._signer is None:
+            raise ValueError(UNSIGNED)
+        check_shared(configuration)
+        LOG.info(
+            "signing as identity key %s, fingerprint %s",
+            self._signer.key_id,
+            fingerprint(self._signer.key),
+        )
+
     @asynccontextmanager
     async def _connect(self, identity: SessionIdentity) -> AsyncGenerator[Any, None]:
         name = self.metadata["bundle"]["configuration"]["module"]
@@ -174,19 +209,32 @@ class HostedTables:
         """The batch registry. A host that knows no people acts as the batch role itself."""
         return self.batch.registry(self.metadata, self._entitled or not self._people)
 
+    def _policy(self) -> Any:
+        from umf_access.unified import SessionPolicy
+        from umf_access.unified.shared_session import SharedRolePolicy
+
+        configuration = self.metadata["bundle"]["configuration"]
+        if self._signer is not None:
+            return SharedRolePolicy(
+                configuration["personRole"],
+                configuration["batchRole"],
+                configuration["schema"],
+                signer=self._signer,
+                host_login=configuration["identityHostLogin"],
+                catalog_only=True,
+            )
+        return SessionPolicy(
+            self.metadata["people"] if self._people else {},
+            self._batch_roles(),
+            configuration["schema"],
+            catalog_only=True,
+        )
+
     def _native(self) -> NativeBinding:
-        from umf_access.unified import AsyncSession, NativeTableBinding, SessionPolicy
+        from umf_access.unified import AsyncSession, NativeTableBinding
 
         metadata = self.metadata
-        session = AsyncSession(
-            self._connect,
-            SessionPolicy(
-                metadata["people"] if self._people else {},
-                self._batch_roles(),
-                metadata["bundle"]["configuration"]["schema"],
-                catalog_only=True,
-            ),
-        )
+        session = AsyncSession(self._connect, self._policy())
         self._session = session
         native = cast(
             NativeBinding,
@@ -199,7 +247,7 @@ class HostedTables:
                 outcome_secret=self._material[32:],
             ),
         )
-        self.batch.bind(native)
+        self.batch.bind(native, batch_identity() if self._signer is not None else None)
         return native
 
     async def entitlement_rows(
@@ -208,7 +256,14 @@ class HostedTables:
         """Rows of the application's entitlement record, read as its batch role."""
         if not self._entitled:  # the batch role may be there for `batch_tables` alone
             raise RuntimeError("the application declares no entitlements")
-        return await read_as_batch(self._session, self.metadata, table, subjects, ids)
+        return await read_as_batch(
+            self._session,
+            self.metadata,
+            table,
+            subjects,
+            ids,
+            batch_identity() if self._signer is not None else None,
+        )
 
     @property
     def subjects(self) -> dict[str, str]:

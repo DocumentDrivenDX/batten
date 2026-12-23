@@ -163,9 +163,21 @@
     "GeneratedRelationships",
     "GeneratedTableBinding",
     "GeneratedTableExecution",
+    "Identify",
     "NativeBinding",
     "UmfTableProvider",
     "create_umf_provider"
+  ],
+  "batten.umf_postgres.signing": [
+    "SHARED",
+    "batch_identity",
+    "check_shared",
+    "decode",
+    "encode",
+    "fingerprint",
+    "identity_signer",
+    "person",
+    "shared_profile"
   ],
   "batten.umf_postgres.local": [
     "LocalTables",
@@ -290,6 +302,7 @@
     "attribute_slots",
     "audit_facts",
     "audited",
+    "add_attribute",
     "connection_routes_digest",
     "call_facts",
     "correlated",

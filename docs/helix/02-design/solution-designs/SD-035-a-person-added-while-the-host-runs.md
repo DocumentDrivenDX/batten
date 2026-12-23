@@ -102,7 +102,9 @@ only to the two stores and prints only the fingerprint.
 2. The provider opens a UMF session under UMF's shared policy, which names the person role and the batch
    role and no people.
 3. Inside the transaction UMF reads the connection's facts and the host signs a statement: kind `person`,
-   the subject, the declared roles, and only the groups the release's entitlements or rules name.
+   the subject and the declared roles. It signs no groups until group rules exist (slice 7): no rule can
+   read them before then, and a host refuses to serve a shared installation that maps any group to a
+   role, so a release that brings group rules cannot be served until signing groups is revisited.
 4. UMF checks the value before the operation and at the end. Row rules verify it and treat anything else
    as no access.
 5. Batch work signs kind `batch`. A person's value never satisfies a batch rule.
@@ -136,8 +138,10 @@ A value lives one transaction, so an open transaction keeps its access until it 
 
 ### 3.6 Saved results and receipts
 
-UMF stores each saved result under the signed kind and subject. Batten's receipts and audit frames carry
-the same subject. A retry after the person's groups changed is refused, as today.
+UMF stores each saved result under the signed kind and subject. An audit frame's `actor` stays the
+subject the gate admitted, as on every host; each frame of a table call on a shared installation also
+carries the signed subject as the attribute `subject` (CONTRACT-001). A retry after the person's groups
+changed is refused, as today.
 
 ### 3.7 The Databricks host
 

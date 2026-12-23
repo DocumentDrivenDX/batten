@@ -7,6 +7,7 @@
     "attribute_slots": "Reads slots from their declared JSON form, `{\"<slot>\": \"<source field>\"}`. Raises `ValueError` for an invalid one.",
     "audit_facts": "The facts of the call running in this context, or `None`. An `Observations` provider may read them.",
     "audited": "Context manager that sets the facts for every capture inside it.",
+    "add_attribute": "Add one host-known attribute to the current call's facts, for the frames captured after it; nothing outside a call.",
     "call_facts": "The facts of a call: its declared slots read from its inputs, the caller's `traceparent` ids, and the surface facts (`via`, `client`) already set. A slot without a short scalar value is named in `omitted`.",
     "correlated": "Context manager that joins the caller's trace when given exactly one valid W3C `traceparent` header value, and otherwise changes nothing.",
     "surfaced": "Context manager that marks every call made inside as having come through a surface (`mcp`, `tether`), with an MCP client's declared name when it is short printable text; frames then carry `via` and `client`.",

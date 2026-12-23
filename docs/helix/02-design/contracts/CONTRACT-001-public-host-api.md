@@ -232,6 +232,11 @@ frame. What the host knows beyond those arguments travels in a context variable
   supplies (`Attributes`, CONTRACT-033), under the same slot rules. A request that names no
   session, such as creating one, is not described. The frames of the operation a tool invokes
   are the host's own and carry that operation's slots.
+- *Signed subject.* On a table installation of UMF's shared person role (SD-035), the host
+  adds the attribute `subject` to the frames of each table call: the permanent id it signed the
+  call for (`workspace-user:<id>` or `invited:<32 hex>`, or `application` for batch work). The
+  frame's `actor` is unchanged. A per-person installation adds no such attribute. A declared
+  slot named `subject` is replaced by it.
 - *Frame fields.* An audit frame carries `at_ns`, and `code`, `attributes`, `omitted`,
   `trace_id`, `span_id`, `via` and `client` when known. `via` names the surface a call came
   through (`mcp`, `tether`) and `client` the name an MCP client declared; both are facts the
