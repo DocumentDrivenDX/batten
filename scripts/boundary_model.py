@@ -90,6 +90,7 @@ ROOTS = {
         "messaging",
         "nodehook",
         "postgres",
+        "postgres.audit",
         "postgres.messaging",
     ),
     "hosting.sources": ("contracts",),
