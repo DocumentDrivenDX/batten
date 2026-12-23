@@ -1,5 +1,3 @@
-"""Join selected Record exposure pins to the issued generated algebra."""
-
 from collections.abc import Mapping
 from typing import cast
 

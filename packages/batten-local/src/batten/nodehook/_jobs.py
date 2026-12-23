@@ -1,11 +1,3 @@
-"""Jobs in table version 1: `job(id).start`, `job(id).runs`, and a run's `status`,
-`cancel` and `record`.
-
-A run crosses the protocol as `{job, run_id}`. Like a Python hook, which holds only the
-`Run` objects `start` returned, a TypeScript hook can address only runs that `start`
-returned during the same call (`start` with an existing `run_key` returns that run).
-Any other reference is `unknown_run`."""
-
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -28,8 +20,6 @@ def run_value(found: RunRecord) -> Message:
 
 
 class JobRuns:
-    """The run handles one call has been given, keyed by job and run id."""
-
     def __init__(self) -> None:
         self._runs: dict[tuple[str, str], Run] = {}
 

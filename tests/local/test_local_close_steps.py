@@ -1,6 +1,3 @@
-"""`LocalRuntime.aclose` runs every step when one fails, or when the drain is cancelled. No PostgreSQL: the host is never
-opened and each part only notes that it was closed."""
-
 from __future__ import annotations
 
 import asyncio
@@ -75,7 +72,6 @@ async def test_the_first_error_is_raised_and_names_the_later_ones(build: Build) 
 async def test_a_host_that_still_drains_keeps_its_resources_and_says_so(
     build: Build, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """As before: that error is the one raised, and an earlier one is its cause."""
     local, closed = build("jobs")
 
     async def draining() -> ShutdownReport:
@@ -98,7 +94,6 @@ async def test_a_close_without_errors_raises_nothing(build: Build) -> None:
 async def test_a_cancel_after_the_drain_ends_the_close_at_once(
     build: Build, monkeypatch: pytest.MonkeyPatch, hanging: str
 ) -> None:
-    """One cancel is enough when every step from this one on hangs, as a timeout sends only one."""
     local, closed = build()
     reached, real = asyncio.Event(), Part.aclose
 
@@ -114,7 +109,7 @@ async def test_a_cancel_after_the_drain_ends_the_close_at_once(
     closing.cancel()
     done, _ = await asyncio.wait({closing}, timeout=5)
     stopped = closing in done and closing.cancelled()
-    while not closing.done():  # leave nothing behind when the assertion below fails
+    while not closing.done():
         closing.cancel()
         await asyncio.sleep(0)
     assert stopped

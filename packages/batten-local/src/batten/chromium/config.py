@@ -1,7 +1,3 @@
-"""Operator configuration for the Chromium provider and the one function that turns it into
-`BrowserBindingConfig`. The provider computes the identity strings; a binding that claims
-different ones is refused, so a binding cannot lie about the binary it runs on."""
-
 from __future__ import annotations
 
 import os
@@ -36,8 +32,6 @@ NOSANDBOX = _flags.NOSANDBOX
 
 @dataclass(frozen=True)
 class SourceConfig:
-    """One approved source as the operator writes it."""
-
     sandbox: str
     hosts: tuple[str, ...]
     approved_by: str
@@ -50,10 +44,6 @@ class SourceConfig:
 
 @dataclass(frozen=True)
 class ChromiumConfig:
-    """`binary` is the operator's path to `chrome-headless-shell`; `sha256` is its pin and
-    defaults to the digest recorded in `pins.json` for this platform. A binary with no
-    recorded digest is never used. The host does not read the environment for either."""
-
     sources: Mapping[str, SourceConfig]
     binary: Path | None = None
     sha256: str | None = None
@@ -82,10 +72,6 @@ def identity(pin: BinaryPin, digest: str, libraries: str | None = None) -> str:
 
 
 def sandbox_works(pin: BinaryPin, libraries: str | None = None) -> tuple[bool, int]:
-    """Start the browser once with its sandbox on, scrubbed environment, throwaway profile.
-    `libraries` is the operator's `LD_LIBRARY_PATH`, passed as a render passes it: a browser
-    that needs supplied libraries cannot start without it. Returns whether it started and how
-    long that took in milliseconds."""
     began = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="batten-probe-") as scratch:
         try:
@@ -117,7 +103,6 @@ def sandbox_works(pin: BinaryPin, libraries: str | None = None) -> tuple[bool, i
 def _check_source(
     name: str, source: SourceConfig, config: ChromiumConfig, expected: str
 ) -> bool:
-    """True when the source wants the no-sandbox state; raises `unknown_source` on any lie."""
     nosandbox = source.sandbox == expected + _flags.NOSANDBOX
     entries = [split_entry(h) for h in source.hosts]
     own = set(config.own_hosts)
@@ -135,8 +120,6 @@ def _check_source(
 
 
 def _check_memory(config: ChromiumConfig) -> None:
-    """Concurrent renders times their memory ceiling must fit the operator's budget, because a
-    poll cannot stop a fast allocation from taking the whole container."""
     if config.memory_budget_bytes is None:
         return
     worst = max((s.limits.memory_bytes for s in config.sources.values()), default=0)
@@ -145,8 +128,6 @@ def _check_memory(config: ChromiumConfig) -> None:
 
 
 def _check_floors(config: ChromiumConfig, launch_ms: int) -> None:
-    """The client's floor starts before the browser launches, so a refusal that waits for
-    DNS takes launch time plus the resolver cap; a floor below that tells refusals apart."""
     if any(
         s.limits.refusal_floor_ms < launch_ms + RESOLVER_CAP_MS
         for s in config.sources.values()
@@ -158,9 +139,6 @@ def build_browser_binding(
     config: ChromiumConfig,
     throttle: Throttle | None = None,
 ) -> BrowserBindingConfig:
-    """Verify the binary against its pin, compute the attested identity, refuse any source
-    whose strings differ (or that wants the browser sandbox but cannot have it), and return
-    one `SourceBinding` per source sharing a single `ChromiumSandbox` per sandbox mode."""
     if not hasattr(os, "killpg"):
         raise BrowserError("capability_unavailable", "platform")
     pin = find_pin(config)
@@ -223,7 +201,6 @@ def _formats(value: object) -> frozenset[str]:
 
 
 def source_from(data: Mapping[str, object]) -> SourceConfig:
-    """Parse one `sources` entry of the operator file (`hosts` list, `limits` mapping)."""
     known = {f.name for f in fields(Limits)}
     limits = data.get("limits", {})
     if not isinstance(limits, Mapping) or not set(limits) <= known:

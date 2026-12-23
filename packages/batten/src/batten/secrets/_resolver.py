@@ -21,8 +21,6 @@ class SecretRequirement:
 
 
 class SecretSource(Protocol):
-    """Reads a value by key. Returns None when the key is absent."""
-
     async def read(self, key: str) -> str | None: ...
 
 
@@ -119,7 +117,6 @@ class _Resolver:
         except SecretsError:
             raise
         except Exception:
-            # The source's own message may name a location; report the purpose only.
             raise SecretsError("secret_unavailable", purpose) from None
         if value is None:
             raise SecretsError("secret_unavailable", purpose)
@@ -144,10 +141,6 @@ def create_secrets(
     source: SecretSource,
     authority: Authority | None = None,
 ) -> Secrets:
-    """Admit the declarations against the host's bindings and return a resolver.
-
-    A required purpose with no binding refuses admission as `capability_unavailable`.
-    """
     declared = {entry.purpose: entry for entry in requirements}
     for entry in requirements:
         if entry.required and entry.purpose not in bindings:

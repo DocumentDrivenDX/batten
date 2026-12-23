@@ -1,9 +1,3 @@
-"""Durable graph store in one SQLite file (standard library, WAL).
-
-Every write is one immediate transaction, so a commit is all or nothing and safe across
-processes on one machine. It is the local provider of the same contract as Truss: it is not
-a network database."""
-
 from __future__ import annotations
 
 import asyncio
@@ -269,7 +263,6 @@ class SqliteGraphStore:
         return await asyncio.to_thread(self._read, work)
 
     async def feed(self, after: str | None, limit: int) -> FeedPage:
-        """Whole commits only: `limit` counts commits, so a resume never splits one."""
         start = _seq(after)
 
         def work(db: sqlite3.Connection) -> FeedPage:
@@ -308,8 +301,6 @@ def _receipt(
 
 
 def _apply_one(db: sqlite3.Connection, change: Change) -> tuple[Any, ...]:
-    """Apply one change; return type, id, outcome, version, revision operation, properties
-    JSON and the endpoints (four values, None for a node)."""
     if isinstance(change, PutNode):
         return _put_node(db, change)
     if isinstance(change, PutEdge):
@@ -391,7 +382,6 @@ def _delete(
 
 
 def _present(properties: Any) -> dict[str, object]:
-    """A property given as None is absent."""
     return {k: v for k, v in properties.items() if v is not None}
 
 

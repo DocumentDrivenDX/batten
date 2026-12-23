@@ -1,5 +1,3 @@
-"""Reject unsupported selected reads before provider acquisition or effects."""
-
 from typing import cast
 
 from batten.contracts import Operation, SelectedExecution, SelectedKey, Selection

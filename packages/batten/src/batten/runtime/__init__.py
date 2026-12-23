@@ -1,5 +1,3 @@
-"""Generic local host lifecycle and dispatch, independent of native providers."""
-
 from __future__ import annotations
 
 import asyncio
@@ -139,7 +137,6 @@ class Host:
         return scope
 
     def scope_active(self, scope: ExecutionScope) -> bool:
-        """Check this host's issued lease; operation authority is checked at dispatch."""
         return (
             self.state == "running"
             and self.admitted
@@ -186,8 +183,6 @@ class Host:
         return True
 
     async def close_scope(self, scope: ExecutionScope) -> ShutdownReport:
-        """End a scope. Its slot is given back once its calls and selected session have
-        ended, which after a `draining` report, or a cancelled close, is later."""
         return await close_scope(self, scope)
 
     async def _capture(
@@ -287,7 +282,7 @@ class Host:
         )
         try:
             async with self.services.observations.scope(call.actor, name, invocation):
-                pass  # a refused call has a span too
+                pass
             await self._capture(call.actor, name, invocation, status, mutation, code)
         except Exception:
             return OperationOutcome(
@@ -308,8 +303,6 @@ class Host:
         if refused := await gate_failure(self.services, operation, call):
             return refused
         if operation.resource is not None:
-            # A full host says so before it reads anything. It is asked again below,
-            # because other calls may start while this one reads.
             failure = self._full() or await entitlement_failure(
                 self.entitlements,
                 operation,
@@ -317,7 +310,6 @@ class Host:
                 self.services.observations.scope(call.actor, operation.id, invocation),
             )
             if failure is not None:
-                # A scope that ended while the check read is what refused its reads.
                 return self._scope_limits(call)[1] or failure
         if self.state != "running" or not self.admitted:
             return "denied", "not_admitted"
@@ -348,9 +340,6 @@ class Host:
         return timeout, failure
 
     async def _resolve(self, call: OperationCall) -> OperationOutcome:
-        """Read a record's id and parent as the caller, through the same gate and record as
-        any call. Its outcome is not the caller's answer, so a selected request does not
-        hold it: the refusal that follows says only `not_entitled`."""
         if call.scope is None:
             return await self.invoke_scoped(call)
         with audit_call(self.operations.get(call.operation), call.inputs):
@@ -397,7 +386,6 @@ class Host:
         return await self._dispatch(call, invocation, selection, remaining)
 
     async def invoke_scoped(self, call: OperationCall) -> OperationOutcome:
-        """Invoke one ingress call in a scope opened for its actor (hooks need one)."""
         with audit_call(self.operations.get(call.operation), call.inputs):
             return await invoke_scoped(self, call, self._refuse)
 

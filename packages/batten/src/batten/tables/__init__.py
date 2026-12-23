@@ -1,5 +1,3 @@
-"""Portable table port. Native UMF/driver imports belong to the optional adapter."""
-
 from collections.abc import Mapping
 from typing import Protocol
 

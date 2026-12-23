@@ -1,5 +1,3 @@
-"""Portable ontology capability `batten.ontology/1`. Importing it imports no backend."""
-
 from ._client import (
     Authority,
     Backend,

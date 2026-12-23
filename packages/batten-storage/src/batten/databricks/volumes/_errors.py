@@ -1,5 +1,3 @@
-"""Native status to public error. Native text and headers never leave this module."""
-
 from __future__ import annotations
 
 from batten.storage import StorageError
@@ -20,8 +18,6 @@ CODES = {
 
 
 def refusal(status: int, *, matches: bool = False) -> StorageError:
-    """A definitive answer that changed nothing. A missing target under `Matches` is a failed
-    precondition, never a `not_found` that would reveal more than the version did."""
     if status == 404:
         return StorageError("precondition_failed" if matches else "not_found")
     return StorageError(CODES.get(status, "io_failure"))
@@ -35,7 +31,6 @@ def drain(response: FilesResponse) -> None:
 
 
 def etag(response: FilesResponse) -> str:
-    """The ETag verbatim, quotes included; a missing one is a failure, never a guess."""
     value = response.headers.get("etag")
     if not value:
         raise StorageError("io_failure")

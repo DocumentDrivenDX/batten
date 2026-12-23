@@ -1,8 +1,3 @@
-"""The join page of a host that admits people by invitation (SD-034 2.3): it reads the link
-token from the fragment, drops it from the address bar and posts it to the join route; it loads
-no script but its own. With no fragment it tells the person to open the link in their email
-again."""
-
 from __future__ import annotations
 
 import html
@@ -61,12 +56,10 @@ _SCRIPT = """(function () {
 
 
 def page(script: str) -> str:
-    """The join page, loading its script from `script`."""
     return _PAGE.replace("{script}", html.escape(script))
 
 
 def script(join: str, home: str) -> str:
-    """The page's script: it posts the token to `join`, then opens `home`."""
     return _SCRIPT.replace("{join}", json.dumps(join)).replace(
         "{home}", json.dumps(home)
     )
@@ -78,7 +71,6 @@ STATIC = {"cache-control": "no-store", "x-content-type-options": "nosniff"}
 
 
 async def read_body(request: Request) -> object:
-    """The posted JSON, or None when it is too large or not JSON."""
     received = b""
     try:
         async for chunk in request.stream():

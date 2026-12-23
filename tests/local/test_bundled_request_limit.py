@@ -32,7 +32,6 @@ ORIGIN = f"http://127.0.0.1:{PORT}"
 
 
 def release() -> dict[str, bytes]:
-    """A prepared release with `note`, a plain worker action, and `save`, which has a hook."""
     actions = [{"id": name, "authorization": POLICY} for name in ("note", "save")]
     source = json.dumps({
         "id": "example.app",
@@ -64,8 +63,6 @@ def release() -> dict[str, bytes]:
 
 
 class Worker(AppWorkerPostgres):
-    """The prepared worker with its own checks, but no store: records what it would run."""
-
     seen: list[dict[str, object]]
 
     async def prepare(self) -> None:
@@ -88,8 +85,6 @@ async def serve(
     calls: Calls,
     max_request_bytes: int | None = None,
 ) -> list[dict[str, object]]:
-    """Run `batten run` on the release as far as its server, drive it with `calls` and
-    return the inputs that reached the worker."""
     seen: list[dict[str, object]] = []
 
     def worker(*given: Any, **options: Any) -> Worker:
@@ -136,7 +131,6 @@ async def serve(
 
 
 def body(inputs: dict[str, str]) -> bytes:
-    """The request body as a browser sends it: UTF-8, not escaped."""
     return json.dumps({"inputs": inputs, "key": KEY}, ensure_ascii=False).encode()
 
 
@@ -151,7 +145,6 @@ async def call(
 
 
 def edits(count: int, text: str = "fabricated screen title") -> str:
-    """A batch of typed edit operations, sent as one JSON string."""
     return json.dumps(
         [
             {"op": "set", "path": f"/screens/{n}/title", "value": text}

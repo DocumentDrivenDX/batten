@@ -1,5 +1,3 @@
-"""The API and GraphQL refuse alike, and an ended session gets no rows."""
-
 import asyncio
 import json
 import subprocess
@@ -28,10 +26,8 @@ STALE = {"table": {"status": "applied", "durability": "committed", "receipt": CO
 
 class Desk(Memory):
     answer: Mapping[str, object] | None = None
-    stall = (
-        False  # the table answers, then never returns: only the host's deadline ends it
-    )
-    reached = 0  # calls that reached the table and stalled
+    stall = False
+    reached = 0
     http: TestClient
     runtime: Any
 
@@ -64,8 +60,6 @@ def app(tmp_path: Path) -> Iterator[Desk]:
         yield app
 
 
-# Long enough for everything before the stall on a loaded runner. What stalls never answers, so
-# the outcome does not depend on how long that work takes.
 STALLED_DEADLINE = 2.0
 
 
@@ -84,7 +78,7 @@ def _break(app: Desk, cause: str) -> None:
 
     async def check(_actor: object, _operation: str) -> bool:
         if cause == "slow":
-            await asyncio.Event().wait()  # never answers: only the deadline ends it
+            await asyncio.Event().wait()
         seen.append(cause)
         return cause == "revoked" and len(seen) % 2 == 1
 
@@ -120,7 +114,7 @@ def test_each_refusal_has_one_meaning(
     app: Desk, cause: str, status: str, code: str, name: str
 ) -> None:
     inputs = {"id": SEED["id"], "title": "Next", "revision": SEED["revision"]}
-    if cause.isupper():  # the table's own refusal
+    if cause.isupper():
         app.answer = STALE if cause == "STALE" else {"error": {"code": cause}}
     elif cause.isalpha():
         _break(app, cause)
@@ -138,7 +132,6 @@ def test_each_refusal_has_one_meaning(
 def test_an_ended_session_gets_no_rows_but_hears_of_its_change(
     app: Desk, query: str, when: int | str
 ) -> None:
-    # `when` counts finished operations.
     capture, close = app.runtime.observations.capture, app.runtime.host.close_scope
     end = app.runtime.identities.sessions.clear
     done: list[str] = []
@@ -168,7 +161,7 @@ def test_an_ended_session_gets_no_rows_but_hears_of_its_change(
 
 
 def test_the_first_refusal_is_the_only_error_and_no_row_leaves(app: Desk) -> None:
-    for answer in (None, {"error": {"code": "DENIED"}}):  # the second read's
+    for answer in (None, {"error": {"code": "DENIED"}}):
         app.answer = answer
         refused = app.ask(READ, id="x" * 65).json()
         assert refused == {"data": None, **_error("INVALID")}
@@ -205,10 +198,8 @@ def test_a_stalled_table_is_busy_or_uncertain(app: Desk) -> None:
         200,
         {"data": {"submitRequest": unknown}},
     )
-    assert len(app.rows) == 3  # both were saved before the stall
-    assert (
-        app.reached == 4
-    )  # every call reached the table, so each refusal is its stall
+    assert len(app.rows) == 3
+    assert app.reached == 4
 
 
 def test_an_app_that_waits_on_itself_is_ended(
@@ -232,7 +223,7 @@ async def test_a_stalled_record_root_change_stays_uncertain(app: Desk) -> None:
     host, exposure = _hurry(app), app.runtime.application.graphql
     app.stall = True
     execution, _record, specs = route._adapter(host, exposure, route._load())
-    roots: Any = {"record_roots": ("pretend",)}  # opens its own session
+    roots: Any = {"record_roots": ("pretend",)}
     execution._config = replace(execution._config, **roots)
     actor = app.runtime.identities.resolve(app.http.cookies["batten_local"])
     pins = {"api_digest": API_DIGEST, "consistency": "request-snapshot-1"}
@@ -247,7 +238,6 @@ async def test_a_stalled_record_root_change_stays_uncertain(app: Desk) -> None:
 
 @pytest.mark.integration
 def test_these_pass_with_the_installed_lintel(request: pytest.FixtureRequest) -> None:
-    """The native job has Lintel only in the approval runtime, so lend it from there."""
     runtime = _runtime(request.config.getoption("--approval-runtime"))
     _require_lintel(runtime, request.config.getoption("--require-lintel") is True)
     where = "import sysconfig; print(sysconfig.get_path('purelib'))"

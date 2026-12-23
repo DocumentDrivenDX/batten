@@ -1,5 +1,3 @@
-"""Bound one-hop lookups through two authorized batches in the same snapshot."""
-
 from __future__ import annotations
 
 import json

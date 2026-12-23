@@ -1,5 +1,3 @@
-"""Run one ingress call inside a scope opened for its actor, as hooks require."""
-
 from __future__ import annotations
 
 import uuid
@@ -26,9 +24,6 @@ class ScopedHost(Protocol):
 async def invoke_scoped(
     host: ScopedHost, call: OperationCall, refuse: Refuse
 ) -> OperationOutcome:
-    """Open a scope for the call's actor, invoke in it and close it. A call that already
-    has a scope, or reaches a host that is not admitted, goes to `invoke` unchanged, which
-    refuses it for its own reason. With every scope taken, the call is refused as busy."""
     if call.scope is not None or host.state != "running" or not host.admitted:
         return await host.invoke(call)
     try:

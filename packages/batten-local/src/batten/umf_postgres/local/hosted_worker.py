@@ -1,5 +1,3 @@
-"""External PostgreSQL binding of the prepared application worker."""
-
 from __future__ import annotations
 
 from collections.abc import Generator, Mapping
@@ -41,9 +39,6 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         entitlements: bool = False,
         allow_ungated_network: bool = False,
     ):
-        """`connection` is None only for provisioning, which uses its own DSN. `entitlements`
-        is True when the release declares them; only then does provisioning let the runtime
-        login act as the batch role."""
         super().__init__(
             source.parent,
             command,
@@ -70,18 +65,17 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         await settled(self._check_installation)
 
     async def prune(self, dsn: str | None = None) -> int:
-        """Raises `DatabaseUnreachable` when the owner's login or the server was refused."""
         if dsn is None:
             raise ValueError("prune refused: a hosted store needs its owner's login")
         try:
             return await self._prune(dsn)
         except DatabaseUnreachable:
-            raise  # the operator's command prints its code
+            raise
         except psycopg.Error as error:
             raise ValueError(f"prune refused: {type(error).__name__}") from None
 
     async def aclose(self) -> None:
-        pass  # The connection source is borrowed and each invocation closes its connection.
+        pass
 
     @contextmanager
     def session(self, **options: Any) -> Generator[psycopg.Connection[Any], None, None]:
@@ -100,10 +94,6 @@ class HostedWorkerPostgres(AppWorkerPostgres):
                 _emit.verify(db, self.target)
 
     def link_outbox(self, administrator: str) -> None:
-        """Pair the guard schema with the outbox in the stores schema, as the administrator.
-
-        Run it after the stores migration installed the messaging component. It is separate
-        from `provision` because the outbox belongs to the stores binding, not to this worker."""
         if not self.channels:
             return
         with connect_once(administrator) as db:
@@ -167,7 +157,6 @@ class HostedWorkerPostgres(AppWorkerPostgres):
             raise ValueError(f"database refused: {type(error).__name__}") from None
 
     def check(self, administrator: str, runtime_role: str | None) -> dict[str, Any]:
-        """The provisioning preflight: codes only, nothing created."""
         with connect_once(require_tls_dsn(administrator)) as db:
             return preflight(db, runtime_role)
 
@@ -175,8 +164,6 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         return call.actor.subject in self.principals
 
     def _receipt_identity(self, call: OperationCall) -> object:
-        """Who called, as the worker saw them. A retry with the same key after the roles, or
-        the groups the host passes, changed is refused as `invocation_conflict`."""
         identity = self.principals[call.actor.subject]
         found = [
             call.actor.subject,

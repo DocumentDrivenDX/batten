@@ -13,10 +13,6 @@ KINDS = frozenset({"email", "chat"})
 
 
 class NotifyError(Exception):
-    """A refusal with a stable code: `unknown_channel`, `recipient_refused`,
-    `backpressure`, `unavailable`, `invalid_request`, `permission_denied` or
-    `capability_unavailable`. It never carries an address or a body."""
-
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(code)
         self.code, self.detail = code, detail
@@ -31,8 +27,6 @@ class ChannelSpec:
 
 @dataclass(frozen=True)
 class Message:
-    """What a backend delivers: a resolved address and rendered text, no raw headers."""
-
     channel: str
     kind: str
     address: str
@@ -75,7 +69,6 @@ def _channel(item: object) -> ChannelSpec:
 
 
 def parse_channels(settings: object) -> tuple[ChannelSpec, ...]:
-    """Validate `settings.channels` against `notifications.schema.json`."""
     found = tuple(_channel(item) for item in _items(settings))
     if len({c.id for c in found}) != len(found):
         raise NotifyError("invalid_request", "channels")
@@ -86,9 +79,6 @@ _ADDRESS_FORBIDDEN = frozenset(" \t\r\n,;<>\"'()[]\\")
 
 
 def valid_address(address: str) -> bool:
-    """One mailbox only: a single `@`, no whitespace, comma, semicolon, bracket, quote or
-    control character, at most 254 characters. A comma or newline cannot reach a second
-    recipient."""
     if not 3 <= len(address) <= 254 or address.count("@") != 1:
         return False
     local, _, domain = address.partition("@")
@@ -100,5 +90,4 @@ def valid_address(address: str) -> bool:
 
 
 def idempotency_digest(channel: str, key: str) -> str:
-    """Hex SHA-256 of channel and key: what a provider may see, never the raw key."""
     return hashlib.sha256(f"{channel}\0{key}".encode()).hexdigest()

@@ -1,7 +1,3 @@
-"""An application that embeds the Databricks host, on local PostgreSQL 18: the example app with
-fabricated forwarded headers. The UMF worker is replaced by a fake; nothing here ran on a
-workspace."""
-
 from __future__ import annotations
 
 import importlib.util
@@ -79,8 +75,6 @@ async def workspace_says(token: str) -> Verified | None:
 
 
 class Place:
-    """A migrated database and a deployment prepared for embedding."""
-
     def __init__(self, tmp_path: Path, server: PgServer, database: str) -> None:
         self.path, self.server, self.database = tmp_path, server, database
         self.worker = Provider()
@@ -152,7 +146,7 @@ def test_the_application_keeps_its_routes_and_batten_checks_every_one(
     with client(app) as signed_in:
         home = signed_in.get("/")
         assert home.text.endswith("<p>person@example.org")
-        assert "content-security-policy" not in home.headers  # the pages are its own
+        assert "content-security-policy" not in home.headers
         assert signed_in.get("/api/session").json()["actor"]["roles"] == ["member"]
         assert signed_in.get("/api/credentials").json() == {"purposes": {}}
         assert signed_in.post("/api/operations/submit", json=CHANGE).status_code == 200
@@ -169,7 +163,7 @@ def test_the_application_keeps_its_routes_and_batten_checks_every_one(
             with signed_in.websocket_connect("/"):
                 pytest.fail("a WebSocket was accepted")
     assert [call.operation for call in place.worker.calls] == ["submit", "submit"]
-    assert place.worker.calls[1].key  # the real worker refuses a change without one
+    assert place.worker.calls[1].key
     assert place.rows() == [
         ("submit", "started"),
         ("submit", "succeeded"),
@@ -217,7 +211,7 @@ def test_the_record_outlives_a_restart_of_the_same_application(place: Place) -> 
     for _ in range(2):
         with client(app) as signed_in:
             assert signed_in.post("/submit").status_code == 200
-        (place.path / "audit/audit.jsonl").unlink()  # an App's disk does not survive
+        (place.path / "audit/audit.jsonl").unlink()
     assert place.rows() == [("submit", "started"), ("submit", "succeeded")] * 2
 
 
@@ -306,8 +300,6 @@ def test_the_two_kinds_of_deployment_are_not_interchangeable(place: Place) -> No
 
 
 async def test_capabilities_streams_and_drain(place: Place) -> None:
-    """The application's own route uses a declared capability as the signed-in person; a
-    drain ends the stream that shows it and refuses what comes after."""
     host = place.host({**SETTINGS, "stores": REALTIME})
 
     async def publish(request: Request) -> Response:

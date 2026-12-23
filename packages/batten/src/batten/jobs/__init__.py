@@ -1,5 +1,3 @@
-"""Portable `batten.jobs.runs/1` and `batten.jobs.schedules/1`. Imports no backend."""
-
 from ._backend import StoreBackend
 from ._client import (
     Authority,

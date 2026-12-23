@@ -1,8 +1,3 @@
-"""A local job reads and writes real tables as its declared subject (docs: jobs.md).
-
-The run's actor is of kind `batch` and names a person of the application, so the tables
-apply that person's own row rules. It is not the application's batch actor."""
-
 from __future__ import annotations
 
 import json
@@ -24,22 +19,19 @@ pytestmark = pytest.mark.integration
 
 ARTIFACT = ArtifactRef("library", "digest")
 COMMANDS = (Operation("list_document", False), Operation("retitle_document", True))
-# A job's function name takes no underscore, so the application names its own operations.
 FUNCTIONS = {"read-shelf": "list_document", "retitle": "retitle_document"}
 OPERATIONS = (Operation("read-shelf", False), Operation("retitle", True))
 JOBS = {"jobs": [{"id": name, "function": name} for name in FUNCTIONS]}
 
 
 class Functions(TableExecution):
-    """Each function runs one table command as the run's actor. Keeps every answer."""
-
     def __init__(self, tables, operations, answers: list[tuple[Actor, Outcome]]):
         super().__init__(tables, operations)
         self.answers = answers
 
     async def invoke(self, call: OperationCall) -> Outcome:
         command = FUNCTIONS[call.operation]
-        key = call.key if command == "retitle_document" else None  # a read takes none
+        key = call.key if command == "retitle_document" else None
         outcome = await super().invoke(replace(call, operation=command, key=key))
         self.answers.append((call.actor, outcome))
         return outcome
@@ -89,7 +81,6 @@ async def test_a_job_reads_and_writes_tables_as_its_subject(tmp_path: Path) -> N
         async def run(
             name: str, inputs: Mapping[str, object]
         ) -> tuple[str, str | None]:
-            # Alex asks for the run; it still acts as the job's subject.
             scope = await local.host.open_scope(Actor("alex"), f"ask-{name}")
             try:
                 context = local.capabilities.context(scope)
@@ -107,7 +98,6 @@ async def test_a_job_reads_and_writes_tables_as_its_subject(tmp_path: Path) -> N
         assert (actor.subject, actor.kind) == ("blake", "batch")
         rows = outcome.result["rows"]
         assert isinstance(rows, list)
-        # Blake's rows: alex, who asked, may also read `plan`.
         assert [row["doc_id"] for row in rows] == ["guide"]
 
         title = {"doc_id": {"string": "guide"}, "doc_title": {"string": "Revised"}}

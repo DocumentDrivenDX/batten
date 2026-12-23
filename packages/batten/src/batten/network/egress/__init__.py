@@ -1,5 +1,3 @@
-"""Portable network egress capability `batten.network.egress/1`. Importing it opens no socket."""
-
 from ._client import (
     Authority,
     Caps,

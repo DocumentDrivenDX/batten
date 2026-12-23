@@ -1,5 +1,3 @@
-"""Exact terminal/frame shape checks around the upstream native G3 reader."""
-
 import json
 import re
 from collections.abc import Mapping

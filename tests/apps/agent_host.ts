@@ -8,8 +8,6 @@ import {createInterface} from 'node:readline';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
-/** The desk with its assistant on a fabricated model (tests/apps/agent_host.py), run by the
- * development environment, which has the Tether binding. */
 export class AgentHost {
   private process: ChildProcess | null = null;
   constructor(readonly url: string, private readonly port: number, private readonly workspace: string) {}

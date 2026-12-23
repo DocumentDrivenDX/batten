@@ -1,5 +1,3 @@
-"""What one provider shares between its stores: bounds, native calls with bounded retry."""
-
 from __future__ import annotations
 
 import asyncio
@@ -40,7 +38,6 @@ class Core:
         query: Mapping[str, str] | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> FilesResponse:
-        """A read-class request, retried under the attempt's one deadline, then `unavailable`."""
         attempt = CURRENT.get()
         if attempt is None:
             raise StorageError("io_failure")
@@ -68,7 +65,6 @@ class Core:
             attempt.count("retry_attempts")
 
     async def ensure_parent(self, scope: Scope, api: FilesApi, file_path_: str) -> None:
-        """Create missing ancestors (`mkdir -p`, idempotent); remember the last few made per actor (a directory one person's token made proves nothing for another's)."""
         head, _, _ = file_path_.rpartition("/")
         directory = "directories" + head.removeprefix("files")
         actor = scope.authority

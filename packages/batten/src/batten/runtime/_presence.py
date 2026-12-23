@@ -23,9 +23,6 @@ def operations_by_id(
 async def presence_failure(
     operation: Operation, call: OperationCall, presence: PresenceVerifier | None
 ) -> str | None:
-    """The refusal code for a call to `operation`, or `None` when it may go on. Every
-    phase needs an assertion; a cursor or a confirmation, which the challenge does not
-    name, is refused."""
     if not operation.person_only:
         return None
     if call.actor.kind != "person" or call.actor.delegation is not None:
@@ -42,7 +39,6 @@ async def presence_failure(
 async def gate_failure(
     services: HostServices, operation: Operation, call: OperationCall
 ) -> tuple[str, str] | None:
-    """The person's roles, then presence, before any entitlement read."""
     if not await services.identity.check(call.actor, operation.id):
         return "denied", "denied"
     refused = await presence_failure(operation, call, services.presence)

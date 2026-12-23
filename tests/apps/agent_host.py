@@ -1,9 +1,3 @@
-"""Serve the approval desk with its assistant for the browser scenarios (fabricated model).
-
-`python tests/apps/agent_host.py <data> <port> <assets>`: initializes a fresh desk in `data`,
-binds the assistant's alias to the fabricated desk model the evaluation cassette is recorded
-from, mounts Tether's API at /apps/approval-desk/api/agent and prints the ready line."""
-
 from __future__ import annotations
 
 import asyncio
@@ -34,15 +28,10 @@ from tether.models.testing.scripted import observe_fixture, prepare_fixture
 
 ROOT = Path(__file__).resolve().parents[2]
 
-
-# Characters outside the basic plane before later words: Tether's offsets count code points.
 GREETING = "\U0001f44b Hello \U0001f468\u200d\U0001f4bb reviewer."
 
 
 class StreamingDesk(FabricatedDesk):
-    """The fabricated desk model, streaming each answer word by word, slowly enough that the
-    page shows provisional text before the turn completes."""
-
     def answer(self, request: ModelRequest) -> ModelResponse:
         if request.messages[-1].content == "Say hello.":
             return ModelResponse(content=GREETING, finish_reason="stop")

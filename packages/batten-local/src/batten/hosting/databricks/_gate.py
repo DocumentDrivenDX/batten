@@ -1,5 +1,3 @@
-"""The request gate: who may reach the app, and the token held for the request."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -19,8 +17,6 @@ BODIES = {"http.response.body", "http.response.zerocopysend"}
 
 
 def _until_sent(send: Send, end: Callable[[], None]) -> Send:
-    """`send` that calls `end` before the last part of a response, or when sending fails."""
-
     async def sending(message: Message) -> None:
         kind = message["type"]
         more = kind != "http.response.pathsend" and (
@@ -38,8 +34,6 @@ def _until_sent(send: Send, end: Callable[[], None]) -> Send:
 
 
 def _until_gone(receive: Receive, end: Callable[[], None]) -> Receive:
-    """`receive` that calls `end` when it reports that the client has left."""
-
     async def receiving() -> Message:
         message = await receive()
         if message["type"] == "http.disconnect":
@@ -50,24 +44,6 @@ def _until_gone(receive: Receive, end: Callable[[], None]) -> Receive:
 
 
 class RequestGate:
-    """ASGI middleware that admits a forwarded person, or refuses with one uniform 403.
-
-    The reason class (`absent`, `ambiguous`, `malformed`, `unknown`, `mismatch`, `host`,
-    `origin`, `unverified`, `websocket`, and where a group admits people `no_admitting_group`,
-    `pin_unavailable` and `audit_unavailable`) goes to the audit log as `identity:refused`; the
-    response never says why, and neither the log nor the response carries a header value or
-    the token. Each reason is recorded at most ten times a minute, so a stranger cannot fill
-    the record.
-
-    An admitted request carries the person as `request.state.actor` and no longer carries the
-    token header. The token is held for that person until the last part of the response is
-    handed over, or the client is seen to have left. Work after that does not have it. The
-    token of a person only an invitation admits is never held (SD-034 5.8).
-    A WebSocket is refused: nothing checks a message on one after it opens.
-
-    Where invitations admit people, `/_batten/join` and its script are answered here for a
-    forwarded person whom nothing admits yet (`_join.py`), and nothing else is."""
-
     def __init__(
         self,
         app: ASGIApp,
@@ -78,8 +54,6 @@ class RequestGate:
         headers: Mapping[str, str],
         invalid_as_400: bool = True,
     ) -> None:
-        """`headers` are set on every response. With `invalid_as_400`, a `ValueError` from a
-        handler is the caller's mistake; an application with its own routes turns it off."""
         self._app, self._log, self._headers = app, log, headers
         self._identities, self._hostname, self._origin = identities, hostname, origin
         self._invalid_as_400 = invalid_as_400
@@ -154,7 +128,6 @@ class RequestGate:
         door = self._identities.invited
         if door is not None and door.only(self._identities, actor.subject):
             token = None
-        # Handlers and logs below this point never see the token header.
         kept = [
             (name, value)
             for name, value in scope["headers"]

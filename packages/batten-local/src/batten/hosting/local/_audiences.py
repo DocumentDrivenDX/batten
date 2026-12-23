@@ -1,5 +1,3 @@
-"""The file that keeps a local host's realtime audiences in its data directory."""
-
 from __future__ import annotations
 
 import json
@@ -12,7 +10,6 @@ AUDIENCES_FILE = "realtime-audiences.json"
 
 
 def read_audiences(path: Path) -> dict[str, Audience]:
-    """`{"audiences": {"<channel>": "everyone" | ["<subject>", ...]}}`; errors name no values."""
     document = json.loads(path.read_text(encoding="utf-8"))
     found = document.get("audiences") if isinstance(document, dict) else None
     if not isinstance(found, dict) or set(document) != {"audiences"}:

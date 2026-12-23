@@ -1,9 +1,3 @@
-"""Host composition shared by every host: build capabilities, then wrap execution in hooks.
-
-A host supplies operator bindings, its audit capture and the gate it will later point at its
-own host. The permission ledger binding is part of the bindings, so a host that wants every
-risky request checked passes it here once."""
-
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
@@ -45,9 +39,6 @@ class _Scoped(Protocol):
 
 
 class LateGate:
-    """Lets capabilities be built before the host they ask about: call `bind` once the host
-    exists. Until then no scope is active."""
-
     def __init__(self) -> None:
         self._host: _Scoped | None = None
 
@@ -60,8 +51,6 @@ class LateGate:
 
 @dataclass(frozen=True)
 class CapabilityBindings:
-    """Every operator binding a host may supply; `None` means the host offers none."""
-
     secrets: SecretsBinding | None = None
     egress: EgressBinding | None = None
     ontology: OntologyBindingConfig | None = None
@@ -87,8 +76,6 @@ class CapabilityBindings:
 
 @dataclass(frozen=True)
 class Composition:
-    """The built capabilities and the execution to give the host (hooked when hooks exist)."""
-
     capabilities: HostCapabilities
     execution: Execution
 
@@ -102,8 +89,6 @@ def compose(
     hooks: Mapping[str, Hook],
     operations: Collection[str],
 ) -> Composition:
-    """Build `HostCapabilities` (refusing declared settings the bindings cannot admit) and
-    wrap `execution` with `hooks`. A hook must name an operation the host admits."""
     if not set(hooks) <= set(operations):
         raise ValueError("hook names an operation the host does not admit")
     capabilities = HostCapabilities(

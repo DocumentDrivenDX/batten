@@ -18,9 +18,6 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
 @dataclass(frozen=True)
 class RelyingParty:
-    """The WebAuthn relying party. `origin` is the one exact origin of the top-level page;
-    `id` is its host. HTTPS is required off loopback."""
-
     id: str
     name: str
     origin: str
@@ -44,12 +41,10 @@ class RelyingParty:
 
 
 def credential_ref(credential_id: bytes) -> str:
-    """The name of a credential in audit frames and notices."""
     return hashlib.sha256(credential_id).hexdigest()[:32]
 
 
 def client_challenge(client_data_json: bytes) -> bytes:
-    """The challenge of client data from a top-level page; anything framed is refused."""
     value = json.loads(client_data_json)
     if not isinstance(value, dict):
         raise ValueError("client data is not an object")
@@ -60,7 +55,6 @@ def client_challenge(client_data_json: bytes) -> bytes:
 
 
 def admitted(credential: bytes, challenge: bytes, digest: str) -> None:
-    """Name the credential, challenge and digest in the current call's audit facts."""
     facts = audit_facts()
     if facts is not None:
         facts.attributes = {

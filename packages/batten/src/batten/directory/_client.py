@@ -31,22 +31,9 @@ DEADLINE_SECONDS = 5.0
 
 
 class Backend(Protocol):
-    """A directory, asked as `actor`, who is always a person. It must show them only what that
-    directory lets them see, keep nothing from one call for another, and make at most three
-    requests for one call.
-
-    It raises `DirectoryError("permission_denied")` when the directory refuses the person, and
-    never answers a refusal with an empty result. Anything else it raises is `unavailable`.
-
-    A listing has a fixed order. `start` counts entries from 0 and `count` is the most to
-    return. `text` matches anywhere in a display name or a login, without regard to case, and is
-    plain text: a provider that puts it in a filter must quote it."""
-
     async def current(self, actor: Actor) -> UserIdentity: ...
 
-    async def user(self, actor: Actor, id: str) -> UserIdentity | None:
-        """The person, or None when the directory shows `actor` nobody with that id."""
-        ...
+    async def user(self, actor: Actor, id: str) -> UserIdentity | None: ...
 
     async def users(
         self,
@@ -56,9 +43,7 @@ class Backend(Protocol):
         *,
         text: str | None = None,
         group_id: str | None = None,
-    ) -> Found[UserIdentity]:
-        """Everyone, those `text` matches, or the members of one group."""
-        ...
+    ) -> Found[UserIdentity]: ...
 
     async def groups(
         self,
@@ -68,21 +53,15 @@ class Backend(Protocol):
         *,
         text: str | None = None,
         user_id: str | None = None,
-    ) -> Found[GroupIdentity]:
-        """Every group, those `text` matches, or the groups of one person."""
-        ...
+    ) -> Found[GroupIdentity]: ...
 
 
 class Authority(Protocol):
-    """Allows and audits each operation."""
-
     async def check(self, operation: str) -> None: ...
     async def observe(self, operation: str, outcome: str, mutation: bool) -> None: ...
 
 
 class _Admitted:
-    """The authority, asked only after the call's own checks have passed."""
-
     def __init__(self, authority: Authority, first: Callable[[], None]) -> None:
         self._authority, self._first = authority, first
 
@@ -95,9 +74,6 @@ class _Admitted:
 
 
 class _Budget:
-    """What one invocation may still read. A call takes its share before it asks and gives back
-    what it did not use, so calls made at once cannot pass the ceiling together."""
-
     def __init__(self) -> None:
         self._calls, self._entries = MAX_CALLS, MAX_ENTRIES
 
@@ -114,7 +90,6 @@ class _Budget:
 
 
 def _sound(item: object, kind: type[T]) -> bool:
-    """Whether a provider's entry has the declared shape."""
     if not isinstance(item, kind):
         return False
     try:
@@ -130,7 +105,6 @@ def _sound(item: object, kind: type[T]) -> bool:
 
 
 def _checked(found: object, kind: type[T], start: int, count: int) -> Found[T]:
-    """The provider's page, or `unavailable` when it is not one this call can have."""
     if isinstance(found, Found):
         items, after = found.items, found.next
         if (
@@ -146,11 +120,6 @@ def _checked(found: object, kind: type[T], start: int, count: int) -> Found[T]:
 
 
 class IdentityDirectory:
-    """The directory as one person sees it, for one invocation. Every method only reads, and a
-    result is never authority: it is an id to show and to store.
-
-    `own_id` is the directory's id for the person, when the host knows it."""
-
     def __init__(
         self,
         declared: frozenset[str],
@@ -165,7 +134,6 @@ class IdentityDirectory:
         self._budget = _Budget()
 
     async def get_current_user_identity(self) -> UserIdentity:
-        """The person who is asking."""
         found = await self._one(
             "self",
             "get_current_user_identity",
@@ -183,7 +151,6 @@ class IdentityDirectory:
         limit: int = DEFAULT_PAGE,
         cursor: str | None = None,
     ) -> Page[UserIdentity]:
-        """Everyone, or with `group_id` the members of that group."""
         return await self._page(
             "people" if group_id is None else "members",
             "list_user_identities",
@@ -198,7 +165,6 @@ class IdentityDirectory:
     async def find_user_identities(
         self, text: str, *, limit: int = DEFAULT_PAGE, cursor: str | None = None
     ) -> Page[UserIdentity]:
-        """People with `text` in their display name or login; 2 to 64 characters, any case."""
         return await self._page(
             "people",
             "find_user_identities",
@@ -211,8 +177,6 @@ class IdentityDirectory:
         )
 
     async def get_user_by_id(self, id: str) -> UserIdentity | None:
-        """One person. None means that nobody with that id is shown to the person asking. It
-        does not mean that there is nobody."""
         return await self._one(
             "people",
             "get_user_by_id",
@@ -236,7 +200,6 @@ class IdentityDirectory:
     async def find_groups(
         self, text: str, *, limit: int = DEFAULT_PAGE, cursor: str | None = None
     ) -> Page[GroupIdentity]:
-        """Groups with `text` in their display name; 2 to 64 characters, any case."""
         return await self._page(
             "groups",
             "find_groups",
@@ -251,7 +214,6 @@ class IdentityDirectory:
     async def get_groups_by_user_id(
         self, id: str, *, limit: int = DEFAULT_PAGE, cursor: str | None = None
     ) -> Page[GroupIdentity]:
-        """The groups of one person. The caller's own need `self`; anyone else's, `members`."""
         own = self._own_id is not None and id == self._own_id
         return await self._page(
             "self" if own else "members",
@@ -272,7 +234,6 @@ class IdentityDirectory:
         ask: Callable[[], Awaitable[UserIdentity | None]],
         wanted: str | None = None,
     ) -> UserIdentity | None:
-        """One person, or None when an id was asked for and nobody is shown."""
 
         async def call() -> tuple[UserIdentity | None, int, bool]:
             self._budget.take(1)
@@ -301,7 +262,6 @@ class IdentityDirectory:
         window: tuple[int, str | None],
         ask: Callable[[str | None, int, int], Awaitable[Found[T]]],
     ) -> Page[T]:
-        """One page. `check` returns the checked argument that the cursor is tied to."""
         limit, cursor = window
 
         def place() -> tuple[str | None, int]:
@@ -332,7 +292,6 @@ class IdentityDirectory:
         return await self._run(kind, method, place, call)
 
     async def _answer(self, ask: Callable[[], Awaitable[R]]) -> R:
-        """The provider's answer in time. Nothing it raised is passed on except a refusal."""
         try:
             async with asyncio.timeout(self._deadline):
                 return await ask()
@@ -349,8 +308,6 @@ class IdentityDirectory:
         check: Callable[[], object],
         call: Callable[[], Awaitable[tuple[R, int, bool]]],
     ) -> R:
-        """Check, ask and record. The audit has the method and how many entries came back,
-        never who was asked about, the text or an answer."""
         told = ""
 
         def first() -> None:
@@ -383,5 +340,4 @@ def create_directory(
     own_id: str | None,
     authority: Authority,
 ) -> IdentityDirectory:
-    """Composition-root constructor. `actor` is the host's authenticated caller, never input."""
     return IdentityDirectory(declared, backend, actor, own_id, authority)

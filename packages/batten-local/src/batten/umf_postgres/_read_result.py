@@ -1,5 +1,3 @@
-"""Bounded structural result gate; upstream native codecs own value semantics."""
-
 import json
 from collections.abc import Mapping
 from typing import cast

@@ -1,5 +1,3 @@
-"""Local PostgreSQL provisioning from a prepared, independently trusted plan."""
-
 from __future__ import annotations
 
 import json

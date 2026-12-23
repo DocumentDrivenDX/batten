@@ -1,5 +1,3 @@
-"""The bundled worker's snapshot bounds, shared by reads and admission."""
-
 import json
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -39,11 +37,6 @@ def payload(
 
 
 def inputs_fit(operation: str, inputs: Mapping[str, object]) -> bool:
-    """Whether a call's operation and inputs fit the reserve `check` keeps free.
-
-    `check` measures the snapshot with the operation `snapshot` and no inputs, and a
-    write that would grow the rows past that is rolled back. A call that fits here
-    therefore always fits the worker's message, however many rows the store holds."""
     encoded = json.dumps({"operation": operation, "inputs": dict(inputs)}).encode()
     return len(encoded) <= INPUT_RESERVE
 

@@ -1,5 +1,3 @@
-"""One set of `TablePort` cases over the approval-desk model, run on both backends."""
-
 from __future__ import annotations
 
 from typing import cast
@@ -122,4 +120,4 @@ async def test_a_stopped_database_is_unavailable_with_no_native_text(
         assert "postgres" not in str(outcome).lower() and "psycopg" not in str(outcome)
 
 
-__all__ = ["backend", "lakebase_fake"]  # fixtures, imported from relational_fixtures
+__all__ = ["backend", "lakebase_fake"]

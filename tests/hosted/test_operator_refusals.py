@@ -1,6 +1,3 @@
-"""An operator command that cannot log in says so in a code and exits with status 2. The
-server's own text names a login and a host, so it is never printed."""
-
 from __future__ import annotations
 
 import asyncio
@@ -75,7 +72,6 @@ def stopped(
     data: DataBinding,
     **admits: object,
 ) -> str:
-    """What the command prints as it leaves with status 2."""
     admitted = SimpleNamespace(**{"stores": None, "data": data, **admits})
     for module in (command, _job_command):
         monkeypatch.setattr(module, "admit", lambda *_: admitted)
@@ -198,8 +194,6 @@ def test_a_rejected_pooled_login_is_a_code_in_the_log_too(
 def after(
     accepted: int, right: Callable[[], str]
 ) -> tuple[Callable[[], str], list[int]]:
-    """Passwords that are right `accepted` times and wrong from then on, however often a pool
-    tries again."""
     asked: list[int] = []
 
     def password() -> str:
@@ -209,8 +203,6 @@ def after(
     return password, asked
 
 
-# Provisioning connects first for the application's schema, then for the stores schema, then
-# from the agent store's own pool, then (third without an agent schema) to link the outbox.
 @pytest.mark.parametrize(
     ("accepted", "agents"), [(0, True), (1, True), (2, True), (3, True), (2, False)]
 )
@@ -241,7 +233,7 @@ def test_any_provisioning_connection_can_be_the_rejected_one(
     assert said == f"deployment {REJECTED}"
     assert len(asked) > accepted
     if (accepted, agents) == (2, True):
-        assert len(asked) > 3  # the agent pool tried again, and said only the code
+        assert len(asked) > 3
         assert "error connecting in 'batten.agent': database_login" in caplog.text
     said_nothing_native(lakebase_fake, caplog.text, PROVISIONER)
 
@@ -349,7 +341,6 @@ def test_the_platform_command_refuses_alike(
 def test_every_single_connection_fails_with_a_code(
     lakebase_fake: LakebaseFake, tmp_path: Path
 ) -> None:
-    """The worker's own steps and its first check, pruning, and a graph call."""
     with lakebase_fake.database() as name:
         wrong = lakebase_fake.conninfo(name, APP) + WRONG
         worker = HostedWorkerPostgres(
@@ -378,4 +369,4 @@ def test_every_single_connection_fails_with_a_code(
             said_nothing_native(lakebase_fake, shown)
 
 
-__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
+__all__ = ["lakebase_fake"]

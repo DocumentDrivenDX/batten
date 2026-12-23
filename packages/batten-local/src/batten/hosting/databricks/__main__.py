@@ -1,5 +1,3 @@
-"""Standalone Databricks Apps entry point for a reviewed Batten deployment."""
-
 from __future__ import annotations
 
 import argparse
@@ -124,8 +122,6 @@ def app_routes(
     log: Callable[[], Observations],
     identities: DatabricksIdentities,
 ) -> list[BaseRoute]:
-    """The app's routes. Declared realtime channels stream as the forwarded person, and
-    each subscribe is audited on `log()`."""
     routes: list[BaseRoute] = [
         Route("/", index),
         Route("/assets/{name}", asset),
@@ -161,20 +157,6 @@ def create_app(
     host_material: bytes | None = None,
     identity_key: str | None = None,
 ) -> Starlette:
-    """The deployed app. A deployment that declares hooks or capability settings needs
-    `bindings` with a durable permission ledger, or this refuses to build. With a `verifier`,
-    a request is admitted only when its forwarded token belongs to the forwarded person.
-    Declared realtime channels are served as server-sent events at `/api/realtime/<channel>`,
-    declared agents at `/api/agent`, and uploads and downloads at `/api/transfers`.
-    A stores binding with `permissions` builds the ledger and needs `ledger_key`; `authors`
-    are recorded on every request the host submits. `store_connections` is the size of the
-    stores' pool and `agent_connections` of the agent store's, when the binding names an
-    agent schema; `database` carries the limit for the application's own calls.
-    `token_seconds` is the longest a person's own token is held for one request.
-    `host_material` is needed when the deployment serves UMF tables, and `identity_key` when
-    they are a shared installation (SD-035).
-    Serve it with `serve(app, port, app.state.drain)`, so that it ends its event streams and
-    its running agent turns on SIGTERM."""
     hostname = hostname_of(origin)
     if deployment.mode != STANDALONE:
         raise ValueError("an embedded deployment is served by its own application")
@@ -239,7 +221,6 @@ def create_app(
 
 
 def stores_migrate_command(argv: list[str]) -> int:
-    """`stores-migrate BUNDLE DEPLOYMENT --login ROLE ...`: create or upgrade the store schema."""
     args = migrate_arguments(argv)
     try:
         admitted = admit(args.bundle, args.deployment)
@@ -260,7 +241,6 @@ def stores_migrate_command(argv: list[str]) -> int:
 
 
 def definitions_command(argv: list[str]) -> int:
-    """`job-definitions BUNDLE DEPLOYMENT`: print Jobs API definitions for `databricks jobs create`."""
     parser = argparse.ArgumentParser(prog="batten-databricks job-definitions")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
@@ -293,7 +273,6 @@ def definitions_command(argv: list[str]) -> int:
             plan.prefix,
             plan.jobs,
             plan.schedules,
-            # Without it Databricks runs a job as whoever created it.
             job_settings={"run_as": {"service_principal_name": application_id(plan)}},
         )
         print(json.dumps(backend.definitions(), indent=2, sort_keys=True))

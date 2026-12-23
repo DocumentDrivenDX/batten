@@ -1,5 +1,3 @@
-"""Explicit command-line composition for a trusted native artifact."""
-
 from __future__ import annotations
 
 import argparse

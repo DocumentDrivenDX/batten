@@ -1,5 +1,3 @@
-"""Portable `batten.directory/1`. Imports no provider."""
-
 from ._client import Authority, Backend, IdentityDirectory, create_directory
 from ._values import (
     DirectoryError,

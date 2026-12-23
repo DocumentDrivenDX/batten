@@ -1,6 +1,3 @@
-"""Two backends for the same `TablePort` cases: `LocalTables` on a pgserver cluster and
-`HostedTables` on the TLS fake of Lakebase."""
-
 from __future__ import annotations
 
 import os

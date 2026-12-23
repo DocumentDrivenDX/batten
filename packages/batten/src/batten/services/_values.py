@@ -30,7 +30,7 @@ class ServicesError(Exception):
     target: an absent and a hidden one give the same `service_unavailable`."""
 
     def __init__(self, code: str, detail: str = "") -> None:
-        code = code if code in CODES else "denied"  # e.g. permission_denied
+        code = code if code in CODES else "denied"
         super().__init__(code)
         self.code, self.detail = code, detail
 
@@ -91,8 +91,6 @@ class ServiceBinding:
 
 @dataclass(frozen=True)
 class Limits:
-    """At most `records` records in one catalog snapshot."""
-
     records: int = 10_000
 
 
@@ -106,7 +104,6 @@ class Catalog:
 
 
 def digest_of(value: object) -> str:
-    """SHA-256 of the canonical JSON encoding (sorted keys, no spaces)."""
     text = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -183,9 +180,6 @@ MAX_FIELD = 512
 
 
 def check_binding(binding: ServiceBinding) -> None:
-    """What every store accepts: non-empty fields without NUL or control characters, at most
-    512 characters each, and a lowercase hex SHA-256. One rule, so SQLite and PostgreSQL
-    agree about what they can hold."""
     for name, value in binding.__dict__.items():
         if not isinstance(value, str) or not value:
             raise ServicesError("declaration_invalid", name)
@@ -203,7 +197,6 @@ def check_binding(binding: ServiceBinding) -> None:
 
 
 def parse_binding(i: Mapping[str, object]) -> ServiceBinding:
-    """A `ServiceBinding` record as stored or exchanged."""
     return ServiceBinding(
         _text(i, "id"),
         _text(i, "bindingId"),
@@ -244,8 +237,6 @@ def _records(
 
 
 def parse_catalog(raw: object, limits: Limits = Limits()) -> Catalog:
-    """Parse the five record lists of a catalog snapshot (camelCase, as in
-    `services.umf.json`). Same ID with different content is `artifact_invalid`."""
     apps = _records(raw, "applications", _application)
     interfaces = _records(raw, "interfaces", _interface)
     exports = _records(raw, "exports", _export)

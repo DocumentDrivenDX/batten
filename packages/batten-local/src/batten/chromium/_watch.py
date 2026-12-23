@@ -1,5 +1,3 @@
-"""The watchdog: memory, process count and disk for one job's process tree, polled."""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,8 +23,6 @@ Runner = Callable[[], str]
 
 
 def _ps() -> str:
-    """Every process: pid, parent, group, resident kilobytes. Works the same on macOS and
-    Linux, with no `/proc`."""
     return subprocess.run(
         ["ps", "-A", "-o", "pid=,ppid=,pgid=,rss="],
         capture_output=True,
@@ -46,8 +42,6 @@ def _rows(text: str) -> list[tuple[int, int, int, int]]:
 
 
 def sample_tree(group: int, runner: Runner = _ps) -> tuple[int, int]:
-    """(resident bytes, process count) of the group and every descendant of its leader, so a
-    process that left the group is still counted."""
     rows = _rows(runner())
     members = {pid for pid, _, pgid, _ in rows if pgid == group or pid == group}
     grew = True
@@ -76,8 +70,6 @@ def kill_group(group: int) -> None:
 
 
 class Watchdog:
-    """Kills the group the first time any ceiling is exceeded and records which."""
-
     def __init__(
         self,
         group: int,

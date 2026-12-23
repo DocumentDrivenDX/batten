@@ -1,5 +1,3 @@
-"""LocalRuntime against a real pgserver cluster (nightly)."""
-
 from __future__ import annotations
 
 import socket

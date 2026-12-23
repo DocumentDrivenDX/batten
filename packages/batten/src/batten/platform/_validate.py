@@ -1,5 +1,3 @@
-"""Pure validation of a manifest against its inventory and release records."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -52,7 +50,6 @@ def _sources(manifest: Manifest, releases: Mapping[str, Release]) -> None:
 
 
 def _edges(manifest: Manifest) -> dict[str, tuple[str, ...]]:
-    """Package -> packages it needs, by way of its required requirements."""
     needs = {r.id: r for r in manifest.requirements}
     edges: dict[str, tuple[str, ...]] = {}
     for package in manifest.packages:
@@ -70,7 +67,6 @@ def _edges(manifest: Manifest) -> dict[str, tuple[str, ...]]:
 
 
 def order(manifest: Manifest) -> tuple[str, ...]:
-    """Package IDs, dependencies first. A cycle is an `ownership_conflict`."""
     edges = _edges(manifest)
     done: list[str] = []
     active: set[str] = set()
@@ -96,8 +92,6 @@ def validate(
     inventory: Mapping[str, str],
     releases: Mapping[str, Release] | None = None,
 ) -> tuple[str, ...]:
-    """Refuse duplicates, dangling references, mismatched outputs, unlisted sources and cycles
-    before any effect. Returns the package order, dependencies first."""
     _unique(manifest)
     _inventory(manifest, inventory)
     _sources(manifest, releases or {})

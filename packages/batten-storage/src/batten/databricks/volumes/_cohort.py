@@ -1,5 +1,3 @@
-"""What each Files API version lets the adapter claim, and what only a workspace run decides."""
-
 from __future__ import annotations
 
 import base64
@@ -19,7 +17,6 @@ from batten.storage import (
 
 from ._api import FilesBounds
 
-# Documented conditional reads, ranges, adapter-side digests and multipart upload.
 DOCUMENTED = {
     "3.0": frozenset({
         "read_range",
@@ -29,9 +26,6 @@ DOCUMENTED = {
     }),
     "2.0": frozenset({"read_range"}),
 }
-# Claimed only once probes P1 and P2 (`batten.databricks.volumes.probes`) show the service
-# evaluates `If-None-Match`/`If-Match` at the commit point. Until a workspace run proves it and
-# this constant changes, a requirement for any of them is refused at admission.
 PROVEN_ON_WORKSPACE: frozenset[str] = frozenset()
 CONDITIONAL_WRITES = frozenset({
     "create_only",
@@ -43,7 +37,6 @@ CONDITIONAL_WRITES = frozenset({
 def profile(
     bounds: FilesBounds, limits: Limits, assumed: frozenset[str]
 ) -> ProviderProfile:
-    """`assumed` is for tests and probes only: features claimed without a workspace proof."""
     documented = DOCUMENTED.get(bounds.api)
     if documented is None:
         raise StorageError("invalid_request")
@@ -53,7 +46,6 @@ def profile(
 
 
 def refuse_unsound_limits(bounds: FilesBounds, limits: Limits) -> None:
-    """Limits the native service cannot honor are refused at `prepare`, never clamped."""
     if (
         limits.max_parts > bounds.max_parts
         or limits.max_part_bytes > bounds.max_part_bytes
@@ -88,13 +80,11 @@ def required(
 
 
 def mint(key: str, etag: str) -> str:
-    """A version token: the ETag verbatim, bound to its key. Opaque to callers."""
     raw = json.dumps([key, etag], separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
 def etag_of(key: str, version: str) -> str | None:
-    """The native ETag a token names for this key, or `None` for a token of another key."""
     try:
         padded = version + "=" * (-len(version) % 4)
         found_key, tag = json.loads(base64.urlsafe_b64decode(padded))

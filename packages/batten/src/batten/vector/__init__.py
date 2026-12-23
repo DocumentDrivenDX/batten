@@ -1,5 +1,3 @@
-"""Portable `batten.search.vector/1`. Imports no backend."""
-
 from ._client import (
     Authority,
     Backend,

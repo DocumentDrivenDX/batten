@@ -30,7 +30,6 @@ MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
 ASSETS = ROOT / "examples/approval-desk/web"
 PORT = 8831
 ORIGIN = f"http://127.0.0.1:{PORT}"
-# Both hold the `decide` operation and belong to no group. One has a group's id as subject.
 OUTSIDERS = ("drew", "reviewers")
 
 
@@ -54,7 +53,6 @@ class Desk:
         )
 
     async def submitted(self, who: str) -> dict[str, object]:
-        """A new request by `who`, as the inputs of an approval."""
         assert (await self.call(who, "submit", title="Lunch")).status == "succeeded"
         listed: Any = (await self.call(who, "list")).result["rows"]
         (row,) = [r for r in listed if r["owner"] == who and r["state"] == "pending"]
@@ -62,7 +60,6 @@ class Desk:
         return {"id": row["id"], "revision": row["revision"], "decision": "approved"}
 
     async def decide(self, who: str, request: Mapping[str, object]) -> object:
-        """The refusal's code, or None. A refused decision never reaches the desk."""
         self.ran.clear()
         found = await self.call(who, "decide", **request)
         assert ("decide" in self.ran) == (found.status == "succeeded"), found
@@ -75,7 +72,6 @@ class Desk:
             yield db
 
     def grant(self, *row: str | None) -> None:
-        """subject_kind, subject, resource_id, effect, expires_at"""
         with self.batch() as db:
             db.execute(
                 "INSERT INTO approval_app.entitlements (id, subject_kind, subject, action,"
@@ -120,7 +116,6 @@ def runtime(data: Path, ran: list[str]) -> LocalRuntime:
 
 @pytest.fixture(scope="module")
 def initialized(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """One initialized data directory. Each test copies it, for `init` takes seconds."""
     data = tmp_path_factory.mktemp("desk") / "data"
 
     async def initialize() -> None:
@@ -149,7 +144,6 @@ async def desk(initialized: Path, tmp_path: Path) -> AsyncGenerator[Desk, None]:
 
 
 async def test_the_seeded_row_lets_reviewers_decide_and_nobody_else(desk: Desk) -> None:
-    """Cases 1, 2, 5 and 8, and an id the caller cannot read."""
     hers = await desk.submitted("alex")
     assert await desk.decide("blake", hers) is None
     for outsider in OUTSIDERS:
@@ -160,12 +154,11 @@ async def test_the_seeded_row_lets_reviewers_decide_and_nobody_else(desk: Desk) 
 
     desk.grant("person", "drew", "*", "allow", None)
     theirs = await desk.submitted("casey")
-    assert await desk.decide("drew", theirs) == "not_entitled"  # hidden from drew
+    assert await desk.decide("drew", theirs) == "not_entitled"
     assert await desk.decide("drew", {**theirs, "id": "none"}) == "not_entitled"
 
 
 async def test_rows_take_effect_at_the_next_call(desk: Desk) -> None:
-    """Case 3: an exclusion holds for one person on one request. Expired rows are ignored."""
     first, second = await desk.submitted("alex"), await desk.submitted("casey")
     desk.grant("person", "blake", str(first["id"]), "deny", None)
     desk.grant("person", "blake", str(second["id"]), "deny", "2001-01-01T00:00:00Z")
@@ -181,7 +174,6 @@ async def test_rows_take_effect_at_the_next_call(desk: Desk) -> None:
 
 
 async def test_a_failing_row_read_refuses_and_stops_the_start(desk: Desk) -> None:
-    """Case 4."""
     request = await desk.submitted("alex")
     with psycopg.connect(desk.local.tables.server.get_uri()) as db:
         db.execute("REVOKE SELECT ON approval_app.entitlements FROM approval_batch")
@@ -209,7 +201,6 @@ async def test_every_read_of_the_check_belongs_to_a_span(desk: Desk) -> None:
         "operation",
         "startup",
     }
-    # The last frame names the decision's own span; the first is captured before there is one.
     (decided,) = {
         f["trace_id"] for f in frames if f["operation"] == "decide" and "trace_id" in f
     }
@@ -217,7 +208,6 @@ async def test_every_read_of_the_check_belongs_to_a_span(desk: Desk) -> None:
 
 
 async def test_a_browser_call_is_decided_by_the_rows_alone(desk: Desk) -> None:
-    """Case 9."""
     own = await desk.submitted("drew")
     transport = httpx.ASGITransport(desk.local.app(), client=("127.0.0.1", 1))
     cookies = {"batten_local": desk.local.identities.login("drew") or ""}

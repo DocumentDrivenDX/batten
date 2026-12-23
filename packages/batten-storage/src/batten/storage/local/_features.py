@@ -1,5 +1,3 @@
-"""Storage-specific capability requirements; generic core never interprets them."""
-
 from __future__ import annotations
 
 from batten.storage import Absent, Any, Condition, Digest, Matches

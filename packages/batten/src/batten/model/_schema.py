@@ -1,5 +1,3 @@
-"""A small JSON Schema subset for checking model output: enough to refuse a wrong shape."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -23,7 +21,6 @@ def _kind(value: object, name: str) -> bool:
 
 
 def supported(schema: object) -> bool:
-    """True when every keyword is one `valid` understands."""
     if not isinstance(schema, Mapping):
         return False
     known = {"type", "properties", "required", "items", "enum", "additionalProperties"}

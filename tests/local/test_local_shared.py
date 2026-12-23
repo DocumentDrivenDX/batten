@@ -1,8 +1,3 @@
-"""The local host on a shared table installation (SD-035 3.8), with the fabricated notebook, against
-local PostgreSQL 18: `initialize(shared=True)` names nobody and writes the key to an owner-only
-file; each development identity signs as its own `local:` id, reads and writes only its own
-notes on its first call, and its first admission is recorded once with its audit frame."""
-
 from __future__ import annotations
 
 import asyncio
@@ -73,7 +68,6 @@ def runtime(
 
 @pytest.fixture(scope="module")
 def initialized(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """One shared data directory. Each test copies it."""
     data = tmp_path_factory.mktemp("notebook") / "data"
 
     async def initialize() -> None:

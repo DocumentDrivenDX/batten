@@ -67,9 +67,7 @@ async def test_submit_is_idempotent_and_requests_start_pending():
         ("egress/host/api.example.com", "pending"),
         ("realtime/channel/updates", "pending"),
     ]
-    assert [i.key for i in grants.unmet()] == [
-        "egress/host/api.example.com"
-    ]  # the optional one is not unmet
+    assert [i.key for i in grants.unmet()] == ["egress/host/api.example.com"]
 
 
 async def test_decisions_grant_exactly_what_was_reviewed_and_only_narrow():
@@ -114,7 +112,7 @@ async def test_decisions_grant_exactly_what_was_reviewed_and_only_narrow():
         grant.status == "approved"
         and grant.valid_until == (clock.now + timedelta(days=90)).isoformat()
     )
-    state = ledger._state  # the narrowed parameters are what was granted
+    state = ledger._state
     assert next(iter(state.grants.values())).params == {
         "methods": ["GET"],
         "timeout_ms": 5000,
@@ -172,7 +170,7 @@ async def test_credentials_need_two_distinct_approvers_and_deny_is_final():
         await ledger.decide(
             send.id, "approve", OPS, decision_id="a2", expected_version=2
         )
-    assert code(again) == "approval_conflict"  # the same person cannot count twice
+    assert code(again) == "approval_conflict"
     assert (
         await ledger.decide(
             send.id, "approve", OPS2, decision_id="b", expected_version=2
@@ -204,7 +202,7 @@ async def test_revoke_and_expiry_take_effect_at_the_next_read():
     clock.now -= timedelta(days=91)
     grant_id = next(iter(ledger._state.grants))
     await ledger.revoke(grant_id, "left the company", OPS)
-    await ledger.revoke(grant_id, "again", OPS)  # idempotent
+    await ledger.revoke(grant_id, "again", OPS)
     assert await live.status(host.key) == "revoked"
     assert await live.status("egress/host/nope.example.com") == "absent"
     with pytest.raises(PermissionsError):
@@ -225,9 +223,7 @@ async def test_a_new_revision_withdraws_dropped_asks_and_carries_identical_grant
         new.key: "pending",
     }
     first = await ledger.grants("review-queue", "r1")
-    assert {i.key: i.status for i in first.items} == {
-        host.key: "approved"
-    }  # table: withdrawn
+    assert {i.key: i.status for i in first.items} == {host.key: "approved"}
     wide = Draft(
         HOST.key,
         {"methods": ["GET", "POST", "DELETE"], "timeout_ms": 5000},
@@ -266,7 +262,7 @@ async def test_envelopes_approve_routine_deny_always_and_never_approve_credentia
         d.approver.startswith("policy:hosts@1") for d in ledger._state.decided.values()
     )
     refused = next(r for r in got if r.key == meta.key)
-    with pytest.raises(PermissionsError):  # no approver overrides a deny envelope
+    with pytest.raises(PermissionsError):
         await ledger.decide(
             refused.id, "approve", OPS, decision_id="z", expected_version=2
         )
@@ -375,8 +371,6 @@ async def test_unreadable_ledger_fails_closed(tmp_path: Path):
 
 
 class SlowStore:
-    """Yields on every read, as a store that waits on a thread or a socket does."""
-
     def __init__(self, inner):
         self.inner = inner
 
@@ -438,8 +432,6 @@ async def test_a_gap_in_the_log_is_unavailable_not_applied():
 
 
 class Broken:
-    """A store whose failures are not OSError, such as a database driver's."""
-
     async def read(self, after, limit):
         raise RuntimeError("driver text that must not escape")
 

@@ -1,9 +1,3 @@
-"""The local twin of `person_settings`: one SQLite file, the same key as PostgreSQL.
-
-A Databricks App's disk is lost at a restart, so the deployed host uses
-`batten.postgres.settings` instead. This file is for a local process and for tests.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,8 +19,6 @@ CREATE TABLE IF NOT EXISTS person_settings (
 
 
 class SqliteSettings:
-    """Rows survive a new instance on the same file. Another application does not see them."""
-
     def __init__(self, path: Path, application: str) -> None:
         self._path = path
         self._application = check_application(application)

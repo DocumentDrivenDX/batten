@@ -1,8 +1,3 @@
-"""Graph data on the deployed Databricks host, behind the permission ledger.
-
-The store here is SQLite: the Truss store has its own contract tests (`tests/graph`) and runs
-on a native PostgreSQL. Nothing here ran against a Databricks workspace or Lakebase."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -34,8 +29,6 @@ SETTINGS = {
 
 
 class Live:
-    """The running host, as far as the gate asks: every scope is live."""
-
     def scope_active(self, scope: ExecutionScope) -> bool:
         return True
 

@@ -1,5 +1,3 @@
-"""Expose declared table commands through Batten's host operations."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -20,8 +18,6 @@ _REFUSALS = {
 
 
 class TableExecution:
-    """Dispatch admitted operations to a host-selected table provider."""
-
     def __init__(self, tables: TablePort, operations: tuple[Operation, ...]):
         self.tables = tables
         self.operations = {operation.id: operation for operation in operations}
@@ -85,8 +81,6 @@ def _mutation(result: Mapping[str, object], invocation: str) -> OperationOutcome
 
 
 def _changed_nothing(result: Mapping[str, object]) -> bool:
-    """Whether the receipt counts no row: an update or delete whose row does not match, or
-    that the row policy hides, is not a success."""
     receipt = result.get("receipt")
     effects = (
         cast(dict[str, object], receipt).get("effects")

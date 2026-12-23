@@ -1,6 +1,3 @@
-"""Store conformance: every `permissions.Store` behaves alike. The `postgres` case needs a
-native PostgreSQL (integration tier)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -47,8 +44,6 @@ Factory = Callable[[], Store]
 async def factory(
     request: pytest.FixtureRequest, tmp_path: Path
 ) -> AsyncIterator[Factory]:
-    """Each call is a new handle on the same state, so restarts and second instances are
-    written once."""
     sources: list[ConnectionSource] = []
     if request.param == "sqlite":
 
@@ -154,8 +149,6 @@ async def test_concurrent_ledgers_never_fork_the_history(factory: Factory):
         ),
         return_exceptions=True,
     )
-    # A submit may give up with approval_conflict after five attempts; every one that
-    # returned is in the log, and the log never forks.
     done = [n for n, r in enumerate(results) if not isinstance(r, BaseException)]
     assert done and all(
         isinstance(r, PermissionsError) and r.code == "approval_conflict"
@@ -172,7 +165,6 @@ async def test_concurrent_ledgers_never_fork_the_history(factory: Factory):
 
 
 def linked(*bodies: dict[str, object], at: str = AT.isoformat()) -> list[Event]:
-    """A valid chain of one event per body, all stamped `at`."""
     events, head = [], ""
     for n, body in enumerate(bodies, 1):
         head = digest([head, n, at, "requested", f"s{n}", "actor", body])
@@ -198,7 +190,6 @@ CASES = {
 async def test_values_that_differ_between_engines_read_back_exactly(
     factory: Factory, name: str
 ):
-    """Every store takes these and returns them unchanged, in the same order."""
     events = CASES[name]
     await factory().append(0, events)
     back = list(await factory().read(0, 1000))
@@ -209,8 +200,7 @@ async def test_values_that_differ_between_engines_read_back_exactly(
 async def test_a_nul_in_a_text_field_is_refused_the_same_way_by_every_store(
     factory: Factory,
 ):
-    """SQLite stores NUL in text; PostgreSQL cannot. The ledger refuses it before either
-    store sees it, so neither holds a record the other could not."""
+    # https://www.postgresql.org/docs/current/datatype-character.html: no character type stores NUL.
     ledger = Ledger(factory(), Policy(), lambda: AT)
     with pytest.raises(PermissionsError) as caught:
         await ledger.submit("review-queue", "r1", SHA, [HOST], requested_by="a\x00b")

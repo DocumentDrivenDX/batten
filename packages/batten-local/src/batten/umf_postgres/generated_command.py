@@ -1,5 +1,3 @@
-"""Declared table commands bound to a generated artifact's PostgreSQL inventory."""
-
 from __future__ import annotations
 
 import json
@@ -28,8 +26,6 @@ class _NativeCommand(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class GeneratedCommandRoute:
-    """A declared table command and its single returned string Key."""
-
     operation: str
     record: tuple[str, str]
     key_id: str
@@ -37,8 +33,6 @@ class GeneratedCommandRoute:
 
 
 class GeneratedCommandExecution:
-    """Run commands using UMF's owned transaction and authenticated receipt ledger."""
-
     def __init__(
         self,
         executor: GeneratedExecutor,

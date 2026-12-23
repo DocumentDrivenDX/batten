@@ -1,23 +1,3 @@
-"""Embed a Batten host in an application that owns the HTTP app (CONTRACT-004 `embedded`).
-
-The application is the ASGI root of a Databricks App and keeps its own routes. It installs the
-request gate, opens the host in its lifespan, and mounts Batten's routes where it likes:
-
-    batten = EmbeddedHost.from_environment(Path("app.bab"), Path("deployment"))
-
-    @asynccontextmanager
-    async def lifespan(app):
-        async with batten.open():
-            yield
-
-    app = Starlette(lifespan=lifespan, routes=[Mount("/api", batten.api), ...])
-    app.add_middleware(batten.gate)
-    batten.serve(app)
-
-Every request to every route then needs a signed-in person, whom a handler finds as
-`request.state.actor`. The one exception is the liveness path. A host whose gate was not
-installed does not open."""
-
 from __future__ import annotations
 
 import os
@@ -83,11 +63,6 @@ UNAVAILABLE = {"status": "unavailable", "code": "unavailable"}
 
 @dataclass(frozen=True)
 class Readiness:
-    """What the host can do now. `audit` is the durable record: the host takes no call that
-    it cannot record. `agent_store` is `none` when the deployment names no agent schema;
-    it was verified when the host started and is not asked again. `identity` says who vouches
-    for a request: the workspace (`token`) or only the Apps proxy (`headers`)."""
-
     ready: bool
     host: str
     audit: str
@@ -96,9 +71,6 @@ class Readiness:
 
 
 class _Front:
-    """The application's outermost layer: liveness, then nothing while the host is not open,
-    then the request gate."""
-
     def __init__(self, app: ASGIApp, owner: EmbeddedHost, gate: RequestGate) -> None:
         self._app, self._owner, self._gate = app, owner, gate
 
@@ -115,8 +87,6 @@ class _Front:
 
 
 class EmbeddedHost:
-    """One deployment's host inside an application. Open it once at a time."""
-
     def __init__(
         self,
         deployment: Deployment,
@@ -134,10 +104,6 @@ class EmbeddedHost:
         host_material: bytes | None = None,
         identity_key: str | None = None,
     ) -> None:
-        """`verifier` has no default: None trusts the Apps proxy's headers alone, and that is
-        the operator's choice. `liveness` answers without a person and says only `ok`.
-        `host_material` is needed when the deployment serves UMF tables, and `identity_key`
-        when they are a shared installation (SD-035)."""
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
         if not liveness.startswith("/") or liveness == "/":
@@ -172,8 +138,6 @@ class EmbeddedHost:
         *,
         bindings: DatabricksBindings | None = None,
     ) -> EmbeddedHost:
-        """The host for a pinned deployment, configured by the same variables as the
-        standalone host."""
         admitted = admit(bundle, deployment)
         stores = admitted.stores
         budget = ConnectionBudget.from_environment(
@@ -198,8 +162,6 @@ class EmbeddedHost:
         )
 
     def gate(self, app: ASGIApp) -> ASGIApp:
-        """The middleware: `app.add_middleware(batten.gate)`. Add it last, so that it runs
-        first; anything outside it sees requests nobody has checked."""
         self._gated = True
         gate = RequestGate(
             app,
@@ -221,9 +183,6 @@ class EmbeddedHost:
 
     @asynccontextmanager
     async def open(self) -> AsyncGenerator[EmbeddedHost, None]:
-        """Run the host while the block runs. It refuses to start without the gate, without
-        its provisioned stores, or while a required permission is not approved. It never
-        migrates anything."""
         if not self._gated:
             raise RuntimeError("the request gate is not installed on the application")
         if self._started is not None:
@@ -259,9 +218,6 @@ class EmbeddedHost:
         return Router(routes)
 
     async def api(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Batten's own routes, to mount: `session`, `credentials`, `readiness`,
-        `operations/<operation>` and, when the release declares them, `realtime/<channel>`,
-        `transfers` and the agent API at `agent/...`."""
         router = self._router
         if router is None or "actor" not in scope.get("state", {}):
             await JSONResponse(UNAVAILABLE, status_code=503)(scope, receive, send)
@@ -294,7 +250,6 @@ class EmbeddedHost:
 
     @property
     def agent_store(self) -> PostgresResources | None:
-        """The agent session store, when the stores binding names an agent schema."""
         return self._open().agents
 
     async def invoke(
@@ -306,10 +261,6 @@ class EmbeddedHost:
         key: str | None = None,
         cursor: str | None = None,
     ) -> OperationOutcome:
-        """Invoke an operation from one of the application's own routes, as the person who
-        sent `request`. The same checks and the same record apply as on Batten's route.
-        `key` is the idempotency key, which an operation that changes data needs; `cursor`
-        is the one a listing returned, for its next page."""
         call = OperationCall(operation, inputs, _person(request), key, cursor=cursor)
         return await call_in_scope(
             self._open().host, call, self._serving.deployment.composed
@@ -324,9 +275,6 @@ class EmbeddedHost:
         ref: str | None = None,
         title: str | None = None,
     ) -> str:
-        """Start an agent session about the resources in `held`, from one of the application's
-        own routes, for the person who sent `request`. The application resolves the ids; a
-        browser cannot set them on Batten's agent routes. See `AgentRuntime.start_session`."""
         runtime = self._open().runtime
         if runtime is None:
             raise ValueError("the release declares no agents")
@@ -338,9 +286,6 @@ class EmbeddedHost:
     async def capabilities(
         self, request: Request
     ) -> AsyncGenerator[InvocationContext, None]:
-        """The declared capabilities for one of the application's own routes, as the person
-        who sent `request`, until the block ends or the host's time limit passes. Each call
-        is checked against the permission ledger and recorded, as in a hook."""
         started = self._open()
         if started.capabilities is None:
             raise ValueError("the deployment declares no capabilities")
@@ -371,14 +316,11 @@ class EmbeddedHost:
         )
 
     async def drain(self) -> None:
-        """Take no new requests, end every event stream and close the agents. Calls that are
-        running go on until the host closes; an agent turn is cancelled."""
         self._draining = True
         if self._started is not None:
             await self._started.drain()
 
     def serve(self, app: ASGIApp) -> None:
-        """Serve the application on the port Databricks gives it, and drain on SIGTERM."""
         port = int(os.environ["DATABRICKS_APP_PORT"])
         serve(app, port, self.drain)
 
@@ -393,14 +335,6 @@ def _person(request: Request) -> Actor:
 def job_main(
     bindings: Callable[[], DatabricksBindings], argv: Sequence[str] | None = None
 ) -> None:
-    """Run one declared job function with the application's own bindings, as the bound service
-    principal. Call it from a wheel entry point of the application; the arguments are those
-    `job-definitions --entry-point PACKAGE:NAME` prints.
-
-    Everything `batten-databricks job` enforces holds here too. `bindings` is called once the
-    job's settings are in the environment and the workspace has named the bound principal.
-    It returns when the function succeeded, else it raises `SystemExit` (1 for a run that did
-    not succeed, 2 for a refusal)."""
     given = list(sys.argv[1:] if argv is None else argv)
     run_command("job", lambda arguments: job_command(arguments, bindings), given)
 

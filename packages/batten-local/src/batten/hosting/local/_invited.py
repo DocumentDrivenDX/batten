@@ -1,11 +1,3 @@
-"""People admitted by invitation on the local host (SD-034 5.10).
-
-The local host's people are development identities fixed at `init`. Fixture outside people are
-entries marked `"outside": true`: they are not workspace users, they sign in like anybody, and
-the shared door (`batten.hosting.invited`) admits them by a link over loopback, through the same
-code and tables as a Databricks App. The invitation store is the identity component in a stores
-schema of the local cluster, created at `init` as the agent store is."""
-
 from __future__ import annotations
 
 import logging
@@ -70,17 +62,6 @@ _LOG = logging.getLogger("batten.hosting.local")
 
 
 class LocalPeople(LocalIdentities):
-    """The local people and the fixture outside people. An outside person has an `email` and
-    no roles or operations of their own. Every call they make is refused until the door
-    admits them; then their roles are those of their live admissions, their operations those
-    the grants give those roles, and their entitlements are decided under their permanent id.
-    They belong to no group in `memberships`.
-
-    On a shared table installation (SD-035 3.8) each person has a permanent id: a development
-    identity the `local:` id in `ids`, an outside person their admission's key. A person's
-    first admission is then recorded by `first_admissions` before their first call goes on;
-    the job subject's batch actor is not a person admitted, and records none."""
-
     def __init__(
         self,
         people: Mapping[str, Mapping[str, object]],
@@ -116,7 +97,6 @@ class LocalPeople(LocalIdentities):
         self.first_admissions: FirstAdmissions | None = None
 
     def who(self, actor: Actor) -> Person:
-        """A local person's subject is their stable id; the address is their entry's."""
         entry = super().entry(actor.subject) or {}
         return Person(actor.subject, actor.subject, str(entry.get("email", "")))
 
@@ -163,8 +143,6 @@ class LocalPeople(LocalIdentities):
         return not self.grants.get(operation, frozenset()).isdisjoint(roles)
 
     def permanent(self, actor: Actor) -> tuple[str, str] | None:
-        """On a shared installation, the person's permanent id and the door that admitted
-        them: `development` or `invitation`."""
         if actor.subject not in self.outside:
             found = self.ids.get(actor.subject)
             return None if found is None else (found, "development")
@@ -172,7 +150,6 @@ class LocalPeople(LocalIdentities):
         return None if held is None else (str(held["key"]), "invitation")
 
     def person(self, actor: Actor) -> str:
-        """The subject a person's entitlement rows name (SD-034 5.4)."""
         if actor.subject not in self.outside:
             return actor.subject
         held = self._held(actor.subject)
@@ -181,7 +158,6 @@ class LocalPeople(LocalIdentities):
         return str(held["key"])
 
     async def caller(self, actor: Actor) -> Caller | None:
-        """Who a person actor is for `context.invitations()`, with the roles they hold."""
         if actor.kind != "person" or not await self.still_admitted(actor):
             return None
         entry = self.entry(actor.subject)
@@ -200,10 +176,6 @@ def local_plan(
     entitlements: Mapping[str, object] | None,
     job_operations: Collection[str] | None,
 ) -> InvitationsPlan | None:
-    """The application's declaration and the local allowance; None when it declares none.
-    Refuses a declaration the application does not match, grants that name what it does not
-    declare, and an allowance without a job subject that may call `joined`. A grant may name
-    `tables.<operation>`, the table command of a declared operation, as a release does."""
     if "invitations" not in settings:
         if given is not None:
             raise ValueError("LocalApplication.invitations needs declared invitations")
@@ -236,10 +208,6 @@ def local_plan(
 
 
 class LocalInvitationStore:
-    """The invitation store in the stores schema of the local cluster. `provision` creates it
-    before the host opens; `open` opens it as a login that owns nothing and never migrates.
-    Until then every call is `StoreUnavailable`."""
-
     def __init__(self, tables: LocalTables, application: str) -> None:
         self._tables, self._application = tables, application
         self._source: ConnectionSource | None = None
@@ -293,9 +261,6 @@ class LocalInvitationStore:
 
 
 class LocalInvited:
-    """Invitations on the local host: the binding of `context.invitations()`, and where the
-    application allows them, the store, the door and its join routes."""
-
     def __init__(
         self,
         plan: InvitationsPlan | None,
@@ -326,7 +291,6 @@ class LocalInvited:
         return invitations_config(self.plan, self.store, gate, self._people.caller)
 
     def joining(self, gate: LateHost, actor: Actor | None, seconds: float) -> None:
-        """Once the host exists, the door runs `joined` as the job subject's batch actor."""
         door, plan = self._people.door, self.plan
         if door is None or plan is None:
             return
@@ -335,8 +299,6 @@ class LocalInvited:
         door.runner = gate.runner(plan.declaration.joined, actor, seconds)
 
     def routes(self, host: Host) -> tuple[BaseRoute, ...]:
-        """The join page and its script, and the join itself under `/api`, where the local
-        session cookie is sent. None where the application does not allow invitations."""
         people = self._people
         if people.door is None:
             return ()
@@ -391,7 +353,6 @@ def local_invited(
     tables: LocalTables,
     log: Observations,
 ) -> LocalInvited:
-    """Invitations as the application allows them, with the job subject's operations."""
     job, given = application.job_subject, application.invitations
     entry = None if job is None else application.people.get(job)
     plan = local_plan(

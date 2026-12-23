@@ -1,7 +1,4 @@
-"""`related`, `via` and `jsonb` row rules as the backstop for exclusions (CONTRACT-035 rule 6).
-
-Every read and write goes through `TablePort` as a person, so nothing here relies on
-`Host.invoke`: what a person cannot see is decided by PostgreSQL alone."""
+"""Row-rule backstop for exclusions (CONTRACT-035 rule 6)."""
 
 from __future__ import annotations
 
@@ -64,12 +61,10 @@ def affected(answer: Mapping[str, Any]) -> str:
 async def test_a_person_reads_only_what_the_access_record_names(
     library: Library,
 ) -> None:
-    """`related` guards the documents and `via` their notes, for lists and key lookups.
-    Each case pays for a new database, so the people and the probes share one."""
     for person, documents in (
-        ("alex", ["guide", "plan"]),  # permitted
-        ("blake", ["guide"]),  # excluded from `plan`
-        ("casey", []),  # never granted
+        ("alex", ["guide", "plan"]),
+        ("blake", ["guide"]),
+        ("casey", []),
     ):
         assert await read(library, person) == (
             documents,
@@ -83,13 +78,10 @@ async def test_a_person_reads_only_what_the_access_record_names(
 
 
 async def test_an_excluded_person_changes_nothing(library: Library) -> None:
-    """An update that meets no visible row is `applied` with a count of 0, so a caller must
-    read the count; an insert under a hidden document is denied."""
     assert affected(await retitle(library, "blake", "Taken", "k-1")) == "0"
     hidden = await add_note(library, "blake", "k-2")
     assert hidden["error"] == {"code": "DENIED"}
     assert hidden == await add_note(library, "blake", "k-5", document="none")
-    # Nobody writes the access record as a person, whoever lets them call the command.
     inputs = {"acc_document": "plan", "acc_role": PEOPLE["blake"]}
     granted = await library.run("blake", "grant_access", key="k-6", **inputs)
     assert granted["error"] == {"code": "DENIED"}
@@ -116,7 +108,6 @@ async def test_an_exclusion_takes_effect_at_the_next_call(library: Library) -> N
             "INSERT INTO library_app.access VALUES ('plan', %s)", (PEOPLE["alex"],)
         )
     assert await read(library, "alex") == (["guide", "plan"], ["on-guide", "on-plan"])
-    # The record names people. A group row would otherwise readmit an excluded member.
     with library.batch() as db:
         db.execute("INSERT INTO library_app.access VALUES ('plan', 'library_editors')")
     assert await read(library, "blake") == (["guide"], ["on-guide"])
@@ -125,8 +116,6 @@ async def test_an_exclusion_takes_effect_at_the_next_call(library: Library) -> N
 def test_rows_holding_jsonb_are_guarded_natively(
     pg_server: Any, tmp_path: Path
 ) -> None:
-    """The pinned table operations cannot carry `jsonb` (see `test_compile.py`), so this
-    installs UMF's own plan and reads as each person's role."""
     source = tmp_path / "library.umf.json"
     source.write_text(json.dumps(model(detail="json")))
     _bundle, plan = compile_model(source, CONFIGURATION)

@@ -1,5 +1,3 @@
-"""The HTTP server of a deployed host."""
-
 from __future__ import annotations
 
 import sys
@@ -12,12 +10,10 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ._unreached import STATUS, UNREACHED, unreached
 
-DRAIN_SECONDS = 10  # an App has 15 s between SIGTERM and SIGKILL
+DRAIN_SECONDS = 10
 
 
 class _Watched:
-    """The application, remembering a database it could not reach while it started."""
-
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
         self.failure: Exception | None = None
@@ -36,10 +32,6 @@ def serve(
     port: int,
     drain: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
-    """Serve until SIGTERM, then run `drain`, which ends the host's event streams, and wait at
-    most `DRAIN_SECONDS` for the responses still open. A host that could not reach its database
-    as it started leaves with status 2 and a code; any other failed start leaves with uvicorn's
-    own status, 3."""
     watched = _Watched(app)
     config = uvicorn.Config(
         watched,
@@ -53,7 +45,7 @@ def serve(
     try:
         with suppress(KeyboardInterrupt):
             server.run()
-    except SystemExit:  # uvicorn logged why the application did not start
+    except SystemExit:
         if server.started or watched.failure is None:
             raise
         print(f"deployment {unreached(watched.failure)}", file=sys.stderr)

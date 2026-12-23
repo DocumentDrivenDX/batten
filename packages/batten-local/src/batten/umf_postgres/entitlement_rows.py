@@ -1,7 +1,3 @@
-"""Entitlement rows of an installed table, read as the application's batch role (CONTRACT-035).
-
-The person a decision is about never reads them, so a row cannot show who else is excluded."""
-
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
@@ -13,7 +9,7 @@ from psycopg import sql
 if TYPE_CHECKING:
     from umf_access.unified import AsyncSession
 
-APPLICATION = "application"  # the batch subject of a tables host's session policy
+APPLICATION = "application"
 COLUMNS = (
     "subject_kind",
     "subject",
@@ -38,8 +34,6 @@ def entitlement_rows(found: Sequence[Sequence[Any]]) -> list[EntitlementRow]:
 
 
 def batch_subjects(metadata: Mapping[str, Any], declared: bool) -> dict[str, str]:
-    """The one batch identity of an installed application, and its native role. Nobody, when
-    the application `declared` nothing for it to do (entitlements or `batch_tables`)."""
     if not declared:
         return {}
     return {APPLICATION: metadata["bundle"]["configuration"]["batchRole"]}
@@ -53,7 +47,6 @@ async def read_as_batch(
     ids: Collection[str],
     identity: Any = None,
 ) -> list[EntitlementRow]:
-    """`identity` is the batch identity the host signs on a shared installation."""
     from umf_access.unified import SessionIdentity
 
     if session is None:

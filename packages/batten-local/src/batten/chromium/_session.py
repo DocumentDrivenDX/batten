@@ -1,6 +1,3 @@
-"""One render over DevTools: intercept every request, refuse anything outside the approval,
-navigate, wait, capture."""
-
 from __future__ import annotations
 
 import asyncio
@@ -24,9 +21,6 @@ OTHER_REFUSALS = {
 
 
 class Session:
-    """Owns the protocol conversation for one job. `refuse()` is called on the first thing
-    that is not allowed; it records the fact and asks the owner to kill the browser."""
-
     def __init__(
         self,
         job: Job,
@@ -46,10 +40,7 @@ class Session:
         self.loaded = asyncio.Event()
         self._activity = time.monotonic()
         self._known_pages: set[str] = set()
-        # Qualification only: navigate somewhere a caller could never ask for.
         self.url: str | None = None
-
-    # --- events -----------------------------------------------------------------------
 
     def _spawn(self, coroutine: Any) -> None:
         task = asyncio.get_running_loop().create_task(coroutine)
@@ -138,8 +129,6 @@ class Session:
         if kind in {"page", "browser"}:
             return
         if "worker" in str(kind):
-            # The Fetch domain cannot be enabled on a worker, so its requests could not be
-            # checked against the path prefix or method. v1 refuses workers outright.
             self._refuse()
             return
         await self._quiet_all(session)
@@ -157,8 +146,6 @@ class Session:
         except CdpError:
             return
 
-    # --- setup ------------------------------------------------------------------------
-
     async def _instrument(self, session: str) -> None:
         pipe = self.pipe
         await pipe.call(
@@ -175,7 +162,6 @@ class Session:
         await pipe.call("Page.enable", {}, session)
 
     async def open(self) -> None:
-        """Instrument the browser and its one page, deny downloads, size the viewport."""
         pipe = self.pipe
         await pipe.call("Browser.setDownloadBehavior", {"behavior": "deny"})
         targets = await pipe.call("Target.getTargets")
@@ -196,11 +182,7 @@ class Session:
             self._main,
         )
 
-    # --- navigate and capture ---------------------------------------------------------
-
     async def navigate(self, load_seconds: float) -> None:
-        """Load the page. No load by the deadline is `render_limit`; a failed main frame is
-        a plain error, which the client reports as `unavailable`."""
         result = await self.pipe.call(
             "Page.navigate", {"url": self.url or self._job.url}, self._main
         )
@@ -212,7 +194,6 @@ class Session:
             await self._idle(load_seconds)
 
     async def _loaded(self, seconds: float) -> None:
-        """Wait for the load event, a failed main frame, or the pipe closing."""
         waits = {
             asyncio.ensure_future(self.loaded.wait()),
             asyncio.ensure_future(self.pipe.closed.wait()),

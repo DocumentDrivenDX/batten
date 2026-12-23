@@ -1,5 +1,3 @@
-"""A running `TablePort` backend and the people who can call it."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -16,8 +14,8 @@ class Backend:
     operations: ApprovalOperations
     identities: LocalIdentities
     tables: Any
-    reopen: Any  # async () -> Backend sharing the same database
-    stop: Any  # () -> None: the database becomes unreachable
+    reopen: Any
+    stop: Any
     close: Any
 
     def actor(self, person: str) -> Actor:

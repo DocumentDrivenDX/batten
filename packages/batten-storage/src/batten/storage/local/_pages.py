@@ -1,5 +1,3 @@
-"""Incremental result retention; page byte limits apply before accumulation."""
-
 from __future__ import annotations
 
 import json

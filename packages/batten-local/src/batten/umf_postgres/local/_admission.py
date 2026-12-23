@@ -1,5 +1,3 @@
-"""The bundled worker's database-local release pin and migration lock."""
-
 import os
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
@@ -100,8 +98,6 @@ def readmit(
 
 
 def _retire_legacy_pins(data: Path) -> None:
-    # Invalidate legacy --readmit first. The old release pin is already durable
-    # in PostgreSQL, so a crash during either rename leaves a valid DB pin.
     for name in ("tables.sha256", "prepared.sha256"):
         installed = data / name
         if installed.read_text() == _DATABASE_PIN:
@@ -129,8 +125,6 @@ def _check_hosts(server: PostgresServer) -> None:
 
 
 class AdmittedPostgres(GuardedPostgres):
-    """Hold a shared store lock while a bundled worker serves its admitted release."""
-
     _local_lifetime: ExitStack | None = None
 
     async def readmit(self, *, ddl: Sequence[str]) -> None:
@@ -168,10 +162,10 @@ class AdmittedPostgres(GuardedPostgres):
             ) from None
 
     def _verify_profile(self, db: psycopg.Connection[Any]) -> None:
-        """Check the worker-specific store structures before changing the release."""
+        pass
 
     def _check_snapshot(self, db: psycopg.Connection[Any]) -> None:
-        """Check the incoming worker can still read the store before committing."""
+        pass
 
     def _prepare(self) -> None:
         if self._local_lifetime is not None:

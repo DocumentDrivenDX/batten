@@ -1,7 +1,3 @@
-"""The local host on a shared table installation (SD-035 3.8): who each call is signed for,
-and the stores schema where each person's first admission and every audit frame are committed,
-the admission row and its frame in one transaction, as on Databricks."""
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -23,9 +19,6 @@ LOGIN = "batten_shared_login"
 
 
 def signed(people: LocalPeople) -> Callable[[Actor], Any]:
-    """The provider's resolver: a person statement for the permanent id of whom the gate
-    admitted, with the roles it gives them, or None to refuse the call."""
-
     def identify(actor: Actor) -> Any:
         found = people.permanent(actor)
         entry = people.entry(actor.subject)
@@ -43,9 +36,6 @@ def signed(people: LocalPeople) -> Callable[[Actor], Any]:
 
 
 class SharedStore:
-    """The audit and identity components of the stores schema in the local cluster, created
-    by `provision` at `init` and opened by `open` as a login that owns nothing."""
-
     def __init__(self, tables: LocalTables, application: str) -> None:
         self._tables, self._application = tables, application
         self._source: ConnectionSource | None = None
@@ -56,7 +46,6 @@ class SharedStore:
             await migrate(conninfo, SCHEMA, [LOGIN], [AUDIT, IDENTITY])
 
     async def open(self, people: LocalPeople, log: LocalObservations) -> None:
-        """Commit every audit frame here first, and record each first admission."""
         settings = SourceSettings(self._tables.conninfo(LOGIN), SCHEMA, max_size=4)
         source = ConnectionSource(settings, name="batten.shared")
         try:

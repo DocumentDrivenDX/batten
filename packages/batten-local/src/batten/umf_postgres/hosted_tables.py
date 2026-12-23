@@ -1,7 +1,3 @@
-"""`TablePort` over UMF on a hosted PostgreSQL (Lakebase or an external server): the
-provider `LocalTables` is on a local cluster. Startup never migrates; `tables-migrate`
-installs and upgrades."""
-
 from __future__ import annotations
 
 import asyncio
@@ -31,7 +27,7 @@ if TYPE_CHECKING:
     from umf_access.unified.signed_identity import IdentitySigner
 
 META_SCHEMA = "batten_tables"
-ADDED = "people_added"  # who the operator added after installation (SD-033)
+ADDED = "people_added"
 NOT_INSTALLED = "tables are not installed; run tables-migrate --install"
 UNSIGNED = "a shared installation needs the host's identity key"
 NOT_SHARED = "an identity key applies to a shared installation only"
@@ -47,7 +43,6 @@ LOG = logging.getLogger(__name__)
 
 
 def read_installation(connection: psycopg.Connection[Any]) -> dict[str, Any]:
-    """The people, bundle and installation reference `tables-migrate` stored."""
     row = connection.execute(
         sql.SQL("SELECT metadata FROM {}.installation").format(
             sql.Identifier(META_SCHEMA)
@@ -60,8 +55,6 @@ def read_installation(connection: psycopg.Connection[Any]) -> dict[str, Any]:
 
 
 def read_added(connection: psycopg.Connection[Any]) -> dict[str, str]:
-    """The workspace user id of each person the operator added after installation. An
-    installation nobody was added to has no such table, and nobody."""
     if connection.execute(
         "SELECT pg_catalog.to_regclass(%s)", (f"{META_SCHEMA}.{ADDED}",)
     ).fetchone() == (None,):
@@ -75,8 +68,6 @@ def read_added(connection: psycopg.Connection[Any]) -> dict[str, str]:
 
 
 def host_material(raw: str) -> bytes:
-    """Decode `BATTEN_HOST_MATERIAL`: 64 bytes, base64url, the cursor and outcome secrets
-    that a local host keeps in its data directory. Refusals never echo the value."""
     try:
         material = base64.urlsafe_b64decode(raw.strip() + "=" * (-len(raw.strip()) % 4))
     except (binascii.Error, ValueError):
@@ -96,14 +87,6 @@ async def _settled(work: Callable[[], T]) -> T:
 
 
 class HostedTables:
-    """`people=False` is for a process that nobody signs in to, such as a job (ADR-018). UMF
-    then knows no person, so no session can be opened as one, and the login must be allowed to
-    act as the batch role.
-
-    A shared installation (SD-035) needs `signer`, the host's identity key, and `identify`,
-    who each call is for; every transaction is then signed for that person, or for the
-    application as batch. A per-person installation refuses them."""
-
     def __init__(
         self,
         connection: HostedConnection,
@@ -118,10 +101,6 @@ class HostedTables:
         signer: IdentitySigner | None = None,
         identify: Identify | None = None,
     ):
-        """`batch` lists the table commands that run as the batch role. `entitlements` is True
-        when the application declares them (CONTRACT-035); only then may the host read their
-        rows as that role. `added` is told, at each start, whom the operator added to the
-        tables after installation (SD-033)."""
         if len(material) != 64:
             raise ValueError("invalid host material")
         if (signer is None) != (identify is None):
@@ -132,8 +111,8 @@ class HostedTables:
         self._session: AsyncSession | None = None
         self._entitled = entitlements
         self.metadata: dict[str, Any] = {}
-        self.added: dict[str, str] = {}  # read with the installation, at start
-        self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
+        self.added: dict[str, str] = {}
+        self.batch = UmfBatchTables(batch)
         self.provider: UmfTableProvider = create_umf_provider(
             self._native, authority, self.batch.writes, identify
         )
@@ -169,8 +148,6 @@ class HostedTables:
             except psycopg.errors.UndefinedTable:
                 raise ValueError(NOT_INSTALLED) from None
             self._check_profile(db)
-            # Only people the installation still lists: a row without its place in `people`
-            # (a half state that `--add-person` repairs) admits nobody.
             people = self.metadata["people"]
             self.added = (
                 {s: u for s, u in read_added(db).items() if s in people}
@@ -215,7 +192,6 @@ class HostedTables:
             yield connection
 
     def _batch_roles(self) -> dict[str, str]:
-        """The batch registry. A host that knows no people acts as the batch role itself."""
         return self.batch.registry(self.metadata, self._entitled or not self._people)
 
     def _policy(self) -> Any:
@@ -262,8 +238,7 @@ class HostedTables:
     async def entitlement_rows(
         self, table: str, subjects: Collection[str], ids: Collection[str]
     ) -> list[EntitlementRow]:
-        """Rows of the application's entitlement record, read as its batch role."""
-        if not self._entitled:  # the batch role may be there for `batch_tables` alone
+        if not self._entitled:
             raise RuntimeError("the application declares no entitlements")
         return await read_as_batch(
             self._session,

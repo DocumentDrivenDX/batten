@@ -1,5 +1,3 @@
-"""Per-attempt safe metrics; correlation and native identity stay host-owned."""
-
 from __future__ import annotations
 
 import time

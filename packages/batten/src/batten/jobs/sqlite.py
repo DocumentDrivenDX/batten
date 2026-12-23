@@ -1,10 +1,3 @@
-"""Durable `Store` in one SQLite file (standard library, WAL).
-
-Safe to share between processes on one machine: every write is an immediate transaction,
-so a supervisor and a cron-invoked `tick` never claim the same run or insert the same
-firing twice. It is not a network database; use it for a local host, not for several hosts.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -84,7 +77,6 @@ class SqliteStore:
         self._path, self._ready = path, False
 
     def _connect(self) -> sqlite3.Connection:
-        """Open the file, creating it and its schema on first use, not at construction."""
         if not self._ready:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with closing(sqlite3.connect(self._path, isolation_level=None)) as first:

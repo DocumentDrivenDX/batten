@@ -1,6 +1,3 @@
-"""The fake outside world for qualification: a loopback HTTPS fixture, a fake resolver and
-tripwires that must see zero connections."""
-
 from __future__ import annotations
 
 import asyncio
@@ -24,8 +21,6 @@ Handler = Callable[["Fixture", str, str], Awaitable[Response]]
 
 
 class FakeResolver:
-    """Answers from a table, records every call, and can change its answer per call."""
-
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.table: dict[str, list[list[str]]] = {
@@ -43,8 +38,6 @@ class FakeResolver:
 
 
 class Tripwire(asyncio.DatagramProtocol):
-    """A TCP listener and a UDP socket on loopback. Any contact is a failure."""
-
     def __init__(self) -> None:
         self.tcp = 0
         self.udp = 0
@@ -83,7 +76,6 @@ class Tripwire(asyncio.DatagramProtocol):
 
 
 def make_certificate(directory: Path) -> tuple[Path, Path, str]:
-    """A per-run self-signed certificate (the `openssl` command), its key, and its SPKI hash."""
     config = directory / "openssl.cnf"
     config.write_text(
         "[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n"
@@ -127,8 +119,6 @@ def make_certificate(directory: Path) -> tuple[Path, Path, str]:
 
 @dataclass
 class Fixture:
-    """Serves the case pages over TLS on loopback; `dialer` maps the public-looking answer to it."""
-
     pages: Handler
     resolver: FakeResolver = field(default_factory=FakeResolver)
     tripwire: Tripwire = field(default_factory=Tripwire)
@@ -156,7 +146,6 @@ class Fixture:
     async def dialer(
         self, address: str, port: int
     ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        """Where a checked address leads: the fixture, whatever its number."""
         return await asyncio.open_connection("127.0.0.1", self.port)
 
     def reset(self) -> None:

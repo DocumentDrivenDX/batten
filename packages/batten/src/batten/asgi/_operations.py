@@ -1,5 +1,3 @@
-"""Shared, authenticated HTTP operation transport."""
-
 from __future__ import annotations
 
 import json
@@ -32,8 +30,6 @@ async def body(request: Request, maximum: int) -> dict[str, object]:
 
 
 class OperationIngress:
-    """Dispatch operation HTTP requests for a principal verified by the host."""
-
     def __init__(
         self,
         host: Host,

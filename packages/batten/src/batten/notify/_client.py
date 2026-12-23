@@ -32,32 +32,21 @@ class Authority(Protocol):
 
 
 class Directory(Protocol):
-    """Host binding: the address an identity has for a kind of channel, or None."""
-
     async def address(self, recipient: str, kind: str) -> str | None: ...
 
 
 class Backend(Protocol):
-    """Delivers one rendered message and returns the provider's message id."""
-
     async def deliver(self, message: Message) -> str: ...
 
 
 @dataclass(frozen=True)
 class Template:
-    """Operator-owned text. `$name` placeholders are filled from typed values."""
-
     subject: str
     body: str
 
 
 @dataclass(frozen=True)
 class Limits:
-    """Operator ceilings for one channel. Every count is per `window_seconds` unless noted.
-
-    `sends` accepted sends per channel, `per_recipient` per recipient identity, `daily`
-    per channel in any 86,400 seconds. `None` means no such ceiling."""
-
     sends: int = 100
     window_seconds: float = 60.0
     per_recipient: int | None = None
@@ -73,8 +62,6 @@ class Limits:
 
 @dataclass(frozen=True)
 class Reservation:
-    """Proof that this caller holds the claim on one key; `token` is random."""
-
     channel: str
     key: str
     recipient: str
@@ -82,10 +69,6 @@ class Reservation:
 
 
 class SendLedger(Protocol):
-    """Idempotency keys and ceilings. Delivery is at most one concurrent attempt per key and
-    at-least-once overall: a crash after the provider accepted and before `commit` lets a
-    later attempt send again once the lease ends."""
-
     async def claim(
         self,
         channel: str,
@@ -94,30 +77,15 @@ class SendLedger(Protocol):
         template: str,
         limits: Limits,
         lease_seconds: float,
-    ) -> Receipt | Reservation:
-        """Reserve `key` and take one token from every applicable window, atomically.
+    ) -> Receipt | Reservation: ...
 
-        A key already accepted returns its first `Receipt` (`invalid_request` if the
-        recipient or template differs); a live claim is `backpressure("in_flight")`; a full
-        window is `backpressure(channel)` and changes nothing."""
-        ...
+    async def commit(self, reservation: Reservation, provider_id: str) -> Receipt: ...
 
-    async def commit(self, reservation: Reservation, provider_id: str) -> Receipt:
-        """Mark the key accepted. `unavailable` if the claim was lost to another attempt."""
-        ...
-
-    async def release(self, reservation: Reservation) -> None:
-        """Give the key back so a retry can claim it at once. Idempotent."""
-        ...
+    async def release(self, reservation: Reservation) -> None: ...
 
 
 @dataclass(frozen=True)
 class ChannelBinding:
-    """Operator binding for one channel.
-
-    `recipients` is an allowlist of identities (`None`: every identity the directory can
-    address). `lease_seconds` must exceed the backend's worst-case delivery time."""
-
     backend: Backend
     templates: Mapping[str, Template]
     limits: Limits = Limits()
@@ -166,7 +134,6 @@ class Channel:
         *,
         key: str,
     ) -> Receipt:
-        """Send once per `key`; a repeat returns the first receipt without sending."""
         return await self._owner.send(self.spec, recipient, template, values, key)
 
 
@@ -202,7 +169,6 @@ class Notifications:
             raise NotifyError("invalid_request", "key")
         if not isinstance(recipient, str) or not recipient or len(recipient) > 256:
             raise NotifyError("invalid_request", "recipient")
-        # The recipient identity is audited; the address and the body never are.
         name = f"notify:send:{spec.id}:{recipient}"
         return await self._run(
             name, lambda: self._send(spec, recipient, template, values, key)
@@ -251,7 +217,7 @@ class Notifications:
         try:
             await asyncio.shield(self._ledger.release(reservation))
         except Exception:
-            pass  # the lease expires on its own
+            pass
 
     async def _commit(self, reservation: Reservation, provider_id: str) -> Receipt:
         for attempt in range(2):

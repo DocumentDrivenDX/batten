@@ -1,7 +1,3 @@
-"""People admitted by invitation on the local host (SD-034 5.10), with the fabricated shared-requests
-application, against local PostgreSQL 18: a fixture outside person opens a link, `joined` runs
-as the worker through the host, and they decide only the request they were invited to."""
-
 from __future__ import annotations
 
 import asyncio
@@ -33,7 +29,6 @@ def runtime(data: Path, hooks: SharedRequests, *, allowed: bool = True) -> Local
 
 @pytest.fixture(scope="module")
 def initialized(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """One initialized data directory with the invitation store. Each test copies it."""
     data = tmp_path_factory.mktemp("shared") / "data"
 
     async def initialize() -> None:
@@ -162,8 +157,6 @@ async def test_an_outside_person_joins_and_decides_only_the_invited_request(
 async def test_a_joined_that_fails_is_logged_and_run_again_at_the_next_read(
     shared: Opened, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Through the real runner: the admission stands, the person holds nothing `joined`
-    would have given them, and the host log says how the run ended."""
     local, hooks = shared.local, shared.hooks
     grant(shared.server, "rowan", "*", "*")
     issued = await shared.call(
@@ -218,7 +211,6 @@ async def test_another_outside_person_cannot_use_the_link(shared: Opened) -> Non
 
 @integration
 async def test_a_person_on_the_roster_is_not_given_a_second_id(shared: Opened) -> None:
-    """Until merging (SD-034 5.11) a roster person who opens a link is refused."""
     local = shared.local
     grant(shared.server, "rowan", "*", "*")
     issued = await shared.call("rowan", "invite", request="r1", uses=2)
@@ -284,8 +276,6 @@ class Held:
 
 
 class Door:
-    """Admits Ana as a guest whose permanent id is `invited:1`."""
-
     held = Held({"key": "invited:1", "roles": ["guest"]})
 
     async def admit(self, actor: Actor) -> str | None:
@@ -339,7 +329,6 @@ async def find(
 async def test_outside_people_are_not_in_the_directory_or_the_audiences(
     tmp_path: Path,
 ) -> None:
-    """Neither the directory nor the realtime audience `everyone` lists them."""
     given = application(SharedRequests(), assets(tmp_path / "assets"))
     (tmp_path / "data").mkdir()
     rowan = {**PEOPLE["rowan"], "operations": ["find"], "directory": "all"}

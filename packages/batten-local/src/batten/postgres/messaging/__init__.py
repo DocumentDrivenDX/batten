@@ -1,5 +1,3 @@
-"""Queues and topics on PostgreSQL (`batten.messaging.Store`). Native only."""
-
 from ._schema import COMPONENT, MaintenanceReport, topology_digest
 from ._stage import (
     PostgresTransaction,

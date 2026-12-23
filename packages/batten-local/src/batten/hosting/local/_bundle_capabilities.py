@@ -1,12 +1,3 @@
-"""Hooks and capabilities for a bundled app (CONTRACT-015, SD-007 §2).
-
-A `batten.bundle/2` release may carry TypeScript hook modules (`hooks/<operation>.mjs`)
-and the capability settings it declares (`capabilities.json`). Both are members the
-manifest pins, so the operator admits them with the manifest digest at initialization,
-as it admits the worker. The local host binds storage itself (a directory per resource
-under the store) and takes secrets and connections from the operator's profile files.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -25,9 +16,6 @@ from ._operations import Slots, parse_slots
 from ._profile import load_profile
 from ._release_entitlements import ReleaseEntitlements
 
-# What a bundled app may declare on the local host: storage is bound here; secrets and
-# connections come from the operator's profile; the directory comes from the release's fixture
-# actors (`_directory.py`). Anything else is refused at start.
 BINDABLE = frozenset({"storage", "secrets", "connections", "directory"})
 
 _STORAGE = {
@@ -57,9 +45,6 @@ STORAGE_LIMITS = Limits(**{f.name: _STORAGE[f.name] for f in fields(Limits)})
 
 @dataclass(frozen=True)
 class BundleCapabilities:
-    """What a release carries beyond the worker: hook modules, declared settings, and audit
-    attributes and entitlements, which need no binding."""
-
     hooks: Mapping[str, tuple[bytes, str]]
     settings: Mapping[str, object]
     slots: Slots = field(default_factory=dict)
@@ -98,10 +83,6 @@ class BundleCapabilities:
         allow_ungated_network: bool = False,
         max_message_bytes: int = 1_048_576,
     ) -> dict[str, Hook]:
-        """Write each admitted module under `root` and build its hook (digest re-checked).
-
-        `max_message_bytes` bounds each protocol message, the `start` carrying the call
-        included."""
         if not self.hooks:
             return {}
         (root / "hooks").mkdir()
@@ -118,11 +99,6 @@ class BundleCapabilities:
         return built
 
     def resources(self) -> list[str]:
-        """The declared storage resource names, validated before any directory is named.
-
-        `parse_requirements` is the storage contract's own check (a name is letters, digits,
-        `.`, `_` and `-`, so never a path). Names that differ only by case are refused: on a
-        case-insensitive file system they would share one directory."""
         try:
             found = parse_requirements(self.settings.get("storage", ()))
         except (StorageError, TypeError):
@@ -137,12 +113,6 @@ class BundleCapabilities:
 
 @dataclass(frozen=True)
 class BundleStorage:
-    """The local stores for a release's declared storage: built first, made on demand.
-
-    Building this touches no file system. `create` makes each store under `data/storage`;
-    `prepare` opens them, and refuses one whose directory is missing (a store made at
-    `--init` or `--readmit` is never silently replaced by an empty one)."""
-
     binding: StorageBindingConfig | None
     roots: Mapping[str, Path]
 
@@ -168,7 +138,6 @@ class BundleStorage:
 
 
 def bundle_storage(data: Path, resources: Sequence[str]) -> BundleStorage:
-    """A local store per declared resource under `data/storage`, validated and not yet made."""
     base = data / "storage"
     roots: dict[str, Path] = {}
     for resource in resources:
@@ -187,7 +156,6 @@ def bundle_storage(data: Path, resources: Sequence[str]) -> BundleStorage:
 def bindings(
     profile: Sequence[Path], storage: StorageBindingConfig | None
 ) -> CapabilityBindings:
-    """Secrets and connections from the operator's profile layers; storage bound here."""
     loaded = load_profile(profile) if profile else None
     if loaded is not None and (loaded.permissions or loaded.notify):
         raise ValueError(

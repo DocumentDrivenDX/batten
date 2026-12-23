@@ -18,14 +18,12 @@ from batten.contracts import (
 
 @contextmanager
 def outcome_code(code: str | None) -> Generator[None]:
-    """The current facts with the outcome code of the one frame captured inside."""
     with audited(replace(audit_facts() or AuditFacts(), code=code)):
         yield
 
 
 @contextmanager
 def audit_call(operation: Operation | None, inputs: object) -> Generator[None]:
-    """The facts of one call, for everything captured while it runs."""
     with audited(_facts(operation, inputs)):
         yield
 

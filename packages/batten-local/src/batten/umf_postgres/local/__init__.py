@@ -1,5 +1,3 @@
-"""Local-only resource composition; ordinary startup never deploys schema."""
-
 from __future__ import annotations
 
 import asyncio
@@ -94,15 +92,10 @@ def _create_login(administrator: str, login: str) -> None:
 
 
 def local_person(subject: str, roles: Sequence[str]) -> Any:
-    """A person statement the local host signs: its own `local:` ids too (SD-035 3.8)."""
     return person(subject, roles, local=True)
 
 
 class LocalTables:
-    """The application's tables in the local cluster. On a shared installation (SD-035 3.8)
-    `open` reads the identity key and the provider signs each call for whom `identify` names;
-    the host connects as the installation's host login, never as the cluster's owner."""
-
     def __init__(
         self,
         data: Path,
@@ -120,18 +113,16 @@ class LocalTables:
         self._entitled = entitlements
         self._signer: IdentitySigner | None = None
         self.metadata: dict[str, Any] = {}
-        self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
+        self.batch = UmfBatchTables(batch)
         self.provider = create_umf_provider(
             self._native, authority, self.batch.writes, local=True
         )
 
     @property
     def shared(self) -> bool:
-        """Whether the open installation is on UMF's shared profile."""
         return self._signer is not None
 
     async def open(self, identify: Callable[[Actor], Any] | None = None) -> None:
-        """`identify`, who each call is for, is needed on a shared installation only."""
         from umf_access.unified import SessionIdentity, observe_table_head_async
 
         await settled(self._open)
@@ -181,17 +172,12 @@ class LocalTables:
             )
 
     def permanent_ids(self, subjects: Collection[str]) -> dict[str, str]:
-        """On a shared installation, the `local:` id of each development identity, minted
-        and kept in `deployment.json` the first time it is asked for."""
         if self._signer is None:
             raise RuntimeError("permanent ids belong to a shared installation")
         return minted(self.data, self.metadata, subjects)
 
     @asynccontextmanager
     async def administrator(self, login: str) -> AsyncGenerator[str]:
-        """The administrator's connection string, to create a capability store in the
-        initialized cluster before the host opens it. `login`, created here if it is missing,
-        is the role that then opens the store; it owns nothing."""
         if self.server is not None:
             raise ValueError("a store is created before the local host opens")
         if not (self.data / "pgdata/PG_VERSION").is_file():
@@ -206,7 +192,6 @@ class LocalTables:
             await settled(server.cleanup)
 
     def conninfo(self, login: str) -> str:
-        """The open cluster's connection string for `login`."""
         if self.server is None:
             raise RuntimeError("the local host is not open")
         return self.server.get_postmaster_info().get_uri(
@@ -280,8 +265,7 @@ class LocalTables:
     async def entitlement_rows(
         self, table: str, subjects: Collection[str], ids: Collection[str]
     ) -> list[EntitlementRow]:
-        """Rows of the application's entitlement record, read as its batch role."""
-        if not self._entitled:  # the batch role may be there for `batch_tables` alone
+        if not self._entitled:
             raise RuntimeError("the application declares no entitlements")
         return await read_as_batch(
             self._session,

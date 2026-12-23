@@ -1,5 +1,3 @@
-"""A bundled app's host serves calls that overlap, as the plain local host does."""
-
 from __future__ import annotations
 
 import asyncio
@@ -28,7 +26,6 @@ from batten.hosting.local._app_cli import (
 from batten.hosting.local._bundle_capabilities import BundleCapabilities
 from batten.umf_postgres.local.prepared import PreparedCommand
 
-# The worker decides who may call it; an action that declares nothing is refused.
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
 ARTIFACT = ArtifactRef("app-1", "digest-1")
@@ -55,8 +52,6 @@ class Observations:
 
 
 class Worker:
-    """Holds each call until every expected call has arrived."""
-
     def __init__(self, expected: int) -> None:
         self.expected = expected
         self.arrived = 0

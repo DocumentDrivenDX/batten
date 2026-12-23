@@ -1,5 +1,3 @@
-"""Exercise re-admission through the bundled CLI and its real local PostgreSQL store."""
-
 from __future__ import annotations
 
 import hashlib
@@ -25,8 +23,6 @@ pytestmark = [
     pytest.mark.skipif(NODE is None, reason="requires Node for the local worker"),
 ]
 
-# pgserver starts and stops all of a user's clusters under one lock in the runtime directory. With
-# their own, these commands do not wait for other test runs. In `/tmp`: socket paths are short.
 RUNTIME = tempfile.TemporaryDirectory(prefix="batten-", dir="/tmp")
 CLI = "from batten.hosting.local._cli import main; main()"
 ROOT = Path(__file__).resolve().parents[2]
@@ -302,8 +298,6 @@ else:
 @pytest.fixture
 def crash_store(tmp_path: Path, old: list[str]) -> Iterator[tuple[Path, list[str]]]:
     yield tmp_path, old
-    # SIGKILL leaves a stale client PID in pgserver's handle registry. Stop this
-    # fixture's server explicitly if the recovery client did not stop it.
     pgdata = tmp_path / "store" / "pgdata"
     if (pgdata / "postmaster.pid").exists():
         subprocess.run(

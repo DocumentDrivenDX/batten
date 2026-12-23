@@ -1,9 +1,3 @@
-"""Ctrl-C ends the local host while a page holds its event streams open.
-
-The host is a process of its own, because the signal and the exit status are what is tested.
-Each step waits for what the host reports, never for a time; `HUNG` only ends a run that would
-otherwise last for ever."""
-
 from __future__ import annotations
 
 import asyncio
@@ -45,8 +39,6 @@ HUNG = 60
 
 @dataclass
 class Desk:
-    """The running host, and Blake's browser with a turn that has not ended."""
-
     process: asyncio.subprocess.Process
     http: httpx.AsyncClient
     session: str
@@ -55,7 +47,6 @@ class Desk:
 
     @asynccontextmanager
     async def page(self, path: str) -> AsyncGenerator[Reader]:
-        """One open event stream that has delivered something."""
         async with self.http.stream("GET", path) as response:
             assert response.status_code == 200
             reader = Reader(response)
@@ -66,7 +57,6 @@ class Desk:
         return f"agent/events?session_id={self.session}&since=0"
 
     async def interrupt(self) -> None:
-        """Ctrl-C, then a normal exit after the caller's own cleanup."""
         self.process.send_signal(signal.SIGINT)
         await said(self.process, "closed")
         assert await asyncio.wait_for(self.process.wait(), HUNG) == 0
@@ -85,7 +75,6 @@ async def said(process: asyncio.subprocess.Process, marker: str) -> None:
 
 @pytest.fixture
 async def store(pg_server: PgServer) -> str:
-    """The runtime role's connection to a provisioned agent store."""
     database = "agent_" + os.urandom(4).hex()
     pg_server.execute(q(f"CREATE DATABASE {database}"))
     pg_server.execute(q(f"GRANT CREATE ON DATABASE {database} TO {PROVISIONER}"))
@@ -141,8 +130,6 @@ async def desk(
 
 
 async def cancelled_and_usable(store: str, stopped_desk: Desk) -> None:
-    """The stopped turn is recorded as cancelled, in the host's audit record and in the store,
-    and the session goes on elsewhere."""
     session, turn = stopped_desk.session, stopped_desk.turn
     audit = [json.loads(line) for line in stopped_desk.audit.read_text().splitlines()]
     turns = [f["status"] for f in audit if f["operation"].startswith("agent:turn:")]
@@ -170,7 +157,6 @@ async def test_ctrl_c_ends_the_streams_and_the_turn(tmp_path: Path, store: str) 
         running.page("realtime/requests") as channel,
     ):
         await running.interrupt()
-        # Each stream was ended, not cut: a cut response raises as it is read.
         await agent.rest()
         assert b": closed\n\n" in await channel.rest()
     await cancelled_and_usable(store, running)
@@ -179,8 +165,6 @@ async def test_ctrl_c_ends_the_streams_and_the_turn(tmp_path: Path, store: str) 
 async def test_ctrl_c_waits_for_a_turn_that_is_slow_to_stop(
     tmp_path: Path, store: str
 ) -> None:
-    """The turn outlasts Tether's own shutdown limit, 0.1 s here. No page is open, because the
-    host would wait for its stream, and so for the turn."""
     async with desk(tmp_path, store, "drained", stopping=3) as running:
         await running.interrupt()
     await cancelled_and_usable(store, running)
@@ -189,8 +173,6 @@ async def test_ctrl_c_waits_for_a_turn_that_is_slow_to_stop(
 async def test_ctrl_c_ends_the_host_under_streams_it_does_not_own(
     tmp_path: Path, store: str
 ) -> None:
-    """A stream that nothing ends is cut at the host's limit. So is the agent API's when the
-    caller did not hand over its close; the caller's own cleanup still ends the turn."""
     async with (
         desk(tmp_path, store, "undrained") as running,
         running.page(running.follow()),
@@ -204,7 +186,6 @@ async def test_ctrl_c_ends_the_host_under_streams_it_does_not_own(
 async def test_a_lost_audit_record_fails_the_exit_after_everything_is_closed(
     tmp_path: Path, store: str, mode: str
 ) -> None:
-    """`drained` raises as the server stops, `undrained` in the caller's own cleanup."""
     async with desk(tmp_path, store, mode, 0, "lose") as running:
         running.process.send_signal(signal.SIGINT)
         await said(running.process, "local closed")

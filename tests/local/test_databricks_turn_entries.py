@@ -14,12 +14,10 @@ from batten.hosting.databricks._agent_operator import AgentOperator
 from batten.hosting.databricks._capabilities import DatabricksBindings
 
 pytestmark = pytest.mark.integration
-__all__ = ["cohort", "http", "place"]  # fixtures
+__all__ = ["cohort", "http", "place"]
 
 
 class Busy(Endpoint):
-    """An endpoint that asks for the tool three times in a turn before it answers."""
-
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         asked = 0
@@ -52,7 +50,6 @@ async def test_the_operator_raises_how_many_entries_a_turn_may_have(
         session, turn = await ana.start(one)
         await ana.follow(one, session, "turn_ended")
         url = f"{one}/agent/sessions/{session}/turns/{turn}"
-        # The turn did its work and is stored. Tether cannot read its result.
         refused = await http.get(url, headers=ana.headers)
         assert refused.status_code == 500 and refused.json()["code"] == "internal_error"
         assert len(place.worker.calls) == 3

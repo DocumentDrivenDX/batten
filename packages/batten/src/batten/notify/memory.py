@@ -1,5 +1,3 @@
-"""In-memory directory, outbox and send ledger for tests and the local host's default."""
-
 from __future__ import annotations
 
 import hashlib
@@ -17,8 +15,6 @@ Clock = Callable[[], datetime]
 
 
 class MemoryDirectory:
-    """`addresses` maps `(recipient, kind)` to an address."""
-
     def __init__(self, addresses: Mapping[tuple[str, str], str]) -> None:
         self._addresses = dict(addresses)
 
@@ -27,8 +23,6 @@ class MemoryDirectory:
 
 
 class Outbox:
-    """A backend that keeps what it was asked to deliver."""
-
     def __init__(self, fail: bool = False) -> None:
         self.messages: list[Message] = []
         self.fail = fail
@@ -54,12 +48,6 @@ def _fingerprint(recipient: str, template: str) -> str:
 
 
 class MemorySendLedger:
-    """Idempotency keys, leases and ceilings in process memory.
-
-    A restart forgets keys, so a retry across a restart can send again; use a durable
-    ledger when more than one instance or a restart must not resend. No method awaits, so
-    on one event loop each call is atomic. Windows slide."""
-
     def __init__(
         self,
         clock: Clock = lambda: datetime.now(UTC),

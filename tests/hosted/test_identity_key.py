@@ -1,6 +1,3 @@
-"""The signing key's text, fingerprint and the host's two secret stores (SD-035 3.2). No
-database and no workspace: the Databricks client is a fake. All keys are fabricated."""
-
 from __future__ import annotations
 
 import stat

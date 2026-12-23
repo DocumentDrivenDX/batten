@@ -1,5 +1,3 @@
-"""Local composition and the public storage facade; optional imports stay here."""
-
 from __future__ import annotations
 
 import os

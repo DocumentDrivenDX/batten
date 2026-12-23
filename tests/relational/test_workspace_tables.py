@@ -1,9 +1,3 @@
-"""The relational `TablePort` cases on `HostedTables` over a real Lakebase database.
-
-Skipped unless `scripts/workspace_stores.py` set the environment. The workspace identity
-installs the approval-desk tables (it creates the person roles and is the runtime login), then
-`HostedTables` runs with a credential minted through `batten.lakebase` for every connection."""
-
 from __future__ import annotations
 
 import os
@@ -41,8 +35,6 @@ def people(tmp_path: Path) -> tuple[Any, LocalIdentities, dict[str, str]]:
 
 
 class Desk:
-    """One running provider and the people who can call it."""
-
     def __init__(
         self,
         tables: HostedTables,
@@ -88,7 +80,6 @@ def hosted() -> HostedConnection:
     )
 
 
-# What every Lakebase role can execute, as the probe below listed on 2026-12-08.
 PLATFORM_FUNCTIONS = [
     "public.grant_all_on_new_sequences()",
     "public.grant_select_on_new_objects()",
@@ -98,7 +89,6 @@ PLATFORM_FUNCTIONS = [
 
 @pytest.fixture
 def installed(tmp_path: Path) -> None:
-    """Install once per database (a second job run finds the tables already there)."""
     app, _, _ = people(tmp_path)
     with psycopg.connect(
         make_conninfo(conninfo(), password=credential()), autocommit=True
@@ -139,8 +129,6 @@ EXTERNAL: dict[str, LiteralString] = {
 
 
 def test_which_external_authority_a_new_role_has() -> None:
-    """Probe: UMF refuses a role that holds authority outside its schema. This lists, on this
-    Lakebase database, what a brand-new role already holds (printed for the record)."""
     name = "batten_probe_role"
     with psycopg.connect(
         make_conninfo(conninfo(), password=credential()), autocommit=True
@@ -235,7 +223,6 @@ async def test_a_second_provider_on_the_same_database_sees_the_rows(
 
 
 async def test_tables_first_call_after_restart(desk: Desk) -> None:
-    """After the endpoint suspended and the script waited for it, the first write succeeds."""
     title = fresh("laptop")
     assert (await desk.submit(title, fresh("k"))).status == "succeeded"
     assert title in await desk.titles()

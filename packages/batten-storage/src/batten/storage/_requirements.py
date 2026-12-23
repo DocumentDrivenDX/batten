@@ -1,5 +1,3 @@
-"""An application's declared storage needs: `settings.storage`, one object per resource."""
-
 from __future__ import annotations
 
 import re
@@ -34,8 +32,6 @@ _KEYS = frozenset({
 
 @dataclass(frozen=True)
 class Requirement:
-    """What one application asks of one named resource; the host intersects it."""
-
     resource: str
     operations: frozenset[str]
     features: frozenset[str]
@@ -68,7 +64,6 @@ def _requirement(item: object) -> Requirement:
 
 
 def parse_requirements(settings: object) -> tuple[Requirement, ...]:
-    """Validate `settings.storage`: one requirement object per resource, no repeats."""
     if not isinstance(settings, Sequence) or isinstance(settings, (str, bytes)):
         raise StorageError("invalid_request")
     found = tuple(_requirement(item) for item in settings)

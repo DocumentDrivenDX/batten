@@ -1,14 +1,3 @@
-"""Durable messaging on PostgreSQL: queues and topics with leases, settlement and deduplication.
-
-Every transition is one short transaction against rows, never against process memory, so a
-restart or a second instance loses nothing: a lease is a deadline in a row, and competing
-consumers are separated by `FOR UPDATE SKIP LOCKED`. The store has no background task; a
-delivery that expired, ran out of attempts or outlived its message is recognised when it is
-next looked at, and `sweep`/`maintain` only make that state visible and purge old rows.
-
-Topology (which resources and subscriptions exist) is added by `provision` and never changed
-by publish or receive: a requirement that differs from what was provisioned is refused."""
-
 from __future__ import annotations
 
 import asyncio
@@ -47,8 +36,6 @@ def _stamp(moment: datetime) -> str:
 
 
 class PostgresMessageStore(StoreBase):
-    """`messaging.Store` over the family's connection source, for one deployment scope."""
-
     durable = True
 
     def __init__(
@@ -65,12 +52,7 @@ class PostgresMessageStore(StoreBase):
     def stage_target(self) -> StageTarget:
         return StageTarget(self._source.settings.schema, self._scope)
 
-    # -- topology -----------------------------------------------------------------
-
     async def provision(self, requirements: Sequence[Requirement]) -> None:
-        """Add the resources and subscriptions the requirements declare. Never changes or
-        removes anything: a resource already provisioned with another topology is refused."""
-
         async def work(cur: AsyncCursor[Any]) -> None:
             for r in requirements:
                 digest = topology_digest(r)
@@ -96,8 +78,6 @@ class PostgresMessageStore(StoreBase):
         await self._source.run(work)
 
     async def prepare(self, requirements: Sequence[Requirement]) -> None:
-        """Read-only: refuse unless every requirement matches the provisioned topology."""
-
         async def work(cur: AsyncCursor[Any]) -> list[str]:
             return [
                 r.resource
@@ -120,8 +100,6 @@ class PostgresMessageStore(StoreBase):
         row = await cur.fetchone()
         return None if row is None else str(row[0])
 
-    # -- publish and lookup -------------------------------------------------------
-
     async def publish(
         self,
         requirement: Requirement,
@@ -143,9 +121,6 @@ class PostgresMessageStore(StoreBase):
         async def work(cur: AsyncCursor[Any]) -> PublicationReceipt:
             now = await database_now(cur, self._clock)
             expires = now + timedelta(milliseconds=limits.message_retention_ms)
-            # The resource row is locked and bumped before anything else, so a publish
-            # that commits while a SERIALIZABLE action ran conflicts (40001) with that
-            # action instead of hiding from its pending-byte sum.
             await cur.execute(
                 self._q(
                     "UPDATE {s}.messaging_resources SET publish_seq = publish_seq + 1"
@@ -188,7 +163,7 @@ class PostgresMessageStore(StoreBase):
                     (self._scope, requirement.resource, message.message_id),
                 )
                 found = await cur.fetchone()
-                if found is None:  # deleted between the two statements
+                if found is None:
                     raise StoreUnavailable
                 if found[0] != digest:
                     raise MessagingError("id_conflict")
@@ -256,8 +231,6 @@ class PostgresMessageStore(StoreBase):
 
         return await self._call(work)
 
-    # -- receive ------------------------------------------------------------------
-
     async def receive(
         self,
         requirement: Requirement,
@@ -293,7 +266,6 @@ class PostgresMessageStore(StoreBase):
     ) -> tuple[Delivery, ...]:
         now = await database_now(cur, self._clock)
         key = (self._scope, requirement.resource, subscription)
-        # The subscription row is a mutex, so the in-flight count below is exact.
         await cur.execute(
             self._q(
                 "SELECT 1 FROM {s}.messaging_subscriptions WHERE scope = %s"
@@ -364,8 +336,6 @@ class PostgresMessageStore(StoreBase):
             for r in await cur.fetchall()
         )
 
-    # -- settle and extend --------------------------------------------------------
-
     async def settle(
         self,
         requirement: Requirement,
@@ -430,7 +400,7 @@ class PostgresMessageStore(StoreBase):
             wanted = now + timedelta(milliseconds=visibility_ms)
             if wanted > cap:
                 raise MessagingError("limit_exceeded")
-            deadline = max(visible, wanted)  # never shortens
+            deadline = max(visible, wanted)
             await cur.execute(
                 self._q(
                     "UPDATE {s}.messaging_deliveries SET visible_at = %s"

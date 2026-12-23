@@ -31,8 +31,6 @@ LOG = logging.getLogger("batten.model")
 
 
 class Backend(Protocol):
-    """A model provider. It sees a request and returns text and token counts."""
-
     async def complete(self, request: Request) -> Reply: ...
 
 
@@ -75,8 +73,6 @@ def _messages(messages: object) -> tuple[Message, ...]:
 async def settle_spend(
     spend: SpendStore, alias: str, reservation: str, tokens: int
 ) -> None:
-    """Settle after the provider has answered: a store that fails now changes no outcome, and
-    the estimate stays counted."""
     try:
         await spend.settle(alias, reservation, tokens)
     except Exception:
@@ -104,8 +100,6 @@ class Alias:
         schema: Mapping[str, object] | None = None,
         max_tokens: int | None = None,
     ) -> Completion:
-        """Complete `messages` (`{"role", "content"}`). With `schema`, the output must be JSON
-        that validates against it; the alias must be declared `structured`."""
         return await self._owner.complete(self.spec, messages, schema, max_tokens)
 
 
@@ -145,7 +139,6 @@ class Models:
             cap = min(cap, max_tokens)
         tokens: list[Usage] = []
 
-        # Audit: alias, actor, token counts and outcome; never prompt or output text.
         def outcome(error: BaseException | None) -> str:
             found = outcome_of(error)
             return f"{found}{tokens[0].audited()}" if tokens else found
@@ -169,7 +162,6 @@ class Models:
     ) -> Completion:
         binding = self._bindings[spec.id]
         if binding.identity == "caller":
-            # Only an agent's turn carries a person's credential; never send it as the host.
             raise ModelError("permission_denied", spec.id)
         estimate = sum(len(m.content) for m in messages) // 4 + 1 + cap
         try:

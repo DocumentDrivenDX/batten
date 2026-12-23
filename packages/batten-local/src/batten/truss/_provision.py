@@ -1,5 +1,3 @@
-"""Installing Truss and accepting a graph catalog: an operator step."""
-
 from __future__ import annotations
 
 import logging
@@ -19,16 +17,11 @@ log = logging.getLogger("batten.truss")
 
 @dataclass(frozen=True)
 class GraphRoles:
-    """The NOLOGIN roles Truss reads and writes the graph module through. Role names are
-    shared by the whole cluster, so pick names that fit the deployment."""
-
     reader: str = "batten_graph_reader"
     writer: str = "batten_graph_writer"
 
 
 def _refusal(installed: object, tolerating: bool = False) -> str:
-    """The refusal's name and code, and for a third-party grant the role, object class and
-    phase Truss reports: they say which grant to look at, and the code alone does not."""
     message = (
         f"Truss install refused: {type(installed).__name__} "
         f"{getattr(installed, 'code', None)}"
@@ -50,7 +43,6 @@ def _refusal(installed: object, tolerating: bool = False) -> str:
 
 
 def _install(admin: Connect, tolerate_lakebase: bool) -> tuple[Any, tuple[str, ...]]:
-    """Truss's install on its own transaction; the pending installation and the roles tolerated."""
     first = _open(admin)
     tolerated: tuple[str, ...] = ()
     try:
@@ -61,7 +53,6 @@ def _install(admin: Connect, tolerate_lakebase: bool) -> tuple[Any, tuple[str, .
             assembly.install_in_transaction(tx, tolerated_grantees=tolerated), "install"
         )
         if getattr(installed, "registrar_role", None) is None:
-            # One installation per database; upgrading one is Truss's own operation.
             raise ValueError(_refusal(installed, bool(tolerated)))
         host.detach()
         first.commit()
@@ -80,17 +71,6 @@ def provision_graph(
     bun: str = "bun",
     tolerate_lakebase_platform_grantees: bool = False,
 ) -> GraphInstall:
-    """Install Truss in the `truss` schema, accept the graph's catalog and let `login_role`
-    write it. Run once on a database without a Truss installation, by an operator; `admin` must be able to create the Truss
-    roles and schema and `login` connects as `login_role`. Roles are created if missing.
-
-    On Lakebase, Truss 0.0.58 refuses the install with `third_party_grant`, because Lakebase's
-    event triggers grant on every new object to four platform roles.
-    `tolerate_lakebase_platform_grantees=True` (off by default, never implied) names exactly
-    those four, `databricks_reader_<oid>` and `databricks_writer_<oid>` with the oid of the
-    connected database, to Truss's `tolerated_grantees`; it refuses where they do not all
-    exist, and Truss still refuses any other role. The trade-off is in `_lakebase.TRADE_OFF`.
-    Returns the installation and the roles tolerated, and logs them as `batten.truss`."""
     from psycopg import sql
 
     truss, _, _ = _truss()

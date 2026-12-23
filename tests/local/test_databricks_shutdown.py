@@ -1,9 +1,3 @@
-"""SIGTERM ends a deployed host while a page holds its event streams open.
-
-Databricks sends SIGTERM and, 15 seconds later, SIGKILL. Each host is a process of its own on
-local PostgreSQL 18, because the signal and the exit are what is tested. The steps wait for what
-the host reports, never for a time; `HUNG` only ends a run that would otherwise last for ever."""
-
 from __future__ import annotations
 
 import asyncio
@@ -44,7 +38,6 @@ REALTIME: dict[str, object] = {
 async def host(
     place: Place, mode: str, *arguments: str, **variables: str
 ) -> AsyncGenerator[tuple[asyncio.subprocess.Process, str]]:
-    """One running host and the address of its API."""
     port = free_port()
     process = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -72,7 +65,6 @@ async def host(
 async def page(
     http: httpx.AsyncClient, person: Person, url: str
 ) -> AsyncGenerator[Reader]:
-    """One open event stream that has delivered something."""
     async with http.stream("GET", url, headers=person.headers, timeout=HUNG) as events:
         assert events.status_code == 200
         reader = Reader(events)
@@ -81,7 +73,6 @@ async def page(
 
 
 async def terminate(process: asyncio.subprocess.Process) -> None:
-    """uvicorn stops, then raises the signal again: that is how both hosts leave."""
     process.send_signal(signal.SIGTERM)
     await said(process, "Finished server process")
     assert await asyncio.wait_for(process.wait(), HUNG) == -signal.SIGTERM
@@ -98,7 +89,7 @@ async def test_sigterm_ends_the_agent_stream_and_records_the_turn(
         follow = f"{api}/agent/events?session_id={session}&since=0"
         async with page(http, ana, follow) as events:
             await terminate(process)
-            await events.rest()  # ended, not cut: a cut response raises as it is read
+            await events.rest()
     audit = (place.path / "audit/audit.jsonl").read_text().splitlines()
     frames = [json.loads(line) for line in audit]
     turns = [f["status"] for f in frames if f["operation"].startswith("agent:turn:")]
@@ -112,7 +103,6 @@ async def test_sigterm_ends_the_agent_stream_and_records_the_turn(
 async def test_sigterm_ends_the_realtime_stream_of_the_command(
     place: Place, http: httpx.AsyncClient
 ) -> None:
-    """The command takes no bindings, so it serves no agents; it does build a broker."""
     directory, bundle, pin = place.release("standalone")
     variables = {
         "BATTEN_ENVIRONMENT_SHA256": pin,

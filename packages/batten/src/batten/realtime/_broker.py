@@ -20,15 +20,11 @@ Guard = Callable[[str], Awaitable[bool]]
 
 
 class Access(Protocol):
-    """Host binding: may this identity receive this channel."""
-
     async def allowed(self, subject: str, channel: str) -> bool: ...
 
 
 @runtime_checkable
 class Admits(Protocol):
-    """An `Access` that checks the declared channels when the host admits them."""
-
     def admit(self, specs: Sequence[ChannelSpec]) -> None: ...
 
 
@@ -38,8 +34,6 @@ class Authority(Protocol):
 
 
 class Subscription:
-    """One connected viewer. A full queue drops its oldest message; `dropped` counts them."""
-
     def __init__(self, broker: Broker, channel: str, subject: str, size: int) -> None:
         self._broker, self.channel, self.subject = broker, channel, subject
         self._items: deque[Message] = deque()
@@ -57,7 +51,6 @@ class Subscription:
         self._ready.set()
 
     async def receive(self, timeout: float | None = None) -> Message | None:
-        """The next message, or None after `timeout` seconds or once closed."""
         while not self._items:
             if self.closed:
                 return None
@@ -69,8 +62,6 @@ class Subscription:
         return self._items.popleft()
 
     async def recheck(self) -> bool:
-        """Whether this viewer may still receive the channel: the audience and the ledger
-        are asked again, so a revoked grant can end a stream that is already open."""
         return not self.closed and await self._broker.permitted(
             self.channel, self.subject
         )
@@ -82,11 +73,6 @@ class Subscription:
 
 
 class Broker:
-    """Shared by every context of one host. Subscribe here; publish through `Realtime`.
-
-    With a `relay`, messages also reach the viewers of other broker instances; without
-    one, delivery is to this process only."""
-
     def __init__(
         self,
         access: Access,
@@ -108,8 +94,6 @@ class Broker:
             relay.attach(self._from_relay)
 
     def admit(self, specs: Sequence[ChannelSpec], guard: Guard | None = None) -> None:
-        """Declare the channels. `guard(operation)` is asked at subscribe and on each
-        recheck with `realtime:subscribe:<channel>`; None leaves the audience as the gate."""
         if isinstance(self._access, Admits):
             self._access.admit(specs)
         self._specs, self._guard = {spec.id: spec for spec in specs}, guard
@@ -150,18 +134,12 @@ class Broker:
         return self._relay is not None
 
     def count(self) -> int:
-        """Open subscriptions on this instance."""
         return sum(len(subs) for subs in self._subs.values())
 
     def publish(self, spec: ChannelSpec, value: object, to: str | None) -> int:
-        """Deliver to the viewers of this instance only and return how many received it."""
         return self._deliver(self._take_message(spec, value, to), to)
 
     async def send(self, spec: ChannelSpec, value: object, to: str | None) -> Sent:
-        """Deliver here and, with a relay, to the other instances.
-
-        A shared ceiling that is exceeded raises `backpressure` and delivers nowhere. A relay
-        that fails is absorbed: viewers here still receive the message."""
         message = self._take_message(spec, value, to)
         relayed = False
         if self._relay is not None:
@@ -195,7 +173,6 @@ class Broker:
         self._deliver(message, to)
 
     def _sync_watch(self) -> None:
-        """Tell the relay when this instance gains its first or loses its last viewer."""
         if self._relay is None:
             return
         if (self.count() > 0) == self._watching or self._pump is not None:
@@ -220,7 +197,6 @@ class Broker:
             self._pump = None
 
     async def aclose(self) -> None:
-        """End every stream and close the relay. Call from the host's shutdown."""
         for subs in list(self._subs.values()):
             for sub, _ in list(subs):
                 sub.close()
@@ -246,14 +222,6 @@ class Channel:
         self._owner, self.spec = owner, spec
 
     async def publish(self, value: object, *, to: str | None = None) -> int:
-        """Send to connected subscribers and return how many of them are on this instance.
-
-        With a shared broker that is the count here only: 0 does not mean nobody is watching.
-
-        A `user` channel needs `to`, the identity that may receive it; an `application`
-        channel refuses it. Delivery is at most once and nothing is stored. `uncertain` means
-        the message may have been delivered but the host could not record it.
-        """
         return await self._owner.publish(self.spec, value, to)
 
 

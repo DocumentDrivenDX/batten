@@ -1,5 +1,3 @@
-"""Service binding: admit the declared consumer against a catalog, then serve clients."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -20,10 +18,6 @@ from ._authority import Capture, ScopeAuthority, ScopeGate
 
 @dataclass(frozen=True)
 class ServicesBindingConfig:
-    """Operator configuration: the verified catalog snapshot, the binding store, the
-    deployment revision, whether a provider's application revision is still admitted, and
-    whether the caller's grants allow an export (`grants(subject, export)`)."""
-
     catalog: Catalog
     store: Store
     deployment: str
@@ -32,8 +26,6 @@ class ServicesBindingConfig:
 
 
 class ServicesWiring:
-    """The declared consumer and, once admitted, the binding configuration."""
-
     def __init__(
         self,
         declared: object | None,

@@ -1,5 +1,3 @@
-"""GraphQL request limits, counted rather than timed."""
-
 from __future__ import annotations
 
 import json
@@ -87,7 +85,7 @@ def _uses(steps: int) -> str:
 
 
 def _kind(query: str) -> str:
-    import graphql  # Optional: the native job collects this file without it.
+    import graphql
 
     return route._kind(graphql, query, None)
 

@@ -1,22 +1,3 @@
-"""The permission approval app on Databricks Apps: its own app, sharing the ledger.
-
-An application whose required permissions are pending cannot start, so approval cannot live in
-that application. This app opens the same ledger (its database, `BATTEN_LEDGER_KEY`, the store
-schema) and lets operator-approved people decide. Who may approve, and with which
-roles, is a static table in a file the operator pins by SHA-256 (`BATTEN_APPROVERS_SHA256`):
-
-    {"approvers": {"user:ana@example.com": {"id": "<forwarded user id>", "roles": ["operator"]}}}
-
-On Lakebase the same file also names the endpoint this app may mint credentials for, and
-every new connection asks for a fresh password; `BATTEN_DATABASE_URL` must then be unset.
-Without it the app reads `BATTEN_DATABASE_URL`, whose password must not expire:
-
-    {"approvers": {...}, "lakebase": {"endpoint": "...", "host": "...", "database": "..."}}
-
-A person is known by the headers Databricks Apps forwards, checked against that table; with
-`BATTEN_IDENTITY_VERIFICATION=token` the forwarded token must also belong to that person.
-Roles never come from headers or groups. The ledger's own policy rules apply."""
-
 from __future__ import annotations
 
 import hashlib
@@ -50,9 +31,6 @@ LEDGER = re.compile(r"[a-z][a-z0-9-]{0,40}")
 
 
 class Approvers:
-    """The operator's table: subject to forwarded user id and roles. `pin` is the Lakebase
-    endpoint the operator approved in the same file, if any."""
-
     def __init__(
         self,
         table: Mapping[str, Mapping[str, object]],
@@ -76,7 +54,6 @@ class Approvers:
 
 
 def load_approvers(path: Path, sha256: str) -> Approvers:
-    """Read the table only if it is the file the operator pinned."""
     raw = path.read_bytes()
     if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), sha256.strip().lower()):
         raise ValueError("approvers file differs from BATTEN_APPROVERS_SHA256")
@@ -91,7 +68,6 @@ def load_approvers(path: Path, sha256: str) -> Approvers:
 
 
 def database_of(approvers: Approvers) -> HostedConnection:
-    """The endpoint the approvers file pins, or `BATTEN_DATABASE_URL` when it pins none."""
     pin = approvers.pin
     return connection_for(
         DataBinding() if pin is None else DataBinding(PREPARED_LAKEBASE, pin)
@@ -101,8 +77,6 @@ def database_of(approvers: Approvers) -> HostedConnection:
 def forwarded_identify(
     approvers: Approvers, hostname: str, verifier: TokenVerifier | None = None
 ) -> Identify:
-    """The forwarded person from the table, or None. The proxy's host header must be this
-    app's; with a verifier, the forwarded token must belong to that person."""
     people = ForwardedPeople(approvers.people)
 
     async def identify(request: Request) -> str | None:
@@ -136,8 +110,6 @@ def create_approval_app(
     ledger: str = "default",
     verifier: TokenVerifier | None = None,
 ) -> Starlette:
-    """The deployed approval app. It refuses to build for a non-canonical origin and refuses to
-    serve until the ledger's migration is installed; it never migrates."""
     url = urlsplit(origin)
     if url.scheme != "https" or not url.hostname or origin != f"https://{url.hostname}":
         raise ValueError("expected canonical Databricks Apps HTTPS origin")

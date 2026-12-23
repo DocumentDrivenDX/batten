@@ -1,5 +1,3 @@
-"""Who may decide what: rules per risk class, and standing operator envelopes."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -11,11 +9,6 @@ from ._values import Approver, Request
 
 @dataclass(frozen=True)
 class Rule:
-    """Roles that may decide, how many distinct approvers are needed, and the longest a grant
-    lasts. `owner` accepts a role `owner:<prefix>` that covers the permission key itself and
-    its own segment boundary: children under `<prefix>/`, or a `<prefix>` ending in `/` or
-    `.` followed by anything."""
-
     roles: frozenset[str]
     approvers: int = 1
     lifetime_days: int | None = None
@@ -32,9 +25,6 @@ DEFAULT_RULES: Mapping[str, Rule] = {
 
 @dataclass(frozen=True)
 class Envelope:
-    """A standing operator decision for keys matching `pattern`: `approve` (never for
-    credentials) or `deny` (which no approver can override)."""
-
     id: str
     revision: int
     pattern: str
@@ -51,7 +41,6 @@ class Policy:
 
 
 def holds(approver: Approver, request: Request, rule: Rule) -> str | None:
-    """The role under which `approver` may decide `request`, or `None`."""
     for role in sorted(approver.roles):
         if role in rule.roles:
             return role

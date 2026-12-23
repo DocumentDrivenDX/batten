@@ -14,13 +14,9 @@ from batten.presence._values import PresenceRefused, hashed
 
 
 class StepUp(Protocol):
-    async def start(self, actor: Actor) -> str:
-        """Begin a fresh sign-in for `actor`; the ticket names it."""
-        ...
+    async def start(self, actor: Actor) -> str: ...
 
-    async def finish(self, actor: Actor, ticket: str, proof: str) -> bool:
-        """Whether the sign-in named by `ticket` was finished by `actor`'s own session."""
-        ...
+    async def finish(self, actor: Actor, ticket: str, proof: str) -> bool: ...
 
 
 @dataclass
@@ -34,10 +30,6 @@ class _Ticket:
 
 
 class LocalStepUp:
-    """The local host's stand-in for an IdP step-up. `start` hands a one-time code to
-    `deliver(subject, code)`, which the operator's terminal shows; `finish` compares it.
-    It shows the shape of a step-up; it is not a production control (SD-036 3.5)."""
-
     def __init__(
         self,
         deliver: Callable[[str, str], None],
@@ -54,9 +46,6 @@ class LocalStepUp:
         self._tickets: dict[str, _Ticket] = {}
 
     async def start(self, actor: Actor) -> str:
-        """Past `per_session` tickets of one session the oldest is dropped, so another
-        session cannot push out the person's own; past four times that for one subject,
-        a new start is refused."""
         now = self._monotonic()
         self._tickets = {k: t for k, t in self._tickets.items() if t.until > now}
         session = hashed(actor.session or "")

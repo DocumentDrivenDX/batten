@@ -1,12 +1,3 @@
-"""Vector search on PostgreSQL with pgvector: exact ranking in SQL, readers in the same
-statement as `ORDER BY ... LIMIT`.
-
-`search_path` is `pg_catalog` inside every store transaction, so the `vector` type, its
-functions and its operators are always schema qualified; the schema is found once from
-`pg_extension`. A query ranks only rows the caller may read, so `LIMIT k` is `k` readable
-rows. There is no approximate index: ranking is a scan of the collection, bounded by
-`scan_timeout_ms`."""
-
 from __future__ import annotations
 
 import json
@@ -58,7 +49,7 @@ COMPONENT = Component(
 )
 
 __all__ = ["COMPONENT", "PostgresVectorStore"]
-EVERYONE = "*"  # the reader entry that means every caller
+EVERYONE = "*"
 OPERATORS = {"cosine": "<=>", "dot": "<#>", "l2": "<->"}
 
 
@@ -67,9 +58,6 @@ def literal(vector: Sequence[float]) -> str:
 
 
 def lexemes(text: str) -> str:
-    """A `tsvector` literal of `words(text)` with positions. Words hold only letters and
-    digits, so quoting needs no escapes, and no server text-search configuration (which
-    splits words differently from the other store) takes part."""
     at: dict[str, list[int]] = {}
     for position, word in enumerate(words(text), 1):
         at.setdefault(word, []).append(min(position, 16_383))
@@ -77,7 +65,6 @@ def lexemes(text: str) -> str:
 
 
 def _filters(fields: Mapping[str, Scalar]) -> tuple[str, list[Any]]:
-    """Type-aware equality on filter fields, and its arguments."""
     args: list[Any] = []
     for name, value in fields.items():
         args += [name, json.dumps(value)]
@@ -86,8 +73,6 @@ def _filters(fields: Mapping[str, Scalar]) -> tuple[str, list[Any]]:
 
 
 class PostgresVectorStore:
-    """`batten.vector.Backend` over the family's connection source."""
-
     durable = True
 
     def __init__(
@@ -115,7 +100,6 @@ class PostgresVectorStore:
         return sql.Identifier(self._source.settings.schema, "vector_items")
 
     def _text(self, template: str, space: str) -> sql.Composed:
-        """`{items}`, `{vs}` and `{op}` are filled from validated names only."""
         return sql.SQL(cast("LiteralString", template)).format(
             items=self._table(), vs=sql.Identifier(space)
         )
@@ -208,8 +192,6 @@ class PostgresVectorStore:
         fields: Mapping[str, Scalar],
         subject: str,
     ) -> Sequence[Match]:
-        """Keyword matches; readers are in the ranking statement here too. `ts_rank` uses
-        only the row, never how common a word is."""
         wanted = " & ".join(f"'{term}'" for term in terms)
         where, filters = _filters(fields)
 

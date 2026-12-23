@@ -1,9 +1,3 @@
-"""An operator-configured OTLP copy of audit frames and spans: HTTP with JSON, or gRPC.
-
-It reads only the redacted frames the host has already written locally, so nothing reaches a
-collector that is not in `audit.jsonl` or `spans.jsonl`. Delivery is best effort: the queue is
-bounded, a failure never changes a call's outcome, and the local log states what was lost."""
-
 from __future__ import annotations
 
 import http.client
@@ -30,7 +24,6 @@ MAX_BACKOFF_SECONDS = 30.0
 MAX_REPLY = 65_536
 RETRYABLE = {429, 502, 503, 504}
 REJECTED = {"traces": "rejectedSpans", "logs": "rejectedLogRecords"}
-# A gRPC name is sent in lower case, `grpc-` is gRPC's own, and a `-bin` value is bytes.
 _METADATA = re.compile(r"(?!grpc-)[a-z0-9_.-]+(?<!-bin)")
 _HEADER = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 
@@ -43,9 +36,6 @@ class OtlpSettings:
 
 
 def operator_settings() -> OtlpSettings | None:
-    """`BATTEN_OTLP_ENDPOINT` turns the export on; `BATTEN_OTLP_HEADERS` is `name=value`
-    pairs, comma separated and percent-encoded; `BATTEN_OTLP_PROTOCOL` is `http/json` (the
-    default) or `grpc`. An invalid value refuses the host's start and is never echoed."""
     try:
         endpoint = os.environ["BATTEN_OTLP_ENDPOINT"].rstrip("/")
     except KeyError:
@@ -93,7 +83,7 @@ def operator_settings() -> OtlpSettings | None:
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args: object, **kwargs: object) -> None:
-        return None  # the credentials in the headers are for the configured endpoint
+        return None
 
 
 def _value(value: object) -> Frame:
@@ -187,9 +177,7 @@ def encode(signal: str, frames: list[Frame], application: str) -> Frame:
 
 
 class Sender(Protocol):
-    def send(self, signal: str, body: Frame, count: int, timeout: float) -> Sent:
-        """The failure code, if any, and how many of `count` frames are lost for good."""
-        ...
+    def send(self, signal: str, body: Frame, count: int, timeout: float) -> Sent: ...
 
     def close(self) -> None: ...
 
@@ -230,10 +218,6 @@ def _sender(settings: OtlpSettings) -> Sender:
 
 
 class OtlpExport:
-    """One background thread posts queued frames. While a signal cannot be delivered its
-    frames wait in the queue, and frames that do not fit are counted as dropped. `note`
-    writes the state changes to the local audit log."""
-
     def __init__(
         self,
         settings: OtlpSettings,
@@ -255,7 +239,6 @@ class OtlpExport:
         self._thread: Thread | None = None
 
     def offer(self, frames: list[Frame]) -> None:
-        """Never blocks on the network."""
         if not frames:
             return
         with self._ready:
@@ -274,10 +257,6 @@ class OtlpExport:
             self._ready.notify()
 
     def close(self) -> None:
-        """Try each remaining batch once within the request timeouts, then state the loss.
-
-        A post that outlasts the wait still belongs to the worker: it is stated as
-        `in_flight`, not as lost, and the worker writes how it ended."""
         with self._ready:
             self._closing = True
             self._ready.notify()
@@ -298,7 +277,7 @@ class OtlpExport:
             self._report(signal, "stopped", self._failing[signal])
 
     def _report(self, signal: str, status: str, code: str | None) -> None:
-        with self._notes:  # a later line never states an earlier count
+        with self._notes:
             with self._ready:
                 self._reported[signal] = self._dropped[signal]
                 frame: Frame = {
@@ -312,7 +291,7 @@ class OtlpExport:
             try:
                 self._note(frame if code is None else {**frame, "code": code})
             except OSError:
-                pass  # required capture reports its own failure to the next call
+                pass
 
     def _work(self) -> None:
         try:
@@ -338,11 +317,9 @@ class OtlpExport:
                 else min(delay * 2, MAX_BACKOFF_SECONDS)
             )
             with self._ready:
-                # Gather a batch, or wait out a failing collector.
                 self._ready.wait_for(lambda: self._closing, timeout=delay)
 
     def _take(self, signal: str) -> list[Frame]:
-        """Move the next batch out of the queue; only the worker settles it."""
         with self._ready:
             queue = self._queues[signal]
             batch = [queue.popleft() for _ in range(min(BATCH, len(queue)))]
@@ -350,7 +327,6 @@ class OtlpExport:
             return batch
 
     def _settle(self, signal: str, batch: list[Frame], retry: bool, lost: int) -> bool:
-        """Put back what may be retried, or count what is lost. True once the host stopped."""
         with self._ready:
             self._in_flight[signal] = 0
             if retry and not self._stopped:
@@ -360,7 +336,6 @@ class OtlpExport:
             return self._stopped
 
     def _drain(self, signal: str) -> bool:
-        """Post this signal's queue. False when the collector should be tried again later."""
         while batch := self._take(signal):
             code, lost = self._post(signal, batch)
             retry = code is not None and lost == 0
@@ -390,7 +365,6 @@ class OtlpExport:
 
 
 def _rejected(signal: str, reply: bytes, sent: int) -> int:
-    """How many frames an accepting collector says it refused (OTLP partial success)."""
     try:
         partial = json.loads(reply)["partialSuccess"][REJECTED[signal]]
         return min(sent, max(0, int(partial)))

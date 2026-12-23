@@ -1,11 +1,3 @@
-"""`batten-databricks permissions ...`: the operator's path to the permission ledger.
-
-The operator authenticates with the database credential and the ledger key
-(`BATTEN_DATABASE_URL`, `BATTEN_LEDGER_KEY`); `--as SUBJECT` names the person acting, who holds
-the `operator` role here, so the ledger's own rules still apply: a person never approves what
-they wrote, a credential needs two different people, and a decision names the version it saw.
-Output is JSON, one object per line."""
-
 from __future__ import annotations
 
 import argparse
@@ -74,7 +66,6 @@ def row(item: Listed) -> dict[str, object]:
 
 
 def expected_keys(manifest: Path, resources: Sequence[str]) -> set[str]:
-    """The keys a manifest (`permissions.json`) expects, `<resource>` expanded per resource."""
     value = json.loads(manifest.read_text())
     templates = [r["key"] for r in value["requests"]]
     if not resources and any("<resource>" in t for t in templates):
@@ -87,8 +78,6 @@ def expected_keys(manifest: Path, resources: Sequence[str]) -> set[str]:
 
 
 def check(items: Sequence[Listed], expected: set[str]) -> list[dict[str, object]]:
-    """What differs between the ledger and the manifest, for one application: a key that is
-    missing or not approved, and a request the manifest does not list. Never decides."""
     by_key: dict[str, list[str]] = {}
     for item in items:
         by_key.setdefault(item.request.key, []).append(item.status)
@@ -113,7 +102,6 @@ def operator(person: str) -> Approver:
 
 
 async def find(ledger: Ledger, reference: str, *, grants: bool = False) -> Listed:
-    """The one request `reference` is a prefix of; with `grants`, its grant id counts too."""
     found = [
         i
         for i in await ledger.listing()
@@ -163,7 +151,6 @@ async def apply(ledger: Ledger, args: argparse.Namespace) -> list[dict[str, obje
 
 
 def orphans(items: Sequence[Listed], live: set[str]) -> list[dict[str, object]]:
-    """Applications with open requests or live grants that are not in the deployed list."""
     found: dict[str, dict[str, int]] = {}
     for item in items:
         if item.request.application in live or item.status not in {
@@ -181,8 +168,6 @@ def orphans(items: Sequence[Listed], live: set[str]) -> list[dict[str, object]]:
 async def prune(
     ledger: Ledger, application: str, who: Approver, reason: str
 ) -> list[dict[str, object]]:
-    """End what an application still holds: revoke each live grant, withdraw each pending
-    request. Never automatic, since one ledger serves several applications and hosts."""
     done: list[dict[str, object]] = []
     for item in await ledger.listing(application):
         if item.status == "approved" and item.grant is not None:

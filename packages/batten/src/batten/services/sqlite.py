@@ -1,5 +1,3 @@
-"""A SQLite store for binding revisions."""
-
 from __future__ import annotations
 
 import asyncio

@@ -28,8 +28,6 @@ def _nets(*texts: str) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, .
     return tuple(ipaddress.ip_network(text) for text in texts)
 
 
-# Explicit tables, so the answer does not depend on how a Python patch release classifies a
-# range. IPv4 is global unicast unless it is in one of these.
 V4_BLOCKED = _nets(
     "0.0.0.0/8",
     "10.0.0.0/8",
@@ -48,8 +46,6 @@ V4_BLOCKED = _nets(
     "224.0.0.0/4",
     "240.0.0.0/4",
 )
-# IPv6 is global unicast only inside 2000::/3 and outside these. Mapped, 6to4 and NAT64
-# forms are unwrapped and judged as the IPv4 address they carry.
 V6_GLOBAL = ipaddress.ip_network("2000::/3")
 V6_BLOCKED = _nets(
     "2001::/23",
@@ -71,13 +67,10 @@ SIXTOFOUR = ipaddress.ip_network("2002::/16")
 
 
 class AddressPolicy(Protocol):
-    def check(self, addresses: Sequence[str]) -> list[str]:
-        """The addresses that may be connected to; raises `egress_refused` otherwise."""
-        ...
+    def check(self, addresses: Sequence[str]) -> list[str]: ...
 
 
 def system_resolver(host: str, port: int) -> list[str]:
-    """The operating system's answer, without duplicates, in the order it gave them."""
     found: list[str] = []
     for family, _kind, _proto, _name, sockaddr in socket.getaddrinfo(
         host, port, type=socket.SOCK_STREAM
@@ -152,7 +145,6 @@ class _PrivateAllowed:
 
 
 def public_unicast_only(addresses: Sequence[str]) -> list[str]:
-    """Every address must be a global unicast address, else `egress_refused`."""
     return _PublicOnly().check(addresses)
 
 

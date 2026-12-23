@@ -46,8 +46,6 @@ class RawResponse:
 
 
 class Transport(Protocol):
-    """Sends one request over TLS to `host` port 443 and never follows redirects."""
-
     async def send(
         self,
         *,
@@ -70,9 +68,7 @@ class Authority(Protocol):
         duration_ms: int,
         *,
         host: str | None = None,
-    ) -> None:
-        """`host` is given for every call on the public-fetch connection, and only there."""
-        ...
+    ) -> None: ...
 
 
 Permit = Callable[[str, str | None, str | None], Awaitable[bool]]
@@ -89,13 +85,6 @@ nobody signed in or no token for that audience."""
 
 @dataclass(frozen=True)
 class Caps:
-    """Host binding: ceilings the declaration may lower, and the operator's approvals.
-
-    A declaration only requests a host. Nothing is reachable until `approved_hosts` names it
-    (the default is none), and a secret is sent only to hosts `secret_hosts` pairs with its
-    purpose, so a declaration cannot aim a bound secret at a host of its own choosing. In the
-    same way `person_hosts` names the hosts that may receive a person's token for an audience."""
-
     timeout_ms: int = 10_000
     response_bytes: int = 1_048_576
     approved_hosts: frozenset[str] = frozenset()
@@ -146,8 +135,6 @@ class Connection:
         json: object = None,
         headers: Mapping[str, str] | None = None,
     ) -> Response:
-        """A request to the connection's own host. The public-fetch connection has none, and
-        refuses this with `invalid_request`; it uses `fetch`."""
 
         def route() -> tuple[str, str]:
             host = self._spec.host
@@ -238,7 +225,6 @@ class Connection:
         del sent
         try:
             if self._spec.person_audience is not None:
-                # Recorded first: getting the token may itself call another service.
                 token = await self._person_token(
                     self._spec.person_audience, host, started
                 )
@@ -333,8 +319,6 @@ class Connection:
         return sent
 
     def _remaining(self, started: float) -> int:
-        """The milliseconds left to send in. Getting a person's token counts against the
-        connection's one deadline, and once that has passed nothing more is attempted."""
         if self._spec.person_audience is None:
             return self._timeout
         left = self._timeout - math.ceil((time.monotonic() - started) * 1000)
@@ -343,8 +327,6 @@ class Connection:
         return left
 
     async def _person_token(self, audience: str, host: str, started: float) -> str:
-        """The person's token for this host, or a refusal. Never a secret, never the
-        application's own credential."""
         token, left = None, self._remaining(started)
         if self._person is not None:
             try:
@@ -432,9 +414,6 @@ def create_egress(
     public_permit: PublicPermit | None = None,
     rates: FetchRate | None = None,
 ) -> Egress:
-    """Admit the declarations: refuse unapproved hosts, a secret or a person's token not
-    approved for its host, and a missing source for either. The public-fetch connection needs
-    the operator's approval of its id and a transport that keeps the public-address rule."""
     caps = caps or Caps()
     rates = rates or FetchRate()
     fetcher = isolated_transport(transport) if any(s.public for s in specs) else None

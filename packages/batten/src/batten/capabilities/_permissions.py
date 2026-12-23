@@ -1,6 +1,3 @@
-"""Permissions in the host: derive egress approvals from grants, refuse unmet required
-permissions at admission, and check the ledger at every call."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping
@@ -45,9 +42,6 @@ _CODES = {
 
 @dataclass(frozen=True)
 class PermissionBindingConfig:
-    """Operator configuration: the ledger, the application revision it governs, and the
-    grants read from it just before the host starts."""
-
     ledger: Ledger
     application: str
     revision: str
@@ -55,8 +49,6 @@ class PermissionBindingConfig:
 
 
 class PermissionGuard:
-    """Maps a capability's operation name to its permission key and asks the ledger."""
-
     def __init__(
         self,
         live: LiveGrants,
@@ -83,17 +75,12 @@ class PermissionGuard:
         if head in SINGLE or head == "agent":
             return self._single(parts)
         if parts[:2] == ["messaging", "stage"] and len(parts) == 3:
-            return f"messaging/stage/{parts[2]}"  # staging in an action, apart from publish
-        # A choice, the picker read and the grants report grant nothing. A source named
-        # `warehouse` stays `governed/table/warehouse` and is not this operation.
+            return f"messaging/stage/{parts[2]}"
         if parts in _UNGRANTED:
             return ""
         return _guarded_key(parts)
 
     def _single(self, parts: list[str]) -> str | None:
-        """Capabilities with one declared name: a graph's writes are asked for apart from
-        its reads, a consumer covers every requirement it uses, and ontology access is per
-        module for reads and per action for invocations."""
         head = parts[0]
         if head == "agent":
             return _agent_key(parts)
@@ -109,7 +96,6 @@ class PermissionGuard:
         return f"graph/{'write' if parts[1:] == ['apply'] else 'resource'}/{name}"
 
     async def stage_status(self, resource: str) -> str:
-        """`approved`, `denied`, `revoked`, `expired`, `absent` or `unavailable`."""
         key = f"messaging/stage/{resource}"
         return await self._live.status(key) if key in self._keys else "absent"
 
@@ -126,7 +112,6 @@ class PermissionGuard:
         return await self._live.allowed(key)
 
     async def params(self, operation: str) -> Mapping[str, object] | None:
-        """What was approved for the operation's permission; None unless approved."""
         key = self._key(operation)
         return await self._live.params(key) if key and key in self._keys else None
 
@@ -155,7 +140,7 @@ def _guarded_key(parts: list[str]) -> str | None:
     if len(parts) <= 2:
         return None
     if parts[:2] == ["governed", "statement"]:
-        return f"governed/statement/{parts[2]}"  # the text is approved apart from its tables
+        return f"governed/statement/{parts[2]}"
     prefix = GUARDED.get(parts[0])
     return None if prefix is None else f"{prefix}/{parts[2]}"
 
@@ -170,8 +155,6 @@ def _agent_key(parts: list[str]) -> str | None:
 
 
 def _public(approved: Mapping[str, Item], declared: Declared) -> dict[str, int]:
-    """Each approved public-fetch connection and its rate: the approved `per_minute`, which
-    an approver may lower, or what was asked for."""
     found: dict[str, int] = {}
     for spec in declared.connections:
         item = approved.get(f"egress/public/{spec.id}")
@@ -184,7 +167,6 @@ def _public(approved: Mapping[str, Item], declared: Declared) -> dict[str, int]:
 
 
 def _paired(keys: Iterable[str], prefix: str) -> dict[str, frozenset[str]]:
-    """`<prefix><name>@<host>` keys as the hosts each name may go to."""
     found: dict[str, set[str]] = {}
     for key in keys:
         if key.startswith(prefix):
@@ -194,8 +176,6 @@ def _paired(keys: Iterable[str], prefix: str) -> dict[str, frozenset[str]]:
 
 
 class PermissionRuntime:
-    """Passes everything through when no ledger is bound, so existing hosts are unchanged."""
-
     def __init__(
         self,
         binding: PermissionBindingConfig | None,
@@ -221,37 +201,28 @@ class PermissionRuntime:
 
     @property
     def egress_permit(self) -> Permit | None:
-        """Asked before every request; None when no ledger is bound."""
         return None if self._guard is None else self._guard.egress
 
     @property
     def public_permit(self) -> PublicPermit | None:
-        """Asked before every public fetch; None when no ledger is bound."""
         return None if self._guard is None else self._guard.public
 
     @property
     def operation_guard(self) -> Callable[[str], Awaitable[bool]] | None:
-        """Asks the ledger whether an operation name may run; None when no ledger is bound."""
         return None if self._guard is None else self._guard.allowed
 
     @property
     def stage_status(self) -> Callable[[str], Awaitable[str]] | None:
-        """The use-time status of `messaging/stage/<resource>` for an action that emits
-        messages; None when no ledger is bound."""
         guard = self._guard
         return None if guard is None else guard.stage_status
 
     async def job_access(self, schedule: ScheduleSpec) -> bool:
-        """The supervisor's per-firing check: stop a schedule whose grant was revoked."""
         guard = self._guard
         return guard is None or await guard.allowed(f"schedules:fire:{schedule.id}")
 
     def egress(
         self, binding: EgressBinding | None, declared: Declared
     ) -> EgressBinding | None:
-        """Hosts, the hosts each secret and each person's token may go to, and the
-        public-fetch connection with its rate, come from approved grants, never from the
-        binding."""
         grants = self._binding.grants if self._binding else None
         if grants is None or binding is None:
             return binding
@@ -276,7 +247,6 @@ class PermissionRuntime:
         return replace(binding, caps=caps)
 
     def require(self, declared_keys: dict[str, bool]) -> None:
-        """Refuse the application while a required permission is not approved."""
         if self._binding is None:
             return
         status = {i.key: i.status for i in self._binding.grants.items}

@@ -1,5 +1,3 @@
-"""Task-owned selected resources; context entry and exit share one task."""
-
 from __future__ import annotations
 
 import asyncio
@@ -178,7 +176,6 @@ async def open_selected_session(
             if resource.refusal is not None and completed:
                 raise resource.refusal
         finally:
-            # A scope already released keeps no draining entry.
             if resources.get(scope.lease_id) is not resource:
                 draining_scopes.discard(scope.lease_id)
 
@@ -207,7 +204,6 @@ class SelectedSession:
 
     @property
     def task(self) -> asyncio.Task[None] | None:
-        """The task that holds the selected resources until it is done."""
         return self._task
 
     @property
@@ -237,7 +233,6 @@ class SelectedSession:
                     else self._execution.open_request(self._scope)
                 )
                 async with context:
-                    # Calls end first, then the ingress, so both can answer.
                     opening.reschedule((opening.when() or 0) + GRACE)
                     self._ready.set()
                     try:
@@ -274,7 +269,7 @@ class SelectedSession:
         try:
             _done, pending = await asyncio.wait({task}, timeout=timeout)
         finally:
-            if not task.done():  # given up on: nobody else will read its error
+            if not task.done():
                 task.remove_done_callback(_log_late_failure)
                 task.add_done_callback(_log_late_failure)
         if pending:
@@ -294,10 +289,9 @@ class _RecordingHost(Protocol):
 def record_result(
     host: _RecordingHost, call: OperationCall, result: OperationOutcome
 ) -> None:
-    """A selected request whose call was refused releases none of its data."""
     operation, scope = host.operations.get(call.operation), call.scope
     if operation and operation.mutation and result.status == "uncertain":
-        return  # a refusal would say it failed
+        return
     if scope is None or host._scopes.get(scope.lease_id) is not scope:
         return
     resource = host._scope_resources.get(scope.lease_id)

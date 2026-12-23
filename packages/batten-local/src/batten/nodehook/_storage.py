@@ -1,10 +1,3 @@
-"""Storage in table version 1: the `ObjectStore` methods of `storage(resource)`.
-
-`write`, `read`, `stat`, `list` and `delete` keep the Python names and keyword arguments.
-`read` is `open_read` collected into one reply: bytes travel as base64, and a read whose
-bytes would not fit in one message is refused with `message_limit`. Multipart uploads are
-not in version 1."""
-
 from __future__ import annotations
 
 import base64

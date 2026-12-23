@@ -1,5 +1,3 @@
-"""Fixed bounds for one GraphQL request. The numbers are the desk's whole policy."""
-
 from __future__ import annotations
 
 import json
@@ -19,14 +17,12 @@ MAX_VARIABLES = 16
 MAX_DEPTH = 7
 MAX_ALIASES = 8
 MAX_ALIAS_LENGTH = 64
-# A step is one field, fragment use or inline fragment.
 MAX_STEPS = 32
-# A passing mutation fits under this floor. A lower limit stores the change, then reports RESPONSE_TOO_LARGE.
 MIN_RESPONSE_BYTES = 4096
 
 
 class QueryLimit(ValueError):
-    """A request exceeded a fixed GraphQL bound."""
+    pass
 
 
 def _error(code: str, status: int) -> JSONResponse:
@@ -89,18 +85,15 @@ def _variables(
 
 
 def parse(graphql: object, query: str) -> Any:
-    """Parse `query`, reading no more than the token limit."""
     try:
         return getattr(graphql, "parse")(query, max_tokens=MAX_TOKENS)
     except getattr(graphql, "GraphQLError") as error:
-        # The parser reports its token and nesting limits as syntax errors.
         if "Parsing aborted" in str(getattr(error, "message", "")):
             raise QueryLimit("parse") from error
         raise
 
 
 def _flat(document: object) -> None:
-    """Count arguments and variables, and refuse introspection, in one pass."""
     arguments = variables = 0
     pending = [document]
     while pending:
@@ -122,7 +115,6 @@ def _flat(document: object) -> None:
 
 
 def enforce(document: object) -> None:
-    """Refuse a document past the caps, a long alias, or a mutation that repeats work."""
     _flat(document)
     count = _Count()
     fragments = {
@@ -288,7 +280,6 @@ def _name(node: object) -> str:
 
 
 def query_errors(errors: object, refusal: object) -> list[dict[str, object]]:
-    """A host refusal is the only error. The null-field follow-on is not a second code."""
     if refusal is not None:
         code = getattr(refusal, "code", "BUSY")
         text = code if isinstance(code, str) and code else "BUSY"
@@ -300,9 +291,7 @@ def query_errors(errors: object, refusal: object) -> list[dict[str, object]]:
 
 
 def client_error(error: object) -> dict[str, object]:
-    """No library text reaches the client. A resolver exception stays in the server log."""
     code = "INVALID"
-    # Only an error raised while resolving a field has a path.
     if getattr(error, "path", None) is not None:
         original = getattr(error, "original_error", None)
         _LOGGER.error("graphql resolver failed", exc_info=original)

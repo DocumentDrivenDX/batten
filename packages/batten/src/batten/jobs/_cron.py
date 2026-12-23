@@ -1,5 +1,3 @@
-"""Recurrence rules: five-field cron in an IANA zone, or an ISO 8601 repeating interval."""
-
 from __future__ import annotations
 
 import re
@@ -21,9 +19,7 @@ _DURATION = re.compile(
 
 
 class Recurrence(Protocol):
-    def next_after(self, after: datetime) -> datetime | None:
-        """The first firing strictly after `after`, as an aware UTC datetime."""
-        ...
+    def next_after(self, after: datetime) -> datetime | None: ...
 
 
 def _field(text: str, low: int, high: int) -> frozenset[int]:
@@ -52,7 +48,7 @@ class Cron:
     hours: frozenset[int]
     days: frozenset[int]
     months: frozenset[int]
-    weekdays: frozenset[int]  # 0 is Sunday
+    weekdays: frozenset[int]
     any_day: bool
     any_weekday: bool
     zone: ZoneInfo
@@ -73,7 +69,7 @@ class Cron:
                 local = naive.replace(tzinfo=self.zone)
                 utc = local.astimezone(UTC)
                 if utc.astimezone(self.zone).replace(tzinfo=None) == naive:
-                    yield utc  # a skipped wall time never round-trips; a repeated one fires once
+                    yield utc
 
     def next_after(self, after: datetime) -> datetime | None:
         start = after.astimezone(self.zone).date()
@@ -142,7 +138,6 @@ def _interval(when: str) -> Interval:
 
 
 def recurrence(when: str, timezone: str) -> Recurrence:
-    """Parse `when`; `timezone` only affects cron. Raises `invalid_request`."""
     try:
         zone = ZoneInfo(timezone)
     except (ZoneInfoNotFoundError, ValueError, OSError):
@@ -163,7 +158,6 @@ def next_firings(rule: Recurrence, after: datetime, count: int) -> list[datetime
 
 
 def parse_schedules(raw: object) -> tuple[ScheduleSpec, ...]:
-    """Parse `{schedules: [...]}` or the bare list; recurrence and zone are validated."""
     specs = []
     for item in _items(raw, "schedules"):
         if not set(item) <= {"id", "function", "when", "timezone", "catch_up"}:
@@ -183,7 +177,7 @@ def parse_schedules(raw: object) -> tuple[ScheduleSpec, ...]:
             zone,
             str(catch_up),
         )
-        recurrence(spec.when, spec.timezone)  # raises invalid_request
+        recurrence(spec.when, spec.timezone)
         specs.append(spec)
     if len({spec.id for spec in specs}) != len(specs):
         raise JobsError("invalid_request", "duplicate schedule")
@@ -230,12 +224,6 @@ def _quartz_interval(rule: Interval) -> str:
 
 
 def to_quartz(when: str, timezone: str) -> tuple[str, str]:
-    """The Quartz cron expression and zone for a platform scheduler such as Databricks Jobs.
-
-    Raises `unsupported_schedule` when Quartz cannot say the same thing: a cron that
-    restricts both day-of-month and weekday (Quartz has no "either"), or an interval
-    that is not a whole-grid period of minutes or hours aligned to the day.
-    """
     rule = recurrence(when, timezone)
     if isinstance(rule, Cron):
         return _quartz_cron(rule), timezone

@@ -1,5 +1,3 @@
-"""The Lakebase credential: cached, re-minted early, single flight and never leaked."""
-
 from __future__ import annotations
 
 import asyncio

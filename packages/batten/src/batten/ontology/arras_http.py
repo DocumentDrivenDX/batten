@@ -1,19 +1,3 @@
-"""`batten.ontology.Backend` over the operator surface of an Arras host (HTTP).
-
-Arras is a library that a host embeds; its operator surface (`POST /query`,
-`POST /actions/{module}/{action}/invoke`) is mounted and authenticated by that host. This
-client calls such a host through the egress `Transport` (TLS, port 443, no redirects).
-
-Every call runs as the calling person: `Credentials.credential(actor)` supplies that person's
-token, and a person without one is refused before any request. Nothing falls back to a service
-identity. When the host sits behind workspace sign-in, a `GatewayToken` is sent as
-`Authorization: Bearer` and the person's token travels in a second header named by the
-binding (`credential_header`).
-
-The client holds no cache and no state of its own. A read is retried once on 429, 503 or a
-connect failure; an invocation is never retried, and needs a caller-held idempotency key by
-default because a timeout after the request is sent leaves its effect unknown."""
-
 from __future__ import annotations
 
 import asyncio
@@ -74,16 +58,10 @@ STATUS = {
 
 
 class Credentials(Protocol):
-    """The person's own credential for the Arras host, or None. Same shape as
-    `batten.governed.Credentials`, so one object can serve both."""
-
     async def credential(self, actor: Actor) -> str | None: ...
 
 
 class GatewayToken(Protocol):
-    """The transport credential for a host behind workspace sign-in: it proves the app may
-    reach the Arras host, not who the person is."""
-
     async def token(self) -> str | None: ...
 
 
@@ -131,8 +109,6 @@ def _actions(value: object) -> dict[str, tuple[str, str]]:
 
 
 def parse_arras_binding(settings: Mapping[str, object]) -> ArrasEndpoint:
-    """Validate an operator binding's `settings`; unknown keys, a wildcard or IP host, a port,
-    a scheme or a path that is not plain fail closed with `invalid_requirement`."""
     if not isinstance(settings, Mapping) or not set(settings) <= KEYS:
         raise _bad()
     host, path = settings.get("host"), settings.get("base_path", "/api/operate")
@@ -193,7 +169,6 @@ def _error_type(raw: RawResponse) -> str | None:
 
 
 def _refusal(raw: RawResponse, item: str) -> OntologyError:
-    """Map a non-success answer by status and `error.type` only: never message or detail."""
     if raw.status == 409:
         kind = _error_type(raw)
         return OntologyError(
@@ -224,8 +199,6 @@ def _count(value: object) -> int:
 
 
 class ArrasHttpBackend:
-    """Reads and invokes through an Arras host as the calling person."""
-
     def __init__(
         self,
         endpoint: ArrasEndpoint,

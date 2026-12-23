@@ -1,6 +1,3 @@
-"""The agent session store on a hosted database: a password for every connection, its place in the
-provisioning run, and a server that reports Lakebase's durability settings."""
-
 from __future__ import annotations
 
 import asyncio
@@ -28,7 +25,7 @@ pytestmark = pytest.mark.integration
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
-CLIENT_ID = "3f0c2a9e-0000-4000-8000-00000000c0de"  # fabricated
+CLIENT_ID = "3f0c2a9e-0000-4000-8000-00000000c0de"
 
 
 def deployment(fake: LakebaseFake, database: str, agent: str | None) -> Any:
@@ -61,7 +58,7 @@ async def test_one_run_makes_both_schemas_and_the_host_survives_an_expired_passw
             lakebase_fake.conninfo(name, PROVISIONER), credentials.password_sync
         )
         target = deployment(lakebase_fake, name, "batten_agent")
-        for _ in range(2):  # a second run changes nothing
+        for _ in range(2):
             assert await provision_stores(target, admin, [APP]) == {"permissions": 1}
         hosted = runtime(lakebase_fake, name)
         async with (
@@ -70,7 +67,6 @@ async def test_one_run_makes_both_schemas_and_the_host_survives_an_expired_passw
         ):
             assert family is not None and agents is not None
             assert await agents.recover_owner(Actor(id="ana")) == ()
-            # The token ages out and every open connection ends.
             assert hosted.invalidate is not None
             hosted.invalidate()
             lakebase_fake.mint(ENDPOINT)
@@ -154,7 +150,6 @@ async def test_lakebase_durability_is_accepted_only_when_the_endpoint_is_named(
 async def test_the_runtime_role_may_be_an_app_client_id(
     lakebase_fake: LakebaseFake,
 ) -> None:
-    """A Databricks App logs in as a role named for its client ID."""
     with lakebase_fake.database() as name:
         with psycopg.connect(lakebase_fake.admin, autocommit=True) as db:
             db.execute(
@@ -193,4 +188,4 @@ async def test_an_application_installs_beside_both_batten_schemas(
             assert agents is not None
 
 
-__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
+__all__ = ["lakebase_fake"]

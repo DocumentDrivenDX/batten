@@ -1,5 +1,3 @@
-"""Local default-allow approves everything as `local-default` and records that."""
-
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -47,7 +45,6 @@ async def test_every_risk_class_including_credentials_is_approved_and_recorded(
     assert {i.key for i in grants.items} == {d.key for d in drafts}
     assert all(i.status == "approved" for i in grants.items)
     assert {d.risk for d in drafts} >= {"credential", "external", "standing", "data"}
-    # Nothing expires locally.
     assert all(i.valid_until is None for i in grants.items)
     decided = [e for e in await local.events() if e.kind == "decided"]
     assert len(decided) == len(drafts)

@@ -1,5 +1,3 @@
-"""Versioned Boolean/read-terminal adapter; all native meaning remains upstream."""
-
 import json
 from typing import Literal, Protocol, cast, runtime_checkable
 

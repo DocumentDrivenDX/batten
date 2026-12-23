@@ -1,11 +1,3 @@
-"""Realtime channels on a Databricks host where a workspace group admits people (SD-022
-slice 4), on local PostgreSQL 18 with a fake workspace, a fake worker and the host's clock
-moved by hand. The keepalive is short, so the recheck needs no long wait.
-
-Ana is on no roster: the group `GROUP` admits her. The broker is the operator's, whose access
-lets anybody in, so only the route's own question can end her stream. Nothing here ran
-against a workspace."""
-
 from __future__ import annotations
 
 import asyncio
@@ -62,8 +54,6 @@ OPERATOR, BUILT, EMBEDDED = "operator broker", "host broker", "embedded host"
 
 
 class Anyone:
-    """The access of a broker the operator supplies, which knows nobody's groups."""
-
     async def allowed(self, subject: str, channel: str) -> bool:
         return True
 
@@ -71,7 +61,6 @@ class Anyone:
 def application(
     host: Host, kind: str, bindings: DatabricksBindings, deployment: Deployment
 ) -> Starlette:
-    """The standalone host's application, or one of the operator's that embeds the host."""
     if kind != EMBEDDED:
         return standalone.create_app(
             deployment,
@@ -106,8 +95,6 @@ def application(
 async def served(
     host: Host, monkeypatch: pytest.MonkeyPatch, kind: str = OPERATOR
 ) -> AsyncGenerator[tuple[Broker, httpx.AsyncClient]]:
-    """A host where the group admits Ana. With the host broker the stores binding declares
-    the audience and the host builds the broker; otherwise the operator's broker serves."""
     stores = {**STORES, "components": COMPONENTS}
     if kind == BUILT:
         audience = {"audiences": {"invoices": "everyone"}}
@@ -162,7 +149,6 @@ def host(
 
 
 async def keepalives(reader: Reader, count: int) -> None:
-    """Read on until `count` more keepalives have come."""
     wanted = reader.seen.count(b": keepalive") + count
 
     async def more() -> None:
@@ -178,8 +164,6 @@ async def keepalives(reader: Reader, count: int) -> None:
 async def test_a_channel_of_somebody_a_group_admitted_ends_when_they_leave(
     host: Host, monkeypatch: pytest.MonkeyPatch, ending: str, kind: str
 ) -> None:
-    """On the host's broker, `everyone` counts the people a group admitted, so she
-    subscribes at all; on each host and broker her stream ends at the next recheck."""
     async with (
         served(host, monkeypatch, kind) as (broker, client),
         client.stream(
@@ -239,7 +223,6 @@ def unused() -> Observations:
 def test_the_route_refuses_a_person_no_longer_admitted_with_the_uniform_answer() -> (
     None
 ):
-    """The gate let the request in, and by the time the route asks the person has gone."""
     broker, asked = Broker(Anyone()), []
 
     async def admitted(actor: Actor) -> bool:
@@ -265,7 +248,6 @@ def test_the_route_refuses_a_person_no_longer_admitted_with_the_uniform_answer()
 async def test_everyone_on_the_host_broker_counts_the_people_a_group_admitted(
     tmp_path: Path,
 ) -> None:
-    """The host passes its view of the roster and of the people a group admitted."""
     deployment = capabilities_deploy(
         tmp_path,
         {

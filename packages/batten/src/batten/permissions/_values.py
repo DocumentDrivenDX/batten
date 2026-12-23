@@ -39,7 +39,6 @@ class PermissionsError(Exception):
 
 
 def canonical(value: object) -> str:
-    """Sorted-key, no-space JSON; NaN and non-JSON values are refused."""
     try:
         return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError):
@@ -51,15 +50,12 @@ def digest(value: object) -> str:
 
 
 def inert(text: str) -> str:
-    """Author text is shown, never interpreted: control characters out, length capped."""
     clean = "".join(c for c in text if c.isprintable() or c in "\n\t")
     return clean[:MAX_TEXT]
 
 
 @dataclass(frozen=True)
 class Draft:
-    """What a capability asks for, before it is stamped with an application and revision."""
-
     key: str
     params: Mapping[str, object]
     required: bool
@@ -122,9 +118,6 @@ class Event:
 
 @dataclass(frozen=True)
 class Approver:
-    """A host-verified identity and the roles it holds (`operator`, `secret-owner`,
-    `owner:<key prefix>`)."""
-
     subject: str
     roles: frozenset[str] = frozenset()
 
@@ -138,8 +131,6 @@ def make_request(
     authors: Sequence[str],
     at: str,
 ) -> Request:
-    """Validate a draft and stamp it. The ID is the digest of the application, artifact, key
-    and parameters, so submitting the same ask twice is the same request."""
     if KEY.fullmatch(draft.key) is None or draft.risk not in RISKS:
         raise PermissionsError("invalid_request", "key or risk")
     for name in (application, revision, requested_by):
@@ -168,8 +159,6 @@ def make_request(
 
 
 def narrows(params: Mapping[str, object], conditions: Mapping[str, object]) -> bool:
-    """Conditions may only reduce what was asked: a list to a subset, a number to a lower or
-    equal one, anything else to itself. An unknown key, or a widening, is refused."""
     for name, value in conditions.items():
         if name not in params:
             return False

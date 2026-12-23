@@ -1,5 +1,3 @@
-"""Bounded immutable transfer staging and conditional publication."""
-
 from __future__ import annotations
 
 import contextlib

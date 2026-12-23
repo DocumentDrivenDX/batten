@@ -1,5 +1,3 @@
-"""The Node process behind a TypeScript hook: admission, containment, bounds and failures."""
-
 from __future__ import annotations
 
 import asyncio
@@ -132,7 +130,6 @@ async def test_the_process_has_an_empty_environment_and_cannot_write(
     result = await hook("sandbox", runs)(CALL, context(), inner)
     assert result.status == "succeeded", runs
     found = dict(result.result)
-    # macOS adds __CF_USER_TEXT_ENCODING to every process; nothing comes from the host.
     assert set(found["env"]) <= {"__CF_USER_TEXT_ENCODING"}
     assert found["write"] == "ERR_ACCESS_DENIED"
     assert found["readOutside"] == "ERR_ACCESS_DENIED"

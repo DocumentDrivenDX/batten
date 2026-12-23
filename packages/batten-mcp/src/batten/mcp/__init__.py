@@ -1,6 +1,4 @@
-"""`batten.mcp/1`: declared operations as MCP tools, for an outside agent acting as the
-signed-in person (CONTRACT-039). The official MCP SDK serves revision 2026-07-28 over stdio and
-stateless streamable HTTP."""
+"""`batten.mcp/1`: declared operations as MCP tools over stdio and stateless streamable HTTP."""
 
 from ._catalog import (
     CatalogError,

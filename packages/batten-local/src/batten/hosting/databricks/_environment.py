@@ -1,5 +1,3 @@
-"""What an operator gives a deployed host in its environment."""
-
 from __future__ import annotations
 
 import os
@@ -15,9 +13,6 @@ from .identity import TokenVerifier, WorkspaceMe
 
 
 def verification_from(mode: str, host: str) -> TokenVerifier | None:
-    """`token`: the workspace vouches for each request's forwarded token. `headers`: trust the
-    Databricks Apps proxy to set the forwarded headers. The operator chooses; there is no
-    default, so neither is picked by omission."""
     if mode == "headers":
         return None
     if mode != "token":
@@ -33,24 +28,18 @@ def admit(bundle: Path, deployment: Path) -> Deployment:
 
 
 def key_from_environment(deployment: Deployment) -> bytes | None:
-    """The ledger key, read only when the host builds the ledger."""
     if not needs_key(deployment):
         return None
     return ledger_key(os.environ["BATTEN_LEDGER_KEY"])
 
 
 def material_from_environment(deployment: Deployment) -> bytes | None:
-    """The cursor and outcome secrets, read only when the host serves UMF tables. Every
-    instance needs the same value."""
     if not deployment.data.tables:
         return None
     return host_material(os.environ["BATTEN_HOST_MATERIAL"])
 
 
 def identity_key_from_environment(deployment: Deployment) -> str | None:
-    """The host's identity key (`BATTEN_IDENTITY_KEY`, from an App secret resource), read only
-    when the deployment declares a shared table installation. Set without that declaration, or
-    missing with it, the start is refused. No refusal carries the value."""
     try:
         raw: str | None = os.environ["BATTEN_IDENTITY_KEY"]
     except KeyError:
@@ -68,7 +57,6 @@ def identity_key_from_environment(deployment: Deployment) -> str | None:
 
 
 def authors_from_environment() -> tuple[str, ...]:
-    """Identities that wrote the release, comma separated; none when unset."""
     try:
         raw = os.environ["BATTEN_MANIFEST_AUTHORS"]
     except KeyError:
@@ -83,7 +71,6 @@ def verifier_from_environment() -> TokenVerifier | None:
 
 
 def token_seconds_from_environment() -> float:
-    """The longest a person's token is held for one request; 900 seconds when unset."""
     try:
         raw = os.environ["BATTEN_PERSON_TOKEN_SECONDS"]
     except KeyError:

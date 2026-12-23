@@ -1,11 +1,3 @@
-"""Staging a worker's `emit` effects (CONTRACT-913) in the action's own transaction.
-
-The local host keeps the outbox in the same PostgreSQL database as `app_data`, so staging shares
-the transaction of the business writes and the keyed receipt. `install` creates the messaging
-tables from the store's own migrations and pairs the two installations with one nonce; `verify`
-refuses to run staged actions unless both sides still show it. Message and causation ids are
-derived here from the caller key and the effect ordinal; a worker never chooses them."""
-
 from __future__ import annotations
 
 import hashlib
@@ -52,8 +44,6 @@ _GRANTS = (
 
 
 class StageRejected(Exception):
-    """A per-action message cap was exceeded at `ordinal`; a recordable business rejection."""
-
     def __init__(self, ordinal: int) -> None:
         super().__init__("per-action message limit")
         self.ordinal = ordinal
@@ -63,9 +53,6 @@ INTERFACE = "batten.messaging.channels/1"
 
 
 def requirements(channels: Mapping[str, Mapping[str, Any]]) -> dict[str, Requirement]:
-    """One checked requirement per channel, by the rules `batten.messaging` applies to a
-    declared requirement (a queue has the one `work` subscription, a topic of several needs
-    `fanout`). A declaration the messaging contract refuses is refused here."""
     found: dict[str, Requirement] = {}
     for name, declared in channels.items():
         subscriptions = list(declared["subscriptions"])
@@ -95,10 +82,6 @@ def requirements(channels: Mapping[str, Mapping[str, Any]]) -> dict[str, Require
 def message_ids(
     operation: str, actor: str, key: str, issued_at: str, ordinal: int
 ) -> tuple[str, str]:
-    """`(message_id, causation_id)`: stable across retries with the same key and `issued_at`,
-    distinct across actions and effects, and across a key reused after its receipt expired
-    (a repeat of an id would be taken for a staged message that was never published)."""
-
     def digest(domain: str, *parts: object) -> str:
         text = json.dumps([domain, operation, actor, key, issued_at, *parts])
         return hashlib.sha256(text.encode()).hexdigest()
@@ -109,7 +92,6 @@ def message_ids(
 def install(
     connection: psycopg.Connection[Any], channels: Mapping[str, Mapping[str, Any]]
 ) -> None:
-    """Create the local outbox beside `app_data` and pair it with the guard schema."""
     connection.execute(f"CREATE SCHEMA {SCHEMA}")
     for migration in COMPONENT.migrations:
         for statement in migration.statements:
@@ -134,9 +116,6 @@ def install(
 
 
 def _runtime(connection: psycopg.Connection[Any]) -> None:
-    """The role the outbox's own store (`PostgresMessageStore`) reads and settles through,
-    so a consumer needs no access to `app_data` or the guard schema. The installer may
-    `SET ROLE` to it; give another login membership to run a consumer under it."""
     role, schema = sql.Identifier(RUNTIME), sql.Identifier(SCHEMA)
     if (
         connection.execute(
@@ -256,7 +235,6 @@ def unlink(connection: psycopg.Connection[Any], target: StageTarget) -> None:
 
 
 def verify(connection: psycopg.Connection[Any], target: StageTarget = TARGET) -> None:
-    """Raise `ValueError` unless the guard schema and the outbox show the same nonce."""
     try:
         guard = connection.execute(
             "SELECT messaging_nonce FROM batten_guard.messaging_installation"
@@ -283,7 +261,6 @@ def stage_all(
     message_limits: Limits = Limits(),
     target: StageTarget = TARGET,
 ) -> list[dict[str, str]]:
-    """Stage every message on `connection`; the receipt records `{channel, message_id}`."""
     if not messages:
         return []
     needs = requirements(channels)

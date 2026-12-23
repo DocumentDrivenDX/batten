@@ -1,5 +1,3 @@
-"""The Databricks wrapper of the approval app: the pinned approver table and forwarded identity."""
-
 from __future__ import annotations
 
 import hashlib

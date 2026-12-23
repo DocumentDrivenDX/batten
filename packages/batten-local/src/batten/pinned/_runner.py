@@ -1,7 +1,3 @@
-"""The local runner: a fresh directory per run, the executable and assets copied from the
-bytes that matched their pins, the program in its own process group under the machine's
-isolation, and the directory removed after."""
-
 from __future__ import annotations
 
 import asyncio
@@ -34,7 +30,6 @@ CHUNK = 1 << 20
 
 
 def digest_of(path: str) -> str:
-    """Streamed sha256 of the file as it is now; never cached."""
     hasher = hashlib.sha256()
     with open(path, "rb") as handle:
         while chunk := handle.read(1 << 20):
@@ -87,8 +82,6 @@ def _materialize(job: Job) -> _Run:
 
 
 def _copy_pinned(source: str, sha256: str, target: Path) -> None:
-    """Copy a pinned file into the run, hashing the bytes as they are written; the copy
-    is what runs, so a file replaced after the check is never the one started."""
     hasher = hashlib.sha256()
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     try:
@@ -107,8 +100,6 @@ def _copy_pinned(source: str, sha256: str, target: Path) -> None:
 
 
 async def _make_run(job: Job) -> _Run:
-    """`_materialize` on a worker thread; a directory made as the caller is cancelled is
-    removed."""
     work = asyncio.ensure_future(asyncio.to_thread(_materialize, job))
     try:
         return await asyncio.shield(work)
@@ -134,8 +125,6 @@ def _remove(root: Path) -> None:
 
 
 def _walk(work: Path) -> Iterator[tuple[str, Path, bool]]:
-    """Every entry under `work` as (relative path, path, is a regular file); links and
-    other non-regular entries are never followed."""
     for top, dirs, names in os.walk(work, followlinks=False):
         base = Path(top)
         for name in list(dirs):
@@ -177,7 +166,6 @@ def _collect(
 
 
 def _read(path: Path, room: int) -> bytes:
-    """At most `room` bytes of a regular file, not following a link; more is `run_limit`."""
     descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(descriptor, "rb") as handle:
         data = handle.read(room + 1)
@@ -189,8 +177,6 @@ def _read(path: Path, room: int) -> bytes:
 async def _read_capped(
     stream: asyncio.StreamReader, limit: int, stop: Callable[[], None] | None = None
 ) -> tuple[bytes, bool]:
-    """The first `limit` bytes, and whether more came; the rest is read and dropped so the
-    pipe never fills. `stop` is called once, as soon as more came."""
     kept = bytearray()
     over = False
     while chunk := await stream.read(65536):
@@ -203,8 +189,6 @@ async def _read_capped(
 
 
 async def _exited(process: asyncio.subprocess.Process) -> int:
-    """The exit code as soon as the program exits. `Process.wait` also waits for every pipe
-    to close, which a child the program left behind can hold open."""
     while process.returncode is None:
         await asyncio.sleep(EXIT_POLL)
     return process.returncode
@@ -216,9 +200,6 @@ def _kill_group(group: int) -> None:
 
 
 class LocalRunner:
-    """Runs pinned programs on this machine. `isolation` defaults to the strongest the
-    machine allows (see `probe`)."""
-
     def __init__(self, isolation: Isolation | None = None) -> None:
         self.isolation = isolation or probe()
         self._groups: dict[str, int] = {}

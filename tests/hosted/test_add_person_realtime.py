@@ -1,9 +1,3 @@
-"""A realtime channel on a Databricks deployment that serves UMF tables, where a workspace group
-admits only the people the operator added (SD-033, SD-022 slice 4). On a PostgreSQL 18 cluster
-that imitates Lakebase, with a fake workspace and the identity clock moved by hand; the
-keepalive is short, so the recheck needs no long wait. Fabricated people and ids. Nothing here
-ran on a workspace."""
-
 from __future__ import annotations
 
 import asyncio
@@ -44,8 +38,6 @@ DECLARED = {
 
 @asynccontextmanager
 async def serving(app: Starlette) -> AsyncGenerator[httpx.AsyncClient]:
-    """A real server: httpx's ASGITransport buffers a whole response, so it cannot show a
-    stream that stays open."""
     port = free_port()
     server = uvicorn.Server(
         uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
@@ -64,7 +56,6 @@ async def serving(app: Starlette) -> AsyncGenerator[httpx.AsyncClient]:
 
 
 def signed(person: str, user: str | None = None) -> dict[str, str]:
-    """The proxy's headers and the person's own token; `user` for somebody on no list."""
     if person in SUBJECTS:
         sent = headers(person)
     else:
@@ -76,8 +67,6 @@ def signed(person: str, user: str | None = None) -> dict[str, str]:
 async def test_a_group_admits_to_a_channel_only_people_the_operator_added(
     lakebase_fake: LakebaseFake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cam is added and in the admitting group: the channel opens and goes on. Dan is in the
-    group and not added: the uniform 403. When Cam leaves the group his stream ends."""
     workspace, now = Workspace(), [0.0]
     workspace.groups[DAN] = frozenset({ADMITTING})
     monkeypatch.setattr(
@@ -98,7 +87,7 @@ async def test_a_group_admits_to_a_channel_only_people_the_operator_added(
         )
         await place.provision()
         install(lakebase_fake, database)
-        add(lakebase_fake, database)  # Cam, before the host starts
+        add(lakebase_fake, database)
         await approve(place)
         app = standalone.create_app(
             place.deployment,
@@ -124,17 +113,17 @@ async def test_a_group_admits_to_a_channel_only_people_the_operator_added(
                 seen = ""
                 while ": open" not in seen:
                     seen += await asyncio.wait_for(anext(chunks), 3)
-                now[0] += WINDOW  # still in the group: the channel goes on
+                now[0] += WINDOW
                 while seen.count(": keepalive") < 3:
                     seen += await asyncio.wait_for(anext(chunks), 3)
-                workspace.groups[CAM] = frozenset()  # left the group
+                workspace.groups[CAM] = frozenset()
                 now[0] += WINDOW
 
                 async def rest() -> None:
                     async for _ in chunks:
                         pass
 
-                await asyncio.wait_for(rest(), 3)  # the stream ends
+                await asyncio.wait_for(rest(), 3)
         outcomes = place.sql(
             "SELECT status FROM batten_store.audit_events"
             " WHERE operation = 'realtime:subscribe:invoices' ORDER BY seq"

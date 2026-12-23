@@ -1,5 +1,3 @@
-"""TypeScript hooks through a real host: the Python hook tests ported to `node_hook`."""
-
 from __future__ import annotations
 
 from pathlib import Path

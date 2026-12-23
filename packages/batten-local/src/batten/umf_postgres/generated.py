@@ -1,5 +1,3 @@
-"""Generated native execution through issued host scopes and upstream guards."""
-
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Literal, Protocol, cast
 

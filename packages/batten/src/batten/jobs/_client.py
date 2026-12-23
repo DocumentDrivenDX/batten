@@ -26,8 +26,6 @@ class Authority(Protocol):
 
 
 class Run:
-    """A handle on one run. Reading it asks the backend each time."""
-
     def __init__(self, owner: Jobs, spec: JobSpec, record: RunRecord) -> None:
         self._owner, self._spec, self.run_id = owner, spec, record.run_id
 
@@ -46,7 +44,6 @@ class Job:
         self._owner, self._spec = owner, spec
 
     async def start(self, inputs: Mapping[str, object], *, run_key: str) -> Run:
-        """Start a run, or return the existing one for `run_key`."""
         record = await self._owner.start(self._spec, inputs, run_key)
         return Run(self._owner, self._spec, record)
 

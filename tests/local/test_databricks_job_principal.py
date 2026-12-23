@@ -13,7 +13,7 @@ from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._job_principal import check_principal
 from test_databricks_jobs_deployment import JOBS, SP_ID, build, cohort, identities
 
-__all__ = ["cohort"]  # the fixture pins the installed versions here too
+__all__ = ["cohort"]
 
 PERSON = "person@example.org"
 

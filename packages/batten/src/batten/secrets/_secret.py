@@ -1,5 +1,3 @@
-"""A secret value that never appears in text, encodings or diagnostics."""
-
 from __future__ import annotations
 
 from typing import NoReturn
@@ -8,8 +6,6 @@ REDACTED = "<secret redacted>"
 
 
 class SecretsError(Exception):
-    """A refusal that names the purpose and a code, never a value or a source."""
-
     def __init__(self, code: str, purpose: str | None = None) -> None:
         super().__init__(code if purpose is None else f"{code}: {purpose}")
         self.code = code
@@ -17,8 +13,6 @@ class SecretsError(Exception):
 
 
 class Secret:
-    """Holds one value for one invocation. Only `reveal` returns it."""
-
     __slots__ = ("_value", "purpose")
 
     def __init__(self, purpose: str, value: str) -> None:

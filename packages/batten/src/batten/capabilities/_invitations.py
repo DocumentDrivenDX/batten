@@ -40,9 +40,6 @@ T = TypeVar("T")
 
 @dataclass(frozen=True)
 class InvitationView:
-    """An invitation as the application sees it: the host's record without the secret's
-    hash. `email` is None for a shared link, and `limit` is its use limit."""
-
     id: str
     inviter: Person
     role: str
@@ -57,8 +54,6 @@ class InvitationView:
 
 @dataclass(frozen=True)
 class Issued:
-    """A new invitation and its link token, `<id>.<secret>`, returned only once."""
-
     invitation: InvitationView
     token: str
 
@@ -80,15 +75,11 @@ def _view(found: Invitation) -> InvitationView:
 
 @dataclass(frozen=True)
 class Caller:
-    """The person calling, as the host signed them in, and the roles it gives them."""
-
     person: Person
     roles: frozenset[str]
 
 
 class Entitled(Protocol):
-    """`batten.entitlements.Entitlements` answers this."""
-
     async def decide(
         self,
         actor: Actor,
@@ -106,9 +97,6 @@ def _now() -> datetime:
 
 @dataclass(frozen=True)
 class InvitationsBindingConfig:
-    """Host configuration. `allowance` is the operator's `access.invitations`, None when
-    invitations are off. `caller` says who a person actor is, or None when the host cannot."""
-
     store: Store
     entitlements: Entitled
     caller: Callable[[Actor], Awaitable[Caller | None]]
@@ -117,11 +105,6 @@ class InvitationsBindingConfig:
 
 
 class Invitations(Protocol):
-    """`context.invitations()`. Refusals are `InvitationError`: `not_declared`, `not_enabled`,
-    `capability_unavailable`, `permission_denied`, `invalid_request`, an entitlement refusal
-    (`not_entitled`, `excluded`, `entitlement_unavailable`), `invitation_unknown`,
-    `audit_unavailable`, `uncertain`, or one of `plan`'s."""
-
     async def create(
         self,
         role: str,
@@ -130,36 +113,20 @@ class Invitations(Protocol):
         lifetime: timedelta,
         email: str | None = None,
         uses: int = 1,
-    ) -> Issued:
-        """A new invitation. `Issued.token` is its link token, returned only here. It travels
-        only in a URL fragment, `<app origin>/_batten/join#<token>`, a format batten owns, so
-        that no server logs it; send that link or show it, never put the token in a path or
-        query. Only the person themself creates, not a job or anybody acting for them; `email`
-        is required for one use and absent for a shared link."""
-        ...
+    ) -> Issued: ...
 
-    async def revoke(self, id: str) -> InvitationView:
-        """Stop new joins. The people who joined stay admitted until removed. An id that does
-        not exist and one whose scope the caller may not invite to are both
-        `invitation_unknown`, so the answer does not say which invitations exist."""
-        ...
+    async def revoke(self, id: str) -> InvitationView: ...
 
     async def list(self, scope: Scope) -> tuple[InvitationView, ...]: ...
 
-    async def remove(self, person: str, scope: Scope) -> int:
-        """End the live admissions of the permanent id `person` to `scope`, and say how many."""
-        ...
+    async def remove(self, person: str, scope: Scope) -> int: ...
 
 
 class InvitationsContext(Protocol):
-    """The part of a hook's context that invites people."""
-
     def invitations(self) -> Invitations: ...
 
 
 class _Authority(ScopeAuthority):
-    """Every call needs the declaration, the operator's allowance and one permission."""
-
     def __init__(
         self,
         declared: bool,
@@ -180,20 +147,16 @@ class _Authority(ScopeAuthority):
         await super().check(GUARD)
 
     async def observe(self, operation: str, outcome: str, mutation: bool) -> None:
-        """Every row of the call, refusals included, names what the call was about."""
         await super().observe(operation, f"{outcome} {self._about}", mutation)
 
 
 class _Masked(InvitationError):
-    """`invitation_unknown` to the caller, with the real reason kept for the audit row."""
-
     def __init__(self, real: str) -> None:
         super().__init__("invitation_unknown")
         self.real = real
 
 
 def _said(value: object) -> str:
-    """A value the caller gave, safe in one audit field whatever it holds."""
     if not isinstance(value, str) or not 0 < len(value) <= MAX_TEXT_BYTES:
         return "-"
     return quote(value, safe="")
@@ -366,8 +329,6 @@ class _Client:
 
 
 class InvitationsWiring:
-    """The declaration and the host's store, entitlements and ceilings."""
-
     def __init__(
         self,
         settings: Mapping[str, object],
@@ -383,8 +344,6 @@ class InvitationsWiring:
         self.binding, self.gate, self.capture = binding, gate, capture
 
     def admit(self) -> None:
-        """A release that declares invitations needs a host that can keep them. The operator
-        may still leave them off, and every call is then refused `not_enabled`."""
         if self.declaration is not None and self.binding is None:
             raise InvitationError("capability_unavailable")
         if self.declaration is not None and self.binding and self.binding.allowance:

@@ -1,5 +1,3 @@
-"""The lab's pinned tool: fabricated pins on a runner that stands in for the local one."""
-
 from batten.capabilities import ExecutablesBindingConfig
 from batten.executables import Asset, Finished, Job, ToolBinding
 

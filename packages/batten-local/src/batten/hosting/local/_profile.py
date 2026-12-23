@@ -1,5 +1,3 @@
-"""Layered typed JSON files for capability bindings (ADR-006): later layers win."""
-
 from __future__ import annotations
 
 import json
@@ -34,9 +32,6 @@ EGRESS = {
 
 @dataclass(frozen=True)
 class PermissionsProfile:
-    """Local default-allow: every request is approved as `local-default` and logged in the
-    ledger at `ledger`. The only mode; a reviewed ledger is bound in code."""
-
     ledger: Path
 
 
@@ -62,7 +57,7 @@ def _merge(base: dict[str, object], layer: Mapping[str, object]) -> dict[str, ob
 
 def _unknown(path: str, found: Mapping[str, object], allowed: set[str]) -> None:
     extra = sorted(set(found) - allowed)
-    if extra:  # name the field, never its value
+    if extra:
         raise ValueError(f"unknown profile field {path}{extra[0]}")
 
 
@@ -137,7 +132,6 @@ def _egress(section: Mapping[str, object]) -> EgressBinding:
 
 
 def _public_fetch(value: object) -> dict[str, int]:
-    """Public-fetch connection ids, each with the most fetches a minute allowed."""
     if not isinstance(value, dict):
         raise ValueError("profile field egress.public_fetch must be an object")
     found: dict[str, int] = {}
@@ -176,9 +170,6 @@ class _NoSecrets:
 def _notify(
     section: Mapping[str, object], secrets: SecretsBinding | None
 ) -> NotifyBindingConfig:
-    """Channels as `build_notify` reads them, plus `directory`: identity to `{email, chat}`.
-    A credential names a purpose from `secrets.purposes`. Keys live in memory unless the
-    application binds a durable ledger."""
     _unknown("notify.", section, NOTIFY)
     people = _mapping(section.get("directory", {}), "notify.directory")
     addresses: dict[tuple[str, str], str] = {}
@@ -204,7 +195,6 @@ def load_profile(
     *,
     databricks_get: Callable[[str, str], str | None] | None = None,
 ) -> CapabilityProfile:
-    """Merge the ordered layers and build bindings. Errors name fields, never values."""
     merged = _read_layers(layers)
     _unknown("", merged, TOP)
     secrets = merged.get("secrets")

@@ -1,5 +1,3 @@
-"""Request-scoped selected primary-Key batches over issued UMF read artifacts."""
-
 from __future__ import annotations
 
 import asyncio
@@ -95,8 +93,6 @@ def _digest(value: bytes) -> str:
 
 
 class GeneratedBatchExecution:
-    """Bind selected calls to one host-issued request snapshot and UMF v4 root."""
-
     def __init__(
         self,
         executor: GeneratedExecutor,

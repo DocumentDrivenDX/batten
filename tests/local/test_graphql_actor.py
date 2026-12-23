@@ -1,5 +1,3 @@
-"""`x-batten-actor` names the person a page shows. It can refuse, never grant."""
-
 import json
 from collections import Counter
 from pathlib import Path
@@ -51,7 +49,6 @@ def test_anyone_but_the_signed_in_person_is_refused(
         assert {text for _, text in refused[2:]} == {'{"status":"actor_changed"}'}
         assert "blake" not in str(refused)
         assert memory.calls == []
-        # Nothing was saved, so the same keys still work for the person they were sent for.
         again = _send(http, runtime.identities.login("alex"), "alex")
     assert [status for status, _ in again] == [200] * 4
     assert memory.calls.count("submit_request") == 2
@@ -72,7 +69,7 @@ def test_operations_and_graphql_share_one_limit_on_refusal_frames(
 ) -> None:
     runtime, _ = desk(tmp_path)
     with TestClient(runtime.asgi(), base_url=ORIGIN, client=("127.0.0.1", 1)) as http:
-        for _ in range(5):  # 20 requests of each kind, half of them GraphQL
+        for _ in range(5):
             _send(http, None)
             _send(http, runtime.identities.login("blake"), "alex")
     (log,) = tmp_path.rglob("audit.jsonl")

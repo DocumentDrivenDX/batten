@@ -1,5 +1,3 @@
-"""Staging messages in an action is a grant of its own, apart from publishing."""
-
 from __future__ import annotations
 
 from batten.capabilities import permission_drafts

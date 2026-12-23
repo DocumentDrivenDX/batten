@@ -39,16 +39,9 @@ Sleep = Callable[[float], Awaitable[None]]
 
 
 class Sandbox(Protocol):
-    """An operator-declared isolation provider: a fresh disposable sandbox per render, a
-    new browser profile, no route out except the operator's proxy."""
+    async def render(self, job: Job) -> bytes: ...
 
-    async def render(self, job: Job) -> bytes:
-        """Return the output bytes; raise `Refused` when any request was blocked."""
-        ...
-
-    async def kill(self, job_id: str) -> None:
-        """Destroy the sandbox. The host calls this on timeout; it never asks to stop."""
-        ...
+    async def kill(self, job_id: str) -> None: ...
 
 
 class Authority(Protocol):
@@ -58,9 +51,6 @@ class Authority(Protocol):
 
 @dataclass(frozen=True)
 class SourceBinding:
-    """The operator's approval of one source: provider, profile pin, proxy, hosts, formats
-    and ceilings, and who approved it."""
-
     backend: Sandbox
     sandbox: str
     profile: str
@@ -74,9 +64,6 @@ class SourceBinding:
 
 @dataclass(frozen=True)
 class Link:
-    """What the host knows of a declared egress connection: its host and whether it names
-    a secret (a browser source may not)."""
-
     host: str
     secret: bool = False
 
@@ -99,8 +86,6 @@ def admit(
     bindings: Mapping[str, SourceBinding],
     connections: Mapping[str, Link],
 ) -> None:
-    """Refuse with `unknown_source` unless every declared source is bound with a declared
-    sandbox and proxy, names only approved hosts, and carries no secret."""
     for spec in declaration.sources:
         binding = bindings.get(spec.id)
         if binding is None or not _approved(binding):
@@ -181,8 +166,6 @@ class Source:
         query: Mapping[str, str] | None = None,
         viewport: tuple[int, int] | None = None,
     ) -> Rendered:
-        """Render the source's approved page. `path` and `query` must stay inside the
-        approved pattern; a caller never supplies a scheme or a host."""
         return await self._owner.render(self.spec, format, path, query, viewport)
 
 
@@ -234,8 +217,6 @@ class Browser:
             return Rendered(data, format, TYPES[format], self._ms(started))
 
         def outcome(error: BaseException | None) -> str:
-            # Application, source, format, outcome, bytes, duration and approver; never the
-            # path, query, page content, a header or the output.
             note = f"{outcome_of(error)} {format} bytes={output} ms={self._ms(started)}"
             return f"{note} by={binding.approved_by}"
 

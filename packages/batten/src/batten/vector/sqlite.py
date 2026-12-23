@@ -1,10 +1,3 @@
-"""Vector store in one SQLite file with exact (brute-force) ranking.
-
-Every query scans the collection, so it suits local use and small corpora, not millions of
-items. Writes are immediate transactions and safe across processes on one machine. The
-shared, durable provider is `batten.postgres.vector`.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -38,7 +31,6 @@ CREATE TABLE IF NOT EXISTS items (
 
 
 def score(metric: str, a: Sequence[float], b: Sequence[float]) -> float:
-    """Higher is better for every metric: cosine similarity, dot product, or minus L2."""
     if metric == "l2":
         return -math.sqrt(sum((x - y) ** 2 for x, y in zip(a, b, strict=True)))
     dot = sum(x * y for x, y in zip(a, b, strict=True))
@@ -49,16 +41,12 @@ def score(metric: str, a: Sequence[float], b: Sequence[float]) -> float:
 
 
 def same(held: object, wanted: Scalar) -> bool:
-    """Filter equality as the other providers define it: a boolean matches only a boolean,
-    numbers compare by value, and null matches an explicit null or a missing field."""
     if isinstance(held, bool) or isinstance(wanted, bool):
         return isinstance(held, bool) and isinstance(wanted, bool) and held == wanted
     return bool(held == wanted)
 
 
 def keyword_score(held: Sequence[str], terms: Sequence[str]) -> float:
-    """How often the terms occur, damped by length; 0.0 unless every term is present. It
-    uses nothing about other items."""
     counts = Counter(held)
     if not all(counts[term] for term in terms):
         return 0.0
@@ -74,7 +62,7 @@ class SqliteVectorStore:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with closing(sqlite3.connect(self._path, isolation_level=None)) as first:
                 first.executescript(_SCHEMA)
-                first.execute("BEGIN IMMEDIATE")  # a file from before `words` gains it
+                first.execute("BEGIN IMMEDIATE")
                 if "words" not in {
                     row[1] for row in first.execute("PRAGMA table_info(items)")
                 }:
@@ -161,7 +149,6 @@ class SqliteVectorStore:
         subject: str,
         score_of: Callable[[str], float | None],
     ) -> list[Match]:
-        """Rank `(id, scored, fields, readers)` rows the caller may read."""
         found = []
         for ident, scored, raw, readers in rows:
             held = json.loads(raw)

@@ -1,8 +1,3 @@
-"""A local data directory on UMF's shared profile (SD-035 3.8). The tables name nobody: the
-host signs each call with the key in `identity-key`, which only its owner may read, for the
-permanent id of whom the gate admitted. A development identity's id is `local:<32 hex>`, minted
-the first time the host opens with that identity and kept in `deployment.json`."""
-
 from __future__ import annotations
 
 import json
@@ -31,7 +26,6 @@ WIDER = (
 
 
 def shared_configuration(configuration: dict[str, Any]) -> dict[str, Any]:
-    """The application's configuration on the shared profile, with the host's login."""
     check_shared(configuration)
     profile = configuration.get("identityProfile", SHARED)
     if profile != SHARED or "identityBatchLogin" in configuration:
@@ -44,7 +38,6 @@ def shared_configuration(configuration: dict[str, Any]) -> dict[str, Any]:
 
 
 def prepare_login(admin: Any, configuration: dict[str, Any]) -> None:
-    """The host's login, which may act as the person and batch roles and nothing else."""
     login = configuration["identityHostLogin"]
     admin.execute(
         sql.SQL(
@@ -56,9 +49,6 @@ def prepare_login(admin: Any, configuration: dict[str, Any]) -> None:
 
 
 def keyed(data: Path) -> Callable[[Any, dict[str, Any]], None]:
-    """Write a new key to the installation's key table, in the install's transaction, and to
-    `identity-key`. A refused install removes the data directory, the file with it."""
-
     def write(admin: Any, metadata: dict[str, Any]) -> None:
         from umf_access.lifecycle.identity_functions import write_identity_key
 
@@ -78,8 +68,6 @@ def keyed(data: Path) -> Callable[[Any, dict[str, Any]], None]:
 
 
 def read_key(data: Path) -> str:
-    """The key's text. Refused when the file is a link, or when anybody but its owner, this
-    process's user, may read or change it."""
     path = data / KEY_FILE
     try:
         handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -103,8 +91,6 @@ def read_key(data: Path) -> str:
 def minted(
     data: Path, metadata: dict[str, Any], subjects: Collection[str]
 ) -> dict[str, str]:
-    """The permanent id of each development identity in `subjects`, minting those not yet in
-    `deployment.json` and writing it whole before they are used."""
     ids: dict[str, str] = dict(metadata.get(PERMANENT, {}))
     missing = sorted(set(subjects) - set(ids))
     if not missing:

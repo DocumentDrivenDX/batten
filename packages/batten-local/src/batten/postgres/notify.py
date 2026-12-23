@@ -1,12 +1,3 @@
-"""The notification send ledger on PostgreSQL: claim, commit and release in database time.
-
-A claim reserves the key and takes a token from every applicable window in one transaction,
-so two instances cannot both send one key and a refused claim spends nothing. Delivery is at
-most one concurrent attempt per key and at-least-once overall (see `batten.notify.SendLedger`).
-Windows are fixed buckets aligned to database time, so a ceiling may admit up to twice its
-count across a bucket boundary; the in-memory ledger slides. No address, subject or body is
-stored."""
-
 from __future__ import annotations
 
 import hashlib
@@ -79,8 +70,6 @@ def _fingerprint(recipient: str, template: str) -> str:
 
 
 def _text(value: str) -> str:
-    """Stored form of a caller's string: JSON, so a NUL or a lone surrogate (which a
-    PostgreSQL text column refuses) round-trips."""
     return json.dumps(value)
 
 
@@ -89,11 +78,6 @@ def _plain(stored: str) -> str:
 
 
 class PostgresSendLedger:
-    """`notify.SendLedger` over the family's connection source, for one scope.
-
-    `clock` replaces the database's `now()` for tests. `retention_days` is how long an
-    accepted key keeps returning its first receipt (1 to 365)."""
-
     durable: ClassVar[bool] = True
 
     def __init__(
@@ -110,8 +94,6 @@ class PostgresSendLedger:
         self._source, self._scope, self._clock = source, scope, clock
         self._retention = timedelta(days=retention_days)
         self._prune_every = prune_every
-
-    # -- protocol -----------------------------------------------------------------
 
     async def claim(
         self,
@@ -184,7 +166,6 @@ class PostgresSendLedger:
             )
             row = await cur.fetchone()
             if row is None:
-                # A second commit by the owner returns what the first stored.
                 await cur.execute(
                     self._q(
                         "SELECT recipient, provider_id, accepted_at FROM"
@@ -217,12 +198,8 @@ class PostgresSendLedger:
 
         await self._run(reservation.channel, work)
 
-    # -- statements ---------------------------------------------------------------
-
     @staticmethod
     def _windows(recipient: str, limits: Limits) -> list[tuple[str, float, int]]:
-        """Each window once, strictest limit if two coincide, in a fixed order so two claims
-        cannot deadlock on the counter rows."""
         found: dict[tuple[str, float], int] = {
             ("", limits.window_seconds): limits.sends
         }
@@ -245,7 +222,6 @@ class PostgresSendLedger:
         count: int,
         now: datetime,
     ) -> None:
-        """One token from one window; a full window rolls the whole claim back."""
         await cur.execute(
             self._q(
                 "INSERT INTO {}.notify_windows (scope, channel, subject, window_seconds,"
@@ -269,8 +245,6 @@ class PostgresSendLedger:
         stored_key: str,
         fingerprint: str,
     ) -> Receipt:
-        """The key is held: the first receipt, a conflict, or a live claim (all raised or
-        returned; nothing here changes the row)."""
         await cur.execute(
             self._q(
                 "SELECT state, fingerprint, recipient, provider_id, accepted_at"
@@ -280,7 +254,7 @@ class PostgresSendLedger:
         )
         row = await cur.fetchone()
         if row is None:
-            raise StoreUnavailable  # released between the two statements
+            raise StoreUnavailable
         if row[1] != fingerprint:
             raise NotifyError("invalid_request", "key")
         if row[0] == "accepted":
@@ -292,8 +266,6 @@ class PostgresSendLedger:
         return Receipt(channel, _plain(row[0]), key, "accepted", row[1], row[2])
 
     async def _prune(self, cur: AsyncCursor[Any], now: datetime) -> None:
-        """Bounded housekeeping on the claim path: accepted keys past retention, abandoned
-        claims, and counter rows no window can read again."""
         cutoff = now - self._retention
         for statement, args in (
             (

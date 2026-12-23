@@ -1,5 +1,3 @@
-"""Execute one reviewed guarded command in an isolated local PostgreSQL store."""
-
 from __future__ import annotations
 
 import hashlib
@@ -73,7 +71,6 @@ def load_prepared(path: Path, digest: str, source: str) -> PreparedCommand:
 
 
 def tables_digest(steps: Sequence[str]) -> str:
-    """The digest of a store's table deployment, kept beside it to judge re-admission."""
     return hashlib.sha256(json.dumps(steps).encode()).hexdigest()
 
 

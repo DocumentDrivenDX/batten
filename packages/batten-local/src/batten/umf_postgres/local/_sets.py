@@ -1,13 +1,3 @@
-"""Set-selecting effects (CONTRACT-912, `umf.actions.sets/1`): `set`, `delete` by `where`, `assert`.
-
-The worker supplies a typed predicate and its bounds; the host selects in the action's own
-transaction, at the effect's position, so each effect sees the earlier ones. Selection is ordered
-by the record key, takes up to `limit + 1` identities (locking them for a mutation) and decides
-the guards before any write: an overflow identity is `limit_exceeded`, an unmet `expect` is
-`expect_unmet`. `SERIALIZABLE` protects the predicate read against concurrent inserts. Stepping
-(`on_limit: step`, a set or delete) applies to one page after the call's cursor and reports
-`{matched, more, last}`."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -19,7 +9,7 @@ from psycopg import sql
 MAX_NODES = 64
 MAX_DEPTH = 8
 MAX_IN = 64
-MAX_LIMIT = 1000  # the executor's published ceiling
+MAX_LIMIT = 1000
 COMPARE = {
     "eq": sql.SQL("="),
     "ne": sql.SQL("<>"),
@@ -32,15 +22,12 @@ _SCALAR = (str, int, float, bool)
 
 
 class Rejected(Exception):
-    """A business rejection of the whole invocation (`limit_exceeded`, `expect_unmet`)."""
-
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
 
 
 def check(effect: Mapping[str, Any], record: Mapping[str, Any]) -> None:
-    """Refuse a malformed selector effect before any statement runs."""
     fields = set(record["fields"])
     _node(effect["where"], fields, 1, [0])
     _index_term(effect["where"], record)
@@ -61,7 +48,7 @@ def check(effect: Mapping[str, Any], record: Mapping[str, Any]) -> None:
         if expect is None:
             raise ValueError("an assert needs expect")
         needed = expect.get("max", expect.get("min", 0))
-        if limit < needed:  # the budget must tell a satisfied maximum from overflow
+        if limit < needed:
             raise ValueError("an assert limit must reach its expected bound")
     elif "values" in effect:
         values = effect["values"]
@@ -123,7 +110,6 @@ def _comparison(op: str, args: object, fields: set[str]) -> None:
 
 
 def _index_term(where: Mapping[str, Any], record: Mapping[str, Any]) -> None:
-    """An `eq` or `in` on the key or an indexed field, whole or as a top-level conjunct."""
     indexed = {record["key"], *record.get("indexed", [])}
     ((op, args),) = where.items()
     terms = args if op == "and" else [where]
@@ -158,8 +144,6 @@ def _select(
     lock: bool,
     after: str | None,
 ) -> list[Any]:
-    """Up to `limit + 1` identities in key order (strictly after `after`), locked when the
-    effect writes."""
     where, params = _predicate(effect["where"])
     key = sql.Identifier(record["key"])
     if after is not None:
@@ -192,10 +176,6 @@ def run(
     effect: Mapping[str, Any],
     cursor: str | None = None,
 ) -> dict[str, Any] | None:
-    """Run one selector effect at its position.
-
-    A stepped effect applies to the first `limit` identities after `cursor` and returns
-    `{matched, more, last}`; the overflow identity counts toward `expect`. Others return None."""
     step = effect.get("on_limit") == "step"
     mutates = effect["kind"] != "assert"
     chosen = _select(

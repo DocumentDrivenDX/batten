@@ -1,5 +1,3 @@
-"""Staged part receipts, conditional completion and truthful durable reconciliation."""
-
 from __future__ import annotations
 
 import contextlib
@@ -138,10 +136,6 @@ class Uploads:
     def _claim_completion(
         self, upload: UploadRef, identity: str, parts: Sequence[PartReceipt]
     ) -> tuple[JSONMap, int | None]:
-        """Save `completing` with the session lock already held.
-
-        Returns the record and the lock, or no lock for a repeated completion.
-        """
         with self.fs.locked():
             value = self.state.settled(upload, identity)
             manifest = [asdict(p) for p in parts]
@@ -171,7 +165,6 @@ class Uploads:
             return value, lock
 
     def _unclaim(self, upload: UploadRef, value: JSONMap, lock: int | None) -> None:
-        """Reopen a claim whose caller was cancelled before publishing anything."""
         if lock is None:
             return
         try:

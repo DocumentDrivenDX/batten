@@ -1,5 +1,3 @@
-"""Outcomes of an action and of a retained receipt."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -28,7 +26,6 @@ def result(
 
 
 def replayed(key: str, receipt: dict[str, Any]) -> OperationOutcome:
-    """The original outcome of a `/2` receipt, with its effects, messages and step."""
     return result(
         key,
         receipt["outcome"],
@@ -41,7 +38,7 @@ def replayed(key: str, receipt: dict[str, Any]) -> OperationOutcome:
     )
 
 
-FAILURES = (  # what an action may raise; anything else is a host bug
+FAILURES = (
     ValueError,
     KeyError,
     OSError,
@@ -58,8 +55,6 @@ _TRANSIENT = (
 
 
 def _bad_reply(error: Exception) -> bool:
-    """The worker's output was at fault: a malformed or too deep value, a value the driver
-    cannot send (no SQLSTATE: it never reached the server), or one the data rules refuse."""
     if isinstance(error, psycopg.ProgrammingError) and error.sqlstate is None:
         return True
     return isinstance(
@@ -77,10 +72,6 @@ def _bad_reply(error: Exception) -> bool:
 def refused(
     error: Exception, key: str, *, multi: bool, read: bool, committing: bool
 ) -> OperationOutcome:
-    """The outcome of a failure. A foreign-key or duplicate-key violation is a business
-    rejection. Before COMMIT everything else rolled back for certain (`/2`: `unavailable`, with
-    `backpressure` for pressure that a retry with the same key can clear and `effects_rejected`
-    for what the worker or its preparation got wrong); from COMMIT on, the outcome is unknown."""
     if isinstance(
         error, psycopg.errors.ForeignKeyViolation | psycopg.errors.UniqueViolation
     ):
@@ -102,7 +93,6 @@ def refused(
     if isinstance(
         error, (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected)
     ):
-        # PostgreSQL rolled back, also when this is the COMMIT: nothing was written.
         return OperationOutcome(
             "unavailable", key, {}, "backpressure" if multi else "serialization_failure"
         )

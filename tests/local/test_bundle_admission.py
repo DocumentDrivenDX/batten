@@ -1,5 +1,3 @@
-"""`batten run` on a bundled app: a release is checked before the store is admitted to it."""
-
 from __future__ import annotations
 
 import argparse
@@ -30,8 +28,6 @@ def command() -> PreparedCommand:
 
 
 class Provider:
-    """Stands in for the PostgreSQL worker: records admission, answers every call."""
-
     admitted: list[str]
 
     def __init__(
@@ -165,8 +161,6 @@ async def test_an_ordinary_start_refuses_a_missing_storage_root(
 
 
 class Server:
-    """Records how the HTTP app was built; serves nothing."""
-
     configs: list[Any] = []
 
     def __init__(self, config: Any) -> None:

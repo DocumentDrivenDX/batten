@@ -1,9 +1,3 @@
-"""A fabricated prepared release with a neutral parented kind: `item` in `workspace`.
-
-Its entitlement rows let group `g-1` rename the items of workspace `A` and exclude one person
-from item `a2`. `locate` reads an item's id and workspace; `hidden` answers it as a record the
-caller may not read, and `writes` makes it ask for a write, which a read may not."""
-
 from __future__ import annotations
 
 import hashlib
@@ -29,7 +23,6 @@ CAPABILITIES: dict[str, object] = {
     "entitlements": ENTITLEMENTS,
     "resources": {"rename": {"kind": "item", "input": "id", "action": "rename"}},
 }
-# What every host answers when that person renames each item.
 EXPECTED = {
     "a1": ("succeeded", None),
     "a2": ("denied", "excluded"),
@@ -170,7 +163,6 @@ def _grant(name: str, subject: tuple[str, str], on: tuple[str, str], effect: str
 def release(
     directory: Path, capabilities: object = CAPABILITIES
 ) -> tuple[Path, str, bytes]:
-    """The archive, its manifest digest and its worker."""
     source = json.dumps({
         "id": "fixture.store",
         "umf": "0.10.0",
