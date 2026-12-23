@@ -204,7 +204,7 @@ class Operator:
         capsys: pytest.CaptureFixture[str],
         *models: bytes,
     ):
-        patch.setattr(_deployment, "version", lambda _name: "0.1.0")
+        patch.setattr(_deployment, "installed", _deployment.locked)
         if not released_wheel():
             patch.setitem(sys.modules, "umf_migration_runtime", prepared)
         patch.setenv("BATTEN_POSTGRES_RESOURCE", RESOURCE)

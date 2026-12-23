@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +13,7 @@ from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_sche
 from batten.runtime import job_limit
 from batten.umf_postgres.local.prepared import PreparedCommand
 
-from . import _stores_binding
+from . import _lock, _stores_binding
 from ._admission import check_admission
 from ._channels import PROFILE as PROFILE
 from ._channels import declared_settings
@@ -104,28 +102,26 @@ def descriptor(root: Path, kind: str) -> tuple[bytes, dict[str, Any]]:
     return raw, ext
 
 
-def installed_cohort(lakebase: bool = False, tables: bool = False) -> dict[str, str]:
-    packages = (
-        "novirhyza-batten",
-        "novirhyza-batten-local",
-        "novirhyza-batten-storage",
-        "psycopg",
-        "psycopg-pool",
-        "pgserver-pg18",
-        "starlette",
-        "uvicorn",
-        "opentelemetry-sdk",
-    )
-    extra = (*(("databricks-sdk",) if lakebase else ()), *(("umf-access",) * tables))
-    installed = {name: version(name) for name in (*packages, *extra)}
-    return pin(
-        "batten.databricks.apps/0.1.0", json.dumps(installed, sort_keys=True).encode()
-    )
+LOCK = "databricks-apps"
+installed = _lock.installed
 
 
-def check_cohort(cohort: object, data: DataBinding) -> None:
-    if cohort != installed_cohort(data.pin is not None, data.tables):
+def installed_cohort() -> dict[str, str]:
+    return pin(f"batten.lock/{LOCK}", _lock.read(LOCK))
+
+
+def locked() -> _lock.Installed:
+    return _lock.exact(_lock.load(LOCK))
+
+
+def check_cohort(cohort: object) -> None:
+    if cohort != installed_cohort():
         raise ValueError("unsupported Databricks host profile")
+    found = _lock.differences(_lock.load(LOCK), installed())
+    if found:
+        raise ValueError(
+            f"installed distributions differ from the {LOCK} lock: " + ", ".join(found)
+        )
 
 
 def app_data(
@@ -155,7 +151,7 @@ def app_data(
         or env["publish"] != {"publishers": [], "approvers": [], "approval": "none"}
     ):
         raise ValueError("unsupported PostgreSQL binding or environment policy")
-    check_cohort(host["cohort"], data)
+    check_cohort(host["cohort"])
     return resource, data
 
 
