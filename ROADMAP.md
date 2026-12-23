@@ -52,7 +52,7 @@ designed but not built. Nothing here is a claim about the current release.
 - **Worker transport.** A proposed `batten.workers`: worker transport, signed authority envelope, process supervision and limits. Depends on the runtime and contracts; hooks run in-process or as a Node child (`batten.nodehook`).
 - **Browser client.** A proposed client for frame calls, navigation, focus, views and downloads (AppHost in architecture.md; client slice in CONTRACT-012). The approval desk's TypeScript is an authored app, and `tests/apps/host.ts` is a test harness, not this client.
 - **Generic host profiles.** CONTRACT-004 is proposed. The Databricks host validates its `app-data` and stores bindings, in `standalone` and `embedded` mode. A general profile validator is not built, and only `child-process` placement is admitted.
-- **One local host serving many bundled apps.** `batten run` serves one bundle, and the registry's app list is fixed at start. [SD-013](docs/helix/02-design/solution-designs/SD-013-one-host-many-apps.md) proposes a host that admits, re-admits and removes apps while it runs, through an operator socket, with one store and one roster per app. Not built.
+- **One host serving many draft apps.** `batten run` serves one bundle, and the registry's app list is fixed at start. [SD-013](docs/helix/02-design/solution-designs/SD-013-one-host-many-apps.md) proposes a host for drafts on sample data that admits, replaces and removes apps while it runs, and a narrow identity that lets an application's server admit drafts only. Not built.
 - **ux-builder binding** for design artifacts. UI today is the authored
   TypeScript app in `examples/approval-desk`.
 - **Jobs and schedules, remaining work.** `batten.jobs` ships (local SQLite and
