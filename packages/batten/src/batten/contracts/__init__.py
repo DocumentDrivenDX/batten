@@ -37,6 +37,7 @@ class Actor:
 
 WORKSPACE_PERSON = "workspace-user:"
 INVITED_PERSON = "invited:"
+LOCAL_PERSON = "local:"
 
 
 @dataclass(frozen=True)
@@ -322,6 +323,7 @@ class ShutdownReport:
 __all__ = [
     "Actor",
     "INVITED_PERSON",
+    "LOCAL_PERSON",
     "WORKSPACE_PERSON",
     "ArtifactRef",
     "AuditFacts",

@@ -158,6 +158,18 @@ On a shared installation the tables no longer limit who the local host can serve
 after `init`, by a new development identity or later by invitation, reads and writes on their first call,
 with no new data directory and no change to the tables.
 
+`init --shared` (`LocalRuntime.initialize(shared=True)`) installs the tables on the shared profile with
+no people, a host login that may act as the person and batch roles only, and a new key, written to the
+key table and to `identity-key` in the data directory, readable by its owner only; the host refuses to
+start if the file's permissions are wider. Without the flag nothing changes, and an existing data
+directory is never adopted. A development identity has no platform id, so the host mints one,
+`local:<32 hex>` (`batten.contracts.LOCAL_PERSON`), the first time it opens with that identity, and keeps
+it in `deployment.json`: stable for the data directory, never a name that could pass to somebody else.
+Only the local host signs a `local:` id; a Databricks host refuses one. An invited person signs as their
+`invited:` id, as on Databricks. The data directory's stores schema holds `audit` and `identity` even
+without invitations, and the first admission is committed there with its audit frame in one
+transaction, as in 3.4.
+
 ### 3.9 What it does not cover
 
 - **The database trusts the host.** A wrong subject from the host shows one person another's rows. Code

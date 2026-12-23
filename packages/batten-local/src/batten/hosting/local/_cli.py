@@ -115,6 +115,8 @@ def _check_install_args(args: argparse.Namespace, *, prepared: bool) -> None:
         raise ValueError(
             "prepared initialization requires an approved PostgreSQL install plan"
         )
+    if args.shared and (prepared or not args.init):
+        raise ValueError("--shared applies to --init of a bundle without a worker")
 
 
 def _refuse_worker_options(args: argparse.Namespace) -> None:
@@ -129,9 +131,8 @@ def _refuse_worker_options(args: argparse.Namespace) -> None:
 
 async def _run(args: argparse.Namespace) -> int:
     files = archive_files(args.bundle)
-    _check_install_args(
-        args, prepared="worker.mjs" in files or args.prepared is not None
-    )
+    prepared = "worker.mjs" in files or args.prepared is not None
+    _check_install_args(args, prepared=prepared)
     if "worker.mjs" in files or args.readmit:
         return await run_bundled_app(args, files)
     _refuse_worker_options(args)
@@ -167,7 +168,7 @@ async def _run(args: argparse.Namespace) -> int:
         )
         runtime = LocalRuntime(_definition(bundle, model, assets), settings)
         if args.init:
-            await runtime.initialize()
+            await runtime.initialize(shared=args.shared)
         await runtime.open()
         try:
             if args.operation is not None:
@@ -231,6 +232,11 @@ def main() -> None:
     run.add_argument("--port", type=int, default=8820)
     run.add_argument(
         "--init", action="store_true", help="explicitly initialize a fresh local store"
+    )
+    run.add_argument(
+        "--shared",
+        action="store_true",
+        help="with --init: install the tables on UMF's shared profile, naming nobody",
     )
     run.add_argument(
         "--readmit",

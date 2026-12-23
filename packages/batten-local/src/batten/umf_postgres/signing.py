@@ -12,7 +12,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from batten.contracts import INVITED_PERSON, WORKSPACE_PERSON
+from batten.contracts import INVITED_PERSON, LOCAL_PERSON, WORKSPACE_PERSON
 
 from .entitlement_rows import APPLICATION
 
@@ -29,6 +29,8 @@ PERSON = re.compile(
     + re.escape(INVITED_PERSON)
     + r"[0-9a-f]{32}"
 )
+LOCAL = re.compile(re.escape(LOCAL_PERSON) + r"[0-9a-f]{32}")
+"""A development identity's permanent id, which only the local host signs (SD-035 3.8)."""
 
 
 def shared_profile(configuration: Mapping[str, Any]) -> bool:
@@ -73,11 +75,20 @@ def identity_signer(secret: str) -> tuple[IdentitySigner, str]:
     return IdentitySigner(key_id, key), fingerprint(key)
 
 
-def person(subject: str, roles: Sequence[str]) -> IdentityStatement:
+def permanent_id(subject: str, *, local: bool = False) -> bool:
+    """Whether a host may sign `subject` for a person: `local:` ids on the local host only."""
+    return PERSON.fullmatch(subject) is not None or (
+        local and LOCAL.fullmatch(subject) is not None
+    )
+
+
+def person(
+    subject: str, roles: Sequence[str], *, local: bool = False
+) -> IdentityStatement:
     """A person as the gate admitted them: their permanent id, never an email address."""
     from umf_access.unified.signed_identity import IdentityStatement
 
-    if PERSON.fullmatch(subject) is None:
+    if not permanent_id(subject, local=local):
         raise ValueError("a signed person needs a permanent id")
     return IdentityStatement("person", subject, tuple(sorted(set(roles))))
 
@@ -97,6 +108,7 @@ __all__ = [
     "encode",
     "fingerprint",
     "identity_signer",
+    "permanent_id",
     "person",
     "shared_profile",
 ]

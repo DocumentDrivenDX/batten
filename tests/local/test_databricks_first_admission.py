@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from batten.contracts import Actor, Observations
-from batten.hosting.databricks._admission import FirstAdmissions, permanent
+from batten.hosting.databricks._admission import FirstAdmissions, enter, permanent
 from test_databricks_admission import ADMITS, ANA, Place, cohort, deploy
 from test_databricks_identity import PERSON, TOKEN
 
@@ -102,7 +102,7 @@ async def test_somebody_without_a_permanent_id_is_refused(tmp_path: Path) -> Non
     )
     service = Actor("user:robot@example.org", session="robot")
     doors = cast(Any, Doors({service.subject: {"id": "app-id-of-a-robot"}}, None))
-    assert await first.enter(doors, service) == "no_permanent_id"
+    assert await enter(first, doors, service) == "no_permanent_id"
     assert seen.rows == {}
 
 
