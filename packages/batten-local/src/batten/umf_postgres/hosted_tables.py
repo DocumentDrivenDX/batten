@@ -37,7 +37,8 @@ UNSIGNED = "a shared installation needs the host's identity key"
 NOT_SHARED = "an identity key applies to a shared installation only"
 READS_KEY = "the runtime login can reach the identity keys; it must not"
 KEY_PRIVILEGE = (
-    "SELECT pg_catalog.has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE')"
+    "SELECT pg_catalog.has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')"
+    " OR pg_catalog.has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE')"
     " FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
     " WHERE n.nspname = %s AND c.relname = 'umf_identity_keys'"
 )

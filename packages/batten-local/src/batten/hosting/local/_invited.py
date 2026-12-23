@@ -223,7 +223,10 @@ def local_plan(
     if given is None or allowance is None:
         return InvitationsPlan(declaration, None)
     for operation, named in given.grants.items():
-        if operation.removeprefix(TABLES) not in operations or isinstance(named, str):
+        declared = (
+            operation in operations or operation.removeprefix(TABLES) in operations
+        )
+        if not declared or isinstance(named, str):
             raise ValueError(f"grants name an undeclared operation: {operation}")
         if not set(named) <= set(roles):
             raise ValueError(f"grants of {operation} name undeclared roles")

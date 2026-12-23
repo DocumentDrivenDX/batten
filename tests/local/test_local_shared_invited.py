@@ -11,7 +11,7 @@ import shutil
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, LiteralString
+from typing import Any, LiteralString, cast
 
 import httpx2 as httpx
 import psycopg
@@ -19,6 +19,7 @@ import pytest
 from _stream import free_port, serving
 from batten.contracts import INVITED_PERSON, OperationCall, OperationOutcome
 from batten.hosting.local import LocalInvitations, LocalRuntime, LocalSettings
+from batten.hosting.local._invited import local_plan
 from shared_notebook import ALLOWED, Hooks, application, grant
 
 integration = pytest.mark.integration
@@ -196,3 +197,21 @@ def test_a_grant_may_name_the_table_command_of_a_declared_operation(
         return
     with pytest.raises(ValueError, match=refused):
         LocalRuntime(replace(given, invitations=allowed), settings)
+
+
+def test_a_grant_names_an_operation_whose_own_id_begins_with_tables(
+    tmp_path: Path,
+) -> None:
+    given = application(Hooks(), tmp_path)
+    declared = {operation.id: operation for operation in given.operations}
+    odd = replace(declared["add_note"], id="tables.odd")
+    entry = given.people[given.job_subject or ""]
+    plan = local_plan(
+        given.capability_settings,
+        LocalInvitations(ALLOWED.allowance, {"tables.odd": ["guest"]}),
+        roles=given.roles,
+        operations={**declared, odd.id: odd},
+        entitlements=given.entitlements,
+        job_operations=cast(list[str], entry["operations"]),
+    )
+    assert plan is not None and plan.allowance is not None
