@@ -24,10 +24,12 @@ from batten.postgres.messaging import StageTarget
 from batten.tables import TablePort
 from batten.tables.batch import parse_batch_tables
 from batten.tables.execution import TableExecution
+from batten.umf_postgres import Identify
 from batten.umf_postgres.hosted import HostedConnection, unreachable
 from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
 from batten.umf_postgres.local.worker_entitlements import worker_entitlements
+from batten.umf_postgres.signing import identity_signer
 
 from ._deployment import Deployment
 from ._group_names import without_reads
@@ -221,10 +223,13 @@ def stage_tables(
     *,
     people: bool = True,
     added: Callable[[dict[str, str]], None] | None = None,
+    identity_key: str | None = None,
+    identify: Identify | None = None,
 ) -> Generator[tuple[Execution, Path], None, None]:
     """Each call opens one of `database`'s connections, within its limit, as the person whom
     `authority` admits. Only the commands in the release's `batch_tables` run as the batch
-    role, and only from a hook. With `people=False`, for a job, no person can be acted as."""
+    role, and only from a hook. With `people=False`, for a job, no person can be acted as.
+    On a shared installation `identity_key` signs each call, for whom `identify` says."""
     declared = deployment.settings.get("batch_tables")
     batch = None if declared is None else parse_batch_tables(declared)
     with TemporaryDirectory(prefix="batten-databricks-") as directory:
@@ -240,6 +245,8 @@ def stage_tables(
             entitlements=deployment.entitlements is not None,
             people=people,
             added=added,
+            signer=None if identity_key is None else identity_signer(identity_key)[0],
+            identify=identify,
         )
         if build is None:
             yield ServedTables(deployment, tables), root

@@ -16,6 +16,7 @@ from batten.contracts import Actor, Execution, HostConfig, HostServices
 from batten.hosting.local.artifacts import LocalObservations, warn_refused
 from batten.model import parse_aliases
 from batten.postgres import StoreFamily
+from batten.postgres.identity import PostgresPeopleSeen
 from batten.postgres.invitations import PostgresInvitations
 from batten.postgres.permissions import LedgerKeys
 from batten.postgres.transfers import PostgresTransferTokens
@@ -24,7 +25,7 @@ from batten.umf_postgres.hosted import HostedConnection, connected
 from starlette.requests import Request
 from starlette.routing import BaseRoute
 
-from ._admission import Door
+from ._admission import Door, FirstAdmissions
 from ._agent_store import opened_agent_store
 from ._agents import agent_route, check_agents, opened_agents
 from ._capabilities import (
@@ -38,6 +39,7 @@ from ._composition import hosted_composition, storage_lifecycle
 from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment
 from ._invited import InvitedPeople, LateHost, Served, caller_of
+from ._signed import signed_person
 from ._stage import check_execution, entitlement_source, stage, stage_tables
 from ._stores import durable_audit, roster_pins, store_family, with_settings
 from .identity import DatabricksIdentities
@@ -183,10 +185,15 @@ class Serving:
         authors: tuple[str, ...],
         limits: Limits,
         host_material: bytes | None = None,
+        identity_key: str | None = None,
     ) -> None:
         if deployment.data.tables and host_material is None:
             raise ValueError("serving UMF tables needs the host material")
-        self._material = host_material
+        if deployment.data.shared != (identity_key is not None):
+            raise ValueError(
+                "a shared table installation needs the identity key, and only it takes one"
+            )
+        self._material, self._identity_key = host_material, identity_key
         self.deployment, self.identities, self.limits = deployment, identities, limits
         self.bindings = effective_bindings(deployment, bindings, authors)
         check_bindings(deployment, self.bindings)
@@ -204,13 +211,16 @@ class Serving:
         self, hosted: HostedConnection
     ) -> AbstractContextManager[tuple[Execution, Path]]:
         if self._material is not None and self.deployment.data.tables:
+            shared = self._identity_key is not None
             return stage_tables(
                 self.deployment,
                 hosted,
                 self.identities,
                 self._material,
                 self._own,
-                added=self.identities.admit_added,
+                added=None if shared else self.identities.admit_added,
+                identity_key=self._identity_key,
+                identify=signed_person(self.identities) if shared else None,
             )
         return stage(self.deployment, hosted, self.identities.effective_people)
 
@@ -274,6 +284,9 @@ class Serving:
                     pins = await roster_pins(deployment, family)
                     if pins is not None and deployment.admitting:
                         self.identities.open_door(Door(pins, log))
+                    if family is not None and deployment.data.shared:
+                        seen = PostgresPeopleSeen(family.source, family.scope)
+                        self.identities.first_admissions = FirstAdmissions(seen, log)
                     served = self._served(family, log)
                     live = with_settings(
                         with_realtime(
@@ -335,5 +348,6 @@ class Serving:
                             )
             finally:
                 self.identities.open_door(None)
+                self.identities.first_admissions = None
                 self.identities.invited = None
                 await log.aclose()

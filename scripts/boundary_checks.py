@@ -106,6 +106,7 @@ ENVIRONMENT_INPUTS = {
     "batten.hosting.databricks.embedded": {"DATABRICKS_APP_PORT"},
     "batten.hosting.databricks._environment": {
         "BATTEN_HOST_MATERIAL",
+        "BATTEN_IDENTITY_KEY",
         "BATTEN_ENVIRONMENT_SHA256",
         "BATTEN_POSTGRES_RESOURCE",
         "BATTEN_APP_ORIGIN",

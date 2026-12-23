@@ -815,9 +815,8 @@ another machine than the install.
 ### Install on the shared person role
 
 A table installation is either per-person, as above, or shared (SD-035): one database role for every
-person, and the host signs each call with who it is for. Nothing converts one into the other. **The hosts
-do not sign calls yet, so do not serve a shared installation;** what is built is its install and its key
-change.
+person, and the host signs each call with who it is for. Nothing converts one into the other. The
+Databricks host serves a shared installation (below); the local host does not yet.
 
 - **Configuration.** Add `"identityProfile": "umf.signed-identity/0.1"` and `"identityHostLogin"`, the
   runtime login, the one `--login` names. `groupRoles` is `{}`: the first shared release of UMF refuses
@@ -847,6 +846,24 @@ change.
   `--add-key` adds a new key beside the old one and then replaces the store's key; if the store refuses,
   the new key is removed again. Values signed with the old key still verify. Start every host instance
   again, then run `--remove-key` with the old id. It refuses `unknown_key` and `last_key`.
+
+**Serve it on Databricks.** Add `"identity": "shared"` to the hosted PostgreSQL binding's settings in the
+deployment document, beside `"connection"`, and list `audit` and `identity` in the stores binding. Give the
+App the key in `BATTEN_IDENTITY_KEY`, from an App secret resource on the secret `--identity-key-secret`
+wrote; never put the value in `app.yaml`, the document or a command line. The host then:
+
+- signs each table call for the admitted person, by their permanent id (`workspace-user:<workspace user
+  id>`, or `invited:<32 hex>` for an invited person) and their roles, and batch work as the application;
+- writes `identity:first_admission` and the person's `people_seen` row in one transaction on their first
+  call, and refuses the call if it cannot;
+- lets an admitting group admit anybody in it, with no `--add-person`, and allows invitations;
+- logs the key id and fingerprint at start, never the key.
+
+The start is refused when the field and the key do not go together (`BATTEN_IDENTITY_KEY required`, or
+set without the field), when the installation is not shared, when the key is not one of the
+installation's, when the runtime login can reach the key table, and when the installation maps a group to
+a role. **A host reads the key only at start:** after `--add-key`, update the secret if you named a file,
+restart every instance, and only then run `--remove-key`.
 
 This needs the `umf-migration-runtime` wheel of UMF 0.10.24 or later, which can write the key. It ran on
 local PostgreSQL 18 with Lakebase imitated, with a key file; not on a workspace, and the Databricks secret

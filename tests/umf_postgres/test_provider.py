@@ -9,6 +9,7 @@ from batten.contracts import Actor, AuditFacts, audit_facts, audited
 from batten.tables import TablePort
 from batten.umf_postgres import AuthenticatedTransport, create_umf_provider
 from umf_access.unified import SessionIdentity
+from umf_access.unified.signed_identity import IdentityStatement
 
 
 class Transport:
@@ -25,10 +26,10 @@ class Binding:
     module = "approval"
 
     def __init__(self) -> None:
-        self.identities: list[SessionIdentity] = []
+        self.identities: list[object] = []
         self.sent: list[dict[str, object]] = []
 
-    def for_identity(self, identity: SessionIdentity) -> AuthenticatedTransport:
+    def for_identity(self, identity: object) -> AuthenticatedTransport:
         self.identities.append(identity)
         return Transport(self.sent)
 
@@ -126,7 +127,7 @@ async def test_denied_actor_never_reaches_the_native_binding() -> None:
 
 async def test_an_identified_call_runs_as_who_the_host_says_and_names_them() -> None:
     binding = Binding()
-    signed = SessionIdentity("person", "workspace-user:7")
+    signed = IdentityStatement("person", "workspace-user:7")
     provider = create_umf_provider(
         lambda: binding,
         Authority(True),
@@ -153,12 +154,19 @@ async def test_an_identified_call_runs_as_who_the_host_says_and_names_them() -> 
     assert binding.identities == [signed]
 
 
-async def test_a_resolver_that_names_batch_work_is_refused() -> None:
+@pytest.mark.parametrize(
+    "named",
+    [
+        IdentityStatement("batch", "application"),
+        IdentityStatement("person", "user:alex@example.org"),
+        IdentityStatement("person", "workspace-user:7", groups=("g1",)),
+        SessionIdentity("person", "workspace-user:7"),
+    ],
+)
+async def test_a_resolver_may_name_only_a_person_by_permanent_id(named: object) -> None:
     binding = Binding()
     provider = create_umf_provider(
-        lambda: binding,
-        Authority(True),
-        identify=lambda _actor: SessionIdentity("batch", "application"),
+        lambda: binding, Authority(True), identify=lambda _actor: named
     )
     await provider.prepare()
     assert await run(provider) == {"error": {"code": "DENIED"}}

@@ -193,3 +193,14 @@ def check_transfers(
         raise ValueError("transfers require the stores binding to list transfers")
     if "storage" not in settings or storage is None:
         raise ValueError("transfers require declared and bound storage")
+
+
+def check_shared_stores(shared: bool, stores: StoresPlan | None) -> None:
+    """A shared table installation records first admissions (SD-035 3.4), which must outlive
+    the App's own disk."""
+    if shared and (
+        stores is None or not {"audit", "identity"} <= set(stores.components)
+    ):
+        raise ValueError(
+            "a shared table installation needs the stores binding to list audit and identity"
+        )
