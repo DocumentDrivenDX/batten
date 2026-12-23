@@ -1,5 +1,3 @@
-"""A cached Lakebase database credential, minted through the workspace SDK."""
-
 from __future__ import annotations
 
 import asyncio
@@ -12,17 +10,12 @@ LOG = logging.getLogger("batten.lakebase")
 
 
 class LakebaseError(Exception):
-    """A credential could not be minted. Carries a code only: SDK text can hold a token or
-    a host name, so it is dropped."""
-
     def __init__(self, code: str = "credential_unavailable") -> None:
         super().__init__(code)
         self.code = code
 
 
 def workspace_generate(endpoint: str) -> str:
-    """Mint through the workspace SDK, imported here so the module needs no SDK. The
-    tutorial's `generate_database_credential` takes the endpoint resource name."""
     from databricks.sdk import WorkspaceClient
 
     client = WorkspaceClient()
@@ -35,10 +28,6 @@ def workspace_generate(endpoint: str) -> str:
 
 
 class LakebaseCredentials:
-    """`password_sync` for worker threads and `password` for `ConnectionSource`. One mint
-    serves every concurrent caller; the token is re-minted `margin_s` before `ttl_s` (our own
-    bound under the documented hour: the response's expiry field is never read)."""
-
     def __init__(
         self,
         endpoint: str,

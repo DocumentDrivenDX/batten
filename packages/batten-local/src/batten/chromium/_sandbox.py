@@ -1,5 +1,3 @@
-"""`ChromiumSandbox`: one `chrome-headless-shell` per render, on a pipe, behind a job proxy."""
-
 from __future__ import annotations
 
 import asyncio
@@ -32,9 +30,6 @@ PIPE_OVERHEAD = 64 << 10
 
 @dataclass(frozen=True)
 class Attested:
-    """What a binding may claim: the sandbox identity strings this provider computed, the
-    flag profile and the proxy kind."""
-
     sandboxes: frozenset[str]
     profile: str = _flags.PROFILE
     proxy: str = _flags.PROXY_KIND
@@ -53,8 +48,6 @@ class _Running:
 
 @dataclass
 class Resources:
-    """Process-count and disk ceilings the job's watchdog enforces beside the job's memory."""
-
     processes: int = 64
     disk_bytes: int = 256 << 20
     cpu_seconds: int = 120
@@ -62,9 +55,6 @@ class Resources:
 
 @dataclass
 class ChromiumSandbox:
-    """Implements `batten.browser.Sandbox`. Nothing here keeps state between renders except
-    the registry of running groups, which `kill` and `close` use."""
-
     pin: BinaryPin
     attested: Attested
     resolver: Resolver = field(default_factory=SystemResolver)
@@ -75,17 +65,15 @@ class ChromiumSandbox:
     spki: str | None = None
     root: Path | None = None
     resources: Resources = field(default_factory=Resources)
-    navigate_to: str | None = None  # qualification only; configuration never sets it
+    navigate_to: str | None = None
     command: Callable[[str, str, int, bool, str | None], list[str]] = _flags.command
 
     def __post_init__(self) -> None:
         self._running: dict[str, _Running] = {}
-        # For the qualification runner: the last job's group and directory, to prove both gone.
         self.last_group: int | None = None
         self.last_directory: Path | None = None
 
     async def kill(self, job_id: str) -> None:
-        """Destroy the job's process group. Idempotent, and safe after completion."""
         running = self._running.get(job_id)
         if running is not None:
             running.killed = True
@@ -119,7 +107,6 @@ class ChromiumSandbox:
         await self.kill(job.id)
         self._running.pop(job.id, None)
         for _ in range(40):
-            # A killed browser can still be closing files for a moment.
             shutil.rmtree(directory, ignore_errors=True)
             if not directory.exists():
                 break

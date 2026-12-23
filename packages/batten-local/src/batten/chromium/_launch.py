@@ -1,10 +1,3 @@
-"""Run as `python -I _launch.py ...`: place the DevTools pipe on fds 3 and 4, set the kernel
-backstops and exec the browser with exactly the environment passed as JSON in argv.
-
-Imports nothing from batten, so it runs under `-I` with no path. `RLIMIT_AS` and `RLIMIT_NPROC`
-are deliberately not set: Chromium reserves huge address ranges, and the process-count limit
-is per OS user, not per job. Memory and process count belong to the watchdog."""
-
 from __future__ import annotations
 
 import fcntl
@@ -33,7 +26,6 @@ def main(argv: list[str]) -> None:
         except OSError:
             pass
     try:
-        # If the machine runs out of memory, the browser dies before the host does.
         with open("/proc/self/oom_score_adj", "w") as handle:
             handle.write("1000")
     except OSError:

@@ -1,5 +1,3 @@
-"""Provisioning: roles, schema, grants and component migrations in one transaction."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
@@ -23,7 +21,7 @@ from ._model import (
     runtime_role,
 )
 
-LOCK_KEY = 0x4261_7474_656E_0001  # one constant for every Batten store installation
+LOCK_KEY = 0x4261_7474_656E_0001
 FLAGS = (
     "rolcanlogin",
     "rolsuper",
@@ -46,13 +44,6 @@ async def migrate(
     private_extensions: bool = False,
     platform_extensions: Sequence[str] = (),
 ) -> dict[str, int]:
-    """Bring `schema` to the version of `components`. Returns the newest installed version
-    of each component. Idempotent; two concurrent runs serialize on an advisory lock.
-    `private_extensions` refuses an extension whose functions PUBLIC can execute and this
-    login cannot close; UMF tables need that. `platform_extensions` names the extensions whose
-    functions may stay open because the platform owns them; then nothing else may be open.
-    Refusals are `ValueError` naming a cause, never the connection string. A connection that
-    cannot be made is `StoreUnavailable` with a code."""
     check_schema(schema)
     for component in components:
         check_component(component)
@@ -79,7 +70,6 @@ async def migrate(
                         platform_extensions,
                     )
                 except errors.DuplicateObject:
-                    # Another database of the cluster created a role at the same moment.
                     await conn.rollback()
                     if attempt:
                         raise
@@ -213,9 +203,6 @@ async def _bookkeeping(conn: AsyncConnection[Any], schema: str, runtime: str) ->
             " USING ERRCODE = 'restrict_violation'; END $body$"
         ).format(s)
     )
-    # PostgreSQL lets PUBLIC execute every new function. Triggers do not need it: the right
-    # is checked when the owner creates the trigger. `migrate` runs this every time, so it
-    # also repairs a schema an older release installed.
     await conn.execute(
         sql.SQL("REVOKE ALL ON FUNCTION {}.store_refuse_change() FROM PUBLIC").format(s)
     )
@@ -229,7 +216,6 @@ async def _bookkeeping(conn: AsyncConnection[Any], schema: str, runtime: str) ->
 async def _record_platform(
     conn: AsyncConnection[Any], schema: str, runtime: str, names: Sequence[str]
 ) -> None:
-    """Keep what this run's operator accepted, for the host to read at start."""
     table = sql.Identifier(schema, PLATFORM_TABLE)
     await conn.execute(
         sql.SQL(

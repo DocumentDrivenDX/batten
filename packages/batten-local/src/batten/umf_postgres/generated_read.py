@@ -1,5 +1,3 @@
-"""Read-only generated algebra provider behind the universal Batten host gates."""
-
 from collections.abc import Awaitable, Callable, Mapping
 from types import MappingProxyType
 from typing import Literal, Protocol, cast

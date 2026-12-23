@@ -1,5 +1,3 @@
-"""Opening Truss: the import, a transaction on a connection, and the assembly."""
-
 from __future__ import annotations
 
 import json
@@ -14,12 +12,10 @@ from batten.graph import (
 from ._catalog import catalog_document
 
 TIMEOUT_MS = 10_000
-Connect = Callable[[], Any]  # a new psycopg connection, as the login named
+Connect = Callable[[], Any]
 
 
 def _truss() -> tuple[Any, Any, Any]:
-    """`truss`, `truss.graph` and `truss.contracts`, typed `Any`: the dependency is optional,
-    and an unresolved import is allowed for it in the type checker's settings."""
     try:
         import truss
         from truss import contracts, graph
@@ -34,8 +30,6 @@ def _open(connect: Connect) -> Any:
     connection = connect()
     connection.autocommit = True
     connection.execute(f"SET statement_timeout = {TIMEOUT_MS}")
-    # Truss refuses an install where TimeZone is not UTC (or America/New_York); a cluster
-    # may default to Etc/UTC, as on the CI runner.
     connection.execute("SET TimeZone = 'UTC'")
     connection.execute("BEGIN")
     return connection

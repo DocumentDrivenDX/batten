@@ -1,9 +1,3 @@
-"""What a Databricks job process needs to know, passed as task parameters (ADR-018).
-
-Serverless compute sets no environment variables, so the printed definitions carry the approved
-pins as `--setting NAME=VALUE`. Anyone who can see a job can read its parameters, so a name that
-holds a secret is refused: set that one on the job's compute."""
-
 from __future__ import annotations
 
 import os
@@ -31,7 +25,6 @@ AUDIT_DIRECTORY = "/tmp/batten-audit"
 
 
 def parsed(items: Sequence[str]) -> dict[str, str]:
-    """`NAME=VALUE` items. A refusal names the variable and never its value."""
     found: dict[str, str] = {}
     for item in items:
         name, separator, value = item.partition("=")
@@ -44,14 +37,12 @@ def parsed(items: Sequence[str]) -> dict[str, str]:
 
 
 def apply(items: Sequence[str]) -> None:
-    """Set them for this process. A variable the compute sets to something else is refused."""
     for name, value in parsed(items).items():
         if os.environ.setdefault(name, value) != value:
             raise ValueError(f"{name} differs between the job and its compute")
 
 
 def for_definition(deployment: Deployment, items: Sequence[str]) -> list[str]:
-    """The task parameters for an approved deployment, with the operator's `items` on top."""
     plan = deployment.jobs
     if plan is None:
         raise ValueError("deployment declares no jobs")

@@ -1,5 +1,3 @@
-"""Explicit local composition; optional provider dependencies stay out of core."""
-
 from __future__ import annotations
 
 import shutil
@@ -120,7 +118,6 @@ class LocalRuntime:
         subjects = {r: s for s, r in application.native_people.items()}
         execution = application.execution(self.tables.provider, subjects)
         gate = LateHost()
-        # Refuses construction when declared secrets or connections cannot be admitted.
         composed = compose(
             gate,
             self.observations,
@@ -187,13 +184,10 @@ class LocalRuntime:
         self._drains: list[Drain] = []
 
     def _inside(self) -> dict[str, Mapping[str, object]]:
-        """The people who are not outside people, for the directory and realtime audiences."""
         outside = self.identities.outside
         return {s: e for s, e in self.application.people.items() if s not in outside}
 
     def _entitlements(self) -> EntitlementSource | None:
-        """The declared entitlements, with rows from the application's own tables and the
-        groups the application was given for its people (`memberships`)."""
         settings, memberships = self._entitled, self.application.memberships
         if settings is None:
             return None
@@ -207,24 +201,17 @@ class LocalRuntime:
         )
 
     def mount(self, *routes: BaseRoute, drain: Drain | None = None) -> None:
-        """Add routes to the application's app before it is built, for example the agent API
-        a `batten.tether.AgentRuntime` serves (`mount_api`). The caller owns their lifetime.
-        `drain`, safe to call twice, ends their event streams before the host waits for open
-        connections: for an agent API, the runtime's `aclose`, which cancels its turns."""
         self._mounted.extend(routes)
         if drain is not None:
             self._drains.append(drain)
 
     def _browser_binding(self) -> BrowserBindingConfig | None:
-        """Chromium configuration is verified against its pin and attested here, so the host
-        refuses to start when a source's strings differ from what the provider computed."""
         given = self.application.browser
         if isinstance(given, ChromiumConfig):
             return build_browser_binding(given)
         return given
 
     def _realtime_binding(self) -> RealtimeBindingConfig | None:
-        """Declared channels get a broker that serves the people in each channel's audience."""
         given = self.application.realtime
         if given is not None or "realtime" not in self.application.capability_settings:
             self._broker = given.broker if given else None
@@ -236,8 +223,6 @@ class LocalRuntime:
         return RealtimeBindingConfig(self._broker)
 
     def _realtime_audiences(self) -> Mapping[str, Audience]:
-        """The audiences the application was given, else the file `initialize` wrote, else
-        everyone for each declared application channel (what `initialize` writes)."""
         if self.application.realtime_audiences is not None:
             return self.application.realtime_audiences
         path = self.settings.data / AUDIENCES_FILE
@@ -250,7 +235,6 @@ class LocalRuntime:
         return {c.id: "everyone" for c in channels if c.scope == "application"}
 
     def _jobs_binding(self) -> JobsBindingConfig | None:
-        """Declared jobs or schedules need a service identity; the store is created lazily."""
         settings = self.application.capability_settings
         if not (settings.get("jobs") or settings.get("schedules")):
             return None
@@ -278,8 +262,6 @@ class LocalRuntime:
     async def initialize(
         self, *, prepared: PreparedLocalInstall | None = None, shared: bool = False
     ) -> None:
-        """A new data directory. `shared` installs the tables on UMF's shared profile, where
-        they name nobody and each call is signed for its person (SD-035 3.8)."""
         app = self.application
         await initialize(
             self.settings.data,
@@ -302,20 +284,16 @@ class LocalRuntime:
                 if store is not None:
                     await store.provision()
             except BaseException:
-                shutil.rmtree(self.settings.data)  # made just now; init can run again
+                shutil.rmtree(self.settings.data)
                 raise
 
     async def provision_agent_store(self) -> None:
-        """Create or upgrade the schema `LocalApplication.agent_schema` names, before `open`.
-        `initialize` does it for a new data directory. Running it again changes nothing."""
         if self._agents is None:
             raise ValueError("the application names no agent schema")
         await self._agents.provision()
 
     @property
     def agent_store(self) -> PostgresResources | None:
-        """The open agent store, or None without an agent schema. Pass its `storage` to the agent
-        runtime and the store to `batten.tether.mount_api`, which recovers a killed host's turns."""
         return None if self._agents is None else self._agents.resources
 
     async def open(self) -> None:
@@ -327,7 +305,6 @@ class LocalRuntime:
             async with self.observations.scope(Actor("system"), "startup", incident):
                 await self.tables.open(signed(self.identities))
                 if self._entitled is not None:
-                    # A record that cannot be read stops the start.
                     await self.tables.entitlement_rows(self._entitled.grants, (), ())
             await self._open_people()
             if self._agents is not None:
@@ -353,8 +330,6 @@ class LocalRuntime:
             raise
 
     async def _open_people(self) -> None:
-        """On a shared installation each development identity's permanent id, and the store of
-        first admissions; else the installed person roles must be the application's."""
         if self.tables.shared:
             self.identities.ids = self.tables.permanent_ids(self._inside())
             await self._shared.open(self.identities, self.observations)
@@ -393,7 +368,7 @@ class LocalRuntime:
                 self.application.graphql,
                 self.settings.max_body_bytes,
             ),
-            *self._mounted,  # last: a mount under /api must not shadow the routes above
+            *self._mounted,
         )
 
     def _transfer_routes(self) -> tuple[BaseRoute, ...]:
@@ -443,8 +418,6 @@ class LocalRuntime:
         await server.serve()
 
     async def drain(self) -> None:
-        """End the realtime streams, then what each mount gave as its `drain`. Each one runs,
-        also when another has failed."""
         async with AsyncExitStack() as ends:
             for drain in reversed(self._drains):
                 ends.push_async_callback(drain)
@@ -452,15 +425,13 @@ class LocalRuntime:
                 await self._broker.aclose()
 
     async def aclose(self) -> None:
-        """Close everything, then raise the first error. It carries a note for each later one.
-        A cancel during the drain is raised after the rest is closed, and one later at once."""
         jobs = () if self.jobs is None else (self.jobs.aclose,)
         agents = () if self._agents is None else (self._agents.aclose,)
         store = self._invited.store
         invited = () if store is None else (store.aclose,)
         storage = (provider.aclose for provider in self._storage_providers())
         with Closing() as closing:
-            await closing.always(self.drain)  # streams end before the host drains
+            await closing.always(self.drain)
             await closing.run(*jobs)
             report = await self.host.aclose()
             if report.state != "closed":

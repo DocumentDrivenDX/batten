@@ -1,5 +1,3 @@
-"""DevTools protocol over a pipe: NUL-delimited JSON, request ids, events, a read cap."""
-
 from __future__ import annotations
 
 import asyncio
@@ -14,13 +12,10 @@ Handler = Callable[[Message], None]
 
 
 class CdpError(Exception):
-    """The browser answered a command with an error, or the pipe closed or overflowed."""
+    pass
 
 
 class CdpPipe:
-    """Speaks to a browser on two file descriptors. `limit` bounds any single message, so a
-    page cannot make the host buffer without bound; exceeding it closes the pipe."""
-
     def __init__(
         self, read_fd: int, write_fd: int, limit: int, handler: Handler | None = None
     ) -> None:
@@ -88,7 +83,6 @@ class CdpPipe:
     def send(
         self, method: str, params: Message | None = None, session: str | None = None
     ) -> asyncio.Future[Message]:
-        """Write a command. Resolves with the whole reply (`result` or `error`)."""
         if self.closed.is_set():
             raise CdpError("closed")
         self._next += 1

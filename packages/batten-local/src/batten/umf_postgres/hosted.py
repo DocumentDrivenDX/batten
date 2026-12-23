@@ -1,6 +1,3 @@
-"""How a deployed host reaches its PostgreSQL: one place that checks TLS, fetches a fresh
-password for every connection and retries a connect that failed before any statement."""
-
 from __future__ import annotations
 
 import asyncio
@@ -43,16 +40,13 @@ def require_tls_dsn(dsn: str) -> str:
 
 
 class NotConnected(Exception):
-    """No session was made, so nothing was sent: a write is safe to report as unavailable."""
+    pass
 
 
 REJECTIONS = ("authentication failed", "authentication token", "oauth: ")
 
 
 class DatabaseUnreachable(psycopg.OperationalError):
-    """No session was made. Its text is only `code`: libpq's own text can name a host or a
-    login, and errors reach logs."""
-
     def __init__(self, code: str, sqlstate: str | None = None) -> None:
         super().__init__(code)
         self.code = code
@@ -61,13 +55,11 @@ class DatabaseUnreachable(psycopg.OperationalError):
 
 
 def _rejected(error: psycopg.Error) -> bool:
-    """libpq reports a failed login without a SQLSTATE, so the message is read too."""
     text = str(error).lower()
     return error.sqlstate in AUTH_FAILURES or any(m in text for m in REJECTIONS)
 
 
 def connection_failure(error: Exception) -> str:
-    """Why the database could not be reached, as a code for a terminal or a log."""
     if isinstance(error, (LakebaseError, DatabaseUnreachable)):
         return error.code
     if not isinstance(error, psycopg.Error):
@@ -88,7 +80,6 @@ def connect_once(
     connect_timeout: int = 10,
     password: str | None = None,
 ) -> psycopg.Connection[Any]:
-    """One connection for one administrative step. Raises `DatabaseUnreachable`."""
     try:
         return psycopg.connect(
             dsn,
@@ -105,11 +96,6 @@ def _retryable(error: psycopg.OperationalError) -> bool:
 
 
 class ConnectionSlots:
-    """At most `limit` holders at once, first come first served. One prepared worker waits on
-    a thread and a table call waits on the event loop, and both count against the same
-    limit. A waiter that is cancelled gives its place, or the slot it was just handed, to
-    the next one."""
-
     def __init__(self, limit: int) -> None:
         if limit < 1:
             raise ValueError("invalid connection limits")
@@ -118,7 +104,6 @@ class ConnectionSlots:
         self._lock = threading.Lock()
 
     def _claim(self) -> Future[None] | None:
-        """None when a slot was free and is now held, otherwise what to wait for."""
         with self._lock:
             if self._free > 0:
                 self._free -= 1
@@ -177,13 +162,6 @@ class _Attempts:
 
 @dataclass(frozen=True)
 class HostedConnection:
-    """`conninfo` carries no password for Lakebase; `password` supplies it per attempt. A
-    DSN deployment keeps its password in the DSN and sets `password` to None.
-
-    Only a failure before a session exists is retried, so a retry can never repeat a write.
-    A rejected password calls `invalidate` and retries once (a token that aged out between
-    mint and login)."""
-
     conninfo: str
     password: Callable[[], str] | None = None
     invalidate: Callable[[], None] | None = None
@@ -200,15 +178,12 @@ class HostedConnection:
         object.__setattr__(self, "_slots", ConnectionSlots(self.max_concurrent))
 
     def fresh_dsn(self) -> str:
-        """The connection string with a password asked for now, for a provisioning step
-        that opens its own connection at once. Keep it only for that step."""
         if self.password is None:
             return self.conninfo
         return make_conninfo(self.conninfo, password=self.password())
 
     @property
     def async_password(self) -> Callable[[], Awaitable[str]] | None:
-        """The same password for the store family's pool, which asks from async code."""
         sync = self.password
         if sync is None:
             return None
@@ -219,7 +194,6 @@ class HostedConnection:
         return ask
 
     def _retry_after(self, error: psycopg.OperationalError, state: _Attempts) -> float:
-        """Seconds to wait before another attempt, or raise `DatabaseUnreachable`."""
         if _rejected(error) and self.invalidate is not None and not state.invalidated:
             state.invalidated = True
             self.invalidate()
@@ -234,8 +208,6 @@ class HostedConnection:
         return DELAYS[min(state.attempt, len(DELAYS)) - 1] * random.uniform(0.8, 1.2)
 
     def connect(self, **options: Any) -> psycopg.Connection[Any]:
-        """Open a connection; raises `DatabaseUnreachable` (or `LakebaseError` when no
-        credential can be minted) when no session could be made."""
         require_tls_dsn(self.conninfo)
         state = _Attempts()
         while True:
@@ -251,7 +223,6 @@ class HostedConnection:
                 self.sleep(self._retry_after(error, state))
 
     async def aconnect(self, **options: Any) -> psycopg.AsyncConnection[Any]:
-        """`connect` for async code (the same retries)."""
         require_tls_dsn(self.conninfo)
         state = _Attempts()
         while True:
@@ -268,10 +239,6 @@ class HostedConnection:
 
     @contextmanager
     def session(self, **options: Any) -> Generator[psycopg.Connection[Any], None, None]:
-        """A connection that commits on success, rolls back on error and always closes,
-        counted against `max_concurrent` so a burst cannot open unbounded connections.
-        Failing to connect raises `NotConnected`; anything raised inside the block is the
-        caller's."""
         with self._slots.hold():
             try:
                 connection = self.connect(**options)
@@ -284,9 +251,6 @@ class HostedConnection:
     async def asession(
         self, **options: Any
     ) -> AsyncGenerator[psycopg.AsyncConnection[Any], None]:
-        """A connection for async code, counted against the same `max_concurrent` and always
-        closed. It neither commits nor translates errors: the caller owns the transaction
-        and sees what `aconnect` raises."""
         async with self._slots.ahold():
             connection = await self.aconnect(**options)
             try:
@@ -301,8 +265,6 @@ def lakebase_connection(
     *,
     root_cert: str | None = None,
 ) -> HostedConnection:
-    """`verify-full` against the operating system's trust store (libpq 16 or later), or
-    against the CA file `root_cert` names."""
     root = root_cert or ("system" if psycopg.pq.version() >= 160000 else None)
     options: dict[str, Any] = {
         "host": endpoint.host,
@@ -323,7 +285,6 @@ def dsn_connection(dsn: str) -> HostedConnection:
 
 
 def connected(database: HostedConnection | str) -> HostedConnection:
-    """A connection, or a DSN that carries its own password, as one type."""
     return HostedConnection(database) if isinstance(database, str) else database
 
 

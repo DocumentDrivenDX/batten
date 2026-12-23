@@ -1,5 +1,3 @@
-"""Owned OpenTelemetry provider and durable, redacted local audit capture."""
-
 from __future__ import annotations
 
 import asyncio
@@ -99,7 +97,7 @@ class SafeExporter(SpanExporter):
                 "end_ns": span.end_time,
             }
             if span.parent is not None and span.parent.is_remote:
-                frame["parent_remote"] = True  # the caller's claim, not verified
+                frame["parent_remote"] = True
             frames.append(frame)
         with self.lock:
             if len(self.pending) + len(frames) > 2048:
@@ -130,8 +128,6 @@ def _ids(context: trace.SpanContext) -> tuple[str, str] | None:
 
 
 def _remote_parent(facts: AuditFacts | None) -> Context | None:
-    """The caller's span as parent, only where no local span is open. Sampling stays on
-    whatever the caller's flags say."""
     if (
         facts is None
         or facts.traceparent is None
@@ -144,8 +140,6 @@ def _remote_parent(facts: AuditFacts | None) -> Context | None:
 
 
 def _facts_of(facts: AuditFacts | None) -> dict[str, object]:
-    """Absent facts are absent keys. A frame captured before its call's span opened names
-    the trace it will join, when that is known, and no span."""
     current = _ids(trace.get_current_span().get_span_context())
     found: dict[str, object] = {}
     if facts is None:
@@ -170,12 +164,6 @@ def _facts_of(facts: AuditFacts | None) -> dict[str, object]:
 
 
 class LocalObservations:
-    """Required local capture, plus an optional OTLP copy that only the operator's
-    environment configures and whose failure never changes a call.
-
-    `durable`, when a host sets it, is where each audit frame is committed first: a frame it
-    does not take is not captured, so the call it describes does not go ahead."""
-
     durable: Callable[[Mapping[str, object]], Awaitable[None]] | None = None
 
     def __init__(

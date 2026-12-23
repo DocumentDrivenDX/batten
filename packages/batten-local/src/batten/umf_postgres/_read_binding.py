@@ -1,5 +1,3 @@
-"""Host-only metadata shared by generated native read implementations."""
-
 from typing import Protocol
 
 

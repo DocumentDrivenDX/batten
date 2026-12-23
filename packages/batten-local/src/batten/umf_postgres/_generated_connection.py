@@ -1,5 +1,3 @@
-"""One-use prepared connection plans and their closed selected-result mapping."""
-
 from __future__ import annotations
 
 import json
@@ -38,8 +36,6 @@ class PlannedConnection:
 
 
 class GeneratedTablePlan:
-    """Nominal scope-bound plan; duplicate specs retain distinct occurrences."""
-
     def __init__(
         self,
         owner: object,

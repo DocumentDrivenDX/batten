@@ -1,6 +1,3 @@
-"""The PostgreSQL store family on a deployed Databricks host: which components exist, how the
-host opens them from the admitted deployment, and how an operator provisions them."""
-
 from __future__ import annotations
 
 import argparse
@@ -44,8 +41,6 @@ from ._documents import user_id
 if TYPE_CHECKING:
     from ._capabilities import DatabricksBindings
 
-# Each provider adds its component here as it is built; a component the admission grammar
-# names but this table lacks is refused before serving.
 COMPONENTS: Mapping[str, Component] = {
     "permissions": PERMISSIONS,
     "notify": NOTIFY,
@@ -64,7 +59,6 @@ MIN_KEY_BYTES = 32
 
 
 def needs_key(deployment: Deployment) -> bool:
-    """Whether the host builds the permission ledger, which needs `BATTEN_LEDGER_KEY`."""
     plan = deployment.stores
     return plan is not None and "permissions" in plan.components
 
@@ -72,7 +66,6 @@ def needs_key(deployment: Deployment) -> bool:
 def durable_audit(
     deployment: Deployment, family: StoreFamily | None
 ) -> Callable[[Mapping[str, object]], Awaitable[None]] | None:
-    """Where the host commits each audit frame, when the stores binding lists `audit`."""
     plan = deployment.stores
     if family is None or plan is None or "audit" not in plan.components:
         return None
@@ -82,9 +75,6 @@ def durable_audit(
 async def roster_pins(
     deployment: Deployment, family: StoreFamily | None
 ) -> PostgresPins | None:
-    """The login pins, when the stores binding lists `identity`, with the roster's own written
-    first. They are written also where no group admits, so that somebody who leaves the roster
-    later is still pinned when a group may admit people."""
     plan = deployment.stores
     if family is None or plan is None or "identity" not in plan.components:
         return None
@@ -102,12 +92,6 @@ def with_settings(
     deployment: Deployment,
     family: StoreFamily | None,
 ) -> DatabricksBindings | None:
-    """Attach person_settings only when more than one warehouse is offered.
-
-    One warehouse stays the configured id even if `settings` is listed, so a settings
-    outage or an old row cannot block that app. Offering more than one warehouse
-    without the component is refused: there is nowhere to keep a choice.
-    """
     if bindings is None:
         return None
     plan = deployment.stores
@@ -132,8 +116,6 @@ def with_settings(
 
 
 def ledger_key(raw: str) -> bytes:
-    """Decode `BATTEN_LEDGER_KEY` (base64url, at least 32 bytes). Refusals name the variable,
-    never its value."""
     try:
         key = base64.urlsafe_b64decode(raw.strip() + "=" * (-len(raw.strip()) % 4))
     except (binascii.Error, ValueError):
@@ -160,8 +142,6 @@ async def store_family(
     password: Callable[[], Awaitable[str]] | None = None,
     max_connections: int = 8,
 ) -> AsyncGenerator[StoreFamily | None, None]:
-    """Open the family for the admitted deployment (None when it declares none). Refuses
-    unless every migration is installed; never migrates."""
     plan = deployment.stores
     if plan is None:
         yield None
@@ -185,9 +165,6 @@ async def provision_stores(
     adopt_roles: bool = False,
     platform_extensions: Sequence[str] = (),
 ) -> dict[str, int]:
-    """Create or upgrade the schema, roles and tables the stores binding declares, as the
-    provisioning identity, with a password asked for when it connects. `logins` may then
-    run store code. An agent schema, when the binding names one, comes last."""
     plan = deployment.stores
     if plan is None:
         raise ValueError("deployment declares no stores")

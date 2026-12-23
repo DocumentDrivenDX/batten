@@ -1,10 +1,3 @@
-"""People admitted by invitation on a Databricks App (SD-034, slice 5a).
-
-What a deployment needs before the operator may allow invitations, and who a signed-in person
-is on Databricks for the shared door (`batten.hosting.invited`). An invited person is
-identified by the headers the Apps proxy forwards, as a roster person is, and never by their
-own workspace token (SD-034 5.8)."""
-
 from __future__ import annotations
 
 import logging
@@ -52,7 +45,6 @@ _LOG = logging.getLogger("batten.hosting.databricks")
 
 
 def forwarded(actor: Actor) -> Person:
-    """Who a forwarded person is: the subject, the workspace user id and the address."""
     session = actor.session or ""
     return Person(actor.subject, user_id(session), actor.subject.removeprefix("user:"))
 
@@ -65,8 +57,6 @@ def invitations_plan(
     tables: bool,
     jobs: bool,
 ) -> InvitationsPlan | None:
-    """Refuse to start where the release's declaration does not match the release, or where the
-    operator allows invitations on a deployment that could not keep, record or serve them."""
     allowance = (
         parse_allowance(access["invitations"]) if "invitations" in access else None
     )
@@ -104,8 +94,6 @@ def invitations_plan(
 
 
 class InvitedPeople(InvitedDoor):
-    """The shared door, for people the Apps proxy forwards."""
-
     def __init__(
         self,
         store: Store,
@@ -128,9 +116,6 @@ def invitations_binding(
     gate: LateGate,
     served: Served | None,
 ) -> InvitationsBindingConfig | None:
-    """`context.invitations()` on a Databricks App or job: the store in the stores schema, the
-    host's entitlements through `gate` once it is bound, and the caller where people are
-    `served`. A job host has no caller, so it may revoke, list and remove but not create."""
     if plan is None:
         return None
     store: Store | None = None
@@ -143,9 +128,6 @@ def invitations_binding(
 
 
 class Doors(Protocol):
-    """The doors of a Databricks App: the roster, the people a group admitted, and the
-    invited door where the operator allows invitations, with each person's groups."""
-
     @property
     def people(self) -> Mapping[str, object]: ...
 
@@ -159,9 +141,6 @@ class Doors(Protocol):
 
 
 def entitled_as(doors: Doors) -> Callable[[Actor], str]:
-    """The subject a person's entitlement rows name (SD-034 5.4): the permanent id of somebody
-    only an invitation admits, the id `joined` was given, else their sign-in subject."""
-
     def person(actor: Actor) -> str:
         door = doors.invited
         if door is None or not door.only(doors, actor.subject):
@@ -177,7 +156,6 @@ def entitled_as(doors: Doors) -> Callable[[Actor], str]:
 def caller_of(
     people: Mapping[str, Mapping[str, Any]],
 ) -> Callable[[Actor], Awaitable[Caller | None]]:
-    """Who a person actor is for `context.invitations()`, on Databricks."""
     return shared_caller(people, forwarded)
 
 

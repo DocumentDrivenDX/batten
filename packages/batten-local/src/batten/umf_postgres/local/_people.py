@@ -1,7 +1,3 @@
-"""The operator adds one named person to an installed table set (SD-033): their own role, its
-grants, the installation's list of people and the row that records it, in one transaction
-that UMF's check of the role set closes. Run as the identity that installed the tables."""
-
 from __future__ import annotations
 
 import re
@@ -16,14 +12,12 @@ from ._identity_key import shared_profile
 from ._prepared_tables import lock_tables
 from .provision import act_as, create_table_role, inherit
 
-LIMIT = 1024  # UMF checks at most this many person roles
+LIMIT = 1024
 USER_ID = re.compile(r"[0-9]{1,20}")
 SUBJECT = re.compile(r"user:[^\s@,:]+@[^\s@,:]+")
 
 
 def role_name(module: str, user_id: str) -> str:
-    """A person's role is named from their workspace user id, never their login, so a login
-    that passes to somebody else cannot name the old person's rows."""
     role = f"{module}_u{user_id}"
     if len(role.encode()) > 63:
         raise ValueError("malformed: the role name would exceed 63 bytes")
@@ -37,13 +31,11 @@ def add_person(
     groups: list[str],
     login: str,
 ) -> dict[str, object]:
-    """Add `subject` with its own role, or say it is there already. Every refusal changes
-    nothing. `admin` is an autocommit connection as the installing identity."""
     if not SUBJECT.fullmatch(subject) or not USER_ID.fullmatch(user_id):
         raise ValueError("malformed: expected a login and a numeric workspace user id")
     groups = sorted(set(groups))
     with admin.transaction():
-        lock_tables(admin)  # one change of the table set at a time, upgrades included
+        lock_tables(admin)
         installed = read_installation(admin)
         configuration = installed["bundle"]["configuration"]
         if shared_profile(configuration):
@@ -61,8 +53,6 @@ def add_person(
         ours = found == [(subject, user_id, role, groups)]
         if ours and people.get(subject) == role:
             return {"status": "unchanged", **shown}
-        # Recorded, and the role is there, but missing from `people`: a half state, which an
-        # upgrade without the lock could leave. The same arguments put the person back.
         repair = ours and subject not in people and _exists(admin, role)
         if not repair and (found or subject in people or _exists(admin, role)):
             raise ValueError(
@@ -99,7 +89,6 @@ def _grant(
     *,
     create: bool,
 ) -> None:
-    """The statements of an installation, for one person. Granting again changes nothing."""
     try:
         if create:
             create_table_role(admin, role)
@@ -117,7 +106,6 @@ def _grant(
 
 
 def _check_roles(admin: Any, bundle: dict[str, Any], people: dict[str, str]) -> None:
-    """UMF's own check of the whole role set, as the owner role. A refusal undoes all."""
     from umf_access.lifecycle import inspect_table_history
     from umf_access.lifecycle.catalog import CatalogError
 
@@ -135,8 +123,6 @@ def _check_roles(admin: Any, bundle: dict[str, Any], people: dict[str, str]) -> 
 
 
 def _recorded(admin: Any, subject: str, user_id: str, role: str) -> list[Any]:
-    """Rows of `people_added` that share the login, the user id or the role. Reads only:
-    an installation nobody was added to has no table yet."""
     if admin.execute(
         "SELECT pg_catalog.to_regclass(%s)", (f"{META_SCHEMA}.{ADDED}",)
     ).fetchone() == (None,):
@@ -151,13 +137,6 @@ def _recorded(admin: Any, subject: str, user_id: str, role: str) -> list[Any]:
 
 
 def _check_login(admin: Any, login: str, installed: dict[str, Any]) -> None:
-    """`login` is the runtime login of this installation, and holds no right to make roles
-    or to administer any table role: the running application must never hold it.
-
-    A prepared install records its runtime login. Otherwise the installation let the login
-    act as every person's role, so it must still hold at least one of them: an operator may
-    have revoked some to stop the host using them (SD-033 section 7), and a login that holds
-    none was never this installation's."""
     configuration = installed["bundle"]["configuration"]
     people = list(installed["people"].values())
     table_roles = [
@@ -188,7 +167,6 @@ def _check_login(admin: Any, login: str, installed: dict[str, Any]) -> None:
 
 
 def _table(admin: Any, login: str) -> None:
-    """The record of who was added, beside the installation row, readable by the login."""
     admin.execute(
         sql.SQL(
             "CREATE TABLE IF NOT EXISTS {}.{} ("

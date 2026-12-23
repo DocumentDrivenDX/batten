@@ -1,17 +1,4 @@
-"""Probes P1-P14: the questions about the Files API that only a workspace can answer.
-
-Run by an operator against a scratch Unity Catalog volume, never as part of the PR gate:
-
-    uv run python -m batten.hosting.databricks._probes --plan
-    databricks auth token --profile ashlar-dev --output json | jq -r .access_token > "$TOKEN_FILE"
-    uv run python -m batten.hosting.databricks._probes --host https://<ashlar-dev host> \\
-        --token-file "$TOKEN_FILE" --volume /Volumes/<c>/<s>/batten-test-objects
-
-`--plan` prints what a run would create and touches nothing. A run uses a token for the
-Databricks CLI profile `ashlar-dev` only (never `erg-prod`), writes only under
-`<volume>/batten-test-<run id>/`, and removes that directory at the end (`--keep` leaves it).
-Each probe prints what it observed; nothing is written to disk. What a probe shows decides a
-constant in `batten.databricks.volumes._cohort` by a code change, never by configuration."""
+"""Probes P1-P14: the questions about the Files API that only a workspace can answer."""
 
 from __future__ import annotations
 
@@ -89,7 +76,7 @@ class Run:
             return Reply(0, {}, repr(error).encode())
         try:
             return Reply(response.status, response.headers, response.read())
-        except OSError as error:  # headers arrived but the body broke off: status -1
+        except OSError as error:
             return Reply(-1, response.headers, repr(error).encode())
         finally:
             response.close()
@@ -100,7 +87,6 @@ class Run:
         print(line, flush=True)
 
     def mkdir(self, rel: str) -> None:
-        """`mkdir -p` through the documented directories endpoint, once per directory."""
         parts = rel.strip("/").split("/")
         for n in range(len(parts) + 1):
             here = "/" + "/".join(parts[:n]) if n else ""
@@ -411,9 +397,6 @@ PROBES: dict[str, Callable[[Run], None]] = {
 }  # fmt: skip
 
 
-# P13 deliberately provokes rate limits and P14 needs an administrator to toggle a preview
-# setting: on a shared workspace both run only when named with --only. P12 needs a second
-# principal and person-token probes need a signed-in Apps session, so they are not nightly.
 DEFAULT = [
     n for n in sorted(PROBES, key=lambda n: int(n[1:])) if n not in {"P13", "P14"}
 ]

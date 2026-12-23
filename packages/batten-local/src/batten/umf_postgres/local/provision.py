@@ -1,5 +1,3 @@
-"""Operator-run steps for a hosted database: role creation, adoption and preflight."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -40,8 +38,6 @@ def _table_roles(configuration: dict[str, Any], people: dict[str, str]) -> list[
 
 
 def create_table_role(admin: Any, role: str) -> None:
-    """A table role: no login and no special right. Every person's role is made this way, at
-    installation and when the operator adds one later."""
     admin.execute(
         sql.SQL(
             "CREATE ROLE {} NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION"
@@ -50,7 +46,6 @@ def create_table_role(admin: Any, role: str) -> None:
 
 
 def inherit(admin: Any, granted: str, member: str) -> None:
-    """`member` inherits what `granted` may do, and may not act as it."""
     admin.execute(
         sql.SQL("GRANT {} TO {} WITH INHERIT TRUE, SET FALSE").format(
             sql.Identifier(granted), sql.Identifier(member)
@@ -59,7 +54,6 @@ def inherit(admin: Any, granted: str, member: str) -> None:
 
 
 def act_as(admin: Any, role: str, login: str) -> None:
-    """The runtime login may `SET ROLE` to `role` and inherits nothing from it."""
     admin.execute(
         sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
             sql.Identifier(role), sql.Identifier(login)
@@ -75,8 +69,6 @@ def provision_table_roles(
     *,
     adopt: bool = False,
 ) -> None:
-    """Create the NOLOGIN roles and their grants. With `adopt`, roles an operator created
-    elsewhere are verified for the exact flags instead of created."""
     for role in _table_roles(configuration, people):
         if adopt:
             if flags_of(admin, role) != (False,) * len(FLAGS):
@@ -85,8 +77,6 @@ def provision_table_roles(
         create_table_role(admin, role)
     for role in people.values():
         inherit(admin, configuration["personRole"], role)
-    # A provisioner without SUPERUSER is only ADMIN of roles it creates; it must be able to
-    # SET ROLE to the owner to create the schema and run the migration as it.
     admin.execute(
         sql.SQL("GRANT {} TO CURRENT_USER WITH SET TRUE, INHERIT FALSE").format(
             sql.Identifier(configuration["ownerRole"])
@@ -104,8 +94,6 @@ def provision_table_roles(
 
 
 def create_guard_roles(connection: psycopg.Connection[Any], *, adopt: bool) -> None:
-    """Create the three NOLOGIN guard roles, or with `adopt` verify roles an operator made
-    through another route. Any flag that differs is a refusal: the roles carry the guard."""
     for role in GUARD_ROLES:
         if not adopt:
             connection.execute(
@@ -120,8 +108,6 @@ def create_guard_roles(connection: psycopg.Connection[Any], *, adopt: bool) -> N
 def grant_runtime(
     connection: psycopg.Connection[Any], login: str, *, entitlements: bool = False
 ) -> None:
-    """The runtime login may `SET ROLE` to the runner but inherits nothing from it. With
-    `entitlements` the same holds for the batch role, as which the host reads their rows."""
     roles = ["batten_guard_runner", *(["batten_guard_batch"] if entitlements else [])]
     connection.execute(
         sql.SQL("GRANT {} TO {} WITH INHERIT FALSE, SET TRUE").format(
@@ -133,7 +119,6 @@ def grant_runtime(
 def create_login_role(
     connection: psycopg.Connection[Any], client_id: str, database: str
 ) -> None:
-    """Lakebase: make the service principal a role (the Apps tutorial's sequence)."""
     connection.execute("CREATE EXTENSION IF NOT EXISTS databricks_auth")
     connection.execute(
         "SELECT databricks_create_role(%s, 'SERVICE_PRINCIPAL')", (client_id,)
@@ -148,8 +133,6 @@ def create_login_role(
 def preflight(
     connection: psycopg.Connection[Any], runtime_role: str | None
 ) -> dict[str, Any]:
-    """What provisioning needs, as codes only. Creates nothing: the one `CREATE ROLE` runs in
-    a transaction that is rolled back."""
     row = connection.execute(
         "SELECT rolcreaterole, rolsuper, "
         "CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'databricks_superuser') "

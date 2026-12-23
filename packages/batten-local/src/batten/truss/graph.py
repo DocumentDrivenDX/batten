@@ -1,19 +1,3 @@
-"""`batten.data.graph/1` on Truss (CONTRACT-018, Truss CONTRACT-016).
-
-Truss keeps the graph as UMF records and association relationships in its own `truss` schema
-of the application's PostgreSQL database, and Batten's graph contract is shaped like it:
-
-- `catalog_document` turns the declared graph into the UMF document Truss accepts: each node
-  type is a record keyed `id`, each edge type an association relationship between its
-  declared source and target types.
-- `provision_graph` installs Truss, accepts that document and grants the runtime login, as
-  an operator step with an administrative connection.
-- `TrussGraphBackend` is the `batten.graph.Backend`: it opens one transaction per call as
-  the runtime login and uses `truss.graph.GraphInterface`.
-
-`umf-truss` is imported when first used, so nothing else in Batten needs it installed. Truss
-runs the catalog preparation with Bun, which must be on the host's path (or `bun`)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -56,19 +40,12 @@ __all__ = [
 
 
 class TrussGraphBackend:
-    """`batten.graph.Backend` over an installed and provisioned Truss graph. Every call opens
-    its own connection with `connect`, runs one transaction and closes it. Truss admits one
-    writer per installation at a time and refuses a second at once; writes in this process
-    are serialized here, and a refusal from another process is `unavailable` (retry)."""
-
     def __init__(self, spec: GraphSpec, connect: Connect, *, bun: str = "bun") -> None:
         self._spec, self._connect, self._bun = spec, connect, bun
         self._documents: tuple[Any, ...] | None = None
         self._write = asyncio.Lock()
 
-    # -- plumbing -----------------------------------------------------------------------
     def _run(self, work: Callable[[Any, Any], Any], commit: bool = False) -> Any:
-        """One transaction: `work(interface, tx)`. Runs in a thread."""
         _, graph, _ = _truss()
         connection = _open(self._connect)
         host = None
@@ -113,13 +90,11 @@ class TrussGraphBackend:
         return kind in self._spec.edges
 
     def _checked(self, found: Any) -> Any:
-        """The value of a Truss read, or the Batten error for its refusal."""
         _, graph, _ = _truss()
         if isinstance(found, graph.GraphRefused):
             raise convert.refused(found)
         return found
 
-    # -- writes -------------------------------------------------------------------------
     async def apply(
         self, changes: Sequence[Change], request_id: str, actor: str, now: datetime
     ) -> Receipt:
@@ -184,7 +159,6 @@ class TrussGraphBackend:
             type=self._edge_type(change.type), key=(change.id,), expected=expect
         )
 
-    # -- reads --------------------------------------------------------------------------
     async def get_node(self, ref: Ref) -> Node | None:
         def work(interface: Any, tx: Any) -> Node | None:
             _, graph, _ = _truss()
@@ -256,7 +230,7 @@ class TrussGraphBackend:
                 )
             )
             if not hasattr(page, "edges"):
-                return EdgePage(())  # the node does not exist
+                return EdgePage(())
             return EdgePage(tuple(self._edge(e) for e in page.edges), page.continuation)
 
         return await asyncio.to_thread(self._run, work)
@@ -284,8 +258,6 @@ class TrussGraphBackend:
                 )
             )
             if not hasattr(page, "revisions"):
-                # Not found (Truss reads a history by key, so a deleted entity has none) or
-                # not retained.
                 return HistoryPage(())
             found = tuple(convert.revision(ref, r) for r in page.revisions)
             token = None if page.continuation is None else str(page.continuation)

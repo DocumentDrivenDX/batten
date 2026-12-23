@@ -1,9 +1,3 @@
-"""A Databricks model serving endpoint as a model alias (CONTRACT-024), for agents and for
-`Alias.complete`.
-
-The wire client is Tether's own, over the workspace's OpenAI-compatible route. It connects only
-to the workspace host the operator names here."""
-
 from __future__ import annotations
 
 import asyncio
@@ -22,8 +16,6 @@ Authorization = Callable[[], Awaitable[str | None]]
 
 
 class ApplicationCredential:
-    """The App's own identity, from the workspace SDK, which renews its token itself."""
-
     def __init__(self, authorization: Authorization | None = None) -> None:
         self._given = authorization
         self._headers: Callable[[], dict[str, str]] | None = None
@@ -54,12 +46,6 @@ def serving_alias(
     authorization: Authorization | None = None,
     transport: Any = None,
 ) -> AliasBinding:
-    """The alias binding for one serving endpoint of `workspace` (its bare host name).
-
-    `caller` sends the signed-in person's own token and never anything else: with no live token
-    the call is refused. `application` sends the App's identity; `authorization` replaces the
-    SDK's header value for it, and `transport` the HTTP transport (tests). The request tags
-    name the person and the session, so the workspace's own usage records can."""
     try:
         from batten.tether import TetherBackend
         from tether.adapters.openai_compat import OpenAICompatModel
@@ -74,7 +60,6 @@ def serving_alias(
         tiers={endpoint: endpoint},
         limits=limits,
         output_limit_field="max_tokens",
-        # Claude endpoints answer 400 to a request with tools that has `parallel_tool_calls`.
         supports_parallel_tool_calls=False,
         application_credential=ApplicationCredential(authorization)
         if identity == "application"

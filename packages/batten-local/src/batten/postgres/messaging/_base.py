@@ -1,6 +1,3 @@
-"""Plumbing and housekeeping shared by the messaging store: the connection source, the scope,
-error mapping, and the sweep and purge that make old work terminal and delete it."""
-
 from __future__ import annotations
 
 import time
@@ -34,9 +31,6 @@ class StoreBase:
     async def maintain(
         self, limits: Limits, *, max_rows: int = 500
     ) -> MaintenanceReport:
-        """Make expired and exhausted deliveries terminal, then delete messages whose
-        retention and terminal retention have both passed and that have no open delivery.
-        Run it from a schedule the host owns."""
         expired = exhausted = purged = 0
         for resource in await self._resources():
             while True:
@@ -65,9 +59,6 @@ class StoreBase:
     async def sweep(
         self, resource: str, limits: Limits, *, max_rows: int = 500
     ) -> tuple[int, int]:
-        """One bounded round; rows another transaction holds are left for the next one.
-        Returns the deliveries made expired and exhausted."""
-
         async def work(cur: AsyncCursor[Any]) -> tuple[int, int]:
             now = await database_now(cur, self._clock)
             await cur.execute(
@@ -120,8 +111,6 @@ class StoreBase:
         async def work(cur: AsyncCursor[Any]) -> int:
             now = await database_now(cur, self._clock)
             cutoff = now - timedelta(milliseconds=limits.terminal_retention_ms)
-            # No row lock: deleting needs only DELETE, and a concurrent purge that loses
-            # a row simply deletes fewer.
             await cur.execute(
                 self._q(
                     "DELETE FROM {s}.messaging_messages WHERE (scope, resource, message_id)"

@@ -1,5 +1,3 @@
-"""Single-file local app runner for the optional PostgreSQL package."""
-
 from __future__ import annotations
 
 import argparse
@@ -120,7 +118,6 @@ def _check_install_args(args: argparse.Namespace, *, prepared: bool) -> None:
 
 
 def _refuse_worker_options(args: argparse.Namespace) -> None:
-    """Options that only a bundle with a prepared worker honours fail closed elsewhere."""
     for given, flag in (
         (args.profile, "--profile"),
         (args.allow_ungated_network, "--allow-ungated-network"),

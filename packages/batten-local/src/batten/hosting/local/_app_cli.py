@@ -1,5 +1,3 @@
-"""Compose a trusted bundled application worker with the local host."""
-
 from __future__ import annotations
 
 import argparse
@@ -48,10 +46,6 @@ from ._prepared_cli import installation_sql
 from ._release_entitlements import check_fixture_groups, fixture_groups
 from ._server import GRACE_SECONDS, ReadyServer
 
-# Calls a bundled app serves at once, as the plain local host does. The worker
-# runs each call in its own transaction: writes serialize on the store's
-# advisory lock and reads are read-only, so a second call never has to be
-# refused just because the first is still running.
 BUNDLED_CONCURRENCY = 4
 
 REQUEST_BYTES = 16_384
@@ -59,7 +53,6 @@ MAX_REQUEST_BYTES = 1_048_576
 
 
 def request_bytes(given: int | None) -> int:
-    """The operator's request bound, or the default; refuses one out of range."""
     if given is None:
         return REQUEST_BYTES
     if not REQUEST_BYTES <= given <= MAX_REQUEST_BYTES:
@@ -70,14 +63,6 @@ def request_bytes(given: int | None) -> int:
 
 
 def hook_message_bytes(request: int) -> int:
-    """The hook protocol's message bound for a request bound.
-
-    The `start` message re-encodes the call's inputs as ASCII JSON. A string grows to
-    at most three times its bytes in the body (a two-byte UTF-8 character becomes
-    `\\uXXXX`), so four times the request bound leaves room for the envelope. Never
-    below the protocol's 1 MiB default. A call that still does not fit (an
-    `--operation` call has no body bound) is refused as `invalid` (`inputs_too_large`)
-    before the hook starts."""
     return max(1_048_576, 4 * request)
 
 
@@ -221,10 +206,6 @@ def _hooked_host(
     bound: CapabilityBindings,
     entitlements: EntitlementSource | None = None,
 ) -> Host:
-    """The host, with the release's hooks around the worker and its declared capabilities.
-
-    Refuses to start when a hook names an operation the host doesn't admit, or the
-    declared capabilities can't be bound."""
     gate = LateGate()
     composed = compose(
         gate,
@@ -253,7 +234,6 @@ async def _invoke_once(
     identities: LocalIdentities,
     artifact: ArtifactRef,
 ) -> int:
-    """`--operation`: run one call as a fixture actor, in a scope of its own, and print it."""
     inputs = parse_json(args.inputs)
     if not isinstance(inputs, dict):
         raise ValueError("operation inputs must be a JSON object")
@@ -285,11 +265,8 @@ async def _admit(
     stores: BundleStorage,
     ddl: tuple[str, ...],
 ) -> None:
-    """Admit the release to the store: `--init` makes it, `--readmit` keeps it.
-
-    A store this call made and could not finish is removed, so `--init` can run again."""
     if args.readmit:
-        await stores.create()  # first: a failure here leaves the admitted release alone
+        await stores.create()
         await provider.readmit(ddl=ddl)
     elif args.init:
         fresh = not data.exists()
@@ -318,8 +295,6 @@ async def _run(
         release_operations(command.value["operations"], extras.slots)
     )
     names = [operation.id for operation in operations]
-    # A fixture actor may call the snapshot and the actions its roles allow, so a hook never
-    # runs for anyone else. The worker checks again, and decides a policy.
     warn_refused(command.value["operations"], grants)
     check_fixture_groups(command.actors)
     people = {
@@ -348,9 +323,6 @@ async def _run(
         provider,
         lambda actor: fixture_groups(command.actors, actor),
     )
-    # Everything that can refuse the release is built before the store is admitted to it
-    # (`provider.initialize` / `readmit` record the release pin): the declared storage names,
-    # the profile, the hooks and the composition. A refused release leaves the store alone.
     ddl = installation_sql(args, command) if args.init or args.readmit else ()
     stores = bundle_storage(data, extras.resources())
     bound = await asyncio.to_thread(bindings, args.profile or [], stores.binding)

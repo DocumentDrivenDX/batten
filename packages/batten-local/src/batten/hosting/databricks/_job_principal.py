@@ -1,9 +1,3 @@
-"""Who a Databricks job process really runs as (ADR-018).
-
-A run is recorded as the service principal that the host binding names. Databricks decides who
-the process signs in as: the job's `run_as`, or whoever runs the command by hand. The two must be
-the same, or the audit record would name an identity that did not act."""
-
 from __future__ import annotations
 
 import asyncio
@@ -17,12 +11,10 @@ SECONDS = 30.0
 
 
 class SdkMissing(ValueError):
-    """The one failure to ask that says what is wrong: Batten wrote its text."""
+    pass
 
 
 def workspace_user() -> str:
-    """The workspace's own answer for this process's credentials: a person's email, or a
-    service principal's application id."""
     try:
         from databricks.sdk import WorkspaceClient
     except ImportError:
@@ -41,14 +33,12 @@ def application_id(plan: JobsPlan) -> str:
 
 
 async def check_principal(plan: JobsPlan, signed_in: SignedIn) -> None:
-    """Refuse a process that is not the bound service principal. It says neither who it is
-    nor why the workspace did not answer: both can hold a name or a host."""
     try:
         async with asyncio.timeout(SECONDS):
             found = await asyncio.to_thread(signed_in)
     except SdkMissing:
         raise
-    except Exception:  # the SDK's own ValueError names the host and how it signs in
+    except Exception:
         raise ValueError("the workspace did not say who this job runs as") from None
     if found.casefold() != application_id(plan).casefold():
         raise ValueError(

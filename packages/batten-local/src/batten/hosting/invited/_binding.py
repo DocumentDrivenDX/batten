@@ -1,5 +1,3 @@
-"""What binds `context.invitations()` on a host, and runs `joined` once the host exists."""
-
 from __future__ import annotations
 
 import uuid
@@ -32,25 +30,17 @@ _KEYS = uuid.UUID("6f1b52c4-3c55-4f0b-9a35-2a3f7c1d9e10")
 
 @dataclass(frozen=True)
 class InvitationsPlan:
-    """The release's declaration, and the operator's ceilings: None when the operator left
-    invitations off, so every call of `context.invitations()` is refused and nobody joins."""
-
     declaration: Declaration
     allowance: Allowance | None
 
 
 def joined_operations(plan: InvitationsPlan | None) -> frozenset[str]:
-    """The operation the jobs service principal runs for invitations, where they are allowed."""
     if plan is None or plan.allowance is None:
         return frozenset()
     return frozenset({plan.declaration.joined})
 
 
 class LateHost(LateGate):
-    """The late gate that also answers for the host's entitlements and runs `joined`, for code
-    built before the host is. Until `bind` every decision is `entitlement_unavailable` and
-    nothing runs."""
-
     def __init__(self) -> None:
         super().__init__()
         self._found: Host | None = None
@@ -74,9 +64,6 @@ class LateHost(LateGate):
         return await found.decide(actor, action, kind, id, scope=scope)
 
     def runner(self, operation: str, actor: Actor, seconds: float) -> Runner:
-        """Run `operation` as `actor` for one admission: the permanent id, the role, the
-        scope and the given fields, keyed by the invitation and the user id."""
-
         async def run(admission: Admission) -> OperationOutcome:
             host = self._found
             if host is None:
@@ -118,9 +105,6 @@ class LateHost(LateGate):
 def caller_of(
     people: Mapping[str, Mapping[str, Any]], who: Who
 ) -> Callable[[Actor], Awaitable[Caller | None]]:
-    """Who a person actor is for `context.invitations()`: their entry as the gate admitted it,
-    roster, group or invitation alike, with the roles it gives them."""
-
     async def caller(actor: Actor) -> Caller | None:
         entry = people.get(actor.subject)
         if entry is None or actor.session is None or entry["id"] != actor.session:
@@ -132,9 +116,6 @@ def caller_of(
 
 
 class _Off:
-    """The store of a release whose operator left invitations off. Every call of the
-    capability is refused `not_enabled` before it reaches a store."""
-
     async def add(self, invitation: Invitation) -> None:
         raise InvitationError("not_enabled")
 
@@ -159,10 +140,6 @@ class _Off:
 
 @dataclass(frozen=True)
 class Served:
-    """What a host that serves people knows of them: who a person actor is for
-    `context.invitations()`, and the entry of a person an invitation admitted, for
-    `context.person()`."""
-
     caller: Callable[[Actor], Awaitable[Caller | None]]
     invited: Callable[[str], Mapping[str, Any] | None]
 
@@ -173,8 +150,6 @@ def invitations_config(
     gate: LateGate,
     caller: Callable[[Actor], Awaitable[Caller | None]],
 ) -> InvitationsBindingConfig:
-    """`context.invitations()` over `store`. Where the operator left invitations off, every
-    call is refused `not_enabled` and the store is not used."""
     entitled = gate if isinstance(gate, LateHost) else LateHost()
     found: Store = _Off() if store is None or plan.allowance is None else store
     return InvitationsBindingConfig(found, entitled, caller, plan.allowance)

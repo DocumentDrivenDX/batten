@@ -1,5 +1,3 @@
-"""One job run as a process: the stock `job` command, and an embedding application's own."""
-
 from __future__ import annotations
 
 import argparse
@@ -48,10 +46,6 @@ def _staged(
     material: bytes | None,
     identity_key: str | None = None,
 ) -> AbstractContextManager[tuple[Execution, Path]]:
-    """What answers the function. Over UMF tables it is the application's own code, as in the
-    App, but nobody is signed in. No session can be opened as a person, and `JobIdentity` admits
-    no table command, so the table port refuses every call. What is left is `batch_tables`,
-    from a hook."""
     build = None if bindings is None else bindings.execution
     check_execution(deployment, build)
     if not deployment.data.tables:
@@ -72,7 +66,6 @@ def _staged(
 
 
 def nobody(_actor: Actor) -> None:
-    """A job signs batch work only: nobody is a person in it."""
     return None
 
 
@@ -122,10 +115,6 @@ async def execute_job(
 def job_command(
     argv: list[str], bindings: Callable[[], DatabricksBindings] | None = None
 ) -> int:
-    """`job BUNDLE DEPLOYMENT --function F ...`: run one declared function as the service principal.
-
-    `bindings` is an embedding application's, from its own entry point. It is asked for them
-    once the settings are applied and the process is known to be the bound principal."""
     parser = argparse.ArgumentParser(prog="batten-databricks job")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
@@ -152,7 +141,6 @@ def job_command(
         if admitted.jobs is None:
             raise ValueError("deployment declares no jobs")
         check_entry(admitted, bindings is not None)
-        # Before the database is opened or anything is recorded.
         asyncio.run(check_principal(admitted.jobs, workspace_user))
         given = None if bindings is None else bindings()
         if given is not None and None in (given.jobs_api, given.jobs_task):

@@ -1,5 +1,3 @@
-"""Optional GraphQL exposure pins. The host mounts a route only when these are set."""
-
 from __future__ import annotations
 
 import hashlib
@@ -16,8 +14,6 @@ def _digest(value: str) -> bool:
 
 @dataclass(frozen=True)
 class GraphqlOperation:
-    """One host operation published on the GraphQL route."""
-
     module: str
     operation: str
     host_operation: str
@@ -27,14 +23,6 @@ class GraphqlOperation:
 
 @dataclass(frozen=True)
 class GraphqlExposure:
-    """Artifact pins and the operations a host may serve at its GraphQL route.
-
-    `source_digest` is the SHA-256 of the published operation inventory. It is
-    not a Weft or UMF artifact. `schema` is the bytes of the GraphQL schema file.
-    The host refuses to start unless it is exactly what the resolvers serve.
-    Field names are record elements.
-    """
-
     source_digest: str
     schema: bytes
     record_module: str
@@ -64,11 +52,9 @@ class GraphqlExposure:
 
     @property
     def api_digest(self) -> str:
-        """SHA-256 of the schema bytes: the value clients send in `x-lintel-api`."""
         return hashlib.sha256(self.schema).hexdigest()
 
 
-# What the resolvers take and return. `Request` comes from the exposure's fields.
 _SERVED = """
 type Query {
   request(id: ID!): Request
@@ -92,7 +78,6 @@ def _field_name(element: str) -> str:
 
 
 def _canonical(graphql: Any, text: str) -> tuple[Any, object, list[str]]:
-    """The schema, all it declares but descriptions, and that as sorted lines."""
     schema = graphql.build_schema(text)
     graphql.assert_valid_schema(schema)
     facts = graphql.introspection_from_schema(
@@ -103,7 +88,6 @@ def _canonical(graphql: Any, text: str) -> tuple[Any, object, list[str]]:
     for directive in facts["__schema"]["directives"]:
         directive["locations"].sort()
     client = graphql.build_client_schema(facts)
-    # print_schema leaves out built-in directives.
     lines = [
         graphql.print_directive(item)
         for item in client.directives
@@ -118,7 +102,6 @@ def _canonical(graphql: Any, text: str) -> tuple[Any, object, list[str]]:
 
 
 def _checked_schema(graphql: Any, exposure: GraphqlExposure) -> Any:
-    """Build the schema, or refuse if it is not exactly what the resolvers serve."""
     record = (
         f"{_field_name(name)}: {'ID' if name == 'id' else 'String'}!"
         for name in exposure.fields

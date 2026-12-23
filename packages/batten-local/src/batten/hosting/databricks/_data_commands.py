@@ -1,7 +1,3 @@
-"""Operator commands for the application's database: provisioning, the TLS probe and the
-UMF tables install and upgrade. Each runs with the operator's provisioning credentials,
-never at app startup."""
-
 from __future__ import annotations
 
 import argparse
@@ -35,10 +31,6 @@ MAX_ARTIFACT = 32 * 1024 * 1024
 
 
 def provision_command(admitted: Deployment, args: argparse.Namespace) -> None:
-    """`--provision ROLE [--check] [--adopt-roles] [--create-login-role CLIENT_ID]`: every
-    schema of the deployment in one order, as the provisioning identity. First the login
-    role, then the application's schema, then the stores schema, then the link between the
-    two. It stops at the first refusal. Each step asks for a password when it connects."""
     if admitted.data.tables:
         raise ValueError(
             "this deployment installs tables with tables-migrate --install"
@@ -82,8 +74,6 @@ def _probe(connection: Any) -> str:
 
 
 def probe_command(argv: list[str], admit: Admit) -> int:
-    """`lakebase-probe BUNDLE DEPLOYMENT`: does `verify-full` verify against the system trust
-    store, or against `BATTEN_LAKEBASE_CA_FILE`? Codes only."""
     parser = argparse.ArgumentParser(prog="batten-databricks lakebase-probe")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
@@ -125,7 +115,6 @@ def admit_tables(args: argparse.Namespace, admit: Admit) -> Deployment:
 
 
 def write_new(outputs: dict[Path, bytes]) -> None:
-    """Every file, or none of them. A path that exists is refused and left as it is."""
     made: list[Path] = []
     try:
         for path, raw in outputs.items():
@@ -139,11 +128,6 @@ def write_new(outputs: dict[Path, bytes]) -> None:
 
 
 def prepare_command(argv: list[str], admit: Admit) -> int:
-    """`tables-prepare BUNDLE DEPLOYMENT --configuration FILE --prepared-migration OUT
-    --binding OUT`: build what `tables-migrate --install` takes from the admitted release
-    and the UMF deployment configuration. With `--previous-model FILE --previous-migration FILE
-    --migration-id ID`, build what its upgrade takes instead. It reaches no database and reads
-    no credential."""
     parser = argparse.ArgumentParser(prog="batten-databricks tables-prepare")
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
@@ -213,7 +197,6 @@ def tables_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def tables_command(argv: list[str], admit: Admit) -> int:
-    """Install or upgrade from prepared artifacts, or inspect a source plan."""
     parser = argparse.ArgumentParser(prog="batten-databricks tables-migrate")
     tables_arguments(parser)
     args = parser.parse_args(argv)
@@ -256,7 +239,6 @@ def table_change(data: DataBinding, args: argparse.Namespace) -> int:
 
 
 def source_plan(args: argparse.Namespace, data: DataBinding) -> int:
-    """The plan from the installed model to the one `--config` names. Changes nothing."""
     from batten.umf_postgres.local.tables import plan_upgrade, tolerated_change
 
     config = json.loads(args.config.read_text())
@@ -276,9 +258,6 @@ def source_plan(args: argparse.Namespace, data: DataBinding) -> int:
 
 
 def add_person_command(admitted: Deployment, args: argparse.Namespace) -> int:
-    """`--add-person LOGIN --user-id ID [--group NAME ...]` (SD-033): one person whom the
-    approved environment would let in gets a role of their own in the installed tables. Run as
-    the identity that installed them. The host learns of the person when it starts again."""
     from batten.umf_postgres.local.tables import add_person
 
     own = {"bundle", "deployment", "login", "add_person", "user_id", "group"}
@@ -296,7 +275,7 @@ def add_person_command(admitted: Deployment, args: argparse.Namespace) -> int:
         try:
             done = add_person(db, subject, args.user_id, args.group or [], args.login)
         except psycopg.OperationalError:
-            raise  # the command's own handler says the database was lost
+            raise
         except psycopg.Error as error:
             raise ValueError(
                 f"add_person_refused (SQLSTATE {error.sqlstate})"
@@ -306,9 +285,6 @@ def add_person_command(admitted: Deployment, args: argparse.Namespace) -> int:
 
 
 def key_command(data: DataBinding, args: argparse.Namespace) -> int:
-    """`--add-key --identity-key-file PATH | --identity-key-secret SCOPE/KEY`, then, once
-    every host instance has started with the new key, `--remove-key OLD_ID` (SD-035 3.2).
-    Run as the identity that installed the tables. Prints key ids and fingerprints only."""
     from batten.umf_postgres.local.tables import (
         add_identity_key,
         retire_identity_key,
@@ -343,15 +319,12 @@ def key_command(data: DataBinding, args: argparse.Namespace) -> int:
 
 
 def workspace_secrets() -> Any:
-    """The workspace's secrets API under the operator's sign-in, imported only when used."""
     from databricks.sdk import WorkspaceClient
 
     return WorkspaceClient().secrets
 
 
 def key_store(file: Path | None, secret: str | None) -> Any:
-    """The host's secret store the signing key goes to: an owner-only file for a local
-    host, or a Databricks secret `SCOPE/KEY` for an app. None when neither is named."""
     from batten.umf_postgres.local.tables import DatabricksKeyStore, FileKeyStore
 
     if file is not None and secret is not None:
@@ -364,15 +337,13 @@ def key_store(file: Path | None, secret: str | None) -> Any:
 
 
 def grant_batch_command(data: DataBinding, login: str) -> int:
-    """Let the runtime login act as the installed batch role. Safe to repeat. The server's
-    text for a refused grant names roles, so only its SQLSTATE is shown."""
     from batten.umf_postgres.local.tables import grant_batch
 
     with connect_once(provisioning_dsn(data), autocommit=True) as db:
         try:
             role = grant_batch(db, login)
         except psycopg.OperationalError:
-            raise  # the command's own handler says the database was lost
+            raise
         except psycopg.Error as error:
             raise ValueError(
                 f"batch_grant_refused (SQLSTATE {error.sqlstate})"
@@ -398,7 +369,6 @@ def read_pinned(path: Path, expected: str) -> bytes:
 
 
 def prepared_plan(args: argparse.Namespace, data: DataBinding) -> int:
-    """`--plan` with a prepared upgrade: what approving it means. Changes nothing."""
     from batten.umf_postgres.local.tables import describe_prepared_upgrade
 
     own = {"bundle", "deployment", "login", "plan"}

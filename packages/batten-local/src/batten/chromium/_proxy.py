@@ -1,5 +1,3 @@
-"""The per-job loopback proxy: `CONNECT host:443` only, to approved hosts, to checked addresses."""
-
 from __future__ import annotations
 
 import asyncio
@@ -27,8 +25,6 @@ async def _open(
 
 
 def parse_target(text: str) -> str | None:
-    """The host of `host:443`, or None for anything else: userinfo, brackets, uppercase,
-    a trailing dot, non-ASCII, another port, or a name `host_ok` refuses."""
     host, colon, port = text.partition(":")
     if not colon or port != "443" or not text.isascii() or "@" in text:
         return None
@@ -36,10 +32,6 @@ def parse_target(text: str) -> str | None:
 
 
 class JobProxy:
-    """One job's proxy. It resolves a name once per CONNECT, requires every answer to pass
-    the policy, then connects to the checked address literal and relays bytes. Anything it
-    does not allow sets `refused` and closes; nothing says why."""
-
     def __init__(
         self,
         hosts: Sequence[str],
@@ -86,8 +78,6 @@ class JobProxy:
         return raw.decode("latin-1").split("\r\n")[:-2]
 
     def _target(self, lines: list[str]) -> tuple[str, bool]:
-        """The approved host and whether the request carried the job credential. A missing
-        credential is Chromium's first, unauthenticated attempt; a wrong one is a refusal."""
         parts = lines[0].split(" ") if lines else []
         if (
             len(parts) != 3

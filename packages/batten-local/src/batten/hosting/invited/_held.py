@@ -1,5 +1,3 @@
-"""The people a door other than the roster let in, held for one read at a time."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -11,10 +9,6 @@ from batten.contracts import Actor
 
 @dataclass(frozen=True)
 class Guest:
-    """Somebody a group admitted, as the workspace last described them. They are admitted until
-    `until`. Their entry is kept for one more window, so that a call which was just allowed
-    still finds it."""
-
     session: str
     entry: Mapping[str, Any]
     until: float
@@ -24,9 +18,6 @@ class Guest:
 
 
 class Guests:
-    """The people a group admitted, by subject. The worker reads from a thread of its own, so
-    nothing here iterates over what the host may be changing."""
-
     def __init__(self, window: float, clock: Callable[[], float]) -> None:
         self._held: dict[str, Guest] = {}
         self._window, self._clock = window, clock
@@ -40,7 +31,6 @@ class Guests:
         )
 
     def entry(self, subject: str) -> dict[str, Any] | None:
-        """The entry of somebody admitted now or up to one window ago."""
         held = self._held.get(subject)
         if held is None or held.until + self._window <= self._clock():
             return None

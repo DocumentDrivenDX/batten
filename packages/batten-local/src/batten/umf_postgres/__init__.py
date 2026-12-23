@@ -1,5 +1,3 @@
-"""Thin original-UMF transport adapter; compilation and persistence stay upstream."""
-
 from __future__ import annotations
 
 import asyncio
@@ -23,7 +21,6 @@ if TYPE_CHECKING:
 
 
 def __getattr__(name: str) -> object:
-    """Resolve generated exports only when the generated provider is selected."""
     if name in {
         "GeneratedBatchBinding",
         "GeneratedBatchExecution",
@@ -64,8 +61,6 @@ statement is refused: batch work never goes through the provider."""
 
 
 def _signable(identity: Any, local: bool) -> bool:
-    """A person statement by permanent id, with no groups: what a host may sign for a call.
-    A `local:` id only where `local`, on the local host."""
     from umf_access.unified.signed_identity import IdentityStatement
 
     from .signing import permanent_id
@@ -109,20 +104,6 @@ def table_request(
 
 
 class UmfTableProvider:
-    """The `TablePort` an application's execution holds: it only ever acts as a person.
-    The commands in `reserved`, the writes of the application's batch actor, are refused here
-    for every actor. `LocalTables.batch` and `HostedTables.batch` run them, for the host to
-    bind. A read the batch actor also uses is not reserved: here it runs as the person.
-
-    A local job's actor is of kind `batch` and names a declared person, so it acts as that
-    person. One that names nobody here, such as the application's batch actor, is refused.
-
-    `identify` says who a call is for when the host signs it (a shared installation, SD-035
-    3.3); the signed subject is then added to the call's audit frames as `subject`. Only a
-    provider made with `local`, the local host's, signs a development identity's `local:` id;
-    it learns the installation's profile when it opens, and is given `identify` then, by
-    `sign`. Every other provider refuses `sign`."""
-
     def __init__(
         self,
         factory: Callable[[], NativeBinding],
@@ -141,8 +122,6 @@ class UmfTableProvider:
         self._native: NativeBinding | None = None
 
     def sign(self, identify: Identify) -> None:
-        """On the local host's provider, sign every call from now on for whom `identify` names,
-        a development identity's `local:` id included (SD-035 3.8). Before it is prepared only."""
         if not self._local:
             raise RuntimeError("only the local host's provider is told to sign")
         if self._native is not None:

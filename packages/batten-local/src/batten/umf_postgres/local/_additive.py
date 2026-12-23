@@ -1,5 +1,3 @@
-"""Plan forward-only additions against PostgreSQL's interpretation of reviewed DDL."""
-
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -52,8 +50,6 @@ class Table:
 
 
 def _catalog(db: psycopg.Connection[Any]) -> dict[str, Table]:
-    # Both catalogs are read under the same schema name and search path so deparsed
-    # expressions, including foreign-key references, are directly comparable.
     tables = {
         name: Table({}, {}, tuple(rules), grants)
         for name, grants, *rules in db.execute("""
@@ -155,8 +151,6 @@ def _new_fields(table: str, old: Table, new: Table) -> dict[str, Column]:
     return additions
 
 
-# Replay only forms used by the install compiler, in a separate cluster with no
-# application data. Extended protocol rejects multiple statements in one entry.
 _IDENTIFIER = r'(?:"(?:[^"]|"")+"|[a-z_][a-z_0-9]*)'
 _SCHEMA = r'(?:"app_data"|app_data)'
 _TABLE = rf"{_SCHEMA}\.{_IDENTIFIER}"
@@ -177,8 +171,6 @@ def _install_statement(statement: str) -> bool:
     if not _INSTALL.match(text):
         return False
     if text.upper().startswith("CREATE TABLE"):
-        # The plan describes table definitions, rather than SELECT/LIKE copies.
-        # Quoted names and literal values are not SQL keywords.
         quoted = r"""[Ee]'(?:\\.|''|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*["]"""
         unquoted = re.sub(quoted, "", text, flags=re.DOTALL)
         return unquoted.endswith(")") and not re.search(
@@ -235,8 +227,6 @@ def _check_column(table: str, field: str, column: Column) -> None:
         _refuse(table, field, "new required field has no default")
     if any(column.special):
         _refuse(table, field, "new field uses an unsupported storage rule")
-    # PostgreSQL deparses literals with the column's type and collation. Do not
-    # copy expressions that can call a function or refer to a database object.
     literal = (
         r"(?:E?'(?:[^']|'')*'|[+-]?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false)"
     )
@@ -319,8 +309,6 @@ def _plan(
 
 
 def _rows(db: psycopg.Connection[Any], table: str, fields: list[str]) -> list[Any]:
-    # Compare the complete old projection, including the physical row version.
-    # Retaining only hashes keeps application values out of diagnostics.
     rows = db.execute(
         sql.SQL(
             "SELECT sha256(convert_to((to_jsonb(t) - %s::text[])::text, 'UTF8')), xmin::text "
@@ -338,8 +326,6 @@ def _apply(
     statements: list[sql.Composed],
     additions: dict[str, list[str]],
 ) -> None:
-    # Legacy tables belong to the database administrator. Delegate ownership only
-    # during this transaction and only for the tables receiving new fields.
     owners = {}
     grant_usage = db.execute(
         "SELECT has_schema_privilege('batten_guard_owner', 'app_data', 'USAGE')"

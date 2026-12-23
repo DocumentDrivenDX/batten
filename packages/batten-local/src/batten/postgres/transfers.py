@@ -1,10 +1,3 @@
-"""Pending transfer tokens on PostgreSQL: one that any instance of a host issued is honoured
-once, by whichever instance is asked first (CONTRACT-012).
-
-Spending a token deletes its row, in one statement and in database time, so two instances
-cannot both have it. The table holds a token's SHA-256, never the token. Rows that expired go
-when the next token is issued."""
-
 from __future__ import annotations
 
 import hashlib
@@ -77,10 +70,6 @@ __all__ = ["COMPONENT", "PostgresTransferTokens"]
 
 
 class PostgresTransferTokens:
-    """`batten.asgi.TransferTokens` over the family's connection source, for one application.
-    A database failure is `StorageError("unavailable")`, including a commit whose result is
-    unknown: the token is then not honoured. `clock` replaces the database's time in tests."""
-
     durable: ClassVar[bool] = True
 
     def __init__(

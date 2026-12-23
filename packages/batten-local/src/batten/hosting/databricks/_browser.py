@@ -1,18 +1,3 @@
-"""The headless browser on a deployed Databricks host (CONTRACT-025, ADR-019).
-
-The operator supplies a `ChromiumConfig`: the pinned `chrome-headless-shell` binary and its
-sha256, the approved sources, and the hosts that must never be rendered. The host builds the
-binding through `batten.chromium.build_browser_binding`, which scrubs the child environment
-(the app's service-principal secret is in the host's, never in the browser's), hardens the
-host process against a same-user read of its own environment, and refuses a binding whose
-strings differ from the binary's.
-
-The browser sandbox needs user namespaces or a setuid helper, which an Apps container may not
-allow (`scripts/probes/browser_probe.py` tells the operator). Running without it is a state
-the operator approves explicitly: the source's sandbox string ends `+nosandbox` and
-`allow_nosandbox` is set. The host refuses to start for one without the other, and records an
-audit frame `browser:sandbox-off:<source>` each time the binding is built."""
-
 from __future__ import annotations
 
 import asyncio
@@ -31,17 +16,11 @@ HOST_ACTOR = Actor("databricks-host", kind="service")
 
 @dataclass(frozen=True)
 class BrowserOperator:
-    """What the operator decides for the browser. `allow_nosandbox` is the explicit approval
-    to run Chromium without its own sandbox, for sources whose sandbox string says so."""
-
     chromium: ChromiumConfig
     allow_nosandbox: bool = False
 
 
 def own_hosts(environ: Mapping[str, str]) -> tuple[str, ...]:
-    """The app's own hostnames from `DATABRICKS_HOST` and `DATABRICKS_APP_URL`, for
-    `ChromiumConfig.own_hosts`. A render carries no credential, but the app must not be a way
-    to probe its own platform's login surface."""
     names = []
     for key in ("DATABRICKS_HOST", "DATABRICKS_APP_URL"):
         value = environ.get(key, "")
@@ -52,7 +31,6 @@ def own_hosts(environ: Mapping[str, str]) -> tuple[str, ...]:
 
 
 def check_browser(declared: bool, operator: BrowserOperator | None) -> None:
-    """Refuse early, before the app serves."""
     if operator is None:
         if declared:
             raise ValueError(
@@ -68,7 +46,6 @@ def check_browser(declared: bool, operator: BrowserOperator | None) -> None:
 
 
 def bound_hosts(operator: BrowserOperator | None) -> dict[str, tuple[str, ...]] | None:
-    """The hosts the operator approved per source id, for the permission draft."""
     if operator is None:
         return None
     return {name: source.hosts for name, source in operator.chromium.sources.items()}
@@ -77,8 +54,6 @@ def bound_hosts(operator: BrowserOperator | None) -> dict[str, tuple[str, ...]] 
 async def browser_binding(
     operator: BrowserOperator, capture: Observations
 ) -> BrowserBindingConfig:
-    """Build the binding off the event loop (the self-check starts Chromium), with refusal
-    alerts and the sandbox-off approval written to the audit log."""
     config = operator.chromium
     tasks: set[asyncio.Task[None]] = set()
 

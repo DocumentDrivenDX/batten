@@ -1,5 +1,3 @@
-"""`node_hook`: a Python `Hook` whose body is an operator-admitted ES module run by Node."""
-
 from __future__ import annotations
 
 import asyncio
@@ -26,16 +24,6 @@ _log = logging.getLogger("batten.nodehook")
 
 @dataclass(frozen=True)
 class NodeRun:
-    """What one hook process did, for the operator's audit or diagnosis.
-
-    `failure` names why the call failed (`exited`, `malformed`, `message_limit`,
-    `count_limit`, `unknown_capability`, `second_proceed`, `invalid_outcome`,
-    `unencodable`, `start_failed`, `cancelled`, `inputs_too_large` (the `start` message
-    is over the bound, so no process ran and the call is `invalid`), or
-    `internal:<ExceptionType>` for any other exception), or is None. `stderr` is a
-    bounded excerpt.
-    None of this is ever part of the call's outcome."""
-
     operation: str
     pid: int | None
     exit_code: int | None
@@ -48,13 +36,6 @@ Observer = Callable[[NodeRun], None]
 
 
 class NodeHook:
-    """A `Hook`: one Node process per call, reaching capabilities only through the host.
-
-    Nothing in `with_hooks`, `compose` or the hosts knows it is not a Python hook. The
-    process gets the call, never the scope; each capability message is dispatched to the
-    context bound to the call's scope. When the host's timeout cancels the call, the
-    process is killed and its directory removed."""
-
     def __init__(
         self,
         module: bytes,
@@ -89,8 +70,6 @@ class NodeHook:
             failure = "cancelled"
             raise
         except Exception as error:
-            # Anything unexpected (a capability bug, RecursionError) follows the same
-            # before/after-`proceed` rules, with the reason recorded, never a bare raise.
             failure = f"internal:{type(error).__name__}"
             return progress.failed(call)
         finally:
@@ -102,8 +81,6 @@ class NodeHook:
                 self._report(call.operation, failure, ended)
 
     def _start_fits(self, call: OperationCall) -> bool:
-        """Whether the `start` message is within the message bound. One the protocol
-        cannot encode at all is left to the usual failure rules (`unencodable`)."""
         try:
             encode(start(call), self._limits.message_bytes)
         except Oversize:
@@ -124,9 +101,7 @@ class NodeHook:
         if self._observe is not None:
             try:
                 self._observe(run)
-            except (
-                Exception
-            ) as error:  # an observer must not replace the call's outcome
+            except Exception as error:
                 _log.warning("node hook observer raised %s", type(error).__name__)
         else:
             level = logging.WARNING if failure else logging.DEBUG
@@ -144,18 +119,6 @@ def node_hook(
     observe: Observer | None = None,
     allow_ungated_network: bool = False,
 ) -> NodeHook:
-    """Admit `module` by its SHA-256 and return the hook that runs it.
-
-    The bytes are read once here and checked against `sha256`; a mismatch raises
-    ValueError, so a host built with this hook refuses to start rather than run unverified
-    code. Each call runs exactly those bytes. `node` is a path or a name on PATH (default
-    `node`); a missing Node, or one that does not deny the network to the hook (before
-    Node 25), also raises ValueError. `allow_ungated_network=True` is a local-development
-    opt-in that accepts Node 22.13 or later; egress allowlists are then NOT enforced at the
-    process boundary, and each hook built that way is logged. This function runs `node
-    --version`, so call it when the host is built, not on the event loop's hot path.
-    `observe` receives a `NodeRun` after every call (default: the `batten.nodehook`
-    logger)."""
     if SHA256.fullmatch(sha256.lower()) is None:
         raise ValueError("sha256 must be 64 hexadecimal characters")
     data = module.read_bytes()

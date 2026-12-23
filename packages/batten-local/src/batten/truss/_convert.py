@@ -1,5 +1,3 @@
-"""Truss results as Batten records, and Truss refusals as Batten errors."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -15,7 +13,6 @@ from batten.graph import (
     Revision,
 )
 
-# Truss refusal kinds as Batten (code, detail).
 REFUSALS = {
     "version_conflict": ("precondition_failed", "version"),
     "key_conflict": ("precondition_failed", "key_exists"),
@@ -36,7 +33,6 @@ def refused(value: Any) -> GraphError:
 
 
 def plain(value: Any) -> object:
-    """An exact Truss value as a Python scalar; None for what Batten does not store."""
     kind = getattr(value, "kind", None)
     if kind == "string":
         return value.text
@@ -57,18 +53,15 @@ def name(key: Sequence[Any]) -> str:
 
 
 def kind_of(identifier: str) -> str:
-    """The Batten node type name of a Truss record id."""
     return identifier.removeprefix("n-")
 
 
 def ref_of(kind: Any, key: Sequence[Any]) -> Ref:
-    """The Batten reference of a Truss node or edge type and key."""
     relationship = getattr(kind, "relationship_id", None)
     return Ref(relationship or kind_of(kind.record_id), name(key))
 
 
 def values(props: Mapping[str, object]) -> tuple[tuple[str, object], ...]:
-    # An absent property is how Truss says None.
     return tuple((n, v) for n, v in props.items() if v is not None)
 
 
@@ -91,7 +84,6 @@ def _who(asserted: Sequence[tuple[str, Any]], fallback: str) -> tuple[str, datet
 
 
 def revision(ref: Ref, found: Any) -> Revision:
-    """A Truss history revision or feed change as a Batten revision of `ref`."""
     actor, at = _who(found.actor, getattr(found, "committed_at", None) or found.at)
     return Revision(
         ref,

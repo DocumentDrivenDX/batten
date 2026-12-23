@@ -1,5 +1,3 @@
-"""What an application gives the local host."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping
@@ -39,19 +37,12 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class LocalInvitations:
-    """The local stand-in of the operator's `access.invitations`, off unless an application
-    gives it. `allowance` takes the same form. `grants` names, for each operation, the roles an
-    admission gives that may call it, as a release's grants do: the local host has none."""
-
     allowance: Mapping[str, object]
     grants: Mapping[str, Collection[str]]
 
 
 @dataclass(frozen=True)
 class LocalApplication:
-    """What an application gives the local host. `roles` are the roles `people` entries may
-    name. `invitations` allows people to be invited (SD-034); without it nobody is."""
-
     listing: AppListing
     artifact: ArtifactRef
     model: Path

@@ -1,5 +1,3 @@
-"""Typed reads of a capability message's `args`; a wrong shape is `invalid_request`."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -55,7 +53,6 @@ def flag(args: Args, name: str) -> bool:
 
 
 def strings(args: Args, name: str) -> dict[str, str] | None:
-    """An optional object whose values are all strings (query or headers)."""
     value = args.get(name)
     if value is None:
         return None

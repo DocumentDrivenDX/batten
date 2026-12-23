@@ -1,5 +1,3 @@
-"""Declarations shared by the connection source and the migration runner."""
-
 from __future__ import annotations
 
 import hashlib
@@ -19,10 +17,6 @@ PLATFORM_TABLE = "store_platform_extensions"
 
 
 class StoreUnavailable(Exception):
-    """The store could not complete a call. Never carries native text. `ambiguous` is true
-    only when the failure came while COMMIT was in flight, so the effect is unknown. `code`
-    says why no connection could be made, when that is known."""
-
     def __init__(
         self, ambiguous: bool = False, code: str = "database_unavailable"
     ) -> None:
@@ -33,23 +27,23 @@ class StoreUnavailable(Exception):
 @dataclass(frozen=True)
 class Grant:
     table: str
-    privileges: tuple[str, ...]  # to <schema>_runtime only
+    privileges: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class Migration:
     version: int
-    statements: tuple[str, ...]  # placeholders {schema}, and {vector_schema} if needed
+    statements: tuple[str, ...]
     grants: tuple[Grant, ...]
-    additive: bool  # old code may run against this version
-    append_only: tuple[str, ...] = ()  # tables that get the refuse-change triggers
+    additive: bool
+    append_only: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Component:
     name: str
     migrations: tuple[Migration, ...]
-    extensions: tuple[str, ...] = ()  # e.g. ("vector",)
+    extensions: tuple[str, ...] = ()
 
 
 def check_schema(schema: str) -> str:
@@ -104,6 +98,4 @@ def owner_role(schema: str) -> str:
 
 
 def raw(text: str) -> sql.SQL:
-    """SQL assembled from validated names and a component's own statements, never from a
-    caller's values."""
     return sql.SQL(cast("LiteralString", text))

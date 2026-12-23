@@ -1,14 +1,3 @@
-"""`batten-databricks platform`: plan, apply and recover platform assets from the operator's
-workstation.
-
-The deployer identity is the operator's own Databricks profile and PostgreSQL login, never
-the application's service principal. Apply needs the plan hash the operator approved and the
-kinds of change it permits (`initialize` is its own kind), so a changed workspace between
-`plan` and `apply` is `deployment_stale`. Audit frames go to standard output as JSON lines.
-
-Environment: `BATTEN_PLATFORM_DATABASE_URL` (the deployer's login), `BATTEN_PLATFORM_KEY`
-(the receipt key, base64url), `DATABRICKS_HOST`, `DATABRICKS_CONFIG_PROFILE`."""
-
 from __future__ import annotations
 
 import argparse
@@ -46,8 +35,6 @@ Admit = Callable[[Path, Path], Deployment]
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A redirect would carry the bearer token to another host; refuse it."""
-
     def redirect_request(self, *args: object, **kwargs: object) -> None:
         return None
 
@@ -74,7 +61,6 @@ def arguments(argv: list[str]) -> argparse.Namespace:
 def operator_from(
     path: Path, key: bytes, sources: Mapping[str, bytes], rest: Rest, profile: str
 ) -> PlatformOperator:
-    """The operator file: `binding` (the typed fields), `externals` and `releases`."""
     doc = json.loads(path.read_text())
     given = doc["binding"]
     binding = Binding(
@@ -103,14 +89,11 @@ def operator_from(
 
 
 def read_sources(directory: Path, manifest: Manifest) -> dict[str, bytes]:
-    """The declared source files, by inventory id, from `directory`."""
     ids = {s.id for p in manifest.packages for s in p.sources}
     return {name: (directory / name).read_bytes() for name in sorted(ids)}
 
 
 def rest_over_cli(host: str, profile: str) -> Rest:
-    """HTTPS to the workspace with a token from the operator's own CLI login. Redirects are
-    refused, so the token only ever goes to the configured host (as `_workspace_me` does)."""
     if not host.startswith("https://"):
         raise ValueError("DATABRICKS_HOST must be an https URL")
 

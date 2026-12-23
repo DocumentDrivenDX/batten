@@ -1,6 +1,3 @@
-"""Service binding revisions on PostgreSQL: immutable in the database, one active revision per
-requirement revision, and an append-only log of who activated or retired what."""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -73,10 +70,6 @@ def _q(template: str, schema: str) -> sql.Composed:
 
 
 class PostgresBindingStore:
-    """`services.Store` over the family's connection source. Every call is one
-    transaction, every write is idempotent by value, and a database failure (including an
-    ambiguous commit) is `store_unavailable`: nothing is cached, nothing replayed."""
-
     durable: ClassVar[bool] = True
 
     def __init__(self, source: ConnectionSource, scope: str) -> None:

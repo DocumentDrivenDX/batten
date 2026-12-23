@@ -1,5 +1,3 @@
-"""The person the Databricks Apps proxy forwards, resolved against the roster."""
-
 from __future__ import annotations
 
 import hmac
@@ -19,14 +17,10 @@ def clean(value: str, limit: int = MAX_HEADER_BYTES) -> bool:
 
 
 class ForwardedPeople:
-    """Resolves the forwarded person against the roster, and says why when it cannot."""
-
     def __init__(self, people: Mapping[str, Mapping[str, object]]) -> None:
         self.people = people
 
     def identify(self, request: Request) -> Actor | str:
-        """The actor, or the reason class for refusing: `absent`, `ambiguous`, `malformed`,
-        `unknown` or `mismatch`. The reason never carries a header value."""
         emails = request.headers.getlist("x-forwarded-email")
         subjects = request.headers.getlist("x-forwarded-user")
         if not emails and not subjects:

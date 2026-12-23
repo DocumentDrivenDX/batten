@@ -1,9 +1,3 @@
-"""The application's batch identity, limited to the table commands it declares.
-
-UMF keeps two registries of subject to native role, one for people and one for batches, and
-leaves both for the host to fill. The batch registry holds one entry here, and only when the
-application declares batch commands or entitlements."""
-
 from __future__ import annotations
 
 import json
@@ -18,10 +12,6 @@ from .entitlement_rows import APPLICATION, batch_subjects
 
 
 class UmfBatchTables:
-    """`BatchTablePort`: the declared commands, as the batch role. It checks no caller, live
-    call or grant, so only host composition may hold it (`BatchTablesBindingConfig`), never an
-    application's execution. The tables bind it when they open and unbind it when they close."""
-
     def __init__(self, declared: BatchDeclaration | None):
         self._declared = declared
         self._native: NativeBinding | None = None
@@ -29,7 +19,6 @@ class UmfBatchTables:
         self._operations = declared.operations if declared else frozenset[str]()
 
     def bind(self, native: NativeBinding | None, identity: Any = None) -> None:
-        """`identity` is the batch identity the host signs on a shared installation."""
         self._native, self._identity = native, identity
 
     @property
@@ -38,13 +27,9 @@ class UmfBatchTables:
 
     @property
     def writes(self) -> frozenset[str]:
-        """What a person may never run. A declared read stays theirs, under their own rows."""
         return self._declared.writes if self._declared else frozenset()
 
     def registry(self, metadata: Mapping[str, Any], entitled: bool) -> dict[str, str]:
-        """The installed application's one batch registry, for these commands and for
-        entitlement rows (`entitled`); empty when it declares neither. Refuses a command the
-        model does not declare, or declares as the other kind."""
         if self._declared is not None:
             self._check(self._declared, metadata["bundle"])
         return batch_subjects(metadata, entitled or self._declared is not None)

@@ -1,5 +1,3 @@
-"""A Starlette route that matches one path exactly, without Mount's slash redirect."""
-
 from __future__ import annotations
 
 from starlette.routing import BaseRoute, Match
@@ -7,7 +5,6 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 
 def route_path(scope: Scope) -> str:
-    """Return the path below root_path, stripping only at a path boundary."""
     path = str(scope.get("path", ""))
     root_path = str(scope.get("root_path", ""))
     if not root_path:
@@ -20,8 +17,6 @@ def route_path(scope: Scope) -> str:
 
 
 class _ExactRoute(BaseRoute):
-    """Match one path; Starlette redirects its trailing-slash variant to this path."""
-
     def __init__(self, path: str, app: ASGIApp) -> None:
         self.path = path
         self.app = app

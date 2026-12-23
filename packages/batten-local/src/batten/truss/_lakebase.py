@@ -1,11 +1,3 @@
-"""Lakebase's platform grantees, which an operator may tolerate in a Truss install.
-
-Three event triggers Lakebase owns (`public.grant_usage_on_new_schema`,
-`public.grant_select_on_new_objects`, `public.grant_all_on_new_sequences`) grant on every new
-schema, table and sequence to four roles, so Truss's install refuses with `third_party_grant`.
-Truss's `tolerated_grantees` policy admits roles the operator names. This module derives the
-four from the database being installed into; nothing here takes a role name from a caller."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -35,16 +27,12 @@ HINT = (
 
 @dataclass(frozen=True)
 class GraphInstall:
-    """What `provision_graph` did: the Truss installation and the roles it tolerated."""
-
     installation_id: str
     tolerated_grantees: tuple[str, ...] = ()
     reason: str | None = None
 
 
 def lakebase_grantees(connection: Any) -> tuple[str, ...]:
-    """The four platform roles of the connected database, each verified to exist. Refuses
-    (ValueError) when any is missing, as on a database that is not Lakebase's."""
     row = connection.execute(
         "SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()"
     ).fetchone()

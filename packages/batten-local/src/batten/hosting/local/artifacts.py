@@ -1,6 +1,3 @@
-"""What the optional deployment hosts share with the local host: the admission of a prepared
-release, the observation log and the server that ends its streams as it stops."""
-
 from io import BytesIO
 
 from ._app_cli import _prepared
