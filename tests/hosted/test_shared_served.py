@@ -92,6 +92,10 @@ async def started(
     return deployment, lambda: create_app(deployment, connection, **settings)
 
 
+def rows_of(answer: Any) -> list[str]:
+    return [row["note_id"] for row in answer["table"]["rows"]]
+
+
 def rows(answer: Any) -> list[str]:
     assert answer.status_code == 200, answer.text
     return [row["note_id"] for row in answer.json()["result"]["rows"]]
@@ -194,7 +198,7 @@ async def test_a_job_signs_batch_work_and_nobody_else(
             every = await tables.batch.execute(
                 "list_notes", {}, key=None, mutation=False
             )
-            assert [r["note_id"] for r in every["table"]["rows"]] == ["j1"]
+            assert rows_of(every) == ["j1"]
             person = await tables.provider.execute(
                 Actor(ANA, session=SUBJECTS[ANA]),
                 "list_notes",
