@@ -12,7 +12,7 @@ yet, so both refuse to start an application that declares `executables`. Only Py
 
 **Not planned for hosts.**
 [SD-037](../../02-design/solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md) rules that a
-host starts no program of another language, so no host is to build a binding. Whether these
+host starts no interpreter of another language, so no host is to build a binding. Whether these
 modules are removed or kept as unbound library code is open.
 
 ## Declare

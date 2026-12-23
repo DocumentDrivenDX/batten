@@ -216,13 +216,14 @@ or re-admit a database-managed store. The current Batten also refuses the
 older bundle after a schema upgrade. To return to the earlier schema, restore
 a pre-upgrade backup.
 
-Bundled worker execution is limited to this explicitly trusted local profile.
+Bundled worker execution is limited to this explicitly trusted local profile and, as
+transitional code under SD-037, the Databricks host's prepared worker.
 
 ### Hooks and capabilities in a bundled app
 
 **Transitional.** SD-037 removes bundled hook modules and withdraws SD-007. This section
 describes the local host's code until it is removed. Bundled `.mjs` hooks run on the
-local host only and will not be admitted anywhere else.
+local host and will not be admitted anywhere else.
 
 A prepared inventory may also carry TypeScript hook modules (SD-007), one per
 operation as `hooks/<operation>.mjs`, and `capabilities.json`, the capability

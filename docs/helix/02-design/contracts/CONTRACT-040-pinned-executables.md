@@ -38,7 +38,7 @@ approval shape); CONTRACT-027 (ledger key); CONTRACT-029 (network goes through e
 
 **Not planned for hosts.**
 [SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md) rules
-that a Batten host is one Python process and starts no program of another language. No host
+that a Batten host is one Python process and starts no interpreter of another language. No host
 builds a binding for this capability and none is to be built, on the local host or on
 Databricks. The rest of this contract describes the modules that ship. Whether they are
 removed or kept as unbound library code is open in SD-037.

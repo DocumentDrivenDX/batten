@@ -16,7 +16,7 @@ ddx:
 
 # ADR-019: The headless browser runs where Batten runs, and request limiting is the boundary
 
-**Status**: Superseded for hosts by
+**Status**: Superseded by
 [SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md), which bars headless
 Chromium from hosts: no host starts a browser process. The provider this record designs
 (`batten.chromium`) ships and is to be removed from hosts. How an application gets a rendered

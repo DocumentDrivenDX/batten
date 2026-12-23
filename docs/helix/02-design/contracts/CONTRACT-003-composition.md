@@ -124,7 +124,9 @@ Effects still require declared operations and scoped host services.
 
 Hooks are Python and run in the host's process
 ([SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)). A host MUST NOT run a
-TypeScript or JavaScript hook, and MUST NOT start an interpreter of another language.
+TypeScript or JavaScript hook, and MUST NOT start an interpreter of another language,
+except for the transitional code that SD-037 section 4 lists, which ships until the
+Node-free path replaces it.
 TypeScript is for controls that run in the browser. The local host's `batten.nodehook` is
 transitional code that SD-037 removes.
 

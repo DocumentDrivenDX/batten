@@ -91,7 +91,8 @@ here. An outside rendering service reached through egress is the option the repo
   the Node-free path exists. No newer Batten is deployed for it in the meantime.
 - **Transitional code.** The prepared worker classes, the four `umf.app.*-postgres`
   profiles, `batten.nodehook`, bundled `.mjs` hooks and `--allow-ungated-network` still
-  ship and still run on the local host. They get fixes only, no new features, and they
+  ship and still run on the local host, and the prepared worker also runs on the
+  Databricks host. They get fixes only, no new features, and they
   are removed when the Node-free path serves a studio document.
 - **SD-007 is withdrawn whole,** slice 1 included.
 
