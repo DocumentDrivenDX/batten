@@ -1,5 +1,3 @@
-"""Shared provider resource reservations, released idempotently across workers."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass

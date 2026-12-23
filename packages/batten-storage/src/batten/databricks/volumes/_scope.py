@@ -1,5 +1,3 @@
-"""One attempt's authority, deadline, effect and safe metrics, and the bounded native call."""
-
 from __future__ import annotations
 
 import asyncio
@@ -23,7 +21,7 @@ MUTATING = frozenset({"PUT", "POST", "DELETE"})
 @dataclass
 class Attempt:
     effect: str = "none"
-    changed: bool = False  # a native change was confirmed
+    changed: bool = False
     features: frozenset[str] = frozenset()
     started: float = field(default_factory=time.monotonic)
     deadline: float = 0.0
@@ -63,8 +61,6 @@ def translate(error: BaseException, effect: str) -> StorageError:
 
 
 class Scope:
-    """What one bound store may do: authorize, capture, call native, never leak native text."""
-
     def __init__(
         self,
         authority: Authority,
@@ -154,8 +150,6 @@ class Scope:
     async def session(
         self, operation: str, key: str, features: frozenset[str] = frozenset()
     ) -> AsyncGenerator[Attempt]:
-        """Like `run` for work the caller consumes piece by piece (a read stream): authority
-        first, one audit frame at the end, and each native call bounded by `renew`."""
         attempt = Attempt(features=features)
         attempt.renew(self.timeout)
         token, incident = CURRENT.set(attempt), uuid.uuid4().hex
@@ -181,8 +175,6 @@ class Scope:
             CURRENT.reset(token)
 
     async def _complete(self, operation: str, attempt: Attempt, incident: str) -> None:
-        """Record success. Until that returns, a confirmed change counts as unknown, so a
-        failed record, a timeout or a cancellation never says that nothing happened."""
         attempt.effect = "unknown" if attempt.changed else "none"
         try:
             await self.capture(operation, "complete", "none", incident)
@@ -206,10 +198,6 @@ class Scope:
         headers: Mapping[str, str] | None = None,
         body: bytes | None = None,
     ) -> FilesResponse:
-        """One native request, bounded by the attempt's deadline and the transfer semaphore.
-
-        The semaphore is held until the worker thread returns, so cancelling the awaiting task
-        cannot exceed the bound. A started mutation is `unknown` until a definitive answer."""
         attempt = CURRENT.get()
         if attempt is None:
             raise StorageError("io_failure")

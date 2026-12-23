@@ -1,5 +1,3 @@
-"""Public host ports; executable trust is supplied by composition, never app data."""
-
 from __future__ import annotations
 
 from collections.abc import AsyncIterable, AsyncIterator, Mapping, Sequence
@@ -112,8 +110,6 @@ class ObjectStore(Protocol):
 
 
 class StorageProvider(Protocol):
-    """What a host binds for one resource: a profile, a readiness step and per-scope stores."""
-
     @property
     def profile(self) -> ProviderProfile: ...
     async def prepare(self) -> None: ...

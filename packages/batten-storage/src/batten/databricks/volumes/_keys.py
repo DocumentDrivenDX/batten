@@ -1,5 +1,3 @@
-"""Object key to native path: percent-encode once, never decode, refuse every alias."""
-
 from __future__ import annotations
 
 import re
@@ -13,7 +11,6 @@ _FORBIDDEN = re.compile(r"[\x00-\x1f\x7f\\]")
 
 
 def check_root(root: str) -> str:
-    """A volume root: `/Volumes/<catalog>/<schema>/<volume>[/dir...]`, no dot segments."""
     parts = root.split("/")[1:]
     if (
         not ROOT.fullmatch(root)
@@ -25,7 +22,6 @@ def check_root(root: str) -> str:
 
 
 def segments(key: str, limits: Limits) -> list[str]:
-    """The key's segments, or `invalid_key`. Nothing here depends on the native service."""
     try:
         size = len(key.encode())
     except UnicodeError:
@@ -52,13 +48,11 @@ def file_path(root: str, key: str, limits: Limits) -> str:
 
 
 def directory_path(root: str, prefix: str, limits: Limits) -> str:
-    """`prefix` is empty or a valid key plus `/`."""
     if prefix and not prefix.endswith("/"):
         raise StorageError("invalid_key")
     return "directories" + encode(root, segments(prefix[:-1], limits) if prefix else [])
 
 
 def parent(path: str) -> str | None:
-    """The `directories/...` path of a file path's parent, below the root only."""
     head, _, _ = path.rpartition("/")
     return "directories" + head.removeprefix("files") if head else None

@@ -1,5 +1,3 @@
-"""Per-invocation authority, deadlines and safe outcome capture."""
-
 from __future__ import annotations
 
 import asyncio
