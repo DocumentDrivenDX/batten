@@ -14,158 +14,176 @@ ddx:
       kind: informed_by
     - id: CONTRACT-035
       kind: informed_by
+    - id: CONTRACT-037
+      kind: informed_by
+    - id: CONTRACT-039
+      kind: informed_by
 ---
 
 # SD-025: Undoing an action's run
 
 **Status**: Proposed. Nothing in it is built. It extends the action receipts of profile `/2`
-(SD-006).
+(SD-006), and depends on the row capture in SD-029, section 3 (proposed in
+[#172](https://github.com/DocumentDrivenDX/batten/pull/172)).
 
 ## 1. Why
 
-A prepared worker's action runs in one transaction and leaves a receipt in
-`batten_guard.receipts`. The receipt is keyed by the caller's key and `issued_at`, and holds the
-outcome, the number of effects and the staged messages. It's enough to replay or look up a run.
-It isn't enough to take one back: it doesn't say which rows the run changed, or how they were
-before.
+An action's receipt (`batten_guard.receipts`) says what a run returned. It does not say which rows
+the run changed, so nothing can take the run back.
 
-The first consumer is UX Builder Studio. The people using an app it builds get **Undo** on the
-confirmation of an action, for ten minutes. That covers adding, changing and removing rows, in
-one step or many, bringing a file in, and an AI step filling fields. The studio does it in its
-own server today:
-
-- a recording store notes each row's before-image on first touch, and its after-image once the
-  run commits;
-- undo checks every row still equals its after-image, and refuses `UNDO_STALE` if not. It then
-  restores the rows newest first, in one transaction, as the same person, audited as `undo`. A
-  row with no before-image is removed, one with no after-image is inserted, and the rest are
-  updated;
-- a run that sent messages or called another service offers no undo;
-- an undo is kept per app, data (draft or live), person and release, and used once.
-
-The studio is moving its records and its apps' records onto Batten, including its deployed copy
-on Databricks Apps, where they run on a Batten host in the same App. There, the action runs in
-the worker's transaction, and only the host can see what it changed.
+The first consumer is UX Builder Studio. The people using an app it builds get **Undo** on an
+action's confirmation for ten minutes, for any action that changed only the app's own rows. The
+studio does this in its own server today. It is moving its apps' records onto Batten, where only the
+host sees what an action changed.
 
 ## 2. What does not change
 
-- An action still runs in one `SERIALIZABLE` transaction under the action lock, and replay,
-  `lookup` and `issued_at` work as now.
-- A receipt is still written for every applied or rejected run, and pruned at the retention
-  horizon.
+- An action still runs in one `SERIALIZABLE` transaction under the action lock. Replay, `lookup` and
+  `issued_at` work as now.
+- A receipt is still written for every applied or rejected run, and carries no row values.
 - Profile `/1` workers are untouched.
 
 ## 3. Design
 
 ### 3.1 Declaring it
 
-A release opts in with `undo` in `capabilities.json`:
+A release opts in, in `capabilities.json`:
 
 ```json
-"undo": {"operations": "*", "window_seconds": 600}
+"undo": {"operations": ["add-note", "close-tasks"], "window_seconds": 600}
 ```
 
-- `operations` is `"*"` or a list of operation ids.
-- `window_seconds` is at most the operator's ceiling, `BATTEN_UNDO_SECONDS` (default 600, at
-  most 3,600).
+`operations` is a list, or `"*"` for every action. `window_seconds` is at most the operator's ceiling,
+`BATTEN_UNDO_SECONDS` (600 by default, at most 3,600).
 
-The Databricks host admits it beside `audit`, `entitlements` and `resources`.
+### 3.2 What a run keeps
 
-### 3.2 What the receipt keeps
+When an undoable action applies, the host keeps the capture's images in a table of their own,
+`batten_guard.undo_images`, in the same transaction: for each changed row, its record and key, `before`
+(absent when the run inserted it) and the row version (`xmin`) the run left (absent when it deleted
+the row). It does not keep `after`; the row version stands for it. The run's subject, its operation, the
+tables digest and the end of the window are kept once.
 
-When an undoable operation applies, the worker's transaction also records a **change set** on
-its receipt:
+Nothing is kept, and the outcome says `undo: null`, when the run:
 
-- each row it touched, once, in the order first touched: table, key, `before` (or null) and
-  `after` (or null), each as the database keeps it (`to_jsonb` of the row);
-- the release's table digest (SD-024's `tables_digest`, or the local pin's);
-- `undo_until`, the commit time plus the window.
+- staged a message;
+- was stepped (`on_limit: step`), since its work spans calls;
+- changed more than 256 rows, or its images pass 1 MiB;
+- was a batch or service actor's;
+- belongs to an operation with a hook (see slice 3).
 
-Rows whose before and after are equal are left out. No change set is kept when:
+Otherwise the outcome says `undo: {until}`. The handle is the run's own key.
 
-- the run staged a message (SD-006's outbox), or a hook used any capability that reaches
-  outside the database (egress, notify, model, browser, storage writes, jobs). The call's scope
-  already records each use;
-- the run was stepped (`on_limit: step`), since its work spans calls;
-- it touched more than 256 rows, or the change set exceeds 1 MiB;
-- the actor is a batch actor.
-
-The outcome says whether undo is available, with `undo: {until}` or `undo: null`. The handle is
-the run's own key. There's no separate token, because only the run's own subject may use it.
+**Who can read an image.** Nobody. Images hold whole rows, including fields the caller may not see,
+because a restore must put those back too. No operation, receipt, replay, log or audit frame returns
+one, and `undo` answers with a count. They can be read only with the host's database roles and by the
+operator, who can read the tables themselves.
 
 ### 3.3 The undo operation
 
-`undo` is a reserved operation name, like `snapshot`. A call carries its own key and `issued_at`
-and `inputs: {receipt: <key of the run>}`. In one transaction under the action lock, the host:
+`undo` is a reserved operation, like `snapshot`. It has its own key and `issued_at`, and the inputs
+`{receipt: <key of the run>}`. In one transaction under the action lock, the host:
 
-1. finds the receipt and its change set. It must be the caller's subject, within `undo_until`,
-   with the same table digest, and not already undone. Otherwise it's `undo_unavailable`;
-2. checks that the caller may still call the original operation now, with current roles and
-   entitlements (CONTRACT-035). Otherwise it's `permission_denied`;
-3. checks every row still equals its `after`, or is still absent. Otherwise it's `undo_stale`;
-4. restores the rows newest first: delete where `before` is null, insert `before` where `after`
-   is null, otherwise update to `before`. A constraint the restore breaks (say someone has since
-   taken a unique value) rolls everything back as `undo_stale`;
-5. applies the usual write limits, marks the run's receipt `undone_by: <undo key>`, and writes
-   the undo's own receipt, which can be replayed like any other.
+1. finds the run. It must be the caller's, inside its window, with the same tables digest, and not
+   already undone. Otherwise `undo_unavailable`;
+2. checks that the caller may still call the original operation, with today's roles and entitlements
+   (CONTRACT-035). Otherwise `permission_denied`;
+3. restores the rows, newest first, each with **one checked statement**:
+   - an inserted row: `DELETE ... WHERE key = ? AND xmin = ?`;
+   - a changed row: `UPDATE ... SET <declared fields> WHERE key = ? AND xmin = ?`;
+   - a deleted row: `INSERT` of `before`, which fails if the key is taken.
 
-The undo runs as the runner role, under the same row policies as the run. Provisioning grants
-the runner the inverse privileges (insert where an undoable action deletes, delete where it
-inserts) only on the tables of undoable operations. An undo stages no messages and is not itself
-undoable.
+   A statement that does not change exactly one row, or breaks a constraint, rolls everything back as
+   `undo_stale`;
+4. applies the usual size limits, records the run as undone and writes the undo's own receipt.
 
-### 3.4 Keeping and removing
+An undo stages no messages, runs no hook and cannot be undone. "Undone" is a row in a table keyed by
+the run, not a change to its receipt: the runner role may only insert and select receipts.
 
-A change set holds copies of application rows, including rows the run deleted. So it lives only
-for its window: a sweep sets it to null once `undo_until` has passed. The receipt itself stays
-until the retention horizon, as now. Re-admission that changes tables, and SD-014's migrations,
-clear every change set. SD-015's destroy removes them with the receipts.
+**Why the row version.** Any later write changes it, even one that puts back the same values, and that
+is still someone else's change. It costs one thing: after runs A and B change the same row, undoing B
+writes the row again, so A can no longer be undone.
 
-### 3.5 Refusals and audit
+### 3.4 Privileges
+
+No new privilege on application tables is needed. The runner role of a `/2` worker already holds
+`INSERT`, `UPDATE` and `DELETE` on every table in `app_data` (`AppWorkerPostgres._grant_mutations`). What
+bounds a write is the host, which builds each statement from the declaration, and here also from an
+image it wrote itself. A caller names only a run. So an undo can put back what one run of theirs changed, and
+nothing else. The runner needs insert, select and delete on the two new tables.
+
+### 3.5 Person-only operations, agents and tools
+
+- **Person-only operations** (CONTRACT-037). `undo` refuses a run of one with `person_only`. A second
+  reserved operation, `undo-in-person`, takes the same inputs and is itself person-only, so the host's
+  gate asks for a passkey assertion bound to that receipt before anything runs. Two names are needed
+  because the gate reads the flag from the operation, before the run is looked up. No shipped host reads
+  `person_only` or mounts the presence routes yet, so until one does, such a run is not undoable.
+- **Agents and MCP.** Neither an agent's tools nor an MCP catalog may name `undo` or `undo-in-person`.
+  Admission refuses them, as it refuses a person-only operation today, and `undo` refuses a delegated
+  actor. The person can still undo, from the page, what an agent did for them.
+- **What this does not stop.** On the Databricks host, a program holding the person's own token looks
+  like the person. It could call `undo`, and take back that person's recent runs, except person-only
+  ones. It could already call every other operation the person can.
+
+### 3.6 Keeping and removing
+
+The window is checked on every undo, so an expired image is never used. The host deletes expired images in
+each action's transaction and when it starts. An app that nobody uses keeps its last ones until then, or
+until the operator's prune command. Re-admission that changes tables, a restore from a backup and the
+removal of a row's history on request (SD-029, section 4.5) clear them too.
+
+### 3.7 Refusals and audit
 
 | Code | When |
 | --- | --- |
-| `undo_unavailable` | no change set: not undoable, not found, another subject's, past its window, already undone, or the tables changed |
-| `undo_stale` | a row changed since the run, or the restore breaks a constraint |
+| `undo_unavailable` | not undoable, not found, another person's, past its window, already undone, or the tables changed |
+| `undo_stale` | a row changed since, or the restore breaks a constraint |
 | `permission_denied` | the caller may no longer call the original operation |
+| `person_only` | the run was of a person-only operation, or the caller is delegated |
 
-Another subject's receipt gets `undo_unavailable`, so nobody learns that a key exists. The audit
-records action `undo` with the original operation, the hash of its key, the number of rows and
-the outcome. It never records row values.
+Another person's run gives `undo_unavailable`, so nobody learns that a key exists. The audit records the
+original operation, the hash of its key, the number of rows and the outcome, never values.
 
-## 4. What it doesn't do
+## 4. What it does not do
 
-- Take back a message, a call to another service, or anything else outside the database.
-- Undo someone else's run, such as an administrator undoing a person's change.
-- Keep a history, redo, or undo past the window.
-- Undo a job's run, or a stepped run.
+- Take back a message, a call to another service, or anything outside the database.
+- Undo another person's run, a job's run or a stepped run.
+- Redo, or undo past the window. History is SD-029.
 
 ## 5. Alternatives considered
 
-- **Each application keeps its own history table.** Every application would redo it, and its row
-  rules would have to hide each entry from everyone but its author.
-- **Compensating actions the application declares**, one inverse per action. Selector effects
-  and AI-filled fields have no clean inverse, and a wrong inverse silently corrupts data.
-- **Audit triggers on every table.** They keep history forever, cost every write, and still need
-  the same staleness check.
-- **A token kept in the host's memory**, as the studio does now. It's lost on restart, and with
-  several instances only one of them knows it.
+- **Compensating actions the application declares.** Selector effects and fields an AI step filled have no
+  clean inverse, and a wrong one silently corrupts data.
+- **Undo from the history table.** History keeps only declared fields, so it cannot restore a row, and it
+  is off for most records.
+- **Restore as the schema owner.** The runtime login cannot act as the owner, and should not start to.
+- **Each application keeps its own images.** Every app would redo it, and they would count toward the
+  1,000 rows and 4 MiB a prepared store may hold.
 
 ## 6. Slices
 
-1. Change sets in receipts and the `undo` operation on the local bundled host. Tests: an undone
-   create, change and delete leave the rows as before; a row changed by someone else is
-   `undo_stale` and nothing changes; another person, a second undo and an expired window are
-   `undo_unavailable`; a run that staged a message keeps no change set; no row value appears in
-   audit.
-2. The Databricks hosted worker, the inverse grants at provisioning, and the sweep.
-3. Hooks: a run through a hook is undoable only when its scope recorded no outward capability
-   use.
+SD-029's slice 1 (the capture) comes first.
+
+1. **`undo` on the local host.** Tests: undoing a create, a change, a delete and a selector effect leaves
+   the rows as they were, unlisted fields included; a later write, even with the same values, is
+   `undo_stale` and changes nothing; another person, a second undo and an expired window are
+   `undo_unavailable`; a revoked role is `permission_denied`; a tool or catalog naming `undo` is refused;
+   no image appears in an outcome, receipt, log or audit frame.
+2. **The Databricks host.** An installed store needs the new tables added with the owner's login. SD-024
+   covers only unchanged tables, so this waits for that step to be designed.
+3. **Operations with a hook.** A hook can call another service after the action has committed, so the host
+   must decide when the hook ends, and drop the images if it reached outside the database.
+4. **`undo-in-person`**, once a host serves presence.
 
 ## 7. Open questions
 
-1. Should the staleness check also compare the row version (`xmin`), so a same-value write by
-   someone else also counts as a change?
-2. Should UMF's action protocol name undo, so the worker itself can declare an action not
-   undoable?
-3. Should a person with a declared role be able to undo another person's run within the window?
+1. **Is undo a Batten host feature or a UMF one?** Recommended: Batten's, since it needs the host's view of
+   the rows. Ask UMF whether its action protocol should let an action declare itself not undoable; the
+   release's `operations` list does that until then.
+2. **Compare the row version, or the values?** Recommended: the row version. It is stricter and keeps fewer
+   copies of rows. The cost is in section 3.3.
+3. **May a role undo another person's run?** Recommended: no. It needs its own rules for who, and for telling
+   the person.
+4. **Is the bearer-token limit in section 3.5 acceptable?** Recommended: yes. It gives a token holder nothing
+   beyond the person's own recent changes, and person-only acts are excluded.
