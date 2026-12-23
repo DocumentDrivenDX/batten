@@ -4,6 +4,14 @@
 development lock, and writes `<profile>.json` and its hash-checked install file
 `<profile>.txt`. `check` resolves again and fails when the result, the install
 file, or the decision record differs from what is committed.
+
+The host's start check (`batten.hosting.databricks._lock.differences`) compares
+names and versions only; `pip` and `setuptools` are tooling entries that may be
+absent. Wheel hashes are checked only when the install file is installed, where
+every line carries a hash, so pip runs with hash checking. That leaves open a
+distribution already installed at the locked version, which pip does not hash, and
+a same-version distribution placed by other means with no `direct_url.json`
+(ADR-023, decision 5).
 """
 
 from __future__ import annotations
@@ -39,6 +47,7 @@ OWN = {
 LINUX = {f"linux-x86_64-py{PYTHON}": "x86_64-manylinux_2_34"}
 MACOS = {f"darwin-arm64-py{PYTHON}": "aarch64-apple-darwin"}
 HOOKS = {"typing-extensions": ("typing_extensions",)}
+TOOLING = {"pip": "24.0", "setuptools": "79.0.1"}
 PLATFORMS = {
     "linux-x86_64": [
         *(f"manylinux_2_{minor}_x86_64" for minor in range(34, 4, -1)),
@@ -96,7 +105,8 @@ def requirements_in(profile: Profile) -> str:
     local = str(ROOT / OWN["novirhyza-batten-local"])
     if profile.extras:
         local += f"[{','.join(profile.extras)}]"
-    return "\n".join([*own, local, *roots(profile)[1:]]) + "\n"
+    tooling = [f"{name}=={version}" for name, version in TOOLING.items()]
+    return "\n".join([*own, local, *roots(profile)[1:], *tooling]) + "\n"
 
 
 def parse_compiled(text: str) -> dict[str, dict[str, Any]]:
@@ -229,6 +239,7 @@ def merge(
     profile: Profile,
     compiled: dict[str, str],
     wheels: Wheels | None = None,
+    decision: str = DECISION,
 ) -> dict[str, Any]:
     entries: dict[tuple[str, str], dict[str, Any]] = {}
     for where, text in compiled.items():
@@ -247,10 +258,12 @@ def merge(
         record = {**entry, "hashes": sorted(entry["hashes"])}
         if key[0] in HOOKS:
             record["hooks"] = list(HOOKS[key[0]])
+        if key[0] in TOOLING:
+            record["tooling"] = True
         distributions.append(record)
     return {
         "profile": name,
-        "decision": DECISION,
+        "decision": decision,
         "python": PYTHON,
         "excludeNewer": EXCLUDE_NEWER,
         "roots": roots(profile),
@@ -260,14 +273,14 @@ def merge(
     }
 
 
-def resolve(name: str, profile: Profile) -> dict[str, Any]:
+def resolve(name: str, profile: Profile, decision: str = DECISION) -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as work:
         constraints = development_pins(Path(work))
         compiled = {
             where: compile_target(profile, platform, constraints)
             for where, platform in profile.targets.items()
         }
-    return merge(name, profile, compiled, development_wheels())
+    return merge(name, profile, compiled, development_wheels(), decision)
 
 
 def encode(lock: dict[str, Any]) -> bytes:
@@ -342,7 +355,11 @@ def main() -> None:
         return
     errors = []
     for name, profile in PROFILES.items():
-        fresh = resolve(name, profile)
+        path = LOCKS / f"{name}.json"
+        decision = (
+            json.loads(path.read_bytes())["decision"] if path.exists() else DECISION
+        )
+        fresh = resolve(name, profile, decision)
         if args.command == "write":
             (LOCKS / f"{name}.json").write_bytes(encode(fresh))
             (LOCKS / f"{name}.txt").write_text(install_file(fresh))

@@ -221,3 +221,36 @@ def test_only_hashes_of_wheels_that_install_on_the_target_are_kept() -> None:
     ]
     other = {"name": "two", "version": "1", "hashes": ["sha256:a", "sha256:b"]}
     assert host_locks.installable(other, LINUX, wheels) == ["sha256:a", "sha256:b"]
+
+
+def test_a_seeded_apps_environment_passes_and_an_unlocked_installer_does_not() -> None:
+    lock = _lock.load("databricks-apps")
+    exact = _deployment.locked()
+    bare = {
+        k: v for k, v in exact.distributions.items() if k not in {"pip", "setuptools"}
+    }
+    seeded = {**bare, "pip": "24.0", "setuptools": "79.0.1"}
+    assert _lock.differences(lock, _lock.Installed(exact.target, bare)) == []
+    assert _lock.differences(lock, _lock.Installed(exact.target, seeded)) == []
+    moved = {**seeded, "pip": "25.1"}
+    assert _lock.differences(lock, _lock.Installed(exact.target, moved)) == [
+        "pip 25.1 (locked 24.0)"
+    ]
+
+
+def test_a_third_party_distribution_from_a_direct_url_is_refused() -> None:
+    have = {"alpha": "1.0", "beta": "2.0", **OWN}
+    own = _lock.Installed(LINUX, have, frozenset(OWN))
+    assert _lock.differences(LOCK, own) == []
+    built = _lock.Installed(LINUX, have, frozenset({"alpha", *OWN}))
+    assert _lock.differences(LOCK, built) == ["alpha installed from a direct URL"]
+
+
+@pytest.mark.parametrize("profile", sorted(host_locks.PROFILES))
+def test_the_installer_is_locked_as_tooling_that_hooks_may_not_import(
+    profile: str,
+) -> None:
+    entries = _lock.load(profile)["distributions"]
+    tooling = {e["name"]: e["version"] for e in entries if e.get("tooling")}
+    assert tooling == host_locks.TOOLING
+    assert not any(e.get("hooks") for e in entries if e.get("tooling"))

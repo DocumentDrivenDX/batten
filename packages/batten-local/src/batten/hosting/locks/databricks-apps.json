@@ -224,6 +224,18 @@
       ]
     },
     {
+      "name": "pip",
+      "version": "24.0",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:ba0d021a166865d2265246961bec0152ff124de910c5cc39f1156ce3fa7c69dc",
+        "sha256:ea9bd1a847e8c5774a5777bb398c19e80bcd4e2aa16a4b301b718fe6f593aba2"
+      ],
+      "tooling": true
+    },
+    {
       "name": "platformdirs",
       "version": "4.14.3",
       "targets": [
@@ -343,6 +355,18 @@
       "hashes": [
         "sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"
       ]
+    },
+    {
+      "name": "setuptools",
+      "version": "79.0.1",
+      "targets": [
+        "linux-x86_64-py3.11"
+      ],
+      "hashes": [
+        "sha256:128ce7b8f33c3079fd1b067ecbb4051a66e8526e7b65f6cec075dfc650ddfa88",
+        "sha256:e147c0549f27767ba362f9da434eab9c5dc0045d5304feb602a0af001089fc51"
+      ],
+      "tooling": true
     },
     {
       "name": "starlette",
