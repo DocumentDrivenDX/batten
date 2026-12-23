@@ -11,9 +11,8 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from batten.asgi import IngressDenials, LocalIdentities
 from batten.capabilities import Caller, InvitationsBindingConfig
@@ -23,6 +22,7 @@ from batten.hosting.invited import (
     JOIN_PATH,
     SCRIPT_PATH,
     STATIC,
+    FirstAdmissions,
     InvitationsPlan,
     InvitedDoor,
     LateHost,
@@ -57,6 +57,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import BaseRoute, Route
 
+from ._bundle import TABLES
+
+if TYPE_CHECKING:
+    from ._application import LocalApplication, LocalInvitations
+
 LOGIN = "batten_invitations_runtime"
 SCHEMA = "batten_store"
 WINDOW_SECONDS = 60.0
@@ -64,22 +69,17 @@ WINDOW_SECONDS = 60.0
 _LOG = logging.getLogger("batten.hosting.local")
 
 
-@dataclass(frozen=True)
-class LocalInvitations:
-    """The local stand-in of the operator's `access.invitations`, off unless an application
-    gives it. `allowance` takes the same form. `grants` names, for each operation, the roles an
-    admission gives that may call it, as a release's grants do: the local host has none."""
-
-    allowance: Mapping[str, object]
-    grants: Mapping[str, Collection[str]]
-
-
 class LocalPeople(LocalIdentities):
     """The local people and the fixture outside people. An outside person has an `email` and
     no roles or operations of their own. Every call they make is refused until the door
     admits them; then their roles are those of their live admissions, their operations those
     the grants give those roles, and their entitlements are decided under their permanent id.
-    They belong to no group in `memberships`."""
+    They belong to no group in `memberships`.
+
+    On a shared table installation (SD-035 3.8) each person has a permanent id: a development
+    identity the `local:` id in `ids`, an outside person their admission's key. A person's
+    first admission is then recorded by `first_admissions` before their first call goes on;
+    the job subject's batch actor is not a person admitted, and records none."""
 
     def __init__(
         self,
@@ -112,6 +112,8 @@ class LocalPeople(LocalIdentities):
         )
         self.door: InvitedDoor | None = None
         self.grants: Mapping[str, frozenset[str]] = {}
+        self.ids: Mapping[str, str] = {}
+        self.first_admissions: FirstAdmissions | None = None
 
     def who(self, actor: Actor) -> Person:
         """A local person's subject is their stable id; the address is their entry's."""
@@ -143,6 +145,15 @@ class LocalPeople(LocalIdentities):
         )
 
     async def check(self, actor: Actor, operation: str) -> bool:
+        if not await self._allowed(actor, operation):
+            return False
+        first = self.first_admissions
+        if first is None or actor.kind != "person":
+            return True
+        found = self.permanent(actor)
+        return found is not None and await first.admit(actor, *found) is None
+
+    async def _allowed(self, actor: Actor, operation: str) -> bool:
         if actor.subject not in self.outside:
             return await super().check(actor, operation)
         if not await self.still_admitted(actor):
@@ -150,6 +161,15 @@ class LocalPeople(LocalIdentities):
         held = self._held(actor.subject)
         roles = () if held is None else held["roles"]
         return not self.grants.get(operation, frozenset()).isdisjoint(roles)
+
+    def permanent(self, actor: Actor) -> tuple[str, str] | None:
+        """On a shared installation, the person's permanent id and the door that admitted
+        them: `development` or `invitation`."""
+        if actor.subject not in self.outside:
+            found = self.ids.get(actor.subject)
+            return None if found is None else (found, "development")
+        held = self._held(actor.subject)
+        return None if held is None else (str(held["key"]), "invitation")
 
     def person(self, actor: Actor) -> str:
         """The subject a person's entitlement rows name (SD-034 5.4)."""
@@ -182,7 +202,8 @@ def local_plan(
 ) -> InvitationsPlan | None:
     """The application's declaration and the local allowance; None when it declares none.
     Refuses a declaration the application does not match, grants that name what it does not
-    declare, and an allowance without a job subject that may call `joined`."""
+    declare, and an allowance without a job subject that may call `joined`. A grant may name
+    `tables.<operation>`, the table command of a declared operation, as a release does."""
     if "invitations" not in settings:
         if given is not None:
             raise ValueError("LocalApplication.invitations needs declared invitations")
@@ -202,7 +223,10 @@ def local_plan(
     if given is None or allowance is None:
         return InvitationsPlan(declaration, None)
     for operation, named in given.grants.items():
-        if operation not in operations or isinstance(named, str):
+        declared = (
+            operation in operations or operation.removeprefix(TABLES) in operations
+        )
+        if not declared or isinstance(named, str):
             raise ValueError(f"grants name an undeclared operation: {operation}")
         if not set(named) <= set(roles):
             raise ValueError(f"grants of {operation} name undeclared roles")
@@ -359,3 +383,30 @@ class LocalInvited:
             Route(SCRIPT_PATH, code, methods=["GET"]),
             Route("/api" + JOIN_PATH, joining, methods=["POST"]),
         )
+
+
+def local_invited(
+    application: LocalApplication,
+    people: LocalPeople,
+    tables: LocalTables,
+    log: Observations,
+) -> LocalInvited:
+    """Invitations as the application allows them, with the job subject's operations."""
+    job, given = application.job_subject, application.invitations
+    entry = None if job is None else application.people.get(job)
+    plan = local_plan(
+        application.capability_settings,
+        given,
+        roles=application.roles,
+        operations={operation.id: operation for operation in application.operations},
+        entitlements=application.entitlements,
+        job_operations=None if entry is None else cast(list[str], entry["operations"]),
+    )
+    return LocalInvited(
+        plan,
+        people,
+        tables,
+        log,
+        application.artifact.id,
+        {} if given is None else given.grants,
+    )

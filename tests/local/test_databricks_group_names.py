@@ -328,6 +328,7 @@ async def test_the_local_host_refuses_a_release_whose_fixture_groups_disagree(
         readmit=False,
         prepared=None,
         prepared_sha256=None,
+        max_request_bytes=None,
         operation="rename",
         actor=LOCAL_USER,
     )

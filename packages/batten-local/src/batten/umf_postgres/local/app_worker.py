@@ -47,6 +47,7 @@ class _Rejected(Exception):
 
 class AppWorkerPostgres(AdmittedPostgres):
     installs_outbox = True  # a hosted worker links the outbox the store migrations made
+    bounds_inputs = True
     target = _emit.TARGET
 
     def __init__(
@@ -76,9 +77,7 @@ class AppWorkerPostgres(AdmittedPostgres):
         self.channels: dict[str, dict[str, Any]] = (
             dict(command.value.get("channels", {})) if self.multi else {}
         )
-        _emit.requirements(
-            self.channels
-        )  # refuse a channel the messaging contract refuses
+        _emit.requirements(self.channels)
         self.retention = timedelta(
             milliseconds=command.value.get("retention_ms", RETENTION_MS)
         )
@@ -91,9 +90,8 @@ class AppWorkerPostgres(AdmittedPostgres):
         )
         self.clock: Callable[[], datetime] | None = None  # tests; else the database's
         self.queries = frozenset({"snapshot"})  # and the actions bound as reads
-        self.message_limits: Limits | None = (
-            None  # the host's bounds; else the defaults
-        )
+        self.message_limits: Limits | None = None
+        """The host's bounds; None means the defaults."""
 
     def _install(
         self,
@@ -148,6 +146,8 @@ class AppWorkerPostgres(AdmittedPostgres):
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
         if not read and (not call.key or call.phase not in {"invoke", "observe"}):
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
+        if self.bounds_inputs and not _snapshot.inputs_fit(call.operation, call.inputs):
+            return OperationOutcome("invalid", call.key or "", {}, "inputs_too_large")
         self._loop = asyncio.get_running_loop()
         return await settled(lambda: self._execute_app(call, read))
 
