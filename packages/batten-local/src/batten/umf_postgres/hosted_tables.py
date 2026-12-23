@@ -8,6 +8,7 @@ import asyncio
 import base64
 import binascii
 import hashlib
+import logging
 from collections.abc import AsyncGenerator, Callable, Collection
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,16 +20,30 @@ from batten.entitlements import EntitlementRow
 from batten.tables.batch import BatchDeclaration
 from psycopg import sql
 
-from . import NativeBinding, UmfTableProvider, create_umf_provider
+from . import Identify, NativeBinding, UmfTableProvider, create_umf_provider
 from .batch import UmfBatchTables
 from .entitlement_rows import APPLICATION, read_as_batch
 from .hosted import HostedConnection
+from .signing import batch_identity, check_shared, fingerprint, shared_profile
 
 if TYPE_CHECKING:
     from umf_access.unified import AsyncSession, SessionIdentity
+    from umf_access.unified.signed_identity import IdentitySigner
 
 META_SCHEMA = "batten_tables"
+ADDED = "people_added"  # who the operator added after installation (SD-033)
+NOT_INSTALLED = "tables are not installed; run tables-migrate --install"
+UNSIGNED = "a shared installation needs the host's identity key"
+NOT_SHARED = "an identity key applies to a shared installation only"
+READS_KEY = "the runtime login can reach the identity keys; it must not"
+KEY_PRIVILEGE = (
+    "SELECT pg_catalog.has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')"
+    " OR pg_catalog.has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE')"
+    " FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+    " WHERE n.nspname = %s AND c.relname = 'umf_identity_keys'"
+)
 T = TypeVar("T")
+LOG = logging.getLogger(__name__)
 
 
 def read_installation(connection: psycopg.Connection[Any]) -> dict[str, Any]:
@@ -39,9 +54,24 @@ def read_installation(connection: psycopg.Connection[Any]) -> dict[str, Any]:
         )
     ).fetchone()
     if row is None:
-        raise ValueError("tables are not installed; run tables-migrate --install")
+        raise ValueError(NOT_INSTALLED)
     metadata: dict[str, Any] = row[0]
     return metadata
+
+
+def read_added(connection: psycopg.Connection[Any]) -> dict[str, str]:
+    """The workspace user id of each person the operator added after installation. An
+    installation nobody was added to has no such table, and nobody."""
+    if connection.execute(
+        "SELECT pg_catalog.to_regclass(%s)", (f"{META_SCHEMA}.{ADDED}",)
+    ).fetchone() == (None,):
+        return {}
+    rows = connection.execute(
+        sql.SQL("SELECT subject, user_id FROM {}.{}").format(
+            sql.Identifier(META_SCHEMA), sql.Identifier(ADDED)
+        )
+    ).fetchall()
+    return {subject: user_id for subject, user_id in rows}
 
 
 def host_material(raw: str) -> bytes:
@@ -68,7 +98,11 @@ async def _settled(work: Callable[[], T]) -> T:
 class HostedTables:
     """`people=False` is for a process that nobody signs in to, such as a job (ADR-018). UMF
     then knows no person, so no session can be opened as one, and the login must be allowed to
-    act as the batch role."""
+    act as the batch role.
+
+    A shared installation (SD-035) needs `signer`, the host's identity key, and `identify`,
+    who each call is for; every transaction is then signed for that person, or for the
+    application as batch. A per-person installation refuses them."""
 
     def __init__(
         self,
@@ -80,34 +114,48 @@ class HostedTables:
         *,
         entitlements: bool = False,
         people: bool = True,
+        added: Callable[[dict[str, str]], None] | None = None,
+        signer: IdentitySigner | None = None,
+        identify: Identify | None = None,
     ):
         """`batch` lists the table commands that run as the batch role. `entitlements` is True
         when the application declares them (CONTRACT-035); only then may the host read their
-        rows as that role."""
+        rows as that role. `added` is told, at each start, whom the operator added to the
+        tables after installation (SD-033)."""
         if len(material) != 64:
             raise ValueError("invalid host material")
+        if (signer is None) != (identify is None):
+            raise ValueError("an identity key and who each call is for go together")
+        self._signer = signer
         self.connection, self.model, self._material = connection, model, material
-        self._people = people
+        self._people, self._added = people, added
         self._session: AsyncSession | None = None
         self._entitled = entitlements
         self.metadata: dict[str, Any] = {}
+        self.added: dict[str, str] = {}  # read with the installation, at start
         self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
         self.provider: UmfTableProvider = create_umf_provider(
-            self._native, authority, self.batch.writes
+            self._native, authority, self.batch.writes, identify
         )
 
     async def open(self) -> None:
         from umf_access.unified import SessionIdentity, observe_table_head_async
 
         await _settled(self._open)
+        if self._added is not None:
+            self._added(self.added)
         await self.provider.prepare()
         if self._session is None:
             raise RuntimeError("native session was not prepared")
+        if self._signer is not None:
+            identity: Any = batch_identity()
+        elif self._people:
+            identity = SessionIdentity("person", next(iter(self.metadata["people"])))
+        else:
+            identity = SessionIdentity("batch", APPLICATION)
         await observe_table_head_async(
             self._session,
-            SessionIdentity("person", next(iter(self.metadata["people"])))
-            if self._people
-            else SessionIdentity("batch", APPLICATION),
+            identity,
             self.metadata["bundle"],
             self.metadata["reference"],
         )
@@ -116,7 +164,19 @@ class HostedTables:
         with self.connection.connect() as db:
             if db.info.server_version // 10000 != 18:
                 raise ValueError("PostgreSQL 18 required")
-            self.metadata = read_installation(db)
+            try:
+                self.metadata = read_installation(db)
+            except psycopg.errors.UndefinedTable:
+                raise ValueError(NOT_INSTALLED) from None
+            self._check_profile(db)
+            # Only people the installation still lists: a row without its place in `people`
+            # (a half state that `--add-person` repairs) admits nobody.
+            people = self.metadata["people"]
+            self.added = (
+                {s: u for s, u in read_added(db).items() if s in people}
+                if self._people
+                else {}
+            )
             for role in self._batch_roles().values():
                 if db.execute(
                     "SELECT pg_has_role(current_user, %s, 'SET')", (role,)
@@ -128,6 +188,23 @@ class HostedTables:
         digest = hashlib.sha256(self.model.read_bytes()).hexdigest()
         if digest != self.metadata["bundle"]["sourceDigest"]:
             raise ValueError("installed model differs; startup never migrates")
+
+    def _check_profile(self, db: psycopg.Connection[Any]) -> None:
+        configuration = self.metadata["bundle"]["configuration"]
+        if not shared_profile(configuration):
+            if self._signer is not None:
+                raise ValueError(NOT_SHARED)
+            return
+        if self._signer is None:
+            raise ValueError(UNSIGNED)
+        check_shared(configuration)
+        if db.execute(KEY_PRIVILEGE, (configuration["schema"],)).fetchone() != (False,):
+            raise ValueError(READS_KEY)
+        LOG.info(
+            "signing as identity key %s, fingerprint %s",
+            self._signer.key_id,
+            fingerprint(self._signer.key),
+        )
 
     @asynccontextmanager
     async def _connect(self, identity: SessionIdentity) -> AsyncGenerator[Any, None]:
@@ -141,19 +218,32 @@ class HostedTables:
         """The batch registry. A host that knows no people acts as the batch role itself."""
         return self.batch.registry(self.metadata, self._entitled or not self._people)
 
+    def _policy(self) -> Any:
+        from umf_access.unified import SessionPolicy
+        from umf_access.unified.shared_session import SharedRolePolicy
+
+        configuration = self.metadata["bundle"]["configuration"]
+        if self._signer is not None:
+            return SharedRolePolicy(
+                configuration["personRole"],
+                configuration["batchRole"],
+                configuration["schema"],
+                signer=self._signer,
+                host_login=configuration["identityHostLogin"],
+                catalog_only=True,
+            )
+        return SessionPolicy(
+            self.metadata["people"] if self._people else {},
+            self._batch_roles(),
+            configuration["schema"],
+            catalog_only=True,
+        )
+
     def _native(self) -> NativeBinding:
-        from umf_access.unified import AsyncSession, NativeTableBinding, SessionPolicy
+        from umf_access.unified import AsyncSession, NativeTableBinding
 
         metadata = self.metadata
-        session = AsyncSession(
-            self._connect,
-            SessionPolicy(
-                metadata["people"] if self._people else {},
-                self._batch_roles(),
-                metadata["bundle"]["configuration"]["schema"],
-                catalog_only=True,
-            ),
-        )
+        session = AsyncSession(self._connect, self._policy())
         self._session = session
         native = cast(
             NativeBinding,
@@ -166,7 +256,7 @@ class HostedTables:
                 outcome_secret=self._material[32:],
             ),
         )
-        self.batch.bind(native)
+        self.batch.bind(native, batch_identity() if self._signer is not None else None)
         return native
 
     async def entitlement_rows(
@@ -175,7 +265,14 @@ class HostedTables:
         """Rows of the application's entitlement record, read as its batch role."""
         if not self._entitled:  # the batch role may be there for `batch_tables` alone
             raise RuntimeError("the application declares no entitlements")
-        return await read_as_batch(self._session, self.metadata, table, subjects, ids)
+        return await read_as_batch(
+            self._session,
+            self.metadata,
+            table,
+            subjects,
+            ids,
+            batch_identity() if self._signer is not None else None,
+        )
 
     @property
     def subjects(self) -> dict[str, str]:
@@ -186,4 +283,4 @@ class HostedTables:
         await self.provider.aclose()
 
 
-__all__ = ["HostedTables", "host_material", "read_installation"]
+__all__ = ["HostedTables", "host_material", "read_added", "read_installation"]

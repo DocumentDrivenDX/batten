@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from batten.capabilities import Context, Proceed, StorageBindingConfig
+from batten.capabilities import Context, Person, Proceed, StorageBindingConfig
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.hosting.databricks import _job_command
 from batten.hosting.databricks.__main__ import definitions_command, job_command
@@ -31,7 +31,7 @@ from job_release import JobsApi
 from pgsupport import LOGIN, PgServer
 from test_databricks_capabilities import approve
 from test_databricks_embedded import AUDIT, KEY, SUBMIT, Place, cohort
-from test_databricks_jobs_deployment import JOBS, SP, SP_ID, build, identities
+from test_databricks_jobs_deployment import JOBS, SP, SP_ID, USER, build, identities
 
 __all__ = ["cohort"]  # the fixture pins the installed versions here too
 
@@ -367,3 +367,40 @@ def test_a_release_prepared_for_the_standalone_host_is_refused(
         job_main(place.bindings, place.argv())
     assert refused.value.code == 2 and place.asked == 0
     assert "not prepared for an embedded host" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_a_hook_asks_whether_a_person_is_still_admitted(
+    place: JobPlace, grouped: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    people: dict[str, Any] = dict(identities())
+    if grouped:
+        people["groupRoles"] = [{"group": "123456", "roles": ["worker"]}]
+    place.archive, place.directory, place.approval = build(
+        place.path,
+        DECLARED,
+        people,
+        {**CAPABILITIES, "people": {"operations": ["read"]}},
+        ACTIONS,
+        "embedded",
+    )
+    told: list[Person | None] = []
+
+    async def hook(
+        call: OperationCall, context: Context, proceed: Proceed
+    ) -> OperationOutcome:
+        told.append(await context.person(USER))
+        told.append(await context.person("user:other@example.org"))
+        return await proceed()
+
+    def bindings() -> DatabricksBindings:
+        given = place.bindings()
+        return replace(given, hooks={**given.hooks, "submit": hook})
+
+    place.approve()
+    capsys.readouterr()
+    job_main(bindings, place.argv())
+    assert json.loads(capsys.readouterr().out)["status"] == "succeeded"
+    assert told == [Person(USER, frozenset({"member"}), not grouped), None]
+    asked = [("people:read:roster", "started"), ("people:read:roster", "ok")]
+    assert place.rows() == [("submit", "started"), *asked * 2, ("submit", "succeeded")]

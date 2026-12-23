@@ -7,7 +7,7 @@ import asyncio
 import hashlib
 import json
 import shutil
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -40,11 +40,12 @@ from ._bundle_capabilities import (
     bindings,
     bundle_storage,
 )
+from ._directory import actors_directory
 from ._grants import Grants, action_grants, may_call, warn_refused
 from ._observations import LocalObservations
 from ._operations import release_operations
 from ._prepared_cli import installation_sql
-from ._release_entitlements import fixture_groups
+from ._release_entitlements import check_fixture_groups, fixture_groups
 from ._server import GRACE_SECONDS, ReadyServer
 
 # Calls a bundled app serves at once, as the plain local host does. The worker
@@ -52,6 +53,32 @@ from ._server import GRACE_SECONDS, ReadyServer
 # advisory lock and reads are read-only, so a second call never has to be
 # refused just because the first is still running.
 BUNDLED_CONCURRENCY = 4
+
+REQUEST_BYTES = 16_384
+MAX_REQUEST_BYTES = 1_048_576
+
+
+def request_bytes(given: int | None) -> int:
+    """The operator's request bound, or the default; refuses one out of range."""
+    if given is None:
+        return REQUEST_BYTES
+    if not REQUEST_BYTES <= given <= MAX_REQUEST_BYTES:
+        raise ValueError(
+            f"--max-request-bytes must be from {REQUEST_BYTES} to {MAX_REQUEST_BYTES}"
+        )
+    return given
+
+
+def hook_message_bytes(request: int) -> int:
+    """The hook protocol's message bound for a request bound.
+
+    The `start` message re-encodes the call's inputs as ASCII JSON. A string grows to
+    at most three times its bytes in the body (a two-byte UTF-8 character becomes
+    `\\uXXXX`), so four times the request bound leaves room for the envelope. Never
+    below the protocol's 1 MiB default. A call that still does not fit (an
+    `--operation` call has no body bound) is refused as `invalid` (`inputs_too_large`)
+    before the hook starts."""
+    return max(1_048_576, 4 * request)
 
 
 def bundled_host(
@@ -124,6 +151,7 @@ def _prepared(
 async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> int:
     if "worker.mjs" not in files:
         raise ValueError("--readmit applies only to a bundle with a prepared worker")
+    request = request_bytes(args.max_request_bytes)
     artifact, command, title, extras, grants = _prepared(files)
     data = (args.data or Path(".local/bundles") / artifact.digest).resolve()
     if args.init and args.readmit:
@@ -145,6 +173,7 @@ async def run_bundled_app(args: argparse.Namespace, files: dict[str, bytes]) -> 
             extras.write_hooks,
             root,
             allow_ungated_network=args.allow_ungated_network,
+            max_message_bytes=hook_message_bytes(request),
         )
         return await _run(args, artifact, command, data, root, extras, hooks, grants)
 
@@ -292,6 +321,7 @@ async def _run(
     # A fixture actor may call the snapshot and the actions its roles allow, so a hook never
     # runs for anyone else. The worker checks again, and decides a policy.
     warn_refused(command.value["operations"], grants)
+    check_fixture_groups(command.actors)
     people = {
         actor_id: {
             "profile": actor,
@@ -307,7 +337,11 @@ async def _run(
     ):
         raise ValueError("explicit fixture actor and admitted operation required")
     provider = AppWorkerPostgres(
-        data, command, root / "worker.mjs", root / "application.umf.json"
+        data,
+        command,
+        root / "worker.mjs",
+        root / "application.umf.json",
+        allow_ungated_network=args.allow_ungated_network,
     )
     entitlements = worker_entitlements(
         extras.entitled.settings,
@@ -321,6 +355,9 @@ async def _run(
     stores = bundle_storage(data, extras.resources())
     bound = await asyncio.to_thread(bindings, args.profile or [], stores.binding)
     identities = LocalIdentities(people, max_sessions=128, ttl_seconds=3600.0)
+    if "directory" in extras.settings:
+        directory = actors_directory(command.actors, identities.revoked)
+        bound = replace(bound, directory=directory)
     observations = LocalObservations(data, artifact.id, timeout_ms=30_000)
     host = _hooked_host(
         artifact,
@@ -345,7 +382,7 @@ async def _run(
                         identities,
                         root / "web",
                         origin=origin,
-                        max_body_bytes=16_384,
+                        max_body_bytes=request_bytes(args.max_request_bytes),
                         scoped=bool(hooks),
                     ),
                     host="127.0.0.1",

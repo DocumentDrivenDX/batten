@@ -78,7 +78,13 @@ class Uploads:
 
     async def status(self, scope: Scope, upload: UploadRef) -> UploadInfo:
         value = await self._get(scope, upload, True)
+        if value["state"] == "completing":
+            value = await worker(self._settled, upload, scope.authority.identity)
         return self.state.info(upload, value)
+
+    def _settled(self, upload: UploadRef, identity: str) -> JSONMap:
+        with self.fs.locked():
+            return self.state.settled(upload, identity, True)
 
     async def write_part(
         self,
@@ -131,12 +137,16 @@ class Uploads:
 
     def _claim_completion(
         self, upload: UploadRef, identity: str, parts: Sequence[PartReceipt]
-    ) -> JSONMap:
+    ) -> tuple[JSONMap, int | None]:
+        """Save `completing` with the session lock already held.
+
+        Returns the record and the lock, or no lock for a repeated completion.
+        """
         with self.fs.locked():
-            value = self.state.read(upload, identity)
+            value = self.state.settled(upload, identity)
             manifest = [asdict(p) for p in parts]
             if value["state"] == "complete" and value["manifest"] == manifest:
-                return value
+                return value, None
             if value["state"] != "open" or value["busy"] or not parts:
                 raise StorageError("upload_conflict")
             if [p.part_number for p in parts] != list(range(1, len(parts) + 1)):
@@ -149,9 +159,26 @@ class Uploads:
                 raise StorageError("upload_conflict")
             if sum(p.size_bytes for p in parts) > self.fs.limits.max_object_bytes:
                 raise StorageError("limit_exceeded")
-            value["state"], value["manifest"] = "completing", manifest
+            lock = self.fs.session_lock(upload.id)
+            if lock is None:
+                raise StorageError("upload_conflict")
+            try:
+                value["state"], value["manifest"] = "completing", manifest
+                self.state.save(upload, value)
+            except BaseException:
+                os.close(lock)
+                raise
+            return value, lock
+
+    def _unclaim(self, upload: UploadRef, value: JSONMap, lock: int | None) -> None:
+        """Reopen a claim whose caller was cancelled before publishing anything."""
+        if lock is None:
+            return
+        try:
+            value["state"] = "open"
             self.state.save(upload, value)
-            return value
+        finally:
+            os.close(lock)
 
     async def _source(
         self, value: JSONMap, parts: Sequence[PartReceipt]
@@ -183,16 +210,20 @@ class Uploads:
         attempt: Attempt,
     ) -> WriteReceipt:
         await self._get(scope, upload)
-        value = await worker(
-            self._claim_completion, upload, scope.authority.identity, parts
+        value, lock = await worker(
+            self._claim_completion,
+            upload,
+            scope.authority.identity,
+            parts,
+            on_cancel=lambda claim: self._unclaim(upload, *claim),
         )
-        if value["state"] == "complete":
+        if lock is None:
             previous = receipt(value["receipt"])
             if previous is None:
                 raise StorageError("io_failure")
             return previous
-        digest = Digest(**value["digest"]) if value["digest"] else None
         try:
+            digest = Digest(**value["digest"]) if value["digest"] else None
             completed = await self.transfers.write(
                 scope,
                 value["key"],
@@ -208,12 +239,14 @@ class Uploads:
             value["state"] = "unknown" if attempt.effect == "unknown" else "open"
             await worker(self.state.save, upload, value)
             raise
+        finally:
+            os.close(lock)
 
     def _abort(
         self, upload: UploadRef, identity: str, attempt: Attempt
     ) -> AbortReceipt:
         with self.fs.locked():
-            value = self.state.read(upload, identity)
+            value = self.state.settled(upload, identity)
             outcomes = {
                 "complete": "already_complete",
                 "aborted": "already_aborted",

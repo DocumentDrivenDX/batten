@@ -1,11 +1,11 @@
 [project]
 name = "batten-development"
-version = "0.1.0a3"
+version = "0.1.0a5"
 requires-python = ">=3.11,<3.14"
 dependencies = []
 
 [dependency-groups]
-dev = ["ruff==0.17.3", "ty==1.0.0", "pytest==9.2.0", "pytest-asyncio==1.4.1.post1", "hatchling==1.33.0", "build==1.6.1", "pydantic==2.14.2", "umf-core==0.10.21", "httpx2==2.16.0", "umf-codegen==0.10.21", "umf-access==0.10.21", "psycopg[binary]==3.3.7", "pgserver-pg18==18.7.0", "opentelemetry-sdk==1.45.2", "opentelemetry-proto==1.45.2", "grpcio==1.86.1", "umf-weft==0.4.59", "umf-truss==0.0.58", "opentelemetry-instrumentation-psycopg==0.66b2", "aiosmtpd==1.4.6", "trustme==1.2.1", "psycopg-pool==3.3.3", "databricks-sdk==0.173.0", "novirhiza-tether[openai]==0.4.0"]
+dev = ["ruff==0.17.3", "ty==1.0.0", "pytest==9.2.0", "pytest-asyncio==1.4.1.post1", "hatchling==1.33.0", "build==1.6.1", "pydantic==2.14.2", "umf-core==0.10.24", "httpx2==2.16.0", "umf-codegen==0.10.24", "umf-access==0.10.24", "psycopg[binary]==3.3.7", "pgserver-pg18==18.7.0", "opentelemetry-sdk==1.45.2", "opentelemetry-proto==1.45.2", "grpcio==1.86.1", "umf-weft==0.4.59", "umf-truss==0.0.58", "opentelemetry-instrumentation-psycopg==0.66b2", "aiosmtpd==1.4.6", "trustme==1.2.1", "psycopg-pool==3.3.3", "databricks-sdk==0.173.0", "novirhiza-tether[openai]==0.4.2", "webauthn==2.7.0"]
 
 [tool.uv]
 package = false
@@ -14,12 +14,12 @@ environments = ["sys_platform == 'darwin'", "sys_platform == 'linux'"]
 
 [tool.uv.workspace]
 exclude = ["packages/batten-local", "packages/batten-lintel", "examples/approval-desk"]
-members = ["packages/batten", "packages/batten-d1", "packages/batten-storage", "packages/batten-tether"]
+members = ["packages/batten", "packages/batten-d1", "packages/batten-mcp", "packages/batten-storage", "packages/batten-tether"]
 
 [tool.ruff]
 target-version = "py311"
 preview = true
-extend-exclude = ["*.md"]
+extend-exclude = ["*.md", "skills/helix/scripts/check-comments.py"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "C901", "PLR0911", "PLR0912", "PLR0915", "PLR0904"]
@@ -36,7 +36,7 @@ max-public-methods = 15
 [tool.ty.environment]
 python = ".venv"
 python-version = "3.11"
-extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-tether/src", "packages/batten-local/src", "packages/batten-lintel/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets", "tests/agent", "tests/entitlements"]
+extra-paths = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-tether/src", "packages/batten-mcp/src", "packages/batten-local/src", "packages/batten-lintel/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets", "tests/agent", "tests/entitlements", "tests/directory", "tests/presence", "tests/invited", "tests/mcp"]
 
 [tool.ty.analysis]
 # `umf-truss` is an optional dependency (ADR-017): the `truss` extra of novirhyza-batten-local.
@@ -47,7 +47,7 @@ include = ["packages", "scripts", "tests", "docs/helix/site", "examples/approval
 
 [tool.pytest.ini_options]
 markers = ["integration: requires actual native services and installed browser artifacts", "workspace: runs against the Databricks dev workspace; operator-run only"]
-pythonpath = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-tether/src", "packages/batten-local/src", "packages/batten-lintel/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets", "tests/agent", "tests/entitlements"]
+pythonpath = ["packages/batten-storage/src", "packages/batten/src", "packages/batten-tether/src", "packages/batten-mcp/src", "packages/batten-local/src", "packages/batten-lintel/src", "scripts", "docs/helix/site", "examples/approval-desk/src", "tests/realtime", "tests/stores", "tests/lakebase", "tests/ontology", "tests/platform_assets", "tests/agent", "tests/entitlements", "tests/directory", "tests/presence", "tests/invited", "tests/mcp"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

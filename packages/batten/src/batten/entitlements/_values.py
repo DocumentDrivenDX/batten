@@ -75,13 +75,20 @@ class EntitlementRows(Protocol):
 Groups = Callable[[Actor], Collection[str] | None]
 
 
+def _signed_in(actor: Actor) -> str:
+    return actor.subject
+
+
 @dataclass(frozen=True)
 class EntitlementSource:
-    """What a host gives `HostServices.entitlements`."""
+    """What a host gives `HostServices.entitlements`. `person` is the subject a person's rows
+    name: their sign-in subject, or the permanent id of somebody only an invitation admitted
+    (SD-034 5.4). It raises when the host cannot tell."""
 
     settings: EntitlementSettings
     rows: EntitlementRows = field(repr=False)
     groups: Groups = field(repr=False)
+    person: Callable[[Actor], str] = field(default=_signed_in, repr=False)
 
 
 def _invalid(message: str) -> ValueError:

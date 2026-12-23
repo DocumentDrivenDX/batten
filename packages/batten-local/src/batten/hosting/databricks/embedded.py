@@ -45,6 +45,7 @@ from ._environment import (
     admit,
     audit_from_environment,
     authors_from_environment,
+    identity_key_from_environment,
     key_from_environment,
     material_from_environment,
     origin_from_environment,
@@ -63,7 +64,14 @@ from ._routes import (
     session_reply,
 )
 from ._server import serve
-from ._serving import Limits, Running, Serving, agent_routes, hostname_of
+from ._serving import (
+    Limits,
+    Running,
+    Serving,
+    agent_routes,
+    hostname_of,
+    transfer_routes,
+)
 from ._unreached import run_command
 from .identity import DatabricksIdentities, TokenVerifier
 
@@ -124,10 +132,12 @@ class EmbeddedHost:
         liveness: str = "/healthz",
         realtime_keepalive: float = 15.0,
         host_material: bytes | None = None,
+        identity_key: str | None = None,
     ) -> None:
         """`verifier` has no default: None trusts the Apps proxy's headers alone, and that is
         the operator's choice. `liveness` answers without a person and says only `ok`.
-        `host_material` is needed when the deployment serves UMF tables."""
+        `host_material` is needed when the deployment serves UMF tables, and `identity_key`
+        when they are a shared installation (SD-035)."""
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
         if not liveness.startswith("/") or liveness == "/":
@@ -147,6 +157,7 @@ class EmbeddedHost:
             authors,
             limits,
             host_material,
+            identity_key,
         )
         self._liveness, self._keepalive = liveness, realtime_keepalive
         self._gated = self._draining = False
@@ -183,6 +194,7 @@ class EmbeddedHost:
                 token_seconds=token_seconds_from_environment(),
             ),
             host_material=material_from_environment(admitted),
+            identity_key=identity_key_from_environment(admitted),
         )
 
     def gate(self, app: ASGIApp) -> ASGIApp:
@@ -222,7 +234,6 @@ class EmbeddedHost:
                 yield self
             finally:
                 self._draining = True
-        # Not reached when the host could not close: it then stays unavailable.
         self._started, self._router, self._draining = None, None, False
 
     def _routes(self, started: Running) -> Router:
@@ -240,16 +251,17 @@ class EmbeddedHost:
                     self._keepalive,
                     lambda: started.log,
                     "/realtime/{channel}",
+                    admitted=self._identities.still_admitted,
                 )
             )
-        # Last: it matches every path.
+        routes.extend(transfer_routes(started, "/transfers"))
         routes.extend(agent_routes(started, self._identities, self._origin, ""))
         return Router(routes)
 
     async def api(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Batten's own routes, to mount: `session`, `credentials`, `readiness`,
-        `operations/<operation>` and, when the release declares them, `realtime/<channel>` and
-        the agent API at `agent/...`."""
+        `operations/<operation>` and, when the release declares them, `realtime/<channel>`,
+        `transfers` and the agent API at `agent/...`."""
         router = self._router
         if router is None or "actor" not in scope.get("state", {}):
             await JSONResponse(UNAVAILABLE, status_code=503)(scope, receive, send)
@@ -393,7 +405,6 @@ def job_main(
     run_command("job", lambda arguments: job_command(arguments, bindings), given)
 
 
-# With what an application binds, so that it imports no private module.
 __all__ = [
     "AgentOperator",
     "DatabricksBindings",

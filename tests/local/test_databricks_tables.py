@@ -4,23 +4,37 @@ the table port. Fakes only; no database is reached."""
 from __future__ import annotations
 
 import json
+import traceback
 from collections.abc import Mapping
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
+import psycopg
 import pytest
-from batten.contracts import Actor, Operation, OperationCall
+from batten.capabilities import with_hooks
+from batten.contracts import (
+    Actor,
+    HostConfig,
+    HostServices,
+    Operation,
+    OperationCall,
+    OperationOutcome,
+)
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._environment import material_from_environment
-from batten.hosting.databricks._stage import stage
+from batten.hosting.databricks._stage import ServedApplication, ServedTables, stage
 from batten.hosting.databricks.identity import DatabricksIdentities
+from batten.runtime import create_host
 from batten.tables.execution import TableExecution
+from batten.umf_postgres.hosted import DatabaseUnreachable
 from table_deployment import (
     ANA,
     AUTHORIZATION,
     BEN,
+    MODEL,
     ORIGIN,
     SUBJECTS,
     bundle,
@@ -28,7 +42,7 @@ from table_deployment import (
     roster,
     table_deployment,
 )
-from test_databricks_jobs_deployment import JOBS, build, identities
+from test_databricks_jobs_deployment import JOBS, Log, build, identities
 
 DSN = "host=db.test sslmode=verify-full"
 
@@ -155,6 +169,105 @@ class Port:
 
 def call(operation: str, **more: Any) -> OperationCall:
     return OperationCall(operation, {}, person(ANA), **more)
+
+
+async def test_a_denied_snapshot_never_reaches_its_hook(tmp_path: Path) -> None:
+    """Without a worker, `snapshot` is a command's name like any other, and needs its grant."""
+    source = MODEL.read_bytes().replace(b'"edit_request"', b'"snapshot"')
+    granted = {**AUTHORIZATION, "snapshot": roles("reviewer")}
+    deployment, _, _ = table_deployment(tmp_path, source=source, authorization=granted)
+    called: list[str] = []
+
+    async def hook(
+        call: OperationCall, _context: object, _proceed: object
+    ) -> OperationOutcome:
+        called.append(call.actor.subject)
+        return OperationOutcome("succeeded", "", {})
+
+    log = Log()
+    inner = TableExecution(Port({}), deployment.operations)
+    host = create_host(
+        HostConfig(deployment.artifact, deployment.operations, 1, 5),
+        HostServices(
+            DatabricksIdentities(deployment),
+            log,
+            with_hooks(
+                inner,
+                {"snapshot": hook},
+                cast("Any", SimpleNamespace(context=lambda _scope: None)),
+            ),
+            "owned",
+        ),
+    )
+    async with host:
+        assert await host.admit(deployment.artifact)
+        refused = await host.invoke_scoped(
+            OperationCall("snapshot", {}, person(ANA), "a" * 32)
+        )
+        assert (refused.status, refused.code, called) == ("denied", "denied", [])
+        done = await host.invoke_scoped(
+            OperationCall("snapshot", {}, person(BEN), "b" * 32)
+        )
+        assert (done.status, called) == ("succeeded", [BEN])
+    assert log.frames == [
+        (ANA, "snapshot", "denied"),
+        (BEN, "snapshot", "started"),
+        (BEN, "snapshot", "succeeded"),
+    ]
+
+
+class Broken:
+    """Installed tables that PostgreSQL refuses to open."""
+
+    provider = batch = None
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    async def open(self) -> None:
+        raise self.error
+
+
+@pytest.mark.parametrize("own", [False, True])
+@pytest.mark.parametrize(
+    ("error", "kind", "said"),
+    [
+        (
+            psycopg.errors.UndefinedColumn("fabricated text"),
+            ValueError,
+            "tables_start_refused (SQLSTATE 42703)",
+        ),
+        (
+            psycopg.ProgrammingError("fabricated text"),
+            ValueError,
+            "tables_start_refused (SQLSTATE none)",
+        ),
+        (
+            psycopg.errors.AdminShutdown("fabricated text"),
+            DatabaseUnreachable,
+            "database_unavailable (57P01)",
+        ),
+        (
+            DatabaseUnreachable("database_login_rejected"),
+            DatabaseUnreachable,
+            "database_login_rejected",
+        ),
+    ],
+)
+async def test_a_start_that_postgresql_stops_fails_with_a_code(
+    own: bool, error: Exception, kind: type[Exception], said: str, tmp_path: Path
+) -> None:
+    tables = cast("Any", Broken(error))
+    served = (
+        ServedApplication(tables, cast("Any", None))
+        if own
+        else ServedTables(table_deployment(tmp_path)[0], tables)
+    )
+    with pytest.raises(kind) as stopped:
+        await served.prepare()
+    assert str(stopped.value) == said
+    logged = "".join(traceback.format_exception(stopped.value))
+    assert "fabricated text" not in logged
 
 
 async def test_a_listing_continues_from_its_cursor() -> None:

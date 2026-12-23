@@ -17,10 +17,13 @@ from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_sche
 from batten.runtime import job_limit
 from batten.umf_postgres.local.prepared import PreparedCommand
 
+from . import _stores_binding
+from ._admission import check_admission
 from ._channels import PROFILE as PROFILE
 from ._channels import declared_settings
 from ._documents import (
     SERVICE,
+    admitting_groups,
     bounded,
     digest,
     group_roles,
@@ -28,6 +31,8 @@ from ._documents import (
     pin,
     principals,
 )
+from ._group_names import GroupNames, group_names
+from ._invited import InvitationsPlan, invitations_plan
 from ._relational import DataBinding, binding_settings, data_binding
 from ._release import MAX_ARCHIVE as MAX_ARCHIVE
 from ._release import read_release
@@ -66,7 +71,9 @@ CAPABILITY_REQUIREMENTS = {
     "messaging": "batten.messaging.channels",
     "platform_assets": "batten.platform.assets",
     "browser": "batten.browser",
+    "people": "batten.identity",
     "batch_tables": "batten.tables.batch",
+    "invitations": "batten.invitations",
 }
 REQUIREMENTS = {**JOBS_REQUIREMENTS, **CAPABILITY_REQUIREMENTS}
 HOST_TIMEOUT_SECONDS = 30.0
@@ -185,10 +192,13 @@ class Deployment:
     stores: StoresPlan | None = None
     data: DataBinding = field(default_factory=DataBinding)
     group_roles: Mapping[str, frozenset[str]] = field(default_factory=dict)
+    admitting: frozenset[str] = frozenset()  # of `group_roles`: their members may enter
     mode: str = STANDALONE
     operations: tuple[Operation, ...] = ()
     own_operations: bool = False
     entitlements: EntitlementSettings | None = None
+    group_names: GroupNames = None  # what the worker sees of a person's groups (SD-022)
+    invitations: InvitationsPlan | None = None
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -257,7 +267,7 @@ def job_requirements(requires: object) -> dict[str, dict[str, Any]]:
             or not isinstance(entry["settings"], dict)
             or (name not in JOBS_REQUIREMENTS and set(entry["settings"]) != {name})
         ):
-            raise ValueError("unsupported requirement")
+            raise ValueError(f"unsupported requirement: {name}")
         extras[name] = entry
     return extras
 
@@ -323,7 +333,8 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     object_fields(
         env,
         "kind id version application release host access publish roles data identityBindings"
-        + (" groupRoles" if "groupRoles" in env else ""),
+        + (" groupRoles" if "groupRoles" in env else "")
+        + (" groupNames" if "groupNames" in env else ""),
         "environment",
     )
     app_raw, app = descriptor(directory, "application")
@@ -356,7 +367,14 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     ):
         raise ValueError("unsupported Databricks host profile")
     count = 1 + len(jobs_extras)
-    _declared_bindings(host["bindings"], count, composed or host["mode"] == EMBEDDED)
+    _declared_bindings(
+        host["bindings"],
+        count,
+        composed
+        or "groupRoles" in env
+        or "groupNames" in env
+        or host["mode"] == EMBEDDED,
+    )
     resource, data = app_data(host, consumer, env)
     if "batch_tables" in extras and not data.tables:
         raise ValueError("batch_tables needs a deployment that serves UMF tables")
@@ -375,7 +393,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
             "a deployment that serves UMF tables takes jobs only when the release declares "
             "its own operations"
         )
-    people = principals(env, release.roles)
+    groups = group_roles(env, release.roles)
+    admitting = admitting_groups(env)
+    people = principals(env, release.roles, admitting=bool(admitting))
     operations = release.names
     bindings = host["bindings"]
     plan = _jobs_plan(bindings[1:count], jobs_extras, consumer, operations, people)
@@ -386,6 +406,12 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         embedded=host["mode"] == EMBEDDED,
     )
     settings = declared_settings(extras, release.command, stores)
+    if admitting:
+        check_admission(stores, release.command is not None or data.tables)
+    _stores_binding.check_shared_stores(data.shared, stores)
+    invited = invitations_plan(
+        settings, env["access"], release, stores, data.per_person, plan is not None
+    )
     return Deployment(
         release.artifact,
         release.command,
@@ -403,11 +429,14 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         release.grants,
         stores,
         data,
-        group_roles(env, release.roles),
+        groups,
+        admitting,
         host["mode"],
         release.operations,
         release.own_operations,
         release.entitlements,
+        group_names(env),
+        invited,
     )
 
 
@@ -464,7 +493,7 @@ def _check_functions(plan: JobsPlan | None, allowed: frozenset[str] | None) -> N
 
 def _declared_bindings(bindings: object, count: int, stores: bool) -> None:
     """The app-data binding, one per jobs requirement, and one more where a stores binding
-    has a use: in a composed release or an embedded host."""
+    has a use: in a composed release, an embedded host, or where groups have roles."""
     allowed = {count, *([count + 1] if stores else [])}
     if not isinstance(bindings, list) or len(bindings) not in allowed:
         raise ValueError("exactly the declared bindings required")

@@ -77,11 +77,23 @@ def test_unknown_fields_are_named_without_values(tmp_path, document, field):
         {"egress": {"approved_hosts": "a.example.com"}},
         {"egress": {"secret_hosts": ["a"]}},
         {"egress": {"secret_hosts": {"p": "a.example.com"}}},
+        {"egress": {"public_fetch": ["pages"]}},
+        {"egress": {"public_fetch": {"pages": 0}}},
+        {"egress": {"public_fetch": {"pages": True}}},
     ],
 )
 def test_invalid_profiles_are_refused(tmp_path, document):
     with pytest.raises(ValueError):
         load_profile([write(tmp_path / "a.json", document)])
+
+
+def test_the_operator_approves_the_public_fetch_connection_with_its_rate(tmp_path):
+    profile = load_profile([
+        write(tmp_path / "a.json", {"egress": {"public_fetch": {"pages": 30}}})
+    ])
+    assert profile.egress is not None
+    assert profile.egress.caps.public_fetch == {"pages": 30}
+    assert profile.egress.caps.approved_hosts == frozenset()
 
 
 def test_unreadable_layer_names_the_file_only(tmp_path):

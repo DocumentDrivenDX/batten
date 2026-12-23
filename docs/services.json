@@ -132,7 +132,9 @@
       ],
       "gaps": [
         "Loopback development identities locally; on Databricks, production authentication is the Apps proxy and a roster (no general identity provider)",
-        "Workspace group claims are built for the Databricks host only (CONTRACT-001): in `token` verification the person's groups are read from the SCIM `Me` answer to their own token, mapped by group id to declared roles (`groupRoles` in the environment), re-read every 60 s and dropped when the read fails; unit-tested with fake sources (`tests/local/test_databricks_groups.py`). Not built: group-based admission, group claims on `Actor`, groups on the local host or studio, group names",
+        "Workspace group claims are built for the Databricks host only (CONTRACT-001): in `token` verification the person's groups are read from the SCIM `Me` answer to their own token, mapped by group id to declared roles (`groupRoles` in the environment), re-read every 60 s and dropped when the read fails; unit-tested with fake sources (`tests/local/test_databricks_groups.py`). Not built: group claims on `Actor`, groups on the local host or studio",
+        "Admission by group is built for the Databricks host with a prepared worker (CONTRACT-001, SD-022): an entry of `groupRoles` with `admit` lets its members in without a roster entry, with the login pinned in the stores schema and one required audit row for each read. Tested with a fake workspace and a fake worker on local PostgreSQL 18 (`tests/local/test_databricks_admission.py`, `tests/local/test_databricks_admission_host.py`, `tests/stores/test_identity_pins.py`); not run on a workspace. An agent's turn, a session stream and a realtime channel ask again and end when the person leaves the group (`tests/local/test_databricks_agent_admission.py`, `tests/local/test_databricks_realtime_admission.py`). With UMF tables a group admits only the people the operator added with `tables-migrate --add-person` (SD-033, `tests/hosted/test_add_person.py`).",
+        "A job asks whether a person is still admitted (`context.person`, declared as `people`) from the local `people` or the pinned Databricks environment, tested on local PostgreSQL with a fake worker (`tests/local/test_job_asks_person.py`) and not run on a workspace. A person the workspace deactivated is not seen, and roles granted by a group are reported as possibly missing, not read",
         "Databricks: `DatabricksIdentities` served requests as an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) in both `headers` and `token` verification: the forwarded person resolved to the roster, a member's `read` was allowed and `write` refused, and the proxy overwrote a client-sent `X-Forwarded-Email`. The access token is 1,264 bytes; the 256-byte header limit refused every request in `token` mode until the limit for that header was raised",
         "The script always sends a bearer, so how the proxy treats a request without one was not exercised; a POST without the App's `Origin` is refused by the gate; a health check without identity headers is refused as `absent`",
         "Per-operation grants on Databricks come from the roles an action declares; an action with a `policy` authorization is left to the hosted worker",
@@ -169,7 +171,7 @@
       "imports": [
         "batten.asgi"
       ],
-      "summary": "Loopback ASGI operation transport, local identities and sessions, and the app registry.",
+      "summary": "Loopback ASGI operation transport, local identities and sessions, the app registry, and the upload and download route (`Transfers`, `transfer_route`) that the local and Databricks hosts share.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-012-local-operation-host.md",
       "guide": "docs/helix/guide/developer/hosting.md",
       "tests": [
@@ -247,6 +249,7 @@
         "batten.umf_postgres.hosted",
         "batten.umf_postgres.entitlement_rows",
         "batten.umf_postgres.hosted_tables",
+        "batten.umf_postgres.signing",
         "batten.umf_postgres.local.provision",
         "batten.umf_postgres.local.tables"
       ],
@@ -291,7 +294,8 @@
         "batten.hosting.databricks.identity",
         "batten.hosting.databricks.embedded",
         "batten.hosting.databricks.prepared",
-        "batten.hosting.databricks.approval"
+        "batten.hosting.databricks.approval",
+        "batten.hosting.invited"
       ],
       "summary": "The Databricks request gate resolves a forwarded person against the roster and declared grants. It can serve a prepared Batten Host, with its own verified identity service, over the shared operation transport. The installed host supplies the batch identity and request token vault. An application that owns the HTTP app can embed the host instead (`batten.hosting.databricks.embedded`). Operators can deploy the permission approval app separately and manage decisions with the permissions commands. A standalone deployment is described by a host descriptor (CONTRACT-004) whose `app-data` binding names consumer, requirement, provider, placement, ownership, resource and settings; The host admits the `app-data` data binding only with an exact provider and settings pair (`tests/local/test_databricks_relational.py`); other profile checks in `_deployment.py` are not tested individually. The Databricks providers themselves belong to their capabilities (object-storage, governed-data, scheduled-jobs, secrets, platform-assets, ai-model, the PostgreSQL stores), not to a separate `batten.databricks` module.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-004-host-profiles.md",
@@ -305,7 +309,8 @@
         "The deployed host ran as an App (`scripts/workspace_host.py` on the dev workspace (2026-12-09)) on a Lakebase project with the permission ledger, the realtime relay and the send ledger, behind the approval app: it submitted its requests, refused to start while they were pending and served after approval. The Studio worker was a stand-in, so no operation was invoked in this run. The run found and fixed three defects the fakes had not shown (the host-built permission ledger and the host-built realtime broker were each refused as a second one, and the identity token limit above). The Apps runtime does not set `ENDPOINT_NAME` for a database resource, so `app.yaml` must; and an App keeps its virtual environment between deployments, so a local wheel of an unchanged version is not reinstalled",
         "CONTRACT-004 is proposed (0.1.0): the host validates the `app-data` binding and the stores binding only; only `child-process` placement is admitted, and there is no generic profile validator",
         "The embedded host (`batten.hosting.databricks.embedded`, `examples/embedded-host`) is tested on local PostgreSQL 18 with fabricated forwarded headers and a stand-in worker (`tests/local/test_databricks_embedded.py`). The example ran as an App on Lakebase with a stand-in worker (dev workspace, 2026-12-15): it served past one hour, and the audit record continued after the App was stopped and started",
-        "A person's own token is held for the whole response, up to an operator ceiling, and missing user API scopes are reported at `/api/credentials` (`tests/local/test_databricks_credentials.py`, a fake clock and fabricated tokens). Databricks documents neither the token's lifetime nor how it lists scopes. An App with the `sql` and `model-serving` scopes reported both as granted and used both as the signed-in person (dev workspace, 2026-12-15)"
+        "A person's own token is held for the whole response, up to an operator ceiling, and missing user API scopes are reported at `/api/credentials` (`tests/local/test_databricks_credentials.py`, a fake clock and fabricated tokens). Databricks documents neither the token's lifetime nor how it lists scopes. An App with the `sql` and `model-serving` scopes reported both as granted and used both as the signed-in person (dev workspace, 2026-12-15)",
+        "Uploads and downloads (`/api/transfers`) with single-use tokens shared by every instance are tested on local PostgreSQL 18, standalone and embedded, with two host instances in one process, a stand-in worker and fabricated headers (`tests/local/test_databricks_transfers.py`). They have not run on a workspace"
       ]
     },
     {
@@ -378,6 +383,75 @@
         "The HTTPS backend is tested against a fake transport only; no vendor's request schema was checked",
         "SMTP is tested against a local sink, not a real relay",
         "No notification was delivered through a composed host binding on a workspace (the host admitted channels over the send ledger in an App, 2026-12-09, `scripts/workspace_host.py`)"
+      ]
+    },
+    {
+      "id": "directory",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.directory",
+        "batten.directory.memory"
+      ],
+      "summary": "Reads the current person, other people and groups as the person asking: seven calls with one grant each, page and invocation bounds, opaque cursors, audit without names, and an in-memory provider over declared people and groups.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-036-identity-directory.md",
+      "guide": "docs/helix/guide/developer/identity-directory.md",
+      "tests": [
+        "tests/directory"
+      ],
+      "gaps": [
+        "The in-memory provider serves the local host and tests only; nothing has run against a real directory"
+      ]
+    },
+    {
+      "id": "invitations",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.invitations",
+        "batten.invitations.memory"
+      ],
+      "summary": "Portable invitation rules and store: who may invite into which declared role and resource, a link whose secret is kept only as a hash, single-use and shared links with an expiry and a use limit, joining as one decision with a permanent host-minted person id, revocation, removal, an in-memory store and a conformance suite every store must pass.",
+      "contract": null,
+      "guide": null,
+      "tests": [
+        "tests/invitations"
+      ],
+      "gaps": [
+        "Only the Databricks host serves it (the join route, the invited door and context.invitations, CONTRACT-001); the local host does not. The design is SD-034 (proposed). The release declaration, the operator allowance and context.invitations are in batten.invitations and batten.capabilities; the PostgreSQL store is batten.postgres.invitations",
+        "A roster person or a group-admitted person who opens an invitation is refused on_roster: merging (SD-034 5.11, slice 4b) is not built",
+        "Where a group admits people, a join needs a read of the person's groups with their own token; whether the workspace answers that read for a guest is not known (SD-034 slice 3a), and a join whose read fails is refused",
+        "Never run against a Databricks workspace: whether the link fragment survives a guest's first sign-in is not known (SD-034 slice 3a)",
+        "The join page asks for no fields, so a role that declares joinFields cannot be joined from it yet",
+        "Refused with UMF tables until the shared database role with a signed person is built (SD-034 5.9)",
+        "Reached from Python hooks only, not from TypeScript hooks",
+        "CONTRACT-035 covers inviting to a resource; CONTRACT-001 the invited door on Databricks",
+        "No developer guide"
+      ]
+    },
+    {
+      "id": "presence",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.presence",
+        "batten.presence.memory"
+      ],
+      "summary": "Person-only operations and passkeys, as a library an application wires itself: an operation declared person_only is admitted by the gate, in every phase, only with a WebAuthn assertion with user verification over a single-use challenge bound to the application, person, session, operation and a digest of its inputs. Enrollment needs a grant from a fresh step-up, never a token alone, and is audited and announced; the admitted call's audit frame names the passkey. A person-only operation is never a Tether tool. Extra `presence` (webauthn).",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-037-person-presence.md",
+      "guide": null,
+      "tests": [
+        "tests/presence"
+      ],
+      "gaps": [
+        "No shipped host wires it: the local bundle host and the Databricks host do not read person_only from a declaration or mount presence_routes; an application builds its own Host and passes the routes to create_app (SD-036 slice 5)",
+        "The credential store is in memory only and forgets credentials on restart; a PostgreSQL store shared by every instance is SD-036 slice 3",
+        "No IdP step-up: LocalStepUp is a stand-in, and the Databricks host does not serve presence (SD-036 slice 4)",
+        "No browser page asks for a passkey yet; tests use a software authenticator",
+        "No developer guide"
       ]
     },
     {
@@ -520,6 +594,28 @@
         "Evaluation cases run only on replayed fabricated cassettes, and the browser test on a fabricated desk model; no live model has run through the binding",
         "The Databricks host serves the agent API and binds a serving endpoint as an alias (`tests/local/test_databricks_agents.py`: local PostgreSQL 18, a fabricated endpoint, two people on two instances). On the dev workspace (2026-12-15) one person ran streamed turns with a tool call on a Claude serving endpoint from two Apps that share one Lakebase database, and followed one past the proxy's 301-second limit. Each event sent to a client that follows a session is checked first, which adds at least one `agent:authorization` row to the audit record; an idle follower adds none",
         "A session can be followed from any instance, but the answer streams as it is written only from the one that runs the turn (ADR-022)"
+      ]
+    },
+    {
+      "id": "mcp",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-mcp",
+      "imports": [
+        "batten.mcp"
+      ],
+      "summary": "Declared operations as MCP tools for an outside agent acting as the signed-in person, on the official MCP SDK (revision 2026-07-28, stateless): a tool catalog (`batten.mcp/1` settings) declared apart from any agent, with the agent tool entry's description and JSON Schema rules; `tools/list` and `tools/call` over stdio and streamable HTTP (JSON responses, Host allowlist, no CORS); each person offered only the tools the host lets them call; each call one Host.invoke as the person the transport resolved, refusals as tool errors, a person-scoped key for changes, and every frame marked `via: mcp` with the client's declared name.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-039-mcp-server.md",
+      "guide": null,
+      "tests": [
+        "tests/mcp"
+      ],
+      "gaps": [
+        "No host serves it yet: neither the local host nor the Databricks host mounts `McpHttp` or starts a stdio process; an application wires it itself (CONTRACT-039, Not built)",
+        "Tools only: no resources, prompts, sampling, elicitation, server-sent events or list-change notifications",
+        "Revision 2026-07-28 only: a client on an earlier revision is refused",
+        "Tested with the official SDK client against a real Host with fabricated operations, in process, over HTTP and over stdio in a child process; no third-party MCP client is tested",
+        "No developer guide; CONTRACT-039 is the reference"
       ]
     },
     {
@@ -1191,7 +1287,8 @@
       "gaps": [
         "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness. On a Databricks app (dev workspace, 2026-12-07 and 2026-12-09) public names resolved to public addresses, no proxy variable was set, TLS connected on 443 and a probe route called the repository's `HttpsTransport()` directly and completed a request to a public host; the deployment declares no egress, so the host's own egress binding was not exercised and no Databricks provider is recorded. A dial to example.com on port 5432 failed with network unreachable, most likely a missing IPv6 route; it shows nothing about egress policy. The workspace policy was the default and was not changed, so a restrictive policy is unmeasured",
         "Hooks receive the context, but the approval desk defines none",
-        "A connection that carries the signed-in person's own token works on the Databricks host only, with an exchange the operator supplies (`tests/network/test_person_egress.py`, `tests/local/test_databricks_person_egress.py`, fakes). No real identity provider or workspace has been called"
+        "A connection that carries the signed-in person's own token works on the Databricks host only, with an exchange the operator supplies (`tests/network/test_person_egress.py`, `tests/local/test_databricks_person_egress.py`, fakes). No real identity provider or workspace has been called",
+        "The public-fetch connection (any public host on 443, one per application, approved, rate limited and audited per fetch) is tested with fakes only (`tests/network/test_public_fetch.py`, `tests/permissions/test_public_fetch_permissions.py`); it has not run on a workspace, its rate is counted per process, not across replicas, and TypeScript hooks cannot call `fetch`"
       ],
       "interface": {
         "id": "batten.network.egress",
@@ -1265,7 +1362,8 @@
       "tests": [],
       "gaps": [
         "Run once on a Databricks serverless job (2026-12-10, scripts/workspace_browser.py): Chromium did not start there for lack of system libraries (libatk-1.0, libXcomposite, libXdamage, libXfixes, libxkbcommon, libatspi), so nothing past the start-up probe has run; the Apps container is x86_64 (see below for what then ran). Run on the dev workspace on 2026-12-10 with scripts/workspace_browser.py (operator-run, serverless job; probes/browser_entry.py), Chrome for Testing 159.0.8154.59. First run, linux64 (x86-64) build: archive size, md5 and sha256 matched (asserted by the script) but the job died with `OSError: [Errno 8] Exec format error` (hand-observed from the job log): the serverless nodes are aarch64 (Ubuntu 24.04, kernel 6.6.162.1-1.azl3, uid 1007). That exposed a Batten bug, fixed: platform_key() returned linux64 on any Linux, and pins.json had no linux-arm64 key. Second run, linux-arm64 build (archive sha256 d5ab64c278bdc6902aa45101a5b35901436e6f1334c4792a5272a1f1976f1359): the archive checked out, but the browser did not start with or without its sandbox. Verbatim: `error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file: No such file or directory` (exit 127); missing: libatk-1.0.so.0, libXcomposite.so.1, libXdamage.so.1, libXfixes.so.3, libxkbcommon.so.0, libatspi.so.0. So the binding and the conformance catalogue never ran on the workspace. App run, first (2026-12-10, scripts/probes/browser_probe.py with the arm64 archive fetched by the App; a short-lived batten-test-browser-* App, since deleted): the App is x86_64 (Ubuntu 22.04.5, kernel 6.6.161.1-1.azl3, uid 1000), so the arm64 binary died with `[Errno 8] Exec format error` (hand-observed from the probe report). App runs, 2026-12-10 (scripts/workspace_browser.py --app-only with scripts/probes/browser_probe.py; short-lived batten-test-browser-* Apps, all deleted; Chrome for Testing 159.0.8154.59 linux64 and Ubuntu 22.04 .deb files fetched by the App). Earlier runs failed: with the first 17 files the browser did not start (`error while loading shared libraries: libnspr4.so`, exit 127; libasound2 and libdbus-1-3 had been replaced in the archive and answered 404, hand-observed); `ldd` named seven more missing libraries, and the first list had been built by a script that followed no dependencies. With the corrected list the binding built but qualification stopped at `redirect-to-internal: process group left behind`: the App's PID 1 (`lha-runtime`) does not reap orphans, and the qualification check counted dead zombies as live (Batten bug, fixed in qualify.py; also fixed: the start-up self-check did not pass `libraries`, so a binary that needs supplied libraries failed it with `unknown_source`). Final run, 19 .deb files (4,061,772 bytes) plus the zip: asserted by the script (RESULT lines and the exit code): archive size and md5 matched; every .deb matched its size and sha256 and unpacked; the extracted binary's sha256 b133931445d6038cf0a929f82b9b8f10b67904366df54d294c09affcdd0bda61 equals pins.json linux64; the browser started with its sandbox and without it; no missing shared libraries (ldd); the provider's host binding built from the operator binding code (`check_browser`, `build_browser_binding`, libraries as LD_LIBRARY_PATH); the conformance catalogue qualified with the sandbox against the loopback HTTPS fixture. Hand-observed, not asserted: Ubuntu 22.04.5 x86_64, uid 1000, NoNewPrivs 1, kernel 6.6.161.1-1.azl3; killed browsers leave zombies the container never reaps (about 40 after one catalogue run); one deploy attempt failed with an unreported CLI error and passed on retry. Not covered: a Batten host process serving a render request in the App, the mock-free path through DatabricksBindings.browser, and anything over several instances.",
-        "The local provider is qualified on macOS and, with supplied libraries, on x86-64 Ubuntu 22.04 in a Databricks App; only linux64 159.0.8154.59 is pinned in pins.json, so elsewhere an operator supplies the binary and its sha256",        "Version 1 has no scripted interaction, login flow or application-supplied HTML"
+        "The local provider is qualified on macOS and, with supplied libraries, on x86-64 Ubuntu 22.04 in a Databricks App; only linux64 159.0.8154.59 is pinned in pins.json, so elsewhere an operator supplies the binary and its sha256",
+        "Version 1 has no scripted interaction, login flow or application-supplied HTML"
       ],
       "interface": {
         "id": "batten.browser",
@@ -1276,6 +1374,32 @@
       "implemented_by": [
         "browser",
         "chromium"
+      ]
+    },
+    {
+      "id": "pinned-executables",
+      "status": "designed",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An app runs an operator-pinned program that is not Python, such as a JavaScript tool under Bun, on a directory of its files and reads back the output and the files written. The client and its enforcement are built (module executables) and the local runner is built (module pinned); HostCapabilities admits and serves the capability when a host passes a binding, but neither host builds one yet, so the capability stays designed.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-040-pinned-executables.md",
+      "guide": "docs/helix/guide/developer/pinned-executables.md",
+      "tests": [],
+      "gaps": [
+        "No host builds a binding: the local host and the Databricks host refuse to start an application that declares a tool",
+        "No Databricks runner; whether an App allows the network isolation is unknown (CONTRACT-040 open question 3)",
+        "Reached from Python hooks only, not from TypeScript hooks"
+      ],
+      "interface": {
+        "id": "batten.executables",
+        "version": "1"
+      },
+      "providers": [],
+      "settings_schema": "docs/helix/02-design/schemas/pinned-executables.schema.json",
+      "implemented_by": [
+        "executables",
+        "pinned"
       ]
     },
     {
@@ -1294,7 +1418,8 @@
         "tests/browser"
       ],
       "gaps": [
-        "Tested against a fake sandbox here; the local provider in the chromium module has passed the conformance cases. The Databricks host's first workspace run failed before a render: Run on the dev workspace on 2026-12-10 with scripts/workspace_browser.py (operator-run, serverless job; probes/browser_entry.py), Chrome for Testing 159.0.8154.59. First run, linux64 (x86-64) build: archive size, md5 and sha256 matched (asserted by the script) but the job died with `OSError: [Errno 8] Exec format error` (hand-observed from the job log): the serverless nodes are aarch64 (Ubuntu 24.04, kernel 6.6.162.1-1.azl3, uid 1007). That exposed a Batten bug, fixed: platform_key() returned linux64 on any Linux, and pins.json had no linux-arm64 key. Second run, linux-arm64 build (archive sha256 d5ab64c278bdc6902aa45101a5b35901436e6f1334c4792a5272a1f1976f1359): the archive checked out, but the browser did not start with or without its sandbox. Verbatim: `error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file: No such file or directory` (exit 127); missing: libatk-1.0.so.0, libXcomposite.so.1, libXdamage.so.1, libXfixes.so.3, libxkbcommon.so.0, libatspi.so.0. So the binding and the conformance catalogue never ran on the workspace. App run, first (2026-12-10, scripts/probes/browser_probe.py with the arm64 archive fetched by the App; a short-lived batten-test-browser-* App, since deleted): the App is x86_64 (Ubuntu 22.04.5, kernel 6.6.161.1-1.azl3, uid 1000), so the arm64 binary died with `[Errno 8] Exec format error` (hand-observed from the probe report). App runs, 2026-12-10 (scripts/workspace_browser.py --app-only with scripts/probes/browser_probe.py; short-lived batten-test-browser-* Apps, all deleted; Chrome for Testing 159.0.8154.59 linux64 and Ubuntu 22.04 .deb files fetched by the App). Earlier runs failed: with the first 17 files the browser did not start (`error while loading shared libraries: libnspr4.so`, exit 127; libasound2 and libdbus-1-3 had been replaced in the archive and answered 404, hand-observed); `ldd` named seven more missing libraries, and the first list had been built by a script that followed no dependencies. With the corrected list the binding built but qualification stopped at `redirect-to-internal: process group left behind`: the App's PID 1 (`lha-runtime`) does not reap orphans, and the qualification check counted dead zombies as live (Batten bug, fixed in qualify.py; also fixed: the start-up self-check did not pass `libraries`, so a binary that needs supplied libraries failed it with `unknown_source`). Final run, 19 .deb files (4,061,772 bytes) plus the zip: asserted by the script (RESULT lines and the exit code): archive size and md5 matched; every .deb matched its size and sha256 and unpacked; the extracted binary's sha256 b133931445d6038cf0a929f82b9b8f10b67904366df54d294c09affcdd0bda61 equals pins.json linux64; the browser started with its sandbox and without it; no missing shared libraries (ldd); the provider's host binding built from the operator binding code (`check_browser`, `build_browser_binding`, libraries as LD_LIBRARY_PATH); the conformance catalogue qualified with the sandbox against the loopback HTTPS fixture. Hand-observed, not asserted: Ubuntu 22.04.5 x86_64, uid 1000, NoNewPrivs 1, kernel 6.6.161.1-1.azl3; killed browsers leave zombies the container never reaps (about 40 after one catalogue run); one deploy attempt failed with an unreported CLI error and passed on retry. Not covered: a Batten host process serving a render request in the App, the mock-free path through DatabricksBindings.browser, and anything over several instances."      ]
+        "Tested against a fake sandbox here; the local provider in the chromium module has passed the conformance cases. The Databricks host's first workspace run failed before a render: Run on the dev workspace on 2026-12-10 with scripts/workspace_browser.py (operator-run, serverless job; probes/browser_entry.py), Chrome for Testing 159.0.8154.59. First run, linux64 (x86-64) build: archive size, md5 and sha256 matched (asserted by the script) but the job died with `OSError: [Errno 8] Exec format error` (hand-observed from the job log): the serverless nodes are aarch64 (Ubuntu 24.04, kernel 6.6.162.1-1.azl3, uid 1007). That exposed a Batten bug, fixed: platform_key() returned linux64 on any Linux, and pins.json had no linux-arm64 key. Second run, linux-arm64 build (archive sha256 d5ab64c278bdc6902aa45101a5b35901436e6f1334c4792a5272a1f1976f1359): the archive checked out, but the browser did not start with or without its sandbox. Verbatim: `error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file: No such file or directory` (exit 127); missing: libatk-1.0.so.0, libXcomposite.so.1, libXdamage.so.1, libXfixes.so.3, libxkbcommon.so.0, libatspi.so.0. So the binding and the conformance catalogue never ran on the workspace. App run, first (2026-12-10, scripts/probes/browser_probe.py with the arm64 archive fetched by the App; a short-lived batten-test-browser-* App, since deleted): the App is x86_64 (Ubuntu 22.04.5, kernel 6.6.161.1-1.azl3, uid 1000), so the arm64 binary died with `[Errno 8] Exec format error` (hand-observed from the probe report). App runs, 2026-12-10 (scripts/workspace_browser.py --app-only with scripts/probes/browser_probe.py; short-lived batten-test-browser-* Apps, all deleted; Chrome for Testing 159.0.8154.59 linux64 and Ubuntu 22.04 .deb files fetched by the App). Earlier runs failed: with the first 17 files the browser did not start (`error while loading shared libraries: libnspr4.so`, exit 127; libasound2 and libdbus-1-3 had been replaced in the archive and answered 404, hand-observed); `ldd` named seven more missing libraries, and the first list had been built by a script that followed no dependencies. With the corrected list the binding built but qualification stopped at `redirect-to-internal: process group left behind`: the App's PID 1 (`lha-runtime`) does not reap orphans, and the qualification check counted dead zombies as live (Batten bug, fixed in qualify.py; also fixed: the start-up self-check did not pass `libraries`, so a binary that needs supplied libraries failed it with `unknown_source`). Final run, 19 .deb files (4,061,772 bytes) plus the zip: asserted by the script (RESULT lines and the exit code): archive size and md5 matched; every .deb matched its size and sha256 and unpacked; the extracted binary's sha256 b133931445d6038cf0a929f82b9b8f10b67904366df54d294c09affcdd0bda61 equals pins.json linux64; the browser started with its sandbox and without it; no missing shared libraries (ldd); the provider's host binding built from the operator binding code (`check_browser`, `build_browser_binding`, libraries as LD_LIBRARY_PATH); the conformance catalogue qualified with the sandbox against the loopback HTTPS fixture. Hand-observed, not asserted: Ubuntu 22.04.5 x86_64, uid 1000, NoNewPrivs 1, kernel 6.6.161.1-1.azl3; killed browsers leave zombies the container never reaps (about 40 after one catalogue run); one deploy attempt failed with an unreported CLI error and passed on retry. Not covered: a Batten host process serving a render request in the App, the mock-free path through DatabricksBindings.browser, and anything over several instances."
+      ]
     },
     {
       "id": "chromium",
@@ -1316,6 +1441,46 @@
         "The local provider is qualified on macOS and, with supplied libraries, on x86-64 Ubuntu 22.04 in a Databricks App; only linux64 159.0.8154.59 is pinned in pins.json, so elsewhere an operator supplies the binary and its sha256",
         "Databricks serverless (aarch64): the Chrome for Testing arm64 build needs system libraries the node lacks. Run on the dev workspace on 2026-12-10 with scripts/workspace_browser.py (operator-run, serverless job; probes/browser_entry.py), Chrome for Testing 159.0.8154.59. First run, linux64 (x86-64) build: archive size, md5 and sha256 matched (asserted by the script) but the job died with `OSError: [Errno 8] Exec format error` (hand-observed from the job log): the serverless nodes are aarch64 (Ubuntu 24.04, kernel 6.6.162.1-1.azl3, uid 1007). That exposed a Batten bug, fixed: platform_key() returned linux64 on any Linux, and pins.json had no linux-arm64 key. Second run, linux-arm64 build (archive sha256 d5ab64c278bdc6902aa45101a5b35901436e6f1334c4792a5272a1f1976f1359): the archive checked out, but the browser did not start with or without its sandbox. Verbatim: `error while loading shared libraries: libatk-1.0.so.0: cannot open shared object file: No such file or directory` (exit 127); missing: libatk-1.0.so.0, libXcomposite.so.1, libXdamage.so.1, libXfixes.so.3, libxkbcommon.so.0, libatspi.so.0. So the binding and the conformance catalogue never ran on the workspace. App run, first (2026-12-10, scripts/probes/browser_probe.py with the arm64 archive fetched by the App; a short-lived batten-test-browser-* App, since deleted): the App is x86_64 (Ubuntu 22.04.5, kernel 6.6.161.1-1.azl3, uid 1000), so the arm64 binary died with `[Errno 8] Exec format error` (hand-observed from the probe report). App runs, 2026-12-10 (scripts/workspace_browser.py --app-only with scripts/probes/browser_probe.py; short-lived batten-test-browser-* Apps, all deleted; Chrome for Testing 159.0.8154.59 linux64 and Ubuntu 22.04 .deb files fetched by the App). Earlier runs failed: with the first 17 files the browser did not start (`error while loading shared libraries: libnspr4.so`, exit 127; libasound2 and libdbus-1-3 had been replaced in the archive and answered 404, hand-observed); `ldd` named seven more missing libraries, and the first list had been built by a script that followed no dependencies. With the corrected list the binding built but qualification stopped at `redirect-to-internal: process group left behind`: the App's PID 1 (`lha-runtime`) does not reap orphans, and the qualification check counted dead zombies as live (Batten bug, fixed in qualify.py; also fixed: the start-up self-check did not pass `libraries`, so a binary that needs supplied libraries failed it with `unknown_source`). Final run, 19 .deb files (4,061,772 bytes) plus the zip: asserted by the script (RESULT lines and the exit code): archive size and md5 matched; every .deb matched its size and sha256 and unpacked; the extracted binary's sha256 b133931445d6038cf0a929f82b9b8f10b67904366df54d294c09affcdd0bda61 equals pins.json linux64; the browser started with its sandbox and without it; no missing shared libraries (ldd); the provider's host binding built from the operator binding code (`check_browser`, `build_browser_binding`, libraries as LD_LIBRARY_PATH); the conformance catalogue qualified with the sandbox against the loopback HTTPS fixture. Hand-observed, not asserted: Ubuntu 22.04.5 x86_64, uid 1000, NoNewPrivs 1, kernel 6.6.161.1-1.azl3; killed browsers leave zombies the container never reaps (about 40 after one catalogue run); one deploy attempt failed with an unreported CLI error and passed on retry. Not covered: a Batten host process serving a render request in the App, the mock-free path through DatabricksBindings.browser, and anything over several instances.",
         "Real-browser tests are integration tests and need a Playwright-installed chrome-headless-shell"
+      ]
+    },
+    {
+      "id": "executables",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten",
+      "imports": [
+        "batten.executables"
+      ],
+      "summary": "Declared tools and the operator's per-tool approval: a required runner, the executable and support files pinned by sha256, ceilings the declaration can only lower, and an approver; strict input paths, argument and size bounds, per-tool concurrency, a timeout that kills the run, output held to the ceilings, audit without arguments or contents, and the permission ledger key executables/tool/<id>.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-040-pinned-executables.md",
+      "guide": "docs/helix/guide/developer/pinned-executables.md",
+      "tests": [
+        "tests/executables/test_executables_client.py"
+      ],
+      "gaps": [
+        "Tested against a fake runner here; the local runner in the pinned module is tested with a real pinned Bun",
+        "No network grant: version 1 never lets a program reach the network (CONTRACT-040 open question 1)"
+      ]
+    },
+    {
+      "id": "pinned",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-local",
+      "imports": [
+        "batten.pinned"
+      ],
+      "summary": "The local runner for pinned executables: a fresh directory per run with the executable and assets copied from the bytes that matched their pins (the copy runs), the caller's files in work/ and an empty private home/ as the working directory, four environment variables, output size-checked before reading, its own process group killed at the end of every run, sandbox-exec on macOS (no sockets, no writes outside the run, no file contents outside system directories and the run, no other process's information, arguments or environment) or user, network, pid and mount namespaces through unshare on Linux, and the directory removed afterwards.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-040-pinned-executables.md",
+      "guide": "docs/helix/guide/developer/pinned-executables.md",
+      "tests": [
+        "tests/executables/test_pinned_runner.py"
+      ],
+      "gaps": [
+        "macOS isolation is unproven in CI: CI has no macOS runner, so the sandbox-exec isolation passed by hand only and CI checks the profile text. Linux isolation (unshare) runs in the CI check job, which lifts kernel.apparmor_restrict_unprivileged_userns for the rest of the check job and fails if the isolation tests skip",
+        "On macOS a process started in a new session can outlive the run",
+        "On Linux the host user's files and path-named Unix sockets are reachable",
+        "No memory, CPU or disk ceiling"
       ]
     },
     {
@@ -1364,6 +1529,41 @@
       "settings_schema": null,
       "implemented_by": [
         "permissions-core"
+      ]
+    },
+    {
+      "id": "identity-directory",
+      "status": "shipped",
+      "kind": "capability",
+      "package": null,
+      "imports": [],
+      "summary": "An application names people and groups, as far as the current person may see them, to manage access for them. A result gives an id and no authority.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-036-identity-directory.md",
+      "guide": "docs/helix/guide/developer/identity-directory.md",
+      "tests": [
+        "tests/directory"
+      ],
+      "gaps": [
+        "No Databricks provider exists; it waits for a workspace check (SD-028 section 8)",
+        "The Databricks hosts refuse an application that declares a directory",
+        "Reached from Python hooks only, not from TypeScript hooks"
+      ],
+      "interface": {
+        "id": "batten.directory",
+        "version": "1"
+      },
+      "providers": [
+        {
+          "host": "local",
+          "name": "batten.directory.memory",
+          "majors": [
+            1
+          ]
+        }
+      ],
+      "settings_schema": "docs/helix/02-design/schemas/identity-directory.schema.json",
+      "implemented_by": [
+        "directory"
       ]
     },
     {
@@ -1456,9 +1656,12 @@
         "batten.postgres.settings",
         "batten.postgres.audit",
         "batten.postgres.model",
+        "batten.postgres.transfers",
+        "batten.postgres.identity",
+        "batten.postgres.invitations",
         "batten.postgres.vector"
       ],
-      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, a person's settings (the warehouse choice), the notification send ledger, the append-only audit record, model spend, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
+      "summary": "batten.postgres: one connection source, schema, role pair and migration runner for PostgreSQL 18 stores, the permission ledger store with a keyed MAC on every row, the queue and topic store, the platform deployment ledger (claims, receipts, ownership lease), the vector and service-binding stores, a person's settings (the warehouse choice), the notification send ledger, the append-only audit record, model spend, pending transfer tokens, login pins, invitations and the people they admitted, and the realtime relay (a polled table; messages are held at most 30 s). The shipped PostgreSQL table provider is umf-postgres.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-007-messaging.md",
       "design": "docs/helix/02-design/architecture.md",
       "guide": "docs/helix/guide/developer/postgres-services.md",
@@ -1469,9 +1672,8 @@
         "tests/services"
       ],
       "gaps": [
-        "Graph store not built",
-        "On 2026-12-15 the single-identity store tests (the audit record, model spend and the agent store included) passed on the dev workspace's Lakebase in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`). UMF still refuses to install its tables there, so the tables tests do not pass",
-        "Probed on the dev workspace (2026-12-08) from a serverless job: migrate as the workspace identity, a ConnectionSource over verify-full (it needs `sslrootcert` naming the operating system bundle; `sslrootcert=system` fails with psycopg's bundled libpq), a fresh credential per connection across three connection lifetimes with no prepared statements, the first call after the endpoint suspended, and the permissions ledger round trip. The project must be created with `pg_version` 18, which Lakebase accepts. The store tests ran on the dev workspace's Lakebase (2026-12-09, serverless job, PostgreSQL 18, one identity, a database per test): messaging, notify, realtime, vector, service binding, platform ledger and the concurrency suite. Across five runs the suite passed whenever every test database was ready: 59 passed on the last run. Earlier runs lost one to six connection-heavy tests each, always while setting up a database created for that test (`StoreUnavailable`, `SSL connection has been closed unexpectedly`). The cause is the first connection to a just-created database: 2 of 50 took about 15 s, the stores' default acquire timeout is 5 s, and the server itself is not the limit (`max_connections` 225, 128 simultaneous connections accepted). The fixture now connects once, with retries, before a test starts. A store that opens a pool on a new database right after creating it should allow for that wait. Not run there: the ledger integrity tests (they forge rows as a superuser) and the provisioning, privilege and migration tests (they need a separate provisioner login). The same store tests (52 across messaging, notify, realtime, vector, service binding, platform ledger and concurrency) then passed as a Databricks App's service principal (2026-12-09; `scripts/workspace_apps.py --pytest`): the App's Python 3.11 image, a login that cannot CREATE DATABASE until the Lakebase role API grants CREATEDB, and a template database a serverless job migrates for it. Relational UMF tables are still refused on Lakebase (DocumentDrivenDX/umf#201)."
+        "On 2026-12-15 the single-identity store tests (the audit record, model spend and the agent store included) passed on the dev workspace's Lakebase in a serverless job as the workspace identity (`scripts/workspace_stores.py --job`)",
+        "Probed on the dev workspace (2026-12-08) from a serverless job: migrate as the workspace identity, a ConnectionSource over verify-full (it needs `sslrootcert` naming the operating system bundle; `sslrootcert=system` fails with psycopg's bundled libpq), a fresh credential per connection across three connection lifetimes with no prepared statements, the first call after the endpoint suspended, and the permissions ledger round trip. The project must be created with `pg_version` 18, which Lakebase accepts. The store tests ran on the dev workspace's Lakebase (2026-12-09, serverless job, PostgreSQL 18, one identity, a database per test): messaging, notify, realtime, vector, service binding, platform ledger and the concurrency suite. Across five runs the suite passed whenever every test database was ready: 59 passed on the last run. Earlier runs lost one to six connection-heavy tests each, always while setting up a database created for that test (`StoreUnavailable`, `SSL connection has been closed unexpectedly`). The cause is the first connection to a just-created database: 2 of 50 took about 15 s, the stores' default acquire timeout is 5 s, and the server itself is not the limit (`max_connections` 225, 128 simultaneous connections accepted). The fixture now connects once, with retries, before a test starts. A store that opens a pool on a new database right after creating it should allow for that wait. Not run there: the ledger integrity tests (they forge rows as a superuser) and the provisioning, privilege and migration tests (they need a separate provisioner login). The same store tests (52 across messaging, notify, realtime, vector, service binding, platform ledger and concurrency) then passed as a Databricks App's service principal (2026-12-09; `scripts/workspace_apps.py --pytest`): the App's Python 3.11 image, a login that cannot CREATE DATABASE until the Lakebase role API grants CREATEDB, and a template database a serverless job migrates for it. A recorded workspace run of a UMF table install with the platform's named functions, roles and extensions remains."
       ]
     },
     {

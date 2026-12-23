@@ -259,7 +259,7 @@ class Catalog:
         bound = bind_values(declared, values)
 
         async def call() -> Result:
-            # Revoking or narrowing a table's grant also holds for statements that read it.
+            # CONTRACT-017
             sources = []
             for id in declared.sources:
                 if self._authority is not None:
