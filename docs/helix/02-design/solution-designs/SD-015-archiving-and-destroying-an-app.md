@@ -8,164 +8,220 @@ ddx:
   links:
     - id: batten.prd
       kind: derived_from
+    - id: ADR-021
+      kind: informed_by
+    - id: CONTRACT-001
+      kind: informed_by
     - id: CONTRACT-010
       kind: informed_by
     - id: CONTRACT-015
       kind: informed_by
     - id: CONTRACT-028
       kind: informed_by
-    - id: SD-013
+    - id: CONTRACT-037
       kind: informed_by
 ---
 
 # SD-015: Archiving an app, and destroying what the host holds for it
 
-**Status**: Proposed. Nothing in it is built.
+**Status**: Proposed. Nothing in it is built. Section 7 lists what the maintainers need to decide.
 
 ## 1. Why
 
-CONTRACT-010 says that removing an app retains its persistent assets. It also says
-destruction needs its own, separately scoped authorization. Destroy is not built, in
-platform assets or anywhere else. A bundled app's store can be set aside and kept, but
-nothing in Batten removes it.
+CONTRACT-010 says that removing an app keeps its persistent assets, and that destruction needs
+its own, separately scoped authorization. Destroy is not built, in platform assets or anywhere
+else.
 
-The first consumer is UX Builder Studio. It is the host of the apps it builds, and it gives
-each app a lifecycle:
+The first consumer is UX Builder Studio, the host of the apps it builds. It gives each app a
+lifecycle:
 
-- **Archive** (the owner, now or on a date). The app becomes read-only. Every change is
-  refused, its data can still be read, and it can't be published. People are told when.
-- **Restore** (the owner). The app is back to active, as it was.
-- **Purge** (the owner, after typing the app's id). Only an archived app that nobody has used
-  or changed for a set number of days can be purged. Everything then goes: the draft and
-  live data (schemas, tables, audit trail), the database roles made for them, the
-  definition, versions, releases, sharing, notices, secrets, schedules, inbox messages,
-  usage and files. One line records that the app was purged, and by whom.
-- **Delete** (the owner). An app that was never published is removed in one step, with its
-  draft data.
+- **Archive.** The app becomes read-only: changes are refused, and its data can still be read.
+- **Restore.** The app is active again, as it was.
+- **Purge.** An archived app that has been idle for a set time is removed with everything held
+  for it. One line records that it was purged, and by whom.
 
-The studio does this in its own Node code. It drops schemas and roles directly and removes
-secrets from the secret store. Moving onto Batten, the host that holds those things has to
-be the one that removes them.
+The studio does this in its own code today. It drops schemas and roles directly. Once Batten
+holds those things, Batten has to be what removes them.
+
+Archive is useful alone and needs little. It is slice 1, and it depends on no other design.
 
 ## 2. What does not change
 
-- Removing or stopping an app still keeps its data (CONTRACT-010, SD-013 `remove`).
-  Destroying is a separate call, with its own plan and approval.
-- An app can't destroy anything itself. Destroy is an operator call, never an app operation.
-- Shared and external assets are never destroyed by an app's destroy. External dependents
-  block it (CONTRACT-010).
-- Secret values are never read or returned while they are removed.
+- Stopping or removing an app keeps its data (CONTRACT-010).
+- An app cannot archive or destroy itself. Both are the operator's.
+- Shared and external assets are never destroyed with an app. External dependents block it.
+- The host only reads secrets (CONTRACT-028). This design does not change that.
 
-## 3. Design
+## 3. Read-only (slice 1)
 
-### 3.1 Read-only, as a host state
+```text
+batten run FILE --data DIR --read-only
+```
 
-The host keeps a state for each app: `active` or `read_only`. The operator sets it
-(`set_state(slug, state, reason)`), and the host records who and why.
+The operator archives an app by stopping it and starting it with `--read-only`, and restores it by
+starting it without. The flag is the whole state: nothing is written to the store, and a consumer
+that archives an app keeps that fact and passes the flag. It applies to a bundle with a prepared
+worker. With `--init` or `--readmit` it is refused, so an archived app takes no new release.
 
-While an app is `read_only`:
+While an app is read-only:
 
-- every operation whose `mutation` is true is refused with `read_only`, before the worker
-  or a hook runs;
-- reads and the app's page are served;
-- schedules don't fire. Each skipped firing is recorded as skipped, not missed, so
-  `catch_up: latest` doesn't fire a backlog on restore;
-- notifications and transfers that write are refused;
-- re-admission is refused, so a new release can't be applied.
-
-Restoring sets `active`. Nothing else changes. An archive on a date is the operator's own
-timer. The host only knows the state.
-
-### 3.2 A destroy plan
-
-`plan_destroy(slug, scope)` changes nothing. It lists every asset the host holds for the
-app, with what will happen to each:
-
-| Asset | Destroyed as |
+| Call | Answer |
 | --- | --- |
-| The store | its database, or its schemas where several apps share a database |
-| Its roles | the prefixed roles the host made for it (SD-013), named exactly |
-| Storage | every object under the app's storage resources |
-| Secrets | each declared purpose's value in the operator's source, through the source's own delete |
-| Jobs and schedules | the declarations, pause state and run history |
-| Send ledger and inbox | the app's ledger rows and any inbox messages |
-| Usage records | the app's rows |
-| Agent sessions | sessions the app started, through Tether's store |
-| Audit | kept, unless the operator's retention says otherwise (§3.4) |
+| An operation with `mutation: true`, phase `invoke` | `denied: read_only`, after the identity check and before any hook or the worker |
+| The same operation, phase `observe` | Answered. A person whose last change ended `uncertain` can still learn whether it applied |
+| A read, and the app's page | Served |
+| A hook around a read or an `observe` | Runs (a hook runs in both phases today), but its context refuses, as `read_only`, a storage write and any request through a connection except a `GET` |
 
-`scope` is `all` or `draft-only`. `draft-only` is for an app that never had a release. It
-covers the draft's store and assets only.
+- **Nothing is in flight** when the state changes, because the host is stopped first.
+- **A refusal is captured** like any other. The start itself writes one frame, `host:read_only`.
+- **Schedules, notifications, agents and transfers** do not arise: a bundled app may declare only
+  storage, secrets, connections and the directory (CONTRACT-015).
 
-The plan has a digest. It names the app's admitted digests and the store's revision. A
-change to either makes it stale.
+A host that does serve those needs more before it offers read-only: schedules that record a skipped
+firing, so `catch_up: latest` runs nothing on restore; running jobs and agent turns that finish or
+are cancelled first; and no uploads or sends. A Databricks host would read the state from its
+approved environment. That is slice 4.
 
-### 3.3 Applying it
+## 4. Destroy
 
-`destroy(slug, plan_digest, approval, request_id)`:
+### 4.1 The plan
 
-- is refused unless the app is stopped (SD-013) and `read_only`, or `scope` is `draft-only`;
-- takes the app's lease, so the app can't be started or re-admitted while it runs;
-- removes each asset in the plan's order and records each outcome. It never stops at the
-  first failure;
-- returns a receipt, as CONTRACT-010's receipts do. The receipt lists what was removed, what
-  was kept and why (for example, a role that still owns an object it didn't make), and the
-  counts. It never lists contents or values. Its state is `done`, `partial` or `unknown`;
-- is idempotent by request id. Retrying a `partial` destroy continues with what is left.
+`plan-destroy` changes nothing. It lists everything the host holds for the app and what will happen
+to each item: `remove`, `archive`, `keep` or `blocked`.
 
-The receipt is kept after the app is gone. That is the line that says the app was destroyed,
-and by whom.
+**The list comes from the stores, not from this document.** ADR-021 makes each PostgreSQL store a
+component with a public `COMPONENT`. Each component gains one more declaration: what it holds for an
+application, and what a destroy does with it. A component without one fails a test, so a new store
+cannot be missed. The files and roles that are not components are declared the same way by the module
+that makes them.
 
-The approval binds the plan digest, the operator who applied it and the person who asked.
-How long an app must be idle before it may be destroyed is the consumer's own policy. The
-host supplies the facts: when the app was archived, and its last use from usage records
-(SD-016).
+What that covers on `main` now:
 
-### 3.4 Audit retention
+| Held by | What | In a plan |
+| --- | --- | --- |
+| Bundled store directory | the PostgreSQL cluster, with its roles, tables, receipts and outbox; `storage/<resource>` | remove |
+| | `audit.jsonl` | archive |
+| | `spans.jsonl` | remove |
+| Application database | the application's schemas, action receipts and the outbox | remove |
+| | roles made for it: the owner, guard and batch roles; per-person roles, including those added later (SD-033); the shared person role (SD-035) | remove, unless another database uses the role: then `blocked` |
+| Stores schema: evidence | `audit`, `permissions`, `platform`, `services` | archive |
+| Stores schema: state | `messaging`, `notify`, `realtime`, `vector`, `graph`, `model`, `transfers`, `settings`, and `identity` (login pins, invitations, people seen) | remove |
+| Agent schema | Tether's sessions | remove, through Tether |
+| Operator's files | the job store, the directories bound as storage | remove what the app's own binding names |
+| Secret sources | the keys its purposes read | keep, and list the purposes for the operator |
+| Platform assets | what its receipts name | keep (section 5) |
 
-An app's audit trail is evidence, so destroy keeps it by default. The operator's retention
-setting may be `keep`, `keep-for` (a number of days, after which a sweep removes it) or
-`destroy`. The plan shows which one applies.
+Passkey credentials and challenges (CONTRACT-037) are held in memory today. Their PostgreSQL store,
+when built, is a component like the others.
 
-### 3.5 Platform assets
+**Evidence cannot be deleted row by row.** Those components have append-only tables, whose triggers
+refuse a delete from every role. A stores schema goes as a whole or not at all. If it holds rows of
+another application, the plan is `blocked: shared_store`.
 
-The same plan and receipt shape is CONTRACT-010's missing destroy. A provider adds
-`plan_destroy` and `destroy` over a receipt's resources, with the dependents check. The
-local files provider comes first. The Databricks bundle provider would run the bundle's own
-destroy, after an inspection shows no dependents.
+The plan names the admitted digests, the store's revision and the archive. It has a digest. Before a
+destroy starts, a change to any of them makes the plan stale.
 
-## 4. Alternatives considered
+### 4.2 Who approves
 
-- **The consumer drops what it knows about.** This is what the studio does now. It reaches
-  around Batten into the database and the secret store, and it can't see what the host made
-  that it didn't (prefixed roles, ledgers, sessions).
-- **Destroy on `remove`.** Simple, but it would break CONTRACT-010's rule that removal keeps
-  data.
-- **Archive as a role change.** Taking away every role's mutations would hide the reason and
-  lose the roster to restore.
+Destroying an app is a person's own decision, and an agent or a script that holds the operator's
+socket or a person's token must not be able to make it. So the approval is a **person-only operation**
+(CONTRACT-037), `approve-destroy`, whose inputs are the plan digest and the request id. The passkey
+assertion is bound to those inputs, so it approves that plan and nothing else. Its audit row names
+the person. The operator's command then presents the approval.
 
-## 5. Slices
+This has a cost to be plain about: **no shipped host wires presence yet** (CONTRACT-037, status). An
+application can build its own `Host` with a verifier, but `batten run` and the Databricks host do not
+read `person_only`. Destroy waits for a host that does.
 
-1. `read_only` on the local host. Tests: a mutation is refused before the worker; a read is
-   served; a schedule doesn't fire, and doesn't catch up on restore.
-2. `plan_destroy` and `destroy` for a bundled app on the local host: store, roles, storage,
-   secrets (file source), ledgers and usage. Includes the receipt, `partial`, and retry.
-3. Audit retention.
-4. CONTRACT-010 destroy for the local files provider, then the Databricks bundle provider,
-   and the Databricks secret scope.
+Presence does not stop a person who has the machine's own account from deleting the store's
+directory. It protects the path that Batten offers.
 
-## 6. Depends on
+### 4.3 Applying it
 
-- SD-013 for `stop`, prefixed roles, and the operator socket that carries these calls.
-- SD-016 for last use. Without it, the plan reports no last use.
-- SD-017 for secrets kept per app. Without it, a secret is removed only if its purpose is
-  bound to a source key used by that app alone.
+`destroy(plan, approval, request_id)`, with the app stopped:
 
-## 7. Open questions
+1. **Record the start** in the operator's destroy ledger, which lies outside everything the plan
+   removes. If that cannot be written, nothing is touched (`audit_unavailable`).
+2. **Close the store.** It is marked so that no host opens it again.
+3. **Archive the evidence** (4.4) and check the copy. If that fails, nothing is removed.
+4. **Remove each item** in the plan's order, recording each outcome. One failure does not stop the
+   rest.
+5. **Write the receipt** to the destroy ledger: `done`, `partial` or `unknown`; what was removed,
+   archived and kept, and why; and counts. It never holds contents, values or names of people other
+   than the approver and the operator.
 
-1. Should the host enforce a minimum idle time before destroy, as an operator setting, or
-   leave it entirely to the consumer?
-2. Should `read_only` also hide the app from the registry for people who may only use it, as
-   the studio hides an archived app?
-3. Should a destroy receipt be signed, like a deployment receipt?
-4. Should `keep-for` audit move to a separate archive store, so the app's database can go at
-   once?
+**A started destroy is pinned to its plan.** Staleness is checked once, before step 1. After that the
+store is closed, so nothing can be added to it, and a retry with the same `request_id` and plan
+digest continues with what is left. An item that is already gone counts as removed. A retry needs no
+new approval. A different plan does.
+
+### 4.4 Audit
+
+Evidence outlives the app, so it is copied out of the store before the store goes. The operator names
+the archive, a directory on the local host, in the plan. The copy carries a digest, which the receipt
+repeats. How long the archive is kept is the operator's own policy.
+
+This design offers no way to destroy audit.
+
+Destroy writes its own rows to the destroy ledger: `destroy:plan`, `destroy:start`, one
+`destroy:item` for each item, `destroy:finish`, and a row for each refusal. The receipt and these
+rows are the line that says the app was destroyed, and by whom.
+
+### 4.5 How long an app was idle
+
+That rule is the consumer's. The plan reports the last change in the store, and the last use where
+usage records exist (SD-016, proposed). With no usage row it says `unknown`, never "not used": counts
+can be lost, and old rows are swept.
+
+## 5. Platform assets
+
+CONTRACT-010's own destroy can use the same plan, approval and receipt, with the provider's
+dependents check. It is separate work and gets its own design once section 4 is built.
+
+## 6. Alternatives considered
+
+- **The consumer drops what it knows about.** The studio does this now. It reaches around Batten, and
+  it cannot see what the host made (roles, ledgers, sessions).
+- **Destroy on `remove`.** It would break CONTRACT-010's rule that removal keeps data.
+- **Archive by taking away every role's changes.** It hides the reason, and loses the roster needed
+  to restore.
+- **A read-only state kept in the store.** It survives a start without the flag, but the store then
+  needs a way to change it while closed. The flag is enough for one app and one operator.
+
+## 7. Questions for the maintainers
+
+1. **May audit ever be destroyed, and where does it live when the store goes?** Recommended: not
+   through this design. It is copied to an archive the operator names, outside the store.
+2. **Does destroy need a present person?** Recommended: yes, for the approval, even though it must
+   then wait for a host that wires presence.
+3. **May the host delete secret values?** Recommended: no. The plan lists the purposes, and the
+   operator removes the values.
+4. **On Databricks, where does the archive go?** An App's disk does not last, and the audit table is
+   in the database being removed. Recommended: a database or volume the operator names, decided with
+   slice 4.
+5. **Should the host enforce a minimum idle time?** Recommended: no. The consumer knows its policy,
+   and the plan gives the facts.
+6. **Should a read-only app be hidden from the registry?** Recommended: no. The page says what is
+   available, and a consumer can hide it.
+7. **Should the receipt be signed?** Recommended: yes, with the operator's key, as CONTRACT-010's
+   receipts are.
+8. **May a draft that only held sample data skip the present person?** Recommended: not here. Take
+   it up with the design for hosting drafts (SD-013, proposed), which would have to prove that a
+   store never held real data.
+
+## 8. Slices
+
+| Slice | What | Needs first |
+| --- | --- | --- |
+| 1 | `batten run --read-only` for a bundled app | acceptance of section 3 |
+| 2 | Each store's declaration, its test, and `plan-destroy` for a bundled store (it removes nothing) | slice 1; questions 1 and 3 |
+| 3 | `destroy` for a bundled store: approval, archive, receipt, retry | slice 2; question 2; a host that wires presence |
+| 4 | Read-only and destroy on the Databricks host | slice 3; question 4; probes of role and schema removal on Lakebase |
+
+Tests for slice 1: a change is refused before its hook and the worker run; `observe` of an earlier
+change answers; a read is served; a hook around a read or an `observe` cannot write to storage or send anything but a
+`GET`; `--init` and `--readmit` are refused; a start without the flag accepts changes again.
+
+Tests for slice 3: a stale plan removes nothing; an approval for another plan is refused; a failed
+archive removes nothing; a failure part way gives `partial`, and the retry finishes; a closed store
+does not start; the audit copy matches its digest.
