@@ -1,6 +1,3 @@
-"""A host on a shared installation signs each call (SD-035 3.3): a person as their permanent id,
-batch work as the application. All data is fabricated."""
-
 from __future__ import annotations
 
 import asyncio

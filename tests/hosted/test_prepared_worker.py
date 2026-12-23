@@ -1,6 +1,3 @@
-"""The prepared worker's provisioning on a hosted database: the preflight report, role
-creation and adoption, and the runtime login's membership."""
-
 from __future__ import annotations
 
 import hashlib
@@ -129,7 +126,6 @@ def test_only_a_release_with_entitlements_gets_the_batch_role(
             ("batten_guard_batch", False, True),
             *SESSION_ROLES,
         ]
-        # A database holds one release, so a second run changes nothing.
         with pytest.raises(psycopg.errors.DuplicateObject):
             provider.provision(dsn, APP, seed=False)
         with pytest.raises(psycopg.errors.DuplicateSchema):
@@ -187,7 +183,6 @@ async def test_the_runtime_checks_its_installation_over_tls(
 async def test_an_unreachable_database_is_unavailable_even_for_a_write(
     lakebase_fake: LakebaseFake, tmp_path: Path
 ) -> None:
-    """Nothing was sent, so the outcome is not ambiguous."""
     with lakebase_fake.database() as name:
         hosted = runtime(lakebase_fake, name)
         provider = worker(tmp_path, hosted)
@@ -206,7 +201,6 @@ async def test_an_unreachable_database_is_unavailable_even_for_a_write(
 def test_a_statement_failure_after_connecting_stays_uncertain(
     lakebase_fake: LakebaseFake, tmp_path: Path
 ) -> None:
-    """The role is not provisioned, so `SET LOCAL ROLE` fails after the session exists."""
     with lakebase_fake.database() as name:
         provider = worker(tmp_path, runtime(lakebase_fake, name))
         call = OperationCall(
@@ -216,4 +210,4 @@ def test_a_statement_failure_after_connecting_stays_uncertain(
         assert (outcome.status, outcome.code) == ("uncertain", "provider_unconfirmed")
 
 
-__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
+__all__ = ["lakebase_fake"]
