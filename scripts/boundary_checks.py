@@ -169,8 +169,7 @@ WHOLE_ENVIRONMENT = {
     # own closed `NAMES` list from the task's parameters, once, before anything reads them.
     ("batten.hosting.databricks._job_settings", "os.environ"),
     ("skills.helix.scripts.check-comments", "os.environ"),
-    # The lock writer forwards its own environment, whole, to `uv`, adding the macOS
-    # deployment target that pgserver's wheels need.
+    # ADR-023
     ("scripts.host_locks", "os.environ"),
 }
 
