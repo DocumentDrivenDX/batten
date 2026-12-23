@@ -1,8 +1,3 @@
-"""The Files API port: one blocking request method, so any transport can stand behind it.
-
-The adapter never imports an SDK. A host supplies a `FilesApi` (see
-`batten.hosting.databricks._files`); tests supply `FakeFilesApi`."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -12,8 +7,6 @@ from typing import Protocol, runtime_checkable
 
 @dataclass(frozen=True, slots=True)
 class FilesBounds:
-    """What the native API enforces, reported by the transport (never defaults for a host)."""
-
     api: str = "3.0"
     min_part_bytes: int = 5 * 1024 * 1024
     max_part_bytes: int = 4000 * 1024 * 1024
@@ -23,8 +16,6 @@ class FilesBounds:
 
 
 class FilesResponse(Protocol):
-    """A status, lower-case headers and a body read in bounded pieces."""
-
     @property
     def status(self) -> int: ...
 
@@ -36,11 +27,6 @@ class FilesResponse(Protocol):
 
 
 class FilesApi(Protocol):
-    """One request. `path` is relative to the API root: `files/Volumes/c/s/v/a` or
-    `directories/Volumes/c/s/v`, already percent-encoded. The transport adds the API prefix,
-    authentication and `Content-Length`, never retries, and raises `OSError` (including
-    `TimeoutError`) when no response arrived."""
-
     @property
     def bounds(self) -> FilesBounds: ...
 
@@ -57,8 +43,6 @@ class FilesApi(Protocol):
 
 
 class FilesSource(Protocol):
-    """Where the credential comes from. `None` means this caller has none and is refused."""
-
     @property
     def bounds(self) -> FilesBounds: ...
 
@@ -69,8 +53,6 @@ class FilesSource(Protocol):
 
 
 class AppSource:
-    """The application's own service principal: one shared `FilesApi`, any caller."""
-
     mode = "app"
 
     def __init__(self, api: FilesApi) -> None:
@@ -85,14 +67,6 @@ class AppSource:
 
 
 class PersonSource:
-    """The signed-in person's own credential, supplied per call by the host.
-
-    There is nobody to act as outside a request, so a background job, a batch or a service
-    caller is refused (`denied`, nothing sent), and so is a person whose token the host no
-    longer has. A token is valid for the request that carried it: an upload that spans requests
-    gets a fresh `FilesApi` for each call, and one that outlives its token fails `denied` until
-    the person is back."""
-
     mode = "person"
 
     def __init__(
@@ -114,8 +88,5 @@ class PersonSource:
 
 @runtime_checkable
 class ActorAuthority(Protocol):
-    """An authority that also names who is acting, so a per-person credential can be found.
-    `kind` is `person`, `service` or `batch`; only a person has a forwarded token."""
-
     subject: str
     kind: str

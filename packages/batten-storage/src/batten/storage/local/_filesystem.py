@@ -1,5 +1,3 @@
-"""Descriptor-relative managed namespace; no path resolution followed by open."""
-
 from __future__ import annotations
 
 import contextlib
@@ -182,10 +180,6 @@ class Filesystem:
             os.close(fd)
 
     def session_lock(self, upload: str) -> int | None:
-        """Take the per-session completion lock without waiting.
-
-        Returns a descriptor the caller closes, or None while another holder is live.
-        """
         if fcntl is None:
             raise StorageError("unsupported")
         fd = regular(self.uploads, "l" + identifier(upload), os.O_RDWR | os.O_CREAT)

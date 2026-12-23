@@ -1,5 +1,3 @@
-"""Reads: ranges pinned to the first ETag, resumed on a broken stream, digests over what arrived."""
-
 from __future__ import annotations
 
 import asyncio
@@ -62,8 +60,6 @@ def info_of(key: str, size: int, response: FilesResponse) -> ObjectInfo:
 
 
 class VolumeRead:
-    """An open object stream. `info` and `selection` are known before the first byte."""
-
     def __init__(
         self,
         core: Core,
@@ -135,7 +131,6 @@ class VolumeRead:
                 raise
 
     async def _resume(self) -> None:
-        """A broken stream restarts at the byte already delivered, pinned to the first ETag."""
         self._resumes += 1
         if self._resumes > self._core.limits.max_retry_attempts or self._etag is None:
             raise StorageError("io_failure")

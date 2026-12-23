@@ -1,11 +1,3 @@
-"""The upload journal lives in the volume, so an operator can abort what a crash orphaned.
-
-Each open native multipart upload has a small JSON record under `<root>/.batten-uploads/`,
-written with the same credential as the upload and removed when the upload ends. The Files
-API documents no call that lists in-progress uploads, so without the record an orphaned
-upload (a crash, a restart, a forwarded token that expired mid-transfer) could never be found.
-`sweep` is the operator's side: run it with a credential that may abort."""
-
 from __future__ import annotations
 
 import json
@@ -44,15 +36,11 @@ class JournalEntry:
 
 
 class UploadJournal(Protocol):
-    """Where open native uploads are written down so they can be found after a crash."""
-
     async def record(self, call: Call, entry: JournalEntry) -> None: ...
     async def forget(self, call: Call, entry_id: str) -> None: ...
 
 
 class NoJournal:
-    """Writes nothing down, so `sweep` finds nothing: only for tests and throwaway hosts."""
-
     async def record(self, call: Call, entry: JournalEntry) -> None:
         return None
 
@@ -61,8 +49,6 @@ class NoJournal:
 
 
 class VolumeJournal:
-    """Records in `<root>/.batten-uploads/<id>.json` through the caller's own native calls."""
-
     def __init__(self, root: str) -> None:
         self.root = root
 
@@ -147,11 +133,6 @@ def _entry(api: FilesApi, root: str, name: str, timeout: float) -> Mapping[str, 
 def sweep(
     api: FilesApi, root: str, now: float, *, dry_run: bool = False, timeout: float = 60
 ) -> SweepReport:
-    """Abort every journaled upload whose time has passed, then remove its record.
-
-    Run by an operator, not by the application. A record whose abort is refused (for example a
-    session a person's token created that this credential may not abort) is kept and reported
-    by name so the person or an administrator can deal with it. Nothing is reported by key."""
     aborted, waiting, failed = 0, 0, []
     for name in _names(api, root, timeout):
         entry = _entry(api, root, name, timeout)

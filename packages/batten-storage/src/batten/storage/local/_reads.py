@@ -1,5 +1,3 @@
-"""Immutable-generation range streams with authority checks at each delivery."""
-
 from __future__ import annotations
 
 import hashlib
