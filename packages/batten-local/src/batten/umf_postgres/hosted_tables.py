@@ -35,6 +35,12 @@ ADDED = "people_added"  # who the operator added after installation (SD-033)
 NOT_INSTALLED = "tables are not installed; run tables-migrate --install"
 UNSIGNED = "a shared installation needs the host's identity key"
 NOT_SHARED = "an identity key applies to a shared installation only"
+READS_KEY = "the runtime login can reach the identity keys; it must not"
+KEY_PRIVILEGE = (
+    "SELECT pg_catalog.has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE')"
+    " FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+    " WHERE n.nspname = %s AND c.relname = 'umf_identity_keys'"
+)
 T = TypeVar("T")
 LOG = logging.getLogger(__name__)
 
@@ -161,7 +167,7 @@ class HostedTables:
                 self.metadata = read_installation(db)
             except psycopg.errors.UndefinedTable:
                 raise ValueError(NOT_INSTALLED) from None
-            self._check_profile()
+            self._check_profile(db)
             # Only people the installation still lists: a row without its place in `people`
             # (a half state that `--add-person` repairs) admits nobody.
             people = self.metadata["people"]
@@ -182,7 +188,7 @@ class HostedTables:
         if digest != self.metadata["bundle"]["sourceDigest"]:
             raise ValueError("installed model differs; startup never migrates")
 
-    def _check_profile(self) -> None:
+    def _check_profile(self, db: psycopg.Connection[Any]) -> None:
         configuration = self.metadata["bundle"]["configuration"]
         if not shared_profile(configuration):
             if self._signer is not None:
@@ -191,6 +197,8 @@ class HostedTables:
         if self._signer is None:
             raise ValueError(UNSIGNED)
         check_shared(configuration)
+        if db.execute(KEY_PRIVILEGE, (configuration["schema"],)).fetchone() != (False,):
+            raise ValueError(READS_KEY)
         LOG.info(
             "signing as identity key %s, fingerprint %s",
             self._signer.key_id,

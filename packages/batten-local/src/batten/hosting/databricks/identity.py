@@ -444,7 +444,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             and deployment.invitations.allowance is not None,
         )
         self._worker = deployment.command is not None
-        if deployment.data.tables:
+        if deployment.data.per_person:
             self._added = {}
         self._jobs = (
             None

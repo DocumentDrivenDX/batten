@@ -63,6 +63,21 @@ Identify = Callable[[Actor], Any]
 statement is refused: batch work never goes through the provider."""
 
 
+def _signable(identity: Any) -> bool:
+    """A person statement by permanent id, with no groups: what a host may sign for a call."""
+    from umf_access.unified.signed_identity import IdentityStatement
+
+    from .signing import PERSON
+
+    return (
+        isinstance(identity, IdentityStatement)
+        and identity.kind == "person"
+        and isinstance(identity.subject, str)
+        and PERSON.fullmatch(identity.subject) is not None
+        and not identity.groups
+    )
+
+
 def table_request(
     native: NativeBinding,
     operation: str,
@@ -153,7 +168,7 @@ class UmfTableProvider:
         )
         if self._identify is not None:
             identity = self._identify(actor)
-            if getattr(identity, "kind", None) != "person":
+            if not _signable(identity):
                 return {"error": {"code": "DENIED"}}
             add_attribute("subject", identity.subject)
         else:

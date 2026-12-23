@@ -407,6 +407,11 @@ asked with their own token, says they are in that group.
    (`path`: `roster`, `group` or `invitation`). If it cannot be written, the call is refused with the
    uniform `403` (`audit_unavailable`); a person with no permanent id is refused as
    `no_permanent_id`. A repeat call writes nothing.
+6b. A deployment serves such an installation only when its hosted PostgreSQL binding says
+   `"identity": "shared"`, its stores binding lists `audit` and `identity`, and the host is given its
+   key in `BATTEN_IDENTITY_KEY`. The field without the key, or the key without the field, refuses the
+   start. There a group admits anybody in it (point 9 does not apply), invitations are allowed with UMF
+   tables, and each table call is signed for the admitted person with their effective roles.
 7. The start is refused without `token` verification, without `audit` and `identity` in the stores
    binding (so the row of 6 outlives the App's own disk), and with `"admit"` other than `true`.
 8. **What outlives a request asks again** (SD-022 slice 3). An agent's turn asks
