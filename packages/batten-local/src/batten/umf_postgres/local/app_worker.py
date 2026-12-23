@@ -90,7 +90,8 @@ class AppWorkerPostgres(AdmittedPostgres):
         )
         self.clock: Callable[[], datetime] | None = None  # tests; else the database's
         self.queries = frozenset({"snapshot"})  # and the actions bound as reads
-        self.message_limits: Limits | None = None  # the host's; else the defaults
+        self.message_limits: Limits | None = None
+        """The host's bounds; None means the defaults."""
 
     def _install(
         self,
