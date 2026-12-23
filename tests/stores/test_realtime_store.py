@@ -1,6 +1,3 @@
-"""The PostgreSQL realtime relay across instances. The shared cases are in
-`tests/realtime/test_relay.py`; these use several connection sources on one database."""
-
 from __future__ import annotations
 
 import asyncio
@@ -88,15 +85,15 @@ async def test_every_instance_receives_every_other_instances_messages_once_in_or
 
     await asyncio.gather(*(publish(i) for i in range(3)))
     await eventually(lambda: all(len(s.got) == 80 for s in sinks))
-    await asyncio.sleep(0.1)  # nothing arrives twice
+    await asyncio.sleep(0.1)
     for index, sink in enumerate(sinks):
         values = [cast("list[int]", m.value) for m, _ in sink.got]
         assert len(values) == 80 and len({tuple(v) for v in values}) == 80
-        assert all(v[0] != index for v in values)  # a sender never hears itself
-        for other in range(3):  # per-sender order holds
+        assert all(v[0] != index for v in values)
+        for other in range(3):
             seen = [v[1] for v in values if v[0] == other]
             assert seen == sorted(seen)
-    assert {r.cursor for r in senders} == {120}  # the head row gave contiguous numbers
+    assert {r.cursor for r in senders} == {120}
 
 
 async def test_the_shared_ceiling_holds_across_instances(make):
@@ -158,7 +155,7 @@ async def test_messages_past_retention_are_purged_and_unread_ones_are_kept(make)
     clock["now"] += timedelta(seconds=10)
     await sender.send(SPEC, 2, None, limit=Limits())
     assert await count(source, "realtime_events") == 2
-    clock["now"] += timedelta(seconds=25)  # the first is 35 s old, the second 25 s
+    clock["now"] += timedelta(seconds=25)
     await sender.send(SPEC, 3, None, limit=Limits())
     assert await count(source, "realtime_events") == 2
 
@@ -210,4 +207,4 @@ async def test_polling_stops_when_nobody_watches(make):
     await eventually(lambda: relay.cursor is not None)
     await relay.watch(False)
     assert relay.cursor is None
-    await relay.watch(False)  # idempotent
+    await relay.watch(False)

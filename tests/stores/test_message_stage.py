@@ -1,5 +1,3 @@
-"""Staging messages in a caller-owned transaction: they commit or vanish with the business rows."""
-
 from __future__ import annotations
 
 import time
@@ -57,7 +55,6 @@ def count(pg_server: PgServer, store_database: str, table: str) -> int:
 def run(store, conninfo, work, *, commit=True):
     now = time.monotonic()
     with psycopg.connect(conninfo) as connection:
-        # the action's own statements open the transaction and assume the runtime role
         connection.execute(
             sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(f"{SCHEMA}_runtime"))
         )
@@ -170,7 +167,7 @@ def test_a_conflicting_id_in_one_transaction_is_refused(
             )
         assert refused.value.code == "id_conflict"
 
-    run(store, store_database, work)  # COMMIT of an aborted transaction rolls back
+    run(store, store_database, work)
     assert count(pg_server, store_database, "messaging_messages") == 0
 
 
@@ -199,13 +196,12 @@ def test_per_action_limits_refuse(store, store_database, pg_server):
             )
         assert refused.value.code == "limit_exceeded"
 
-    run(store, store_database, work)  # COMMIT of an aborted transaction rolls back
+    run(store, store_database, work)
 
 
 async def test_a_publish_that_commits_during_the_action_conflicts_with_it(
     store, store_database, pg_server
 ):
-    """SERIALIZABLE snapshot safety: the resource row bump turns a hidden publish into 40001."""
     now = time.monotonic()
     with psycopg.connect(store_database) as connection:
         connection.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
@@ -216,7 +212,7 @@ async def test_a_publish_that_commits_during_the_action_conflicts_with_it(
             sql.SQL("SELECT count(*) FROM {}.messaging_messages").format(
                 sql.Identifier(SCHEMA)
             )
-        )  # the snapshot is taken here, before the other publisher commits
+        )
         await store.publish(QUEUE, msg("hidden"), "p", LIMITS)
         tx = StageIssuer(store.stage_target).open(
             connection, actor="a", deadline=now + 20

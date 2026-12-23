@@ -1,7 +1,3 @@
-"""What only the PostgreSQL invitation store must show: the runtime role cannot delete a row or
-undo a revocation or a removal, and two instances never both take an invitation's last use. The
-behaviour every store shares is in `tests/invitations`."""
-
 from __future__ import annotations
 
 import asyncio
@@ -98,8 +94,6 @@ DEFAULTS = pytest.mark.parametrize(
 
 @pytest.fixture
 async def instances(pg_server: PgServer, new_database):
-    """Two instances of one application over separate pools, on a database whose default
-    isolation level is `isolation`, or PostgreSQL's own default with None."""
 
     async def make(isolation: str | None) -> list[ConnectionSource]:
         database = new_database(True)
@@ -249,8 +243,6 @@ async def test_a_fresh_row_takes_only_its_stamp_and_only_a_value(
 async def test_joins_recorded_in_the_audit_never_wait_for_a_second_connection(
     pg_server: PgServer, new_database, pool: int
 ) -> None:
-    """More joins than connections, each writing its record to the audit table on the same
-    source: every one is admitted and recorded, none waits on the pool it holds."""
     conninfo = pg_server.conninfo(LOGIN, new_database(True))
     settings = SourceSettings(conninfo, SCHEMA, max_size=pool, acquire_timeout_s=5.0)
     source = ConnectionSource(settings)
@@ -300,7 +292,6 @@ async def audit_rows(source: ConnectionSource) -> int:
 
 @pytest.fixture
 async def sources(pg_server: PgServer, new_database):
-    """Two sources over one database, as two components of one host could be."""
     conninfo = pg_server.conninfo(LOGIN, new_database(True))
     made = [ConnectionSource(SourceSettings(conninfo, SCHEMA)) for _ in range(2)]
     for source in made:
