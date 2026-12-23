@@ -1,7 +1,4 @@
-"""CONTRACT-035 conformance 6 and 7: an agent session that holds `workspace:A`.
-
-The neutral application of the entitlement tests: `item` in `workspace`. Ada is entitled to
-both workspaces."""
+"""CONTRACT-035 conformance 6 and 7: an agent session that holds `workspace:A`."""
 
 from __future__ import annotations
 
@@ -34,8 +31,6 @@ TOOLS = [
 
 
 class ResourceFrames(Frames):
-    """Frames, and the resource each refusal names."""
-
     def __init__(self) -> None:
         super().__init__()
         self.resources: list[Mapping[str, object]] = []
@@ -73,8 +68,6 @@ class World:
         self.config: AgentBindingConfig | None = None
 
     async def guard(self, operation: str) -> bool:
-        """The tool's ledger check runs inside Tether's `before_call`, after its last gate
-        and just before the entitlement check."""
         if operation.startswith("agent:tool:"):
             self.before_dispatch()
         return True
@@ -108,7 +101,6 @@ class World:
     async def turn(
         self, held: Mapping[str, tuple[str, ...]] | None = A, actor: Actor = ADA
     ) -> str:
-        """One turn in a session that holds `held`; None is a session a client created."""
         async with self.open() as runtime:
             client = runtime.client(actor)
             if held is None:
@@ -139,7 +131,6 @@ class World:
 
 
 async def test_a_record_of_another_workspace_is_outside_the_scope() -> None:
-    """Case 6: the person may change `two`, and the arguments claim it is in A."""
     world = World(change("two", workspace="A", parent_id="A"), change("one"))
     assert await world.turn() == "final"
     assert world.told() == "x.batten.denied"
@@ -190,7 +181,6 @@ async def test_a_session_that_holds_nothing_is_decided_as_a_plain_call() -> None
 
 
 async def test_a_revoked_scope_is_refused_at_the_next_policy_gate() -> None:
-    """Case 7, at a gate: the row goes after the first turn."""
     world = World()
     async with world.open() as runtime:
         session = await runtime.start_session(ADA, AGENT, A)
@@ -209,7 +199,6 @@ async def test_a_revoked_scope_is_refused_at_the_next_policy_gate() -> None:
 
 
 async def test_a_scope_revoked_after_the_last_gate_is_refused_at_dispatch() -> None:
-    """Case 7, at dispatch. The scope comes back once refused, so the turn can end."""
     world = World(change("one"))
     world.before_dispatch = world.revoke
     world.frames.on_refusal = world.restore
@@ -255,8 +244,6 @@ async def test_the_applications_hook_runs_after_the_check_and_can_still_refuse()
 
 
 async def test_a_job_changes_no_record_in_a_session_that_holds_something() -> None:
-    """`decide` allows a batch actor without resolving the record, so nothing shows that the
-    record is in scope."""
     world = World(change("one"))
     assert await world.turn(actor=replace(ADA, kind="batch")) == "final"
     assert world.refusals(REFUSAL) == ["outside_scope tool=change"]

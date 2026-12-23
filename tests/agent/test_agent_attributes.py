@@ -1,5 +1,4 @@
-"""The host's attributes on every frame of an agent, and what a slow or failing lookup may do
-(CONTRACT-001, CONTRACT-033 Audit). Fabricated desk double, in-memory session store."""
+"""The host's attributes on every frame of an agent, and what a slow or failing lookup may do (CONTRACT-001, CONTRACT-033 Audit)."""
 
 from __future__ import annotations
 
@@ -46,8 +45,6 @@ KNOWN = {"area": "A-1", "revision": 3}
 
 @dataclass
 class Described(Frames):
-    """Frames with the facts each was written under."""
-
     facts: list[tuple[dict[str, Any], tuple[str, ...]]] = field(default_factory=list)
 
     async def capture(
@@ -60,7 +57,6 @@ class Described(Frames):
         )
 
     def agent(self) -> list[tuple[str, str, dict[str, Any], tuple[str, ...]]]:
-        """Operation, status, attributes and omitted slots of each frame of the agent."""
         return [
             (item[1], item[3], *known)
             for item, known in zip(self.items, self.facts, strict=True)
@@ -78,7 +74,6 @@ async def slow(asked: AgentCall) -> Mapping[str, object]:
 
 
 async def stubborn(asked: AgentCall) -> Mapping[str, object]:
-    """Outlasts its cancellation, as a lookup that waits for a worker thread does."""
     try:
         await asyncio.sleep(30)
     except asyncio.CancelledError:
@@ -130,7 +125,6 @@ async def test_every_frame_of_a_session_is_described_from_ids_alone() -> None:
     assert stop == "final"
     written = frames.agent()
     sessionless = [f for f in written if f[2:] == ({}, ())]
-    # Creating a session is checked before it has an id: there is nothing to describe yet.
     assert {f[0] for f in sessionless} == {"agent:authorization:unknown"}
     assert written.index(sessionless[-1]) < 4
     rest = [f for f in written if f not in sessionless]
@@ -221,9 +215,6 @@ async def test_a_request_for_another_persons_session_is_described_as_the_asker()
 async def test_a_lookup_that_fails_or_is_slow_loses_no_frame_and_changes_no_outcome(
     attributes: Attributes,
 ) -> None:
-    """The limits are the defaults of production in miniature: the lookup's is longer than
-    Tether's one second for a delivery, and a hook's is shorter than the lookup's."""
-
     async def run(given: Attributes | None) -> tuple[str, Described, Desk]:
         desk, frames = Desk(), Described()
         config = replace(
@@ -269,7 +260,6 @@ async def test_a_lookup_that_fails_or_is_slow_loses_no_frame_and_changes_no_outc
 async def test_starting_a_session_about_a_resource_is_described_and_never_refused(
     lookup: str,
 ) -> None:
-    """The lookup may take longer than the start itself is allowed."""
     asked: list[AgentCall] = []
 
     async def attributes(call_: AgentCall) -> Mapping[str, object]:
@@ -304,10 +294,7 @@ async def test_starting_a_session_about_a_resource_is_described_and_never_refuse
 
 
 def entitled(lookup: str, *script: ModelResponse) -> tuple[World, Described]:
-    """A host with entitlements, whose lookup answers, fails, or outlasts a gate's limit."""
-
     async def attributes(asked: AgentCall) -> Mapping[str, object]:
-        # `resource_id` is the binding's own slot on a refusal: the application cannot hide it.
         return {**KNOWN, "resource_id": "mine"}
 
     world, frames, config = World(*script), Described(), binding()
@@ -347,7 +334,6 @@ async def test_an_entitlement_refusal_at_dispatch_keeps_its_resource_and_attribu
 async def test_an_entitlement_refusal_at_a_gate_keeps_its_resource_and_attributes(
     lookup: str,
 ) -> None:
-    """A slow lookup takes longer than Tether gives the gate, and the refusal stays a refusal."""
     world, frames = entitled(lookup)
     async with world.open() as runtime:
         session = await runtime.start_session(ADA, AGENT, HELD_A)
@@ -371,8 +357,6 @@ async def test_an_entitlement_refusal_at_a_gate_keeps_its_resource_and_attribute
 async def test_a_turn_started_inside_another_call_takes_none_of_its_attributes() -> (
     None
 ):
-    """A turn runs in a copy of the context it was started in, so the facts of the call around
-    it reach the hook that refuses. The application refuses the second call."""
     world, frames = entitled("known", change("two"), change("one"))
     world.on_hook = lambda asked: asked.action != "dispatch"
     with audited(AuditFacts({"outer": "theirs"}, ("outer_omitted",))):
@@ -383,7 +367,6 @@ async def test_a_turn_started_inside_another_call_takes_none_of_its_attributes()
 
 
 async def test_a_refused_start_names_its_resource_and_asks_for_no_attributes() -> None:
-    """There is no session yet to describe."""
     world, frames = entitled("known")
     world.revoke()
     async with world.open() as runtime:

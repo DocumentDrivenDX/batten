@@ -1,5 +1,4 @@
-"""CONTRACT-033 audit of followers: one row as a stream opens and one for each event it
-delivers. The gates are all asked, and only a refused one has a row of its own."""
+"""CONTRACT-033 audit of followers: one row as a stream opens and one for each event it delivers."""
 
 from __future__ import annotations
 
@@ -40,8 +39,6 @@ FOLLOWERS = pytest.mark.parametrize("http", [True, False], ids=["http", "in-proc
 
 
 class Talking(FabricatedDesk):
-    """One tool call, then an answer in `WORDS` pieces."""
-
     async def _stream(
         self, request: ModelRequest
     ) -> AsyncIterator[TextDelta | ModelResponse]:
@@ -59,8 +56,6 @@ class Talking(FabricatedDesk):
 
 
 class Log(Frames):
-    """Keeps each row's attributes, and fails to write the rows `fails` names."""
-
     def __init__(self) -> None:
         super().__init__()
         self.fails: Callable[[str], bool] = lambda _: False
@@ -83,8 +78,6 @@ class Log(Frames):
 
 
 class Follower:
-    """One follower, over HTTP or in process. Without `session`, of all the person's."""
-
     def __init__(self, runtime: AgentRuntime, session: str | None, http: bool) -> None:
         self.names: list[str] = []
         self.texts: list[str] = []
@@ -122,14 +115,12 @@ class Follower:
 
     @property
     def said(self) -> str:
-        """The text of the reply that was delivered."""
         if self.wire is None:
             return "".join(self.texts)
         return "".join(data["text"] for data in self._sent("reply_text"))
 
     @property
     def resets(self) -> list[str]:
-        """Why a reply that was begun was taken back."""
         if self.wire is None:
             return self.reasons
         return [data["reason"] for data in self._sent("reply_reset")]
@@ -142,7 +133,6 @@ class Follower:
 
     @property
     def failed(self) -> bool:
-        """Whether the client can tell that the stream broke off."""
         if self.wire is None:
             return self.error is not None and self.error.args == ("audit_unavailable",)
         return self.delivered[-1:] == ["stream_failed"]
@@ -191,7 +181,6 @@ async def closed(follower: Follower) -> None:
 
 
 async def alone() -> list[str]:
-    """The checks of the same turn with nobody following."""
     world = Spoken()
     async with world.started() as (runtime, session):
         await turn(runtime, session)
@@ -215,8 +204,6 @@ async def test_every_delivered_event_has_one_row_and_allowed_checks_have_none(
     assert world.log.events() == follower.delivered
     checks = world.log.checks()
     assert checks.count(OPENED) == 1
-    # Beside them are the checks outside the stream, as without a follower. Over HTTP these
-    # include the two of the request that asks for the stream.
     others = [s for s in checks if " event=" not in s and s != OPENED]
     assert others == [ALLOWED] * (len(await alone()) + 2 * http)
     assert {f[2] for f in world.log.of(CHECK) if "event=" in f[3]} == {session}
@@ -288,7 +275,7 @@ async def test_an_event_whose_row_is_not_written_is_not_delivered(
     world.log.fails = lambda status: status.endswith(row)
     async with world.started() as (runtime, session):
         follower = Follower(runtime, session, http)
-        await turn(runtime, session)  # a follower's trouble is not the turn's
+        await turn(runtime, session)
         async with asyncio.timeout(5):
             await follower.task
     assert follower.failed
@@ -331,7 +318,6 @@ async def test_an_events_row_has_the_attributes_of_one_lookup(http: bool) -> Non
         follower = Follower(runtime, session, http)
         await settled(lambda: bool(follower.delivered))
         await asyncio.sleep(0.2)
-        # The opening and each event, and over HTTP the two checks of the request.
         assert len(asked) - before == 1 + len(follower.delivered) + 2 * http
         assert all(c.session == session and c.actor == ADA for c in asked)
         await closed(follower)

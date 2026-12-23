@@ -1,4 +1,4 @@
-"""SD-010 slice 3 (unit): CONTRACT-033 conformance on the desk double, in-memory store."""
+"""CONTRACT-033 conformance on the desk double, in-memory store."""
 
 from __future__ import annotations
 
@@ -234,8 +234,6 @@ async def test_states_gate_decide_and_return_to_review() -> None:
         client = runtime.client(ALEX)
         session = await client.create(spec="desk-assistant")
         first = await (await client.send(session.id, "Decide something")).result()
-        # 1. No pending request: decide is not offered. Tether refuses a response that
-        #    names a tool it was not offered, so nothing is invoked.
         assert offered(model, 0) == {"list", "get"}
         assert (first.stop_reason, first.reason) == (
             "model_unavailable",
@@ -244,8 +242,6 @@ async def test_states_gate_decide_and_return_to_review() -> None:
         assert desk.calls == [c for c in desk.calls if c.operation == "list"]
         first_prompt = model.requests[0].system
 
-        # 2. Another person submits a request; the next step offers decide and the
-        #    prompt section changes.
         row_holder["id"] = desk.add("sam", "Fabricated keyboard request")["id"]
         model._script = (decide(), final("Approved."), final("Back to review."))
         model._position = 0
@@ -254,7 +250,6 @@ async def test_states_gate_decide_and_return_to_review() -> None:
         assert model.requests[1].system != first_prompt
         assert "awaits this reviewer" in model.requests[1].system
 
-        # 3. The reviewer approves the scripted decide; the row changes once.
         handle = await client.confirm(
             session.id, waiting.pending[0].invocation_id, Answer(approved=True)
         )
@@ -263,11 +258,9 @@ async def test_states_gate_decide_and_return_to_review() -> None:
         assert desk.changes == 1
         assert desk.rows[row_holder["id"]]["state"] == "approved"
 
-        # 4. awaiting_me is false again: back in review.
         await (await client.send(session.id, "And now?")).result()
         assert offered(model, len(model.requests) - 1) == {"list", "get"}
 
-    # 5. Both state changes are audited, without text.
     changes = [f[3] for f in frames.items if f[1] == "agent:state:desk-assistant"]
     assert changes == [
         "state_entered state=review",
@@ -278,7 +271,6 @@ async def test_states_gate_decide_and_return_to_review() -> None:
 
 
 async def test_a_state_that_changes_before_dispatch_refuses_the_call() -> None:
-    """Facts are recomputed before dispatch: offered at the step, gone at the call."""
     desk, frames = Desk(), Frames()
     answers = iter([True, False])
 
@@ -363,7 +355,7 @@ async def test_another_person_asking_about_a_session_does_not_stand_in_for_its_o
         owner = runtime.client(ALEX)
         session = await owner.create(spec="desk-assistant")
         await (await owner.send(session.id, "hello")).result()
-        with pytest.raises(Exception):  # Tether: not found for anyone but the owner
+        with pytest.raises(Exception):
             await runtime.client(SAM).get(session.id)
         again = await (await owner.send(session.id, "again")).result()
     assert again.stop_reason == "final"
@@ -443,8 +435,6 @@ async def test_a_fact_that_runs_out_of_time_is_audited_as_a_timeout() -> None:
 
 
 class Stubborn:
-    """A model whose call, once cancelled, ends only when the test lets it."""
-
     provider = "fabricated-stubborn"
 
     def __init__(self) -> None:

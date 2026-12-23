@@ -27,6 +27,5 @@ async def test_the_row_of_a_read_back_says_how_many_messages_it_covers() -> None
         if f[3].startswith("authorization action=read_session allowed=true")
     ]
     rows = [tuple(map(int, found.groups())) for found in covered if found]
-    # A model step loads all three stored messages; the result, this turn's own two.
     assert {count for count, _, _ in rows} == {3, 2}
     assert all(start < end for _, start, end in rows)
