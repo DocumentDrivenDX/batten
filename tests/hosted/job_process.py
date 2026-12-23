@@ -1,6 +1,3 @@
-"""Runs a place's job in this process, and answers its permission requests. Fabricated people
-and principal."""
-
 from __future__ import annotations
 
 import json
@@ -39,17 +36,14 @@ def argv(
 
 
 def job_process(monkeypatch: pytest.MonkeyPatch, place: Place) -> None:
-    """Let `job_main` run in this process, on the place's database."""
     monkeypatch.setattr(
         _job_command, "connection_for", lambda _data: place.connection()
     )
     monkeypatch.setattr(_job_command, "workspace_user", lambda: SP_ID)
-    # `--setting` writes the process environment; give each test one of its own.
     monkeypatch.setattr("os.environ", dict[str, str]())
 
 
 async def approve(place: Place) -> None:
-    """The first start asks for the permissions; a person then approves them."""
     with pytest.raises(PermissionsError, match="permission_pending"):
         async with running(place.app()):
             pytest.fail("the host started")
@@ -57,7 +51,6 @@ async def approve(place: Place) -> None:
 
 
 async def decide(place: Place) -> None:
-    """A person approves every permission asked for."""
     connection = place.connection()
     source = ConnectionSource(
         SourceSettings(connection.conninfo, "batten_store"),
@@ -80,7 +73,6 @@ async def decide(place: Place) -> None:
 
 @pytest.fixture
 def sessions(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
-    """Whom each UMF session on the tables was opened as."""
     found: list[tuple[str, str]] = []
     connect = HostedTables._connect
 
