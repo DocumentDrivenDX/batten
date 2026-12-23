@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import stat
 import sys
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -108,13 +108,18 @@ class SharedOperator(Operator):
 
 
 class Secrets:
-    """A workspace secret scope that already holds a value and refuses a new one."""
+    """A workspace secret scope that already holds a value and refuses a new one, or takes it
+    and then has the installing session cut (`accepted`), so that the commit fails."""
 
-    def __init__(self) -> None:
+    def __init__(self, accepted: Callable[[], None] | None = None) -> None:
         self.held = {("scope", "key"): "operator's own"}
+        self.accepted = accepted
 
     def put_secret(self, scope: str, key: str, *, string_value: str) -> None:
-        raise OSError("refused")
+        if self.accepted is None:
+            raise OSError("refused")
+        self.held[scope, key] = string_value
+        self.accepted()
 
     def delete_secret(self, scope: str, key: str) -> None:
         del self.held[scope, key]
@@ -241,6 +246,21 @@ def test_a_refused_key_leaves_no_installation(
         said = operator.install_shared("--identity-key-secret=scope/key", code=2)
         assert "secret store refused the key" in said
         assert secrets.held == {("scope", "key"): "operator's own"}
+        assert not installed(admin)
+
+        def cut() -> None:
+            with psycopg.connect(lakebase_fake.admin, autocommit=True) as platform:
+                platform.execute(
+                    "SELECT pg_catalog.pg_terminate_backend(pid)"
+                    " FROM pg_catalog.pg_stat_activity"
+                    " WHERE usename = %s AND pid <> %s",
+                    (admin.info.user, admin.info.backend_pid),
+                )
+
+        secrets = Secrets(cut)
+        with pytest.raises(psycopg.OperationalError):
+            operator.install_shared("--identity-key-secret=scope/key")
+        assert secrets.held == {}
         assert not installed(admin)
         with psycopg.connect(lakebase_fake.admin, autocommit=True) as platform:
             platform.execute(
