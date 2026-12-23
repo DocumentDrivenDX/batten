@@ -1,9 +1,3 @@
-"""Runs inside a Databricks serverless job: the `batten.lakebase` module against a real endpoint.
-
-Arguments: the Unity Catalog volume directory holding `sources.tar.gz` and `config.json`
-(`host`, `database`, `endpoint`). Prints one `RESULT name ok detail` line per check and exits 1
-if any failed. The job runs as the operator, so the pin's user is that person, not an app."""
-
 from __future__ import annotations
 
 import json
@@ -170,5 +164,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     code = main()
-    if code:  # the job runtime reports even SystemExit(0) as a failure
+    if code:
         raise SystemExit(code)

@@ -1,12 +1,3 @@
-"""Runs inside a Databricks serverless job: Batten's headless browser provider on a real Linux
-`chrome-headless-shell`.
-
-Arguments: the Unity Catalog volume directory holding `sources.tar.gz`, `config.json`
-(`archive`, `archive_sha256`) and the browser archive named there. Prints one
-`RESULT ok|FAIL name detail` line per check and `INFO name value` lines for facts that are
-observed, not judged. It writes only to temporary space and to `out.txt` beside the config; it
-prints no environment variable. The browser starts with the provider's scrubbed environment."""
-
 from __future__ import annotations
 
 import hashlib
@@ -27,7 +18,6 @@ lines: list[str] = []
 
 
 def emit(line: str) -> None:
-    """Print and rewrite `out.txt` whole (a volume does not support appending)."""
     print(line, flush=True)
     lines.append(line)
     (Path(sys.argv[1]) / "out.txt").write_text("\n".join(lines) + "\n")
@@ -117,7 +107,6 @@ def provision(volume: Path, config: dict[str, str], work: Path) -> Path | None:
     found = sorted((work / "browser").rglob("chrome-headless-shell"))
     if not result("chrome-headless-shell in the archive", bool(found), len(found)):
         return None
-    # `ZipFile.extractall` drops the mode bits; `unzip` would keep them.
     for path in found[0].parent.iterdir():
         if path.is_file():
             path.chmod(0o755)
@@ -204,7 +193,7 @@ def main() -> int:
     volume = Path(sys.argv[1])
     work, config = unpack(volume)
     environment()
-    if not config["archive"]:  # `--arch`: facts only, no browser was uploaded
+    if not config["archive"]:
         return 0
     binary = provision(volume, config, work)
     if binary is None:
@@ -224,8 +213,7 @@ def main() -> int:
     info("starts with its sandbox", f"{with_sandbox} {with_detail}")
     without, without_detail = start(binary, True)
     info("starts without its sandbox", f"{without} {without_detail}")
-    # Only one mode needs to work: a container that blocks the setuid sandbox (the common
-    # case `ADR-019` and `_browser.py` are built around) is expected to need `--no-sandbox`.
+    # A container that blocks the setuid sandbox needs --no-sandbox (ADR-019).
     if not result(
         "starts in at least one mode",
         with_sandbox or without,
@@ -242,5 +230,5 @@ def main() -> int:
 if __name__ == "__main__":
     code = main()
     emit("FAILED: " + ", ".join(failures) if failures else "ALL OK")
-    if code:  # the job runtime reports even SystemExit(0) as a failure
+    if code:
         raise SystemExit(code)

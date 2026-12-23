@@ -1,6 +1,3 @@
-"""The platform-assets probe: the Databricks bundle provider with the real `databricks bundle
-deploy`, a SQLite ledger and the operator's own profile. Called by `workspace_data_plane.py`."""
-
 from __future__ import annotations
 
 import hashlib
