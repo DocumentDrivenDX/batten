@@ -3,7 +3,6 @@ import importlib
 import importlib.metadata
 import json
 import sys
-import types
 from pathlib import Path
 from typing import Any
 
@@ -375,13 +374,25 @@ def test_the_working_directory_on_the_path_is_refused(
     assert found.startswith("sys.path entry (empty) is not")
 
 
-def test_a_customize_module_from_outside_the_allowed_paths_is_refused(
+def test_a_sitecustomize_symlinked_from_inside_an_allowed_path_passes(
+    env: tuple[Path, Path], tmp_path: Path
+) -> None:
+    stdlib, _ = env
+    etc = tmp_path / "etc"
+    etc.mkdir()
+    (etc / "sitecustomize.py").write_text("")
+    (stdlib / "sitecustomize.py").symlink_to(etc / "sitecustomize.py")
+    assert only(_lock.installed()) == []
+
+
+def test_a_sitecustomize_outside_the_allowed_paths_is_refused_as_a_path_entry(
     env: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = types.ModuleType("sitecustomize")
-    fake.__file__ = str(tmp_path / "elsewhere" / "sitecustomize.py")
-    monkeypatch.setitem(sys.modules, "sitecustomize", fake)
-    assert only(_lock.installed()) == [f"sitecustomize was loaded from {fake.__file__}"]
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "sitecustomize.py").write_text("")
+    monkeypatch.setattr(sys, "path", [str(elsewhere), *sys.path])
+    assert len(only(_lock.installed())) == 1
 
 
 @pytest.mark.parametrize(

@@ -80,10 +80,12 @@ packages, hashes and anything else installed were unchecked, and an App's
    - the interpreter was not started with `-P`;
    - any `sys.path` entry is other than the base interpreter's standard library
      (directory, `lib-dynload`, zip) or the environment's `site-packages`, whether it came
-     from the working directory, `PYTHONPATH`, the user site or a `.pth` line;
-   - `sitecustomize` or `usercustomize` was loaded from outside those directories;
+     from the working directory, `PYTHONPATH`, the user site or a `.pth` line, which
+     also keeps a `sitecustomize` or `usercustomize` out of any other directory;
    - an entry in `site-packages` (a file, such as a `.pth` or `sitecustomize.py`, or a
-     directory) is listed in no installed distribution's `RECORD`, `__pycache__` aside;
+     directory) is listed in no installed distribution's `RECORD` (compared at the top level
+     only, so a file added inside a distribution's own directory is not seen), `__pycache__`
+     aside;
    - a top-level module or package of a locked distribution resolves outside the
      directory that distribution was installed in, or cannot be located, or the
      distribution has no `RECORD`;

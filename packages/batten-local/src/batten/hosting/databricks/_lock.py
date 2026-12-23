@@ -93,16 +93,11 @@ def allowed_paths() -> set[Path]:
 
 def path_problems() -> list[str]:
     allowed = allowed_paths()
-    found = [
+    return [
         f"sys.path entry {entry or '(empty)'} is not the standard library or the environment's site-packages"
         for entry in sys.path
         if Path(entry or ".").resolve() not in allowed
     ]
-    for name in ("sitecustomize", "usercustomize"):
-        origin = getattr(sys.modules.get(name), "__file__", None)
-        if origin and Path(origin).resolve().parent not in allowed:
-            found.append(f"{name} was loaded from {origin}")
-    return found
 
 
 def unowned(owned: set[tuple[Path, str]]) -> list[str]:
