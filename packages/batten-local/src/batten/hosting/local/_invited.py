@@ -57,6 +57,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import BaseRoute, Route
 
+from ._bundle import TABLES
+
 if TYPE_CHECKING:
     from ._application import LocalApplication, LocalInvitations
 
@@ -76,7 +78,8 @@ class LocalPeople(LocalIdentities):
 
     On a shared table installation (SD-035 3.8) each person has a permanent id: a development
     identity the `local:` id in `ids`, an outside person their admission's key. A person's
-    first admission is then recorded by `first_admissions` before their first call goes on."""
+    first admission is then recorded by `first_admissions` before their first call goes on;
+    the job subject's batch actor is not a person admitted, and records none."""
 
     def __init__(
         self,
@@ -145,7 +148,7 @@ class LocalPeople(LocalIdentities):
         if not await self._allowed(actor, operation):
             return False
         first = self.first_admissions
-        if first is None:
+        if first is None or actor.kind != "person":
             return True
         found = self.permanent(actor)
         return found is not None and await first.admit(actor, *found) is None
@@ -199,7 +202,8 @@ def local_plan(
 ) -> InvitationsPlan | None:
     """The application's declaration and the local allowance; None when it declares none.
     Refuses a declaration the application does not match, grants that name what it does not
-    declare, and an allowance without a job subject that may call `joined`."""
+    declare, and an allowance without a job subject that may call `joined`. A grant may name
+    `tables.<operation>`, the table command of a declared operation, as a release does."""
     if "invitations" not in settings:
         if given is not None:
             raise ValueError("LocalApplication.invitations needs declared invitations")
@@ -219,7 +223,7 @@ def local_plan(
     if given is None or allowance is None:
         return InvitationsPlan(declaration, None)
     for operation, named in given.grants.items():
-        if operation not in operations or isinstance(named, str):
+        if operation.removeprefix(TABLES) not in operations or isinstance(named, str):
             raise ValueError(f"grants name an undeclared operation: {operation}")
         if not set(named) <= set(roles):
             raise ValueError(f"grants of {operation} name undeclared roles")
