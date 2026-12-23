@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import OrderedDict
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import AsyncIterator, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Literal, cast
@@ -20,23 +20,31 @@ from tether.client import (
     Actor,
     Answer,
     AuthzRequest,
+    Change,
     ClientProtocol,
     SessionInit,
     SessionStore,
     SessionSummary,
     TurnHandle,
+    TurnResult,
 )
+
+from ._follow import Reuse, followed, stream_for
 
 Held = dict[str, tuple[str, ...]]
 KIND = re.compile(r"[a-z][a-z0-9_]{0,62}")
 NAMED = frozenset({"read_session", "read_call_payload", "resume", "link_history"})
 """Tether's actions whose resource is the session itself."""
-_current: ContextVar[str | None] = ContextVar("batten_agent_session", default=None)
+_current: ContextVar[tuple[str, Reuse | None] | None] = ContextVar(
+    "batten_agent_session", default=None
+)
+"""The session a command works in, and what the turn it starts, or the read of its result, was
+allowed."""
 
 
 @contextmanager
-def _within(session_id: str) -> Generator[None]:
-    token = _current.set(session_id)
+def _within(session_id: str, reuse: Reuse | None = None) -> Generator[None]:
+    token = _current.set((session_id, reuse))
     try:
         yield
     finally:
@@ -48,12 +56,46 @@ def session_of(request: AuthzRequest) -> str | None:
     if request.action in NAMED:
         named = request.resource
         return None if named.startswith("owner:") else named
-    return _current.get()
+    current = _current.get()
+    return None if current is None else current[0]
+
+
+def reuse_for(request: AuthzRequest) -> Reuse | None:
+    """What this gate may reuse: its follower's stream's answers, or those of the turn or the
+    read of a turn's result it is asked in, when it is about that turn's own session. Any other
+    gate reuses nothing."""
+    stream, current = stream_for(request), _current.get()
+    if stream is not None:
+        return stream
+    if current is None or current[0] != session_of(request):
+        return None
+    return current[1]
+
+
+class ResultHandle:
+    """A turn's handle. Tether asks many read gates for one result, so each call of `result` has
+    a `Reuse` of its own, which begins empty and goes with the call. A call that waits for a long
+    turn asks again after it, because what it was allowed is then too old."""
+
+    def __init__(self, handle: TurnHandle, session_id: str) -> None:
+        self._handle, self._session_id = handle, session_id
+
+    @property
+    def turn_id(self) -> str:
+        return self._handle.turn_id
+
+    async def result(self) -> TurnResult:
+        with _within(self._session_id, Reuse()):
+            return await self._handle.result()
+
+    async def cancel(self) -> None:
+        await self._handle.cancel()
 
 
 class SessionClient:
     """A Tether client that says which session its commands work in. Tether runs a turn in a
-    copy of the context that started it, so every gate of the turn knows its session."""
+    copy of the context that started it, so every gate of the turn knows its session, and the
+    gates of one turn share one `Reuse`, which begins empty with the command."""
 
     def __init__(self, client: ClientProtocol) -> None:
         self._client = client
@@ -61,19 +103,27 @@ class SessionClient:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._client, name)
 
+    def follow(
+        self, *, session_id: str | None = None, since: int | None = None
+    ) -> AsyncIterator[Change]:
+        return followed(self._client.follow(session_id=session_id, since=since))
+
     async def send(self, session_id: str, text: str, **given: Any) -> TurnHandle:
-        with _within(session_id):
-            return await self._client.send(session_id, text, **given)
+        with _within(session_id, Reuse()):
+            handle = await self._client.send(session_id, text, **given)
+        return ResultHandle(handle, session_id)
 
     async def confirm(
         self, session_id: str, invocation_id: str, answer: Answer
     ) -> TurnHandle | None:
-        with _within(session_id):
-            return await self._client.confirm(session_id, invocation_id, answer)
+        with _within(session_id, Reuse()):
+            handle = await self._client.confirm(session_id, invocation_id, answer)
+        return None if handle is None else ResultHandle(handle, session_id)
 
     async def resume(self, session_id: str) -> TurnHandle:
-        with _within(session_id):
-            return await self._client.resume(session_id)
+        with _within(session_id, Reuse()):
+            handle = await self._client.resume(session_id)
+        return ResultHandle(handle, session_id)
 
     async def resolve(
         self,

@@ -7,14 +7,17 @@ non-superuser provisioner with `CREATEROLE` that runs `migrate`."""
 from __future__ import annotations
 
 import asyncio
+import copy
 import secrets
 import tempfile
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
+import umf_codegen
 from batten.postgres import ConnectionSource, SourceSettings, StoreFamily, migrate
 from batten.postgres.permissions import LedgerKeys
 from pgsupport import (
@@ -45,6 +48,26 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=None,
         help="Python for the installed approval desk, when not .cache/approval-runtime",
     )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def compiled_once() -> Iterator[None]:
+    """One answer per request to the pinned UMF compiler. Installing a model starts its program
+    nine times, over a second each, and nearly every database here is made from the same model.
+    A request that differs in anything, and one that was refused, still runs."""
+    run, answers = umf_codegen.execute, dict[tuple[str, str], dict[str, object]]()
+
+    def execute(
+        request: dict[str, object], timeout_seconds: float, **options: Any
+    ) -> dict[str, object]:
+        key = (repr(options), repr(request))
+        if key not in answers:
+            answers[key] = run(request, timeout_seconds, **options)
+        return copy.deepcopy(answers[key])
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(umf_codegen, "execute", execute)
+        yield
 
 
 @pytest.fixture(scope="session")

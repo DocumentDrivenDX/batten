@@ -22,6 +22,7 @@ from batten.umf_postgres.hosted import (
 PREPARED = "batten.postgres.prepared-worker"
 PREPARED_LAKEBASE = "batten.lakebase.prepared-worker"
 HOSTED = "batten.umf_postgres.hosted"
+SHARED = "shared"
 PROVIDERS = (PREPARED, PREPARED_LAKEBASE, HOSTED)
 PIN_FIELDS = {"endpoint", "host", "database"}
 CONNECTIONS = 16  # per process, unless BATTEN_DATABASE_CONNECTIONS says otherwise
@@ -59,19 +60,35 @@ class ConnectionBudget:
 
 @dataclass(frozen=True)
 class DataBinding:
-    """`pin` is set when the connection is Lakebase."""
+    """`pin` is set when the connection is Lakebase. `shared` when the UMF tables are installed
+    on the shared person role and the host signs each call (SD-035)."""
 
     provider: str = PREPARED
     pin: LakebasePin | None = None
+    shared: bool = False
 
     @property
     def tables(self) -> bool:
         """Whether this binding is the `TablePort` provider (`HostedTables`)."""
         return self.provider == HOSTED
 
+    @property
+    def per_person(self) -> bool:
+        """UMF tables with a database role for each person."""
+        return self.tables and not self.shared
+
+    @property
+    def placement(self) -> str:
+        return "in-process" if self.tables else "child-process"
+
 
 def data_binding(provider: object, settings: object) -> DataBinding:
     """The binding's provider and settings, or a refusal. Exact fields only."""
+    if provider == HOSTED and isinstance(settings, dict) and "identity" in settings:
+        if settings["identity"] != SHARED:
+            raise ValueError("unsupported PostgreSQL binding or environment policy")
+        rest = {k: v for k, v in settings.items() if k != "identity"}
+        return replace(data_binding(provider, rest), shared=True)
     if provider == PREPARED and settings == {}:
         return DataBinding()
     if provider == PREPARED_LAKEBASE:
@@ -108,7 +125,8 @@ def binding_settings(binding: DataBinding) -> dict[str, Any]:
         else {"endpoint": pin.endpoint, "host": pin.host, "database": pin.database}
     )
     if binding.provider == HOSTED:
-        return {"connection": "dsn" if pin is None else "lakebase", **fields}
+        shared = {"identity": SHARED} if binding.shared else {}
+        return {"connection": "dsn" if pin is None else "lakebase", **fields, **shared}
     return fields
 
 

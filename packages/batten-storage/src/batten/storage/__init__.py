@@ -1,5 +1,12 @@
 """Portable Batten storage API. Importing it never imports a backend."""
 
+from ._assigned import (
+    ASSIGNED_NAMESPACE,
+    AssignedObjects,
+    assigned_key,
+    in_assigned_namespace,
+    new_assigned_id,
+)
 from ._protocols import (
     Authority,
     ObjectRead,
@@ -36,9 +43,11 @@ from ._values import (
 )
 
 __all__ = [
+    "ASSIGNED_NAMESPACE",
     "Absent",
     "AbortReceipt",
     "Any",
+    "AssignedObjects",
     "Authority",
     "Condition",
     "DeleteReceipt",
@@ -65,6 +74,9 @@ __all__ = [
     "UploadRef",
     "WriteCondition",
     "WriteReceipt",
+    "assigned_key",
     "for_resource",
+    "in_assigned_namespace",
+    "new_assigned_id",
     "parse_requirements",
 ]

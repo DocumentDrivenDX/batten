@@ -6,133 +6,33 @@ Every read and write goes through `TablePort` as a person, so nothing here relie
 from __future__ import annotations
 
 import json
-import os
 import secrets
-from collections.abc import AsyncGenerator, Generator, Mapping
-from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import psycopg
 import pytest
-from batten.contracts import Actor
-from batten.umf_postgres.hosted import HostedConnection
-from batten.umf_postgres.hosted_tables import HostedTables
-from batten.umf_postgres.local import LocalTables, initialize
 from batten.umf_postgres.local._deployment import compile_model
 from batten.umf_postgres.local.provision import provision_table_roles
-from batten.umf_postgres.local.tables import install_tables
 from hosted_fixtures import lakebase_fake
-from lakebase_fake import APP, LakebaseFake
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from row_rule_library import DETAIL, MEMBERSHIPS, PEOPLE, Library, open_library, seed
 from row_rule_model import CONFIGURATION, model
 from umf_access.lifecycle import apply_table_migration
 
 pytestmark = pytest.mark.integration
-
-PEOPLE = {p: f"library_{p}" for p in ("alex", "blake", "casey")}
-MEMBERSHIPS = {"editors": ["alex", "blake"]}
-DETAIL = {"shelf": {"aisle": 3}, "tags": ["blue", "green"]}
-
-
-class Everyone:
-    """Operation authority allows everything, so a refusal can only be the row rule's."""
-
-    async def check(self, actor: Actor, operation: str) -> bool:
-        return True
-
-
-@dataclass
-class Library:
-    tables: LocalTables | HostedTables
-    admin: str  # superuser conninfo, for the batch role and for ground truth
-
-    async def run(
-        self, person: str, operation: str, key: str | None = None, **inputs: str
-    ) -> Mapping[str, Any]:
-        return await self.tables.provider.execute(
-            Actor(person),
-            operation,
-            {name: {"string": value} for name, value in inputs.items()},
-            key=key,
-            phase="invoke",
-            mutation=key is not None,
-        )
-
-    async def listed(self, person: str, record: str, field: str) -> list[str]:
-        answer = await self.run(person, f"list_{record}")
-        assert "error" not in answer, answer
-        rows = cast("list[dict[str, str]]", answer["table"]["rows"])
-        return [row[field] for row in rows]
-
-    def batch(self) -> AbstractContextManager[psycopg.Connection[Any]]:
-        return batch(self.admin)
-
-
-@contextmanager
-def batch(admin: str) -> Generator[psycopg.Connection[Any]]:
-    """The application's batch identity, which alone may write the access record."""
-    with psycopg.connect(admin) as db:
-        db.execute("SET ROLE library_batch")
-        yield db
-
-
-def seed(admin: str) -> None:
-    """Both documents are granted to the editors. Blake is excluded from `plan`, so the
-    batch leaves that row out; casey holds no grant at all."""
-    with batch(admin) as db:
-        for document in ("plan", "guide"):
-            db.execute(
-                "INSERT INTO library_app.document VALUES (%s, %s, %s)",
-                (document, document.title(), json.dumps(DETAIL)),
-            )
-            db.execute(
-                "INSERT INTO library_app.note VALUES (%s, %s, %s)",
-                (f"on-{document}", document, "fabricated"),
-            )
-        for document, person in (
-            ("plan", "alex"),
-            ("guide", "alex"),
-            ("guide", "blake"),
-        ):
-            db.execute(
-                "INSERT INTO library_app.access VALUES (%s, %s)",
-                (document, PEOPLE[person]),
-            )
 
 
 @pytest.fixture(params=["local", "hosted-fake"])
 async def library(
     request: pytest.FixtureRequest, tmp_path: Path
 ) -> AsyncGenerator[Library, None]:
-    source = tmp_path / "library.umf.json"
-    source.write_text(json.dumps(model()))
-    if request.param == "local":
-        data = tmp_path / "data"
-        await initialize(data, source, CONFIGURATION, PEOPLE, MEMBERSHIPS)
-        tables = LocalTables(data, source, Everyone())
-        await tables.open()
-        found = Library(tables, tables.server.get_uri())
-        seed(found.admin)
+    hosted = request.param != "local"
+    fake = request.getfixturevalue("lakebase_fake") if hosted else None
+    async with open_library(tmp_path, fake) as found:
         yield found
-        await tables.aclose()
-        return
-    fake: LakebaseFake = request.getfixturevalue("lakebase_fake")
-    with fake.database() as name:
-        with psycopg.connect(fake.provisioning_dsn(name), autocommit=True) as admin:
-            install_tables(admin, source, CONFIGURATION, PEOPLE, MEMBERSHIPS, APP)
-        credentials = fake.credentials()
-        connection = HostedConnection(
-            fake.conninfo(name, APP), credentials.password_sync, credentials.invalidate
-        )
-        hosted = HostedTables(connection, source, Everyone(), os.urandom(64))
-        await hosted.open()
-        found = Library(hosted, make_conninfo(fake.admin, dbname=name))
-        seed(found.admin)
-        yield found
-        await hosted.aclose()
 
 
 async def read(library: Library, person: str) -> tuple[list[str], list[str]]:
@@ -189,6 +89,10 @@ async def test_an_excluded_person_changes_nothing(library: Library) -> None:
     hidden = await add_note(library, "blake", "k-2")
     assert hidden["error"] == {"code": "DENIED"}
     assert hidden == await add_note(library, "blake", "k-5", document="none")
+    # Nobody writes the access record as a person, whoever lets them call the command.
+    inputs = {"acc_document": "plan", "acc_role": PEOPLE["blake"]}
+    granted = await library.run("blake", "grant_access", key="k-6", **inputs)
+    assert granted["error"] == {"code": "DENIED"}
     assert affected(await retitle(library, "alex", "Renamed", "k-3")) == "1"
     assert affected(await add_note(library, "alex", "k-4")) == "1"
     with library.batch() as db:

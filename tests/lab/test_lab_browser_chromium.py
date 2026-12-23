@@ -54,7 +54,7 @@ async def bindings(bindings):
         identity(PIN, PIN.sha256),
         tuple(brw["hosts"]),
         brw["approved_by"],
-        limits=Limits(refusal_floor_ms=1000),
+        limits=Limits(refusal_floor_ms=5000),
     )
     config = ChromiumConfig(
         {"brand": source},

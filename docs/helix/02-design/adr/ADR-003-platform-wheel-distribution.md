@@ -17,7 +17,8 @@ ddx:
 > As of 0.1.0a3 the contracts, runtime, tables and ASGI modules ship in one wheel
 > (`novirhyza-batten`) and the local host with the UMF/PostgreSQL provider in another
 > (`novirhyza-batten-local`). Import paths are unchanged and the import-boundary check
-> still enforces the separation. The table below is the original plan.
+> still enforces the separation. The table below is the original plan. `batten.mcp` ships as
+> planned, in `novirhyza-batten-mcp` on the official MCP SDK (CONTRACT-039, decision 1).
 
 ## Problem
 

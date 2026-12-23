@@ -4,7 +4,7 @@ It is the same transport as the local host, with the address policy always on: t
 setting to allow private addresses on a deployed app. Approved hosts and secret pairing are
 left empty on purpose. The permission ledger the host always binds replaces both from
 approved grants (`egress/host/<host>`, `secrets/send/<purpose>@<host>`,
-`egress/person/<audience>@<host>`), so there is no second, operator-supplied approval path.
+`egress/person/<audience>@<host>`, `egress/public/<connection>`), so there is no second, operator-supplied approval path.
 Without a ledger nothing is reachable.
 
 A connection that asks for the signed-in person's token gets it from `PersonExchange`."""

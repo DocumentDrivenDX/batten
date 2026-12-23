@@ -190,6 +190,57 @@ Databricks secret scope. `batten.secrets.databricks` imports no Databricks libra
 `LocalRuntime` builds one from `LocalApplication.capability_settings`, `.secrets` and
 `.egress`, and exposes it as `runtime.capabilities`.
 
+### Public fetch
+
+One connection per application may fetch from any public host on port 443, for pages whose
+hosts cannot be listed in advance. Declare it with `public` in place of `host`:
+
+```json
+{"id": "pages", "public": {"per_minute": 30}, "methods": ["GET"],
+ "limits": {"response_bytes": 5000000}}
+```
+
+```python
+page = await context.egress().connection("pages").fetch("https://docs.example.org/guide")
+```
+
+It is GET only and carries no credential and no `traceparent`. Only the headers `Accept`,
+`Accept-Language`, `User-Agent`, `If-None-Match`, `If-Modified-Since` and `Range` may be
+set. The URL must be `https` on a DNS name at port 443; an address literal, user
+information, another port or a fragment is `invalid_request`. Each fetch resolves the name
+and refuses any non-public answer, on its own threads (`HttpsTransport(public_concurrent=4)`)
+and always with the public-address policy, so `allow_private_hosts` never applies to it and
+a slow or hostile host cannot delay your approved hosts. A name that is private and a name
+that does not exist both come back as `egress_failed`; the audit frame says which. A
+redirect comes back to you; following it is another fetch. A compressed body comes back as
+sent, and inflating it, with a limit, is up to you.
+
+Treat the connection as an outbound data channel: whatever the application can read,
+including a secret it may resolve, can leave in a URL's path or query to any public host.
+The approval says so. More fetches than the rate in any 60 seconds are
+`rate_limited`; the count is per host process. Every fetch is audited as
+`egress:pages` with `GET <status> host=<name>`, never the path or query.
+
+Approval is the operator's:
+
+- On a local host without a ledger, list the connection and its most fetches a minute in the
+  profile: `"egress": {"public_fetch": {"pages": 30}}`. The rate used is the lower of that
+  and the declaration's.
+- With a ledger (always on Databricks), the application asks for `egress/public/pages`,
+  risk `external`. The approver sees `hosts: "any public host"`, `port: 443`, `GET`, what it
+  sends and the rate, may lower `per_minute` to another positive integer as a condition, and
+  can revoke it; the next fetch is refused. A lowered rate takes effect when the host starts
+  again.
+
+**Workspace operator step.** On Databricks, the workspace's serverless network policy must
+also let the App reach the hosts it fetches. Batten cannot see or change that policy. With
+"restricted" outbound access only the domains on the policy's allowlist are reachable and
+every other fetch fails as `egress_failed` (the attempt shows in
+`system.access.outbound_network`); "full" outbound access lets the public-fetch connection
+reach any public host, which is what the approval says. Decide which, record it with the
+approval, and keep both in step: revoking the grant stops fetches at once, and narrowing the
+workspace policy stops them for the hosts it drops. Not yet run on a workspace.
+
 ## Not built
 
 A tested Databricks workspace client, a proxy mode, and hooks in the approval

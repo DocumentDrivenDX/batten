@@ -24,6 +24,8 @@ STORE_COMPONENTS = (
     "settings",
     "audit",
     "model",
+    "transfers",
+    "identity",
 )
 STORE_SCHEMA = re.compile(r"[a-z][a-z0-9_]{0,40}")
 RESERVED_SCHEMAS = frozenset({"app_data", "batten_guard", "public"})
@@ -175,3 +177,30 @@ def check_stores(settings: Mapping[str, object], plan: StoresPlan | None) -> Non
         raise ValueError("messaging requires the stores binding to list messaging")
     if "platform_assets" in settings and "platform" not in listed:
         raise ValueError("platform assets require the stores binding to list platform")
+
+
+def check_transfers(
+    given: object | None,
+    storage: object | None,
+    settings: Mapping[str, object],
+    plan: StoresPlan | None,
+) -> None:
+    """What an operator's `transfers` needs. There is no fallback to a token store in memory:
+    another instance would refuse its tokens."""
+    if given is None:
+        return
+    if plan is None or "transfers" not in plan.components:
+        raise ValueError("transfers require the stores binding to list transfers")
+    if "storage" not in settings or storage is None:
+        raise ValueError("transfers require declared and bound storage")
+
+
+def check_shared_stores(shared: bool, stores: StoresPlan | None) -> None:
+    """A shared table installation records first admissions (SD-035 3.4), which must outlive
+    the App's own disk."""
+    if shared and (
+        stores is None or not {"audit", "identity"} <= set(stores.components)
+    ):
+        raise ValueError(
+            "a shared table installation needs the stores binding to list audit and identity"
+        )

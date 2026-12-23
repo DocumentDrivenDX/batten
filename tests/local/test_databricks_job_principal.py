@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from batten.hosting.databricks import __main__ as command
+from batten.hosting.databricks import _job_command
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._job_principal import check_principal
 from test_databricks_jobs_deployment import JOBS, SP_ID, build, cohort, identities
@@ -58,8 +59,8 @@ def test_a_process_that_is_not_the_principal_is_refused_before_any_effect(
     def opened(*_: object) -> None:
         pytest.fail("the job reached the database")
 
-    monkeypatch.setattr(command, "workspace_user", signed_in)
-    monkeypatch.setattr(command, "connection_for", opened)
+    monkeypatch.setattr(_job_command, "workspace_user", signed_in)
+    monkeypatch.setattr(_job_command, "connection_for", opened)
     assert command.job_command(argv) == 2
     printed = capsys.readouterr()
     assert message in printed.err and printed.out == ""

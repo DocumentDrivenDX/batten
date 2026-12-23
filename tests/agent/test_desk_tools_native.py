@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import socket
 import uuid
 from collections.abc import AsyncGenerator, Callable
@@ -32,15 +33,35 @@ def free_port() -> int:
         return int(probe.getsockname()[1])
 
 
+def local_desk(where: Path) -> LocalRuntime:
+    settings = LocalSettings(where / "data", free_port(), 4, 60.0, 16384, 16, 600.0)
+    return LocalRuntime(application(MODEL, where / "assets"), settings)
+
+
+async def installed_desk(base: Path) -> Path:
+    """The desk's data and assets, installed once for a test run. Installing takes far longer
+    than the tests do, so each one opens a copy."""
+    installed, where = base / "installed-desk", base / "installing-desk"
+    if not installed.exists():
+        shutil.rmtree(where, ignore_errors=True)
+        assets = where / "assets"
+        assets.mkdir(parents=True)
+        (assets / "index.html").write_text("<h1>app</h1>")
+        (assets / "thumbnail.svg").write_text(
+            "<svg xmlns='http://www.w3.org/2000/svg'/>"
+        )
+        await local_desk(where).initialize()
+        where.rename(installed)
+    return installed
+
+
 @pytest.fixture
-async def desk(tmp_path: Path) -> AsyncGenerator[LocalRuntime]:
-    assets = tmp_path / "assets"
-    assets.mkdir()
-    (assets / "index.html").write_text("<h1>app</h1>")
-    (assets / "thumbnail.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
-    settings = LocalSettings(tmp_path / "data", free_port(), 4, 60.0, 16384, 16, 600.0)
-    local = LocalRuntime(application(MODEL, assets), settings)
-    await local.initialize()
+async def desk(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> AsyncGenerator[LocalRuntime]:
+    installed = await installed_desk(tmp_path_factory.getbasetemp())
+    shutil.copytree(installed, tmp_path, dirs_exist_ok=True)
+    local = local_desk(tmp_path)
     await local.open()
     try:
         await local.host.start()

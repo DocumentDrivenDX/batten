@@ -2,9 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
+import multiprocessing
+import os
+import threading
+from multiprocessing.connection import Connection
+from pathlib import Path
+
 import pytest
-from batten.storage import Any, Matches, StorageError
-from batten.storage.local import LocalProvider, create_store
+from batten.storage import (
+    Any,
+    Limits,
+    Matches,
+    PartReceipt,
+    StorageError,
+    UploadRef,
+)
+from batten.storage.local import LocalProvider, create_store, initialize
+from batten.storage.local._filesystem import JSONMap
+from batten.storage.local._upload_state import UploadState
 from conftest import Grant
 
 
@@ -87,3 +103,147 @@ async def test_upload_manifest_completion_and_reattachment(
     receipt = await rebound.complete_upload(session.upload, [current])
     assert receipt.info.size_bytes == 7
     await restarted.aclose()
+
+
+def crash_during_publish(root: Path, limits: Limits, connection: Connection) -> None:
+    """Fork target: stage a part, publish, then die before saving the receipt."""
+    real_save = UploadState.save
+
+    def save(self: UploadState, upload: UploadRef, value: JSONMap) -> None:
+        if value["state"] == "complete":
+            os._exit(0)
+        real_save(self, upload, value)
+
+    async def run() -> None:
+        provider = create_store(root, limits)
+        await provider.prepare()
+        store = provider.bind(Grant())
+        upload = await store.begin_upload("crashed-completion")
+        receipt = await store.write_part(upload.upload, 1, b"fabricated")
+        connection.send((
+            upload.upload.id,
+            receipt.part_number,
+            receipt.size_bytes,
+            receipt.token,
+        ))
+        UploadState.save = save
+        await store.complete_upload(upload.upload, [receipt])
+
+    asyncio.run(run())
+
+
+async def test_a_crashed_completer_settles_to_unknown(
+    tmp_path: Path, limits: Limits
+) -> None:
+    root = tmp_path / "objects"
+    await initialize(root)
+    context = multiprocessing.get_context("fork")
+    parent, child = context.Pipe()
+    process = context.Process(target=crash_during_publish, args=(root, limits, child))
+    process.start()
+    child.close()
+    assert parent.poll(30), "the crashing completer never staged its part"
+    upload_id, number, size, token = parent.recv()
+    parent.close()
+    process.join(30)
+    assert not process.is_alive()
+    assert process.exitcode == 0
+
+    provider = create_store(root, limits)
+    await provider.prepare()
+    store = provider.bind(Grant())
+    upload = UploadRef(upload_id)
+    receipt = PartReceipt(upload, number, size, token, None)
+    assert (await store.stat("crashed-completion")).size_bytes == size
+    assert (await store.upload_status(upload)).state == "unknown"
+    assert (await store.upload_status(upload)).state == "unknown"
+    with pytest.raises(StorageError, match="upload_conflict"):
+        await store.complete_upload(upload, [receipt])
+    assert (await store.abort_upload(upload)).outcome == "unknown"
+    await provider.aclose()
+
+
+async def test_status_leaves_a_just_claimed_completion_alone(
+    local: tuple[LocalProvider, Grant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider, grant = local
+    store = provider.bind(grant)
+    upload = await store.begin_upload("claimed")
+    part = await store.write_part(upload.upload, 1, b"fabricated")
+    claim = provider.uploads._claim_completion
+    seen: list[str] = []
+
+    def observed(
+        ref: UploadRef, identity: str, parts: list[PartReceipt]
+    ) -> tuple[JSONMap, int | None]:
+        claimed = claim(ref, identity, parts)
+        seen.append(asyncio.run(store.upload_status(ref)).state)
+        return claimed
+
+    monkeypatch.setattr(provider.uploads, "_claim_completion", observed)
+    await store.complete_upload(upload.upload, [part])
+    assert seen == ["completing"]
+    assert (await store.upload_status(upload.upload)).state == "complete"
+
+
+async def test_a_stale_status_read_keeps_a_successful_completion(
+    local: tuple[LocalProvider, Grant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider, grant = local
+    store = provider.bind(grant)
+    upload = await store.begin_upload("finishing")
+    part = await store.write_part(upload.upload, 1, b"fabricated")
+    published, resume, finished = (threading.Event() for _ in range(3))
+    real_save, real_lock = UploadState.save, provider.fs.session_lock
+
+    def save(self: UploadState, ref: UploadRef, value: JSONMap) -> None:
+        if value["state"] == "complete":
+            published.set()
+            assert resume.wait(10)
+        real_save(self, ref, value)
+
+    monkeypatch.setattr(UploadState, "save", save)
+    completion = asyncio.create_task(store.complete_upload(upload.upload, [part]))
+    completion.add_done_callback(lambda _: finished.set())
+    assert await asyncio.to_thread(published.wait, 10)
+
+    def lock_after_completion(ref: str) -> int | None:
+        # Status has read "completing"; let the completer finish before it locks.
+        resume.set()
+        assert finished.wait(10)
+        return real_lock(ref)
+
+    monkeypatch.setattr(provider.fs, "session_lock", lock_after_completion)
+    assert (await store.upload_status(upload.upload)).state == "complete"
+    await completion
+    assert (await store.upload_status(upload.upload)).state == "complete"
+
+
+async def test_a_completion_cancelled_while_claiming_stays_open(
+    local: tuple[LocalProvider, Grant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider, grant = local
+    store = provider.bind(grant)
+    upload = await store.begin_upload("cancelled")
+    part = await store.write_part(upload.upload, 1, b"fabricated")
+    claim = provider.uploads._claim_completion
+    claimed, resume = threading.Event(), threading.Event()
+
+    def held(
+        ref: UploadRef, identity: str, parts: list[PartReceipt]
+    ) -> tuple[JSONMap, int | None]:
+        result = claim(ref, identity, parts)
+        claimed.set()
+        assert resume.wait(10)
+        return result
+
+    monkeypatch.setattr(provider.uploads, "_claim_completion", held)
+    completion = asyncio.create_task(store.complete_upload(upload.upload, [part]))
+    assert await asyncio.to_thread(claimed.wait, 10)
+    completion.cancel()
+    resume.set()
+    with pytest.raises(asyncio.CancelledError):
+        await completion
+    monkeypatch.undo()
+    assert (await store.upload_status(upload.upload)).state == "open"
+    await store.complete_upload(upload.upload, [part])
