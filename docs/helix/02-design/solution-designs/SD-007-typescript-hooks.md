@@ -35,8 +35,8 @@ manifest digest at `--init`, beside a `capabilities.json` with the settings it d
 (CONTRACT-015). A hook may proceed with inputs it worked out (`proceed(inputs)`).
 A bundled release may also declare reads in `capabilities.json` (`reads`): operations
 with no worker action that its hook answers. They are not mutations and need `roles`. In a
-read, `proceed` answers `invalid` (`no_action`) and runs nothing, storage writes and jobs
-are refused, and a failure after `proceed` is `unavailable`, not `uncertain` (CONTRACT-015,
+read, `proceed` answers `invalid` (`no_action`) and runs nothing, storage writes, requests
+other than `GET` and every capability not named for reads are refused, and a failure after `proceed` is `unavailable`, not `uncertain` (CONTRACT-015,
 "Reads a hook answers"). The protocol does not change.
 
 Where slice 1 settles or departs from the text below:

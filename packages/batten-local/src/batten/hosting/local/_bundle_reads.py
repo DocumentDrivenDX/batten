@@ -1,20 +1,22 @@
 """Reads a bundled app's hook answers (CONTRACT-015): no worker action and no writes.
 
 A read declared in `capabilities.json` `reads` has a hook and no action. The hook gets a
-context whose stores only read, and a `proceed` that runs nothing: it answers `invalid`
-(`no_action`) and the hook decides what to return. A read is never `uncertain`, since
-nothing it did can have changed anything; a hook failure is `unavailable`.
+context whose stores and connections only read, and a `proceed` that runs nothing: it answers
+`invalid` (`no_action`) and the hook decides what to return. A read is never `uncertain`,
+since nothing it could do changes anything; a hook failure is `unavailable`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from typing import cast
+from typing import Any, cast
 
 from batten.capabilities import Context, Hook, Proceed
 from batten.contracts import OperationCall, OperationOutcome
 from batten.jobs import Jobs, JobsError
+from batten.network.egress import Connection, Egress, EgressError, Response
+from batten.secrets import Secrets
 from batten.storage import ObjectStore, StorageError
 
 NO_ACTION = "no_action"
@@ -43,14 +45,47 @@ class ReadOnlyStore:
         return None
 
 
-class ReadContext:
-    """The call's context for a read: its stores only read, and it cannot reach jobs.
+class ReadConnection:
+    """A declared connection that only gets. Any other method is refused before anything is
+    sent, so a read that fails has changed nothing at the other service either."""
 
-    Everything else (egress, secrets) is the call's own context: an outbound request is
-    not refused by method, because a query may be sent as a `POST`."""
+    def __init__(self, inner: Connection, ident: str) -> None:
+        self._inner, self._ident = inner, ident
+        self.fetch = inner.fetch
+
+    async def request(self, method: str, path: str, **options: Any) -> Response:
+        if method != "GET":
+            raise EgressError("method_not_allowed", self._ident)
+        return await self._inner.request(method, path, **options)
+
+
+class ReadEgress:
+    def __init__(self, inner: Egress) -> None:
+        self._inner = inner
+
+    def connection(self, ident: str) -> ReadConnection:
+        return ReadConnection(self._inner.connection(ident), ident)
+
+
+class ReadRefused(PermissionError):
+    """A capability a read may not use."""
+
+    code = "permission_denied"
+
+
+class ReadContext:
+    """What a read may reach, by name: storage and egress that only read, secrets and the
+    directory. Every other capability is refused, one added later included, until it is
+    named here."""
 
     def __init__(self, inner: Context) -> None:
         self._inner = inner
+
+    def _open(self, name: str) -> Any:
+        opener = getattr(self._inner, name, None)
+        if opener is None:
+            raise ReadRefused(f"{name} is not available")
+        return opener
 
     def storage(self, resource: str) -> ObjectStore:
         opener = getattr(self._inner, "storage", None)
@@ -58,11 +93,26 @@ class ReadContext:
             raise StorageError("capability_unavailable")
         return cast(ObjectStore, ReadOnlyStore(opener(resource)))
 
+    def egress(self) -> Egress:
+        return cast(Egress, ReadEgress(self._open("egress")()))
+
+    def secrets(self) -> Secrets:
+        return self._open("secrets")()
+
+    def directory(self) -> Any:
+        return self._open("directory")()
+
     def jobs(self) -> Jobs:
         raise JobsError("permission_denied", "a read cannot start or cancel a job")
 
-    def __getattr__(self, name: str) -> object:
-        return getattr(self._inner, name)
+    def __getattr__(self, name: str) -> Callable[..., object]:
+        if name.startswith("_"):
+            raise AttributeError(name)
+
+        def refuse(*_: object, **__: object) -> object:
+            raise ReadRefused(f"a read cannot use {name}")
+
+        return refuse
 
 
 def read_hook(hook: Hook) -> Hook:

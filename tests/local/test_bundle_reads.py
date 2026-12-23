@@ -10,11 +10,12 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from zipfile import ZipFile
 
 import pytest
 from batten.asgi import LocalIdentities
+from batten.capabilities import InvocationContext
 from batten.contracts import (
     ArtifactRef,
     Operation,
@@ -27,10 +28,23 @@ from batten.hosting.local._bundle_capabilities import (
     bindings,
     bundle_storage,
 )
-from batten.hosting.local._bundle_reads import NO_ACTION, read_hook
+from batten.hosting.local._bundle_reads import (
+    NO_ACTION,
+    ReadContext,
+    ReadRefused,
+    read_hook,
+)
 from batten.hosting.local._grants import Grants
 from batten.hosting.local._observations import LocalObservations
 from batten.hosting.local._operations import release_operations
+from batten.jobs import JobsError
+from batten.network.egress import (
+    Caps,
+    EgressError,
+    RawResponse,
+    create_egress,
+    parse_connections,
+)
 from batten.nodehook._node import locate
 from batten.runtime import Host
 
@@ -256,6 +270,62 @@ async def test_a_read_cannot_reach_jobs_or_return_uncertain(tmp_path: Path) -> N
         outcome = await app.call("ana", "peek", {}, None)
         assert outcome.status == "unavailable"
         assert seen == ["permission_denied"]
+
+
+class Given:
+    """A call's own context: every capability answers with its name."""
+
+    def __init__(self, transport: Any = None) -> None:
+        spec = parse_connections([
+            {"id": "records", "host": "api.example.com", "methods": ["GET", "POST"]}
+        ])
+        caps = Caps(approved_hosts=frozenset({"api.example.com"}))
+        self._egress = create_egress(spec, transport, caps)
+
+    def egress(self) -> object:
+        return self._egress
+
+    def __getattr__(self, name: str) -> object:
+        return lambda *_: name
+
+
+async def test_a_read_reaches_only_the_capabilities_named_for_it() -> None:
+    """Every capability a hook's context has, and one that does not exist yet."""
+    context: Any = ReadContext(cast(Any, Given()))
+    offered = {
+        name
+        for name in dir(InvocationContext)
+        if not name.startswith("_") and name != "aclose"
+    }
+    assert {"notify", "models", "realtime", "batch_tables"} <= offered
+    allowed = {"storage", "egress", "secrets", "directory"}
+    assert (context.secrets(), context.directory()) == ("secrets", "directory")
+    for name in {*offered, "umf"} - allowed:
+        with pytest.raises((ReadRefused, JobsError)) as refused:
+            getattr(context, name)()
+        assert refused.value.code == "permission_denied", name
+
+
+async def test_a_read_only_gets_from_a_connection() -> None:
+    """The connection declares `POST` too. A read's `POST` is refused before it is sent."""
+    sent: list[str] = []
+
+    class Transport:
+        async def send(self, *, method: str, **_: object) -> RawResponse:
+            sent.append(method)
+            return RawResponse(200, {}, b"{}")
+
+    context = ReadContext(cast(Any, Given(Transport())))
+    connection = context.egress().connection("records")
+    assert (await connection.request("GET", "/items", query={"q": "a"})).status == 200
+    for method in ("POST", "PUT", "PATCH", "DELETE", "get"):
+        with pytest.raises(EgressError) as refused:
+            await connection.request(method, "/items", json={})
+        assert refused.value.code == "method_not_allowed"
+    assert sent == ["GET"]
+    with pytest.raises(EgressError) as unknown:
+        context.egress().connection("other")
+    assert unknown.value.code == "unknown_connection"
 
 
 def test_reads_are_not_mutations_and_may_carry_audit_attributes() -> None:

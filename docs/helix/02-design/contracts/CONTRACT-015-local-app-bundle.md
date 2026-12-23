@@ -267,9 +267,15 @@ read has none. `audit` may name a read as it names an action.
   the hook decides what to return.
 - A read's stores only read: `read`, `stat` and `list` work as in any hook; `write`,
   `delete` and uploads are refused with `denied` before the provider is reached. `jobs` is
-  refused with `permission_denied`. Egress is not refused by method, since a query may be
-  a `POST`; the connection's own allowlist still applies.
-- A read is never `uncertain`. A hook failure, before or after a `proceed`, is
+  refused with `permission_denied`.
+- A read's connections only get. A request with any other method is refused with
+  `method_not_allowed` before anything is sent, also where the connection declares it. A
+  service that takes its queries as a `POST` is called from an action, not a read.
+- A read may also use secrets and the directory, where the host gives them to a hook. Every
+  other capability is refused, including one a later version adds, until this list names it.
+- The role check is the only gate before the hook. The worker never sees the call, so UMF's
+  row rules don't apply: which records the caller may see is for the hook to decide.
+- A read is never `uncertain`, because nothing it can reach changes anything. A hook failure, before or after a `proceed`, is
   `unavailable` (`hook_failed`), and an `uncertain` outcome the hook returns is reported
   as `unavailable`.
 

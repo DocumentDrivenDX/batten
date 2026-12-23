@@ -23,7 +23,7 @@ def prepare_release(raw: bytes):
         raise ValueError("bundle archive exceeds size limit")
     files = _archive_contents(BytesIO(raw))
     artifact, command, title, extras, grants = _prepared(files)
-    if extras.hooks or extras.settings or extras.reads:
+    if extras.hooks or extras.settings:
         carried = [
             *(f"hooks/{name}.mjs" for name in extras.hooks),
             *extras.settings,
