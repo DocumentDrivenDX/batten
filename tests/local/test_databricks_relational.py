@@ -23,6 +23,7 @@ from batten.hosting.databricks._relational import (
 from batten.lakebase import LakebaseCredentials, LakebasePin
 from prepare_databricks_app import prepare
 from psycopg.conninfo import conninfo_to_dict
+from table_deployment import table_deployment
 from test_databricks_jobs_deployment import build, identities
 
 PIN = LakebasePin("db.example.net", "appdb", "projects/p/branches/b/endpoints/e")
@@ -47,6 +48,8 @@ def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def admitted(tmp_path: Path, data: DataBinding):
+    if data.tables:
+        return table_deployment(tmp_path, data)[0]
     archive, directory, _ = build(tmp_path, None, identities(service=False))
     approval = prepare(
         archive,

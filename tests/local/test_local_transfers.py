@@ -52,7 +52,7 @@ async def test_the_local_host_serves_both_directions(tmp_path: Path) -> None:
     async def submit(
         call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
-        token = transfers.upload(
+        token = await transfers.upload(
             call,
             resource="attachments",
             key="figures",
@@ -64,7 +64,7 @@ async def test_the_local_host_serves_both_directions(tmp_path: Path) -> None:
     async def get(
         call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
-        token = transfers.download(
+        token = await transfers.download(
             call,
             resource="attachments",
             key="figures",

@@ -17,11 +17,7 @@ from batten.agent import AgentError
 from batten.capabilities import ModelBindingConfig
 from batten.contracts import Actor
 from batten.hosting.databricks._agent_operator import AgentOperator
-from batten.hosting.databricks._agents import (
-    RECOVERY_SECONDS,
-    _Recovering,
-    check_agents,
-)
+from batten.hosting.databricks._agents import check_agents
 from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._credentials import (
     _HELD,
@@ -38,6 +34,7 @@ from batten.model import (
     Spend,
     create_models,
 )
+from batten.tether._api import RECOVERY_SECONDS, _Recovering
 from batten.tether._turns import lending
 
 ANA = Actor("user:ana@example.org", "1")
@@ -193,6 +190,7 @@ def release(schema: str | None = "batten_agent", **agent: object) -> Any:
     return SimpleNamespace(
         settings={"agents": {"agents": [{**AGENT, **agent}]}},
         stores=SimpleNamespace(agent_schema=schema),
+        operations=(),
     )
 
 

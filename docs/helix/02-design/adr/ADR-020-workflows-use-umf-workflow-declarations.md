@@ -22,9 +22,9 @@ ddx:
 
 **Status**: Proposed. Design only. This replaces an earlier draft of the same number that
 proposed a Batten-invented state-machine vocabulary. That draft was written against UMF 0.10.8,
-which has no workflow language. UMF 0.10.13 added one. The repository now pins UMF 0.10.19
+which has no workflow language. UMF 0.10.13 added one. The repository now pins UMF 0.10.21
 (`pyproject.toml`), and `umf.workflow` imports from Python (see "Python access, checked at
-0.10.19"), so adoption is no longer blocked.
+0.10.20"), so adoption is no longer blocked.
 
 **Scope.** A workflow here is a UMF record workflow: an enrolled record moving through effects,
 guards and pauses. An agent workflow (a declared agent whose states decide its tools and prompt) is
@@ -38,7 +38,7 @@ state, and the vocabulary should come from UMF.
 
 ## What UMF provides
 
-`umf.workflow` 0.1.0 (UMF 0.10.13 and later; this repository pins 0.10.19). From UMF's own contract
+`umf.workflow` 0.1.0 (UMF 0.10.13 and later; this repository pins 0.10.21). From UMF's own contract
 (CONTRACT-910) and guide:
 
 - A workflow describes how an **enrolled record** moves through typed **effects, guards, pauses
@@ -68,7 +68,7 @@ That is Batten's position exactly: UMF declares, Batten runs it under the operat
    effects (action identity, revision pin, durable intent, outcomes) rather than invent a second
    effect language. Each bound effect is a permission request in the ledger, as in CONTRACT-030.
 4. **Pin UMF 0.10.13 or later.** Done: `umf-core`, `umf-codegen` and `umf-access` are pinned at
-   0.10.19.
+   0.10.21.
 
 ## Fit with the reference application, and what is unverified
 
@@ -94,9 +94,9 @@ describes, and what Batten adds there is the open question below.
 - The reference application's workflow section needs rewriting around enrollments and events.
 - Nothing is qualified: UMF says "host execution requires independent qualification".
 
-## Python access, checked at 0.10.19
+## Python access, checked at 0.10.20
 
-At 0.10.19 `import umf.workflow` works. It exposes `inspect_workflow`, `compile_workflow`,
+At 0.10.20 `import umf.workflow` works. It exposes `inspect_workflow`, `compile_workflow`,
 `admit_workflow`, `create_workflow_engine` and the pure decision functions
 (`match_workflow_guard`, `select_workflow_branch`, `prepare_workflow_effect`,
 `register_workflow_wait`, `resolve_workflow_wait` and others).

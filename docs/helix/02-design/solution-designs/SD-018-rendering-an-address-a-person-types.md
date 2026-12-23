@@ -18,188 +18,151 @@ ddx:
       kind: informed_by
     - id: SD-007
       kind: informed_by
+    - id: CONTRACT-040
+      kind: informed_by
 ---
 
-# SD-018: Rendering a page at an address a person types
+# SD-018: Reading a website a person names
 
-**Status**: Proposed. Nothing in it is built. The service inventory lists it as a `requested`
-capability (`browser-open-addresses`, `batten.browser.open/1`), with this design as its
-record.
+**Status**: Proposed. Nothing in it is built. It recommends reading the site with the public-fetch
+connection (CONTRACT-029), and putting off the browser renderer this record first proposed.
+Section 5 keeps what a renderer would need.
 
-## 1. Why
+## 1. The need
 
-`batten.browser/1` (CONTRACT-025) renders a page from an operator-approved source: exact
-hostnames and path prefixes, with no wildcard that means "any". Version 1 also leaves out
-scripted interaction and scraping. ADR-019 accepts one residual risk: a renderer exploit runs
-as the host's own user, next to the host's credentials. It accepts that risk *because* the
-operator chose hosts whose content they are willing to run.
+The first consumer is UX Builder Studio. Its brand capture asks a person for their organization's
+website and suggests palettes, fonts and a control style from it. The person then picks one of
+three suggestions, adjusts it, or starts from a logo file instead.
 
-The first consumer is UX Builder Studio. Its brand capture asks a person for their
-organisation's website, and reads the brand from it:
+Today the studio opens the page with Playwright in its own process. On Databricks that is a bundled
+Chromium with its sandbox off, in the same container as the studio's credentials. ADR-019 accepts a
+renderer beside the host's credentials *because* the operator chose the hosts. Here a person chooses
+them, so that reason is gone, and the studio's own capture has to change whatever Batten decides.
 
-- it opens the page at desktop size and waits for it to settle;
-- it clicks a cookie-consent button if one covers the page;
-- it runs a script in the page that reads computed colours, fonts, corner radii and CSS
-  custom properties, and marks the logo element;
-- it takes three pictures: the first screen, the logo element alone, and a taller picture of
-  the page (at most 2,000 pixels);
-- it fetches the site's web manifest for its theme colours;
-- it notices when a site turns automated browsers away, and says so instead of reading the
-  refusal page as the brand.
+What the studio uses from a capture:
 
-The studio does this today with Playwright in its own process. On Databricks it runs a
-bundled Chromium with the browser sandbox off, inside the same container as the studio's own
-credentials. That is the risk ADR-019 describes, with the one mitigation removed: the
-address is anyone's choice, so its content is too.
+| Used | Weight in the colour ranking | Needs a browser |
+| --- | --- | --- |
+| Button colours, by the area each covers | 6 | For computed values and areas; the rules are in the stylesheets |
+| Logo | 5 | No, when it is an SVG or PNG |
+| Screenshot of the first screen | 4 | Yes |
+| Link colours, `theme-color` | 3 each | No, apart from computed values |
+| Web manifest | 2 | No |
+| Header, headings, custom properties | 1.5 or less | No, apart from computed values |
+| Fonts, button corner radius | not ranked | No, apart from computed values |
 
-## 2. What does not change
+## 2. Recommendation: a public fetch, read by a hook
 
-- CONTRACT-025 sources and their rules stay as they are. This is a separate kind of source,
-  with its own declaration, binding and permission.
-- The three request filters of ADR-019 still apply to every request: name resolution in the
-  browser, the host's proxy that resolves names itself and pins the address, and
-  interception of each request.
-- A render still carries no credential, no cookie from an earlier render and no secret.
-- An app declares; the operator approves. A declaration never grants.
+The host already has the one connection this needs. CONTRACT-029's public-fetch connection lets an
+approved application `GET` any public `https` host. The host keeps the address rule, an isolated
+transport, one answer for every unreachable name, a rate, no credentials, and audit of the host only.
 
-## 3. Design
+The operation's hook:
 
-### 3.1 What an open source allows, and what it never does
+1. fetches the page, and follows each redirect as a fetch of its own;
+2. fetches the stylesheets, the web manifest and the logo it links to, at most 16 requests;
+3. reads colours, fonts and corner radii from the rules that match the page's buttons, links, header
+   and headings, resolving custom properties;
+4. returns the findings as data. Nothing from the site runs, in the hook or in the browser.
 
-A declared **open source** accepts an address as an input of the call, typed by the signed-in
-person. The host normalises it (scheme, punycode host, no user info, no fragment) and then
-holds every request of the render to these rules:
+The page, stylesheets and logo are untrusted input to a parser, inside the hook's process
+(SD-007). A logo is shown as an image, never as markup.
 
-- `https` only, on port 443. An `http` address is tried once as `https` and refused if that
-  fails (open question 1).
-- The host's own resolver must return only public unicast addresses for the name. That rules
-  out loopback, private, link-local, carrier-grade NAT, multicast, cloud metadata, and the
-  IPv4-mapped or decimal forms of any of them. The connection goes to the address checked,
-  never a fresh lookup. This is ADR-019's second filter, with "approved hosts" replaced by
-  "any public host".
-- Every redirect, frame and subresource is checked by the same rules. There is still no
-  `file:`, `data:` with script, `blob:`, `ftp:` or `javascript:`.
-- Downloads, pop-ups, permission prompts, WebSockets, workers and service workers are refused,
-  as CONTRACT-025's provider already refuses some of them.
-- No cookie, storage or cache survives the render. Each render gets a fresh browser and
-  profile (CONTRACT-025 rule 2).
+### 2.1 What it gives, tried
 
-### 3.2 Where it runs: never beside the host's credentials
+The studio's browser capture and a rough fetch-only reader, both feeding the studio's own ranking,
+ran on twelve public sites, once, from one laptop:
 
-An open source must run in an **isolated placement**: a renderer that holds nothing worth
-stealing, reached by the host only through the existing `Sandbox` calls (`render`, `kill`).
-ADR-019 already allows "another operator `Sandbox` behind the same two calls". This design
-requires one for open sources.
-
-| Host | Isolated placement |
+| Result | Sites |
 | --- | --- |
-| Local | the browser runs as a separate OS user with no access to the host's files, or in a container where one is available |
-| Databricks | a separate **render App**, which the operator deploys, with no resources, no secrets, no database, no forwarded user token and a service principal with no grants. The host reaches it over the Apps proxy with the host's own identity. The render App runs the same provider and filters |
+| Read without a browser | 9 of 12 |
+| Not read: the page was over the default 1 MiB response limit | 2 |
+| Not read: the site refused the fetch (`403`) | 1 |
+| Of the 9, same leading colour as the browser | 6 |
+| Of the 9, same body font | 7 |
+| Of the 9, a logo file found | 9 |
 
-Admission refuses an open source bound to the in-process placement. The one exception is a
-logged local-development opt-in on a loopback host, which the binding must name.
+The button corner radius was often wrong. The reader was a trial, not the hook that would ship, and
+twelve sites show that the approach is workable, not how often it succeeds.
 
-The render App's own outbound traffic still goes through the filters in §3.1. It doesn't rely
-on Databricks network policy.
+### 2.2 What is lost
 
-### 3.3 Readers: scripted reads, admitted like hooks
+- **Computed styles.** The reader approximates the cascade. It misses styles set by script and gets
+  some corner radii wrong.
+- **Pages built by script.** A page that is an empty shell until its script runs gives little beyond
+  its `theme-color`, manifest and logo.
+- **The screenshot**: the picture shown to the person as a record of what was read, and its part in
+  the ranking.
+- **The area a colour covers.** Every button counts the same.
+- **Sites that turn away anything but a browser.** Some also refuse the studio's browser today.
 
-A render may run one **reader**: an ES module the release carries, which the operator admits
-by SHA-256 exactly as it admits a hook (SD-007 §2). The provider runs it after load:
+The studio covers these by saying what it could not read and offering the logo file, which it does
+already. A person confirms every suggestion.
 
-- in an isolated JavaScript world, created through the debugging protocol, so the page's own
-  scripts can't see or replace it;
-- with a time limit and a result of at most 256 KiB of JSON;
-- with three abilities: read the page (DOM, computed styles, `document.fonts`), mark at most
-  one element for an element picture, and scroll the window;
-- with one interaction: click a button whose accessible name matches one of the patterns the
-  declaration lists under `consent`, at most once. A click that starts a navigation to another
-  document is cancelled.
+### 2.3 What Batten needs for it
 
-A reader can't type, submit a form, open a window or start a navigation. Its result is data,
-and the hook treats it as untrusted.
+- **`fetch` in the TypeScript hook table.** The public-fetch connection exists, but only a Python
+  hook can call it: the table has `egress.request`, which that connection refuses. The addition is
+  `connection(id).fetch(url, {headers})`, passed to `Connection.fetch` with no new rule.
+- **A size that fits the hook.** A reply to a hook is one message of at most 1 MiB by default, and a
+  body grows when it is written as JSON. So a body near CONTRACT-029's own 1 MiB limit does not
+  fit. `fetch` answers `egress_limit` for it, and never a cut body.
 
-### 3.4 The call
+A rate per person stays the application's: CONTRACT-029 counts per connection and process.
 
-```text
-browser.open(context, source, address, *, viewport, settle_ms,
-             pictures=("first_screen", "element", "page"), page_max_height, manifest=True)
--> {final_host, status, title, pictures, reader_result, manifest, refusal_hints}
-```
+## 3. What does not change
 
-- `final_host` is the host after redirects, without path or query.
-- `pictures` are PNG bytes, each within the output cap. `page` is clipped to
-  `page_max_height`, which the binding caps.
-- `manifest` is the site's web manifest, fetched through the same filters, as JSON up to
-  64 KiB, or `null`.
-- `refusal_hints` holds the status code and the page title, so the app can tell a refusal page
-  from a site. Deciding that is the app's.
+CONTRACT-025, ADR-019 and CONTRACT-029's rules. No service is added to the inventory.
 
-For a TypeScript hook this is the `browser` entry SD-007 §5 plans, with an `open` method.
+## 4. Slices
 
-### 3.5 Limits
+1. `fetch` in the hook table on the local host. Tests: CONTRACT-029's public-fetch cases through a
+   hook; `request` on the public connection stays `invalid_request`; a body too large for the hook is
+   `egress_limit`; a private name and a missing one give the hook the same answer.
+2. The same on the Databricks host, once it runs hooks from a release (SD-007 slice 3). Until then a
+   deployed studio cannot capture this way.
 
-CONTRACT-025's limits apply. Open sources add:
+## 5. If a renderer is wanted later
 
-- a per-person rate (default 10 renders an hour) and a per-app rate;
-- at most one render at a time per person, and an operator-wide cap;
-- a total-bytes cap per render, counting every response.
+A renderer is worth its cost only if a second consumer appears, or if captures by fetch prove too
+poor in use. It would need all of these, and none is proposed for building now:
 
-### 3.6 Permission, audit and abuse
+- **Amended records.** CONTRACT-025 excludes scripted interaction and scraping, and ADR-019's
+  accepted risk rests on operator-chosen hosts. Reading computed styles and clicking a consent
+  button reverses both. That takes an amendment to ADR-019 and a new version of CONTRACT-025.
+- **An isolated placement.** Never beside the host's credentials. Locally, CONTRACT-040's runner
+  (namespaces on Linux, `sandbox-exec` on macOS) is the starting point, in place of a separate OS
+  user. But that runner denies all network, and Linux does not yet confine the host user's files.
+  A renderer needs one way out, to the filtering proxy. On Databricks it is a separate render App with
+  no resources, secrets or grants.
+- **A caller rule.** The render App answers only the host's own service principal, and refuses every
+  other identity the Apps proxy forwards, or it is an open renderer for the workspace.
+- **CONTRACT-029's public-fetch rules by reference**, for the address, the approval, the rate and the
+  audit. That includes one answer for a private name and a missing one. The status and title of a
+  refusal page are returned only after a public host has answered.
+- **A bounded reader.** An admitted module in an isolated world that reads, scrolls, marks one element
+  and clicks at most one consent button.
+- **A shown provider.** No host process has rendered in a Databricks App yet, even for approved
+  sources.
 
-- The source is a ledger request `browser/open/<source>`, external class. Its approval records
-  the placement it was approved with. Changing the placement needs a new approval.
-- Audit records the app, source, person, `final_host`, outcome, bytes and duration. It never
-  records the path, query, page content, reader result or pictures. Keeping the host name lets
-  an operator see abuse. The binding may turn it off.
-- Repeated refusals from one person raise CONTRACT-025's operator alert. The operator can
-  suspend one person's or one app's open renders.
-- The host can't be used as a scanner of private networks (§3.1). It could still be pointed at
-  public sites at a person's request. The rates bound that, and the audit names who did it.
+## 6. Alternatives considered
 
-### 3.7 Things it doesn't do
-
-- Render HTML or SVG that the app supplies. The studio also draws an uploaded SVG logo in a
-  browser to measure its colours. That is app-supplied content, which CONTRACT-025 leaves for
-  a later version with script and network off. A hook can rasterise an SVG without a browser.
-- Sign in to a site, keep a session between renders, or pass a person's cookies.
-- Get past a site's bot checks. If a site refuses, the answer says so.
-
-## 4. Alternatives considered
-
-- **Approve each website as a CONTRACT-025 source.** That's safe, but every new organisation
-  would wait for an operator, and the point of brand capture is that a person names the site.
-- **Run open renders in the host's own placement, as the studio does today.** That puts the
-  most dangerous content next to the host's credentials, with nothing chosen by the operator.
-- **A third-party screenshot service.** It hands the address, and the person's interest in it,
-  to another party, and it can't run the admitted reader. It stays possible as a `Sandbox`
-  behind the same calls, qualified by the same conformance suite.
-
-## 5. Slices
-
-1. The open source on the local host, in a separate-user placement: the address rules,
-   pictures and manifest, with the conformance cases below. Cases: names that resolve to every
-   blocked range; a rebind between check and connect; a redirect to a private address; a
-   subresource and an iframe on a private address; `http` downgrade; a download; a pop-up; a
-   page that never settles; and a check that the renderer's environment, files and the
-   metadata address hold nothing the host has.
-2. Readers: admission by digest, the isolated world, element pictures, scrolling and the
-   consent click. Cases: a page that tries to read or replace the reader's result; a reader
-   that tries to navigate, type or open a window.
-3. The Databricks render App placement.
-4. `open` in the TypeScript hook capability table.
-
-## 6. Depends on
-
-- `batten.browser` and `batten.chromium` (built) for the provider and filters.
-- SD-007 slice 2 for the TypeScript entry.
+- **The renderer now.** The most faithful capture, at the cost of a second App, a new class of trust
+  and two amended records, for one consumer.
+- **Each website approved as a CONTRACT-025 source.** Safe, but every new organization waits for an
+  operator.
+- **A third-party screenshot service.** It hands the address, and the person's interest in it, to
+  another party.
+- **A logo file only.** No network at all, and it stays as the fallback. It gives no fonts, page
+  colours or control style.
 
 ## 7. Open questions
 
-1. Many small organisations still serve some pages over `http`. Should an operator be able to
-   allow `http` on port 80 for open sources, with the same address rules?
-2. Is a separate OS user a strong enough local placement, or should slice 1 require a
-   container where one exists?
-3. Should the reader's consent patterns be fixed by Batten (a short list of "accept" words in
-   common languages), rather than declared by the app?
-4. Should `final_host` be kept in audit by default, or only when the operator asks?
+1. **Does Batten render arbitrary public sites, or does brand capture go through public fetch?**
+   Recommended: public fetch, with the renderer put off until section 5's condition is met.
+2. **Should `http` be allowed?** Recommended: no. CONTRACT-029 is `https` only. A person who types an
+   address with no scheme gets `https`.
+3. **Who fixes the consent-button patterns, if a renderer is built?** Recommended: Batten, as a short
+   fixed list. A public fetch needs none.
+4. **Should audit keep the final host?** Recommended: yes, always, as CONTRACT-029 does for each
+   fetch.
