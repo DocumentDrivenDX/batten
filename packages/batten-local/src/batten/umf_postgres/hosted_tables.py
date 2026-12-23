@@ -147,7 +147,8 @@ class HostedTables:
                 self.metadata["reference"],
             )
         except SessionError as error:
-            if self._signer is None or not refused(error.__cause__):
+            cause = error.__cause__
+            if self._signer is None or cause is None or not refused(cause):
                 raise
             raise ValueError(WRONG_KEY) from None
 
