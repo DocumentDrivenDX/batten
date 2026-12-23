@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Generator, Mapping
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -23,12 +24,14 @@ from batten.postgres.messaging import StageTarget
 from batten.tables import TablePort
 from batten.tables.batch import parse_batch_tables
 from batten.tables.execution import TableExecution
-from batten.umf_postgres.hosted import HostedConnection
+from batten.umf_postgres.hosted import HostedConnection, unreachable
 from batten.umf_postgres.hosted_tables import HostedTables
 from batten.umf_postgres.local.hosted_worker import HostedWorkerPostgres
 from batten.umf_postgres.local.worker_entitlements import worker_entitlements
 
 from ._deployment import Deployment
+from ._group_names import without_reads
+from ._invited import Doors, entitled_as
 
 Build = Callable[[TablePort, Mapping[str, str]], Execution]
 
@@ -64,13 +67,29 @@ def stage(
                 source,
                 deployment.command,
                 hosted,
-                deployment.identities if people is None else people,
+                without_reads(deployment.identities, deployment.group_names)
+                if people is None
+                else people,
                 messaging,
                 ddl=deployment.ddl,
                 entitlements=deployment.entitlements is not None,
             ),
             root,
         )
+
+
+@contextmanager
+def starting() -> Generator[None, None, None]:
+    """A start that PostgreSQL stops fails with a code: the server logs the error, and
+    PostgreSQL's own text can name roles, tables and values."""
+    try:
+        yield
+    except psycopg.OperationalError as error:
+        raise unreachable(error) from None
+    except psycopg.Error as error:
+        raise ValueError(
+            f"tables_start_refused (SQLSTATE {error.sqlstate or 'none'})"
+        ) from None
 
 
 class ServedTables(TableExecution):
@@ -83,7 +102,8 @@ class ServedTables(TableExecution):
         self.batch = tables.batch  # for the host to bind; see `batch_tables`
 
     async def prepare(self) -> None:
-        await self._tables.open()
+        with starting():
+            await self._tables.open()
 
     async def aclose(self) -> None:
         await self._tables.aclose()
@@ -105,10 +125,11 @@ class ServedApplication:
         self._execution: Execution | None = None
 
     async def prepare(self) -> None:
-        await self._tables.open()
-        await self._check_rows()
-        self._execution = self._build(self._tables.provider, self._tables.subjects)
-        await self._execution.prepare()
+        with starting():
+            await self._tables.open()
+            await self._check_rows()
+            self._execution = self._build(self._tables.provider, self._tables.subjects)
+            await self._execution.prepare()
 
     async def _check_rows(self) -> None:
         """Entitlement rows that cannot be read stop the start."""
@@ -164,13 +185,17 @@ def batch_tables(execution: object) -> BatchTablesBindingConfig | None:
 def entitlement_source(
     deployment: Deployment,
     provider: Execution,
-    groups: Callable[[Actor], Collection[str] | None],
+    doors: Doors,
 ) -> EntitlementSource | None:
     """What the host needs to check a declared `resource`: from the installed tables, or from
-    the prepared worker's store."""
+    the prepared worker's store, with the person's groups and the subject their rows name,
+    the permanent id of somebody only an invitation admits (SD-034 5.4)."""
+    groups = doors.groups
     if isinstance(provider, ServedApplication):
-        return provider.entitlements(groups)
-    return worker_entitlements(deployment.entitlements, provider, groups)
+        found = provider.entitlements(groups)
+    else:
+        found = worker_entitlements(deployment.entitlements, provider, groups)
+    return None if found is None else replace(found, person=entitled_as(doors))
 
 
 def check_execution(deployment: Deployment, build: Build | None) -> None:
@@ -195,6 +220,7 @@ def stage_tables(
     build: Build | None = None,
     *,
     people: bool = True,
+    added: Callable[[dict[str, str]], None] | None = None,
 ) -> Generator[tuple[Execution, Path], None, None]:
     """Each call opens one of `database`'s connections, within its limit, as the person whom
     `authority` admits. Only the commands in the release's `batch_tables` run as the batch
@@ -213,6 +239,7 @@ def stage_tables(
             batch,
             entitlements=deployment.entitlements is not None,
             people=people,
+            added=added,
         )
         if build is None:
             yield ServedTables(deployment, tables), root

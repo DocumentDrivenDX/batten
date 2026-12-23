@@ -114,7 +114,8 @@ class Entitlements:
         groups = self._source.groups(actor)
         if groups is None:
             raise RuntimeError("the person's groups are not known")
-        subjects = {("person", actor.subject), *(("group", group) for group in groups)}
+        person = self._source.person(actor)
+        subjects = {("person", person), *(("group", group) for group in groups)}
         rows = await self._source.rows(
             {subject for _, subject in subjects}, {ANY, *(id for _, id in chain)}
         )

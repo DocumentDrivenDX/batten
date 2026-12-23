@@ -54,7 +54,7 @@ token today. It shows what the host must do:
 - fill `{placeholders}` in the exchange address from declared values, such as the installation id;
 - read the access token and its expiry from the answer by JSON pointer, with the expiry as an ISO
   time or seconds since 1970;
-- keep the token per application and connection until a minute before it expires;
+- keep the token per application and sign-in until a minute before it expires;
 - say plainly what went wrong: the key couldn't be read, or the service refused the sign-in and
   with what status.
 
@@ -70,26 +70,33 @@ token today. It shows what the host must do:
 
 ### 3.1 Declaring it
 
-On a connection, under `batten.network.egress/1` settings:
+The sign-in is declared once, under `sign_ins`, and each connection that uses it names it. Two
+connections to one installation then share one token:
 
 ```json
 {
-  "id": "github",
-  "host": "api.github.com",
-  "methods": ["GET"],
-  "auth": {"jwt_exchange": {
+  "sign_ins": [{
+    "id": "github-app",
     "issuer": {"secret": {"purpose": "github-app-id"}},
     "private_key": {"secret": {"purpose": "github-app-key"}},
     "values": {"installation_id": {"secret": {"purpose": "github-installation"}}},
     "exchange": {
       "url": "https://api.github.com/app/installations/{installation_id}/access_tokens",
-      "method": "POST",
       "token_at": "/token",
       "expires_at": "/expires_at"
     }
-  }}
+  }],
+  "connections": [{
+    "id": "github",
+    "host": "api.github.com",
+    "methods": ["GET"],
+    "auth": {"jwt_exchange": {"sign_in": "github-app"}}
+  }]
 }
 ```
+
+- `sign_ins` holds only `jwt_exchange` sign-ins. A connection that names one the release doesn't
+  declare is refused at admission, and so is a declared one that no connection names.
 
 - `issuer` is a literal or a secret reference. It becomes `iss`.
 - `private_key` is a secret reference, never a literal.
@@ -99,9 +106,11 @@ On a connection, under `batten.network.egress/1` settings:
 - `exchange.url` is `https` with an exact host and no credentials. Placeholders may appear only in
   the path. Each value is percent-encoded as one path segment, so a value can't change the host or
   add a segment.
-- `exchange.method` is `POST` (the default) or `GET`. `token_at` defaults to `/token` and
-  `expires_at` to `/expires_at`.
+- The exchange is always a `POST`. `token_at` defaults to `/token` and `expires_at` to
+  `/expires_at`.
 - The exchange host may differ from the API host. Each is approved on its own.
+- The public-fetch connection carries no credential, so it refuses `jwt_exchange` as it refuses
+  every other `auth` (CONTRACT-029).
 
 ### 3.2 Operator approval
 
@@ -117,22 +126,24 @@ pairs from `Caps.sign_hosts` and `Caps.exchange_hosts`, as it does `secret_hosts
 
 ### 3.3 The key stays with the host
 
-- A purpose named as a `private_key` is for signing only. `secrets.resolve` refuses it as
+- A purpose named as a `private_key` is for signing only. That is a new rule for CONTRACT-028, a
+  purpose with a class of use, and slice 1 amends that contract. `secrets.resolve` refuses it as
   `permission_denied`, for Python hooks too, and nothing is read. A release that names the same
   purpose as a `private_key` and as anything else (another connection's `auth.secret`, an issuer or a
   value) is refused at admission.
 - The key is read when a token is needed and is held only while signing. It is never in a reply,
   an error, a log or an audit record.
 - Signing is RS256 (RSASSA-PKCS1-v1_5 with SHA-256), with a key of at least 2,048 bits. The core
-  package has no RSA code, so signing comes from an optional extra (`cryptography`). A host
-  without it refuses a release that declares `jwt_exchange` at admission
-  (`capability_unavailable`), rather than failing on the first call.
+  package has no RSA code and must import none (`scripts/boundary_model.py`). It defines only the
+  port that signs. The signer is in `novirhyza-batten-local`, behind an optional extra
+  (`cryptography`), and both hosts pass it in. A host without it refuses a release that declares
+  `jwt_exchange` at admission (`capability_unavailable`), rather than failing on the first call.
 
 ### 3.4 Getting and keeping the token
 
 For a call on a connection with `auth.jwt_exchange`:
 
-1. **A kept token.** If the host holds a token for this application and connection that is good
+1. **A kept token.** If the host holds a token for this application and sign-in that is good
    for more than 60 more seconds, it uses it.
 2. **Otherwise, sign.** The claims are `iss`, `iat` (now minus 60 seconds), `exp` (`iat` plus 600)
    and `aud` when declared. Nothing else goes in.
@@ -141,10 +152,10 @@ For a call on a connection with `auth.jwt_exchange`:
    The reply is capped at 64 KiB. The exchange counts against the call's `timeout_ms`, and when no
    time is left the call is not sent.
 4. **Read the answer.** The token is the string at `token_at`. The expiry at `expires_at` is an
-   ISO 8601 time, or a number of seconds since 1970. A number over 10¹² is read as milliseconds.
+   ISO 8601 time, or a number of seconds since 1970.
    With no expiry, or one the host can't read, the token is kept for ten minutes, the life of the
    JWT that got it.
-5. **Keep it** in host memory, per application and connection, until a minute before it
+5. **Keep it** in host memory, per application and sign-in, until a minute before it
    expires. It's never written down. On Databricks each instance keeps its own, so two instances
    may each hold one. Services that issue installation tokens allow that.
 6. **Send** it as `Authorization: Bearer` to the connection's approved host.
@@ -178,7 +189,7 @@ passed on or captured.
 
 ### 3.7 Audit
 
-The exchange is captured as a call, `egress:<connection>:sign-in`, with the method, status and
+The exchange is captured as a call, `egress:<sign-in>:sign-in`, with the method, status and
 duration. Calls are captured as today. A kept token being used isn't an event. Never captured: the
 key, the JWT, the access token, the exchange address once filled, and the values.
 
@@ -217,11 +228,11 @@ key, the JWT, the access token, the exchange address once filled, and the values
 - CONTRACT-028 for the secret purposes and CONTRACT-027 for the ledger requests.
 - An optional dependency on `cryptography`, under CONTRACT-003's rules for third-party packages.
 
-## 8. Open questions
+## 8. Questions for the owner, with a recommendation for each
 
-1. Should the host retry once after a `401`, with a fresh token, for methods that are safe to
-   repeat?
-2. Should the exchange be declared once and named by several connections, as SD-021 declares
-   `accounts`, so two connections to one installation share a token?
-3. Should a host that keeps state across instances (Databricks) share the token, so one exchange
-   serves every instance?
+1. **Should the host retry once after a `401`, with a fresh token, for methods that are safe to
+   repeat?** Recommended: not in slice 1. The kept token is dropped, so the caller's own retry
+   works, and egress retries nothing else today.
+2. **Should a host that keeps state across instances (Databricks) share the token, so one exchange
+   serves every instance?** Recommended: no. It would put a live credential in a store to save
+   one request an hour per instance.

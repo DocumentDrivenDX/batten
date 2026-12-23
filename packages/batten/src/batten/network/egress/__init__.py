@@ -8,11 +8,13 @@ from ._client import (
     EgressContext,
     Permit,
     PersonToken,
+    PublicPermit,
     RawResponse,
     Transport,
     connection,
     create_egress,
 )
+from ._public import FetchRate
 from ._values import ConnectionSpec, EgressError, Response, parse_connections
 
 __all__ = [
@@ -23,8 +25,10 @@ __all__ = [
     "Egress",
     "EgressContext",
     "EgressError",
+    "FetchRate",
     "Permit",
     "PersonToken",
+    "PublicPermit",
     "RawResponse",
     "Response",
     "Transport",

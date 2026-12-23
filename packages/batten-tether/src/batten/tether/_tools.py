@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from typing import Any, ClassVar, Literal, Protocol
 
 from batten.agent import AgentDeclaration, AgentError, ToolEntry
-from batten.contracts import Operation, OperationCall, OperationOutcome
+from batten.contracts import Operation, OperationCall, OperationOutcome, surfaced
 from batten.model import schema_valid
 from pydantic import BaseModel, ConfigDict, JsonValue, model_validator
 
@@ -133,7 +133,8 @@ class OperationTool:
             if mutation
             else None,
         )
-        outcome = await self._host.invoke_scoped(call)
+        with surfaced("tether"):
+            outcome = await self._host.invoke_scoped(call)
         return result_text(outcome, mutation)
 
 
@@ -153,6 +154,8 @@ def operation_tools(
             operation = by_id.get(entry.operation)
             if operation is None:
                 raise AgentError("invalid_declaration", "operation")
+            if operation.person_only:
+                raise AgentError("invalid_declaration", "person_only")
             # An agent declared `manual` asks before every change (CONTRACT-033 approval).
             asks = entry.always_ask or (
                 operation.mutation and agent.approval == "manual"

@@ -15,7 +15,6 @@ from batten.browser import BrowserError
 
 PINS = Path(__file__).with_name("pins.json")
 DIGEST = re.compile(r"[0-9a-f]{64}")
-_cache: dict[tuple[str, int, int, int], str] = {}
 
 
 @dataclass(frozen=True)
@@ -25,20 +24,13 @@ class BinaryPin:
     path: Path
     sha256: str
 
-    def identity(self) -> tuple[str, int, int, int]:
-        info = self.path.stat()
-        return str(self.path), info.st_size, info.st_mtime_ns, info.st_ino
-
     def digest(self) -> str:
-        """Streamed sha256, cached by path, size, mtime and inode."""
-        key = self.identity()
-        if key not in _cache:
-            hasher = hashlib.sha256()
-            with self.path.open("rb") as handle:
-                while chunk := handle.read(1 << 20):
-                    hasher.update(chunk)
-            _cache[key] = hasher.hexdigest()
-        return _cache[key]
+        """Streamed sha256 of the file as it is now; never cached."""
+        hasher = hashlib.sha256()
+        with self.path.open("rb") as handle:
+            while chunk := handle.read(1 << 20):
+                hasher.update(chunk)
+        return hasher.hexdigest()
 
     def verify(self) -> str:
         """The digest, or `unavailable` when the file is missing, unpinned or different."""

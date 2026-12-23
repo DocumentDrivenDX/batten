@@ -63,7 +63,14 @@ from ._routes import (
     session_reply,
 )
 from ._server import serve
-from ._serving import Limits, Running, Serving, agent_routes, hostname_of
+from ._serving import (
+    Limits,
+    Running,
+    Serving,
+    agent_routes,
+    hostname_of,
+    transfer_routes,
+)
 from ._unreached import run_command
 from .identity import DatabricksIdentities, TokenVerifier
 
@@ -222,7 +229,6 @@ class EmbeddedHost:
                 yield self
             finally:
                 self._draining = True
-        # Not reached when the host could not close: it then stays unavailable.
         self._started, self._router, self._draining = None, None, False
 
     def _routes(self, started: Running) -> Router:
@@ -240,16 +246,17 @@ class EmbeddedHost:
                     self._keepalive,
                     lambda: started.log,
                     "/realtime/{channel}",
+                    admitted=self._identities.still_admitted,
                 )
             )
-        # Last: it matches every path.
+        routes.extend(transfer_routes(started, "/transfers"))
         routes.extend(agent_routes(started, self._identities, self._origin, ""))
         return Router(routes)
 
     async def api(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Batten's own routes, to mount: `session`, `credentials`, `readiness`,
-        `operations/<operation>` and, when the release declares them, `realtime/<channel>` and
-        the agent API at `agent/...`."""
+        `operations/<operation>` and, when the release declares them, `realtime/<channel>`,
+        `transfers` and the agent API at `agent/...`."""
         router = self._router
         if router is None or "actor" not in scope.get("state", {}):
             await JSONResponse(UNAVAILABLE, status_code=503)(scope, receive, send)
@@ -393,7 +400,6 @@ def job_main(
     run_command("job", lambda arguments: job_command(arguments, bindings), given)
 
 
-# With what an application binds, so that it imports no private module.
 __all__ = [
     "AgentOperator",
     "DatabricksBindings",

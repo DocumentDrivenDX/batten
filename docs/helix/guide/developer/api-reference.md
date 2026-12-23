@@ -74,12 +74,14 @@ class AuditFacts:
     code: str | None = None
     traceparent: tuple[str, str] | None = None
     trace: tuple[str, str] | None = None
+    via: str | None = None
+    client: str | None = None
 ```
 
 
 ### `call_facts`
 
-*function.* The facts of a call: its declared slots read from its inputs, and the caller's `traceparent` ids. A slot without a short scalar value is named in `omitted`.
+*function.* The facts of a call: its declared slots read from its inputs, the caller's `traceparent` ids, and the surface facts (`via`, `client`) already set. A slot without a short scalar value is named in `omitted`.
 
 ```python
 def call_facts(slots: Slots, inputs: object) -> AuditFacts
@@ -171,6 +173,7 @@ class HostServices:
     execution: Execution
     ownership: str = 'borrowed'
     monotonic: Callable[[], float] = field(default=time.monotonic, repr=False)
+    presence: PresenceVerifier | None = None
 ```
 
 
@@ -181,6 +184,15 @@ class HostServices:
 ```python
 class Identity(Protocol):
     async def check(self, actor: Actor, operation: str) -> bool
+```
+
+
+### `INVITED_PERSON`
+
+*constant.* The prefix of the permanent id the host makes for a person admitted by invitation, followed by 32 random hex digits. No platform id has it, so the two kinds never collide (SD-034, SD-035).
+
+```python
+INVITED_PERSON = 'invited:'
 ```
 
 
@@ -207,6 +219,7 @@ class Operation:
     attributes: tuple[tuple[str, str], ...] = ()
     timeout_seconds: float | None = None
     resource: Resource | None = None
+    person_only: bool = False
 ```
 
 
@@ -225,6 +238,7 @@ class OperationCall:
     confirmation: str | None = None
     issued_at: str | None = None
     cursor: str | None = None
+    presence: Mapping[str, object] | None = field(default=None, repr=False)
     def snapshot(self) -> OperationCall
 ```
 
@@ -268,6 +282,16 @@ def outgoing_traceparent() -> str | None
 class PreparedSelectedExecution(RequestScopedSelectedExecution, Protocol):
     def prepare_selected(self, scope: ExecutionScope, calls: tuple[SelectedCallSpec, ...]) -> object
     def open_prepared_request(self, scope: ExecutionScope, prepared: object) -> AbstractAsyncContextManager[None]
+```
+
+
+### `PresenceVerifier`
+
+*protocol.* Admits a call to a person-only operation (CONTRACT-037): `verify(call)` answers `None`, or the refusal code the gate returns as `denied`. `batten.presence.Presence` is the WebAuthn one.
+
+```python
+class PresenceVerifier(Protocol):
+    async def verify(self, call: OperationCall) -> str | None
 ```
 
 
@@ -383,6 +407,35 @@ class ShutdownReport:
 ```
 
 
+### `StandingIdentity`
+
+*protocol, runtime checkable.* An `Identity` that can also say whether it still admits a person at all, whatever they ask for. The agent policy asks it through `Host.still_admitted` at every gate, so a running turn or a followed stream ends when the person loses access. The local host's identity service has it. One without it is asked at each call only.
+
+```python
+class StandingIdentity(Identity, Protocol):
+    async def still_admitted(self, actor: Actor) -> bool
+```
+
+
+### `surfaced`
+
+*function.* Context manager that marks every call made inside as having come through a surface (`mcp`, `tether`), with an MCP client's declared name when it is short printable text; frames then carry `via` and `client`.
+
+```python
+@contextmanager
+def surfaced(via: str, client: str | None=None) -> Generator[None]
+```
+
+
+### `WORKSPACE_PERSON`
+
+*constant.* The prefix of a workspace person's permanent id, followed by their workspace user id. The one place it is defined (SD-035).
+
+```python
+WORKSPACE_PERSON = 'workspace-user:'
+```
+
+
 ## `batten.runtime`
 
 
@@ -429,6 +482,15 @@ The host's state string: `new`, `starting`, `running`, `draining` or `closed`.
 
 ```python
 async def readiness(self) -> str
+```
+
+
+#### `Host.still_admitted`
+
+Whether the host's identity service still admits the person, for work that outlives a request. True for a batch actor, and for a service that has no such answer (`StandingIdentity`).
+
+```python
+async def still_admitted(self, actor: Actor) -> bool
 ```
 
 

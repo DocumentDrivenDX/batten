@@ -208,6 +208,7 @@ class AgentRuntime:
         policy = BattenPolicy(
             actors,
             guard,
+            host.still_admitted,
             authorize,
             scopes,
             entitlements,

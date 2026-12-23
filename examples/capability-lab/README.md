@@ -4,14 +4,14 @@
 application can ask a Batten host for: secrets and egress, scheduled jobs (cron and interval),
 notifications, graph data, realtime channels, governed data, model aliases, vector search,
 messaging (queue and topic), object storage, platform assets, a headless browser source, an ontology, a
-service consumer and table commands run as the application. It is pure declaration: no application code, no hooks, no credentials, all
+service consumer, table commands run as the application, an identity directory, a pinned tool and asking about a person. It is pure declaration: no application code, no hooks, no credentials, all
 names fabricated.
 
 [capability-lab.operator.json](capability-lab.operator.json) is the operator's side, also data: the
 fabricated catalog, release, templates, grants and approvals a host would supply.
 `tests/lab/conftest.py` turns it into local providers (SQLite stores, an in-memory broker, a
 local files deployment) and fakes of the outside world (HTTPS, the model, Arras, a browser
-sandbox, a mail outbox).
+sandbox, a tool runner, a mail outbox).
 
 `tests/lab` checks that the lab declares every capability setting the host knows, that every
 declaration parses, that it asks for every kind of permission and every risk class, that each
@@ -25,7 +25,7 @@ read and invoke, a job and both kinds of schedule, a notification, graph writes 
 a realtime publish, governed data, a model alias with structured output, vector search,
 queue and topic messaging, object storage (conditional writes, ranges, listing, multipart; run against the local
 provider and against the Volumes adapter over a fake Files API),
-platform assets, a service binding and a browser render. Each call
+platform assets, a service binding, a browser render, the identity directory and a pinned tool run. Each call
 is also checked in the audit frames. No hooks are involved.
 
 ## Next

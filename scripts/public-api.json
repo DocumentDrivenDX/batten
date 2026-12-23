@@ -35,9 +35,11 @@
     "load_prepared"
   ],
   "batten.storage": [
+    "ASSIGNED_NAMESPACE",
     "AbortReceipt",
     "Absent",
     "Any",
+    "AssignedObjects",
     "Authority",
     "Condition",
     "DeleteReceipt",
@@ -64,7 +66,10 @@
     "UploadRef",
     "WriteCondition",
     "WriteReceipt",
+    "assigned_key",
     "for_resource",
+    "in_assigned_namespace",
+    "new_assigned_id",
     "parse_requirements"
   ],
   "batten.storage.local": [
@@ -139,6 +144,7 @@
     "GraphqlExposure",
     "GraphqlOperation",
     "LocalApplication",
+    "LocalInvitations",
     "LocalRuntime",
     "LocalSettings",
     "PermissionsProfile",
@@ -178,6 +184,10 @@
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",
+    "TransferLimits",
+    "TransferStores",
+    "TransferTicket",
+    "TransferTokens",
     "Transfers",
     "create_app",
     "create_registry",
@@ -190,6 +200,36 @@
     "StaticRoles",
     "approval_app",
     "decision_id"
+  ],
+  "batten.hosting.invited": [
+    "ADMITTED",
+    "ATTEMPTS",
+    "AUDIT_UNAVAILABLE",
+    "JOIN_PATH",
+    "JOIN_UNAVAILABLE",
+    "LIMITED",
+    "MAX_BODY_BYTES",
+    "NOT_INVITED",
+    "PAGE",
+    "SCRIPT",
+    "SCRIPT_PATH",
+    "STATIC",
+    "UNAVAILABLE",
+    "UNKNOWN",
+    "Guest",
+    "Guests",
+    "InvitationsPlan",
+    "InvitedDoor",
+    "LateHost",
+    "Runner",
+    "Served",
+    "Who",
+    "caller_of",
+    "invitations_config",
+    "joined_operations",
+    "page",
+    "read_body",
+    "script"
   ],
   "batten.hosting.databricks.approval": [
     "Approvers",
@@ -246,6 +286,7 @@
     "SelectedRequestError",
     "Selection",
     "ShutdownReport",
+    "StandingIdentity",
     "attribute_slots",
     "audit_facts",
     "audited",
@@ -256,7 +297,11 @@
     "outgoing_traceparent",
     "recorded",
     "Resource",
-    "resource_id"
+    "resource_id",
+    "INVITED_PERSON",
+    "WORKSPACE_PERSON",
+    "PresenceVerifier",
+    "surfaced"
   ],
   "batten.lintel": [
     "D1Admission",
@@ -337,8 +382,10 @@
     "Egress",
     "EgressContext",
     "EgressError",
+    "FetchRate",
     "Permit",
     "PersonToken",
+    "PublicPermit",
     "RawResponse",
     "Response",
     "Transport",
@@ -396,6 +443,7 @@
     "Capture",
     "Context",
     "ContextFactory",
+    "DirectoryBindingConfig",
     "EgressBinding",
     "GovernedBindingConfig",
     "GraphBindingConfig",
@@ -408,18 +456,29 @@
     "ModelBindingConfig",
     "NotifyBindingConfig",
     "OntologyBindingConfig",
+    "PeopleBindingConfig",
+    "PeopleError",
     "PermissionBindingConfig",
+    "Person",
     "PersonTokens",
     "PlatformBindingConfig",
     "Proceed",
     "RealtimeBindingConfig",
+    "Roster",
     "ScopeGate",
     "SecretsBinding",
     "ServicesBindingConfig",
     "StorageBindingConfig",
     "VectorBindingConfig",
     "permission_drafts",
-    "with_hooks"
+    "with_hooks",
+    "Caller",
+    "Entitled",
+    "Invitations",
+    "InvitationsBindingConfig",
+    "InvitationView",
+    "Issued",
+    "ExecutablesBindingConfig"
   ],
   "batten.capabilities.compose": [
     "CapabilityBindings",
@@ -493,6 +552,22 @@
     "JsonFactories",
     "SdkFactories",
     "run_state"
+  ],
+  "batten.directory": [
+    "Authority",
+    "Backend",
+    "DirectoryError",
+    "Found",
+    "GroupIdentity",
+    "IdentityDirectory",
+    "Page",
+    "UserIdentity",
+    "create_directory",
+    "parse_directory"
+  ],
+  "batten.directory.memory": [
+    "FixturePerson",
+    "MemoryIdentityDirectory"
   ],
   "batten.notify": [
     "Authority",
@@ -931,6 +1006,13 @@
     "COMPONENT",
     "PostgresAudit"
   ],
+  "batten.postgres.identity": [
+    "COMPONENT",
+    "Pin",
+    "PostgresPins",
+    "pinned",
+    "release"
+  ],
   "batten.postgres.model": [
     "COMPONENT",
     "PostgresSpend"
@@ -938,6 +1020,10 @@
   "batten.postgres.settings": [
     "COMPONENT",
     "PostgresSettings"
+  ],
+  "batten.postgres.transfers": [
+    "COMPONENT",
+    "PostgresTransferTokens"
   ],
   "batten.postgres.vector": [
     "COMPONENT",
@@ -953,6 +1039,7 @@
     "NodeHook",
     "NodeRun",
     "PROTOCOL",
+    "locate",
     "node_hook"
   ],
   "batten.umf_postgres.batch": [
@@ -975,6 +1062,7 @@
   "batten.umf_postgres.hosted_tables": [
     "HostedTables",
     "host_material",
+    "read_added",
     "read_installation"
   ],
   "batten.umf_postgres.local.provision": [
@@ -987,6 +1075,7 @@
     "preflight"
   ],
   "batten.umf_postgres.local.tables": [
+    "add_person",
     "apply_prepared_upgrade",
     "apply_upgrade",
     "describe_prepared_upgrade",
@@ -995,6 +1084,7 @@
     "install_tables",
     "plan_upgrade",
     "prepare_install",
+    "prepare_upgrade",
     "refuse_seed_sets",
     "tolerated_change"
   ],
@@ -1009,7 +1099,8 @@
     "ToolEntry",
     "check_agents",
     "check_aliases",
-    "parse_agents"
+    "parse_agents",
+    "parse_tool_entry"
   ],
   "batten.tether": [
     "AgentBindingConfig",
@@ -1064,5 +1155,102 @@
     "Kind",
     "check_operations",
     "parse_entitlements"
+  ],
+  "batten.invitations": [
+    "Admission",
+    "Created",
+    "Invitation",
+    "InvitationError",
+    "Join",
+    "Joined",
+    "Person",
+    "Request",
+    "RoleRule",
+    "Rules",
+    "Scope",
+    "Store",
+    "decide",
+    "hash_secret",
+    "mint_person_id",
+    "parse_token",
+    "plan",
+    "secret_matches",
+    "Allowance",
+    "Declaration",
+    "INVITE",
+    "check_release",
+    "parse_allowance",
+    "parse_declaration",
+    "rules"
+  ],
+  "batten.invitations.memory": [
+    "MemoryStore"
+  ],
+  "batten.postgres.invitations": [
+    "PostgresInvitations"
+  ],
+  "batten.executables": [
+    "Asset",
+    "Authority",
+    "Concurrency",
+    "Declaration",
+    "ExecutableError",
+    "Executables",
+    "ExecutablesContext",
+    "Finished",
+    "Job",
+    "Limits",
+    "Ran",
+    "Runner",
+    "Tool",
+    "ToolBinding",
+    "ToolSpec",
+    "admit",
+    "asset_of",
+    "check_files",
+    "create_executables",
+    "parse_declaration",
+    "path_ok",
+    "resolve",
+    "tool"
+  ],
+  "batten.pinned": [
+    "Isolation",
+    "LocalRunner",
+    "digest_of",
+    "probe",
+    "profile"
+  ],
+  "batten.presence": [
+    "Credential",
+    "CredentialStore",
+    "LocalStepUp",
+    "Notice",
+    "Pending",
+    "Presence",
+    "PresenceRefused",
+    "RelyingParty",
+    "StepUp",
+    "challenge_binding",
+    "credential_ref",
+    "inputs_digest",
+    "presence_routes"
+  ],
+  "batten.presence.memory": [
+    "MemoryCredentialStore"
+  ],
+  "batten.mcp": [
+    "BATTEN_MCP_NAMESPACE",
+    "CatalogError",
+    "KEY_META",
+    "MCP_REVISION",
+    "McpHttp",
+    "McpServer",
+    "McpTool",
+    "ToolCatalog",
+    "check_catalog",
+    "mcp_key",
+    "parse_catalog",
+    "serve_stdio"
   ]
 }

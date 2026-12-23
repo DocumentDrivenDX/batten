@@ -72,6 +72,32 @@ def unseeded() -> bytes:
     return json.dumps(document).encode()
 
 
+def with_text_column(source: bytes, name: str) -> bytes:
+    """The next release: the first table has one more optional text column. Its field comes
+    last in the module's elements, because UMF refuses one put among the others."""
+    document = json.loads(source)
+    module = document["modules"][0]
+    table = module["extensions"]["umf.tables"]["tables"][0]
+    elements = {element["id"]: element for element in module["elements"]}
+    reference = {"module": module["id"], "element": name}
+    module["elements"].append({
+        "id": name,
+        "name": name,
+        "kind": "field",
+        "scalarType": "string",
+        "cardinality": "one",
+        "nullability": "absent-allowed",
+        "extensions": {},
+    })
+    elements[table["record"]["element"]]["members"].append(reference)
+    table["columns"].append({
+        "field": reference,
+        "name": name,
+        "nativeType": {"kind": "text"},
+    })
+    return json.dumps(document).encode()
+
+
 def roster() -> dict[str, object]:
     """Ana and Cam are members. Ben is a member and a reviewer."""
     return {

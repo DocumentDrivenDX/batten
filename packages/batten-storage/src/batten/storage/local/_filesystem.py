@@ -181,6 +181,24 @@ class Filesystem:
         finally:
             os.close(fd)
 
+    def session_lock(self, upload: str) -> int | None:
+        """Take the per-session completion lock without waiting.
+
+        Returns a descriptor the caller closes, or None while another holder is live.
+        """
+        if fcntl is None:
+            raise StorageError("unsupported")
+        fd = regular(self.uploads, "l" + identifier(upload), os.O_RDWR | os.O_CREAT)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return None
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
     @contextlib.contextmanager
     def parent(self, key: str, create: bool = False) -> Generator[tuple[int, str]]:
         parts = keys(key, self.limits)

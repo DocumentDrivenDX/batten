@@ -15,10 +15,11 @@ import pytest
 from batten.hosting.databricks import _data_commands
 from batten.umf_postgres.hosted_tables import read_installation
 from batten.umf_postgres.local import _prepared_tables
-from batten.umf_postgres.local._deployment import compile_model, raw_binding
+from batten.umf_postgres.local._deployment import compile_model
 from batten.umf_postgres.local.tables import (
     apply_upgrade,
     plan_upgrade,
+    prepare_upgrade,
     tolerated_change,
 )
 from hosted_fixtures import lakebase_fake
@@ -31,16 +32,9 @@ from test_tolerated_functions import (
     migration_runtime,
     prepared_artifact,
 )
-from umf_access.lifecycle import ledger
 from umf_access.lifecycle.catalog import CatalogError
 
-pytestmark = [
-    pytest.mark.integration,
-    pytest.mark.skipif(
-        not hasattr(ledger, "TOLERATED_CHANGE"),
-        reason="UMF 0.10.20 cannot change the lists of an installation; the pin decides",
-    ),
-]
+pytestmark = pytest.mark.integration
 LATER = "public.grant_later()"
 READER = "platform_reader_16408"
 WIDER = {
@@ -99,24 +93,24 @@ def migrate(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Command:
 
 
 class Change:
-    """The files of one prepared change of the lists, written as an author would."""
+    """The files of one prepared change of the lists, as `tables-prepare` builds them."""
 
     def __init__(
         self, desk: Desk, model: Path, folder: Path, plans: list[Any], lists: Any
     ):
+        wanted = desk.configuration(None) | lists
+        name = f"{len(plans) + 1:03}"
         with desk.operator() as db:
-            self.plan, bundle, self.head = plan_upgrade(
-                db,
-                model,
-                model,
-                f"{len(plans) + 1:03}",
-                desk.configuration(None) | lists,
-            )
-        self.plans = [*plans, self.plan]
-        self.artifact = folder / f"{self.plan['id']}.json"
-        self.artifact.write_bytes(prepared_artifact(*self.plans))
-        self.binding = folder / f"{self.plan['id']}.binding.json"
-        self.binding.write_text(json.dumps(raw_binding(bundle)))
+            self.plan, _, self.head = plan_upgrade(db, model, model, name, wanted)
+        source, before = model.read_bytes(), prepared_artifact(*plans)
+        migration, binding, approve = prepare_upgrade(
+            source, wanted, source, before, name
+        )
+        assert approve == self.plan["digest"]
+        self.artifact = folder / f"{name}.json"
+        self.artifact.write_bytes(migration)
+        self.binding = folder / f"{name}.binding.json"
+        self.binding.write_bytes(binding)
 
     def shown(self) -> list[str]:
         digest = sha256(self.artifact.read_bytes()).hexdigest()

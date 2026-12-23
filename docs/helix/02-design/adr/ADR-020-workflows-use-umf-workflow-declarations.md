@@ -22,7 +22,7 @@ ddx:
 
 **Status**: Proposed. Design only. This replaces an earlier draft of the same number that
 proposed a Batten-invented state-machine vocabulary. That draft was written against UMF 0.10.8,
-which has no workflow language. UMF 0.10.13 added one. The repository now pins UMF 0.10.20
+which has no workflow language. UMF 0.10.13 added one. The repository now pins UMF 0.10.21
 (`pyproject.toml`), and `umf.workflow` imports from Python (see "Python access, checked at
 0.10.20"), so adoption is no longer blocked.
 
@@ -38,7 +38,7 @@ state, and the vocabulary should come from UMF.
 
 ## What UMF provides
 
-`umf.workflow` 0.1.0 (UMF 0.10.13 and later; this repository pins 0.10.20). From UMF's own contract
+`umf.workflow` 0.1.0 (UMF 0.10.13 and later; this repository pins 0.10.21). From UMF's own contract
 (CONTRACT-910) and guide:
 
 - A workflow describes how an **enrolled record** moves through typed **effects, guards, pauses
@@ -68,7 +68,7 @@ That is Batten's position exactly: UMF declares, Batten runs it under the operat
    effects (action identity, revision pin, durable intent, outcomes) rather than invent a second
    effect language. Each bound effect is a permission request in the ledger, as in CONTRACT-030.
 4. **Pin UMF 0.10.13 or later.** Done: `umf-core`, `umf-codegen` and `umf-access` are pinned at
-   0.10.20.
+   0.10.21.
 
 ## Fit with the reference application, and what is unverified
 

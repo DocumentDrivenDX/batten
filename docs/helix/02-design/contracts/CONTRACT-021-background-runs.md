@@ -49,6 +49,8 @@ Built as `batten.jobs` (guide: `guide/developer/jobs.md`). Differences from this
   overflow appears afterward as a failed run with code `backpressure`.
 - A run left `running` by a dead process is failed as `interrupted` and never re-run.
 - Added errors: `unknown_run`, `invalid_request`, `capability_unavailable`.
+- A run can ask whether a person is still admitted: `context.person(subject)`, built in
+  `batten.capabilities` and declared as `people` (interface `batten.identity/1`). Rule 5.
 
 ## Normative Surface
 
@@ -71,6 +73,14 @@ address or credential.
 2. Event-started runs use the application's own declared authority and cannot impersonate an interactive caller.
 3. A denied call starts no worker.
 4. Run records are durable and readable only by those authorized for the job.
+5. Only a batch actor may ask about a person, only when the application declares it, and each ask
+   is audited without the subject or the answer. "Not admitted", "admitted, with these roles, which
+   may be incomplete" and "no answer" are three different results. The last one is an error and
+   is never reported as "not admitted". An answer gives no authority.
+   "No answer" has two codes: `unavailable` may pass, and `not_known` lasts, because a workspace
+   group may admit the person and only their own sign-in shows their groups (CONTRACT-001, admission
+   by group). On a host where a group admits, that is the answer for every login off the roster.
+   The identity a run acts as is not a person: every host answers "not admitted" for it.
 
 ## Error Semantics
 

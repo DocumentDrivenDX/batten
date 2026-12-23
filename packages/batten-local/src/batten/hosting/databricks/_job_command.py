@@ -18,10 +18,10 @@ from batten.umf_postgres.hosted import HostedConnection, connected
 from ._capabilities import (
     DatabricksBindings,
     effective_bindings,
-    storage_lifecycle,
     with_ledger,
     with_realtime,
 )
+from ._composition import storage_lifecycle
 from ._deployment import Deployment
 from ._environment import (
     admit,
@@ -83,7 +83,10 @@ async def execute_job(
                 log.durable = durable_audit(deployment, family)
                 live = with_settings(
                     with_realtime(
-                        with_ledger(bindings, family, keys), deployment, family
+                        with_ledger(bindings, family, keys),
+                        deployment,
+                        family,
+                        deployment.identities,
                     ),
                     deployment,
                     family,

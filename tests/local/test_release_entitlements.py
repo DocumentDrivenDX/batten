@@ -3,13 +3,13 @@ PostgreSQL 18 and the real Node worker (CONTRACT-035). Nothing here ran on a wor
 
 from __future__ import annotations
 
-import argparse
 import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from _ungated import cli_args
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import Deployment, load
@@ -22,6 +22,7 @@ from batten.hosting.local.artifacts import prepare_release
 from batten.umf_postgres import hosted
 from batten.umf_postgres.local import hosted_worker
 from batten.umf_postgres.local.install_plan import write_install_plan
+from batten.umf_postgres.local.prepared import PreparedCommand
 from pgsupport import LOGIN, PgServer
 from prepare_databricks_app import prepare
 from prepare_postgres_install import compile_install_statements
@@ -149,16 +150,17 @@ def test_the_databricks_hosts(
 async def test_the_local_prepared_runner(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    archive, digest, _ = release(tmp_path)
-    command = prepare_release(archive.read_bytes())[1]
-    plan = write_install_plan(command, compile_install_statements(command))
-    (tmp_path / "plan.json").write_bytes(plan)
+    directory = {"directory": {"read": ["self", "people"]}}
+    archive, digest, _ = release(tmp_path, {**CAPABILITIES, **directory})
     with archive.open("rb") as raw:
         files = _archive_contents(raw)
+    command = PreparedCommand(digest, json.loads(files["prepared.json"]))
+    plan = write_install_plan(command, compile_install_statements(command))
+    (tmp_path / "plan.json").write_bytes(plan)
 
     async def run(actor: str, item: str | None, key: int) -> tuple[str, str | None]:
         capsys.readouterr()
-        args = argparse.Namespace(
+        args = cli_args(
             data=tmp_path / "data",
             port=8999,
             init=key == 1,
@@ -167,7 +169,6 @@ async def test_the_local_prepared_runner(
             prepared_sha256=digest,
             postgres_install=tmp_path / "plan.json",
             postgres_install_sha256=_deployment.digest(plan),
-            allow_ungated_network=False,
             operation="rename",
             actor=actor,
             inputs=json.dumps(inputs(item)),
