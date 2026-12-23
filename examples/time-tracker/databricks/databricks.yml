@@ -35,7 +35,7 @@ resources:
       description: A Batten release (UMF app, hosted PostgreSQL profile)
       source_code_path: ./app
       config:
-        command: [python, run.py]
+        command: [python, -P, run.py]
         env:
           - {name: BATTEN_DATABASE_URL, value_from: batten-postgres-dsn}
           - {name: BATTEN_LEDGER_KEY, value_from: batten-ledger-key}

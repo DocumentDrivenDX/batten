@@ -218,7 +218,7 @@ def app_folder(
                 hashlib.sha256(approvers.encode()).hexdigest(),
             ),
         }
-        command = ["python", "app.py"]
+        command = ["python", "-P", "app.py"]
         shutil.copy(template / "approval.py.template", target / "app.py")
     else:
         shutil.copytree(root / "stage" / "deployment", target / "deployment")
@@ -230,7 +230,7 @@ def app_folder(
             "BATTEN_POSTGRES_RESOURCE": ("value", f"postgres:{names.project}/ledger"),
             "BATTEN_MANIFEST_AUTHORS": ("value", "user:author@example.invalid"),
         }
-        command = ["python", "app.py", "app.bab", "deployment"]
+        command = ["python", "-P", "app.py", "app.bab", "deployment"]
         shutil.copy(template / "app.py.template", target / "app.py")
     (target / "app.yaml").write_text(app_yaml(command, env))
 

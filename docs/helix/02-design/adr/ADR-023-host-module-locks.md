@@ -61,7 +61,10 @@ packages, hashes and anything else installed were unchecked, and an App's
    made without a seed, but if present it must be the locked version. No hook may
    import a tooling module. A host-owned site directory would not narrow anything,
    since the seeded installer lives in the same directory, and building a second
-   environment at start would install at start.
+   environment at start would install at start. The seeded `setuptools` also ships
+   `distutils-precedence.pth`, which Python runs at every start of every process in the
+   environment, so setuptools code runs in every host process (including spawned ones);
+   the lock pins its version, and nothing removes the file.
 5. **What start checks, and what it leaves open.** Start compares names and versions.
    Wheel hashes are checked only when the install file is installed with hash checking
    (pip turns it on because every line carries a hash). Two cases pass start unchecked:
@@ -69,6 +72,15 @@ packages, hashes and anything else installed were unchecked, and an App's
    satisfied and does not hash it; in an App that is only the seeded tooling), and a
    same-version distribution placed in the environment by other means than pip with no
    `direct_url.json`.
+   **Start also checks where the modules come from.** The check above compares
+   distributions, which a file named like a locked module does not change. The host is
+   started with `python -P` (safe path), so neither the working directory nor the
+   script's directory is on `sys.path`, and start refuses if the interpreter was not
+   started that way. At start, every top-level module or package that a locked
+   distribution installs must resolve inside the directory that distribution was installed
+   in; a `.py` file or package of the same name on any earlier path entry, including one
+   named by `PYTHONPATH`, is refused. A distribution installed twice (two versions, or
+   two copies of one version) is refused.
 6. **Changing the lock is a decision.** `scripts/host_locks.py check` resolves each
    profile again from the packages' metadata, constrained to `uv.lock`, and fails when
    the result differs from the committed lock, when the install file differs from the
