@@ -473,11 +473,8 @@ async def test_a_key_that_is_not_the_installations_stops_the_start(
             deployment, app = await started(
                 lakebase_fake, name, tmp_path / "d", other, True
             )
-            await provision_stores(
-                deployment,
-                HostedConnection(lakebase_fake.provisioning_dsn(name)),
-                [APP],
-            )
+            provisioning = HostedConnection(lakebase_fake.provisioning_dsn(name))
+            await provision_stores(deployment, provisioning, [APP])
             with pytest.raises(
                 ValueError, match="not one of the installation's"
             ) as refused:
