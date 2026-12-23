@@ -55,7 +55,6 @@ def edge(source: str, target: str, symbol: str) -> None:
                     "importlib.metadata",
                     "Distribution",
                 ),
-                # Finds a locked distribution's top-level module without importing it.
                 ("batten.hosting.databricks._lock", "importlib.util", "find_spec"),
                 # The operator's `databricks` CLI for bundle deploys: an argument list, no
                 # shell, no application input in it (reviewed with the platform CLI).
@@ -178,7 +177,7 @@ WHOLE_ENVIRONMENT = {
     ("skills.helix.scripts.check-comments", "os.environ"),
     # ADR-023
     ("scripts.host_locks", "os.environ"),
-    # ADR-023: start reads `sys.path` to refuse any entry but the standard library and site-packages.
+    # ADR-023
     ("batten.hosting.databricks._lock", "sys.path"),
     ("tests.local.test_host_locks", "sys.path"),
 }
