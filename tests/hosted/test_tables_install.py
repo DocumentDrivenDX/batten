@@ -196,9 +196,19 @@ def test_entitlements_need_the_operators_grant(
                 asyncio.run(rows(False, commands))
 
 
+def released_wheel() -> bool:
+    """Whether CI installed the released `umf-migration-runtime` wheel for this run."""
+    try:
+        return os.environ["BATTEN_UMF_RUNTIME"] == "wheel"
+    except KeyError:
+        return False
+
+
 class Operator:
     """An operator with one folder of files for each release, and the digests each command
-    is given taken from the last."""
+    is given taken from the last. The commands run UMF's `umf-migration-runtime` as built
+    from its `umf-access` module, or with `BATTEN_UMF_RUNTIME=wheel` the released wheel CI
+    installs."""
 
     def __init__(
         self,
@@ -208,8 +218,8 @@ class Operator:
         *models: bytes,
     ):
         patch.setattr(_deployment, "version", lambda _name: "0.1.0")
-        # UMF builds the wheel an operator installs from this module of `umf-access`.
-        patch.setitem(sys.modules, "umf_migration_runtime", prepared)
+        if not released_wheel():
+            patch.setitem(sys.modules, "umf_migration_runtime", prepared)
         patch.setenv("BATTEN_POSTGRES_RESOURCE", RESOURCE)
         self.folder, self.patch, self.capsys = folder, patch, capsys
         self.approvals = {}
@@ -417,3 +427,10 @@ def test_an_upgrade_needs_the_exact_approved_digest(
 
 
 __all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
+
+
+def test_the_runtime_is_the_released_wheel_when_ci_says_so() -> None:
+    if not released_wheel():
+        pytest.skip("the released umf-migration-runtime wheel is installed in CI only")
+    runtime = pytest.importorskip("umf_migration_runtime")
+    assert "umf_access" not in str(runtime.__file__)
