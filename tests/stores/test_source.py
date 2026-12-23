@@ -1,5 +1,3 @@
-"""ConnectionSource.run, prepare and database_now against a real PostgreSQL 18."""
-
 from __future__ import annotations
 
 import asyncio
@@ -117,7 +115,7 @@ async def test_cancelling_the_caller_during_commit_leaves_all_or_nothing(
     await entered.wait()
     caller.cancel()
     await asyncio.sleep(0.05)
-    assert not caller.done()  # the transaction settles before the cancel is delivered
+    assert not caller.done()
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await caller

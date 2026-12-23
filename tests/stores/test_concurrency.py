@@ -1,5 +1,3 @@
-"""Several instances of the permission ledger on one database."""
-
 from __future__ import annotations
 
 import asyncio
@@ -47,7 +45,6 @@ async def test_four_instances_make_twenty_five_decisions_each(
                 )
                 won.append(f"app{index}/r{n}")
             except PermissionsError as error:
-                # Five lost races in a row is allowed to give up; nothing else is.
                 assert error.code == "approval_conflict"
                 conflicts += 1
 

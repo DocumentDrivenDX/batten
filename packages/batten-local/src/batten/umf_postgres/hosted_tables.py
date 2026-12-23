@@ -32,6 +32,8 @@ NOT_INSTALLED = "tables are not installed; run tables-migrate --install"
 UNSIGNED = "a shared installation needs the host's identity key"
 NOT_SHARED = "an identity key applies to a shared installation only"
 READS_KEY = "the runtime login can reach the identity keys; it must not"
+OTHER_LOGIN = "the runtime login is not the installation's identity host login"
+WRONG_KEY = "the identity key is not one of the installation's"
 KEY_PRIVILEGE = (
     "SELECT pg_catalog.has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')"
     " OR pg_catalog.has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE')"
@@ -118,7 +120,12 @@ class HostedTables:
         )
 
     async def open(self) -> None:
-        from umf_access.unified import SessionIdentity, observe_table_head_async
+        from umf_access.unified import (
+            SessionError,
+            SessionIdentity,
+            observe_table_head_async,
+        )
+        from umf_access.unified.shared_session import refused
 
         await _settled(self._open)
         if self._added is not None:
@@ -132,12 +139,18 @@ class HostedTables:
             identity = SessionIdentity("person", next(iter(self.metadata["people"])))
         else:
             identity = SessionIdentity("batch", APPLICATION)
-        await observe_table_head_async(
-            self._session,
-            identity,
-            self.metadata["bundle"],
-            self.metadata["reference"],
-        )
+        try:
+            await observe_table_head_async(
+                self._session,
+                identity,
+                self.metadata["bundle"],
+                self.metadata["reference"],
+            )
+        except SessionError as error:
+            cause = error.__cause__
+            if self._signer is None or cause is None or not refused(cause):
+                raise
+            raise ValueError(WRONG_KEY) from None
 
     def _open(self) -> None:
         with self.connection.connect() as db:
@@ -175,6 +188,10 @@ class HostedTables:
         if self._signer is None:
             raise ValueError(UNSIGNED)
         check_shared(configuration)
+        if db.execute("SELECT session_user").fetchone() != (
+            configuration["identityHostLogin"],
+        ):
+            raise ValueError(OTHER_LOGIN)
         if db.execute(KEY_PRIVILEGE, (configuration["schema"],)).fetchone() != (False,):
             raise ValueError(READS_KEY)
         LOG.info(

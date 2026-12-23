@@ -1,7 +1,3 @@
-"""Operator provisioning for the app run: the migrated template the app's service principal clones
-(CREATEDB is granted through the Lakebase role API by `workspace_apps.py`, because the workspace
-identity does not own the principal's role). Skipped unless the config names the app's login."""
-
 from __future__ import annotations
 
 import psycopg

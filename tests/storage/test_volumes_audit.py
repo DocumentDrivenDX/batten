@@ -1,5 +1,3 @@
-"""A Volumes write the host cannot record: not attempted, or of unknown effect."""
-
 from __future__ import annotations
 
 import asyncio
@@ -13,8 +11,6 @@ from test_volumes import Person, make, puts
 
 
 class Losing(Person):
-    """Cannot record one kind of outcome."""
-
     def __init__(self, lose: str) -> None:
         super().__init__()
         self.lose = lose
@@ -50,8 +46,6 @@ async def test_a_write_that_cannot_be_recorded(
 
 
 class Hanging(Person):
-    """Never finishes recording a success; notes the effect of every other frame."""
-
     def __init__(self) -> None:
         super().__init__()
         self.reached, self.effects = asyncio.Event(), dict[str, str]()
@@ -70,8 +64,6 @@ class Hanging(Person):
         self.effects[code] = effect
 
 
-# Long enough for everything before the stall on a loaded runner. The record never finishes,
-# so the outcome does not depend on how long that work takes.
 STALLED_DEADLINE_MS = 2000
 
 
@@ -84,7 +76,7 @@ async def test_a_write_whose_record_times_out_is_of_unknown_effect(
     before = puts(fake)
     with pytest.raises(StorageError) as refused:
         await provider.bind(person).write("k", b"x", condition=Any())
-    assert person.reached.is_set()  # so the refusal is the stall's
+    assert person.reached.is_set()
     assert puts(fake) - before == 1
     assert (refused.value.code, refused.value.effect) == ("timeout", "unknown")
     assert person.effects["timeout"] == "unknown"

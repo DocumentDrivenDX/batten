@@ -1,5 +1,3 @@
-"""Which part of an installed UMF configuration an upgrade may change."""
-
 from __future__ import annotations
 
 from contextlib import nullcontext
@@ -62,7 +60,6 @@ def bundle(source: str, **lists: list[str]) -> dict[str, Any]:
 def test_a_prepared_migration_changes_the_model_or_a_list(
     source: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Batten's own refusal: here UMF accepts whatever the artifact holds."""
     old, new = bundle("same"), bundle(source, toleratedExtensions=["vector"])
     installed = {"bundle": old, "reference": {"headDigest": "head"}, "people": {}}
     selected = {"fromBundleDigest": old["bundleDigest"], "bundle": new}
@@ -79,7 +76,7 @@ def test_a_prepared_migration_changes_the_model_or_a_list(
         ("apply_as_owner", apply),
     ):
         monkeypatch.setattr(_prepared_tables, name, stand_in)
-    statements: list[str] = []  # the upgrade takes the lock an add takes (SD-033)
+    statements: list[str] = []
     admin = SimpleNamespace(
         transaction=nullcontext, execute=lambda sql, *_: statements.append(sql)
     )

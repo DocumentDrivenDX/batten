@@ -78,6 +78,12 @@ rest of its message is the snapshot; a larger call is refused as `invalid`
 (`inputs_too_large`) unless a hook proceeds with smaller inputs. Send a large structure
 as one JSON string. See CONTRACT-015.
 
+The hooks of a bundled app are TypeScript modules run in a Node process, on the local host
+only. They and the prepared worker are transitional:
+[SD-037](../../02-design/solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)
+rules that no Node process runs on a host and withdraws them. Write new hooks in Python,
+as operator-installed code that the deployment names. Do not build on bundled `.mjs` hooks.
+
 ### Keep agent sessions
 
 Name a schema in `LocalApplication(agent_schema="batten_agent")` and install the `tether` extra of
@@ -891,10 +897,21 @@ included. So:
 1. Turn on PostgreSQL password logins for the project (`enable_pg_native_login`; it is off by default):
    `databricks postgres update-project projects/PROJECT spec.enable_pg_native_login --json
    '{"spec": {"enable_pg_native_login": true}}'`.
-2. As the provisioning identity, create the login with nothing but `LOGIN` and a long random password:
-   `CREATE ROLE notebook_host LOGIN NOREPLICATION NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS PASSWORD
-   '...'`. Generate the password where it is used, inside a job in the workspace, and write it straight to
-   a secret; never print it.
+2. As the provisioning identity, create the login with nothing but `LOGIN`:
+   `CREATE ROLE notebook_host LOGIN NOREPLICATION NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS`. Then give
+   it a long random password, generated inside a job in the workspace and written straight to a secret;
+   never print it. Send the server a SCRAM verifier made on the client, not the password, so the password
+   is not in the statement that a server log or `pg_stat_statements` may keep. With psycopg:
+
+   ```python
+   password = secrets.token_urlsafe(32)
+   verifier = db.pgconn.encrypt_password(
+       password.encode(), b"notebook_host", b"scram-sha-256"
+   ).decode()
+   db.execute(sql.SQL("ALTER ROLE notebook_host PASSWORD {}").format(sql.Literal(verifier)))
+   ```
+
+   This was checked on local PostgreSQL 18; the workspace run set the password in plain SQL.
 3. Put the whole connection string in that secret: `host`, `port`, `dbname`, `user`, `password`,
    `sslmode=verify-full` and `sslrootcert=/etc/ssl/certs/ca-certificates.crt`.
 4. Bind the data with the DSN binding, `{"connection": "dsn", "identity": "shared"}`, and name the login as

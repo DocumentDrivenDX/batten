@@ -1,5 +1,3 @@
-"""Storage wiring in `HostCapabilities`: requirements, admission, scope authority."""
-
 from __future__ import annotations
 
 import hashlib
@@ -174,7 +172,6 @@ async def test_audit_names_the_resource_and_operation_only(
         "storage:list:attachments",
     }
     states = [status.split()[0] for _, _, status, _ in capture.frames]
-    # One write, one list, and a read in three steps: open, one chunk, the end.
     assert states == ["started", "ok"] * 5
     await local.aclose()
 

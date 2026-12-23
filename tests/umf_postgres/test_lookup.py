@@ -1,5 +1,3 @@
-"""tx/2 lookup: the retained outcome of a keyed invocation, never a run."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -47,7 +45,7 @@ async def test_a_different_issued_at_or_principal_does_not_disclose(
     assert other_time.code in {"invocation_conflict", "receipt_expired", "invalid"}
     assert other_time.status == "invalid"
     stranger = replace(lookup(), actor=Actor("bob"))
-    assert (await staged.invoke(stranger)).status == "denied"  # not a known actor
+    assert (await staged.invoke(stranger)).status == "denied"
 
 
 async def test_a_lookup_carries_no_inputs_or_cursor(staged: Scripted) -> None:

@@ -22,6 +22,7 @@ from batten.lakebase import LakebasePin
 from batten.permissions import PermissionsError
 from batten.tables.execution import TableExecution
 from batten.umf_postgres.hosted import HostedConnection
+from batten.umf_postgres.signing import encode
 from hosted_fixtures import lakebase_fake
 from job_process import decide
 from job_release import JobsApi, with_jobs
@@ -42,6 +43,11 @@ from test_served_tables import KEY, STORES, cohort, embedding, post, running
 from test_shared_install import AUTHORIZATION, SharedOperator, operator_database
 
 pytestmark = pytest.mark.integration
+ADMISSION = {
+    "schema": "batten_store",
+    "components": ["audit", "identity"],
+    "sharesApplicationData": True,
+}
 
 
 def members() -> dict[str, object]:
@@ -62,6 +68,7 @@ async def started(
     people: dict[str, object] | None = None,
     verifier: TokenVerifier | None = None,
     mode: str = "standalone",
+    stores: dict[str, object] | None = None,
 ) -> Any:
     deployment = table_deployment(
         path,
@@ -70,7 +77,7 @@ async def started(
         authorization=AUTHORIZATION,
         people=people or members(),
         source=json.dumps(model()).encode(),
-        stores={"stores": STORES, "messaging": []},
+        stores=stores or {"stores": STORES, "messaging": []},
     )[0]
     credentials = fake.credentials()
     connection = HostedConnection(
@@ -100,13 +107,17 @@ def rows(answer: Any) -> list[str]:
     return [row["note_id"] for row in answer.json()["result"]["rows"]]
 
 
-@pytest.mark.parametrize("mode", ["standalone", "embedded"])
+@pytest.mark.parametrize(
+    ("mode", "stores"),
+    [("standalone", None), ("embedded", None), ("standalone", {"stores": ADMISSION})],
+)
 async def test_the_host_signs_each_person_and_records_their_first_admission(
     lakebase_fake: LakebaseFake,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     mode: str,
+    stores: dict[str, object] | None,
 ) -> None:
     operator = SharedOperator(tmp_path / "operator", monkeypatch, capsys)
     key_file = tmp_path / "identity-key"
@@ -114,7 +125,7 @@ async def test_the_host_signs_each_person_and_records_their_first_admission(
         operator.install_shared(f"--identity-key-file={key_file}")
         key = key_file.read_text()
         deployment, app = await started(
-            lakebase_fake, name, tmp_path / "d", key, True, mode=mode
+            lakebase_fake, name, tmp_path / "d", key, True, mode=mode, stores=stores
         )
         await provision_stores(
             deployment, HostedConnection(lakebase_fake.provisioning_dsn(name)), [APP]
@@ -447,6 +458,29 @@ async def test_the_key_and_the_declaration_go_together(
         with pytest.raises(ValueError, match="can reach the identity keys"):
             async with running(app()):
                 pass
+
+
+async def test_a_key_that_is_not_the_installations_stops_the_start(
+    lakebase_fake: LakebaseFake,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    operator = SharedOperator(tmp_path / "operator", monkeypatch, capsys)
+    with operator_database(lakebase_fake, monkeypatch) as (name, _):
+        operator.install_shared(f"--identity-key-file={tmp_path / 'identity-key'}")
+        for other in (encode("other", os.urandom(32)), encode("k1", os.urandom(32))):
+            deployment, app = await started(
+                lakebase_fake, name, tmp_path / "d", other, True
+            )
+            provisioning = HostedConnection(lakebase_fake.provisioning_dsn(name))
+            await provision_stores(deployment, provisioning, [APP])
+            with pytest.raises(
+                ValueError, match="not one of the installation's"
+            ) as refused:
+                async with running(app()):
+                    pass
+            assert other.split(".")[1] not in str(refused.value)
 
 
 __all__ = ["cohort", "lakebase_fake"]

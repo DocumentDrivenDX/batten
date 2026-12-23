@@ -30,7 +30,6 @@ Make = Callable[..., PostgresTransferTokens]
 
 @pytest.fixture
 async def make(store_database: str) -> AsyncGenerator[Make]:
-    """Each call is another instance: its own pool on the same database."""
     sources: list[ConnectionSource] = []
 
     def build(application: str = "test.app", **options: Any) -> PostgresTransferTokens:
@@ -57,7 +56,7 @@ async def test_another_instance_gets_the_whole_ticket_and_the_token_is_spent(
     first, second = make(), make()
     for ticket in (UPLOAD, DOWNLOAD, ASSIGNED):
         assert await first.add("tok", ticket, LIMITS)
-        assert b"tok" not in repr(await rows(first)).encode()  # only its hash is kept
+        assert b"tok" not in repr(await rows(first)).encode()
         assert await make("other.app").take("tok") is None
         assert await second.take("tok") == ticket
         assert await first.take("tok") is None and await second.take("tok") is None
@@ -102,5 +101,5 @@ async def test_a_database_failure_is_a_storage_refusal_with_no_native_text(
     tokens = make()
     assert await tokens.add("tok", UPLOAD, LIMITS)
     with pytest.raises(StorageError) as refused:
-        await tokens.add("tok", UPLOAD, LIMITS)  # the same key twice
+        await tokens.add("tok", UPLOAD, LIMITS)
     assert (refused.value.code, refused.value.__cause__) == ("unavailable", None)

@@ -1,5 +1,3 @@
-"""Who a call on a shared installation is signed for (SD-035 3.3)."""
-
 from __future__ import annotations
 
 import os
@@ -22,8 +20,6 @@ KEY = bytes(range(32))
 
 
 def test_group_roles_are_refused_until_groups_are_signed() -> None:
-    """A UMF release that admits group rules on the shared profile must not be served
-    until the host signs groups (SD-035 3.9)."""
     check_shared({"groupRoles": {}})
     with pytest.raises(ValueError, match="signed groups are not built"):
         check_shared({"groupRoles": {"reviewers": "notebook_reviewers"}})

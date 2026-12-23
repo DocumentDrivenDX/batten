@@ -1,6 +1,3 @@
-"""`HostedConnection`: TLS is checked, the password is fetched per attempt, and only a
-connect that failed before any session exists is retried."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -72,7 +69,7 @@ def test_attempts_are_bounded_and_the_last_error_is_raised() -> None:
 
 
 def test_a_server_error_is_not_retried() -> None:
-    opener = Opener("57P01")  # admin shutdown
+    opener = Opener("57P01")
     connection, waits = hosted(opener)
     with pytest.raises(psycopg.OperationalError):
         connection.connect()

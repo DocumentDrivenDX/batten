@@ -1,5 +1,3 @@
-"""The login-role sequence for Lakebase, checked statement by statement (no database)."""
-
 from __future__ import annotations
 
 from typing import Any, cast
@@ -28,7 +26,6 @@ def test_the_service_principal_becomes_a_role_in_the_tutorial_order() -> None:
 
 
 def test_the_runtime_membership_does_not_inherit() -> None:
-    """Only a release with entitlements needs the batch role."""
     db = Recorder()
     grant_runtime(cast(Connection[Any], db), "client-1")
     grant_runtime(cast(Connection[Any], db), "client-1", entitlements=True)

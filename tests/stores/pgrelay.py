@@ -1,6 +1,3 @@
-"""Brokers on one PostgreSQL database as instances of one application, shaped like
-`MemoryRelayBus` so `tests/realtime/test_relay.py` runs against both."""
-
 from __future__ import annotations
 
 import asyncio
@@ -15,8 +12,6 @@ from psycopg import AsyncCursor
 
 
 class FlakySource(ConnectionSource):
-    """A source that can be told to fail, as a database that went away."""
-
     def __init__(self, conninfo: str, bus: PgRelayBus) -> None:
         super().__init__(SourceSettings(conninfo, SCHEMA, max_size=2))
         self.bus = bus
@@ -41,7 +36,7 @@ class PgRelay(PostgresRealtimeRelay):
                 while active and self.cursor is None:
                     await asyncio.sleep(0.005)
             elif active:
-                await self.poll_once()  # starts the cursor; reading is left to `poll`
+                await self.poll_once()
             else:
                 await super().watch(False)
         finally:
