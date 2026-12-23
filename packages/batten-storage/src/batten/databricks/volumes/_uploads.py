@@ -38,6 +38,12 @@ from ._keys import file_path
 from ._scope import CURRENT, Attempt, Scope
 from ._writes import Source, check_digest, write_headers
 
+ENDED = {
+    "complete": "already_complete",
+    "aborted": "already_aborted",
+    "expired": "already_aborted",
+}
+
 
 @dataclass
 class Part:
@@ -61,7 +67,8 @@ class Session:
     unreconciled: set[int] = field(default_factory=set)
     receipt: WriteReceipt | None = None
     manifest: tuple[tuple[int, str], ...] = ()
-    inflight: int = 0
+    busy: set[int] = field(default_factory=set)
+    completion_lost: bool = False  # complete() lost its answer; the outcome is unknown
 
 
 def _stamp(epoch: float) -> str:
@@ -265,26 +272,28 @@ class Uploads:
     ) -> PartReceipt:
         limits = self.core.limits
         session = self.find(scope, upload)
-        api = await scope.resolve()
-        await self.usable(scope, api, session)
         if not 1 <= number <= limits.max_parts:
             raise StorageError("invalid_request")
-        if session.inflight >= limits.max_parallel_parts:
+        if number in session.busy:
+            raise StorageError("upload_conflict")
+        if len(session.busy) >= limits.max_parallel_parts:
             raise StorageError("limit_exceeded")
-        body = Source(source)
-        data = await body.take(limits.max_part_bytes + 1)
-        if not data or len(data) > limits.max_part_bytes:
-            raise StorageError("limit_exceeded" if data else "invalid_request")
-        verified = check_digest(data, expected)
-        session.inflight += 1
-        session.unreconciled.add(number)
+        session.busy.add(number)  # claimed before any await; one writer per part number
         try:
+            api = await scope.resolve()
+            await self.usable(scope, api, session)  # the state may have changed
+            body = Source(source)
+            data = await body.take(limits.max_part_bytes + 1)
+            if not data or len(data) > limits.max_part_bytes:
+                raise StorageError("limit_exceeded" if data else "invalid_request")
+            verified = check_digest(data, expected)
+            session.unreconciled.add(number)
             tag = await native_part(
                 scope, api, session.path, session.upload_id, number, data
             )
+            session.unreconciled.discard(number)
         finally:
-            session.inflight -= 1
-        session.unreconciled.discard(number)
+            session.busy.discard(number)
         digest = verified.digest if verified else None
         part = Part(number, len(data), tag, token(session.id, number, tag), digest)
         session.parts[number] = part
@@ -369,8 +378,11 @@ class Uploads:
                 self.conditions[session.id],
                 session.key,
             )
-        except StorageError as error:
-            session.state = "unknown" if error.effect == "unknown" else "open"
+        except BaseException:
+            # A 5xx, a 2xx without an ETag or a cancellation after dispatch can follow a
+            # published object, whatever effect the error carries; else it stays open.
+            session.completion_lost = attempt.effect == "unknown"
+            session.state = "unknown" if session.completion_lost else "open"
             raise
         info = ObjectInfo(session.key, total, None, mint(session.key, tag), "content")
         session.receipt = WriteReceipt(info)
@@ -381,11 +393,11 @@ class Uploads:
 
     async def abort(self, scope: Scope, upload: UploadRef) -> AbortReceipt:
         session = self.find(scope, upload)
-        if session.state == "complete":
-            return AbortReceipt("already_complete")
-        if session.state in {"aborted", "expired"}:
-            return AbortReceipt("already_aborted")
-        api = await scope.resolve()
+        api = None if session.state in ENDED else await scope.resolve()
+        if api is None or session.state in ENDED:  # it may have ended during resolve
+            return AbortReceipt(ENDED[session.state])
+        if session.state == "completing" or session.completion_lost:
+            return AbortReceipt("unknown")  # a completion may yet land; never race it
         session.state = "aborting"
         try:
             gone = await native_abort(scope, api, session.path, session.upload_id)

@@ -26,12 +26,20 @@ from batten.contracts import (
     Selection,
     ShutdownReport,
 )
+from batten.entitlements import EntitlementSource
 from batten.runtime._audit import audit_call, outcome_code
-from batten.runtime._limits import call_limit, check_limits
+from batten.runtime._entitled import bind_entitlements, entitlement_failure
+from batten.runtime._limits import call_limit, check_limits, job_limit, scope_limits
+from batten.runtime._presence import gate_failure, operations_by_id
 from batten.runtime._scope_close import close_scope, release_when_ended
 from batten.runtime._scoped import invoke_scoped
-from batten.runtime._selected_session import SelectedSession, open_selected_session
+from batten.runtime._selected_session import (
+    SelectedSession,
+    open_selected_session,
+    record_result,
+)
 from batten.runtime._selection import selection_failure, valid_selection
+from batten.runtime._standing import still_admitted
 
 
 class _MutationAuthorityRevoked(Exception):
@@ -39,15 +47,23 @@ class _MutationAuthorityRevoked(Exception):
 
 
 class Host:
-    def __init__(self, config: HostConfig, services: HostServices):
+    def __init__(
+        self,
+        config: HostConfig,
+        services: HostServices,
+        entitlements: EntitlementSource | None = None,
+    ):
+        """`entitlements` is required when an operation declares a resource
+        (CONTRACT-035)."""
         check_limits(config)
-        operations = {op.id: op for op in config.operations}
+        operations = operations_by_id(config.operations, services.presence)
         if len(operations) != len(config.operations) or services.ownership not in {
             "owned",
             "borrowed",
         }:
             raise ValueError("ambiguous operations or ownership")
         self.config, self.services, self.operations = config, services, operations
+        self.entitlements = bind_entitlements(entitlements, operations, self._resolve)
         self.state = "new"
         self.admitted = False
         self.active: dict[asyncio.Future[None], asyncio.Task[object]] = {}
@@ -81,8 +97,11 @@ class Host:
     async def readiness(self) -> str:
         return self.state
 
-    def _limit(self, operation: str | None) -> float:
-        return call_limit(self.config, self.operations.get(operation or ""))
+    async def still_admitted(self, actor: Actor) -> bool:
+        return await still_admitted(self.services.identity, actor)
+
+    def _limit(self, operation: str | None, principal: Actor | None = None) -> float:
+        return call_limit(self.config, self.operations.get(operation or ""), principal)
 
     async def open_scope(
         self,
@@ -101,7 +120,7 @@ class Host:
         if deadline_monotonic is not None:
             if not math.isfinite(deadline_monotonic):
                 raise ValueError("invalid scope request")
-            deadline = min(deadline, deadline_monotonic)
+            deadline = min(now + self._limit(operation, actor), deadline_monotonic)
         if not request_id or not math.isfinite(deadline) or deadline <= now:
             raise ValueError("invalid scope request")
         if len(self._scopes) >= self.config.max_concurrency:
@@ -271,25 +290,40 @@ class Host:
                 pass  # a refused call has a span too
             await self._capture(call.actor, name, invocation, status, mutation, code)
         except Exception:
-            return self._selected_result(
-                call,
-                OperationOutcome("unavailable", invocation, {}, "capture_unavailable"),
+            return OperationOutcome(
+                "unavailable", invocation, {}, "capture_unavailable"
             )
-        return self._selected_result(
-            call, OperationOutcome(status, invocation, {}, code)
-        )
+        return OperationOutcome(status, invocation, {}, code)
 
-    async def _admission_failure(self, call: OperationCall) -> tuple[str, str] | None:
+    async def _admission_failure(
+        self, call: OperationCall, invocation: str
+    ) -> tuple[str, str] | None:
         if (
             self.state != "running"
             or not self.admitted
             or call.operation not in self.operations
         ):
             return "denied", "not_admitted"
-        if not await self.services.identity.check(call.actor, call.operation):
-            return "denied", "denied"
+        operation = self.operations[call.operation]
+        if refused := await gate_failure(self.services, operation, call):
+            return refused
+        if operation.resource is not None:
+            # A full host says so before it reads anything. It is asked again below,
+            # because other calls may start while this one reads.
+            failure = self._full() or await entitlement_failure(
+                self.entitlements,
+                operation,
+                call,
+                self.services.observations.scope(call.actor, operation.id, invocation),
+            )
+            if failure is not None:
+                # A scope that ended while the check read is what refused its reads.
+                return self._scope_limits(call)[1] or failure
         if self.state != "running" or not self.admitted:
             return "denied", "not_admitted"
+        return self._full()
+
+    def _full(self) -> tuple[str, str] | None:
         if len(self.active) >= self.config.max_concurrency:
             return "unavailable", "limit_exceeded"
         return None
@@ -297,43 +331,13 @@ class Host:
     def _scope_limits(
         self, call: OperationCall
     ) -> tuple[float, tuple[str, str] | None]:
-        timeout = self._limit(call.operation)
-        scope = call.scope
-        if self.state != "running" or not self.admitted:
-            return timeout, ("denied", "not_admitted")
-        now = self.services.monotonic()
-        if scope is None:
-            failure = None if math.isfinite(now) else ("unavailable", "clock_invalid")
-            return timeout, failure
-        if (
-            self._scopes.get(scope.lease_id) is not scope
-            or scope.lease_id in self._draining_scopes
-        ):
-            return timeout, ("denied", "scope_invalid")
-        if (
-            scope.application != self.config.artifact
-            or scope.principal != call.actor
-            or not scope.request_id
-            or not scope.lease_id
-            or not math.isfinite(scope.deadline_monotonic)
-        ):
-            return timeout, ("denied", "scope_invalid")
-        remaining = scope.deadline_monotonic - now
-        if remaining <= 0 or not math.isfinite(remaining):
-            code = "deadline_exceeded" if math.isfinite(remaining) else "clock_invalid"
-            return timeout, ("unavailable", code)
-        failure = None
-        if scope.consistency == "request-snapshot-1" and (
-            scope.lease_id not in self._scope_resources
-            or not self._scope_resources[scope.lease_id].active
-        ):
-            failure = ("invalid", "selected_session_inactive")
-        return min(timeout, remaining), failure
+        principal = call.scope.principal if call.scope else None
+        return scope_limits(self, call, self._limit(call.operation, principal))
 
     async def _call_limits(
-        self, call: OperationCall, selection: Selection | None
+        self, call: OperationCall, selection: Selection | None, invocation: str
     ) -> tuple[float, tuple[str, str] | None]:
-        failure = await self._admission_failure(call)
+        failure = await self._admission_failure(call, invocation)
         timeout = self._limit(call.operation)
         if failure is None:
             timeout, failure = self._scope_limits(call)
@@ -343,11 +347,22 @@ class Host:
             )
         return timeout, failure
 
+    async def _resolve(self, call: OperationCall) -> OperationOutcome:
+        """Read a record's id and parent as the caller, through the same gate and record as
+        any call. Its outcome is not the caller's answer, so a selected request does not
+        hold it: the refusal that follows says only `not_entitled`."""
+        if call.scope is None:
+            return await self.invoke_scoped(call)
+        with audit_call(self.operations.get(call.operation), call.inputs):
+            return await self._invoke(call, None)
+
     async def invoke(
         self, call: OperationCall, *, selection: Selection | None = None
     ) -> OperationOutcome:
         with audit_call(self.operations.get(call.operation), call.inputs):
-            return await self._invoke(call, selection)
+            result = await self._invoke(call, selection)
+            record_result(self, call, result)
+            return result
 
     async def _invoke(
         self, call: OperationCall, selection: Selection | None
@@ -367,7 +382,9 @@ class Host:
         if failure is None:
             try:
                 async with asyncio.timeout(timeout):
-                    timeout, failure = await self._call_limits(call, selection)
+                    timeout, failure = await self._call_limits(
+                        call, selection, invocation
+                    )
             except TimeoutError:
                 failure = ("unavailable", "deadline_exceeded")
         if failure is None:
@@ -376,32 +393,13 @@ class Host:
                 failure = ("unavailable", "deadline_exceeded")
             remaining = min(timeout, remaining)
         if failure is not None:
-            result = await self._refuse(call, invocation, *failure)
-        else:
-            result = await self._dispatch(call, invocation, selection, remaining)
-        return self._selected_result(call, result)
+            return await self._refuse(call, invocation, *failure)
+        return await self._dispatch(call, invocation, selection, remaining)
 
     async def invoke_scoped(self, call: OperationCall) -> OperationOutcome:
         """Invoke one ingress call in a scope opened for its actor (hooks need one)."""
         with audit_call(self.operations.get(call.operation), call.inputs):
             return await invoke_scoped(self, call, self._refuse)
-
-    def _selected_result(
-        self, call: OperationCall, result: OperationOutcome
-    ) -> OperationOutcome:
-        scope = call.scope
-        operation = self.operations.get(call.operation)
-        if operation and operation.mutation and result.status == "uncertain":
-            return result  # a refusal would say it failed
-        if scope is not None:
-            resource = self._scope_resources.get(scope.lease_id)
-            if (
-                resource is not None
-                and resource.active
-                and self._scopes.get(scope.lease_id) is scope
-            ):
-                resource.record(result)
-        return result
 
     async def _dispatch(
         self,
@@ -490,8 +488,12 @@ class Host:
             raise RuntimeError("host cleanup pending")
 
 
-def create_host(config: HostConfig, services: HostServices) -> Host:
-    return Host(config, services)
+def create_host(
+    config: HostConfig,
+    services: HostServices,
+    entitlements: EntitlementSource | None = None,
+) -> Host:
+    return Host(config, services, entitlements)
 
 
-__all__ = ["Host", "create_host"]
+__all__ = ["Host", "create_host", "job_limit"]

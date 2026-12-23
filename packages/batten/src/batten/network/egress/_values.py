@@ -29,15 +29,26 @@ class EgressError(Exception):
         self.connection = connection
 
 
+PUBLIC_RATE_MAX = 600
+
+
 @dataclass(frozen=True)
 class ConnectionSpec:
+    """`host` is None for the public-fetch connection, which names its host per fetch and
+    carries `public_per_minute` instead."""
+
     id: str
-    host: str
+    host: str | None
     methods: frozenset[str]
     secret_purpose: str | None = None
     timeout_ms: int | None = None
     response_bytes: int | None = None
     person_audience: str | None = None
+    public_per_minute: int | None = None
+
+    @property
+    def public(self) -> bool:
+        return self.host is None
 
 
 @dataclass(frozen=True)
@@ -54,15 +65,19 @@ def parse_connections(settings: object) -> tuple[ConnectionSpec, ...]:
     found = tuple(_spec(item) for item in settings)
     if len({spec.id for spec in found}) != len(found):
         raise EgressError("invalid_requirement")
+    if sum(1 for spec in found if spec.public) > 1:
+        raise EgressError("invalid_requirement")
     return found
 
 
 def _spec(item: object) -> ConnectionSpec:
-    allowed = {"id", "host", "methods", "auth", "limits"}
-    if not isinstance(item, Mapping) or not {"id", "host", "methods"} <= item.keys():
+    allowed = {"id", "host", "public", "methods", "auth", "limits"}
+    if not isinstance(item, Mapping) or not {"id", "methods"} <= item.keys():
         raise EgressError("invalid_requirement")
-    if not set(item) <= allowed:
+    if not set(item) <= allowed or ("host" in item) == ("public" in item):
         raise EgressError("invalid_requirement")
+    if "public" in item:
+        return _public(item)
     ident, host, methods = item["id"], item["host"], item["methods"]
     valid = (
         isinstance(ident, str)
@@ -87,6 +102,36 @@ def _spec(item: object) -> ConnectionSpec:
         timeout,
         size,
         name if kind == "person" else None,
+    )
+
+
+def _public(item: Mapping[object, object]) -> ConnectionSpec:
+    """The public-fetch connection: GET only, no credential, and a rate per minute."""
+    ident, public, methods = item["id"], item["public"], item["methods"]
+    rate = public.get("per_minute") if isinstance(public, Mapping) else None
+    if not isinstance(rate, int) or isinstance(rate, bool):
+        raise EgressError("invalid_requirement")
+    valid = (
+        isinstance(ident, str)
+        and SLUG.fullmatch(ident) is not None
+        and isinstance(public, Mapping)
+        and set(public) == {"per_minute"}
+        and 1 <= rate <= PUBLIC_RATE_MAX
+        and isinstance(methods, Sequence)
+        and not isinstance(methods, (str, bytes))
+        and list(methods) == ["GET"]
+        and "auth" not in item
+    )
+    if not valid:
+        raise EgressError("invalid_requirement")
+    timeout, size = _limits(item.get("limits"))
+    return ConnectionSpec(
+        str(ident),
+        None,
+        frozenset({"GET"}),
+        timeout_ms=timeout,
+        response_bytes=size,
+        public_per_minute=rate,
     )
 
 

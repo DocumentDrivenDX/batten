@@ -21,3 +21,10 @@ checked by `scripts/check_versions.py`; releases are `v*` tags (`release.yml`).
 - CI is the gate. Do not commit evidence, receipts, verification JSON or
   qualification packets. `ROADMAP.md` lists what is not built; do not describe it as
   supported.
+
+## Comment and suppression contract
+
+- Comments only for URL-backed external quirks, Rust `// SAFETY:` notes, `@covers`/ADR/CONTRACT/TD references where non-obvious, public API docs for externally consumed libraries, license headers, and build directives.
+- Every suppression carries a reason.
+- No history, bead IDs, review findings, or dividers.
+- No commented-out code or unlinked TODOs.

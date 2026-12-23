@@ -31,6 +31,7 @@ from batten.contracts import (
 from batten.runtime import Host, create_host
 from batten.storage import Limits
 from batten.storage.local import LocalProvider, create_store, initialize
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message
 
 ORIGIN = "http://127.0.0.1:8820"
@@ -45,8 +46,14 @@ STORAGE = [
     }
 ]
 PEOPLE = {
-    "alex": {"profile": {"name": "Alex"}, "operations": ["attach", "fetch"]},
-    "blake": {"profile": {"name": "Blake"}, "operations": ["attach", "fetch"]},
+    "alex": {
+        "profile": {"name": "Alex"},
+        "operations": ["attach", "attach_new", "fetch"],
+    },
+    "blake": {
+        "profile": {"name": "Blake"},
+        "operations": ["attach", "attach_new", "fetch"],
+    },
 }
 BODY = b"<script>fabricated</script>"
 
@@ -177,6 +184,11 @@ class Lab:
         return cookie
 
     async def token(self, cookie: str, operation: str, **inputs: object) -> str:
+        return str((await self.issued(cookie, operation, **inputs))["token"])
+
+    async def issued(
+        self, cookie: str, operation: str, **inputs: object
+    ) -> dict[str, object]:
         reply = await send(
             self.app,
             "POST",
@@ -190,7 +202,7 @@ class Lab:
         assert reply.status == 200, reply.body
         result = reply.json()["result"]
         assert isinstance(result, dict)
-        return str(result["token"])
+        return result
 
     async def put(
         self, cookie: str, token: str, *parts: bytes, media: str = "text/html", **how
@@ -238,19 +250,30 @@ async def running(
     async def attach(
         call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
-        token = transfers.upload(
+        token = await transfers.upload(
             call,
             resource="attachments",
-            key="doc",
+            key=str(call.inputs.get("key", "doc")),
             size_bytes=int(str(call.inputs["size"])),
             media_type="text/html",
         )
         return OperationOutcome("succeeded", "x", {"token": token})
 
+    async def attach_new(
+        call: OperationCall, context: Context, proceed: Proceed
+    ) -> OperationOutcome:
+        token, object_id = await transfers.upload_assigned(
+            call,
+            resource="attachments",
+            size_bytes=int(str(call.inputs["size"])),
+            media_type="text/html",
+        )
+        return OperationOutcome("succeeded", "x", {"token": token, "id": object_id})
+
     async def fetch(
         call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
-        token = transfers.download(
+        token = await transfers.download(
             call,
             resource="attachments",
             key="doc",
@@ -265,14 +288,27 @@ async def running(
         {"storage": STORAGE},
         storage=StorageBindingConfig({"attachments": provider}),
     )
-    execution = with_hooks(Nothing(), {"attach": attach, "fetch": fetch}, caps)
+    execution = with_hooks(
+        Nothing(), {"attach": attach, "attach_new": attach_new, "fetch": fetch}, caps
+    )
     host = create_host(
         HostConfig(
-            ARTIFACT, (Operation("attach", True), Operation("fetch", False)), 4, timeout
+            ARTIFACT,
+            (
+                Operation("attach", True),
+                Operation("attach_new", True),
+                Operation("fetch", False),
+            ),
+            4,
+            timeout,
         ),
         HostServices(people, log, execution, "owned"),
     )
     gate.host = host
+
+    def person(request: Request) -> Actor | None:
+        return people.resolve(request.cookies.get("batten_local"))
+
     app = create_app(
         host,
         people,
@@ -280,7 +316,9 @@ async def running(
         origin=ORIGIN,
         max_body_bytes=256,
         scoped=True,
-        additional_routes=(transfer_route(transfers, host, people, caps.context),),
+        additional_routes=(
+            transfer_route(transfers, host, person, caps.stores.transfer),
+        ),
     )
     async with host:
         assert await host.admit(ARTIFACT)

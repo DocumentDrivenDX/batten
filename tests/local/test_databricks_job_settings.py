@@ -11,7 +11,7 @@ from typing import Any, cast
 
 import pytest
 from batten.hosting.databricks import __main__ as command
-from batten.hosting.databricks import _job_settings
+from batten.hosting.databricks import _job_command, _job_settings
 from batten.hosting.databricks._deployment import load
 from batten.hosting.databricks._job_settings import NAMES, apply, for_definition
 from batten.lakebase import LakebaseError, LakebasePin
@@ -45,8 +45,8 @@ def test_the_printed_parameters_are_all_the_job_needs(
     )
     environ.clear()
     reached: list[str] = []
-    monkeypatch.setattr(command, "workspace_user", lambda: SP_ID)
-    monkeypatch.setattr(command, "connection_for", lambda *_: "connection")
+    monkeypatch.setattr(_job_command, "workspace_user", lambda: SP_ID)
+    monkeypatch.setattr(_job_command, "connection_for", lambda *_: "connection")
 
     async def execute(
         _admitted: object, database: str, audit: Path, *_: Any, **__: Any
@@ -54,7 +54,7 @@ def test_the_printed_parameters_are_all_the_job_needs(
         reached.extend([database, audit.name])
         return 0
 
-    monkeypatch.setattr(command, "execute_job", execute)
+    monkeypatch.setattr(_job_command, "execute_job", execute)
     run = [str(archive), str(directory), "--function", "submit", "--run-id", "1"]
     assert command.job_command(run) == 2 and reached == []
     assert command.job_command([*run, *given]) == 0

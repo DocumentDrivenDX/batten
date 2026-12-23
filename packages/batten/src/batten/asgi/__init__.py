@@ -20,6 +20,12 @@ from ._operations import OperationIngress
 from ._ports import LocalSessions
 from ._registry import AppListing, registry_app
 from ._routes import Routes
+from ._tickets import (
+    TransferLimits,
+    TransferStores,
+    TransferTicket,
+    TransferTokens,
+)
 from ._transfers import Transfers, transfer_route
 
 
@@ -95,6 +101,10 @@ __all__ = [
     "LocalIdentities",
     "LocalSessions",
     "OperationIngress",
+    "TransferLimits",
+    "TransferStores",
+    "TransferTicket",
+    "TransferTokens",
     "Transfers",
     "create_app",
     "create_registry",

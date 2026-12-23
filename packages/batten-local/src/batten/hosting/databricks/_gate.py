@@ -11,7 +11,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from .identity import TOKEN_HEADER, UNVERIFIED, DatabricksPersonIdentities
+from ._join import JOIN_PATH, SCRIPT_PATH, join_response
+from .identity import TOKEN_HEADER, DatabricksPersonIdentities
 
 NO_STORE = {"cache-control": "no-store", "x-content-type-options": "nosniff"}
 BODIES = {"http.response.body", "http.response.zerocopysend"}
@@ -52,15 +53,20 @@ class RequestGate:
     """ASGI middleware that admits a forwarded person, or refuses with one uniform 403.
 
     The reason class (`absent`, `ambiguous`, `malformed`, `unknown`, `mismatch`, `host`,
-    `origin`, `unverified`, `websocket`) goes to the audit log as `identity:refused`; the
+    `origin`, `unverified`, `websocket`, and where a group admits people `no_admitting_group`,
+    `pin_unavailable` and `audit_unavailable`) goes to the audit log as `identity:refused`; the
     response never says why, and neither the log nor the response carries a header value or
     the token. Each reason is recorded at most ten times a minute, so a stranger cannot fill
     the record.
 
     An admitted request carries the person as `request.state.actor` and no longer carries the
     token header. The token is held for that person until the last part of the response is
-    handed over, or the client is seen to have left. Work after that does not have it.
-    A WebSocket is refused: nothing checks a message on one after it opens."""
+    handed over, or the client is seen to have left. Work after that does not have it. The
+    token of a person only an invitation admits is never held (SD-034 5.8).
+    A WebSocket is refused: nothing checks a message on one after it opens.
+
+    Where invitations admit people, `/_batten/join` and its script are answered here for a
+    forwarded person whom nothing admits yet (`_join.py`), and nothing else is."""
 
     def __init__(
         self,
@@ -102,11 +108,10 @@ class RequestGate:
             "origin"
         ) != [self._origin]:
             return None, "origin"
-        if not await self._identities.verified(
+        reason = await self._identities.refusal(
             found, self._identities.token_of(request)
-        ):
-            return None, UNVERIFIED
-        return found, None
+        )
+        return (found, None) if reason is None else (None, reason)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
@@ -128,6 +133,16 @@ class RequestGate:
                 MutableHeaders(scope=message).update(self._headers)
             await send(message)
 
+        if scope["path"] in {JOIN_PATH, SCRIPT_PATH} and self._identities.invited:
+            joined = await join_response(
+                Request(scope, receive),
+                self._identities,
+                self._hostname,
+                self._origin,
+                self.refuse,
+            )
+            await joined(scope, receive, sending)
+            return
         request = Request(scope)
         actor, reason = await self.refusal(request)
         if actor is None:
@@ -136,6 +151,9 @@ class RequestGate:
             return
         request.state.actor = actor
         token = self._identities.token_of(request)
+        door = self._identities.invited
+        if door is not None and door.only(self._identities, actor.subject):
+            token = None
         # Handlers and logs below this point never see the token header.
         kept = [
             (name, value)

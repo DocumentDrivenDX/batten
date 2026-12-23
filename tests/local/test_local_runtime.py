@@ -9,6 +9,8 @@ import pytest
 from approval_desk.cli import application
 from batten.contracts import OperationCall
 from batten.hosting.local import LocalRuntime, LocalSettings
+from starlette.responses import PlainTextResponse
+from starlette.routing import Route
 
 pytestmark = pytest.mark.integration
 
@@ -55,3 +57,26 @@ async def test_reinitializing_an_existing_data_directory_is_refused(
     (tmp_path / "data").mkdir()
     with pytest.raises(ValueError, match="already exists"):
         await runtime(tmp_path).initialize()
+
+
+async def test_a_failed_drain_skips_neither_the_next_one_nor_the_close(
+    tmp_path: Path,
+) -> None:
+    local, ended = runtime(tmp_path), []
+    await local.initialize()
+    await local.open()
+
+    async def fails() -> None:
+        ended.append("first")
+        raise RuntimeError("the first drain failed")
+
+    async def ends() -> None:
+        ended.append("second")
+
+    local.mount(Route("/api/first", PlainTextResponse("")), drain=fails)
+    local.mount(Route("/api/second", PlainTextResponse("")), drain=ends)
+    await local.host.start()
+    with pytest.raises(RuntimeError, match="the first drain failed"):
+        await local.aclose()
+    assert ended == ["first", "second"]
+    assert await local.host.readiness() == "closed"
