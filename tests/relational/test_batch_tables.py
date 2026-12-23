@@ -1,7 +1,4 @@
-"""An application writes its own access record while it runs (CONTRACT-035 rule 6).
-
-Nothing here opens a database connection to write: an operation's hook runs the declared
-command as the application's batch actor, and the people's next read shows the change."""
+"""An application writes its own access record while it runs (CONTRACT-035 rule 6)."""
 
 from __future__ import annotations
 
@@ -70,8 +67,6 @@ DECLARED = {
     "writes": ["grant_access", "revoke_access"],
     "reads": ["list_all_access"],
 }
-# `grant_access` and `list_all_access` are also host operations here, so a person can ask for
-# a listed write and a listed read by name.
 OPERATIONS = (
     Operation("admit_reader", True),
     Operation("exclude_reader", True),
@@ -106,8 +101,6 @@ def access(document: str, person: str) -> dict[str, object]:
 
 
 def changing(command: str) -> Hook:
-    """The application's policy would go here; this one does what it is asked."""
-
     async def hook(
         call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
@@ -196,7 +189,6 @@ async def test_a_declared_write_changes_what_a_person_reads_next(desk: Desk) -> 
     done = await desk.ask("casey", "admit_reader", document="plan", reader="alex")
     assert done.result == {"changed": 1, "held": 3}
     assert await desk.documents("alex") == ["guide", "plan"]
-    # The write is recorded under the person whose call caused it, before and after.
     batch = [frame for frame in desk.audit.frames if ":batch:" in frame[1]]
     assert batch[:4] == [
         ("casey", "tables:batch:revoke_access", "started", True),
@@ -207,8 +199,6 @@ async def test_a_declared_write_changes_what_a_person_reads_next(desk: Desk) -> 
 
 
 async def test_a_person_cannot_run_a_listed_write(desk: Desk) -> None:
-    """By operation name through the host, or through the table port, even as a batch actor
-    and with every grant: only the hook's context reaches the batch role."""
     before = desk.stored()
     outcome = await desk.ask("blake", "grant_access", **access("plan", "blake"))
     assert (outcome.status, outcome.code) == ("denied", "DENIED")
@@ -227,7 +217,6 @@ async def test_a_person_cannot_run_a_listed_write(desk: Desk) -> None:
 
 
 async def test_a_person_and_the_batch_actor_share_a_listed_read(desk: Desk) -> None:
-    """One command, two actors: a person gets the rows that name them, the batch actor all."""
     everything = desk.stored()
     assert len(everything) == 3
     for person, documents in (
@@ -239,10 +228,8 @@ async def test_a_person_and_the_batch_actor_share_a_listed_read(desk: Desk) -> N
         assert outcome.status == "succeeded", outcome
         own = [{"acc_document": d, "acc_role": PEOPLE[person]} for d in documents]
         assert outcome.result["rows"] == own
-    # Recorded as the person's own read, not as a use of the batch actor.
     assert not [frame for frame in desk.audit.frames if ":batch:" in frame[1]]
 
-    # The person-only port knows only people, so naming the batch actor there is refused.
     assert await desk.library.tables.provider.execute(
         Actor("application", kind="batch"),
         "list_all_access",
@@ -252,14 +239,11 @@ async def test_a_person_and_the_batch_actor_share_a_listed_read(desk: Desk) -> N
         mutation=False,
     ) == {"error": {"code": "DENIED"}}
 
-    # The same command from a hook, for a person who has no row, sees every record.
     done = await desk.ask("casey", "exclude_reader", document="none", reader="casey")
     assert done.result == {"changed": 0, "held": len(everything)}
 
 
 async def test_an_undeclared_write_is_refused(desk: Desk) -> None:
-    """The model has the command and the hook asks for it, but the application did not
-    declare it, so it does not run as the batch actor."""
     outcome = await desk.ask("alex", "retitle_unlisted", document="plan", reader="alex")
     assert (outcome.status, outcome.code) == ("denied", "undeclared_operation")
     assert [frame for frame in desk.audit.frames if ":batch:" in frame[1]] == [
@@ -277,8 +261,6 @@ async def test_a_hosted_login_needs_the_operator_to_grant_the_batch_role(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The install does not let the runtime login act as the batch role. An operator does,
-    once, and a person's role still is not a member of it."""
     source = tmp_path / "library.umf.json"
     source.write_text(json.dumps(model()))
     with lakebase_fake.database() as name:
@@ -316,7 +298,6 @@ async def test_a_hosted_login_needs_the_operator_to_grant_the_batch_role(
             argv = ["bundle", "deployment", "--login", login, "--grant-batch"]
             return _data_commands.tables_command(argv, lambda *_: admitted)
 
-        # The server's own text would name the roles.
         capsys.readouterr()
         assert grant("absent_login") == 2
         assert "".join(capsys.readouterr()) == (
@@ -327,7 +308,7 @@ async def test_a_hosted_login_needs_the_operator_to_grant_the_batch_role(
             admin.execute("GRANT pg_read_all_data TO library_clerk")
         clerk = make_conninfo(admin_dsn, user="library_clerk", password="fabricated")
         admin_dsn, owner = clerk, admin_dsn
-        assert grant(APP) == 2  # an operator who may not grant the role
+        assert grant(APP) == 2
         assert "".join(capsys.readouterr()) == (
             "tables-migrate refused: batch_grant_refused (SQLSTATE 42501)\n"
         )
@@ -337,8 +318,6 @@ async def test_a_hosted_login_needs_the_operator_to_grant_the_batch_role(
 
 
 class Reaching(TableExecution):
-    """An execution that tries to write the access record itself, outside any hook."""
-
     async def invoke(self, call: OperationCall) -> OperationOutcome:
         if call.operation != "retitle_unlisted":
             return await super().invoke(call)
@@ -360,8 +339,6 @@ class Reaching(TableExecution):
 async def test_the_local_host_keeps_batch_writes_behind_hooks_and_the_ledger(
     tmp_path: Path,
 ) -> None:
-    """`LocalApplication.capability_settings` is the only place an application declares it.
-    Its execution has no way to the batch actor, so revoking the grant stops every write."""
     settings = {"batch_tables": DECLARED}
     ledger = Ledger(MemoryStore(), LOCAL_POLICY)
     grants = await default_allow(
