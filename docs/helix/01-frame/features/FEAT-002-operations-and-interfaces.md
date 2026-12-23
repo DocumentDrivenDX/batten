@@ -86,6 +86,7 @@ sources of truth; binding generated UI directly to host internals would prevent 
 - **UI-10:** Detailed application-local Python/TypeScript implementations may
   replace or fill declared control slots using supplied public APIs. Local code
   must preserve the control's operation, state, validation and authority contract.
+  TypeScript here is browser code. Code that runs on a host is Python (SD-037).
 - **UI-11:** Local customization must add no third-party packages, including
   bundled, vendored, remote or dynamically loaded substitutes. A new package
   requires an exceptional platform extension approved by the owner and admitted

@@ -27,6 +27,12 @@ on Databricks and what is not; do not describe anything outside it as supported.
 code differs from sections 3 to 8, the code and the UMF contracts govern (the departures are listed
 in Scope).
 
+**Transitional.** [SD-037](SD-037-python-only-backend-with-a-locked-module-set.md) removes the prepared
+worker, and the two `/2` profiles this design adds are retired with it. Applying several row
+changes and staged messages in one transaction under one receipt is kept; whether UMF's Python
+executor or Batten's existing Python does it is not decided. Nothing new is to be built on the
+worker's reply protocol.
+
 **The question** (from a Studio app author): "Studio apps lean on actions that change several
 rows at once (submit a week and lock its entries, merge entries, message everyone whose week is
 short). The bundle worker returns one row change. Could a host apply several, plus the messages
