@@ -3,6 +3,7 @@ import importlib
 import importlib.metadata
 import json
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -325,7 +326,112 @@ def test_a_host_not_started_with_safe_path_is_refused(
     assert "python -P" in found
 
 
-@pytest.mark.parametrize("path", ["examples/time-tracker/databricks/app.yaml"])
+@pytest.fixture
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    stdlib = tmp_path / "stdlib"
+    stdlib.mkdir()
+    home = site(tmp_path / "site", "ownedpkg")
+    monkeypatch.setattr(_lock, "site_dirs", lambda: [home.resolve()])
+    monkeypatch.setattr(
+        _lock, "allowed_paths", lambda: {stdlib.resolve(), home.resolve()}
+    )
+    monkeypatch.setattr(_lock, "safe_path", lambda: True)
+    monkeypatch.setattr(sys, "path", [str(stdlib), str(home)])
+    monkeypatch.delitem(sys.modules, "sitecustomize", raising=False)
+    monkeypatch.delitem(sys.modules, "usercustomize", raising=False)
+    importlib.invalidate_caches()
+    return stdlib, home
+
+
+def only(found: _lock.Installed) -> list[str]:
+    return [p for p in found.problems if "ownedpkg-" not in p]
+
+
+def test_the_expected_environment_has_no_problems(env: tuple[Path, Path]) -> None:
+    assert only(_lock.installed()) == []
+
+
+@pytest.mark.parametrize("name", ["colorsys", "simplejson", "sitecustomize"])
+def test_a_path_entry_beyond_the_stdlib_and_site_packages_is_refused(
+    env: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    extra = tmp_path / "pythonpath"
+    extra.mkdir()
+    (extra / f"{name}.py").write_text("")
+    monkeypatch.setattr(sys, "path", [str(extra), *sys.path])
+    assert only(_lock.installed()) == [
+        f"sys.path entry {extra} is not the standard library or the environment's site-packages"
+    ]
+
+
+def test_the_working_directory_on_the_path_is_refused(
+    env: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "path", ["", *sys.path])
+    [found] = only(_lock.installed())
+    assert found.startswith("sys.path entry (empty) is not")
+
+
+def test_a_customize_module_from_outside_the_allowed_paths_is_refused(
+    env: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = types.ModuleType("sitecustomize")
+    fake.__file__ = str(tmp_path / "elsewhere" / "sitecustomize.py")
+    monkeypatch.setitem(sys.modules, "sitecustomize", fake)
+    assert only(_lock.installed()) == [f"sitecustomize was loaded from {fake.__file__}"]
+
+
+@pytest.mark.parametrize(
+    "name", ["planted.pth", "sitecustomize.py", "stray.py", "stray"]
+)
+def test_a_file_in_site_packages_that_no_distribution_lists_is_refused(
+    env: tuple[Path, Path], name: str
+) -> None:
+    _, home = env
+    (home / name).mkdir() if name == "stray" else (home / name).write_text("")
+    (home / "__pycache__").mkdir()
+    assert only(_lock.installed()) == [
+        f"{name} in {home.resolve()} belongs to no installed distribution"
+    ]
+
+
+def test_a_distribution_without_a_record_is_refused(env: tuple[Path, Path]) -> None:
+    _, home = env
+    (home / "ownedpkg-1.0.dist-info" / "RECORD").unlink()
+    dist = next(importlib.metadata.distributions(path=[str(home)]))
+    assert _lock.shadowed("ownedpkg", dist) == [
+        "ownedpkg has no RECORD, so its modules cannot be checked"
+    ]
+
+
+def test_a_module_that_cannot_be_located_is_refused(
+    env: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(name: str) -> None:
+        raise ValueError("no spec")
+
+    monkeypatch.setattr(_lock, "find_spec", broken)
+    dist = next(importlib.metadata.distributions(path=[str(env[1])]))
+    assert _lock.shadowed("ownedpkg", dist) == [
+        "ownedpkg of ownedpkg cannot be located: no spec"
+    ]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "examples/time-tracker/databricks/app.yaml",
+        "examples/time-tracker/databricks/databricks.yml",
+        "scripts/workspace_host_build.py",
+    ],
+)
 def test_the_host_start_commands_use_safe_path(path: str) -> None:
     text = (Path(__file__).resolve().parents[2] / path).read_text()
-    assert "  - python\n  - -P\n" in text
+    assert any(
+        marker in text
+        for marker in ("  - python\n  - -P\n", "[python, -P,", '["python", "-P",')
+    )
+    assert "[python, run" not in text and '["python", "app.py' not in text

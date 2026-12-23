@@ -61,10 +61,7 @@ packages, hashes and anything else installed were unchecked, and an App's
    made without a seed, but if present it must be the locked version. No hook may
    import a tooling module. A host-owned site directory would not narrow anything,
    since the seeded installer lives in the same directory, and building a second
-   environment at start would install at start. The seeded `setuptools` also ships
-   `distutils-precedence.pth`, which Python runs at every start of every process in the
-   environment, so setuptools code runs in every host process (including spawned ones);
-   the lock pins its version, and nothing removes the file.
+   environment at start would install at start.
 5. **What start checks, and what it leaves open.** Start compares names and versions.
    Wheel hashes are checked only when the install file is installed with hash checking
    (pip turns it on because every line carries a hash). Two cases pass start unchecked:
@@ -72,15 +69,32 @@ packages, hashes and anything else installed were unchecked, and an App's
    satisfied and does not hash it; in an App that is only the seeded tooling), and a
    same-version distribution placed in the environment by other means than pip with no
    `direct_url.json`.
-   **Start also checks where the modules come from.** The check above compares
-   distributions, which a file named like a locked module does not change. The host is
-   started with `python -P` (safe path), so neither the working directory nor the
-   script's directory is on `sys.path`, and start refuses if the interpreter was not
-   started that way. At start, every top-level module or package that a locked
-   distribution installs must resolve inside the directory that distribution was installed
-   in; a `.py` file or package of the same name on any earlier path entry, including one
-   named by `PYTHONPATH`, is refused. A distribution installed twice (two versions, or
-   two copies of one version) is refused.
+   **Start also checks the import path.** The check above compares distributions, which
+   a file that has the name of a locked module does not change. The host is started with
+   `python -P` (safe path), so neither the working directory nor the script's directory
+   is on `sys.path`; the Apps runtime passes the flag from the `command` of `app.yaml`
+   (measured on the dev workspace on 2026-12-23: `sys.flags.safe_path` true, and
+   `sys.path` the base interpreter's standard library and the environment's
+   `site-packages` only, with `PYTHONPATH` unset and the user site off). Start refuses
+   when:
+   - the interpreter was not started with `-P`;
+   - any `sys.path` entry is other than the base interpreter's standard library
+     (directory, `lib-dynload`, zip) or the environment's `site-packages`, whether it came
+     from the working directory, `PYTHONPATH`, the user site or a `.pth` line;
+   - `sitecustomize` or `usercustomize` was loaded from outside those directories;
+   - an entry in `site-packages` (a file, such as a `.pth` or `sitecustomize.py`, or a
+     directory) is listed in no installed distribution's `RECORD`, `__pycache__` aside;
+   - a top-level module or package of a locked distribution resolves outside the
+     directory that distribution was installed in, or cannot be located, or the
+     distribution has no `RECORD`;
+   - a distribution is installed twice (two versions, or two copies of one version).
+
+   What this cannot see: start runs after `.pth` files and `sitecustomize` have run and
+   after the host's own imports, so it detects a misconfigured environment and not
+   hostile code already inside it, which can spoof a module's `__spec__` or patch the
+   finder. A file that a distribution's `RECORD` lists is trusted as that distribution's.
+   The seeded `setuptools` is one such case: its `distutils-precedence.pth` runs setuptools
+   code at the start of every process in the environment, including spawned ones.
 6. **Changing the lock is a decision.** `scripts/host_locks.py check` resolves each
    profile again from the packages' metadata, constrained to `uv.lock`, and fails when
    the result differs from the committed lock, when the install file differs from the

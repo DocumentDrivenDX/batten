@@ -178,6 +178,9 @@ WHOLE_ENVIRONMENT = {
     ("skills.helix.scripts.check-comments", "os.environ"),
     # ADR-023
     ("scripts.host_locks", "os.environ"),
+    # ADR-023: start reads `sys.path` to refuse any entry but the standard library and site-packages.
+    ("batten.hosting.databricks._lock", "sys.path"),
+    ("tests.local.test_host_locks", "sys.path"),
 }
 
 
