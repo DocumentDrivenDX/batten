@@ -1,5 +1,3 @@
-"""A worker reply with a wrong-typed member is a ValueError, never a host fault."""
-
 from __future__ import annotations
 
 import pytest

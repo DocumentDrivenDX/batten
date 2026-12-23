@@ -1,5 +1,3 @@
-"""The reply check of the bundled application worker: accepted whole or not at all."""
-
 from __future__ import annotations
 
 from typing import Any

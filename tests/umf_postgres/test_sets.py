@@ -1,5 +1,3 @@
-"""Set-selecting effects run in the action transaction, on native PostgreSQL (integration tier)."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -20,7 +18,7 @@ from test_multirow import (
 
 pytestmark = pytest.mark.integration
 WEEK = {"eq": ["week", "w1"]}
-SUBMIT_WEEK = SUBMIT[0]  # exact-key update of week w1 to submitted
+SUBMIT_WEEK = SUBMIT[0]
 
 
 def lock(**extra: Any) -> dict[str, Any]:
@@ -104,14 +102,12 @@ async def test_delete_by_where_and_effects_see_earlier_effects(
     add = {"record": "entry", "kind": "insert", "values": {"id": "e3", "week": "w1"}}
     staged.raw = reply([add, gone, lock(expect={"min": 1, "max": 1})])
     assert (await staged.invoke(call())).status == "succeeded"
-    assert rows(database, "entry") == [("e2", "w1", True)]  # e1 and the new e3 are gone
+    assert rows(database, "entry") == [("e2", "w1", True)]
 
 
 async def test_a_row_committed_by_another_session_mid_action_is_not_seen(
     database: str, tmp_path: Path
 ) -> None:
-    """One snapshot for the whole action: the assert counts the two rows that existed when it
-    started, and the action serializes before the other session's insert."""
     app = worker(tmp_path, database, multi=True)
     exactly_two = {**check(min=2, max=2), "where": WEEK}
     app.raw = reply([exactly_two])

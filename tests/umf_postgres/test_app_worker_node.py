@@ -1,5 +1,3 @@
-"""The prepared worker runs under Node's permission model, like a hook."""
-
 from __future__ import annotations
 
 import shutil

@@ -1,9 +1,3 @@
-"""The shared person role of `umf.signed-identity/0.1` on the fabricated notebook (SD-035 slice 5).
-
-Compiled by the released `umf-codegen`, installed and inspected by UMF's lifecycle on the test
-cluster, and read through UMF's `SharedRolePolicy` by people nobody prepared. Batten's provider and
-hosts are not involved."""
-
 from __future__ import annotations
 
 import json
@@ -98,7 +92,6 @@ class Notebook:
 
 @pytest.fixture
 def notebook(pg_server: PgServer, tmp_path: Path) -> Iterator[Notebook]:
-    """The notebook installed on its own database, with the host's login and one key."""
     bundle, plan = compiled(tmp_path)
     database = f"notebook_{secrets.token_hex(6)}"
     pg_server.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
@@ -149,7 +142,6 @@ def notebook(pg_server: PgServer, tmp_path: Path) -> Iterator[Notebook]:
 
 
 def add_note(session: SyncSession, person: IdentityStatement, note_id: str) -> None:
-    """`add_note`, with the owner parameter filled from the signed subject as the host does."""
     with session.open(person, read_only=False) as db:
         db.execute(
             sql.SQL("INSERT INTO {} VALUES (%s, %s, %s)").format(NOTE),

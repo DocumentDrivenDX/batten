@@ -15,7 +15,7 @@ pytestmark = pytest.mark.integration
 
 
 def slow() -> None:
-    time.sleep(0.3)  # the action is open: later writers arrive while it holds the lock
+    time.sleep(0.3)
 
 
 async def test_a_retry_of_a_key_still_in_flight_waits_and_replays_its_receipt(
@@ -30,16 +30,13 @@ async def test_a_retry_of_a_key_still_in_flight_waits_and_replays_its_receipt(
     first = await started
     assert (first.status, first.result["status"]) == ("succeeded", "applied")
     assert (retry.status, retry.result["status"]) == ("succeeded", "recovered")
-    assert two.runs == 0  # the retry found the receipt and evaluated nothing
+    assert two.runs == 0
     assert rows(database, "week") == [("w1", "submitted")]
 
 
 async def test_as_many_writers_as_the_host_serves_all_update_one_row_in_turn(
     database: str, tmp_path: Path
 ) -> None:
-    """Every writer updates the same row while the earlier one still holds the lock. Were the
-    lock taken after the snapshot, each later writer would update a row that changed under
-    it and fail with 40001; with the lock first each starts from the committed state."""
     workers = [
         worker(tmp_path, database, multi=True) for _ in range(BUNDLED_CONCURRENCY)
     ]

@@ -1,5 +1,3 @@
-"""The hosted worker stages into the stores outbox that consumers read (integration tier)."""
-
 from __future__ import annotations
 
 import shutil
@@ -34,7 +32,6 @@ pytestmark = [
 
 
 def local(dsn: str) -> HostedConnection:
-    """A runtime connection to the local test cluster: the TLS check sees a placeholder."""
     return HostedConnection(
         "host=db.test dbname=app sslmode=verify-full",
         opener=lambda _info, **options: psycopg.connect(dsn, **options),
@@ -106,7 +103,7 @@ async def test_the_hosted_worker_stages_into_the_stores_outbox_where_consumers_r
         )
         app.clock = lambda: NOW
         with psycopg.connect(admin) as db, pytest.raises(ValueError, match="installed"):
-            _emit.verify(db, app.target)  # not linked yet
+            _emit.verify(db, app.target)
         app.link_outbox(admin)
         with psycopg.connect(admin) as db:
             _emit.verify(db, app.target)

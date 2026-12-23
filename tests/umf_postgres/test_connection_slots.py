@@ -1,5 +1,3 @@
-"""The connection limit threads and event loops share."""
-
 from __future__ import annotations
 
 import asyncio
@@ -74,7 +72,7 @@ async def test_a_slot_handed_to_a_waiter_that_is_then_cancelled_is_not_lost() ->
     await holder.__aenter__()
     waiting = asyncio.create_task(wait())
     await asyncio.sleep(0)
-    await holder.__aexit__(None, None, None)  # the slot now belongs to `waiting`
+    await holder.__aexit__(None, None, None)
     waiting.cancel()
     with pytest.raises(asyncio.CancelledError):
         await waiting

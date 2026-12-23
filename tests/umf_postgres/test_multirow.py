@@ -1,5 +1,3 @@
-"""Several row changes in one action transaction, on native PostgreSQL (integration tier)."""
-
 from __future__ import annotations
 
 import secrets
@@ -57,11 +55,9 @@ GRANT SELECT, INSERT ON batten_guard.receipts TO batten_guard_runner;
 
 
 class Scripted(AppWorkerPostgres):
-    """The real transaction and statements, with the worker's reply supplied by the test."""
-
     raw: dict[str, Any]
     runs = 0
-    after_evaluate: Callable[[], None] | None = None  # runs while the action is open
+    after_evaluate: Callable[[], None] | None = None
 
     def _evaluate(self, connection: Any, call: OperationCall) -> Reply:
         self.runs += 1
@@ -172,7 +168,7 @@ async def test_several_effects_commit_together_and_replay(
         4,
         "recovered",
     )
-    assert app.runs == 1  # the replay did not run the worker
+    assert app.runs == 1
     changed = await app.invoke(
         OperationCall("submit", {"x": "1"}, Actor("ana"), "k1", issued_at=ISSUED)
     )
@@ -271,7 +267,7 @@ async def test_an_emitted_message_commits_with_the_rows_and_replays(
     assert done.status == "succeeded"
     (published,) = sent(done)
     assert published["channel"] == "timesheet-events"
-    assert outbox(database) == ([published["message_id"]], 2)  # one per subscription
+    assert outbox(database) == ([published["message_id"]], 2)
     again = await staged.invoke(call())
     assert sent(again) == [published] and staged.runs == 1
     assert outbox(database) == ([published["message_id"]], 2)
@@ -362,7 +358,7 @@ async def test_a_constraint_rejection_is_recorded_and_replays(
     )
     assert first.result["phase"] == "constraint-check"
     assert rows(database, "week") == [("w1", "open")]
-    with psycopg.connect(database) as db:  # the condition changes; the answer must not
+    with psycopg.connect(database) as db:
         db.execute("INSERT INTO app_data.week VALUES ('nope', 'open')")
     app.raw = reply(SUBMIT[:1])
     again = await app.invoke(call())
@@ -400,7 +396,7 @@ async def test_issued_at_is_required_and_bounded(database: str, tmp_path: Path) 
         "",
         "2026-01-15 12:00:00",
         "2026-01-15T12:10:00Z",
-    ):  # none, form, future
+    ):
         refused = await app.invoke(call("kb", bad))
         assert (refused.status, refused.code) == ("invalid", "invalid")
     skewed = await app.invoke(call("ks", "2026-01-15T12:04:59Z"))
@@ -429,10 +425,10 @@ async def test_pruning_advances_the_horizon_and_expiry_survives_a_clock_rewind(
     assert await app.prune() == 1
     expired = await app.invoke(call())
     assert (expired.status, expired.code) == ("invalid", "receipt_expired")
-    app.clock = lambda: datetime(2026, 1, 15, 12, 5, tzinfo=UTC)  # the clock runs back
+    app.clock = lambda: datetime(2026, 1, 15, 12, 5, tzinfo=UTC)
     rewound = await app.invoke(call())
     assert rewound.code == "receipt_expired"
-    assert app.runs == 1  # the worker never ran for the expired retry
+    assert app.runs == 1
 
 
 async def test_a_per_action_message_cap_is_a_recorded_rejection(
@@ -446,7 +442,7 @@ async def test_a_per_action_message_cap_is_a_recorded_rejection(
     assert (refused.result["index"], refused.result["phase"]) == (2, "effect")
     assert outbox(database) == ([], 0)
     assert rows(database, "week") == [("w1", "open")]
-    again = await staged.invoke(call())  # recorded: replays without running the worker
+    again = await staged.invoke(call())
     assert (again.code, again.result["status"], staged.runs) == (
         "MESSAGE_LIMIT",
         "recovered",
@@ -468,7 +464,7 @@ def test_a_channel_the_messaging_contract_refuses_is_refused_at_construction(
         "records": RECORDS,
         "operations": ["submit"],
         "actors": [],
-        "channels": {"jobs": queue},  # a queue has the one `work` subscription
+        "channels": {"jobs": queue},
     }
     with pytest.raises(ValueError, match="not a valid messaging requirement"):
         Scripted(tmp_path, PreparedCommand("0" * 64, value), tmp_path, tmp_path)
