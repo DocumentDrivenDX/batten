@@ -10,6 +10,7 @@ from ._values import (
     check_agents,
     check_aliases,
     parse_agents,
+    parse_tool_entry,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "check_agents",
     "check_aliases",
     "parse_agents",
+    "parse_tool_entry",
 ]

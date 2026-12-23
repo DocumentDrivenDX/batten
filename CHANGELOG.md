@@ -6,6 +6,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 ## Unreleased
 
 - An application's own server can call its host as a companion (SD-023, slices 1 and 2). The release declares each companion and its operations in `capabilities.json` (`companions`). The operator binds it to a Unix socket: `batten run --companion ID=SOCKET` on the local host, and the environment's `companions` on the standalone Databricks host, where `roles` assignments to `companion:<id>` give it roles. The host writes a new token to `<socket directory>/<id>.token` at each start, and the socket serves only `POST /api/operations/<op>` with `authorization: Bearer <token>`. `prepare_databricks_app.py` copies `companions` from the identities file. Tested on one machine; not run on a workspace, and the embedded host is unchanged.
+- Fixed: `batten run --readmit` refused every release whose records or fields have a description, with `unsupported PostgreSQL install statement N`, because UMF's install compiler writes descriptions as `COMMENT ON TABLE` and `COMMENT ON COLUMN`. Readmission now accepts exactly those two, for a table in `app_data` and a single string literal or `NULL`; a comment on anything else is still refused. Descriptions are checked against the candidate tables and not copied to the store: the store keeps the ones it was installed with. Tested on local PostgreSQL 18.
 
 ## 0.1.0a4
 
@@ -64,6 +65,14 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
   host loop for up to two minutes (CONTRACT-020 rule 2). It now bisects the
   timeline between the last firing and now; `none` is unchanged.
 - Security hardening.
+- `batten.mcp` (CONTRACT-039, new wheel `novirhyza-batten-mcp`): an application
+  can offer declared operations as MCP tools to an outside agent acting as the
+  signed-in person, over stdio or streamable HTTP, from a tool catalog declared
+  apart from any agent. The official MCP SDK serves the protocol, revision
+  2026-07-28 only. A catalog may not name a person-only operation. Every call
+  goes through the host's checks and audit like a browser call. Audit
+  frames now carry `via` (`mcp` or `tether`) and, for MCP, the client's
+  declared name. No host serves it yet.
 
 ### Upgrading and packaging
 
@@ -112,6 +121,8 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 - Fixed: the browser binary pin is checked once per render, immediately before the browser is spawned (hashing the browser costs about 0.4 s, so the earlier check at the start of the render is gone), and the digest is read from the file each time instead of cached by size, mtime and inode. A pin rejection closes the job's proxy listener. A same-size rewrite with the modification time restored no longer passes for the life of the process.
 - Fixed: the browser permission request (`browser/source/<id>`) named no hosts, though CONTRACT-027 lists `hosts` among its params, so the approver never saw what a render could reach. Where the operator's binding is available — the host's admission and the Databricks host's submit — the request now carries the binding's approved hosts, sorted; a source with no connection renders the binding's first host, which the list shows. `permission_drafts` and `drafts_from` take the hosts per source id as an argument; a caller without a binding gets an empty list.
 - Fixed: an `owner:<prefix>` role matched permission keys by raw string prefix, so `owner:governed/table/orders` also decided `governed/table/orders_archive`. It now decides only the key the prefix names, keys under it separated by `/`, and a prefix that already ends in `/` or `.` as before. A request outside those is refused with `approval_insufficient`, and `Ledger.pending` no longer lists it.
+
+- Fixed: the local prepared worker now runs with Node's `--permission`, read access to only the worker file and the application source, and the working directory set to the bundle. It checks the Node version and applies the hook runner's network rule: Node 25 or later, or Node 22.13 or later with `--allow-ungated-network`, which leaves the worker's network open. Before, it ran with plain `node` and could read any file the host user could and reach local services. **Changed:** the local host now refuses to start a prepared application on Node older than 25 unless `--allow-ungated-network` is given.
 - Permission ledger: `Ledger.decide` now refuses an approval when a deny envelope matches the request's key, including for a request that was already pending when the envelope was added; denial records still work, and grants made before an envelope stay, as rule 5 of CONTRACT-027 intends. Approval `conditions` are now accepted only for fields a use-time reader enforces — `columns` on `governed/table/*` and `methods` on `egress/host/*` — and any other condition is refused as `invalid_request` instead of being stored and ignored; each field joins the list as it gains enforcement. Grants already stored with other narrowed fields stay approved and are not enforced; revoke them.
 - Fixed: `batten-databricks platform` no longer follows redirects when it calls the workspace API with the operator's own token. The token goes only to the configured workspace host, and a redirect answer is reported as `workspace call failed`, like any other failed call.
 - Followers replaying a session no longer take slots in Tether's audit queue. Batten's audit sink now answers Tether 0.4.2's `accepts_audit`, so Tether no longer queues a record the sink would throw away. Those are a follower's allowed `read_session` gates (Tether's reason `other`, from batten's `followed`), which batten's own row for each event sent stands for, and the kinds batten has never written: session start and settings, user and assistant messages, context, model attempt and receipt, effect and client-call records. Every record that becomes an `agent:*` frame is still queued: a turn's and a read's gates, every refusal, model and tool calls, approvals, and turn and session ends. The rows written are the same as before. Tether's `audit_stats` counts the declined records as `declined`.

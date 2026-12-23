@@ -74,12 +74,14 @@ class AuditFacts:
     code: str | None = None
     traceparent: tuple[str, str] | None = None
     trace: tuple[str, str] | None = None
+    via: str | None = None
+    client: str | None = None
 ```
 
 
 ### `call_facts`
 
-*function.* The facts of a call: its declared slots read from its inputs, and the caller's `traceparent` ids. A slot without a short scalar value is named in `omitted`.
+*function.* The facts of a call: its declared slots read from its inputs, the caller's `traceparent` ids, and the surface facts (`via`, `client`) already set. A slot without a short scalar value is named in `omitted`.
 
 ```python
 def call_facts(slots: Slots, inputs: object) -> AuditFacts
@@ -412,6 +414,16 @@ class ShutdownReport:
 ```python
 class StandingIdentity(Identity, Protocol):
     async def still_admitted(self, actor: Actor) -> bool
+```
+
+
+### `surfaced`
+
+*function.* Context manager that marks every call made inside as having come through a surface (`mcp`, `tether`), with an MCP client's declared name when it is short printable text; frames then carry `via` and `client`.
+
+```python
+@contextmanager
+def surfaced(via: str, client: str | None=None) -> Generator[None]
 ```
 
 

@@ -345,7 +345,11 @@ async def _run(
                 f"companion {companion.id} needs a fixture identity of the same id"
             )
     provider = AppWorkerPostgres(
-        data, command, root / "worker.mjs", root / "application.umf.json"
+        data,
+        command,
+        root / "worker.mjs",
+        root / "application.umf.json",
+        allow_ungated_network=args.allow_ungated_network,
     )
     entitlements = worker_entitlements(
         extras.entitled.settings,
