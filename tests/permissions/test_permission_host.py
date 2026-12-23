@@ -192,9 +192,7 @@ async def test_egress_comes_from_grants_and_narrowed_methods_are_enforced(
     await approve_all(
         ledger, [r for r in requests if r.key != "egress/host/api.example.com"]
     )
-    with pytest.raises(
-        PermissionsError
-    ) as wider:  # the manifest asks for POST; only GET was approved
+    with pytest.raises(PermissionsError) as wider:
         await host(tmp_path, ledger, Transport())
     assert wider.value.code == "permission_denied"
 
@@ -218,16 +216,12 @@ async def test_an_operator_binding_cannot_widen_what_was_approved(tmp_path: Path
         vector=VectorBindingConfig(SqliteVectorStore(tmp_path / "v.db")),
         permissions=PermissionBindingConfig(ledger, "review-queue", "r1", grants),
     )
-    assert (
-        caps.context(scope()).egress().connection("crm")
-    )  # api.example.com, from the grant
+    assert caps.context(scope()).egress().connection("crm")
     evil = {
         **SETTINGS,
         "connections": [{"id": "crm", "host": "evil.example.com", "methods": ["GET"]}],
     }
-    with pytest.raises(
-        PermissionsError
-    ):  # the evil host was never requested or approved
+    with pytest.raises(PermissionsError):
         HostCapabilities(
             Gate(),
             Capture(),
