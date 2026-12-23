@@ -19,7 +19,6 @@ test.beforeAll(async ({browser}) => {
 });
 test.afterAll(() => app.stop());
 
-/** The desk and the read-only page in two tabs that share one cookie, and the answers the page got. */
 async function tabs(browser: Browser, actor: string): Promise<{desk: Page; page: Page; calls: string[]}> {
   const [desk, page] = await twoTabs(browser);
   await desk.goto(app.url + '/apps/approval-desk/');
@@ -46,11 +45,9 @@ test('two people read the list, the next page and one request', async ({browser}
   await expect(page.locator('#detail h3')).toHaveText(all[10]);
   await expect(page.locator('#detail dl')).toContainText('Alex');
   expect(calls).toEqual([SESSION, LIST + ' 200', LIST + ' 200', 'query documentsRequestQuery alex 200']);
-  // A request that is gone for this person says so.
   await page.route(GRAPHQL, route => route.continue({postData: {...route.request().postDataJSON() as object, variables: {id: 'f'.repeat(32)}}}), {times: 1});
   await rows(page).last().click();
   await expect(page.locator('#detail')).toHaveText('This request is no longer available to you.');
-  // Blake reviews, so Blake sees everybody's. The old rows go when the tab comes to the front.
   await choose(desk, 'blake');
   await front(page);
   await expect(page.locator('#notice')).toHaveText(CHANGED);
@@ -72,7 +69,6 @@ test('a login in another tab or an ended session clears the rows', async ({brows
   await expect(page.locator('#notice')).toHaveText(CHANGED);
   await expect(rows(page)).toHaveText(['Fabricated casey 1']);
   await expect(page.locator('#detail')).not.toContainText('alex');
-  // The host forgets its sessions when it restarts; the cookie stays, as it does on expiry.
   await app.stop();
   await app.start();
   await rows(page).first().click();
@@ -93,7 +89,6 @@ test('a late answer is discarded', async ({browser}) => {
   await expect(rows(page)).toHaveText(['Fabricated casey 1']);
   await late.release();
   await expect(rows(page)).toHaveText(['Fabricated casey 1']);
-  // Reading one draws the list again, so rows kept in memory would show too.
   await rows(page).first().click();
   await expect(page.locator('#detail h3')).toHaveText('Fabricated casey 1');
   await expect(rows(page)).toHaveText(['Fabricated casey 1']);
@@ -111,7 +106,6 @@ test('nothing is shown or drawn until the host says who is signed in', async ({b
     await detail.sent;
     return {detail, who};
   };
-  // The same person: the rows and the late answer come back.
   const same = await ask(0);
   await front(page);
   await hidden(page);
@@ -122,7 +116,6 @@ test('nothing is shown or drawn until the host says who is signed in', async ({b
   await expect(page.locator('#checking')).toBeHidden();
   await expect(rows(page)).toHaveText([first, last]);
   await expect(page.locator('#count')).toHaveText('Requests 11 to 12');
-  // Another person: the old answer is never drawn.
   const other = await ask(1);
   await choose(desk, 'casey');
   await front(page);
@@ -132,7 +125,6 @@ test('nothing is shown or drawn until the host says who is signed in', async ({b
   await expect(page.locator('#who')).toHaveText('Casey');
   await expect(rows(page)).toHaveText(['Fabricated casey 1']);
   await expect(page.locator('#detail')).not.toContainText('alex');
-  // The tab stays in front: the host itself refuses a read that was on its way when Alex signed in.
   await page.route(GRAPHQL, async route => {await choose(desk, 'alex'); await route.continue();}, {times: 1});
   calls.length = 0;
   await rows(page).first().click();

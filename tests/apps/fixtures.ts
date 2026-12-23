@@ -40,19 +40,16 @@ export async function choose(page: Page, actor: string): Promise<void> {
   await page.locator('#actor').selectOption(actor);
   await page.locator('#refresh:enabled').waitFor();
 }
-// A tab that comes to the front.
 export const front = (page: Page): Promise<boolean> => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-/** Two tabs that share one cookie. */
 export async function twoTabs(browser: Browser): Promise<[Page, Page]> {
   const context = await browser.newContext();
   return [await context.newPage(), await context.newPage()];
 }
-/** Keep the host's next answer from the page. `sent` resolves once the host gave it; `release` delivers it. */
 export async function hold(page: Page, url: string): Promise<{sent: Promise<void>; release: () => Promise<void>}> {
   let [taken, give, open] = [false, (): void => {}, (): void => {}];
   const sent = new Promise<void>(done => {give = done;});
   const opened = new Promise<void>(done => {open = done;});
-  // Not `times: 1`: when the last such route is done, Playwright lets other held requests go.
+  // Not `times: 1`: when the last such route is done, Playwright lets other held requests go (https://playwright.dev/docs/api/class-page#page-route).
   await page.route(url, async route => {
     if (taken) return route.fallback();
     taken = true;
@@ -68,7 +65,6 @@ export async function hold(page: Page, url: string): Promise<{sent: Promise<void
     await page.waitForTimeout(300);
   }};
 }
-/** The page shows nothing of a person while it asks who is signed in. */
 export async function hidden(page: Page): Promise<void> {
   for (const part of ['#requests', '#detail', '#count', '#notice']) await expect(page.locator(part)).toBeHidden();
   await expect(page.locator(':is(#who, #actor, #next, #title, #edit-title, #observe, #requests strong):visible')).toHaveCount(0);
@@ -76,7 +72,6 @@ export async function hidden(page: Page): Promise<void> {
   await expect(page.locator('#checking')).toHaveText('Checking who is signed in…');
   await expect(page.locator('#checking')).toBeVisible();
 }
-/** The API answers a page gets: the query or endpoint, the actor sent and the status. */
 export function trace(page: Page): string[] {
   const calls: string[] = [];
   page.on('response', response => {
