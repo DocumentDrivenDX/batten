@@ -32,6 +32,7 @@ NOT_INSTALLED = "tables are not installed; run tables-migrate --install"
 UNSIGNED = "a shared installation needs the host's identity key"
 NOT_SHARED = "an identity key applies to a shared installation only"
 READS_KEY = "the runtime login can reach the identity keys; it must not"
+OTHER_LOGIN = "the runtime login is not the installation's identity host login"
 WRONG_KEY = "the identity key is not one of the installation's"
 KEY_PRIVILEGE = (
     "SELECT pg_catalog.has_table_privilege(c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')"
@@ -124,6 +125,7 @@ class HostedTables:
             SessionIdentity,
             observe_table_head_async,
         )
+        from umf_access.unified.shared_session import refused
 
         await _settled(self._open)
         if self._added is not None:
@@ -144,8 +146,8 @@ class HostedTables:
                 self.metadata["bundle"],
                 self.metadata["reference"],
             )
-        except SessionError:
-            if self._signer is None:
+        except SessionError as error:
+            if self._signer is None or not refused(error.__cause__):
                 raise
             raise ValueError(WRONG_KEY) from None
 
@@ -185,6 +187,10 @@ class HostedTables:
         if self._signer is None:
             raise ValueError(UNSIGNED)
         check_shared(configuration)
+        if db.execute("SELECT session_user").fetchone() != (
+            configuration["identityHostLogin"],
+        ):
+            raise ValueError(OTHER_LOGIN)
         if db.execute(KEY_PRIVILEGE, (configuration["schema"],)).fetchone() != (False,):
             raise ValueError(READS_KEY)
         LOG.info(
