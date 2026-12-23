@@ -159,7 +159,7 @@ async def test_a_databricks_job_asks_the_pinned_roster(
     new_database: Callable[[bool], str],
     grouped: bool | str,
 ) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     people: dict[str, Any] = dict(identities())
     if grouped:
         marked = {"admit": True} if grouped == "admitting" else {}

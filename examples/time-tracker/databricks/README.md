@@ -19,10 +19,16 @@ cp examples/time-tracker/databricks/app.yaml "$APP_SOURCE/app.yaml"
 ```
 
 Install these wheels with the Batten local `authoring` extra in the build
-environment that generates the deployment documents. In the app source
-directory's `requirements.txt`, list the runtime wheels
-as `./wheels/<filename>.whl` and pin the same dependencies used for document
-generation's runtime cohort. Resolve for Databricks Apps' Linux and Python version.
+environment that generates the deployment documents. Generate the app source
+directory's `requirements.txt` from the `databricks-apps` lock (ADR-023): it
+lists the three wheels and every locked distribution with its hashes. The host
+refuses to start when the installed distributions differ from that lock.
+
+```sh
+python scripts/host_locks.py requirements databricks-apps \
+  --wheels "$APP_SOURCE/wheels" > "$APP_SOURCE/requirements.txt"
+```
+
 The App supplies Node.js for the bundled worker. [Databricks Apps environment](https://learn.microsoft.com/en-us/azure/databricks/dev-tools/databricks-apps/system-env)
 
 Copy the original `time-tracker.bab` into the app source directory. Build the

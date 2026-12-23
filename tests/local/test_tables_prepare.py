@@ -24,7 +24,7 @@ from table_deployment import (
 
 class Operator:
     def __init__(self, folder: Path, patch: pytest.MonkeyPatch, source: bytes | None):
-        patch.setattr(_deployment, "version", lambda _name: "0.1.0")
+        patch.setattr(_deployment, "installed", _deployment.locked)
         for name in ("BATTEN_PROVISION_DATABASE_URL", "BATTEN_PROVISION_USER"):
             patch.delenv(name, raising=False)
         self.release = folder / "release"

@@ -54,7 +54,7 @@ if __name__ == "__main__":
         yield Worker(), root
 
     with (
-        patch.object(_deployment, "version", lambda _name: "0.1.0"),
+        patch.object(_deployment, "installed", _deployment.locked),
         patch.object(_serving, "stage", stage),
     ):
         main(*sys.argv[1:7])

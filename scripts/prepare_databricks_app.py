@@ -323,7 +323,7 @@ def prepare(
                 ],
                 "identity": IDENTITY,
                 "limits": {"bytes": 1_048_576, "items": 1000, "depth": 32},
-                "cohort": installed_cohort(data.pin is not None, data.tables),
+                "cohort": installed_cohort(),
                 "bindings": [
                     {
                         "consumer": consumer,

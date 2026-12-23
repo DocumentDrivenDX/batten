@@ -113,7 +113,7 @@ def databricks(tmp_path: Path) -> Subject:
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     # This conformance fixture exercises identity against a synthetic deployment.
     monkeypatch.setattr(
         prepare_databricks_app,

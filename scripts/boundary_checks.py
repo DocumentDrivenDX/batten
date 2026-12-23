@@ -50,9 +50,9 @@ def edge(source: str, target: str, symbol: str) -> None:
             not in {
                 ("approval_desk.deployment", "importlib.metadata", "version"),
                 (
-                    "batten.hosting.databricks._deployment",
+                    "batten.hosting.databricks._lock",
                     "importlib.metadata",
-                    "version",
+                    "distributions",
                 ),
                 # The operator's `databricks` CLI for bundle deploys: an argument list, no
                 # shell, no application input in it (reviewed with the platform CLI).
@@ -173,6 +173,8 @@ WHOLE_ENVIRONMENT = {
     # own closed `NAMES` list from the task's parameters, once, before anything reads them.
     ("batten.hosting.databricks._job_settings", "os.environ"),
     ("skills.helix.scripts.check-comments", "os.environ"),
+    # ADR-023
+    ("scripts.host_locks", "os.environ"),
 }
 
 

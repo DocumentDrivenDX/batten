@@ -37,7 +37,7 @@ ENV = {
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     monkeypatch.setattr(
         "prepare_databricks_app.compile_install_statements",
         lambda _command: ["SELECT 1"],
@@ -97,11 +97,10 @@ def test_anything_else_is_refused(provider: str, settings: object) -> None:
         data_binding(provider, settings)
 
 
-def test_a_cohort_without_the_sdk_does_not_admit_lakebase(tmp_path: Path) -> None:
+def test_the_locked_cohort_carries_the_sdk_lakebase_needs(tmp_path: Path) -> None:
     deployment = admitted(tmp_path, DataBinding(PREPARED_LAKEBASE, PIN))
     assert deployment.data.pin == PIN
-    plain = _deployment.installed_cohort(False)
-    assert plain != _deployment.installed_cohort(True)
+    assert "databricks-sdk" in _deployment.locked().distributions
 
 
 def test_lakebase_connects_with_verify_full_and_a_fresh_password() -> None:

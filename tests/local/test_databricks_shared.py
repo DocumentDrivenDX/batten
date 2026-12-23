@@ -42,7 +42,7 @@ SHARED_JOBS = SimpleNamespace(jobs="jobs", stores=None, data=SHARED)
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 def test_the_field_is_exact_and_survives_the_round_trip() -> None:
