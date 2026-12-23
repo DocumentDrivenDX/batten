@@ -18,9 +18,11 @@ from batten.contracts._audit import (
     check_slots,
     correlated,
     outgoing_traceparent,
+    surfaced,
 )
 from batten.contracts._connection_routes import connection_routes_digest
 from batten.contracts._effects import EffectAuthority, outcome_of, recorded
+from batten.contracts._resource import RESOURCE_SLOTS, Resource, resource_id
 from batten.contracts._values import freeze_value, snapshot_transport
 
 
@@ -30,6 +32,10 @@ class Actor:
     session: str | None = field(default=None, repr=False)
     kind: Literal["person", "service", "batch"] = "person"
     delegation: str | None = field(default=None, repr=False)
+
+
+WORKSPACE_PERSON = "workspace-user:"
+INVITED_PERSON = "invited:"
 
 
 @dataclass(frozen=True)
@@ -46,9 +52,20 @@ class Operation:
     # (slot, input field) pairs copied to every audit frame and span of a call
     attributes: tuple[tuple[str, str], ...] = ()
     timeout_seconds: float | None = None  # capped by HostConfig.max_operation_seconds
+    resource: Resource | None = None  # what the caller must be entitled to
+    person_only: bool = False
 
     def __post_init__(self) -> None:
         check_slots(self.attributes)
+        if self.resource is not None and self.selection_kinds:
+            # A selection names records outside the inputs, where no check would see them.
+            raise ValueError("an operation with a resource takes no selection")
+        if self.person_only and self.selection_kinds:
+            raise ValueError("a person-only operation takes no selection")
+        if self.resource is not None and any(
+            name in RESOURCE_SLOTS for name, _ in self.attributes
+        ):
+            raise ValueError("an audit attribute has the name of a resource fact")
 
 
 @dataclass(frozen=True)
@@ -181,6 +198,7 @@ class OperationCall:
     confirmation: str | None = None
     issued_at: str | None = None  # UTC RFC 3339 `Z`, with a key; umf.actions.tx/2
     cursor: str | None = None  # continues a stepped set effect (umf.actions.sets/1)
+    presence: Mapping[str, object] | None = field(default=None, repr=False)
 
     def snapshot(self) -> OperationCall:
         """Own bounded JSON transport data before any asynchronous host gate."""
@@ -205,6 +223,20 @@ class SelectedRequestError(RuntimeError):
 
 class Identity(Protocol):
     async def check(self, actor: Actor, operation: str) -> bool: ...
+
+
+@runtime_checkable
+class StandingIdentity(Identity, Protocol):
+    """An identity service that can also say whether it still admits a person at all, whatever
+    they ask for. What outlives a request, such as an agent's turn, asks this again."""
+
+    async def still_admitted(self, actor: Actor) -> bool: ...
+
+
+class PresenceVerifier(Protocol):
+    """Admits a person-only call (CONTRACT-037): `None`, or the refusal code."""
+
+    async def verify(self, call: OperationCall) -> str | None: ...
 
 
 class Observations(Protocol):
@@ -257,6 +289,7 @@ class HostConfig:
         default_factory=lambda: dict[str, str]()
     )
     max_operation_seconds: float | None = None  # None: timeout_seconds is the ceiling
+    max_job_seconds: float | None = None  # None: a job gets what an ordinary call gets
 
     def __post_init__(self) -> None:
         values = dict(self.selected_capabilities)
@@ -275,6 +308,7 @@ class HostServices:
     execution: Execution
     ownership: str = "borrowed"
     monotonic: Callable[[], float] = field(default=time.monotonic, repr=False)
+    presence: PresenceVerifier | None = None
 
 
 @dataclass(frozen=True)
@@ -286,6 +320,8 @@ class ShutdownReport:
 
 __all__ = [
     "Actor",
+    "INVITED_PERSON",
+    "WORKSPACE_PERSON",
     "ArtifactRef",
     "AuditFacts",
     "EffectAuthority",
@@ -294,12 +330,15 @@ __all__ = [
     "HostConfig",
     "HostServices",
     "Identity",
+    "StandingIdentity",
     "Observations",
     "Operation",
     "OperationCall",
     "OperationOutcome",
     "PreparedSelectedExecution",
+    "PresenceVerifier",
     "RequestScopedSelectedExecution",
+    "Resource",
     "SelectedExecution",
     "SelectedKey",
     "SelectedCallSpec",
@@ -310,9 +349,11 @@ __all__ = [
     "call_facts",
     "connection_routes_digest",
     "correlated",
+    "surfaced",
     "outcome_of",
     "outgoing_traceparent",
     "recorded",
+    "resource_id",
     "Selection",
     "ShutdownReport",
 ]

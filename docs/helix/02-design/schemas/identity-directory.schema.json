@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "batten.directory.settings",
+  "title": "Identity directory requirement settings",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "read": {
+      "description": "What the application may show: `self` is the current person and their own groups, `people` other people, `groups` which groups exist, `members` who is in which group. None includes another.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "self",
+          "people",
+          "groups",
+          "members"
+        ]
+      }
+    }
+  },
+  "required": [
+    "read"
+  ]
+}

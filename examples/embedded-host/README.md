@@ -3,10 +3,14 @@
 [app.py](app.py) is an application with its own page and its own route. It opens a Batten host in
 its lifespan and mounts Batten's routes under `/api`. It shows the wiring and is not a finished
 application. It is tested on local PostgreSQL with fabricated headers
-(`tests/local/test_databricks_embedded.py`) and has not run as an App.
+(`tests/local/test_databricks_embedded.py`). It ran as an App on the
+dev workspace on 2026-12-15 with a stand-in worker, past one hour and through a restart.
 
-Every route needs a person signed in through Databricks, `/` included. Only `/healthz` answers
-without one.
+Every route needs a person signed in through Databricks, `/` included. The host answers `/healthz`
+without one, but the Databricks Apps proxy answers that path itself and never asks the host.
+
+`POST /submit` takes an optional `Idempotency-Key` header, a UUID. Send the same key when you repeat a
+request whose answer you lost, and the action is not run twice.
 
 ## Prepare it
 

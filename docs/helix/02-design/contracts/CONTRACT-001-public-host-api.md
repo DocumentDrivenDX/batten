@@ -56,6 +56,9 @@ not claims of delivered APIs.
 | `OperationCall` | Declared operation identity, validated input reference/value, verified actor reference, capability, confirmation reference | yes | No raw connection, host object, credential, or driver exception crosses the application boundary. Input/output validation uses the owning declared schema validator. |
 | `ShutdownReport` | `{state, retained_resources, outcomes}` | yes | State is `closed` only when owned cleanup has completed. Otherwise `draining` names safe resource IDs and the cleanup outcome. A timeout never claims completed shutdown. |
 
+In the code today, `Host.admit` returns a boolean and `Host.readiness()` returns the host
+lifecycle string; the richer `AdmissionOutcome` and `ReadinessReport` types remain proposed.
+
 Host lifecycle states are `new`, `starting`, `running`, `draining`, and `closed`.
 Invocation is admitted only in `running`. A closed host is not restarted; create
 a new instance. Shutdown deadlines come from resolved typed configuration, not
@@ -66,6 +69,9 @@ The provider interface is:
 - `prepare(declaration, context)` is asynchronous and returns a component handle,
   provided capability IDs/versions, dependency references, and readiness outcome.
 - `invoke(handle, call)` is asynchronous and returns the module-defined outcome.
+- `still_admitted(actor)` of an identity service is optional (`StandingIdentity`). It says whether the
+  service still admits the person at all. Work that outlives a request asks it through
+  `Host.still_admitted` (CONTRACT-033). It never grants an operation; `check` does.
 - `retire(handle, context)` is asynchronous and returns retired or a safe dependency/
   authority refusal; it does not imply deletion of durable data.
 - Required capabilities and component dependencies form an acyclic graph. Core
@@ -221,10 +227,15 @@ frame. What the host knows beyond those arguments travels in a context variable
   its slots: `{"audit": {"save": {"engagement": "engagement_id"}}}`. The manifest pins it like
   any other member, and every host that serves the release applies it, jobs included. Slots need
   no binding and no permission. An invalid slot or an undeclared action refuses the release.
-- *Attributes of an agent's model call.* A model call has no inputs to copy from, so the host
-  asks a function the operator supplies (`Attributes`, CONTRACT-033) for them.
+- *Attributes of an agent's frames.* An agent's turns, model calls, tool calls, approvals,
+  state changes and refusals have no inputs the host may copy, so it asks a function the operator
+  supplies (`Attributes`, CONTRACT-033), under the same slot rules. A request that names no
+  session, such as creating one, is not described. The frames of the operation a tool invokes
+  are the host's own and carry that operation's slots.
 - *Frame fields.* An audit frame carries `at_ns`, and `code`, `attributes`, `omitted`,
-  `trace_id` and `span_id` when known. A refused call has its `code` and a span. The
+  `trace_id`, `span_id`, `via` and `client` when known. `via` names the surface a call came
+  through (`mcp`, `tether`) and `client` the name an MCP client declared; both are facts the
+  surface sets with `batten.contracts.surfaced`, and `client` is never identity (CONTRACT-039). A refused call has its `code` and a span. The
   `started` frame is written before the span opens, so it has no `span_id`; `invocation`
   joins it to the rest.
 - *Incoming trace.* One valid version 00 W3C `traceparent` header on an admitted request
@@ -258,21 +269,20 @@ frame. What the host knows beyond those arguments travels in a context variable
   is limited to 10 frames a minute for the host, across all its routes; the tenth says `limit_reached`, and the next frame after
   the minute says how many were `suppressed`.
 - *Export.* Only the operator's environment turns on export
-  (`BATTEN_OTLP_ENDPOINT`, `BATTEN_OTLP_HEADERS`); an invalid value refuses the start.
-  The host sends OTLP/HTTP in its JSON encoding: audit frames as log records and spans as
-  spans. It sends only frames already written to the local log, so the local redaction
+  (`BATTEN_OTLP_ENDPOINT`, `BATTEN_OTLP_HEADERS`, `BATTEN_OTLP_PROTOCOL`); an invalid value
+  refuses the start. The host sends OTLP/HTTP in its JSON encoding, or OTLP/gRPC when the
+  protocol is `grpc`: audit frames as log records and spans as spans. It sends only frames already written to the local log, so the local redaction
   applies to both. The endpoint is HTTPS, or HTTP on loopback, and redirects are refused.
 - *Loss policy.* The local log is the required capture. Export is best effort and never
-  changes an outcome. Each signal has a queue of 2048 frames. Statuses 429, 502, 503 and 504
-  and network failures are retried with the same frames, so a collector may see a frame
+  changes an outcome. Each signal has a queue of 2048 frames. Statuses 429, 502, 503 and 504,
+  the gRPC codes OTLP calls retryable and network failures are retried with the same frames, so a collector may see a frame
   twice; any other failure drops the batch. The local log records when export starts
   failing, when it resumes and how many frames were lost. A batch still being sent when the
   host stops is stated as `in_flight`; if the send ends before the process does, one more
   line says how.
 
 Not built: `traceparent` on calls other than connections and model providers (SQL, storage,
-messages), attributes on an agent's frames other than its model calls, metrics, and the
-protobuf encoding.
+messages), metrics, and the protobuf encoding over HTTP.
 
 ### Replacements for development-host coupling
 
@@ -294,7 +304,7 @@ service inventory in `docs/services.json` records their providers.
 | Interface | Port | Promise |
 |-----------|------|---------|
 | `batten.data.relational/1` | `batten.tables.TablePort` via `TableExecution`, or scoped `batten.contracts.Execution` with the selected-execution interfaces for structured reads | Operations on an application's own records run for the calling `Actor`, and a mutation outcome is recoverable from its original invocation |
-| `batten.identity/1` | `batten.contracts.Identity`: `check(actor, operation)` | Each operation is allowed or refused for the calling `Actor` before it runs |
+| `batten.identity/1` | `batten.contracts.Identity`: `check(actor, operation)` | Each operation is allowed or refused for the calling `Actor` before it runs. An application that declares `operations: ["read"]` may also ask, from a job, whether a person is still admitted: `context.person(subject)` (CONTRACT-021 rule 5) |
 
 For prepared D1 operations, the host scope pins the portable application's source
 digest. The operator pins the read artifact separately and admits its write
@@ -302,6 +312,13 @@ companion against that artifact's digest and schema head. The provider accepts a
 verified person scope and binds the owner from that scope. Ordinary commands and
 selected reads use the same host admission, dispatch, and observation interfaces.
 Schema setup and migration run through the deployment-owned binding.
+
+**Person-only operations (built in portable `batten`; no shipped host wires them; CONTRACT-037).**
+After `Identity.check` allows a call to an operation declared `person_only`, in every phase, the
+gate also needs a passkey assertion made for that call: an undelegated person, no cursor or
+confirmation, and a verifier (`HostServices.presence`) that admits `OperationCall.presence` for the
+application, subject, session, operation and inputs. Otherwise the call is refused (`person_only`,
+`presence_unbound`, `presence_required`, `presence_invalid`) before any entitlement read.
 
 **Identity, proposed additions.** Version 1 may gain, without a major change, optional
 `Actor` claims for organisation groups and a provider that reads the identity a managed host
@@ -325,21 +342,146 @@ verification cache and `check` resolves roles from them, so no caller can supply
 - *Grant.* The approved environment's optional `groupRoles` lists `{group, roles}`, where
   `group` is the workspace group's SCIM id (stable under rename) and `roles` are roles the
   application declares. Members gain those roles in addition to their roster roles, so
-  per-operation checks are the existing `roles` authorizations. A group never admits
-  anyone: a person must still be an explicitly listed, bound user with a role.
+  per-operation checks are the existing `roles` authorizations. Without `admit` (below) a group
+  admits nobody: a person must still be an explicitly listed, bound user with a role.
 - *Freshness.* Groups are re-read with the verification, every `verification_ttl` (60 s) per
-  person; a grant is used only while its read is younger than that. A person removed from a
+  person; a grant is used only while its read is younger than that. A call or a turn that
+  outlives its read makes it again, while it still holds the person's token. A person removed from a
   group therefore loses the group's roles within 60 s of the workspace reporting the removal
   (any propagation delay inside the workspace is not measured), and sooner if their token
   stops verifying. The cache is keyed by token hash and a grant is stored only after the token
   is shown to belong to that person.
 - *Failure.* A `Me` read that fails, times out, exceeds 64 KiB or carries a malformed
-  `groups` list fails the verification (the 64 KiB cap, total read deadline and strict
+  `groups` list, or says the person is not active, fails the verification (the 64 KiB cap, total read deadline and strict
   parse apply to every `token`-mode deployment, not only those with `groupRoles`): the request is refused (`unverified`) and the
   person's group grant is dropped. A group id nobody maps grants nothing.
-- *Not built:* group-based admission (any member of a group), group names, claims on `Actor`
+- *Groups for the worker (built; SD-022 slice 1).* With `groupNames` in the approved
+  environment, the hosted worker's identity input carries `attributes.groups`: the SCIM id of
+  every group `Me` named, plus the `name` of each listed group (`[{group, name}]`) or, with
+  `"workspace"`, every display name that is printable, at most 256 bytes and not all digits,
+  sorted and without duplicates. A `name` matches `[a-z][a-z0-9_-]{0,63}`; ids and names are
+  each unique, and a malformed value or one without `token` verification refuses the start. A
+  person whose groups could not be read is refused, and more than 1,000 groups is a failed read.
+  A batch actor gets `[]`. The receipt identity appends the same list, so a retry with the same
+  key after any change of the list is `invocation_conflict`. Without `groupNames` the identity
+  input and the receipt are unchanged. The local host refuses a fixture actor whose `groups` and
+  `attributes.groups` differ. `groupNames` applies only to a prepared worker: a deployment
+  that serves UMF tables has no worker, and its tables never read the list, so it has no effect
+  on what they decide.
+- *Not built:* claims on `Actor`
   for other hosts, the local host and studio, Entra or account-level groups beyond what
   `Me` returns, per-group audit frames and an administrator view of effective roles.
+
+**Admission by group on Databricks (built; [SD-022](../solution-designs/SD-022-a-persons-groups-on-the-databricks-host.md) slice 2).** An entry of `groupRoles` may also say
+`"admit": true`. A person who is not on the roster is then admitted while the workspace's `Me`,
+asked with their own token, says they are in that group.
+
+1. Nothing is admitted by omission: without `admit` on an entry of the approved environment, a
+   person off the roster is refused as before, and `Me` is not asked. The roster may be empty only
+   where a group admits.
+2. The roster wins. A login or a workspace user id on it is never admitted by a group instead.
+   `Me` vouches for the user id and the email, not for the workspace part of the forwarded
+   `<user id>@<workspace id>`: where the roster has people, that part must be one of theirs, and
+   otherwise it is the proxy's, as the email header is.
+3. The person gets the roles their groups grant, subject `user:<email>`, and the key
+   `workspace-user:<workspace user id>`, which no roster entry may hold for somebody else.
+4. **The login is pinned** to the workspace user id in the stores schema (component `identity`), in
+   one statement that every instance shares. Another user id with that login is refused until an
+   operator releases the pin (`batten-databricks person-release`) or puts the new person on the
+   roster. The roster's own people are pinned at each start. The App's login cannot delete a pin.
+5. **One admission is one read of `Me`,** for 60 seconds. `check` reads again after that with the
+   token the request still holds; without a token or an answer the person is refused.
+6. Each admission writes the required row `identity:admitted`, with the person as the actor and
+   the ids of the admitting groups. If it cannot be written, they are refused. A refusal is the
+   one uniform `403`; its reason (`no_admitting_group`, `not_added`, `mismatch`, `pin_unavailable`,
+   `audit_unavailable`, `unverified`, `malformed`) goes to the audit record only.
+7. The start is refused without `token` verification, without `audit` and `identity` in the stores
+   binding (so the row of 6 outlives the App's own disk), and with `"admit"` other than `true`.
+8. **What outlives a request asks again** (SD-022 slice 3). An agent's turn asks
+   `still_admitted` at every gate (CONTRACT-033), and a session stream over HTTP at each event and
+   each 15-second heartbeat, so a quiet stream ends too. Each reads `Me` again when the last read
+   is older than 60 seconds, with the token the turn or the request still holds. A person who has
+   left the group, or whose token has gone, is refused, and the turn or the stream ends. A request
+   to the agent API refused this way after the gate let it in gets the same uniform `403` as
+   point 6, with the reason in the audit record only.
+9. Where the deployment serves UMF tables, a group admits only a person the operator has added with
+   `tables-migrate --add-person`, under the workspace user id the person signs in with. Anybody else
+   in an admitting group is refused with the uniform `403`: `not_added` when the login was not added,
+   `mismatch` when it was added with another user id. The host learns of a person added after its
+   start when it starts again. Nobody is created from group membership. On any path, a host does not
+   start when the roster gives a login the operator added another workspace user id.
+10. **A realtime channel asks again** (SD-022 slice 4). The route asks `still_admitted` when the
+   stream opens and at each recheck (CONTRACT-023), before the audience and the ledger, also for
+   a broker the operator supplies. It reads `Me` again when the last read is older than 60
+   seconds, with the token the request still holds. A person who has left the group, or whose
+   token has gone, gets the uniform `403` of point 6 at the open, and an open stream ends as
+   `revoked`. The audience `everyone` of the broker the host builds counts the roster and the
+   people a group admitted.
+
+**Admission by invitation on Databricks ([SD-034](../solution-designs/SD-034-people-admitted-by-invitation.md) slice 5a).** Where the release declares
+`invitations` (CONTRACT-035) and the approved environment allows them with `access.invitations`,
+a person whom neither the roster nor an admitting group admits is admitted while they hold a live
+admission by invitation.
+
+1. **The start is refused** when `access.invitations` is given and the release declares no
+   invitations, when `check_release` refuses the declaration, with UMF tables (SD-034 5.9),
+   without `audit` and `identity` in the stores binding, without the jobs service principal, and
+   where the release lists its jobs and `joined` is not one of them, and where the jobs service
+   principal holds none of the roles the `joined` action names.
+2. **The doors are asked in order:** the roster, the admitting groups, then invitations. An invited
+   person is who the forwarded headers say; their own token is never held for them and never
+   asked about, so they reach nothing that needs it. Their groups are none.
+3. **Joining.** `GET /_batten/join` and `/_batten/join.js` serve a page that loads no other script:
+   it reads the link token from the fragment, drops it from the address bar and posts it, with the
+   given fields, to `POST /_batten/join`. That post needs the App's host and origin as any other
+   does. With no fragment the page says to open the link in the email again. A refusal is the
+   uniform `403` with the reason in the audit record only.
+   - Before anything about the join is written, the host checks the link: a token or fields not
+     well formed, an id no invitation has and a wrong secret are all `invitation_unknown`. It then
+     reads the person's groups as at any other admission, with the token the request holds, unless
+     a read is less than a minute old. A member of an admitting group, like a roster person, is
+     refused `on_roster`; a read that fails refuses the join. These refusals, and `join_limited`
+     for a person past five joins a minute, are recorded as `identity:refused`, at most ten a
+     minute for each reason, so a stranger cannot fill the record.
+   - The join is one step of the store, under the required row `identity:admitted`, whose every
+     line names the invitation. Its first line is written before the store is asked; its last,
+     with the permanent id, role and scope or the reason, within the store's step, so an
+     admission whose last line cannot be written is not kept (`audit_unavailable`).
+4. **The admission is read again** at most once a minute. A read that fails refuses that person
+   only (`admitted_unavailable`); one that finds no live admission refuses them (`not_invited`).
+   The roles are those of every live admission and the key is the permanent id `invited:<32 hex>`.
+5. **`joined` runs as the jobs service principal** after each admission is first read, with the
+   permanent id, the role, the scope and the given fields, keyed by the invitation and the user id
+   so a second run replays the first. A run that fails is tried again at the next read, and the
+   host log says how it ended (its status and code, nothing about the person).
+6. `context.person` answers for an invited person seen in the last read, with the roles of their
+   admissions; anybody else off the roster is `not_known`. Their entitlements are decided under
+   their permanent id (CONTRACT-035). `context.invitations()` is bound with
+   the store in the stores schema and the host's entitlements; a job host binds it without a
+   caller, so a job may revoke, list and remove but not create.
+
+**Admission by invitation on the local host ([SD-034](../solution-designs/SD-034-people-admitted-by-invitation.md) slice 7).** Fixture outside
+people are entries of `LocalApplication.people` with `"outside": true` and an `email`; an entry
+that also names roles or operations, or that a group in `memberships` lists, refuses
+construction. They sign in to a local session like
+anybody, and every call they make is refused until the door shared with the Databricks host
+admits them.
+
+1. **Off by default.** Without `LocalApplication.invitations` every call of `context.invitations()`
+   is refused `not_enabled` and there is no join route. Giving it where the application declares no
+   `invitations` refuses construction, as do a declaration `check_release` refuses, grants that
+   name an undeclared operation or role, and a `job_subject` whose operations leave out `joined`.
+2. **Joining.** `GET <app>/_batten/join` and `<app>/_batten/join.js` serve the same page as on
+   Databricks; it posts to `POST <app>/api/_batten/join`, where the local session cookie is sent,
+   with the loopback, host and origin checks of every local request. The checks, the limits, the
+   record and the uniform `403` are those of the Databricks host. A person on the roster is refused
+   `on_roster`.
+3. **Holding.** An admitted outside person's roles are those of their live admissions, read again
+   at most once a minute, and their operations those `LocalApplication.invitations.grants` give
+   those roles. Their entitlements are decided under their permanent id (CONTRACT-035). They are
+   left out of the directory and of the realtime audiences.
+4. **`joined` runs as `job_subject`'s batch actor** after each admission is first read, as on
+   Databricks.
 
 A major version changes only for a breaking change; additive changes keep the same
 major. A provider lists the majors it supports in the inventory.

@@ -9,6 +9,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
+from uuid import uuid4
 
 from batten.hosting.databricks.embedded import EmbeddedHost
 from starlette.applications import Starlette
@@ -25,8 +26,10 @@ def create_app(batten: EmbeddedHost) -> Starlette:
         return HTMLResponse(f"<!doctype html><title>Example</title><p>{escape(person)}")
 
     async def submit(request: Request) -> Response:
-        """One of the application's own routes. Batten checks and records the call."""
-        result = await batten.invoke(request, "submit", {"note": "fabricated"})
+        """One of the application's own routes. Batten checks and records the call. An action
+        that changes data needs a key: the same key again returns the first result."""
+        key = request.headers.get("idempotency-key") or uuid4().hex
+        result = await batten.invoke(request, "submit", {"note": "fabricated"}, key=key)
         done = result.status == "succeeded"
         return JSONResponse({"status": result.status}, status_code=200 if done else 409)
 

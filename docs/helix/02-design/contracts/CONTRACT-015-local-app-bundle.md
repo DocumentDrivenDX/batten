@@ -59,6 +59,38 @@ requires a key. An unconfirmed mutation is uncertain and an unconfirmed read is
 unavailable. Hosts may reuse this adapter with any provider that implements the
 port and the table result envelope.
 
+### Authorization of table operations
+
+The manifest of a `batten.bundle/1` release may hold `authorization`, a map from a declared table
+operation to `{"kind": "roles", "roles": [...]}`. Only a caller who holds one of the roles passes. An
+operation with no entry is refused for everyone, and an absent or empty map allows nothing. A
+`policy` entry, an empty role list and an operation the model does not declare refuse the release.
+The map is in the manifest because the application's owner publishes that and the operator pins the
+bundle by digest: an operator cannot add a grant to a deployment.
+
+The Databricks hosts read it when they serve installed UMF tables (CONTRACT-001). They accept
+several tables and the kinds read, insert, update and delete. The local runner above does not read
+it and refuses a manifest that holds it.
+
+### An application's own operations
+
+Instead of `authorization`, the manifest of a `batten.bundle/1` release may hold `operations`
+([SD-012](../solution-designs/SD-012-application-operations-on-databricks.md)): a list of
+`{id, mutation, roles, timeout_seconds?, attributes?, resource?, job?}`, the operations that the application's
+own code answers. `roles` is required, and an empty list allows nobody. `job: true` lets the
+application's batch actor run the operation as a job function, if it also holds one of the roles; a
+job for any other operation is refused. The model's table commands
+are then not operations: a call that names one is refused as undeclared, even when the caller holds
+every role. Only the application's code reaches them, as the person who called, under UMF's row
+rules. A manifest with both members is refused. So is an id that starts with `tables.`, which is
+how the table port names its commands.
+
+With `operations`, the manifest may also hold `entitlements`, the settings of
+[CONTRACT-035](CONTRACT-035-resource-entitlements.md). An operation that names a `resource` needs
+them, and a kind's `resolve` is one of the operations. The host reads the rows from the installed
+tables as the application's batch role. The Databricks hosts read both members; the local runner
+above refuses them.
+
 ## Lifecycle and verification
 
 The optional local package supplies `batten run FILE`. Startup requires an
@@ -190,15 +222,17 @@ later); `--allow-ungated-network` is a local-development opt-in for Node 22.13 o
 without egress containment at the process boundary. A hook naming an operation the app
 does not declare refuses start. The host binds each declared storage resource to a local
 object store under the app's store (`storage/<resource>`), and secrets and connections
-from the operator's profile layers (`--profile`, repeatable; later wins). A resource name
-must be a valid storage resource name (never a path) and names may not differ only by
-case; both are checked before any directory is named. Any other declared capability
+from the operator's profile layers (`--profile`, repeatable; later wins). It fills a declared
+`directory` from the release's fixture actors (CONTRACT-036); TypeScript hooks cannot call it
+yet. A resource name must be a valid storage resource name (never a path) and names may not
+differ only by case; both are checked before any directory is named. Any other declared capability
 refuses start.
 
 `capabilities.json` may also hold `audit`, the attribute slots of each action (CONTRACT-001).
-It is not a capability and needs no binding. A deployed Databricks host refuses a release that
+It may also hold `entitlements` and `resources`, who may act on which record (CONTRACT-035). None
+of these is a capability or needs a binding. A deployed Databricks host refuses a release that
 carries hooks or capability settings, but it admits one whose `capabilities.json` holds only
-`audit`.
+these.
 
 Everything that can refuse the release (storage names, profile, hooks, composition) runs
 before the store is admitted to it: a refused release preserves the admitted digest,

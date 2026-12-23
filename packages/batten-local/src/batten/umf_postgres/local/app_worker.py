@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import shutil
 from collections.abc import Awaitable, Callable, Generator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -16,6 +15,7 @@ from typing import Any, cast
 import psycopg
 from batten.contracts import OperationCall, OperationOutcome
 from batten.messaging import Limits
+from batten.nodehook import locate
 from batten.umf_postgres.hosted import NotConnected
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -50,17 +50,18 @@ class AppWorkerPostgres(AdmittedPostgres):
     target = _emit.TARGET
 
     def __init__(
-        self, data: Path, command: PreparedCommand, worker: Path, source: Path
+        self,
+        data: Path,
+        command: PreparedCommand,
+        worker: Path,
+        source: Path,
+        *,
+        allow_ungated_network: bool = False,
     ) -> None:
         super().__init__(data, command)
         self.worker = worker
         self.source = source
-        node = shutil.which("node")
-        if node is None:
-            raise ValueError(
-                "a local Node executable is required for this prepared profile"
-            )
-        self.node = node
+        self.node = locate(None, allow_ungated_network=allow_ungated_network)
         # The use-time `messaging/stage/<resource>` check; None passes (no ledger bound).
         self.stage_gate: Callable[[str], Awaitable[str]] | None = None
         self.gate_timeout = 5.0
@@ -89,6 +90,7 @@ class AppWorkerPostgres(AdmittedPostgres):
             command.value.get("max_bytes_per_action", 1_048_576),
         )
         self.clock: Callable[[], datetime] | None = None  # tests; else the database's
+        self.queries = frozenset({"snapshot"})  # and the actions bound as reads
         self.message_limits: Limits | None = (
             None  # the host's bounds; else the defaults
         )
@@ -139,10 +141,10 @@ class AppWorkerPostgres(AdmittedPostgres):
     async def invoke(self, call: OperationCall) -> OperationOutcome:
         if not self._accepts(call):
             return OperationOutcome("denied", call.key or "", {}, "FORBIDDEN")
-        read = call.operation == "snapshot"
-        if not read and call.operation not in self.command.value["operations"]:
+        read, snapshot = call.operation in self.queries, call.operation == "snapshot"
+        if not snapshot and call.operation not in self.command.value["operations"]:
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
-        if read and (call.phase != "invoke" or call.inputs):
+        if read and (call.phase != "invoke" or (snapshot and call.inputs)):
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
         if not read and (not call.key or call.phase not in {"invoke", "observe"}):
             return OperationOutcome("invalid", call.key or "", {}, "invalid")
@@ -159,9 +161,7 @@ class AppWorkerPostgres(AdmittedPostgres):
         return call.actor.subject
 
     @contextmanager
-    def _session(
-        self, **options: Any
-    ) -> Generator[psycopg.Connection[Any], None, None]:
+    def session(self, **options: Any) -> Generator[psycopg.Connection[Any], None, None]:
         with psycopg.connect(self._uri, **options) as connection:
             yield connection
 
@@ -169,7 +169,7 @@ class AppWorkerPostgres(AdmittedPostgres):
         key = call.key or ""
         committing = False
         try:
-            with self._session(autocommit=True) as connection:
+            with self.session(autocommit=True) as connection:
                 if not read and call.phase != "observe":
                     # Before any snapshot exists: a SERIALIZABLE transaction that waits for
                     # this lock after its first query would work from a stale snapshot.
@@ -191,7 +191,7 @@ class AppWorkerPostgres(AdmittedPostgres):
                     if read:
                         reply = self._evaluate(connection, call)
                         if reply.effects or reply.messages:
-                            raise ValueError("snapshot returned a write")
+                            raise ValueError("a read returned a write")
                         found = result(key, reply.outcome, "snapshot")
                     else:
                         found = self._write(connection, call)
@@ -220,15 +220,15 @@ class AppWorkerPostgres(AdmittedPostgres):
         if dsn is None and not self._uri:
             raise ValueError("prune refused: a hosted store needs its owner's login")
         try:
-            return await settled(
-                lambda: prune_sync(
-                    dsn or self._uri,
-                    self.lock_wait_ms,
-                    lambda c: self._now(c) - self.retention,
-                )
-            )
+            return await self._prune(dsn or self._uri)
         except psycopg.Error as error:
             raise ValueError(f"prune refused: {type(error).__name__}") from None
+
+    async def _prune(self, dsn: str) -> int:
+        def cutoff(connection: psycopg.Connection[Any]) -> datetime:
+            return self._now(connection) - self.retention
+
+        return await settled(lambda: prune_sync(dsn, self.lock_wait_ms, cutoff))
 
     def _now(self, connection: psycopg.Connection[Any]) -> datetime:
         if self.clock is not None:
@@ -442,6 +442,12 @@ class AppWorkerPostgres(AdmittedPostgres):
             raise _Rejected("STORE_LIMIT_EXCEEDED", None, "effect") from None
         db.execute("SET LOCAL ROLE batten_guard_runner")
 
+    def _argv(self) -> list[str]:
+        reads = [f"--allow-fs-read={path}" for path in (self.worker, self.source)]
+        if any("," in read[len("--allow-fs-read=") :] for read in reads):
+            raise ValueError("prepared worker path contains a comma")
+        return [self.node.executable, "--permission", *reads, str(self.worker)]
+
     def _evaluate(
         self, connection: psycopg.Connection[Any], call: OperationCall
     ) -> Reply:
@@ -455,12 +461,13 @@ class AppWorkerPostgres(AdmittedPostgres):
             },
         )
         child = run(
-            [self.node, str(self.worker), str(self.source)],
+            [*self._argv(), str(self.source)],
             input=inputs,
             capture_output=True,
             check=True,
             timeout=20,
             env={},
+            cwd=self.worker.parent,
         )
         if len(child.stdout) > _snapshot.MAX_MESSAGE:
             raise ValueError("prepared worker result exceeds limit")
@@ -469,7 +476,7 @@ class AppWorkerPostgres(AdmittedPostgres):
             self.records,
             multi=self.multi,
             channels=self.channels,
-            snapshot=call.operation == "snapshot",
+            snapshot=call.operation in self.queries,
         )
 
     def _apply(

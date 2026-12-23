@@ -6,11 +6,15 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 import psycopg
+from batten.umf_postgres.hosted import connection_failure
 from psycopg import AsyncConnection, errors, sql
 
+from ._extensions import check_open_functions, install_extensions
 from ._model import (
     APPEND_ONLY_PRIVILEGES,
+    PLATFORM_TABLE,
     Component,
+    StoreUnavailable,
     check_component,
     check_schema,
     migration_digest,
@@ -29,7 +33,6 @@ FLAGS = (
     "rolreplication",
 )
 CREATE_FLAGS = "NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION"
-FALLBACK_EXTENSIONS = {"vector": "lakebase_vector"}
 
 
 async def migrate(
@@ -40,10 +43,16 @@ async def migrate(
     *,
     password: Callable[[], Awaitable[str]] | None = None,
     adopt_roles: bool = False,
+    private_extensions: bool = False,
+    platform_extensions: Sequence[str] = (),
 ) -> dict[str, int]:
     """Bring `schema` to the version of `components`. Returns the newest installed version
     of each component. Idempotent; two concurrent runs serialize on an advisory lock.
-    Refusals are `ValueError` naming a cause, never the connection string."""
+    `private_extensions` refuses an extension whose functions PUBLIC can execute and this
+    login cannot close; UMF tables need that. `platform_extensions` names the extensions whose
+    functions may stay open because the platform owns them; then nothing else may be open.
+    Refusals are `ValueError` naming a cause, never the connection string. A connection that
+    cannot be made is `StoreUnavailable` with a code."""
     check_schema(schema)
     for component in components:
         check_component(component)
@@ -52,11 +61,23 @@ async def migrate(
         for attempt in range(2):
             if password is not None:
                 kwargs["password"] = await password()
-            async with await AsyncConnection.connect(
-                admin_conninfo, autocommit=False, **kwargs
-            ) as conn:
+            try:
+                opened = await AsyncConnection.connect(
+                    admin_conninfo, autocommit=False, **kwargs
+                )
+            except psycopg.OperationalError as error:
+                raise StoreUnavailable(code=connection_failure(error)) from None
+            async with opened as conn:
                 try:
-                    return await _migrate(conn, schema, logins, components, adopt_roles)
+                    return await _migrate(
+                        conn,
+                        schema,
+                        logins,
+                        components,
+                        adopt_roles,
+                        private_extensions,
+                        platform_extensions,
+                    )
                 except errors.DuplicateObject:
                     # Another database of the cluster created a role at the same moment.
                     await conn.rollback()
@@ -74,6 +95,8 @@ async def _migrate(
     logins: Sequence[str],
     components: Sequence[Component],
     adopt_roles: bool,
+    private_extensions: bool,
+    platform_extensions: Sequence[str],
 ) -> dict[str, int]:
     owner, runtime = owner_role(schema), runtime_role(schema)
     ident = sql.Identifier
@@ -94,7 +117,13 @@ async def _migrate(
         )
     )
     await _schema(conn, schema, owner)
-    spaces = await _extensions(conn, schema, components)
+    spaces = await install_extensions(
+        conn,
+        schema,
+        components,
+        private=private_extensions,
+        platform=platform_extensions,
+    )
     await conn.execute(sql.SQL("SET LOCAL ROLE {}").format(ident(owner)))
     await conn.execute(
         sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(ident(schema), ident(runtime))
@@ -108,6 +137,7 @@ async def _migrate(
         )
     await conn.execute(sql.SQL("SET LOCAL ROLE {}").format(ident(owner)))
     await _bookkeeping(conn, schema, runtime)
+    await _record_platform(conn, schema, runtime, platform_extensions)
     installed = await _installed(conn, schema)
     result: dict[str, int] = {}
     for component in components:
@@ -124,6 +154,8 @@ async def _migrate(
             + [m.version for m in component.migrations],
             default=0,
         )
+    if platform_extensions:
+        await check_open_functions(conn, platform_extensions)
     await conn.commit()
     return result
 
@@ -161,54 +193,6 @@ async def _schema(conn: AsyncConnection[Any], schema: str, owner: str) -> None:
         raise ValueError("store schema has a different owner")
 
 
-async def _extensions(
-    conn: AsyncConnection[Any], schema: str, components: Sequence[Component]
-) -> dict[str, str]:
-    """Extensions are created by the provisioning identity, not the owner. Returns the
-    schema each lives in, for `{vector_schema}`."""
-    found: dict[str, str] = {}
-    for name in sorted({e for c in components for e in c.extensions}):
-        found[name] = await _extension(conn, schema, name)
-    return found
-
-
-async def _extension(conn: AsyncConnection[Any], schema: str, name: str) -> str:
-    where = (
-        "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n"
-        " ON n.oid = e.extnamespace WHERE e.extname = %s"
-    )
-    row = await (await conn.execute(where, (name,))).fetchone()
-    if row is None:
-        candidates = [
-            name,
-            *([FALLBACK_EXTENSIONS[name]] if name in FALLBACK_EXTENSIONS else []),
-        ]
-        for candidate in candidates:
-            try:
-                async with conn.transaction():
-                    await conn.execute(
-                        sql.SQL(
-                            "CREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA {}"
-                        ).format(sql.Identifier(candidate), sql.Identifier(schema))
-                    )
-            except (errors.FeatureNotSupported, errors.UndefinedFile):
-                continue
-            row = await (await conn.execute(where, (name,))).fetchone()
-            if row is None:
-                row = await (await conn.execute(where, (candidate,))).fetchone()
-            break
-    if row is None:
-        raise ValueError(f"store extension unavailable: {name}")
-    space: str = row[0]
-    runtime = runtime_role(schema)
-    await conn.execute(
-        sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
-            sql.Identifier(space), sql.Identifier(runtime)
-        )
-    )
-    return space
-
-
 async def _bookkeeping(conn: AsyncConnection[Any], schema: str, runtime: str) -> None:
     s = sql.Identifier(schema)
     await conn.execute(
@@ -239,6 +223,34 @@ async def _bookkeeping(conn: AsyncConnection[Any], schema: str, runtime: str) ->
         sql.SQL("GRANT SELECT ON {}.store_migrations TO {}").format(
             s, sql.Identifier(runtime)
         )
+    )
+
+
+async def _record_platform(
+    conn: AsyncConnection[Any], schema: str, runtime: str, names: Sequence[str]
+) -> None:
+    """Keep what this run's operator accepted, for the host to read at start."""
+    table = sql.Identifier(schema, PLATFORM_TABLE)
+    await conn.execute(
+        sql.SQL(
+            'CREATE TABLE IF NOT EXISTS {} (extension text COLLATE "C" PRIMARY KEY,'
+            " accepted_at timestamptz NOT NULL DEFAULT now(),"
+            " accepted_by text NOT NULL DEFAULT session_user)"
+        ).format(table)
+    )
+    await conn.execute(
+        sql.SQL("DELETE FROM {} WHERE extension <> ALL(%s)").format(table),
+        (list(names),),
+    )
+    for name in names:
+        await conn.execute(
+            sql.SQL(
+                "INSERT INTO {} (extension) VALUES (%s) ON CONFLICT DO NOTHING"
+            ).format(table),
+            (name,),
+        )
+    await conn.execute(
+        sql.SQL("GRANT SELECT ON {} TO {}").format(table, sql.Identifier(runtime))
     )
 
 

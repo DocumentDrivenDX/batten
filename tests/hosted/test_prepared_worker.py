@@ -52,7 +52,9 @@ def command() -> PreparedCommand:
     )
 
 
-def worker(tmp_path: Path, runtime: HostedConnection | None) -> HostedWorkerPostgres:
+def worker(
+    tmp_path: Path, runtime: HostedConnection | None, *, entitlements: bool = False
+) -> HostedWorkerPostgres:
     (tmp_path / "w.mjs").write_text("// not run")
     (tmp_path / "a.json").write_text("{}")
     manifest = command()
@@ -63,6 +65,7 @@ def worker(tmp_path: Path, runtime: HostedConnection | None) -> HostedWorkerPost
         runtime,
         PEOPLE,
         ddl=tuple(compile_install_statements(manifest)),
+        entitlements=entitlements,
     )
 
 
@@ -78,10 +81,13 @@ def memberships(fake: LakebaseFake, member: str) -> list[tuple[str, bool, bool]]
         rows = db.execute(
             "SELECT g.rolname, m.inherit_option, m.set_option FROM pg_auth_members m "
             "JOIN pg_roles g ON g.oid = m.roleid JOIN pg_roles r ON r.oid = m.member "
-            "WHERE r.rolname = %s AND g.rolname LIKE 'batten_guard%%'",
+            "WHERE r.rolname = %s AND g.rolname LIKE 'batten_guard%%' ORDER BY 1",
             (member,),
         ).fetchall()
     return [(a, b, c) for a, b, c in rows]
+
+
+SESSION_ROLES = [("batten_guard_runner", False, True)]
 
 
 def test_the_preflight_reports_codes_and_creates_nothing(
@@ -108,8 +114,26 @@ def test_provisioning_creates_the_roles_and_a_non_inheriting_membership(
         dsn = lakebase_fake.provisioning_dsn(name)
         provider = worker(tmp_path, runtime(lakebase_fake, name))
         provider.provision(dsn, APP, seed=False)
-        assert memberships(lakebase_fake, APP) == [("batten_guard_runner", False, True)]
+        assert memberships(lakebase_fake, APP) == SESSION_ROLES
         assert set(provider.check(dsn, APP)["guard_roles"].values()) == {"exact"}
+
+
+def test_only_a_release_with_entitlements_gets_the_batch_role(
+    lakebase_fake: LakebaseFake, tmp_path: Path
+) -> None:
+    with lakebase_fake.database() as name:
+        dsn = lakebase_fake.provisioning_dsn(name)
+        provider = worker(tmp_path, None, entitlements=True)
+        provider.provision(dsn, APP, seed=False)
+        assert memberships(lakebase_fake, APP) == [
+            ("batten_guard_batch", False, True),
+            *SESSION_ROLES,
+        ]
+        # A database holds one release, so a second run changes nothing.
+        with pytest.raises(psycopg.errors.DuplicateObject):
+            provider.provision(dsn, APP, seed=False)
+        with pytest.raises(psycopg.errors.DuplicateSchema):
+            provider.provision(dsn, APP, seed=False, adopt_roles=True)
 
 
 def test_adopted_roles_are_verified_not_created(
@@ -121,7 +145,7 @@ def test_adopted_roles_are_verified_not_created(
             for role in ("owner", "runner", "batch"):
                 db.execute(f"CREATE ROLE batten_guard_{role} NOLOGIN")
         worker(tmp_path, None).provision(dsn, APP, seed=False, adopt_roles=True)
-        assert memberships(lakebase_fake, APP) == [("batten_guard_runner", False, True)]
+        assert memberships(lakebase_fake, APP) == SESSION_ROLES
 
 
 def test_an_adopted_role_with_extra_attributes_is_refused(

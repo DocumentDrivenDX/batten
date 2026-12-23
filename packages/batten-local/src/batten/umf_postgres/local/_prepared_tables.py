@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from batten.umf_postgres.hosted_tables import META_SCHEMA, read_installation
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from .provision import provision_table_roles
+from .provision import act_as, provision_table_roles
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -46,6 +47,68 @@ else:
             raise ValueError(str(error)) from None
 
 
+# What an operator accepts of the platform. UMF changes these lists, and nothing else of an
+# installed configuration, with a migration that does only that.
+TOLERATED_LISTS = ("toleratedFunctions", "toleratedGrantees", "toleratedExtensions")
+
+
+def tolerated_change(
+    installed: dict[str, Any], configuration: dict[str, Any]
+) -> dict[str, dict[str, list[str]]]:
+    """The names a new configuration adds to and removes from each of the lists, without
+    the lists that stay. Any other difference is refused."""
+    before, after = (
+        {key: value for key, value in c.items() if key not in TOLERATED_LISTS}
+        for c in (installed, configuration)
+    )
+    if before != after:
+        raise ValueError(
+            "only the tolerated lists of the installed configuration can change"
+        )
+    changes = {}
+    for key in TOLERATED_LISTS:
+        old, new = installed.get(key, []), configuration.get(key, [])
+        if old != new:
+            changes[key] = {
+                "add": [name for name in new if name not in old],
+                "remove": [name for name in old if name not in new],
+            }
+    return changes
+
+
+def accepted_change(
+    installed: dict[str, Any], bundle: dict[str, Any]
+) -> dict[str, dict[str, list[str]]]:
+    """`tolerated_change` between two bundles, where a change of a list must be alone: the
+    operator approves either a model or what the platform may do, never both at once."""
+    changes = tolerated_change(installed["configuration"], bundle["configuration"])
+    if changes and bundle["sourceDigest"] != installed["sourceDigest"]:
+        raise ValueError(
+            "a migration changes the model or the tolerated lists, not both"
+        )
+    return changes
+
+
+def refuse_seed_sets(plans: list[dict[str, Any]], approved: str) -> None:
+    """UMF's prepared path runs no seed rows and says only that an effect is unsupported. Every
+    other fault of the artifact is left to UMF."""
+    for plan in plans:
+        seeds = plan["seedExecution"]
+        if plan["digest"] == approved and isinstance(seeds, dict):
+            raise ValueError(
+                f"the model has seed rows, which a prepared migration cannot install: "
+                f"{', '.join(seeds['sets'])}. Prepare it from a model without seed sets and "
+                "add the rows through the application's operations"
+            )
+
+
+def lock_tables(admin: Any) -> None:
+    """One change of the installed table set at a time, in this database: an install, an
+    upgrade or an added person. Each reads the installation row after it, in the same
+    transaction, so none writes back a row another has changed since."""
+    admin.execute("SELECT pg_catalog.pg_advisory_xact_lock(1952542053, 1)")
+
+
 def store(
     admin: Any,
     metadata: dict[str, Any],
@@ -72,11 +135,7 @@ def store(
     if login is None:
         return
     for role in person_roles:
-        admin.execute(
-            sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
-                sql.Identifier(role), sql.Identifier(login)
-            )
-        )
+        act_as(admin, role, login)
     admin.execute(
         sql.SQL("GRANT USAGE ON SCHEMA {} TO {}").format(
             sql.Identifier(META_SCHEMA), sql.Identifier(login)
@@ -140,8 +199,7 @@ def install(
         "adoptRoles": adopt_roles,
     }
     with admin.transaction():
-        # Serialize installation claims across schemas in this database.
-        admin.execute("SELECT pg_catalog.pg_advisory_xact_lock(1952542053, 1)")
+        lock_tables(admin)
         if replay_head is None:
             if admin.execute(
                 "SELECT pg_catalog.to_regclass('batten_tables.installation')"
@@ -215,6 +273,26 @@ def apply_as_owner(
     return result
 
 
+def describe_upgrade(
+    admin: Any, migration: bytes, *, artifact_digest: str
+) -> dict[str, Any]:
+    """What `apply_upgrade` would do with this artifact: the digest to approve, the head it
+    must follow and the names it adds to and removes from the tolerated lists. Changes
+    nothing, and does not check the database as the upgrade itself will."""
+    digest = json.loads(migration)["plans"][-1]["digest"]
+    selected = describe_prepared_table_migration(
+        migration, trusted_artifact_digest=artifact_digest, approved_digest=digest
+    )
+    installed = read_installation(admin)
+    if selected["fromBundleDigest"] != installed["bundle"]["bundleDigest"]:
+        raise ValueError("prepared table migration differs from the installed head")
+    return {
+        "digest": digest,
+        "head": installed["reference"]["headDigest"],
+        "tolerated": accepted_change(installed["bundle"], selected["bundle"]),
+    }
+
+
 def apply_upgrade(
     admin: Any,
     migration: bytes,
@@ -234,6 +312,7 @@ def apply_upgrade(
     bundle = selected["bundle"]
     configuration = check_binding(bundle, binding)
     with admin.transaction():
+        lock_tables(admin)
         installed = read_installation(admin)
         if installed.get("installationSettings", {}).get("runtimeRole", login) != login:
             raise ValueError("prepared table upgrade must retain the runtime role")
@@ -245,10 +324,10 @@ def apply_upgrade(
         if (
             expected_bundle != installed["bundle"]["bundleDigest"]
             or (installed_head != head and not replay)
-            or installed["bundle"]["configuration"] != configuration
             or (replay and installed["binding"] != binding)
         ):
             raise ValueError("prepared table migration differs from the installed head")
+        accepted_change(installed["bundle"], bundle)
         result = apply_as_owner(
             admin,
             configuration["ownerRole"],

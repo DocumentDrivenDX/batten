@@ -13,23 +13,19 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from batten.asgi import AppListing
-from batten.contracts import ArtifactRef, Operation, OperationCall
+from batten.contracts import ArtifactRef, OperationCall
 from batten.hosting.local import LocalApplication, LocalRuntime, LocalSettings
 
 from .deployment import load_deployment
 from .exposure import graphql_exposure
-from .operations import ApprovalOperations
+from .operations import DECLARED, ENTITLEMENTS, ApprovalOperations
 
 
 def application(model: Path, assets: Path) -> LocalApplication:
-    selection = {"list": ("connection",), "get": ("get_many",)}
-    operations = tuple(
-        Operation(name, name not in {"list", "get"}, selection.get(name, ()))
-        for name in ("list", "get", "submit", "edit", "decide")
-    )
     ordinary = [
         "list",
         "get",
+        "locate",
         "submit",
         "edit",
         "tables.list_requests",
@@ -62,7 +58,7 @@ def application(model: Path, assets: Path) -> LocalApplication:
         ArtifactRef("MA-001", digest.hexdigest()),
         model,
         assets,
-        operations,
+        DECLARED,
         people,
         {subject: "approval_" + subject for subject in people},
         {"reviewers": ["blake"]},
@@ -76,6 +72,7 @@ def application(model: Path, assets: Path) -> LocalApplication:
         },
         ApprovalOperations,
         graphql=graphql_exposure(),
+        entitlements=ENTITLEMENTS,
     )
 
 
