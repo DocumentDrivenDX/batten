@@ -312,7 +312,7 @@ needs the same secret as `BATTEN_DATABASE_URL`; installs and upgrades run as the
 **Two small batten faults it showed.** A standalone deployment of a shared installation was refused when the stores
 binding was its only capability, so the run declared an empty `messaging` list; that made it composed, and
 it then needed the `permissions` and `messaging` stores and a ledger key. A key that is not the installation's stops the start with an unhandled traceback
-where every other refusal prints one line. The first is fixed: the stores binding alone is enough.
+where every other refusal prints one line. Both are fixed: the stores binding alone is enough, and a key that is not the installation's stops the start with one line.
 
 Slices 1 to 6 meet section 1 for models without group rules. Slice 7 is needed only by an application
 whose rules name a group.

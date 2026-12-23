@@ -22,6 +22,7 @@ from batten.lakebase import LakebasePin
 from batten.permissions import PermissionsError
 from batten.tables.execution import TableExecution
 from batten.umf_postgres.hosted import HostedConnection
+from batten.umf_postgres.signing import encode
 from hosted_fixtures import lakebase_fake
 from job_process import decide
 from job_release import JobsApi, with_jobs
@@ -457,6 +458,29 @@ async def test_the_key_and_the_declaration_go_together(
         with pytest.raises(ValueError, match="can reach the identity keys"):
             async with running(app()):
                 pass
+
+
+async def test_a_key_that_is_not_the_installations_stops_the_start(
+    lakebase_fake: LakebaseFake,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    operator = SharedOperator(tmp_path / "operator", monkeypatch, capsys)
+    with operator_database(lakebase_fake, monkeypatch) as (name, _):
+        operator.install_shared(f"--identity-key-file={tmp_path / 'identity-key'}")
+        for other in (encode("other", os.urandom(32)), encode("k1", os.urandom(32))):
+            deployment, app = await started(
+                lakebase_fake, name, tmp_path / "d", other, True
+            )
+            provisioning = HostedConnection(lakebase_fake.provisioning_dsn(name))
+            await provision_stores(deployment, provisioning, [APP])
+            with pytest.raises(
+                ValueError, match="not one of the installation's"
+            ) as refused:
+                async with running(app()):
+                    pass
+            assert other.split(".")[1] not in str(refused.value)
 
 
 __all__ = ["cohort", "lakebase_fake"]
