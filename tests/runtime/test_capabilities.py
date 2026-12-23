@@ -96,7 +96,10 @@ async def test_closed_scope_is_refused_before_any_effect():
     with pytest.raises(EgressError, match="permission_denied"):
         await context.egress().connection("crm").request("GET", "/x")
     assert transport.calls == []
-    assert [frame[3] for frame in capture.frames] == ["permission_denied"]
+    assert [frame[3] for frame in capture.frames] == [
+        "permission_denied",
+        "GET permission_denied",
+    ]
 
 
 def test_admission_refuses_what_the_binding_cannot_satisfy():
@@ -118,3 +121,50 @@ async def test_no_declarations_means_nothing_is_reachable():
     with pytest.raises(EgressError, match="unknown_connection"):
         context.egress().connection("crm")
     assert parse_connections([]) == ()
+
+
+async def test_egress_audit_never_records_rejected_method_text():
+    from batten.capabilities._authority import EgressAudit
+
+    caps, _, capture, transport = build()
+    context = caps.context(scope())
+    with pytest.raises(EgressError, match="method_not_allowed"):
+        await context.egress().connection("crm").request("BAD /secret?tok=1\r\n", "/x")
+    assert transport.calls == []
+    assert capture.frames == [
+        ("alice", "egress:crm", "req-1", "- method_not_allowed", False)
+    ]
+    assert "BAD" not in repr(capture.frames) and "secret" not in repr(capture.frames)
+
+    direct_capture = Capture()
+    await EgressAudit(scope(), direct_capture).observe(
+        "crm", "BAD /secret\r\n", "method_not_allowed", 0
+    )
+    assert direct_capture.frames == [
+        ("alice", "egress:crm", "req-1", "- method_not_allowed", False)
+    ]
+
+
+async def test_secret_audit_records_undeclared_purpose_without_verbatim_text():
+    from batten.capabilities._authority import SecretsAuthority
+
+    caps, gate, capture, _ = build()
+    context = caps.context(scope())
+    with pytest.raises(SecretsError, match="unknown_secret_purpose"):
+        await context.secrets().resolve("other")
+    with pytest.raises(SecretsError, match="unknown_secret_purpose"):
+        await context.secrets().resolve("BAD /secret/value\r\n")
+    assert capture.frames == [
+        ("alice", "secret:other", "req-1", "unknown_secret_purpose", False),
+        ("alice", "secret:-", "req-1", "unknown_secret_purpose", False),
+    ]
+    assert "BAD" not in repr(capture.frames)
+    assert "secret/value" not in repr(capture.frames)
+
+    direct_capture = Capture()
+    await SecretsAuthority(gate, scope(), direct_capture).observe(
+        "BAD /secret\r\n", "unknown_secret_purpose"
+    )
+    assert direct_capture.frames == [
+        ("alice", "secret:-", "req-1", "unknown_secret_purpose", False)
+    ]

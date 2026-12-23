@@ -398,16 +398,18 @@ def test_job_command_runs_the_function_as_the_batch_identity_with_a_stable_key(
     ) -> Generator[tuple[Provider, Path], None, None]:
         yield provider, tmp_path
 
-    monkeypatch.setattr("batten.hosting.databricks.__main__.stage", fabricated_stage)
     monkeypatch.setattr(
-        "batten.hosting.databricks.__main__.connection_for",
+        "batten.hosting.databricks._job_command.stage", fabricated_stage
+    )
+    monkeypatch.setattr(
+        "batten.hosting.databricks._job_command.connection_for",
         lambda _binding: FabricatedConnection(),
     )
     monkeypatch.setenv("BATTEN_ENVIRONMENT_SHA256", approval)
     monkeypatch.setenv("BATTEN_POSTGRES_RESOURCE", "postgres:example/app")
     monkeypatch.setenv("BATTEN_AUDIT_DIRECTORY", str(tmp_path / "audit"))
     monkeypatch.setattr(
-        "batten.hosting.databricks.__main__.workspace_user", lambda: SP_ID
+        "batten.hosting.databricks._job_command.workspace_user", lambda: SP_ID
     )
     argv = [
         str(archive),

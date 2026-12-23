@@ -16,31 +16,39 @@ from uuid import NAMESPACE_URL, uuid5
 import httpx2 as httpx
 import psycopg
 import pytest
+from batten.contracts import OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import create_app
+from batten.hosting.databricks._capabilities import DatabricksBindings
 from batten.hosting.databricks._deployment import Deployment
 from batten.hosting.databricks._relational import HOSTED, DataBinding
+from batten.hosting.databricks._server import serve
 from batten.hosting.databricks._stores import COMPONENTS, provision_stores
 from batten.hosting.databricks.embedded import EmbeddedHost
+from batten.hosting.databricks.identity import TokenVerifier
 from batten.lakebase import LakebasePin
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.local.tables import install_tables
 from hosted_fixtures import lakebase_fake
-from lakebase_fake import APP, ENDPOINT, LakebaseFake
+from lakebase_fake import APP, ENDPOINT, LakebaseFake, free_port
 from pgsupport import q
+from refusals import said_nothing_native
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from table_deployment import (
     ANA,
+    AUTHORIZATION,
     BEN,
     CAM,
+    CONFIGURATION,
     MEMBERSHIPS,
     MODEL,
     ORIGIN,
     PEOPLE,
     headers,
+    roles,
     table_deployment,
 )
 
@@ -48,14 +56,6 @@ pytestmark = pytest.mark.integration
 
 LIMIT = 2
 KEY = b"k" * 32
-CONFIGURATION = {
-    "module": "approval",
-    "schema": "approval_app",
-    "ownerRole": "approval_owner",
-    "personRole": "approval_person",
-    "batchRole": "approval_batch",
-    "groupRoles": {"reviewers": "approval_reviewers"},
-}
 # Every component but pgvector's, which `test_extension_functions.py` covers.
 STORES = {
     "schema": "batten_store",
@@ -78,14 +78,26 @@ def install(fake: LakebaseFake, database: str, model: Path = MODEL) -> None:
 class Place:
     """One database with the three schemas, and the deployment that serves it."""
 
-    def __init__(self, fake: LakebaseFake, database: str, path: Path, mode: str):
+    def __init__(
+        self,
+        fake: LakebaseFake,
+        database: str,
+        path: Path,
+        mode: str,
+        bindings: DatabricksBindings | None = None,
+        verifier: TokenVerifier | None = None,
+        **declared: Any,
+    ):
+        self.bindings, self.verifier = bindings, verifier
         self.fake, self.database, self.path = fake, database, path
         pin = LakebasePin(fake.host, database, ENDPOINT)
+        given: dict[str, Any] = {"stores": {"stores": STORES, "messaging": []}}
+        given.update(declared)
         self.deployment: Deployment = table_deployment(
             path / "deployment",
             DataBinding(HOSTED, pin),
             mode=mode,
-            stores={"stores": STORES, "messaging": []},
+            **given,
         )[0]
 
     async def provision(self) -> None:
@@ -104,9 +116,10 @@ class Place:
     def app(self) -> Starlette:
         settings: dict[str, Any] = {
             "audit": self.path / "audit",
-            "verifier": None,
+            "verifier": self.verifier,
             "ledger_key": KEY,
             "host_material": os.urandom(64),
+            "bindings": self.bindings,
         }
         if self.deployment.mode == "standalone":
             return create_app(
@@ -282,7 +295,7 @@ async def test_table_calls_stay_inside_the_connection_budget(place: Place) -> No
 
 
 async def refusal(app: Starlette) -> str:
-    with pytest.raises((ValueError, psycopg.Error)) as refused:
+    with pytest.raises(ValueError) as refused:
         async with running(app):
             pytest.fail("the host started")
     return str(refused.value)
@@ -294,12 +307,98 @@ async def test_the_host_never_installs_or_accepts_another_model(
     with lakebase_fake.database() as database:
         place = Place(lakebase_fake, database, tmp_path, "standalone")
         await place.provision()
-        assert "batten_tables" in await refusal(place.app())
+        assert "tables are not installed" in await refusal(place.app())
         install(lakebase_fake, database)
         place.deployment = replace(
             place.deployment, source=place.deployment.source + b"\n"
         )
         assert "installed model differs" in await refusal(place.app())
+
+
+@pytest.mark.parametrize("mode", ["standalone", "embedded"])
+@pytest.mark.parametrize(
+    ("broken", "said"),
+    [
+        (None, "tables are not installed; run tables-migrate --install"),
+        (
+            "ALTER TABLE batten_tables.installation RENAME COLUMN metadata TO fabricated",
+            "tables_start_refused (SQLSTATE 42703)",
+        ),
+        (
+            "REVOKE USAGE ON SCHEMA batten_tables FROM PUBLIC, batten_app_login",
+            "tables_start_refused (SQLSTATE 42501)",
+        ),
+    ],
+)
+def test_a_failed_start_logs_a_code_and_not_the_servers_text(
+    mode: str,
+    broken: str | None,
+    said: str,
+    lakebase_fake: LakebaseFake,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with lakebase_fake.database() as database:
+        place = Place(lakebase_fake, database, tmp_path, mode)
+        asyncio.run(place.provision())
+        if broken is not None:
+            install(lakebase_fake, database)
+            place.sql(f"SELECT 1; {broken}")
+        with pytest.raises(SystemExit) as left:
+            serve(place.app(), free_port())
+    assert left.value.code == 3
+    printed = capsys.readouterr()
+    shown = caplog.text + printed.err + printed.out
+    assert said in shown
+    for text in ("psycopg", "LINE 1", "does not exist", "permission denied"):
+        assert text not in shown
+    said_nothing_native(lakebase_fake, shown)
+
+
+@pytest.mark.parametrize("mode", ["standalone", "embedded"])
+async def test_a_denied_snapshot_never_reaches_its_hook(
+    mode: str, lakebase_fake: LakebaseFake, tmp_path: Path
+) -> None:
+    """A table command may be called `snapshot`; it then needs its grant like any other."""
+    called: list[str] = []
+
+    async def hook(
+        call: OperationCall, _context: object, _proceed: object
+    ) -> OperationOutcome:
+        called.append(call.actor.subject)
+        return OperationOutcome("succeeded", "", {"answered_by": "hook"})
+
+    model = tmp_path / "model.umf.json"
+    model.write_bytes(MODEL.read_bytes().replace(b'"edit_request"', b'"snapshot"'))
+    with lakebase_fake.database() as database:
+        place = Place(
+            lakebase_fake,
+            database,
+            tmp_path,
+            mode,
+            DatabricksBindings(hooks={"snapshot": hook}),
+            source=model.read_bytes(),
+            authorization={**AUTHORIZATION, "snapshot": roles("reviewer")},
+            stores={"stores": STORES, "messaging": [], "hooks": ["snapshot"]},
+        )
+        await place.provision()
+        install(lakebase_fake, database, model)
+        async with running(place.app()) as client:
+            refused = await post(client, ANA, "snapshot", "s1", id="x", title="x")
+            assert (refused.status_code, refused.json()["code"]) == (403, "denied")
+            assert called == []
+            done = await post(client, BEN, "snapshot", "s2", id="x", title="x")
+            assert done.json()["result"] == {"answered_by": "hook"}, done.text
+        assert called == [BEN]
+        assert place.sql(
+            "SELECT operation, status FROM batten_store.audit_events"
+            " WHERE operation = 'snapshot' ORDER BY seq"
+        ) == [
+            ("snapshot", "denied"),
+            ("snapshot", "started"),
+            ("snapshot", "succeeded"),
+        ]
 
 
 async def test_a_person_without_a_database_role_is_not_served(place: Place) -> None:

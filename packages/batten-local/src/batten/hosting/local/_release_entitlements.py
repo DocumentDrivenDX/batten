@@ -29,7 +29,7 @@ class ReleaseEntitlements:
         return cls(
             None if settings is None else parse_entitlements(settings),
             {
-                name: _resource(value)
+                name: parse_resource(value)
                 for name, value in cast(dict[str, object], resources).items()
             },
         )
@@ -52,12 +52,26 @@ class ReleaseEntitlements:
         )
 
 
-def _resource(value: object) -> Resource:
+def parse_resource(value: object) -> Resource:
     if not isinstance(value, dict) or set(value) != {"kind", "input", "action"}:
-        raise ValueError("capabilities.json declares invalid resources")
+        raise ValueError("the release declares invalid resources")
     return Resource(**cast(dict[str, str], value))
 
 
 def fixture_groups(actors: Mapping[str, Mapping[str, Any]], actor: Actor) -> list[str]:
     """The groups a local fixture actor is declared with, none when it names none."""
     return list(actors[actor.subject].get("groups", ()))
+
+
+def check_fixture_groups(actors: Mapping[str, Mapping[str, Any]]) -> None:
+    """Entitlements and the directory read an actor's `groups`, and the worker's rules its
+    `attributes.groups`. An actor that declares both must declare the same groups, so that a
+    local test cannot pass on a disagreement (SD-022, 3.2)."""
+    for actor in actors.values():
+        attributes = actor.get("attributes")
+        if "groups" not in actor or not isinstance(attributes, Mapping):
+            continue
+        if "groups" in attributes and sorted(set(attributes["groups"])) != sorted(
+            set(actor["groups"])
+        ):
+            raise ValueError("a fixture actor's groups and attributes.groups differ")

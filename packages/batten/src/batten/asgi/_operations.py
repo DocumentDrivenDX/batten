@@ -108,10 +108,12 @@ def _operation_call(
     confirmation = value.get("confirmation")
     issued_at = value.get("issued_at")
     cursor = value.get("cursor")
+    presence = value.get("presence")
     if (
         not isinstance(inputs, dict)
         or value.keys()
-        - {"inputs", "key", "phase", "confirmation", "issued_at", "cursor"}
+        - {"inputs", "key", "phase", "confirmation", "issued_at", "cursor", "presence"}
+        or not (presence is None or isinstance(presence, dict))
         or not (issued_at is None or isinstance(issued_at, str))
         or not (cursor is None or isinstance(cursor, str))
         or (key is not None and not isinstance(key, str))
@@ -133,4 +135,5 @@ def _operation_call(
         confirmation=cast(str | None, confirmation),
         issued_at=issued_at,
         cursor=cursor,
+        presence=cast(dict[str, object] | None, presence),
     )
