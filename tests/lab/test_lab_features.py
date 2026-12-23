@@ -1,7 +1,3 @@
-"""Every provider feature, used directly through the context a host builds for a scope.
-No hooks and no application code: the declaration admitted, the operator's local
-providers bound, and each capability called the way an application would call it."""
-
 import hashlib
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -31,11 +27,8 @@ from batten.storage import for_resource as storage_for
 from batten.vector import Item, collection
 from conftest import OPERATOR, SETTINGS, Capture, Gate, Lab
 
-# `lab.capture.frames` holds (subject, operation, status) for every audited call.
-
 
 def audited(lab: Lab, operation: str) -> bool:
-    """The call was audited, and succeeded (some statuses add counts: `ok in=3 out=2`)."""
     return any(
         op == operation and status.startswith(("ok", "resolved"))
         for _, op, status in lab.capture.frames
@@ -116,9 +109,8 @@ async def test_a_notification_renders_the_template_and_sends_once(lab: Lab):
     indirect=True,
 )
 async def test_a_notification_is_sent_once_across_two_hosts(bindings):
-    """Two hosts that share a ledger and a provider send one message for one key."""
     first = bindings["notify"]
-    second = replace(first)  # a second binding value over the same ledger and backend
+    second = replace(first)
     hosts = []
     for notify in (first, second):
         caps = HostCapabilities(
@@ -142,9 +134,7 @@ async def test_a_notification_stops_at_the_operator_ceiling(lab: Lab):
     mail = channel(lab.context, "mail")
     for key in ("a", "b"):
         await mail.send("sam", "welcome", values, key=key)
-    with pytest.raises(
-        NotifyError, match="backpressure"
-    ):  # per_recipient=2 in the lab binding
+    with pytest.raises(NotifyError, match="backpressure"):
         await mail.send("sam", "welcome", values, key="c")
     assert len(lab.outbox.messages) == 2
     assert lab.capture.frames[-1][2] == "backpressure"
@@ -284,7 +274,7 @@ async def test_platform_assets_resolve_to_what_the_deployment_made(
     assert client.requirements() == ("customer-table", "review-table")
     found = await client.resolve("review-table")
     assert found is not None and found.access == ("read", "write")
-    if platform_host == "databricks":  # the handle is opaque: no workspace name in it
+    if platform_host == "databricks":
         assert "review_table" not in found.ref and "lab" not in found.ref.split("-")
     assert audited(lab, "platform:resolve:review-table")
 
@@ -371,7 +361,6 @@ async def test_storage_lists_shallow_and_recursive_with_a_cursor(lab: Lab):
     store = attachments(lab)
     for key in ("a.txt", "b.txt", "c.txt", "d/e.txt", "d/f/g.txt"):
         await store.write(key, b"x")
-    # Drain each walk: an undrained cursor is a pre-existing local provider hazard (note).
     shallow, cursor = [], None
     while True:
         part = await store.list(cursor=cursor, limit=2)
@@ -423,7 +412,6 @@ async def test_storage_refuses_what_the_application_did_not_declare(lab: Lab):
     assert unknown.value.code == "denied"
     store = attachments(lab)
     first = await store.write(FAB["key"], b"x")
-    # `resumable_upload` was not requested, so a durable-resume claim is refused or ignored.
     session = await store.begin_upload("pending.bin")
     assert session.state == "open"
     assert first.info.version

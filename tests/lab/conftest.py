@@ -1,6 +1,3 @@
-"""The operator's side of the lab: local providers and fakes of the outside world, built
-from `capability-lab.operator.json`. Nothing here is application code."""
-
 import hashlib
 import json
 from collections.abc import AsyncIterator
@@ -107,8 +104,6 @@ class Source:
 
 
 class Transport:
-    """A fake of the outside world: every request succeeds and is recorded."""
-
     def __init__(self):
         self.calls = []
 
@@ -123,8 +118,6 @@ class Model:
 
 
 class Sandbox:
-    """Stands in for a browser provider; no real provider exists yet."""
-
     def __init__(self):
         self.jobs = []
 
@@ -142,8 +135,6 @@ class Tokens:
 
 
 class BatchPort:
-    """Stands in for a table provider opened with the lab's batch commands."""
-
     operations = frozenset({"put_reader", "list_readers"})
 
     async def execute(self, operation, inputs, *, key, mutation, cursor=None):
@@ -176,8 +167,6 @@ class Result:
 
 
 class Session:
-    """A fake Arras session that answers and records."""
-
     def __init__(self):
         self.seen = []
 
@@ -191,8 +180,6 @@ class Session:
 
 
 async def platform(tmp_path: Path, host: str = "local") -> PlatformBindingConfig:
-    """Deploy the lab's managed package with the local files provider (or, for `databricks`,
-    the bundle provider over a fake workspace), then bind the receipt."""
     if host == "databricks":
         return await databricks_platform(
             {
@@ -231,12 +218,10 @@ async def platform(tmp_path: Path, host: str = "local") -> PlatformBindingConfig
 
 @pytest.fixture
 def platform_host(request: pytest.FixtureRequest) -> str:
-    """`local` or `databricks`: the provider the lab's platform assets run on."""
     return str(getattr(request, "param", "local"))
 
 
 def settings_for(host: str) -> dict:
-    """The lab's settings; on `databricks` only the platform manifest differs."""
     if host == "local":
         return SETTINGS
     return {**SETTINGS, "platform_assets": OPERATOR["platform_databricks"]["manifest"]}
@@ -244,7 +229,6 @@ def settings_for(host: str) -> dict:
 
 @pytest.fixture
 def realtime_relay(request: pytest.FixtureRequest) -> str:
-    """`none` (one process) or `memory-bus` (the broker is one of several on a shared bus)."""
     return str(getattr(request, "param", "none"))
 
 
@@ -252,7 +236,6 @@ def realtime_relay(request: pytest.FixtureRequest) -> str:
 async def bus(
     request: pytest.FixtureRequest, realtime_relay: str
 ) -> AsyncIterator[MemoryRelayBus | PgRelayBus | None]:
-    """The shared bus for `memory-bus`, or one PostgreSQL database for `postgres-bus`."""
     if realtime_relay == "postgres-bus":
         shared = PgRelayBus(request.getfixturevalue("store_database"), clock, True)
         yield shared
@@ -263,13 +246,11 @@ async def bus(
 
 @pytest.fixture
 def send_ledger_kind(request: pytest.FixtureRequest) -> str:
-    """`memory` or `postgres`: the send ledger behind the lab's notification channel."""
     return str(getattr(request, "param", "memory"))
 
 
 @pytest.fixture
 def ontology_kind(request: pytest.FixtureRequest) -> str:
-    """`session` (in-process Arras) or `http` (an Arras host over the egress transport)."""
     return str(getattr(request, "param", "session"))
 
 
@@ -301,19 +282,15 @@ async def send_ledger(
     await source.aclose()
 
 
-# Every provider the lab's declared storage is run against; the declaration never changes.
 STORAGE_KINDS = ["local", "volumes-fake"]
 
 
 async def storage_provider(kind: str, tmp_path: Path) -> StorageProvider:
-    """A storage provider for one kind, built from the operator's limits and not yet prepared."""
     limits = StorageLimits(**OPERATOR["storage"]["limits"])
     if kind == "local":
         await initialize(tmp_path / "objects")
         return create_store(tmp_path / "objects", limits)
     if kind == "volumes-fake":
-        # Built exactly as the Databricks host builds it, on the fake Files API. The three
-        # conditional-write features are assumed here; only a workspace run can claim them.
         return create_provider(
             AppSource(FakeFilesApi()),
             "/Volumes/fabricated/lab/objects/lab",
@@ -332,7 +309,6 @@ async def storage_provider(kind: str, tmp_path: Path) -> StorageProvider:
     params=["sqlite", pytest.param("postgres", marks=pytest.mark.integration)]
 )
 def stores(request: pytest.FixtureRequest) -> StoreFamily | None:
-    """The PostgreSQL store family the lab's stateful stores run on, or None for SQLite."""
     if request.param == "sqlite":
         return None
     family: StoreFamily = request.getfixturevalue("store_family")
@@ -349,7 +325,6 @@ async def bindings(
     platform_host: str,
     ontology_kind: str,
 ):
-    """Every provider the lab needs, keyed by `HostCapabilities` argument."""
     provider = await storage_provider(request.param, tmp_path)
     await provider.prepare()
     try:
@@ -457,8 +432,6 @@ async def bindings_for(
 
 @dataclass
 class Lab:
-    """The whole lab, admitted, as one person's invocation sees it."""
-
     context: InvocationContext
     capture: Capture
     transport: Transport

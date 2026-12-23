@@ -1,8 +1,3 @@
-"""The lab's browser test against the Chromium provider as the Databricks host builds it
-(`browser_binding`: scrubbed child, host hardening, audited alerts). Nightly: needs a
-`chrome-headless-shell` binary and the `openssl` command. This is the local-machine tier of
-the Databricks qualification; the workspace run is `scripts/probes/browser_probe.py`."""
-
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 

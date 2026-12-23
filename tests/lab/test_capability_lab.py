@@ -1,6 +1,3 @@
-"""The capability lab declares every capability setting and asks for every kind of
-permission. It is pure declaration: no application code, hooks or credentials."""
-
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,7 +24,6 @@ ROOT = Path(__file__).resolve().parents[2]
 LAB = ROOT / "examples/capability-lab/capability-lab.settings.json"
 SETTINGS = json.loads(LAB.read_text())["settings"]
 SHA = "a" * 64
-# Declarations that name another declaration need it present to parse.
 NEEDS = {"connections": ["secrets"], "agents": ["model"]}
 FAMILIES = {
     "egress/host",
