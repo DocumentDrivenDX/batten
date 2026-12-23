@@ -39,7 +39,7 @@ def create_app(batten: EmbeddedHost) -> Starlette:
         lifespan=lifespan,
         routes=[Route("/", page), Mount("/api", app=batten.api)],
     )
-    app.add_middleware(batten.gate)  # last, so that it runs first
+    app.add_middleware(batten.gate)
     return app
 
 
