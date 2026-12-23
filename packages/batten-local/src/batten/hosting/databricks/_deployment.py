@@ -410,9 +410,6 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     if admitting:
         check_admission(stores, release.command is not None or data.tables)
     _stores_binding.check_shared_stores(data.shared, stores)
-    invited = invitations_plan(
-        settings, env["access"], release, stores, data.per_person, plan is not None
-    )
     return Deployment(
         release.artifact,
         release.command,
@@ -438,7 +435,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         release.entitlements,
         companions,
         group_names(env),
-        invited,
+        invitations_plan(
+            settings, env["access"], release, stores, data.per_person, plan is not None
+        ),
         _declared.declared_wheels(app.get("wheels")),
         _declared.declared_install(app.get("install"), directory),
         check_authors(env["authors"]),
