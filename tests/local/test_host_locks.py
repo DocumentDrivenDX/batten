@@ -276,7 +276,7 @@ def test_a_module_that_shadows_a_locked_distribution_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real = site(tmp_path / "site", "shadowme")
-    dist = next(importlib.metadata.distributions(path=[str(real)]))
+    dist = next(iter(importlib.metadata.distributions(path=[str(real)])))
     early = tmp_path / "early"
     early.mkdir()
     (early / "shadowme.py").write_text("")
@@ -293,7 +293,7 @@ def test_a_package_that_shadows_a_locked_distribution_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real = site(tmp_path / "site", "shadowpkg")
-    dist = next(importlib.metadata.distributions(path=[str(real)]))
+    dist = next(iter(importlib.metadata.distributions(path=[str(real)])))
     site(tmp_path / "cwd", "shadowpkg")
     monkeypatch.syspath_prepend(str(real))
     monkeypatch.syspath_prepend(str(tmp_path / "cwd"))
@@ -412,7 +412,7 @@ def test_a_file_in_site_packages_that_no_distribution_lists_is_refused(
 def test_a_distribution_without_a_record_is_refused(env: tuple[Path, Path]) -> None:
     _, home = env
     (home / "ownedpkg-1.0.dist-info" / "RECORD").unlink()
-    dist = next(importlib.metadata.distributions(path=[str(home)]))
+    dist = next(iter(importlib.metadata.distributions(path=[str(home)])))
     assert _lock.shadowed("ownedpkg", dist) == [
         "ownedpkg has no RECORD, so its modules cannot be checked"
     ]
@@ -425,7 +425,7 @@ def test_a_module_that_cannot_be_located_is_refused(
         raise ValueError("no spec")
 
     monkeypatch.setattr(_lock, "find_spec", broken)
-    dist = next(importlib.metadata.distributions(path=[str(env[1])]))
+    dist = next(iter(importlib.metadata.distributions(path=[str(env[1])])))
     assert _lock.shadowed("ownedpkg", dist) == [
         "ownedpkg of ownedpkg cannot be located: no spec"
     ]
