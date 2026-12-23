@@ -232,8 +232,16 @@ frame. What the host knows beyond those arguments travels in a context variable
   supplies (`Attributes`, CONTRACT-033), under the same slot rules. A request that names no
   session, such as creating one, is not described. The frames of the operation a tool invokes
   are the host's own and carry that operation's slots.
+- *Signed subject.* On a table installation of UMF's shared person role (SD-035), the host
+  adds the attribute `subject` to the frames of each table call: the permanent id it signed the
+  call for (`workspace-user:<id>`, `invited:<32 hex>` or, on the local host only,
+  `local:<32 hex>`, or `application` for batch work). The
+  frame's `actor` is unchanged. A per-person installation adds no such attribute. A declared
+  slot named `subject` is replaced by it.
 - *Frame fields.* An audit frame carries `at_ns`, and `code`, `attributes`, `omitted`,
-  `trace_id` and `span_id` when known. A refused call has its `code` and a span. The
+  `trace_id`, `span_id`, `via` and `client` when known. `via` names the surface a call came
+  through (`mcp`, `tether`) and `client` the name an MCP client declared; both are facts the
+  surface sets with `batten.contracts.surfaced`, and `client` is never identity (CONTRACT-039). A refused call has its `code` and a span. The
   `started` frame is written before the span opens, so it has no `span_id`; `invocation`
   joins it to the rest.
 - *Incoming trace.* One valid version 00 W3C `traceparent` header on an admitted request
@@ -393,6 +401,19 @@ asked with their own token, says they are in that group.
    the ids of the admitting groups. If it cannot be written, they are refused. A refusal is the
    one uniform `403`; its reason (`no_admitting_group`, `not_added`, `mismatch`, `pin_unavailable`,
    `audit_unavailable`, `unverified`, `malformed`) goes to the audit record only.
+6a. On a UMF table installation of the shared person role (SD-035), the first admission of each
+   person, by any door, writes the row `people_seen` (component `identity`) and the required audit
+   row `identity:first_admission` in one transaction. The row's attributes are the person's
+   permanent id (`subject`: `workspace-user:<workspace user id>` or `invited:<32 hex>`; on the local
+   host also `local:<32 hex>`) and the door
+   (`path`: `roster`, `group` or `invitation`). If it cannot be written, the call is refused with the
+   uniform `403` (`audit_unavailable`); a person with no permanent id is refused as
+   `no_permanent_id`. A repeat call writes nothing.
+6b. A deployment serves such an installation only when its hosted PostgreSQL binding says
+   `"identity": "shared"`, its stores binding lists `audit` and `identity`, and the host is given its
+   key in `BATTEN_IDENTITY_KEY`. The field without the key, or the key without the field, refuses the
+   start. There a group admits anybody in it (point 9 does not apply), invitations are allowed with UMF
+   tables, and each table call is signed for the admitted person with their effective roles.
 7. The start is refused without `token` verification, without `audit` and `identity` in the stores
    binding (so the row of 6 outlives the App's own disk), and with `"admit"` other than `true`.
 8. **What outlives a request asks again** (SD-022 slice 3). An agent's turn asks
@@ -476,10 +497,36 @@ admits them.
    `on_roster`.
 3. **Holding.** An admitted outside person's roles are those of their live admissions, read again
    at most once a minute, and their operations those `LocalApplication.invitations.grants` give
-   those roles. Their entitlements are decided under their permanent id (CONTRACT-035). They are
+   those roles. A grant may name `tables.<operation>`, the table command of a declared operation, so
+   that on a shared table installation an invited person may call it. Their entitlements are decided under their permanent id (CONTRACT-035). They are
    left out of the directory and of the realtime audiences.
 4. **`joined` runs as `job_subject`'s batch actor** after each admission is first read, as on
    Databricks.
+
+**The local host on a shared table installation ([SD-035](../solution-designs/SD-035-a-person-added-while-the-host-runs.md) 3.8).**
+
+1. **Installation.** `LocalRuntime.initialize(shared=True)` (`batten run --init --shared`) installs
+   the tables on UMF's shared profile: they name no people and no memberships, the configuration
+   gains `identityProfile` and, unless it names one, `identityHostLogin` `batten_tables_host`, and a
+   new signing key goes to the key table and to `<data>/identity-key`, readable by its owner only.
+   Group roles refuse it. Without the flag a configuration naming the shared profile is refused, and
+   an existing data directory is refused either way and left as it was.
+2. **Start.** The profile is read from the data directory. The start is refused when the key file is
+   missing, is not a regular file of this user, or may be read or changed by anybody else, and when
+   the host login can reach the key table. The host connects as the host login, never as the
+   cluster's owner, and logs the key's id and fingerprint, never the key.
+3. **Permanent ids.** Each development identity (an entry of `LocalApplication.people` that is not
+   outside) gets `local:<32 hex>`, minted the first time the host opens with it and kept in
+   `deployment.json` under `permanentIds`. An outside person's id is their admission's
+   `invited:<32 hex>`. Each table call is signed for that id, with the person's roles; the job
+   subject's batch actor signs as the job subject's id and records no first admission. Only the local
+   host signs a `local:` id; the Databricks host refuses a call its resolver names one for.
+4. **First admission.** `initialize(shared=True)` creates the stores schema `batten_store` with
+   `audit` and `identity` in the local cluster. Every audit frame is committed there before
+   `audit.jsonl`, and a person's first admission writes `people_seen` and `identity:first_admission`
+   in one transaction (`path`: `development` or `invitation`), as in point 6a of the Databricks
+   gate. The local host has no gate, so it records the admission at the person's first operation,
+   before the operation runs. If it cannot be written the call is refused.
 
 A major version changes only for a breaking change; additive changes keep the same
 major. A provider lists the majors it supports in the inventory.

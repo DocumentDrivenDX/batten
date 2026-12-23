@@ -90,6 +90,7 @@ def edge(source: str, target: str, symbol: str) -> None:
 
 ENVIRONMENT_INPUTS = {
     "tests.boundaries.test_graphql_client": {"CI"},
+    "tests.hosted.test_tables_install": {"BATTEN_UMF_RUNTIME"},
     "scripts.note_task_gate.catalog_apps": {
         "APP_ORIGIN",
         "DATABRICKS_APP_PORT",
@@ -106,6 +107,7 @@ ENVIRONMENT_INPUTS = {
     "batten.hosting.databricks.embedded": {"DATABRICKS_APP_PORT"},
     "batten.hosting.databricks._environment": {
         "BATTEN_HOST_MATERIAL",
+        "BATTEN_IDENTITY_KEY",
         "BATTEN_ENVIRONMENT_SHA256",
         "BATTEN_POSTGRES_RESOURCE",
         "BATTEN_APP_ORIGIN",

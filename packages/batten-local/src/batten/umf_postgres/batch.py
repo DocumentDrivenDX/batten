@@ -10,6 +10,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from batten.contracts import add_attribute
 from batten.tables.batch import BatchDeclaration
 
 from . import NativeBinding, table_request
@@ -24,10 +25,12 @@ class UmfBatchTables:
     def __init__(self, declared: BatchDeclaration | None):
         self._declared = declared
         self._native: NativeBinding | None = None
+        self._identity: Any = None
         self._operations = declared.operations if declared else frozenset[str]()
 
-    def bind(self, native: NativeBinding | None) -> None:
-        self._native = native
+    def bind(self, native: NativeBinding | None, identity: Any = None) -> None:
+        """`identity` is the batch identity the host signs on a shared installation."""
+        self._native, self._identity = native, identity
 
     @property
     def operations(self) -> frozenset[str]:
@@ -81,9 +84,10 @@ class UmfBatchTables:
         request = table_request(
             native, operation, inputs, key=key, mutation=mutation, cursor=cursor
         )
-        return await native.for_identity(SessionIdentity("batch", APPLICATION)).execute(
-            request
-        )
+        if self._identity is not None:
+            add_attribute("subject", self._identity.subject)
+        identity = self._identity or SessionIdentity("batch", APPLICATION)
+        return await native.for_identity(identity).execute(request)
 
 
 __all__ = ["UmfBatchTables"]

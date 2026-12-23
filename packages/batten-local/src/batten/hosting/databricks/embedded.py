@@ -45,6 +45,7 @@ from ._environment import (
     admit,
     audit_from_environment,
     authors_from_environment,
+    identity_key_from_environment,
     key_from_environment,
     material_from_environment,
     origin_from_environment,
@@ -131,10 +132,12 @@ class EmbeddedHost:
         liveness: str = "/healthz",
         realtime_keepalive: float = 15.0,
         host_material: bytes | None = None,
+        identity_key: str | None = None,
     ) -> None:
         """`verifier` has no default: None trusts the Apps proxy's headers alone, and that is
         the operator's choice. `liveness` answers without a person and says only `ok`.
-        `host_material` is needed when the deployment serves UMF tables."""
+        `host_material` is needed when the deployment serves UMF tables, and `identity_key`
+        when they are a shared installation (SD-035)."""
         if deployment.mode != EMBEDDED:
             raise ValueError("the deployment was not prepared for an embedded host")
         if not liveness.startswith("/") or liveness == "/":
@@ -154,6 +157,7 @@ class EmbeddedHost:
             authors,
             limits,
             host_material,
+            identity_key,
         )
         self._liveness, self._keepalive = liveness, realtime_keepalive
         self._gated = self._draining = False
@@ -190,6 +194,7 @@ class EmbeddedHost:
                 token_seconds=token_seconds_from_environment(),
             ),
             host_material=material_from_environment(admitted),
+            identity_key=identity_key_from_environment(admitted),
         )
 
     def gate(self, app: ASGIApp) -> ASGIApp:

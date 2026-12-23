@@ -3,13 +3,13 @@ PostgreSQL 18 and the real Node worker (CONTRACT-035). Nothing here ran on a wor
 
 from __future__ import annotations
 
-import argparse
 import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from _ungated import cli_args
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks._deployment import Deployment, load
@@ -160,7 +160,7 @@ async def test_the_local_prepared_runner(
 
     async def run(actor: str, item: str | None, key: int) -> tuple[str, str | None]:
         capsys.readouterr()
-        args = argparse.Namespace(
+        args = cli_args(
             data=tmp_path / "data",
             port=8999,
             init=key == 1,
@@ -169,7 +169,7 @@ async def test_the_local_prepared_runner(
             prepared_sha256=digest,
             postgres_install=tmp_path / "plan.json",
             postgres_install_sha256=_deployment.digest(plan),
-            allow_ungated_network=False,
+            max_request_bytes=None,
             operation="rename",
             actor=actor,
             inputs=json.dumps(inputs(item)),

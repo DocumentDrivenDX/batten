@@ -249,6 +249,7 @@
         "batten.umf_postgres.hosted",
         "batten.umf_postgres.entitlement_rows",
         "batten.umf_postgres.hosted_tables",
+        "batten.umf_postgres.signing",
         "batten.umf_postgres.local.provision",
         "batten.umf_postgres.local.tables"
       ],
@@ -593,6 +594,28 @@
         "Evaluation cases run only on replayed fabricated cassettes, and the browser test on a fabricated desk model; no live model has run through the binding",
         "The Databricks host serves the agent API and binds a serving endpoint as an alias (`tests/local/test_databricks_agents.py`: local PostgreSQL 18, a fabricated endpoint, two people on two instances). On the dev workspace (2026-12-15) one person ran streamed turns with a tool call on a Claude serving endpoint from two Apps that share one Lakebase database, and followed one past the proxy's 301-second limit. Each event sent to a client that follows a session is checked first, which adds at least one `agent:authorization` row to the audit record; an idle follower adds none",
         "A session can be followed from any instance, but the answer streams as it is written only from the one that runs the turn (ADR-022)"
+      ]
+    },
+    {
+      "id": "mcp",
+      "status": "shipped",
+      "kind": "module",
+      "package": "novirhyza-batten-mcp",
+      "imports": [
+        "batten.mcp"
+      ],
+      "summary": "Declared operations as MCP tools for an outside agent acting as the signed-in person, on the official MCP SDK (revision 2026-07-28, stateless): a tool catalog (`batten.mcp/1` settings) declared apart from any agent, with the agent tool entry's description and JSON Schema rules; `tools/list` and `tools/call` over stdio and streamable HTTP (JSON responses, Host allowlist, no CORS); each person offered only the tools the host lets them call; each call one Host.invoke as the person the transport resolved, refusals as tool errors, a person-scoped key for changes, and every frame marked `via: mcp` with the client's declared name.",
+      "contract": "docs/helix/02-design/contracts/CONTRACT-039-mcp-server.md",
+      "guide": null,
+      "tests": [
+        "tests/mcp"
+      ],
+      "gaps": [
+        "No host serves it yet: neither the local host nor the Databricks host mounts `McpHttp` or starts a stdio process; an application wires it itself (CONTRACT-039, Not built)",
+        "Tools only: no resources, prompts, sampling, elicitation, server-sent events or list-change notifications",
+        "Revision 2026-07-28 only: a client on an earlier revision is refused",
+        "Tested with the official SDK client against a real Host with fabricated operations, in process, over HTTP and over stdio in a child process; no third-party MCP client is tested",
+        "No developer guide; CONTRACT-039 is the reference"
       ]
     },
     {

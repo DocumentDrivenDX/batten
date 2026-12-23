@@ -6,7 +6,8 @@ user id, and another user id with that login is refused until an operator releas
 
 Version 1 is additive, so a process that does not know this component keeps running. The runtime
 role may not delete a pin; `release` runs as the schema's owner. Version 2, also additive, adds the
-tables of `batten.postgres.invitations`."""
+tables of `batten.postgres.invitations`. Version 3, also additive, adds `people_seen`: the first
+admission of each person on a shared table installation (SD-035 3.4)."""
 
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ from batten.postgres import (
 )
 from batten.umf_postgres.hosted import connection_failure
 from psycopg import AsyncConnection, AsyncCursor, sql
+from psycopg.pq import TransactionStatus
 
 CREATE = (
     "CREATE TABLE {schema}.identity_pins ("
@@ -82,6 +84,12 @@ REMOVE_ONCE = (
     " BEFORE UPDATE ON {schema}.invitation_admissions"
     " FOR EACH ROW EXECUTE FUNCTION {schema}.store_set_once('removed_at')"
 )
+SEEN = (
+    "CREATE TABLE {schema}.people_seen ("
+    ' application text COLLATE "C" NOT NULL, subject text COLLATE "C" NOT NULL,'
+    ' path text COLLATE "C" NOT NULL, first_admitted timestamptz NOT NULL,'
+    " PRIMARY KEY (application, subject))"
+)
 COMPONENT = Component(
     "identity",
     (
@@ -109,7 +117,14 @@ COMPONENT = Component(
             ),
             additive=True,
         ),
+        Migration(
+            3, (SEEN,), (Grant("people_seen", ("SELECT", "INSERT")),), additive=True
+        ),
     ),
+)
+FIRST: LiteralString = (
+    "INSERT INTO {} (application, subject, path, first_admitted) VALUES (%s, %s, %s, %s)"
+    " ON CONFLICT (application, subject) DO NOTHING RETURNING subject"
 )
 # One statement, so two instances that meet a new login at once agree on whose it is: the row
 # the second one finds has either its own user id, or another and then no row comes back.
@@ -135,7 +150,14 @@ DELETE: LiteralString = (
     "DELETE FROM {} WHERE application = %s AND subject = %s AND user_id = %s"
 )
 
-__all__ = ["COMPONENT", "Pin", "PostgresPins", "pinned", "release"]
+__all__ = [
+    "COMPONENT",
+    "Pin",
+    "PostgresPeopleSeen",
+    "PostgresPins",
+    "pinned",
+    "release",
+]
 
 
 @dataclass(frozen=True)
@@ -188,6 +210,43 @@ class PostgresPins:
                 await cur.execute(sql.SQL(ROSTER).format(self._table), row)
 
         await self._source.run(work)
+
+
+class PostgresPeopleSeen:
+    """Whom a shared table installation has admitted (SD-035 3.4): one row per permanent id.
+    The row is not a grant. A database failure raises `StoreUnavailable`."""
+
+    def __init__(
+        self,
+        source: ConnectionSource,
+        application: str,
+        *,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._source, self._application, self._clock = source, application, clock
+        self._table = sql.Identifier(source.settings.schema, "people_seen")
+
+    async def first(
+        self, subject: str, path: str, recorded: Callable[[], Awaitable[None]]
+    ) -> bool:
+        """Write the row of a person not seen before, and `recorded` (their audit frame) in the
+        same transaction, or neither. False, and nothing recorded, when the row is there."""
+
+        async def work(cur: AsyncCursor[Any]) -> bool:
+            now = await database_now(cur, self._clock)
+            await cur.execute(
+                sql.SQL(FIRST).format(self._table),
+                (self._application, subject, path, now),
+            )
+            if await cur.fetchone() is None:
+                return False
+            with self._source.sharing(cur):
+                await recorded()
+            if cur.connection.info.transaction_status == TransactionStatus.INERROR:
+                raise StoreUnavailable
+            return True
+
+        return await self._source.run(work, retry=False)
 
 
 async def _as_owner(

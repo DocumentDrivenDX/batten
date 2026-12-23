@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -31,11 +31,20 @@ from batten.contracts import ArtifactRef, Execution, Operation
 from batten.realtime import Audience
 from batten.tables import TablePort
 
-from ._invited import LocalInvitations
 from .graphql import GraphqlExposure
 
 if TYPE_CHECKING:
     from tether.client import ClientLimits
+
+
+@dataclass(frozen=True)
+class LocalInvitations:
+    """The local stand-in of the operator's `access.invitations`, off unless an application
+    gives it. `allowance` takes the same form. `grants` names, for each operation, the roles an
+    admission gives that may call it, as a release's grants do: the local host has none."""
+
+    allowance: Mapping[str, object]
+    grants: Mapping[str, Collection[str]]
 
 
 @dataclass(frozen=True)

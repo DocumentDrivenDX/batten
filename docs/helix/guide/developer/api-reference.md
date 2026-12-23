@@ -24,6 +24,15 @@ class Actor:
 ```
 
 
+### `add_attribute`
+
+*function.* Add one host-known attribute to the current call's facts, for the frames captured after it; nothing outside a call.
+
+```python
+def add_attribute(name: str, value: Attribute) -> None
+```
+
+
 ### `ArtifactRef`
 
 *frozen dataclass.* Identifies the application artifact a host serves: an `id` and its `digest`. `Host.admit` compares it for equality.
@@ -74,12 +83,14 @@ class AuditFacts:
     code: str | None = None
     traceparent: tuple[str, str] | None = None
     trace: tuple[str, str] | None = None
+    via: str | None = None
+    client: str | None = None
 ```
 
 
 ### `call_facts`
 
-*function.* The facts of a call: its declared slots read from its inputs, and the caller's `traceparent` ids. A slot without a short scalar value is named in `omitted`.
+*function.* The facts of a call: its declared slots read from its inputs, the caller's `traceparent` ids, and the surface facts (`via`, `client`) already set. A slot without a short scalar value is named in `omitted`.
 
 ```python
 def call_facts(slots: Slots, inputs: object) -> AuditFacts
@@ -191,6 +202,15 @@ class Identity(Protocol):
 
 ```python
 INVITED_PERSON = 'invited:'
+```
+
+
+### `LOCAL_PERSON`
+
+*constant.* The prefix of the permanent id the local host mints for a development identity on a shared table installation, followed by 32 random hex digits, kept in the data directory. Only the local host signs it; a Databricks host refuses it (SD-035 3.8).
+
+```python
+LOCAL_PERSON = 'local:'
 ```
 
 
@@ -412,6 +432,16 @@ class ShutdownReport:
 ```python
 class StandingIdentity(Identity, Protocol):
     async def still_admitted(self, actor: Actor) -> bool
+```
+
+
+### `surfaced`
+
+*function.* Context manager that marks every call made inside as having come through a surface (`mcp`, `tether`), with an MCP client's declared name when it is short printable text; frames then carry `via` and `client`.
+
+```python
+@contextmanager
+def surfaced(via: str, client: str | None=None) -> Generator[None]
 ```
 
 
