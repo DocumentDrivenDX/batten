@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from _ungated import UNGATED
 from batten.contracts import Actor, OperationCall
 from batten.hosting.databricks import _deployment
 from batten.hosting.databricks.__main__ import session
@@ -278,7 +279,12 @@ def hosted_worker(tmp_path: Path, people: Mapping[str, Mapping[str, Any]]) -> An
         },
     )
     return HostedWorkerPostgres(
-        tmp_path / "w.mjs", tmp_path / "a.json", prepared, None, people
+        tmp_path / "w.mjs",
+        tmp_path / "a.json",
+        prepared,
+        None,
+        people,
+        allow_ungated_network=UNGATED,
     )
 
 
