@@ -51,13 +51,16 @@ async def read_as_batch(
     table: str,
     subjects: Collection[str],
     ids: Collection[str],
+    identity: Any = None,
 ) -> list[EntitlementRow]:
+    """`identity` is the batch identity the host signs on a shared installation."""
     from umf_access.unified import SessionIdentity
 
     if session is None:
         raise RuntimeError("the tables are not open")
     query = statement(metadata["bundle"]["configuration"]["schema"], table)
-    async with session.open(SessionIdentity("batch", APPLICATION)) as db:
+    batch = identity if identity is not None else SessionIdentity("batch", APPLICATION)
+    async with session.open(batch) as db:
         cursor = await db.execute(query, (list(subjects), list(ids)))
         return entitlement_rows(await cursor.fetchall())
 

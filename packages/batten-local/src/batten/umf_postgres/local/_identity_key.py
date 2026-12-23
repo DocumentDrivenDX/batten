@@ -5,8 +5,6 @@ key cannot be recovered."""
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import os
 import re
 import secrets
@@ -15,44 +13,22 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
+from batten.umf_postgres.signing import (
+    decode,
+    encode,
+    fingerprint,
+    shared_profile,
+)
 from psycopg import sql
 
-SHARED = "umf.signed-identity/0.1"
-FINGERPRINT_LABEL = b"batten.identity-key-fingerprint/1\x00"
-KEY_ID = re.compile(r"[a-z0-9_-]{1,32}")
-SECRET = re.compile(r"(?P<id>[a-z0-9_-]{1,32})\.(?P<key>[A-Za-z0-9_-]{43})")
 SCOPE_KEY = re.compile(
     r"(?P<scope>[A-Za-z0-9_.@-]{1,128})/(?P<key>[A-Za-z0-9_.-]{1,128})"
 )
 STORE_FAILED = "identity_key_store_failed: the host's secret store refused the key"
 
 
-def shared_profile(configuration: dict[str, Any]) -> bool:
-    return configuration.get("identityProfile") == SHARED
-
-
 def new_key() -> tuple[str, bytes]:
     return "k" + secrets.token_hex(8), secrets.token_bytes(32)
-
-
-def fingerprint(key: bytes) -> str:
-    """SHA-256 of the key under a fixed label: shows that two places hold the same key."""
-    return hashlib.sha256(FINGERPRINT_LABEL + key).hexdigest()
-
-
-def encode(key_id: str, key: bytes) -> str:
-    """The secret's text: the key id and the 32-byte key, base64url without padding."""
-    if not KEY_ID.fullmatch(key_id) or len(key) != 32:
-        raise ValueError("malformed identity key")
-    return key_id + "." + base64.urlsafe_b64encode(key).decode().rstrip("=")
-
-
-def decode(value: str) -> tuple[str, bytes]:
-    """The key id and key the host signs with. The message never carries the value."""
-    match = SECRET.fullmatch(value.strip())
-    if match is None:
-        raise ValueError("malformed identity key secret")
-    return match["id"], base64.urlsafe_b64decode(match["key"] + "=")
 
 
 class KeyStore(Protocol):
@@ -166,3 +142,19 @@ def remove_key(admin: Any, configuration: dict[str, Any], key_id: str) -> None:
 
 def shown(key_id: str, key: bytes) -> dict[str, str]:
     return {"keyId": key_id, "fingerprint": fingerprint(key)}
+
+
+__all__ = [
+    "DatabricksKeyStore",
+    "FileKeyStore",
+    "KeyStore",
+    "decode",
+    "encode",
+    "fingerprint",
+    "key_ids",
+    "new_key",
+    "remove_key",
+    "shared_profile",
+    "shown",
+    "write_key",
+]

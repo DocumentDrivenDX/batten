@@ -24,6 +24,15 @@ class Actor:
 ```
 
 
+### `add_attribute`
+
+*function.* Add one host-known attribute to the current call's facts, for the frames captured after it; nothing outside a call.
+
+```python
+def add_attribute(name: str, value: Attribute) -> None
+```
+
+
 ### `ArtifactRef`
 
 *frozen dataclass.* Identifies the application artifact a host serves: an `id` and its `digest`. `Host.admit` compares it for equality.

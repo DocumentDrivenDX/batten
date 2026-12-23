@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from batten.contracts import Actor, Identity
+from batten.contracts import Actor, Identity, add_attribute
 
 if TYPE_CHECKING:
-    from umf_access.unified import SessionIdentity
-
     from .generated_batch import (
         GeneratedBatchBinding,
         GeneratedBatchExecution,
@@ -57,7 +55,11 @@ class NativeBinding(Protocol):
     schema: str
     module: str
 
-    def for_identity(self, identity: SessionIdentity) -> AuthenticatedTransport: ...
+    def for_identity(self, identity: Any) -> AuthenticatedTransport: ...
+
+
+Identify = Callable[[Actor], Any]
+"""Who a call is for, as UMF's session takes it, or None to refuse it."""
 
 
 def table_request(
@@ -96,16 +98,21 @@ class UmfTableProvider:
     bind. A read the batch actor also uses is not reserved: here it runs as the person.
 
     A local job's actor is of kind `batch` and names a declared person, so it acts as that
-    person. One that names nobody here, such as the application's batch actor, is refused."""
+    person. One that names nobody here, such as the application's batch actor, is refused.
+
+    `identify` says who a call is for when the host signs it (a shared installation, SD-035
+    3.3); the signed subject is then added to the call's audit frames as `subject`."""
 
     def __init__(
         self,
         factory: Callable[[], NativeBinding],
         authority: Identity,
         reserved: frozenset[str] = frozenset(),
+        identify: Identify | None = None,
     ):
         self._factory, self._authority = factory, authority
         self._reserved = reserved
+        self._identify = identify
         self._native: NativeBinding | None = None
 
     async def prepare(self) -> None:
@@ -143,8 +150,15 @@ class UmfTableProvider:
             cursor=cursor,
             size=size,
         )
+        if self._identify is not None:
+            identity = self._identify(actor)
+            if identity is None:
+                return {"error": {"code": "DENIED"}}
+            add_attribute("subject", identity.subject)
+        else:
+            identity = SessionIdentity("person", actor.subject)
         try:
-            person = native.for_identity(SessionIdentity("person", actor.subject))
+            person = native.for_identity(identity)
         except SessionError:
             if actor.kind != "batch":
                 raise
@@ -159,8 +173,9 @@ def create_umf_provider(
     factory: Callable[[], NativeBinding],
     authority: Identity,
     reserved: frozenset[str] = frozenset(),
+    identify: Identify | None = None,
 ) -> UmfTableProvider:
-    return UmfTableProvider(factory, authority, reserved)
+    return UmfTableProvider(factory, authority, reserved, identify)
 
 
 __all__ = [
@@ -174,6 +189,7 @@ __all__ = [
     "GeneratedRelationships",
     "GeneratedTableBinding",
     "GeneratedTableExecution",
+    "Identify",
     "NativeBinding",
     "UmfTableProvider",
     "create_umf_provider",

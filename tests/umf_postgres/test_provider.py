@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 import pytest
-from batten.contracts import Actor
+from batten.contracts import Actor, AuditFacts, audit_facts, audited
 from batten.tables import TablePort
 from batten.umf_postgres import AuthenticatedTransport, create_umf_provider
 from umf_access.unified import SessionIdentity
@@ -122,3 +122,32 @@ async def test_denied_actor_never_reaches_the_native_binding() -> None:
     await provider.prepare()
     assert await run(provider) == {"error": {"code": "DENIED"}}
     assert binding.identities == [] and binding.sent == []
+
+
+async def test_an_identified_call_runs_as_who_the_host_says_and_names_them() -> None:
+    binding = Binding()
+    signed = SessionIdentity("person", "workspace-user:7")
+    provider = create_umf_provider(
+        lambda: binding,
+        Authority(True),
+        identify=lambda actor: signed if actor.subject == "alex" else None,
+    )
+    await provider.prepare()
+    with audited(AuditFacts()):
+        assert await run(provider) == {"ok": True}
+        facts = audit_facts()
+        assert facts is not None and facts.attributes == {"subject": "workspace-user:7"}
+    assert binding.identities == [signed]
+    with audited(AuditFacts()):
+        refused = await provider.execute(
+            Actor("blair"),
+            "submit_request",
+            {},
+            key="k2",
+            phase="invoke",
+            mutation=True,
+        )
+        facts = audit_facts()
+        assert facts is not None and facts.attributes == {}
+    assert refused == {"error": {"code": "DENIED"}}
+    assert binding.identities == [signed]
