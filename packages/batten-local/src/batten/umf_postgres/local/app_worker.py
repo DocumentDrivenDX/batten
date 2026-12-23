@@ -77,9 +77,7 @@ class AppWorkerPostgres(AdmittedPostgres):
         self.channels: dict[str, dict[str, Any]] = (
             dict(command.value.get("channels", {})) if self.multi else {}
         )
-        _emit.requirements(
-            self.channels
-        )  # refuse a channel the messaging contract refuses
+        _emit.requirements(self.channels)
         self.retention = timedelta(
             milliseconds=command.value.get("retention_ms", RETENTION_MS)
         )
@@ -92,9 +90,7 @@ class AppWorkerPostgres(AdmittedPostgres):
         )
         self.clock: Callable[[], datetime] | None = None  # tests; else the database's
         self.queries = frozenset({"snapshot"})  # and the actions bound as reads
-        self.message_limits: Limits | None = (
-            None  # the host's bounds; else the defaults
-        )
+        self.message_limits: Limits | None = None  # the host's; else the defaults
 
     def _install(
         self,
