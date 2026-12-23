@@ -7,24 +7,28 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import NAMESPACE_URL, uuid5
 
 import psycopg
 import pytest
-from batten.contracts import Actor
+from batten.capabilities import Context, Proceed
+from batten.contracts import Actor, Operation, OperationCall, OperationOutcome
 from batten.hosting.databricks.__main__ import create_app
-from batten.hosting.databricks._job_command import nobody
+from batten.hosting.databricks._job import request_from
+from batten.hosting.databricks._job_command import _staged, execute_job
 from batten.hosting.databricks._relational import HOSTED, DataBinding
 from batten.hosting.databricks._stores import provision_stores
-from batten.hosting.databricks.embedded import EmbeddedHost
+from batten.hosting.databricks.embedded import DatabricksBindings, EmbeddedHost
 from batten.hosting.databricks.identity import TokenVerifier, Verified
 from batten.lakebase import LakebasePin
-from batten.tables.batch import parse_batch_tables
+from batten.permissions import PermissionsError
+from batten.tables.execution import TableExecution
 from batten.umf_postgres.hosted import HostedConnection
-from batten.umf_postgres.hosted_tables import HostedTables
-from batten.umf_postgres.signing import identity_signer
 from hosted_fixtures import lakebase_fake
+from job_process import decide
+from job_release import JobsApi, with_jobs
 from lakebase_fake import APP, ENDPOINT, LakebaseFake
 from pgsupport import q
 from psycopg import sql
@@ -40,7 +44,6 @@ from table_deployment import (
 )
 from test_served_tables import KEY, STORES, cohort, embedding, post, running
 from test_shared_install import AUTHORIZATION, SharedOperator, operator_database
-from test_shared_signing import Everyone
 
 pytestmark = pytest.mark.integration
 
@@ -153,63 +156,164 @@ async def test_the_host_signs_each_person_and_records_their_first_admission(
         assert key.strip().split(".")[1] not in record
 
 
+OWN = (
+    Operation("add_note", True),
+    Operation("list_notes", False),
+    Operation("sweep", True),
+)
+
+
+def job_deployment(fake: LakebaseFake, name: str, path: Path) -> Any:
+    """A shared deployment whose job `sweep` is a hook that may write through `batch_tables`."""
+    jobs = with_jobs("sweep")
+    return table_deployment(
+        path,
+        DataBinding(HOSTED, LakebasePin(fake.host, name, ENDPOINT), shared=True),
+        authorization=None,
+        operations=OWN,
+        may_call={
+            "add_note": ["member"],
+            "list_notes": ["reviewer"],
+            "sweep": ["worker"],
+        },
+        job_operations=["sweep"],
+        source=json.dumps(model()).encode(),
+        stores={
+            "stores": STORES,
+            "messaging": [],
+            "batch_tables": {"reads": ["list_notes"], "writes": ["add_note"]},
+            "hooks": ["sweep"],
+        },
+        **jobs,
+    )[0]
+
+
 async def test_a_job_signs_batch_work_and_nobody_else(
     lakebase_fake: LakebaseFake,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """What `batten-databricks job` stages over a shared installation: no person, batch work
-    signed as the application."""
+    """What `batten-databricks job` stages over a shared installation, through `_staged`: no
+    person, batch work signed as the application with the deployment's key."""
     operator = SharedOperator(tmp_path / "operator", monkeypatch, capsys)
     key_file = tmp_path / "identity-key"
     with operator_database(lakebase_fake, monkeypatch) as (name, _):
         operator.install_shared(f"--identity-key-file={key_file}")
-        signer, _ = identity_signer(key_file.read_text())
+        deployment = job_deployment(lakebase_fake, name, tmp_path / "d")
         credentials = lakebase_fake.credentials()
         connection = HostedConnection(
             lakebase_fake.conninfo(name, APP),
             credentials.password_sync,
             credentials.invalidate,
         )
-        tables = HostedTables(
-            connection,
-            operator.model(1),
-            Everyone(),
-            os.urandom(64),
-            parse_batch_tables({"reads": ["list_notes"], "writes": ["add_note"]}),
-            people=False,
-            signer=signer,
-            identify=nobody,
+        ports: list[Any] = []
+
+        def build(tables: Any, subjects: Any) -> TableExecution:
+            ports.append(tables)
+            return TableExecution(tables, OWN)
+
+        bindings = DatabricksBindings(execution=build)
+        staged = _staged(
+            deployment, connection, bindings, os.urandom(64), key_file.read_text()
         )
-        await tables.open()
-        try:
-            added = await tables.batch.execute(
-                "add_note",
-                {
-                    "note_id": {"string": "j1"},
-                    "note_owner": {"string": permanent(ANA)},
-                    "note_body": {"string": "fabricated"},
-                },
-                key="job-1",
-                mutation=True,
+        with staged as (execution, _):
+            served = cast(Any, execution)
+            await served.prepare()
+            try:
+                added = await served.batch.execute(
+                    "add_note",
+                    {
+                        "note_id": {"string": "j1"},
+                        "note_owner": {"string": permanent(ANA)},
+                        "note_body": {"string": "fabricated"},
+                    },
+                    key="job-1",
+                    mutation=True,
+                )
+                assert "error" not in added, added
+                every = await served.batch.execute(
+                    "list_notes", {}, key=None, mutation=False
+                )
+                assert rows_of(every) == ["j1"]
+                (port,) = ports
+                person = await port.execute(
+                    Actor(ANA, session=SUBJECTS[ANA]),
+                    "list_notes",
+                    {},
+                    key=None,
+                    phase="invoke",
+                    mutation=False,
+                )
+                assert person == {"error": {"code": "DENIED"}}
+            finally:
+                await served.aclose()
+
+
+async def test_the_job_command_runs_on_the_shared_installation_with_its_key(
+    lakebase_fake: LakebaseFake,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`execute_job`, as `batten-databricks job` calls it: the hook writes through
+    `batch_tables`, signed as the application; without the key the job is refused."""
+    operator = SharedOperator(tmp_path / "operator", monkeypatch, capsys)
+    key_file = tmp_path / "identity-key"
+    with operator_database(lakebase_fake, monkeypatch) as (name, _):
+        operator.install_shared(f"--identity-key-file={key_file}")
+        deployment = job_deployment(lakebase_fake, name, tmp_path / "d")
+        await provision_stores(
+            deployment, HostedConnection(lakebase_fake.provisioning_dsn(name)), [APP]
+        )
+        written: list[int] = []
+
+        async def sweep(
+            call: OperationCall, context: Context, proceed: Proceed
+        ) -> OperationOutcome:
+            batch = context.batch_tables()
+            values = {
+                "note_id": {"string": "j1"},
+                "note_owner": {"string": permanent(ANA)},
+                "note_body": {"string": "fabricated"},
+            }
+            await batch.write("add_note", values, key=str(call.key))
+            written.append(len((await batch.read("list_notes", {})).rows))
+            return OperationOutcome("succeeded", str(call.key), {})
+
+        bindings = DatabricksBindings(
+            execution=lambda tables, _subjects: TableExecution(tables, OWN),
+            hooks={"sweep": sweep},
+            jobs_api=JobsApi(with_jobs("sweep")["jobs"]["jobs"]),
+            jobs_task=lambda _name, _function: {},
+        )
+        credentials = lakebase_fake.credentials()
+        connection = HostedConnection(
+            lakebase_fake.conninfo(name, APP),
+            credentials.password_sync,
+            credentials.invalidate,
+        )
+        request = request_from("sweep", "{}", "run-1", "1", "", "")
+        material = os.urandom(64)
+
+        async def run(key: str | None) -> int:
+            return await execute_job(
+                deployment,
+                connection,
+                tmp_path / "audit",
+                request,
+                bindings,
+                ledger_key=KEY,
+                host_material=material,
+                identity_key=key,
             )
-            assert "error" not in added, added
-            every = await tables.batch.execute(
-                "list_notes", {}, key=None, mutation=False
-            )
-            assert rows_of(every) == ["j1"]
-            person = await tables.provider.execute(
-                Actor(ANA, session=SUBJECTS[ANA]),
-                "list_notes",
-                {},
-                key=None,
-                phase="invoke",
-                mutation=False,
-            )
-            assert person == {"error": {"code": "DENIED"}}
-        finally:
-            await tables.aclose()
+
+        with pytest.raises(PermissionsError, match="permission_pending"):
+            await run(key_file.read_text())
+        await decide(cast(Any, SimpleNamespace(connection=lambda: connection)))
+        assert (await run(key_file.read_text()), written) == (0, [1])
+        with pytest.raises(ValueError, match="identity key"):
+            await run(None)
 
 
 GROUP = "777"

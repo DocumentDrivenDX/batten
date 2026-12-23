@@ -3,13 +3,16 @@ in the data binding. The key comes from the environment only, and the two go tog
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from approval_desk.operations import DECLARED, ENTITLEMENTS
 from batten.contracts import Actor
 from batten.hosting.databricks import _deployment
+from batten.hosting.databricks._documents import digest
 from batten.hosting.databricks._environment import identity_key_from_environment
 from batten.hosting.databricks._relational import (
     HOSTED,
@@ -21,7 +24,9 @@ from batten.hosting.databricks._signed import signed_person
 from batten.hosting.databricks.identity import DatabricksIdentities
 from batten.hosting.invited import Guest, Guests
 from batten.umf_postgres.signing import encode
+from job_release import with_jobs
 from table_deployment import ANA, BEN, CAM, SUBJECTS, table_deployment
+from test_databricks_operations import MAY_CALL
 
 SHARED = DataBinding(HOSTED, shared=True)
 STORES = {
@@ -123,3 +128,42 @@ def test_an_invited_person_is_signed_by_the_id_minted_for_them(tmp_path: Path) -
 
 
 __all__ = ["cohort"]
+
+
+def invited(folder: Path, data: DataBinding) -> Any:
+    """A table deployment that declares invitations, loaded again once the operator has
+    allowed them in the environment's `access`."""
+    declared = {
+        "invitable": {"reviewer": {"inviters": ["member"], "scopes": ["request"]}},
+        "joined": "submit",
+    }
+    _, archive, _ = table_deployment(
+        folder,
+        data,
+        authorization=None,
+        operations=DECLARED,
+        may_call={**MAY_CALL, "submit": ["member", "worker"]},
+        entitlements={**ENTITLEMENTS, "actions": ["decide", "invite"]},
+        job_operations=["submit"],
+        stores={**STORES, "invitations": declared},
+        **with_jobs("submit"),
+    )
+    environment = folder / "environment.umf.json"
+    document = json.loads(environment.read_text())
+    document["extensions"]["batten.environment"]["access"]["invitations"] = {
+        "enabled": True,
+        "maxLifetimeDays": 7,
+        "maxUses": 5,
+    }
+    environment.write_text(json.dumps(document))
+    return _deployment.load(folder, archive, digest(environment.read_bytes()))
+
+
+def test_invitations_are_allowed_on_shared_tables_and_refused_on_per_person_tables(
+    tmp_path: Path,
+) -> None:
+    allowed = invited(tmp_path / "shared", SHARED)
+    assert allowed.invitations is not None
+    assert allowed.invitations.allowance is not None
+    with pytest.raises(ValueError, match="refused with UMF tables"):
+        invited(tmp_path / "per-person", DataBinding(HOSTED))

@@ -121,7 +121,9 @@ class LocalTables:
         self._signer: IdentitySigner | None = None
         self.metadata: dict[str, Any] = {}
         self.batch = UmfBatchTables(batch)  # for the host to bind, never an execution
-        self.provider = create_umf_provider(self._native, authority, self.batch.writes)
+        self.provider = create_umf_provider(
+            self._native, authority, self.batch.writes, local=True
+        )
 
     @property
     def shared(self) -> bool:
@@ -136,7 +138,7 @@ class LocalTables:
         if self._signer is not None:
             if identify is None:
                 raise ValueError("a shared installation needs who each call is for")
-            self.provider.sign(identify, local=True)
+            self.provider.sign(identify)
         await self.provider.prepare()
         if self._session is None:
             raise RuntimeError("native session was not prepared")

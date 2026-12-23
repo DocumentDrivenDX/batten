@@ -25,8 +25,8 @@ HOST_LOGIN = "batten_tables_host"
 KEY_FILE = "identity-key"
 PERMANENT = "permanentIds"
 WIDER = (
-    "the identity key file may be read or changed by others than its owner; "
-    "make it readable by its owner only (chmod 600)"
+    "the identity key file is a link, or may be read or changed by others than its "
+    "owner; make it a file readable by its owner only (chmod 600)"
 )
 
 
@@ -78,8 +78,8 @@ def keyed(data: Path) -> Callable[[Any, dict[str, Any]], None]:
 
 
 def read_key(data: Path) -> str:
-    """The key's text. Refused when anybody but its owner, this process's user, may read or
-    change the file."""
+    """The key's text. Refused when the file is a link, or when anybody but its owner, this
+    process's user, may read or change it."""
     path = data / KEY_FILE
     try:
         handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -87,6 +87,8 @@ def read_key(data: Path) -> str:
         raise ValueError(
             "a shared local installation needs its identity key file"
         ) from None
+    except OSError:
+        raise ValueError(WIDER) from None
     with os.fdopen(handle) as stream:
         found = os.fstat(stream.fileno())
         if (

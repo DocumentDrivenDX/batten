@@ -6,6 +6,7 @@ identities who see only theirs."""
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, replace
@@ -162,6 +163,9 @@ async def test_an_invited_person_reads_and_writes_only_their_notes_on_their_firs
         assert await opened.notes("rowan") == ["r1"]
         assert (await opened.add("sasha", "s1")).status == "succeeded"
         assert await opened.notes("sasha") == ["s1"]
+    kept = json.loads((local.settings.data / "deployment.json").read_text())
+    assert set(kept["permanentIds"]) == {"rowan", "sasha", "worker"}
+    assert dana_id not in kept["permanentIds"].values()
     seen = rows(
         opened.server(),
         "SELECT subject, path FROM batten_store.people_seen ORDER BY path, subject",
