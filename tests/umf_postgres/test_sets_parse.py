@@ -121,7 +121,11 @@ def test_the_executor_declares_what_it_guarantees(tmp_path: Any) -> None:
         "operations": [],
     }
     capabilities = AppWorkerPostgres(
-        tmp_path, PreparedCommand("0" * 64, value), tmp_path, tmp_path
+        tmp_path,
+        PreparedCommand("0" * 64, value),
+        tmp_path,
+        tmp_path,
+        allow_ungated_network=True,
     ).executor_capabilities()
     assert capabilities["protocol"] == "umf.actions.tx/2"
     assert (capabilities["isolation"], capabilities["supports_step"]) == (
@@ -148,7 +152,11 @@ def test_a_profile_1_executor_declares_no_tx2_guarantees(tmp_path: Any) -> None:
         "operations": [],
     }
     capabilities = AppWorkerPostgres(
-        tmp_path, PreparedCommand("0" * 64, value), tmp_path, tmp_path
+        tmp_path,
+        PreparedCommand("0" * 64, value),
+        tmp_path,
+        tmp_path,
+        allow_ungated_network=True,
     ).executor_capabilities()
     assert capabilities == {
         "protocol": None,

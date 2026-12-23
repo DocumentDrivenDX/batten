@@ -5,13 +5,13 @@ Fabricated groups and a fake workspace only; nothing here ran against a workspac
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
+from _ungated import cli_args
 from batten.contracts import Actor, OperationCall, OperationOutcome
 from batten.hosting.databricks import _deployment, _stage
 from batten.hosting.databricks._deployment import Deployment, load
@@ -321,14 +321,13 @@ async def test_the_local_host_refuses_a_release_whose_fixture_groups_disagree(
     pinned = hashlib.sha256(files["prepared.json"]).hexdigest()
     manifest["prepared"]["prepared.json"] = pinned
     files["manifest.json"] = json.dumps(manifest).encode()
-    args = argparse.Namespace(
+    args = cli_args(
         data=tmp_path / "data",
         port=8999,
         init=False,
         readmit=False,
         prepared=None,
         prepared_sha256=None,
-        allow_ungated_network=False,
         operation="rename",
         actor=LOCAL_USER,
     )

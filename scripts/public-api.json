@@ -1053,6 +1053,7 @@
     "NodeHook",
     "NodeRun",
     "PROTOCOL",
+    "locate",
     "node_hook"
   ],
   "batten.umf_postgres.batch": [

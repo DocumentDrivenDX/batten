@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import shutil
 from collections.abc import Awaitable, Callable, Generator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -16,6 +15,7 @@ from typing import Any, cast
 import psycopg
 from batten.contracts import OperationCall, OperationOutcome
 from batten.messaging import Limits
+from batten.nodehook import locate
 from batten.umf_postgres.hosted import NotConnected
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -50,17 +50,18 @@ class AppWorkerPostgres(AdmittedPostgres):
     target = _emit.TARGET
 
     def __init__(
-        self, data: Path, command: PreparedCommand, worker: Path, source: Path
+        self,
+        data: Path,
+        command: PreparedCommand,
+        worker: Path,
+        source: Path,
+        *,
+        allow_ungated_network: bool = False,
     ) -> None:
         super().__init__(data, command)
         self.worker = worker
         self.source = source
-        node = shutil.which("node")
-        if node is None:
-            raise ValueError(
-                "a local Node executable is required for this prepared profile"
-            )
-        self.node = node
+        self.node = locate(None, allow_ungated_network=allow_ungated_network)
         # The use-time `messaging/stage/<resource>` check; None passes (no ledger bound).
         self.stage_gate: Callable[[str], Awaitable[str]] | None = None
         self.gate_timeout = 5.0
@@ -441,6 +442,12 @@ class AppWorkerPostgres(AdmittedPostgres):
             raise _Rejected("STORE_LIMIT_EXCEEDED", None, "effect") from None
         db.execute("SET LOCAL ROLE batten_guard_runner")
 
+    def _argv(self) -> list[str]:
+        reads = [f"--allow-fs-read={path}" for path in (self.worker, self.source)]
+        if any("," in read[len("--allow-fs-read=") :] for read in reads):
+            raise ValueError("prepared worker path contains a comma")
+        return [self.node.executable, "--permission", *reads, str(self.worker)]
+
     def _evaluate(
         self, connection: psycopg.Connection[Any], call: OperationCall
     ) -> Reply:
@@ -454,12 +461,13 @@ class AppWorkerPostgres(AdmittedPostgres):
             },
         )
         child = run(
-            [self.node, str(self.worker), str(self.source)],
+            [*self._argv(), str(self.source)],
             input=inputs,
             capture_output=True,
             check=True,
             timeout=20,
             env={},
+            cwd=self.worker.parent,
         )
         if len(child.stdout) > _snapshot.MAX_MESSAGE:
             raise ValueError("prepared worker result exceeds limit")
