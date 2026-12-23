@@ -12,6 +12,7 @@ from batten.umf_postgres.hosted_tables import ADDED, META_SCHEMA, read_installat
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from ._identity_key import shared_profile
 from ._prepared_tables import lock_tables
 from .provision import act_as, create_table_role, inherit
 
@@ -45,6 +46,10 @@ def add_person(
         lock_tables(admin)  # one change of the table set at a time, upgrades included
         installed = read_installation(admin)
         configuration = installed["bundle"]["configuration"]
+        if shared_profile(configuration):
+            raise ValueError(
+                "shared_profile: a shared installation admits people without a role each"
+            )
         people: dict[str, str] = dict(installed["people"])
         role = role_name(configuration["module"], user_id)
         unknown = [g for g in groups if g not in configuration["groupRoles"]]

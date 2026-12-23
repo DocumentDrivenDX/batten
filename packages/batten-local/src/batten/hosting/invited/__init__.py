@@ -26,6 +26,7 @@ from ._door import (
     Runner,
     Who,
 )
+from ._first import FIRST_ADMISSION, FirstAdmissions, Seen
 from ._held import Guest, Guests
 from ._page import (
     JOIN_PATH,
@@ -43,6 +44,7 @@ __all__ = [
     "ADMITTED",
     "ATTEMPTS",
     "AUDIT_UNAVAILABLE",
+    "FIRST_ADMISSION",
     "JOIN_PATH",
     "JOIN_UNAVAILABLE",
     "LIMITED",
@@ -54,12 +56,14 @@ __all__ = [
     "STATIC",
     "UNAVAILABLE",
     "UNKNOWN",
+    "FirstAdmissions",
     "Guest",
     "Guests",
     "InvitationsPlan",
     "InvitedDoor",
     "LateHost",
     "Runner",
+    "Seen",
     "Served",
     "Who",
     "caller_of",

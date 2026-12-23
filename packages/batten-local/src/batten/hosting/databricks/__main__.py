@@ -36,6 +36,7 @@ from ._environment import (
     admit,
     audit_from_environment,
     authors_from_environment,
+    identity_key_from_environment,
     key_from_environment,
     material_from_environment,
     origin_from_environment,
@@ -162,6 +163,7 @@ def create_app(
     agent_connections: int = 4,
     token_seconds: float = CEILING_SECONDS,
     host_material: bytes | None = None,
+    identity_key: str | None = None,
 ) -> Starlette:
     """The deployed app. A deployment that declares hooks or capability settings needs
     `bindings` with a durable permission ledger, or this refuses to build. With a `verifier`,
@@ -173,7 +175,8 @@ def create_app(
     stores' pool and `agent_connections` of the agent store's, when the binding names an
     agent schema; `database` carries the limit for the application's own calls.
     `token_seconds` is the longest a person's own token is held for one request.
-    `host_material` is needed when the deployment serves UMF tables.
+    `host_material` is needed when the deployment serves UMF tables, and `identity_key` when
+    they are a shared installation (SD-035).
     Serve it with `serve(app, port, app.state.drain)`, so that it ends its event streams and
     its running agent turns on SIGTERM."""
     hostname = hostname_of(origin)
@@ -190,6 +193,7 @@ def create_app(
         authors,
         Limits(store_connections, agent_connections, token_seconds=token_seconds),
         host_material,
+        identity_key,
     )
     given = serving.bindings
 
@@ -375,6 +379,7 @@ def main() -> None:
                 agent_connections=budget.agents,
                 token_seconds=token_seconds_from_environment(),
                 host_material=material_from_environment(admitted),
+                identity_key=identity_key_from_environment(admitted),
             )
             serve(
                 app,

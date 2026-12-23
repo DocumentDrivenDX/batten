@@ -97,9 +97,16 @@ class BundleCapabilities:
         return cls(hooks, settings, slots, entitled, companions)
 
     def write_hooks(
-        self, root: Path, *, allow_ungated_network: bool = False
+        self,
+        root: Path,
+        *,
+        allow_ungated_network: bool = False,
+        max_message_bytes: int = 1_048_576,
     ) -> dict[str, Hook]:
-        """Write each admitted module under `root` and build its hook (digest re-checked)."""
+        """Write each admitted module under `root` and build its hook (digest re-checked).
+
+        `max_message_bytes` bounds each protocol message, the `start` carrying the call
+        included."""
         if not self.hooks:
             return {}
         (root / "hooks").mkdir()
@@ -108,7 +115,10 @@ class BundleCapabilities:
             path = root / "hooks" / f"{operation}.mjs"
             path.write_bytes(content)
             built[operation] = node_hook(
-                path, sha256, allow_ungated_network=allow_ungated_network
+                path,
+                sha256,
+                allow_ungated_network=allow_ungated_network,
+                max_message_bytes=max_message_bytes,
             )
         return built
 

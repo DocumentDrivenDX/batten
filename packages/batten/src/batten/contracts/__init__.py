@@ -11,6 +11,7 @@ from typing import Literal, Protocol, runtime_checkable
 
 from batten.contracts._audit import (
     AuditFacts,
+    add_attribute,
     attribute_slots,
     audit_facts,
     audited,
@@ -36,6 +37,7 @@ class Actor:
 
 WORKSPACE_PERSON = "workspace-user:"
 INVITED_PERSON = "invited:"
+LOCAL_PERSON = "local:"
 
 
 @dataclass(frozen=True)
@@ -321,6 +323,7 @@ class ShutdownReport:
 __all__ = [
     "Actor",
     "INVITED_PERSON",
+    "LOCAL_PERSON",
     "WORKSPACE_PERSON",
     "ArtifactRef",
     "AuditFacts",
@@ -344,6 +347,7 @@ __all__ = [
     "SelectedCallSpec",
     "SelectedRequestError",
     "attribute_slots",
+    "add_attribute",
     "audit_facts",
     "audited",
     "call_facts",

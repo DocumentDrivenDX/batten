@@ -17,6 +17,7 @@ from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_sche
 from batten.runtime import job_limit
 from batten.umf_postgres.local.prepared import PreparedCommand
 
+from . import _stores_binding
 from ._admission import check_admission
 from ._channels import PROFILE as PROFILE
 from ._channels import declared_settings
@@ -389,7 +390,6 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
             "a deployment that serves UMF tables takes jobs only when the release declares "
             "its own operations"
         )
-    groups = group_roles(env, release.roles)
     admitting = admitting_groups(env)
     operations = release.names
     companions = bound_companions(release.companions, operations, env)
@@ -405,8 +405,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     settings = declared_settings(extras, release.command, stores)
     if admitting:
         check_admission(stores, release.command is not None or data.tables)
+    _stores_binding.check_shared_stores(data.shared, stores)
     invited = invitations_plan(
-        settings, env["access"], release, stores, data.tables, plan is not None
+        settings, env["access"], release, stores, data.per_person, plan is not None
     )
     return Deployment(
         release.artifact,
@@ -425,7 +426,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         release.grants,
         stores,
         data,
-        groups,
+        group_roles(env, release.roles),
         admitting,
         host["mode"],
         release.operations,

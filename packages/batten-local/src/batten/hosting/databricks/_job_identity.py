@@ -1,4 +1,4 @@
-"""The environment's service principal, as a job's batch actor."""
+"""The identity of a Databricks job's service principal (SD-034 5.2)."""
 
 from __future__ import annotations
 
@@ -38,3 +38,6 @@ class JobIdentity:
             and operation in self._functions
             and operation in self._granted
         )
+
+
+__all__ = ["JobIdentity"]

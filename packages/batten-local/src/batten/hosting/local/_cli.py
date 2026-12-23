@@ -115,6 +115,8 @@ def _check_install_args(args: argparse.Namespace, *, prepared: bool) -> None:
         raise ValueError(
             "prepared initialization requires an approved PostgreSQL install plan"
         )
+    if args.shared and (prepared or not args.init):
+        raise ValueError("--shared applies to --init of a bundle without a worker")
 
 
 def _refuse_worker_options(args: argparse.Namespace) -> None:
@@ -123,6 +125,7 @@ def _refuse_worker_options(args: argparse.Namespace) -> None:
         (args.profile, "--profile"),
         (args.allow_ungated_network, "--allow-ungated-network"),
         (getattr(args, "companion", None), "--companion"),
+        (args.max_request_bytes is not None, "--max-request-bytes"),
     ):
         if given:
             raise ValueError(f"{flag} applies only to a bundle with a prepared worker")
@@ -130,9 +133,8 @@ def _refuse_worker_options(args: argparse.Namespace) -> None:
 
 async def _run(args: argparse.Namespace) -> int:
     files = archive_files(args.bundle)
-    _check_install_args(
-        args, prepared="worker.mjs" in files or args.prepared is not None
-    )
+    prepared = "worker.mjs" in files or args.prepared is not None
+    _check_install_args(args, prepared=prepared)
     if "worker.mjs" in files or args.readmit:
         return await run_bundled_app(args, files)
     _refuse_worker_options(args)
@@ -168,7 +170,7 @@ async def _run(args: argparse.Namespace) -> int:
         )
         runtime = LocalRuntime(_definition(bundle, model, assets), settings)
         if args.init:
-            await runtime.initialize()
+            await runtime.initialize(shared=args.shared)
         await runtime.open()
         try:
             if args.operation is not None:
@@ -234,6 +236,11 @@ def main() -> None:
         "--init", action="store_true", help="explicitly initialize a fresh local store"
     )
     run.add_argument(
+        "--shared",
+        action="store_true",
+        help="with --init: install the tables on UMF's shared profile, naming nobody",
+    )
+    run.add_argument(
         "--readmit",
         action="store_true",
         help="admit a new release on an existing store with the same tables and supported field additions",
@@ -264,6 +271,13 @@ def main() -> None:
         metavar="ID=SOCKET",
         help="serve a companion the release declares on a Unix socket at this absolute path "
         "(SD-023); its token is written beside the socket at each start (repeatable)",
+    )
+    run.add_argument(
+        "--max-request-bytes",
+        type=int,
+        metavar="BYTES",
+        help="largest operation request body a bundled app takes "
+        "(default 16384, at most 1048576)",
     )
     run.add_argument("--actor")
     run.add_argument("--operation")

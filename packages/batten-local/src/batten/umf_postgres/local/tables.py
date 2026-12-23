@@ -11,6 +11,18 @@ from typing import TYPE_CHECKING, Any
 from batten.umf_postgres.hosted_tables import read_installation
 from psycopg import sql
 
+from ._identity_key import (
+    DatabricksKeyStore,
+    FileKeyStore,
+    KeyStore,
+    encode,
+    key_ids,
+    new_key,
+    remove_key,
+    shared_profile,
+    shown,
+    write_key,
+)
 from ._people import add_person
 from ._prepared_tables import (
     accepted_change,
@@ -136,6 +148,49 @@ def grant_batch(admin: Any, login: str) -> str:
     return role
 
 
+def _shared_configuration(admin: Any) -> JSON:
+    configuration: JSON = read_installation(admin)["bundle"]["configuration"]
+    if not shared_profile(configuration):
+        raise ValueError("per_person_profile: the installation holds no signing key")
+    return configuration
+
+
+def add_identity_key(admin: Any, store: KeyStore) -> JSON:
+    """The first step of a key change (SD-035 3.2): a new key in UMF's key table beside the
+    old one, then in the host's secret store. If the store refuses, the new key is removed
+    again. The host signs with the new key after it starts again; values signed with the old
+    one verify until `retire_identity_key` removes it."""
+    with admin.transaction():
+        lock_tables(admin)
+        configuration = _shared_configuration(admin)
+        key = new_key()
+        write_key(admin, configuration, *key)
+    try:
+        store.put(encode(*key))
+    except BaseException:
+        with admin.transaction():
+            remove_key(admin, configuration, key[0])
+        raise
+    with admin.transaction():
+        held = key_ids(admin, configuration)
+    return {"added": shown(*key), "keys": held}
+
+
+def retire_identity_key(admin: Any, key_id: str) -> JSON:
+    """The last step of a key change: values signed with `key_id` are refused from now on.
+    Run it once every host instance has started with the new key. The last key stays."""
+    with admin.transaction():
+        lock_tables(admin)
+        configuration = _shared_configuration(admin)
+        held = key_ids(admin, configuration)
+        if key_id not in held:
+            raise ValueError("unknown_key: the installation holds no key with that id")
+        if len(held) == 1:
+            raise ValueError("last_key: add the new key before removing the old one")
+        remove_key(admin, configuration, key_id)
+    return {"removed": key_id, "keys": [k for k in held if k != key_id]}
+
+
 def _options(changes: JSON) -> JSON | None:
     """What UMF's compiler needs to change the tolerated lists, and only then."""
     return (
@@ -249,6 +304,9 @@ def apply_upgrade(
 
 
 __all__ = [
+    "DatabricksKeyStore",
+    "FileKeyStore",
+    "add_identity_key",
     "add_person",
     "apply_prepared_upgrade",
     "apply_upgrade",
@@ -260,5 +318,6 @@ __all__ = [
     "prepare_install",
     "prepare_upgrade",
     "refuse_seed_sets",
+    "retire_identity_key",
     "tolerated_change",
 ]

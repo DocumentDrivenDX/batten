@@ -7,8 +7,7 @@ Two faces, one `check`:
   operation only when one of their roles is among the roles the application declares for it;
 - the environment's service principal, as a batch actor, for the declared job functions only.
   It never arrives over HTTP;
-- an application's own server, as a companion (SD-023): a service actor that arrives only on
-  the companion's socket, for the operations its release lists.
+- an application's own server, as a companion (SD-023), on its socket only.
 
 The person's forwarded access token is held for the one request that carries it, in a
 `TokenVault`, and `ForwardedCredentials` hands it to a declared use for that person's own call and
@@ -35,7 +34,9 @@ from ._admission import (
     NOT_ADDED,
     PIN_UNAVAILABLE,
     Door,
+    FirstAdmissions,
     Guests,
+    enter,
     guest,
     refuse_reused_logins,
 )
@@ -108,6 +109,7 @@ class DatabricksPersonIdentities:
         self._groups: dict[str, tuple[Mapping[str, str], float]] = {}
         self.guests = Guests(verification_ttl, clock)
         self._door: Door | None = None
+        self.first_admissions: FirstAdmissions | None = None
         self._inviting, self.invited = inviting, cast(InvitedPeople | None, None)
         self._grants = grants
         self._forwarded = ForwardedPeople(self.people)
@@ -272,7 +274,16 @@ class DatabricksPersonIdentities:
         doors are asked in order: the roster, the admitting groups, then invitations. An
         invited person is admitted by the forwarded headers and their live admissions; their
         token is not asked about (SD-034 5.4 and 5.8). Without `invited` the last door is not
-        asked, and `no_admitting_group` means a fresh read found them in no admitting group."""
+        asked, and `no_admitting_group` means a fresh read found them in no admitting group.
+        On a shared table installation a person's first admission is recorded first."""
+        reason = await self._admission(actor, token, invited)
+        if reason is None and self.first_admissions is not None:
+            reason = await enter(self.first_admissions, self, actor)
+        return reason
+
+    async def _admission(
+        self, actor: Actor, token: str | None, invited: bool
+    ) -> str | None:
         if actor.subject in self.people or not self._inviting:
             return await self._verify(actor, token)
         reason: str | None = NO_GROUP
@@ -436,7 +447,7 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             and deployment.invitations.allowance is not None,
         )
         self._worker = deployment.command is not None
-        if deployment.data.tables:
+        if deployment.data.per_person:
             self._added = {}
         self._jobs = (
             None

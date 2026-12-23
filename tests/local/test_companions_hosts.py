@@ -99,6 +99,7 @@ async def test_the_local_host_serves_a_companion_as_its_fixture_identity(
         issued_at=None,
         cursor=None,
         profile=None,
+        max_request_bytes=None,
         companion=[f"helper={sockets / 'helper.sock'}"],
     )
     await _run(args, artifact, command, tmp_path, tmp_path, extras, {}, grants)
@@ -130,6 +131,7 @@ async def test_the_local_host_needs_a_fixture_identity_for_its_companion(
         operation=None,
         actor=None,
         profile=None,
+        max_request_bytes=None,
         companion=[f"helper={sockets / 'helper.sock'}"],
     )
     with pytest.raises(ValueError, match="needs the fixture identity companion:helper"):
