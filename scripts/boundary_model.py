@@ -80,6 +80,7 @@ ROOTS = {
         "umf_postgres",
         "umf_postgres.hosted",
         "messaging",
+        "nodehook",
         "postgres",
         "postgres.messaging",
     ),
