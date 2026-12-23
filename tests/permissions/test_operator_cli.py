@@ -1,5 +1,3 @@
-"""The operator CLI's lookups, without a database."""
-
 from __future__ import annotations
 
 import json
@@ -15,8 +13,6 @@ GRANT = f"grant-{REQUEST[:16]}"
 
 
 class OneGrant:
-    """A ledger holding one approved request, recording what is revoked."""
-
     def __init__(self) -> None:
         self.revoked: list[str] = []
 

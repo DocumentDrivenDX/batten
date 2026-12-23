@@ -25,12 +25,10 @@ UNUSED = object()
 
 
 class _Submitted(Exception):
-    """Raised once the host's ledger submit is captured, so composition stops there."""
+    pass
 
 
 class _RecordingLedger:
-    """Stands in for the permissions ledger and captures what the host submits."""
-
     def __init__(self) -> None:
         self.submitted: tuple[Draft, ...] = ()
 

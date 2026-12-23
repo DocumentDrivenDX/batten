@@ -1,6 +1,3 @@
-"""The public-fetch connection under the permission ledger: one `egress/public/<id>` request,
-its rate narrowed by the approver, and revocation that stops the next fetch."""
-
 from datetime import UTC, datetime
 from pathlib import Path
 

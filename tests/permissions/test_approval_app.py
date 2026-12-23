@@ -1,6 +1,3 @@
-"""The approval app over a memory ledger: identity, roles by risk class, self-approval,
-origin, idempotence and what the client may not choose."""
-
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Callable

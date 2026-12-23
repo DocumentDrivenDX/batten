@@ -1,6 +1,3 @@
-"""What `Ledger.decide` must refuse: approvals under a deny envelope and conditions no
-use-time reader enforces."""
-
 import pytest
 from batten.permissions import Approver, Draft, Ledger, MemoryStore, PermissionsError
 from batten.permissions import _ledger as ledger_mod
@@ -40,7 +37,6 @@ async def test_deny_envelope_blocks_approval_of_an_already_pending_request():
     assert denied.value.code == "permission_denied"
     assert (await ledger.key_status("review-queue", "r1", host.key)) == "pending"
     assert not ledger._state.grants
-    # a denial still records
     status = await ledger.decide(
         host.id, "deny", OPS, decision_id="d1", expected_version=1
     )
@@ -59,7 +55,6 @@ async def test_conditions_on_fields_no_reader_enforces_are_refused():
             conditions={"timeout_ms": 1000},
         )
     assert refused.value.code == "invalid_request"
-    # the enforced field is still accepted, and the declared value stands
     status = await ledger.decide(
         host.id,
         "approve",
@@ -76,8 +71,6 @@ async def test_conditions_on_fields_no_reader_enforces_are_refused():
 async def test_grant_refuses_a_partial_approval_with_an_unenforced_condition(
     monkeypatch,
 ):
-    # A first approval recorded before the enforcement list existed carries a
-    # condition no reader enforces; the second approval must not complete it.
     ledger = Ledger(MemoryStore())
     (secret,) = await ledger.submit(
         "review-queue", "r1", SHA, [SECRET], requested_by="author"
