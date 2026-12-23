@@ -4,6 +4,7 @@ batch work as the application. All data is fabricated."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from collections.abc import Mapping
 from hashlib import sha256
@@ -15,7 +16,7 @@ from batten.contracts import Actor, AuditFacts, audit_facts, audited
 from batten.tables.batch import parse_batch_tables
 from batten.umf_postgres.hosted import HostedConnection
 from batten.umf_postgres.hosted_tables import HostedTables
-from batten.umf_postgres.signing import encode, identity_signer, person
+from batten.umf_postgres.signing import encode, fingerprint, identity_signer, person
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
 from table_deployment import unseeded
@@ -163,6 +164,7 @@ def test_a_shared_installation_opens_only_with_its_key(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     operator = SharedOperator(tmp_path, monkeypatch, capsys)
     key_file = tmp_path / "identity-key"
@@ -194,7 +196,15 @@ def test_a_shared_installation_opens_only_with_its_key(
             opened(IdentitySigner(signer.key_id, os.urandom(32)))
         with pytest.raises(SessionError):
             opened(IdentitySigner("kother", signer.key))
-        opened(signer)
+        caplog.clear()
+        with caplog.at_level(logging.INFO, "batten.umf_postgres.hosted_tables"):
+            opened(signer)
+        secret = key_file.read_text().strip()
+        logged = [r.getMessage() for r in caplog.records]
+        assert logged == [
+            f"signing as identity key {signer.key_id}, fingerprint {fingerprint(signer.key)}"
+        ]
+        assert secret.split(".")[1] not in " ".join(logged)
 
 
 def test_a_per_person_installation_refuses_a_key(
