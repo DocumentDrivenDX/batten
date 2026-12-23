@@ -8,27 +8,13 @@ import shutil
 import subprocess
 import time
 import zipfile
-from importlib.metadata import version
 from pathlib import Path
 
+from host_locks import LOCKS, install_file
 from workspace_host_names import COMPONENTS, SCHEMA, HostNames, app_info, workspace
 from workspace_stores import ROOT, databricks
 
 LOCAL_VERSION = "0.1.0a5"
-
-PINNED = (
-    "umf-core",
-    "umf-access",
-    "umf-codegen",
-    "umf-weft",
-    "psycopg",
-    "psycopg-pool",
-    "pgserver-pg18",
-    "starlette",
-    "uvicorn",
-    "opentelemetry-sdk",
-    "databricks-sdk",
-)
 
 CHANNELS = {
     "realtime": {
@@ -138,17 +124,12 @@ def build_wheels(root: Path) -> tuple[Path, str, list[str]]:
     stamp = f"{LOCAL_VERSION}.post{int(time.time())}"
     for built in sorted(wheels.glob("*.whl")):
         restamp(built, stamp)
-    lines = [f"./wheels/{w.name}" for w in sorted(wheels.glob("*.whl"))]
-    lines += ["psycopg[binary]==" + version("psycopg")]
-    lines += [f"{n}=={version(n)}" for n in PINNED if n != "psycopg"]
-    return wheels, stamp, lines
+    lock = json.loads((LOCKS / "databricks-apps.json").read_bytes())
+    return wheels, stamp, install_file(lock, wheels).splitlines()
 
 
-def pinned_release(
-    profile: str, names: HostNames, folder: Path, stamp: str, resource: str
-) -> str:
+def pinned_release(profile: str, names: HostNames, folder: Path, resource: str) -> str:
     """Prepare the deployment documents for the fabricated release; returns the environment digest."""
-    from batten.hosting.databricks import _deployment
     from batten.hosting.databricks._relational import data_binding
     from prepare_databricks_app import prepare
 
@@ -180,14 +161,6 @@ def pinned_release(
         "host": endpoint["status"]["hosts"]["host"],
         "database": "databricks_postgres",
     }
-    # This checkout does not install batten-local; the App installs these exact versions.
-    ours = ("novirhyza-batten", "novirhyza-batten-storage", "novirhyza-batten-local")
-    original = _deployment.version
-
-    def installed(distribution_name: str) -> str:
-        return stamp if distribution_name in ours else original(distribution_name)
-
-    setattr(_deployment, "version", installed)
     return prepare(
         folder / "app.bab",
         folder / "deployment",
@@ -285,10 +258,10 @@ def job_folder(root: Path) -> None:
 
 def build(profile: str, names: HostNames, root: Path) -> None:
     """Wheels, the pinned release and one source folder per App under `root`."""
-    _, stamp, requirements = build_wheels(root)
+    _, _, requirements = build_wheels(root)
     (root / "stage").mkdir()
     digest = pinned_release(
-        profile, names, root / "stage", stamp, f"postgres:{names.project}/ledger"
+        profile, names, root / "stage", f"postgres:{names.project}/ledger"
     )
     for app, mode in zip(names.apps, ("headers", "token", "headers"), strict=True):
         app_folder(profile, names, root, app, mode, requirements, digest)

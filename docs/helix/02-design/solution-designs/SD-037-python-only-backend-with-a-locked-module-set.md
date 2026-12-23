@@ -98,12 +98,13 @@ here. An outside rendering service reached through egress is the option the repo
 
 ## 5. What is not built
 
-1. **The lock.** The repository has `uv.lock` for development, version ranges in package
-   metadata, and a cohort check over about ten distribution names on the Databricks host.
-   Not built: one lock per host profile with hashes, an install file generated from it, a
-   start check that compares every installed distribution with the lock, and a CI check
-   that fails when metadata and the lock disagree or a lock change has no decision
-   record. CONTRACT-003's `dependency_unapproved` refusal has no implementation.
+1. **The lock** is built by [ADR-023](../adr/ADR-023-host-module-locks.md): one lock per
+   host profile with the hash of each wheel file, the install file generated from it, the
+   Databricks host's start check over every installed distribution (refused with
+   `dependency_unapproved`), and a CI check that fails when metadata and the lock disagree
+   or a lock change has no decision record. Not built: the same start check on the local
+   host. File hashes are checked when the install file is installed; at start the host
+   compares names and versions.
 2. **The import allow-list for hooks**: which standard-library modules, Batten public
    names and locked modules a hook may import.
 3. **The Node-free path for a studio document.** Batten serves UMF tables on both hosts

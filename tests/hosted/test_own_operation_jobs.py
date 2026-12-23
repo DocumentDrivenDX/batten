@@ -220,7 +220,7 @@ class Desks(Place):
 async def place(
     lakebase_fake: LakebaseFake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncGenerator[Desks, None]:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     monkeypatch.setattr(Desk, "made", [])
     with lakebase_fake.database() as database:
         found = Desks(monkeypatch, lakebase_fake, database, tmp_path)
@@ -320,7 +320,7 @@ async def test_a_job_runs_on_a_release_with_entitlements(
     sessions: list[tuple[str, str]],
     capsys: Said,
 ) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     monkeypatch.setattr(Desk, "made", [])
     given = with_jobs("remind")
     bound = DatabricksBindings(

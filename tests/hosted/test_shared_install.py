@@ -66,7 +66,7 @@ class SharedOperator(Operator):
         capsys: pytest.CaptureFixture[str],
         configuration: dict[str, Any] = SHARED,
     ):
-        patch.setattr(_deployment, "version", lambda _name: "0.1.0")
+        patch.setattr(_deployment, "installed", _deployment.locked)
         patch.setitem(sys.modules, "umf_migration_runtime", runtime())
         patch.setenv("BATTEN_POSTGRES_RESOURCE", RESOURCE)
         self.folder, self.patch, self.capsys = folder, patch, capsys

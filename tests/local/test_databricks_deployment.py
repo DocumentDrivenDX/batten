@@ -17,7 +17,7 @@ POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
 @pytest.fixture
 def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
     monkeypatch.setattr(
         prepare_databricks_app,
         "compile_install_statements",

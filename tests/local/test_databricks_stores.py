@@ -16,7 +16,7 @@ from batten.hosting.databricks._capabilities import (
     model_binding,
     with_ledger,
 )
-from batten.hosting.databricks._deployment import installed_cohort
+from batten.hosting.databricks._deployment import locked
 from batten.hosting.databricks._stores import components_of, ledger_key, needs_key
 from batten.hosting.databricks._stores_binding import StoresPlan
 from batten.model import AliasBinding, Budget, Reply, Request
@@ -44,7 +44,7 @@ STORES = {
 
 @pytest.fixture(autouse=True)
 def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
 
 
 QUEUE = {
@@ -72,9 +72,8 @@ def family() -> StoreFamily:
     return StoreFamily(source, "example.app")
 
 
-def test_the_cohort_names_the_connection_pool() -> None:
-    names = installed_cohort.__code__.co_consts
-    assert any("psycopg-pool" in item for item in names if isinstance(item, tuple))
+def test_the_cohort_locks_the_connection_pool() -> None:
+    assert "psycopg-pool" in locked().distributions
 
 
 def test_a_composed_release_admits_the_stores_binding(tmp_path: Path) -> None:
