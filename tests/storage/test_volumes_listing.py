@@ -1,5 +1,3 @@
-"""Entries a key can never name again are not listed: a colon makes them unreachable."""
-
 from __future__ import annotations
 
 from batten.databricks.volumes import AppSource, VolumeJournal, create_provider
@@ -9,7 +7,6 @@ from conftest import ROOT, Clock, Grant
 
 
 async def test_listing_omits_entries_whose_name_holds_a_colon(limits: Limits) -> None:
-    """stat and delete refuse a colon, so shallow and recursive listing skip them."""
     fake = FakeFilesApi()
     provider = create_provider(
         AppSource(fake),
@@ -21,7 +18,6 @@ async def test_listing_omits_entries_whose_name_holds_a_colon(limits: Limits) ->
     await provider.prepare()
     store = provider.bind(Grant())
     await store.write("plain", b"x", condition=Any())
-    # Fabricate the pre-rule state natively: Batten itself refuses such a key now.
     seeded = fake.request(
         "PUT", "files" + ROOT + "/legacy:notes", body=b"x", timeout=1.0
     )
