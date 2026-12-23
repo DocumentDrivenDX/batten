@@ -1,5 +1,3 @@
-"""Transactional adapter for a trusted local application vocabulary worker."""
-
 from __future__ import annotations
 
 import asyncio
@@ -36,8 +34,6 @@ FUTURE_SKEW_MS = 300_000
 
 
 class _Rejected(Exception):
-    """A business rejection the keyed receipt records (CONTRACT-911)."""
-
     def __init__(
         self, code: str, index: int | None, phase: str, effect: str | None = None
     ) -> None:
@@ -46,7 +42,7 @@ class _Rejected(Exception):
 
 
 class AppWorkerPostgres(AdmittedPostgres):
-    installs_outbox = True  # a hosted worker links the outbox the store migrations made
+    installs_outbox = True
     bounds_inputs = True
     target = _emit.TARGET
 
@@ -63,7 +59,6 @@ class AppWorkerPostgres(AdmittedPostgres):
         self.worker = worker
         self.source = source
         self.node = locate(None, allow_ungated_network=allow_ungated_network)
-        # The use-time `messaging/stage/<resource>` check; None passes (no ledger bound).
         self.stage_gate: Callable[[str], Awaitable[str]] | None = None
         self.gate_timeout = 5.0
         self.lock_wait_ms = 20_000
@@ -71,9 +66,7 @@ class AppWorkerPostgres(AdmittedPostgres):
         self.records: dict[str, dict[str, Any]] = {
             record["id"]: record for record in command.value["records"]
         }
-        # Profile /2 applies an ordered list of effects (and messages) in one transaction.
         self.multi = command.value.get("format") == MULTI_FORMAT
-        # Channels the worker may emit to; staging needs the outbox installed beside app_data.
         self.channels: dict[str, dict[str, Any]] = (
             dict(command.value.get("channels", {})) if self.multi else {}
         )
@@ -88,8 +81,8 @@ class AppWorkerPostgres(AdmittedPostgres):
             command.value.get("max_messages_per_action", 100),
             command.value.get("max_bytes_per_action", 1_048_576),
         )
-        self.clock: Callable[[], datetime] | None = None  # tests; else the database's
-        self.queries = frozenset({"snapshot"})  # and the actions bound as reads
+        self.clock: Callable[[], datetime] | None = None
+        self.queries = frozenset({"snapshot"})
         self.message_limits: Limits | None = None
         """The host's bounds; None means the defaults."""
 
@@ -131,7 +124,6 @@ class AppWorkerPostgres(AdmittedPostgres):
             _emit.verify(db, self.target)
 
     def _grant_mutations(self, connection: psycopg.Connection[Any]) -> None:
-        # The local worker operates only on its dedicated application schema.
         connection.execute(
             "GRANT INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app_data TO batten_guard_runner"
         )
@@ -171,8 +163,6 @@ class AppWorkerPostgres(AdmittedPostgres):
         try:
             with self.session(autocommit=True) as connection:
                 if not read and call.phase != "observe":
-                    # Before any snapshot exists: a SERIALIZABLE transaction that waits for
-                    # this lock after its first query would work from a stale snapshot.
                     connection.execute(
                         sql.SQL("SET statement_timeout = {}").format(
                             sql.Literal(self.lock_wait_ms)
@@ -184,7 +174,6 @@ class AppWorkerPostgres(AdmittedPostgres):
                     connection.execute("SET LOCAL statement_timeout = '20s'")
                     connection.execute("SET LOCAL ROLE batten_guard_runner")
                     if self.multi:
-                        # Every name the worker's SQL uses is schema-qualified.
                         connection.execute("SET LOCAL search_path = pg_catalog")
                     if read or call.phase == "observe":
                         connection.execute("SET LOCAL transaction_read_only = on")
@@ -195,12 +184,11 @@ class AppWorkerPostgres(AdmittedPostgres):
                         found = result(key, reply.outcome, "snapshot")
                     else:
                         found = self._write(connection, call)
-                    committing = True  # a failure now is the COMMIT: unknown
+                    committing = True
                 return found
         except _Rejected as rejected:
             return result(key, {"ok": False, "code": rejected.code}, "applied")
         except NotConnected:
-            # Nothing was sent, so a write is not ambiguous.
             return OperationOutcome("unavailable", key, {}, "provider_unconfirmed")
         except (*FAILURES, SubprocessError) as error:
             return refused(
@@ -208,15 +196,11 @@ class AppWorkerPostgres(AdmittedPostgres):
             )
 
     def executor_capabilities(self) -> dict[str, Any]:
-        """What this executor guarantees (`umf.actions.tx/2`, CONTRACT-911, on `/2`), for admission."""
         return capabilities(
             self.multi, bool(self.channels), self.retention, self.future_skew
         )
 
     async def prune(self, dsn: str | None = None) -> int:
-        """Delete receipts older than the retention and advance the horizon, in one transaction
-        holding the action lock (so admission never runs an invocation whose receipt is gone).
-        `dsn` is a login that may delete (a hosted store's owner). Returns the number removed."""
         if dsn is None and not self._uri:
             raise ValueError("prune refused: a hosted store needs its owner's login")
         try:
@@ -295,9 +279,7 @@ class AppWorkerPostgres(AdmittedPostgres):
             return response
         steps = any(e.get("on_limit") == "step" for e in reply.effects)
         if call.cursor is not None and not steps:
-            return OperationOutcome(
-                "invalid", key, {}, "invalid"
-            )  # nothing to continue
+            return OperationOutcome("invalid", key, {}, "invalid")
         if refused := refused_staging(
             self.stage_gate, self._loop, self.gate_timeout, self.channels, key, reply
         ):
@@ -305,8 +287,6 @@ class AppWorkerPostgres(AdmittedPostgres):
         applied: dict[str, Any] = {"effects": len(reply.effects), "messages": []}
         outcome = reply.outcome
         try:
-            # A savepoint isolates the business work, so a recognised rejection rolls back
-            # here and its receipt still commits.
             with connection.transaction():
                 applied["messages"], step = self._apply_all(connection, call, reply)
                 self._check_write_size(connection, reply)
@@ -342,21 +322,18 @@ class AppWorkerPostgres(AdmittedPostgres):
     def _early(
         self, connection: psycopg.Connection[Any], call: OperationCall
     ) -> OperationOutcome | None:
-        """A refusal of `issued_at`, else (for a lookup) the retained outcome."""
         refused = self._admit_issued(connection, call)
         if refused is None and call.phase == "observe":
             return self._lookup(connection, call)
         return refused
 
     def _scope(self, call: OperationCall) -> str:
-        """Who and what a receipt belongs to, so a lookup needs no inputs (CONTRACT-911)."""
         text = json.dumps([self._receipt_identity(call), call.operation])
         return hashlib.sha256(text.encode()).hexdigest()
 
     def _lookup(
         self, connection: psycopg.Connection[Any], call: OperationCall
     ) -> OperationOutcome:
-        """`tx/2` lookup: the retained outcome of this principal's keyed invocation, never a run."""
         key = call.key or ""
         if call.inputs or call.cursor is not None:
             return OperationOutcome("invalid", key, {}, "invalid")
@@ -371,7 +348,7 @@ class AppWorkerPostgres(AdmittedPostgres):
 
     def _issued(self, call: OperationCall) -> datetime:
         found = parse_instant(call.issued_at or "")
-        assert found is not None  # admitted by `_admit_issued`
+        assert found is not None
         return found
 
     def _apply_all(
@@ -414,13 +391,10 @@ class AppWorkerPostgres(AdmittedPostgres):
                 target=self.target,
             )
         except _emit.StageRejected as over:
-            # Position in the reply: effects first, then messages in order.
             raise _Rejected(
                 "MESSAGE_LIMIT", len(reply.effects) + over.ordinal, "effect"
             ) from None
         try:
-            # Deferrable constraints are checked here, inside the transaction, so a
-            # violation is a rejection and never an unknown commit.
             connection.execute("SET CONSTRAINTS ALL IMMEDIATE")
         except psycopg.errors.ForeignKeyViolation:
             raise _Rejected("FOREIGN_KEY", None, "constraint-check") from None
@@ -434,7 +408,6 @@ class AppWorkerPostgres(AdmittedPostgres):
     def _check_write_size(self, db: psycopg.Connection[Any], reply: Reply) -> None:
         if not self.installs_outbox or not reply.effects:
             return
-        # Count all rows, including those hidden by the runner's access policies.
         db.execute("RESET ROLE")
         try:
             self._check_snapshot(db)

@@ -1,5 +1,3 @@
-"""Serve a prepared Batten Host through the Databricks Apps request gate."""
-
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import cast
@@ -26,7 +24,6 @@ def create_app(
     max_body_bytes: int,
     additional_routes: tuple[BaseRoute, ...] = (),
 ) -> Starlette:
-    """Mount operation and extension routes behind the same verified person gate."""
     hostname = hostname_of(origin)
     if host.services.identity is not identities or not identities.verifies_tokens:
         raise ValueError("the prepared host must use the request gate's token verifier")

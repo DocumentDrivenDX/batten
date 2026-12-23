@@ -1,6 +1,3 @@
-"""The local host's identity directory, filled from the people and groups it already has
-(CONTRACT-036). A group's name is its id, as it is for entitlements."""
-
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
@@ -20,7 +17,6 @@ def people_directory(
     job_subject: str | None,
     revoked: Collection[str],
 ) -> DirectoryBindingConfig:
-    """From an application's `people` and `memberships`. What jobs run as is not a person."""
     found: list[FixturePerson] = []
     for subject, entry in people.items():
         if subject != job_subject:
@@ -34,7 +30,6 @@ def people_directory(
 def actors_directory(
     actors: Mapping[str, Mapping[str, Any]], revoked: Collection[str]
 ) -> DirectoryBindingConfig:
-    """From a prepared release's fixture actors and the groups each one declares."""
     found = [
         _person(id, actor.get("name"), fixture_groups(actors, Actor(id)), actor)
         for id, actor in actors.items()

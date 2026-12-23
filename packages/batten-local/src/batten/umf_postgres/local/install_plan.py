@@ -1,5 +1,3 @@
-"""Read and write the build-issued, deployment-approved PostgreSQL install plan."""
-
 import hashlib
 import json
 from collections.abc import Sequence

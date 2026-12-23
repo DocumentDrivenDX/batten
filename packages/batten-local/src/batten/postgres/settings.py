@@ -1,9 +1,3 @@
-"""A person's settings on PostgreSQL: one row per application, person and name.
-
-Version 1 is additive, so a process that does not know this component keeps running.
-The runtime role may read and replace a row. It is not granted DELETE. The row is not a grant.
-"""
-
 from __future__ import annotations
 
 from typing import Any, ClassVar, LiteralString, cast
@@ -47,9 +41,6 @@ def _sql(template: str, schema: str) -> sql.Composed:
 
 
 class PostgresSettings:
-    """`settings.Store` for one application (the family's scope). A database failure is
-    `unavailable`, including an ambiguous commit: the next read shows what was kept."""
-
     durable: ClassVar[bool] = True
 
     def __init__(self, source: ConnectionSource, application: str) -> None:

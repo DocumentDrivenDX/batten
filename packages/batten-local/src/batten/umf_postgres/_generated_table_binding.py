@@ -1,5 +1,3 @@
-"""Native provider port for generated table reads."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -24,8 +22,6 @@ class _GeneratedTableRequest(Protocol):
 
 
 class GeneratedTableBinding(Protocol):
-    """One source/profile-bound native table adapter for all generated routes."""
-
     @property
     def connection_routes(self) -> Mapping[str, _ConnectionRoute]: ...
     @property

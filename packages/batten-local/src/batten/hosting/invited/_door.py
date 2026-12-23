@@ -1,9 +1,3 @@
-"""The door that admits people by invitation, on any host that keeps them (SD-034 5.2 and 5.6).
-
-The host gives it the store, the audit record and who a signed-in actor is on its platform
-(`who`); the door reads their admissions, joins them by a link, and runs the release's
-`joined` operation for each admission it has not run in this process."""
-
 from __future__ import annotations
 
 import contextlib
@@ -47,8 +41,6 @@ def _field(value: str) -> str:
 
 
 class _Record:
-    """The audit of one join: every row names the invitation the link carries."""
-
     def __init__(self, log: Observations, actor: Actor, about: str) -> None:
         self._log, self._actor, self._about = log, actor, about
         self._invocation = uuid.uuid4().hex
@@ -79,8 +71,6 @@ Runner = Callable[[Admission], Awaitable[OperationOutcome]]
 
 
 class _Others(Protocol):
-    """The other doors: the roster, and the people a group admitted."""
-
     @property
     def people(self) -> Mapping[str, object]: ...
 
@@ -89,14 +79,6 @@ class _Others(Protocol):
 
 
 class InvitedDoor:
-    """The people an invitation admitted, each read from the store at most once a `window`.
-
-    A read that fails refuses that person only (`admitted_unavailable`), and one that finds no
-    live admission refuses them (`not_invited`). The roles are those of every live admission,
-    and the key is the permanent id they share. A person removed from their last admission is
-    refused at their first call after the next read. `who` says who a signed-in actor is on
-    the host's platform; `logger` is where a `joined` run that does not succeed is said."""
-
     def __init__(
         self,
         store: Store,
@@ -119,7 +101,6 @@ class InvitedDoor:
         return self.held.admitted(actor)
 
     def only(self, others: _Others, subject: str) -> bool:
-        """Whether only this door admits `subject`, and not the roster or a group."""
         return (
             subject not in others.people
             and others.guests.entry(subject) is None
@@ -127,7 +108,6 @@ class InvitedDoor:
         )
 
     async def admit(self, actor: Actor) -> str | None:
-        """None when a live admission lets the person in, else the reason for the record."""
         if self.held.admitted(actor):
             return None
         session, person = actor.session or "", self._who(actor)
@@ -155,8 +135,6 @@ class InvitedDoor:
         return None
 
     async def _run(self, live: list[Admission]) -> None:
-        """Run `joined` once in this process for each admission. One that fails is tried
-        again at the person's next read; the run's key makes a second run replay the first."""
         runner = self.runner
         if runner is None:
             return
@@ -181,11 +159,6 @@ class InvitedDoor:
                 )
 
     async def check(self, actor: Actor, token: object, fields: object) -> str | None:
-        """Why a join is refused before anything about it is recorded, or None: a token or
-        fields not well formed, an id no invitation has or a wrong secret (all
-        `invitation_unknown`), a store that cannot be read (`join_unavailable`), or more than
-        `ATTEMPTS` joins by one person in a window (`join_limited`). The gate records these
-        as it records its own refusals, so a stranger cannot fill the record."""
         if (
             not isinstance(token, str)
             or not isinstance(fields, Mapping)
@@ -224,10 +197,6 @@ class InvitedDoor:
         fields: Mapping[str, str],
         on_roster: bool,
     ) -> str | None:
-        """Admit the signed-in person by a link `check` let through, under the required audit
-        row `identity:admitted`, or say why not. Nothing is done when the start of the record
-        cannot be written, and the admission is not kept when its end cannot be: the store
-        writes that row within the join (SD-034 5.2)."""
         record = _Record(self._log, actor, f"invitation={parse_token(token)[0]}")
         person = self._who(actor)
         unwritten: list[BaseException] = []

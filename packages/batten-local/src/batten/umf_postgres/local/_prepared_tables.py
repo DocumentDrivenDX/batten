@@ -1,5 +1,3 @@
-"""Install or upgrade hosted tables using approved runtime artifacts."""
-
 from __future__ import annotations
 
 import json
@@ -48,16 +46,12 @@ else:
             raise ValueError(str(error)) from None
 
 
-# What an operator accepts of the platform. UMF changes these lists, and nothing else of an
-# installed configuration, with a migration that does only that.
 TOLERATED_LISTS = ("toleratedFunctions", "toleratedGrantees", "toleratedExtensions")
 
 
 def tolerated_change(
     installed: dict[str, Any], configuration: dict[str, Any]
 ) -> dict[str, dict[str, list[str]]]:
-    """The names a new configuration adds to and removes from each of the lists, without
-    the lists that stay. Any other difference is refused."""
     before, after = (
         {key: value for key, value in c.items() if key not in TOLERATED_LISTS}
         for c in (installed, configuration)
@@ -80,8 +74,6 @@ def tolerated_change(
 def accepted_change(
     installed: dict[str, Any], bundle: dict[str, Any]
 ) -> dict[str, dict[str, list[str]]]:
-    """`tolerated_change` between two bundles, where a change of a list must be alone: the
-    operator approves either a model or what the platform may do, never both at once."""
     changes = tolerated_change(installed["configuration"], bundle["configuration"])
     if changes and bundle["sourceDigest"] != installed["sourceDigest"]:
         raise ValueError(
@@ -91,8 +83,6 @@ def accepted_change(
 
 
 def refuse_seed_sets(plans: list[dict[str, Any]], approved: str) -> None:
-    """UMF's prepared path runs no seed rows and says only that an effect is unsupported. Every
-    other fault of the artifact is left to UMF."""
     for plan in plans:
         seeds = plan["seedExecution"]
         if plan["digest"] == approved and isinstance(seeds, dict):
@@ -104,9 +94,6 @@ def refuse_seed_sets(plans: list[dict[str, Any]], approved: str) -> None:
 
 
 def lock_tables(admin: Any) -> None:
-    """One change of the installed table set at a time, in this database: an install, an
-    upgrade or an added person. Each reads the installation row after it, in the same
-    transaction, so none writes back a row another has changed since."""
     admin.execute("SELECT pg_catalog.pg_advisory_xact_lock(1952542053, 1)")
 
 
@@ -182,10 +169,6 @@ def install(
     replay_head: str | None = None,
     identity: KeyStore | None = None,
 ) -> dict[str, Any]:
-    """The initial install in one transaction. On the shared profile (SD-035 3.2) there are no
-    people: the runtime login may act as the person and batch roles only, and a new signing key
-    goes to UMF's key table and to `identity`, the host's secret store, before the commit. The
-    result has the head and, on the shared profile, the key's id and fingerprint."""
     selected = describe_prepared_table_migration(
         migration,
         trusted_artifact_digest=artifact_digest,
@@ -251,8 +234,6 @@ def check_shared(
     memberships: dict[str, list[str]],
     login: str | None,
 ) -> None:
-    """A shared installation names nobody, and its one runtime login signs for people and
-    batch work alike (SD-035 3.2)."""
     if people or memberships:
         raise ValueError(
             "shared_profile: a shared installation names no people and no memberships"
@@ -284,7 +265,6 @@ def _install(
     adopt_roles: bool,
     replay_head: str | None,
 ) -> tuple[str, bool]:
-    """The head, and whether this call applied the migration."""
     lock_tables(admin)
     if replay_head is None:
         if admin.execute(
@@ -363,9 +343,6 @@ def apply_as_owner(
 def describe_upgrade(
     admin: Any, migration: bytes, *, artifact_digest: str
 ) -> dict[str, Any]:
-    """What `apply_upgrade` would do with this artifact: the digest to approve, the head it
-    must follow and the names it adds to and removes from the tolerated lists. Changes
-    nothing, and does not check the database as the upgrade itself will."""
     digest = json.loads(migration)["plans"][-1]["digest"]
     selected = describe_prepared_table_migration(
         migration, trusted_artifact_digest=artifact_digest, approved_digest=digest

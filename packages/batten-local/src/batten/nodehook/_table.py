@@ -1,11 +1,3 @@
-"""Capability table version 1, dispatched to the context a Python hook would be given.
-
-Each entry calls the same `Context` method a Python hook calls, so the scope gate, the
-permission ledger, audit frames and limits apply unchanged. There is no second path to a
-provider. Secrets are deliberately absent (SD-007 §5): no secret value enters the process.
-An entry not in the table ends the process; a refusal by the capability itself comes back
-to the hook as the same code a Python hook would catch."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
@@ -21,7 +13,6 @@ from ._wire import HookFailure, Limits, Message, Refused, shape
 
 Handler = Callable[[Context, object], Awaitable[object]]
 CAPABILITY = frozenset({"id", "capability", "method", "args"})
-# Room for the reply's own fields around the base64 body, and base64's 4/3 growth.
 _ENVELOPE = 1024
 
 
@@ -53,7 +44,6 @@ class Table:
         }
 
     async def handle(self, message: Message) -> tuple[int, Message]:
-        """The reply to one `capability` message, with its id."""
         shape(message, CAPABILITY)
         ident, capability, method = (
             message["id"],

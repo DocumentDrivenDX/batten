@@ -1,7 +1,3 @@
-"""The realtime stream route of a deployed host: for an operator broker, and for the broker
-the host builds from the stores binding's audiences (its relay needs the connection source,
-which exists only once the app has started)."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
@@ -28,12 +24,6 @@ def realtime_route(
     *,
     admitted: Admitted | None = None,
 ) -> BaseRoute:
-    """The stream for declared channels, as the person `RequestGate` verified. With
-    `admitted`, the host's `still_admitted`, the stream asks whether the person is still
-    admitted when it opens and at each recheck, before the audience and the ledger; a person
-    a group no longer admits gets the gate's uniform 403, or their open stream ends as
-    `revoked`. The reason is in the audit record only."""
-
     def person(request: Request) -> Actor | None:
         return getattr(request.state, "actor", None)
 
@@ -66,7 +56,6 @@ def host_built_route(
     *,
     admitted: Admitted | None = None,
 ) -> list[BaseRoute]:
-    """The route for a broker the host built (`live`) that the operator did not give."""
     if live is None or live.realtime is None:
         return []
     if given is not None and live.realtime is given.realtime:

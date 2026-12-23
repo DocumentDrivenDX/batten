@@ -1,5 +1,3 @@
-"""Explicit fabricated local installation using the original UMF compiler/ledger."""
-
 from __future__ import annotations
 
 import json
@@ -19,8 +17,6 @@ from ._local_shared import keyed, prepare_login, shared_configuration
 from .provision import act_as, provision_table_roles
 
 JSON = dict[str, Any]
-# What the pinned UMF and Weft table operations can carry. One field outside this set makes
-# every command of the module fail, so the install refuses it before creating anything.
 CARRIERS = frozenset({
     "integer",
     "decimal",
@@ -52,7 +48,6 @@ def compile_source(source: str, configuration: Any) -> tuple[JSON, JSON]:
 
 
 def raw_binding(bundle: JSON) -> JSON:
-    """The read binding UMF expects beside the bundle, one entry per declared table."""
     model = json.loads(bundle["source"]["utf8"])
     if len(model["modules"]) != 1:
         raise ValueError("local installation slice requires one declared module")
@@ -113,10 +108,6 @@ def install(
     login: str | None = None,
     after: Any = None,
 ) -> JSON:
-    """Create the roles and the schema and apply migration 001 on an autocommit connection
-    to an empty database, in one transaction: a refused install leaves nothing behind. `login` (a hosted runtime role) may `SET ROLE` to each person
-    role but inherits nothing. `after(admin, metadata)` runs in the same transaction. On the
-    shared profile nobody is named, and the configuration's host login is created for it."""
     bundle, plan = compile_model(model, configuration)
     binding = raw_binding(bundle)
     if admin.info.server_version // 10000 != 18:
@@ -169,8 +160,6 @@ def initialize(
     *,
     shared: bool = False,
 ) -> None:
-    """A new data directory, or nothing. `shared` installs on UMF's shared profile, naming
-    nobody (SD-035 3.8); without it a configuration that names that profile is refused."""
     if data.exists():
         raise ValueError(
             "local data directory already exists; no implicit adoption/reset"

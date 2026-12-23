@@ -1,6 +1,3 @@
-"""Stage an admitted release into a private temporary directory: its source, with the prepared
-worker, the installed UMF tables or the application's own code that answers its operations."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Generator, Mapping
@@ -57,7 +54,6 @@ def stage(
         source = root / "application.umf.json"
         worker.write_bytes(deployment.worker)
         source.write_bytes(deployment.source)
-        # Staged messages go to the outbox of the stores schema, in the release's own scope.
         messaging = (
             None
             if deployment.stores is None
@@ -82,8 +78,6 @@ def stage(
 
 @contextmanager
 def starting() -> Generator[None, None, None]:
-    """A start that PostgreSQL stops fails with a code: the server logs the error, and
-    PostgreSQL's own text can name roles, tables and values."""
     try:
         yield
     except psycopg.OperationalError as error:
@@ -95,13 +89,10 @@ def starting() -> Generator[None, None, None]:
 
 
 class ServedTables(TableExecution):
-    """The release's table operations on the installed tables. Starting the host opens them,
-    which refuses a model that is not the installed one and never migrates."""
-
     def __init__(self, deployment: Deployment, tables: HostedTables) -> None:
         super().__init__(tables.provider, deployment.operations)
         self._tables = tables
-        self.batch = tables.batch  # for the host to bind; see `batch_tables`
+        self.batch = tables.batch
 
     async def prepare(self) -> None:
         with starting():
@@ -112,10 +103,6 @@ class ServedTables(TableExecution):
 
 
 class ServedApplication:
-    """The application's own code over the installed tables, built when the host starts: the
-    people are read from the database. It gets what a local host gives it, the table port and
-    the person behind each native role."""
-
     def __init__(
         self,
         tables: HostedTables,
@@ -123,7 +110,7 @@ class ServedApplication:
         entitled: EntitlementSettings | None = None,
     ) -> None:
         self._tables, self._build, self._entitled = tables, build, entitled
-        self.batch = tables.batch  # for the host to bind; the code never gets it
+        self.batch = tables.batch
         self._execution: Execution | None = None
 
     async def prepare(self) -> None:
@@ -134,7 +121,6 @@ class ServedApplication:
             await self._execution.prepare()
 
     async def _check_rows(self) -> None:
-        """Entitlement rows that cannot be read stop the start."""
         if self._entitled is None:
             return
         try:
@@ -152,7 +138,6 @@ class ServedApplication:
     def entitlements(
         self, groups: Callable[[Actor], Collection[str] | None]
     ) -> EntitlementSource | None:
-        """The declared entitlements, with their rows read as the application's batch role."""
         settings = self._entitled
         if settings is None:
             return None
@@ -178,7 +163,6 @@ class ServedApplication:
 
 
 def batch_tables(execution: object) -> BatchTablesBindingConfig | None:
-    """The batch identity of the installed tables, for hooks. A prepared worker has none."""
     if isinstance(execution, ServedTables | ServedApplication):
         return BatchTablesBindingConfig(execution.batch)
     return None
@@ -189,9 +173,6 @@ def entitlement_source(
     provider: Execution,
     doors: Doors,
 ) -> EntitlementSource | None:
-    """What the host needs to check a declared `resource`: from the installed tables, or from
-    the prepared worker's store, with the person's groups and the subject their rows name,
-    the permanent id of somebody only an invitation admits (SD-034 5.4)."""
     groups = doors.groups
     if isinstance(provider, ServedApplication):
         found = provider.entitlements(groups)
@@ -201,8 +182,6 @@ def entitlement_source(
 
 
 def check_execution(deployment: Deployment, build: Build | None) -> None:
-    """The release declares the operations and the operator's code answers them: both or
-    neither."""
     if deployment.own_operations and build is None:
         raise ValueError(
             "the release declares its own operations; the operator must bind `execution`"
@@ -226,10 +205,6 @@ def stage_tables(
     identity_key: str | None = None,
     identify: Identify | None = None,
 ) -> Generator[tuple[Execution, Path], None, None]:
-    """Each call opens one of `database`'s connections, within its limit, as the person whom
-    `authority` admits. Only the commands in the release's `batch_tables` run as the batch
-    role, and only from a hook. With `people=False`, for a job, no person can be acted as.
-    On a shared installation `identity_key` signs each call, for whom `identify` says."""
     declared = deployment.settings.get("batch_tables")
     batch = None if declared is None else parse_batch_tables(declared)
     with TemporaryDirectory(prefix="batten-databricks-") as directory:

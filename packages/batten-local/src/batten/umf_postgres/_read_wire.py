@@ -1,5 +1,3 @@
-"""Exact portable data envelope for the upstream generated read binder."""
-
 from collections.abc import Mapping
 from typing import cast
 
@@ -55,7 +53,6 @@ def read_call(inputs: Mapping[str, object], maximum: int) -> GeneratedReadCall:
     limit = value["limit"]
     if type(limit) is not int or not 1 <= limit <= 1000:
         raise ValueError("read row capacity exceeded")
-    # Each scalar is bounded before copying; the aggregate is bounded as well.
     terms = tuple(_filter(item, maximum) for item in filters)
     size = sum(len(text.encode("utf-8")) for text in (module, record, *orders))
     size += sum(len(text.encode("utf-8")) for text in selection or ())

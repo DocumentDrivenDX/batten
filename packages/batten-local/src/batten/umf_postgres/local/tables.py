@@ -1,7 +1,3 @@
-"""Operator-run install and upgrade of UMF tables on a hosted database. The installation
-reference UMF issues belongs to one database, so it is kept beside the tables, readable by
-the runtime login only."""
-
 from __future__ import annotations
 
 import json
@@ -51,7 +47,6 @@ def install_tables(
     *,
     adopt_roles: bool = False,
 ) -> JSON:
-    """The initial install, with the installation reference stored in the same transaction."""
     from ._deployment import install
 
     return install(
@@ -67,8 +62,6 @@ def install_tables(
 
 
 def prepare_install(source: bytes, configuration: Any) -> tuple[bytes, bytes, str]:
-    """What `install_prepared_tables` takes for this model: the prepared initial migration,
-    its table binding and the digest of the plan to approve. Reaches no database."""
     return _prepare(source, configuration, lambda _bundle, initial: [initial])
 
 
@@ -79,12 +72,6 @@ def prepare_upgrade(
     previous_migration: bytes,
     migration_id: str,
 ) -> tuple[bytes, bytes, str]:
-    """What `apply_prepared_upgrade` takes to bring tables from the model `previous` to
-    `source`. UMF applies a migration only with every earlier one in the same file, so this
-    adds to `previous_migration`, the file of the last install or upgrade. A `configuration`
-    may differ from the installed one in the tolerated lists only, and then the model must
-    stay the same."""
-
     def following(bundle: JSON, _initial: JSON) -> list[JSON]:
         from umf_codegen import compile_table_migration
 
@@ -135,10 +122,6 @@ def _prepare(
 
 
 def grant_batch(admin: Any, login: str) -> str:
-    """Let the runtime login `SET ROLE` to the installed batch role, inheriting nothing.
-    Only an application that declares something for that role to do, entitlements or
-    `batch_tables`, needs it, so no install grants it.
-    Safe to repeat; returns the role."""
     role: str = read_installation(admin)["bundle"]["configuration"]["batchRole"]
     admin.execute(
         sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
@@ -156,10 +139,6 @@ def _shared_configuration(admin: Any) -> JSON:
 
 
 def add_identity_key(admin: Any, store: KeyStore) -> JSON:
-    """The first step of a key change (SD-035 3.2): a new key in UMF's key table beside the
-    old one, then in the host's secret store. If the store refuses, the new key is removed
-    again. The host signs with the new key after it starts again; values signed with the old
-    one verify until `retire_identity_key` removes it."""
     with admin.transaction():
         lock_tables(admin)
         configuration = _shared_configuration(admin)
@@ -177,8 +156,6 @@ def add_identity_key(admin: Any, store: KeyStore) -> JSON:
 
 
 def retire_identity_key(admin: Any, key_id: str) -> JSON:
-    """The last step of a key change: values signed with `key_id` are refused from now on.
-    Run it once every host instance has started with the new key. The last key stays."""
     with admin.transaction():
         lock_tables(admin)
         configuration = _shared_configuration(admin)
@@ -192,7 +169,6 @@ def retire_identity_key(admin: Any, key_id: str) -> JSON:
 
 
 def _options(changes: JSON) -> JSON | None:
-    """What UMF's compiler needs to change the tolerated lists, and only then."""
     return (
         {"version": "umf.table-migration-options/0.8", **changes} if changes else None
     )
@@ -205,10 +181,6 @@ def plan_upgrade(
     migration_id: str,
     configuration: JSON | None = None,
 ) -> tuple[JSON, JSON, str]:
-    """The plan from the installed model to `upgrade`, the new bundle and the head digest
-    the plan must be applied after. Reads the installed state; changes nothing. A
-    `configuration` may differ from the installed one in the tolerated lists only, and then
-    the model must stay the same."""
     from umf_access.lifecycle import inspect_table_history
     from umf_codegen import compile_table_migration
 
@@ -248,9 +220,6 @@ def plan_upgrade(
 
 
 def _recorded_head(admin: Any, installed: JSON) -> tuple[str, JSON]:
-    """The head and its entry from Batten's record. UMF's own inspection checks the
-    database under the installed lists, which may be why they must change; applying the
-    plan checks everything under the new ones."""
     reference = installed["reference"]
     row = admin.execute(
         sql.SQL(
@@ -269,8 +238,6 @@ def _recorded_head(admin: Any, installed: JSON) -> tuple[str, JSON]:
 def apply_upgrade(
     admin: Any, plan: JSON, new: JSON, approved: str, head: str, login: str
 ) -> JSON:
-    """Apply the approved plan in one transaction as the owner role and record the new
-    installation. The digest must be the one an operator saw in `--plan`."""
     from umf_access.lifecycle import apply_table_migration
 
     from ._deployment import raw_binding

@@ -1,5 +1,3 @@
-"""The signed-in person's own token: how long the host holds it, and what it is used for."""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,16 +23,11 @@ GRANTED, MISSING, UNKNOWN = "granted", "missing", "unknown"
 
 @dataclass(frozen=True)
 class Claims:
-    """What a token says about itself, read without verifying it. Databricks documents neither
-    claim, so `expires` only ever shortens a hold and `scopes` is only ever reported; None
-    means the token does not say."""
-
     expires: float | None = None
     scopes: frozenset[str] | None = None
 
 
 def read_claims(token: str) -> Claims:
-    """The claims of a JWT; nothing known about anything else."""
     parts = token.split(".")
     if len(parts) != 3:
         return Claims()
@@ -62,7 +55,6 @@ def _scopes(value: object) -> frozenset[str] | None:
 
 
 def covers(scopes: frozenset[str] | None, needed: str) -> str:
-    """Whether a token's scopes include `needed` or a narrower form of it (`sql:read`)."""
     if scopes is None:
         return UNKNOWN
     if "all-apis" in scopes or any(
@@ -73,9 +65,6 @@ def covers(scopes: frozenset[str] | None, needed: str) -> str:
 
 
 class _Hold:
-    """One request's token, or one turn's. Ending it empties it, so a task that outlives the
-    request and still has the request's context finds nothing."""
-
     __slots__ = ("actor", "clock", "ends", "scopes", "token")
 
     def __init__(
@@ -105,15 +94,6 @@ _HELD: ContextVar[_Hold | None] = ContextVar("batten_forwarded_token", default=N
 
 
 class TokenVault:
-    """Holds the signed-in person's token for one request, for that person only.
-
-    The hold lives in the request's context, whichever vault made it, so concurrent requests,
-    including two from the same person, never see each other's token. It ends at the earliest
-    of: the end of the response, 30 seconds before the token says it expires, and
-    `ceiling_seconds`. An agent turn the request starts has a hold of its own past the
-    response (`lend`), within the other two bounds. The token is never placed on an `Actor`, an operation
-    input, an audit frame or a log line, and the repr shows nothing."""
-
     def __init__(
         self,
         ceiling_seconds: float = CEILING_SECONDS,
@@ -126,8 +106,6 @@ class TokenVault:
 
     @contextmanager
     def hold(self, actor: Actor, token: str | None) -> Generator[Callable[[], None]]:
-        """Hold `token` for `actor` until the block ends, or until the yielded function is
-        called. No token, no hold."""
         held = None if token is None else self._new(actor, token)
         end = _nothing if held is None else held.end
         marker = _HELD.set(held)
@@ -139,11 +117,6 @@ class TokenVault:
 
     @contextmanager
     def lend(self) -> Generator[Callable[[], None]]:
-        """For the agent turn started inside the block, which runs after the response in a copy
-        of this context: a hold of its own on the request's token. Anything else the request
-        started keeps the request's hold and loses the token with it. The turn's hold ends when
-        the yielded function is called or the block fails, and never later than the request's
-        own could have: the token's expiry and the ceiling still count from the request."""
         held = _HELD.get()
         if held is None or held.token is None:
             yield _nothing
@@ -174,8 +147,6 @@ class TokenVault:
         return _Hold(actor, token, self._clock() + lasts, claims.scopes, self._clock)
 
     def _live(self, actor: Actor) -> _Hold | None:
-        """The hold, for the person it is for. An actor that names no session, as a storage
-        call's does, is matched by its subject."""
         held = _HELD.get()
         if (
             held is None
@@ -200,14 +171,6 @@ class TokenVault:
 
 
 class ForwardedCredentials:
-    """`batten.governed.Credentials`: the person's own token from the vault.
-
-    A batch actor, a service identity and anyone other than the person whose request is in
-    flight get nothing, so a call is refused rather than run on borrowed authority.
-
-    The host makes the hold. An operator's binding that needs the person's token, such as a
-    files or an ontology binding, takes `ForwardedCredentials()` and reads the same one."""
-
     def __init__(self, vault: TokenVault | None = None) -> None:
         self._vault = vault or TokenVault()
 
@@ -215,9 +178,6 @@ class ForwardedCredentials:
         return self._vault.token_for(actor)
 
     def source(self, actor: Actor) -> Callable[[], Awaitable[str | None]]:
-        """The person's token as a model call takes it (`batten.tether.tether_actor`): asked
-        for when the call is made, so it is None once the request has ended."""
-
         async def token() -> str | None:
             return self._vault.token_for(actor)
 
@@ -226,8 +186,6 @@ class ForwardedCredentials:
     def scopes(
         self, actor: Actor, purposes: Iterable[str]
     ) -> dict[str, dict[str, str]]:
-        """For each purpose, the scope the App must declare and whether this person's token has
-        it: `granted`, `missing`, or `unknown` when the token does not say."""
         held = self._vault.scopes_for(actor)
         return {
             purpose: {

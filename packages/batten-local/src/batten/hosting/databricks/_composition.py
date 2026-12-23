@@ -1,5 +1,3 @@
-"""The execution a deployed host runs: the worker alone, or behind hooks and capabilities."""
-
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -27,7 +25,6 @@ def bind_staging(
     stage_status: Callable[[str], Awaitable[str]] | None,
     operator: MessagingOperator | None,
 ) -> None:
-    """Emitted messages need their stage grant and the operator's message bounds."""
     if isinstance(provider, AppWorkerPostgres):
         provider.stage_gate = stage_status
         if operator is not None:
@@ -43,9 +40,6 @@ async def hosted_composition(
     family: StoreFamily | None = None,
     served: Served | None = None,
 ) -> tuple[Execution, LateHost, HostCapabilities | None]:
-    """The execution to give the host, the gate to bind to that host once it exists, and the
-    capabilities. A deployment that declares neither hooks nor capabilities gets the provider
-    itself and None."""
     gate = LateHost()
     if not deployment.composed:
         return provider, gate, None
@@ -68,7 +62,6 @@ async def hosted_execution(
     provider: Execution,
     family: StoreFamily | None = None,
 ) -> tuple[Execution, LateGate]:
-    """`hosted_composition` for a host that needs no capabilities outside its hooks."""
     execution, gate, _ = await hosted_composition(
         deployment, bindings, credentials, capture, provider, family
     )
@@ -79,7 +72,6 @@ async def hosted_execution(
 async def storage_lifecycle(
     bindings: DatabricksBindings | None,
 ) -> AsyncGenerator[None, None]:
-    """Prepare every bound storage provider before the host serves; close them after."""
     binding = None if bindings is None else bindings.storage
     providers = [] if binding is None else list(binding.resources.values())
     opened: list[StorageProvider] = []

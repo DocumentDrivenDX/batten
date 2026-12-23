@@ -1,5 +1,3 @@
-"""Snapshot checked Record exposure pins before selected request execution."""
-
 from dataclasses import dataclass
 from typing import Protocol
 

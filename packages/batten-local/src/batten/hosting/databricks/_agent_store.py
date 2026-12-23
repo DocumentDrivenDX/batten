@@ -1,9 +1,3 @@
-"""The agent session store of a deployed host (CONTRACT-033): provisioned with the other stores,
-and opened and verified when the host starts.
-
-`batten.tether` comes with the `tether` extra, so it is imported only when a deployment's stores
-binding names an agent schema."""
-
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Generator, Sequence
@@ -33,7 +27,6 @@ def _where(deployment: Deployment, connection: HostedConnection) -> dict[str, An
 
 @contextmanager
 def _typed() -> Generator[None]:
-    """An agent store that cannot be reached fails as the host's other stores do."""
     from batten.tether import AgentStoreUnavailable
 
     try:
@@ -45,7 +38,6 @@ def _typed() -> Generator[None]:
 async def provision_agent_schema(
     deployment: Deployment, admin: HostedConnection, logins: Sequence[str]
 ) -> None:
-    """Migrate the agent schema the stores binding names, if any, and let `logins` use it."""
     plan = deployment.stores
     if plan is None or plan.agent_schema is None:
         return
@@ -70,9 +62,6 @@ async def opened_agent_store(
     connections: int,
     agents: AgentOperator | None = None,
 ) -> AsyncGenerator[PostgresResources | None, None]:
-    """The agent schema's store, or None when the deployment names none. Refuses a schema that
-    is missing or at another revision; never migrates. The operator's `client_limits` say how
-    many entries of a turn it reads."""
     plan = deployment.stores
     if plan is None or plan.agent_schema is None:
         yield None

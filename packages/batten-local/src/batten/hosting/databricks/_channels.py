@@ -1,5 +1,3 @@
-"""Admission of the channels a `umf.app.local-postgres/2` worker may emit to."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -16,7 +14,6 @@ LOCAL_2 = "umf.app.local-postgres/2"
 
 
 def profile_of(command: PreparedCommand) -> str:
-    """The hosted profile whose digest pins the worker: /2 when the command is a /2 command."""
     return PROFILE_2 if command.value["format"] == LOCAL_2 else PROFILE
 
 
@@ -25,7 +22,6 @@ def declared_settings(
     command: PreparedCommand | None,
     stores: StoresPlan | None,
 ) -> dict[str, object]:
-    """The declared capability settings, after checking the worker's channels against them."""
     settings = {name: entry["settings"][name] for name, entry in extras.items()}
     if command is not None:
         _check_channels(command.value.get("channels") or {}, settings, stores)
@@ -37,9 +33,6 @@ def _check_channels(
     settings: Mapping[str, object],
     stores: StoresPlan | None,
 ) -> None:
-    """Every channel the worker may emit to must be a declared messaging requirement that the
-    stores schema holds, so staging and consumers share one outbox. Nothing falls back to
-    publishing after commit."""
     if not channels:
         return
     if stores is None or "messaging" not in stores.components:

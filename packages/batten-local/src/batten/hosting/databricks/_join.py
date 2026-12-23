@@ -1,6 +1,3 @@
-"""The join route of an App that admits people by invitation (SD-034 2.3 and 5.2), with the
-shared join page (`batten.hosting.invited`)."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
@@ -30,7 +27,6 @@ could not read would otherwise get a second permanent id (SD-034 5.2 step 2)."""
 def _before(
     request: Request, found: Actor | str, hostname: str, origin: str
 ) -> str | None:
-    """Why the request is refused before it reaches the door, if it is."""
     if not isinstance(found, Actor):
         return found
     if request.headers.getlist("x-forwarded-host") != [hostname]:
@@ -49,10 +45,6 @@ async def join_response(
     origin: str,
     refuse: Callable[[str], Awaitable[Response]],
 ) -> Response:
-    """The page, its script, or the outcome of joining. A refusal is the gate's uniform 403.
-    A join the door refused was recorded as `identity:admitted`; every refusal before the
-    door, a bad link and the live read of the person's groups included, goes to the gate's
-    bounded record. A roster person, or one an admitting group holds now, is `on_roster`."""
     door, found = identities.invited, identities.identify(request)
     reason = _before(request, found, hostname, origin)
     if reason is not None or door is None or not isinstance(found, Actor):

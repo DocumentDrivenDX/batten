@@ -1,6 +1,3 @@
-"""Build `NotifyBindingConfig` from operator settings, shared by the local profile and the
-Databricks host. Errors name the setting, never a value, an address or a secret."""
-
 from __future__ import annotations
 
 import ssl
@@ -29,9 +26,7 @@ SMTP_CREDENTIAL = {"secret_user", "secret_password"}
 @dataclass(frozen=True)
 class BuiltNotify:
     binding: NotifyBindingConfig
-    secrets: tuple[
-        tuple[str, str], ...
-    ]  # (setting name, secret key) the backends read at send
+    secrets: tuple[tuple[str, str], ...]
 
 
 def _mapping(value: object, name: str) -> Mapping[str, object]:
@@ -235,11 +230,6 @@ def build_notify(
     defaults: Limits = Limits(),
     context: ssl.SSLContext | None = None,
 ) -> BuiltNotify:
-    """`settings["channels"]` maps a channel id to `backend`, `templates`, and optionally
-    `limits`, `recipients` (identity allowlist) and `lease_seconds` (default 120).
-
-    `key_for` maps a credential's secret name to a key in `secrets` (the local profile's
-    `secrets.purposes`); `None` uses the name as the key."""
     channels = _mapping(settings.get("channels", {}), "channels")
     built: dict[str, ChannelBinding] = {}
     needed: list[tuple[str, str]] = []

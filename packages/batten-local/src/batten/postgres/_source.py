@@ -1,5 +1,3 @@
-"""One pool of PostgreSQL connections for every store of a process."""
-
 from __future__ import annotations
 
 import asyncio
@@ -47,14 +45,14 @@ RETRYABLE = (
 
 @dataclass(frozen=True)
 class SourceSettings:
-    conninfo: str  # checked by require_tls_dsn on Databricks
+    conninfo: str
     schema: str = "batten_store"
     min_size: int = 1
-    max_size: int = 8  # per process, shared by every store
+    max_size: int = 8
     acquire_timeout_s: float = 5.0
     statement_timeout_ms: int = 5_000
     lock_timeout_ms: int = 2_000
-    max_lifetime_s: float = 2_700  # under the one-hour Lakebase token
+    max_lifetime_s: float = 2_700
     max_idle_s: float = 300
 
     def __post_init__(self) -> None:
@@ -80,10 +78,6 @@ Password = Callable[[], Awaitable[str]]
 def _connection_class(
     password: Password | None, failed: Callable[[str], None]
 ) -> type[AsyncConnection[Any]]:
-    """A connection class that asks `password` for a fresh credential on every new
-    connection, so a short-lived token never outlives its pool entry. The pool logs the error
-    of a connection it could not make, so that error is only the code given to `failed`."""
-
     class Fresh(AsyncConnection[Any]):
         @classmethod
         async def connect(cls, conninfo: str = "", **kwargs: Any) -> Any:
@@ -102,7 +96,6 @@ def _connection_class(
 
 
 async def _check(connection: AsyncConnection[Any]) -> None:
-    """The pool's own check, whose error it logs too."""
     try:
         await AsyncConnectionPool.check_connection(connection)
     except psycopg.Error as error:
@@ -115,8 +108,6 @@ _SHARED: ContextVar[tuple[ConnectionSource, AsyncCursor[Any]] | None] = ContextV
 
 
 class ConnectionSource:
-    """Opened by `prepare`; every store transaction goes through `run`."""
-
     def __init__(
         self,
         settings: SourceSettings,
@@ -125,7 +116,7 @@ class ConnectionSource:
     ) -> None:
         self.settings, self._password, self._name = settings, password, name
         self._pool: AsyncConnectionPool[Any] | None = None
-        self._failure = UNKNOWN  # why the last connection was not made
+        self._failure = UNKNOWN
         self._setup = raw(
             "SET LOCAL ROLE {}; SET LOCAL search_path = pg_catalog; "
             "SET LOCAL statement_timeout = {}; SET LOCAL lock_timeout = {}; "
@@ -174,7 +165,6 @@ class ConnectionSource:
             await pool.close()
 
     async def prepare(self, components: Sequence[Component]) -> None:
-        """Refuse unless the database is ready for exactly this code; never migrates."""
         for component in components:
             check_component(component)
         pool = await self._open()
@@ -231,9 +221,6 @@ class ConnectionSource:
 
     @contextmanager
     def sharing(self, cur: AsyncCursor[Any]) -> Generator[None]:
-        """Within the block, `run` on this source does its work on `cur`, in the transaction
-        already open there, instead of taking a second connection from the pool: it commits
-        or rolls back with that transaction and is not retried on its own."""
         held = _SHARED.set((self, cur))
         try:
             yield
@@ -243,11 +230,6 @@ class ConnectionSource:
     async def run(
         self, work: Callable[[AsyncCursor[Any]], Awaitable[T]], *, retry: bool = True
     ) -> T:
-        """Run `work` in one transaction as the runtime role. `work` must be re-runnable: it
-        may run up to three times when the database fails before COMMIT. A failure during
-        COMMIT is `StoreUnavailable(ambiguous=True)` and is never retried. Cancelling the
-        caller waits for the transaction to settle first, so a commit is never abandoned
-        half way. Inside `sharing`, the work joins the shared transaction instead."""
         shared = _SHARED.get()
         if shared is not None and shared[0] is self:
             return await work(shared[1])
@@ -298,8 +280,6 @@ class ConnectionSource:
 async def database_now(
     cur: AsyncCursor[Any], clock: Callable[[], datetime] | None
 ) -> datetime:
-    """The time for stores whose protocol passes none: one SQL path for tests (an injected
-    clock) and production (the database's own)."""
     await cur.execute(
         "SELECT COALESCE(%s::timestamptz, now())", (clock() if clock else None,)
     )
@@ -316,7 +296,7 @@ SCOPE = re.compile(r"[a-zA-Z][a-zA-Z0-9_.-]{0,63}")
 @dataclass(frozen=True)
 class StoreFamily:
     source: ConnectionSource
-    scope: str  # deployment.artifact.id
+    scope: str
 
     def __post_init__(self) -> None:
         if not SCOPE.fullmatch(self.scope):
@@ -324,8 +304,6 @@ class StoreFamily:
 
 
 async def _report_platform(cur: AsyncCursor[Any], schema: str) -> None:
-    """Say at each start what the operator accepted with `--platform-extension`. A schema an
-    older release migrated has no such table."""
     table = sql.Identifier(schema, PLATFORM_TABLE)
     await cur.execute("SELECT to_regclass(%s)", (table.as_string(cur),))
     if await cur.fetchone() == (None,):
@@ -342,8 +320,6 @@ async def _report_platform(cur: AsyncCursor[Any], schema: str) -> None:
 def _check_installed(
     component: Component, installed: dict[tuple[str, int], tuple[str, bool]]
 ) -> None:
-    """Every migration this code knows is installed unchanged, and anything newer is
-    additive, so an old instance keeps running against a schema a new one expanded."""
     for migration in component.migrations:
         found = installed.get((component.name, migration.version))
         if found is None:

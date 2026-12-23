@@ -1,18 +1,3 @@
-"""The Databricks provider of `batten.identity/1`.
-
-Two faces, one `check`:
-
-- a signed-in person, resolved from the headers Databricks Apps forwards
-  (`x-forwarded-email`, `x-forwarded-user`) against the deployment's roster, and allowed an
-  operation only when one of their roles is among the roles the application declares for it;
-- the environment's service principal, as a batch actor, for the declared job functions only.
-  It never arrives over HTTP.
-
-The person's forwarded access token is held for the one request that carries it, in a
-`TokenVault`, and `ForwardedCredentials` hands it to a declared use for that person's own call and
-nobody else's. Nothing here is durable. `Actor.delegation` is not used for the token: the
-generated UMF providers refuse an actor that carries one."""
-
 from __future__ import annotations
 
 import asyncio
@@ -60,8 +45,6 @@ NOT_BY_GROUP = frozenset({NO_GROUP, NOT_ADDED, UNVERIFIED})
 
 @dataclass(frozen=True)
 class _Read:
-    """One answer of the workspace about a token, worth `verification_ttl` seconds."""
-
     user: str
     name: str
     until: float
@@ -69,13 +52,6 @@ class _Read:
 
 
 class DatabricksPersonIdentities:
-    """Bind verified Apps proxy people to a roster and declared operation grants.
-
-    With `admitting`, a person on no roster is admitted while the workspace says they are in one
-    of those groups, for one read at a time, once `open_door` has given the pins and the record.
-    With `inviting`, a person on no roster whom no group admits is admitted while they hold a
-    live admission by invitation, once the host has set `invited` (SD-034)."""
-
     provider = IDENTITY
 
     def __init__(
@@ -121,8 +97,6 @@ class DatabricksPersonIdentities:
         self._added: Mapping[str, str] | None = None
 
     def admit_added(self, added: Mapping[str, str]) -> None:
-        """The people the operator added to the installed tables, read at start. Before this,
-        with UMF tables, a group admits nobody. See `refuse_reused_logins`."""
         refuse_reused_logins(self.people, added)
         self._added = dict(added)
 
@@ -131,17 +105,12 @@ class DatabricksPersonIdentities:
         return self._verifier is not None
 
     def open_door(self, door: Door | None) -> None:
-        """Let groups admit people, or with None stop: nobody is admitted by a group before the
-        host has its stores and its record, or after it closed them."""
         self._door = door
         if door is None:
             self.guests.clear()
             self._admitted.clear()
 
     def identify(self, request: Request) -> Actor | str:
-        """The person the headers name, or the reason class for refusing. Where a group or an
-        invitation admits, the actor may be on no roster: nobody is admitted until `refusal`
-        has said so."""
         found = self._forwarded.identify(request)
         if found != "unknown" or not (self._admitting or self._inviting):
             return found
@@ -156,11 +125,9 @@ class DatabricksPersonIdentities:
         return Actor(subject, session=session)
 
     def resolve(self, request: Request) -> Actor | None:
-        """The roster person the headers name; never somebody a group may admit."""
         return self._forwarded.resolve(request)
 
     async def check(self, actor: Actor, operation: str) -> bool:
-        """With `groupNames`, a person whose groups could not be read is refused."""
         if not await self.still_admitted(actor) or (
             self.group_names is not None and self.groups(actor) is None
         ):
@@ -168,9 +135,6 @@ class DatabricksPersonIdentities:
         return self._granted(self.effective_people[actor.subject], operation)
 
     async def still_admitted(self, actor: Actor) -> bool:
-        """Whether this host admits the person now. When the last read of their groups is too
-        old it is made again, with the token the request or the turn still holds. Without an
-        answer a roster person keeps their roster roles, and anybody else is refused."""
         if (
             actor.kind != "person"
             or not actor.subject.startswith("user:")
@@ -198,8 +162,6 @@ class DatabricksPersonIdentities:
         return reason is None
 
     async def _refresh(self, actor: Actor) -> None:
-        """Read a roster person's groups again when a group may grant them a role, or the
-        worker sees them."""
         subject, now = actor.subject, self._clock()
         held = self._groups.get(subject)
         if (
@@ -217,15 +179,9 @@ class DatabricksPersonIdentities:
 
     @property
     def effective_people(self) -> Mapping[str, dict[str, Any]]:
-        """The roster with each person's effective roles (roster plus group-granted), and the
-        people a group or an invitation admitted, for the hosted worker's identity input, receipts and
-        `/session`. It admits nobody: an admitted person stays in it one window longer."""
         return EffectivePeople(self)
 
     def effective(self, subject: str, entry: Mapping[str, Any]) -> dict[str, Any]:
-        """A roster person's roles plus the roles their groups grant, as last read from the
-        workspace. Groups older than the verification window, or never read, grant nothing.
-        With `groupNames`, also what the worker sees of their groups (`_group_names`)."""
         held, found = self._groups.get(subject), dict(entry)
         roster, now = subject in self.people, self._clock()
         if roster and self._group_roles and held is not None and held[1] > now:
@@ -240,40 +196,26 @@ class DatabricksPersonIdentities:
         return frozenset().union(*(self._group_roles.get(g, ()) for g in groups))
 
     def groups(self, actor: Actor) -> frozenset[str] | None:
-        """The person's workspace group ids as last read, for entitlements (CONTRACT-035).
-        None when they were never read or are too old. They outlive the verification by one
-        more window, so a call admitted at its end is still decided; a new request re-reads
-        them first."""
         held, invited = self._held(actor.subject), self.invited
         if held is None and invited is not None and invited.only(self, actor.subject):
             return frozenset()
         return None if held is None else frozenset(held)
 
     def _held(self, subject: str) -> Mapping[str, str] | None:
-        """`groups`, with each group's display name as the workspace last gave it."""
         held = self._groups.get(subject)
         if held is None or held[1] + self._ttl <= self._clock():
             return None
         return held[0]
 
     def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
-        """Roles the application declares for an operation narrow it, and a declared policy is
-        left to the worker's own check. An operation that declares neither is refused."""
         return may_call(self._grants, operation, cast(list[str], entry["roles"]))
 
     async def verified(self, actor: Actor, token: str | None) -> bool:
-        """Whether `refusal` has no reason to refuse."""
         return await self.refusal(actor, token) is None
 
     async def refusal(
         self, actor: Actor, token: str | None, *, invited: bool = True
     ) -> str | None:
-        """None when the person is admitted, else the reason class for the audit record. The
-        doors are asked in order: the roster, the admitting groups, then invitations. An
-        invited person is admitted by the forwarded headers and their live admissions; their
-        token is not asked about (SD-034 5.4 and 5.8). Without `invited` the last door is not
-        asked, and `no_admitting_group` means a fresh read found them in no admitting group.
-        On a shared table installation a person's first admission is recorded first."""
         reason = await self._admission(actor, token, invited)
         if reason is None and self.first_admissions is not None:
             reason = await enter(self.first_admissions, self, actor)
@@ -296,14 +238,6 @@ class DatabricksPersonIdentities:
         return await self.invited.admit(actor)
 
     async def _verify(self, actor: Actor, token: str | None) -> str | None:
-        """None when the person is admitted, else the reason class for the audit record. With a
-        verifier the token must belong to the forwarded person. Without one, None.
-
-        A forged header cannot also bring a token the workspace attributes to that person.
-        The result is cached by the token's hash, never the token. The person's groups ride
-        in the same cache entry, so they are re-read when the verification is, and a person
-        removed from a group loses its roles, or their admission by it, within
-        `verification_ttl`. Requests that meet an old entry together share one read."""
         if self._verifier is None:
             return None
         if token is None:
@@ -348,7 +282,6 @@ class DatabricksPersonIdentities:
         return self._settle(actor, read, reason)
 
     def _fits(self, actor: Actor, read: _Read) -> str | None:
-        """Whether the answer is about this person and, off the roster, lets them in."""
         entry = self.people.get(actor.subject)
         email = actor.subject.removeprefix("user:") if entry is None else entry["email"]
         session = actor.session if entry is None else entry["id"]
@@ -368,7 +301,6 @@ class DatabricksPersonIdentities:
         return None
 
     async def _enter(self, key: tuple[str, Actor], read: _Read) -> str | None:
-        """Admit somebody by their groups, once for each read: the pin, then the record."""
         if self._door is None:
             return PIN_UNAVAILABLE
         reason = await self._door.admit(
@@ -382,7 +314,6 @@ class DatabricksPersonIdentities:
         return reason
 
     def _settle(self, actor: Actor, read: _Read, reason: str | None) -> str | None:
-        """Use what the answer says about this person, or nothing the workspace said before."""
         if reason is not None:
             self._drop(actor)
             return reason
@@ -406,7 +337,6 @@ class DatabricksPersonIdentities:
 
     @contextmanager
     def bind(self, actor: Actor, request: Request) -> Generator[None]:
-        """Hold this request's token for `actor` until the request ends."""
         tokens = request.headers.getlist(TOKEN_HEADER)
         with self.vault.hold(actor, tokens[0] if len(tokens) == 1 else None):
             yield
@@ -420,8 +350,6 @@ class DatabricksPersonIdentities:
 
 
 class DatabricksIdentities(DatabricksPersonIdentities):
-    """The deployed Apps roster, including its optional job service principal."""
-
     def __init__(
         self,
         deployment: Deployment,
@@ -454,7 +382,6 @@ class DatabricksIdentities(DatabricksPersonIdentities):
         )
 
     def batch_actor(self) -> Actor:
-        """The service principal as a batch actor; the deployment must declare jobs."""
         if self._jobs is None:
             raise ValueError("deployment declares no jobs")
         return self._jobs.actor()

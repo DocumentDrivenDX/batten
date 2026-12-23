@@ -1,13 +1,3 @@
-"""Build `HostCapabilities` on a deployed Databricks host, with the permission ledger as the gate.
-
-What the host admits (see SD-002): hooks the operator supplies, named in the descriptor by
-operation, never loaded from the release; and declared settings for secrets, connections
-(egress), ontology, governed data, the AI model, jobs and schedules. What stays refused: any
-other declared capability, hook code that comes from the release, a ledger that is not
-durable, and the local default-allow policy. Every risky request goes through the ledger
-(CONTRACT-027): the host submits what the manifest asks for, reads the grants, refuses
-admission while a required one is not approved, and checks the ledger on every call."""
-
 from __future__ import annotations
 
 import hashlib
@@ -78,18 +68,12 @@ REQUESTED_BY = "databricks-host"
 
 
 class NoCredentials:
-    """For work with nobody signed in, such as a Databricks job: governed data is refused."""
-
     async def credential(self, actor: Actor) -> str | None:
         return None
 
 
 @dataclass(frozen=True)
 class MessagingOperator:
-    """What the operator decides for messaging: a codec for each payload profile the release
-    declares, the reason codes a consumer may give, and the bounds. The store is the host's:
-    it is built in the stores schema when the stores binding lists `messaging`."""
-
     codecs: Mapping[str, PayloadCodec]
     reason_codes: frozenset[str]
     limits: MessagingLimits = MessagingLimits()
@@ -97,64 +81,6 @@ class MessagingOperator:
 
 @dataclass(frozen=True)
 class DatabricksBindings:
-    """What the operator supplies to a deployed host, in code the operator runs.
-
-    The permission ledger is durable, from one of two places and never both. When the host
-    document declares the `batten.postgres.stores` binding with `permissions`, leave `ledger`
-    None and the host builds `PostgresEventStore` in that schema (the production path). Without
-    that component, `ledger` must be a store that says `durable = True`; SQLite and memory are
-    refused.
-
-    `authors` are the identities of whoever wrote or published the release. They are recorded
-    on every request the host submits, so none of them can approve it (`approval_self`). A
-    request id leaves authors out, so they must be set before the first real submit: a request
-    already in the ledger keeps the authors it was stored with.
-
-    Realtime has two sources, never both. When the stores binding lists `realtime` and gives
-    `audiences`, the host builds the broker with the PostgreSQL relay, so viewers on every
-    instance receive a message (up to five instances); leave `realtime` None. Otherwise
-    `realtime` is an operator broker with no relay: it reaches only the viewers on its own
-    process, so the deployment must run one instance (`compute_max_instances = 1`); the app
-    cannot read the instance count, so that stays the operator's assertion.
-
-    Notification channels come from the stores binding's `notify` setting: the host builds the
-    channels with the PostgreSQL send ledger, the `secrets` source (credential names) and the
-    `egress` transport, so both must be bound.
-
-    `messaging` supplies codecs, reason codes and limits; the host builds the queue and topic
-    store in the stores schema (the binding must list `messaging`), adds the declared
-    resources and subscriptions, refuses to start when they differ from what is already
-    provisioned, and runs the store's housekeeping once at start. A long-running host should
-    call `PostgresMessageStore.maintain` on its own schedule too.
-
-    `graph` binds declared graph data to a store; `_graph.py` builds the Truss one on the
-    database the host already uses.
-
-    `platform` (`_platform.py`) is the operator's workspace reads and binding for
-    `platform_assets`; the stores binding must list `platform`, and the host reads the newest
-    receipt from the ledger. The application never applies.
-
-    `governed` is the SQL executor. One warehouse id is unchanged even when `settings`
-    is listed. Several require `offered` and the stores component `settings`; the choice
-    is not a grant.
-
-    `browser` is the operator's Chromium binding (`_browser.py`): the pinned binary, the approved
-    sources and, only when the Apps container cannot run the browser sandbox, the explicit
-    `allow_nosandbox` approval. The child environment is scrubbed in every case.
-
-    `transfers` is what hooks issue tokens from; it needs stores `transfers` and `storage`.
-
-    `egress` should come from `egress_binding()` in `_egress.py`; `check_bindings` refuses a
-    transport that does not report the public-address policy (`address_policy`).
-    `person_exchange` lets a declared connection carry the signed-in person's own token.
-
-    `agents` (`_agent_operator.py`) is needed when the release declares agents, with a `model` whose
-    aliases agents can use (`_model_serving.serving_alias`) and an agent schema in the stores
-    binding. Only a host that serves people runs agents; a job does not.
-
-    `execution` is the application's own code (`LocalApplication.execution`), needed exactly
-    when the bundle declares `operations`."""
-
     ledger: Store | None = None
     host_ledger: bool = field(default=False, init=False)
     authors: tuple[str, ...] = ()
@@ -187,8 +113,6 @@ def effective_bindings(
     bindings: DatabricksBindings | None,
     authors: tuple[str, ...] = (),
 ) -> DatabricksBindings | None:
-    """A release whose only operator input is the ledger can start without operator code:
-    composed, no hooks, and a stores binding that lists `permissions`."""
     plan = deployment.stores
     if (
         bindings is None
@@ -206,7 +130,6 @@ def with_ledger(
     family: StoreFamily | None,
     keys: LedgerKeys | None,
 ) -> DatabricksBindings | None:
-    """Give the bindings the family's ledger when the operator supplied none."""
     if bindings is None or bindings.ledger is not None or family is None:
         return bindings
     if keys is None:
@@ -222,7 +145,6 @@ def with_realtime(
     family: StoreFamily | None,
     people: Container[str],
 ) -> DatabricksBindings | None:
-    """A relaying broker when the stores binding declares audiences; `everyone` is `people`."""
     plan = deployment.stores
     if (
         bindings is None
@@ -246,7 +168,6 @@ def with_realtime(
 async def notifications(
     deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
 ) -> NotifyBindingConfig | None:
-    """The notification binding for declared channels, over the family's send ledger."""
     plan = deployment.stores
     if "channels" not in deployment.settings:
         return None
@@ -266,7 +187,6 @@ async def notifications(
 
 
 def one_broker(deployment: Deployment, bindings: DatabricksBindings) -> None:
-    """Realtime comes from the operator or from the stores binding, never both."""
     plan = deployment.stores
     if (
         plan is not None
@@ -279,7 +199,6 @@ def one_broker(deployment: Deployment, bindings: DatabricksBindings) -> None:
 
 
 def check_bindings(deployment: Deployment, bindings: DatabricksBindings | None) -> None:
-    """Refuse early, before the app serves, anything that would leave a gate open."""
     if bindings is not None:
         given, storage = bindings.transfers, bindings.storage
         check_transfers(given, storage, deployment.settings, deployment.stores)
@@ -326,10 +245,6 @@ async def compose_capabilities(
     family: StoreFamily | None = None,
     served: Served | None = None,
 ) -> Composition:
-    """Submit the manifest's requests, read the grants, and build capabilities behind them.
-
-    Raises a permission error (`permission_pending`, `permission_denied`, ...) while a required
-    permission is not approved. `gate` is bound to the host by the caller once it exists."""
     check_bindings(deployment, bindings)
     if bindings.ledger is None:
         raise ValueError("a durable permission ledger is required")
@@ -392,8 +307,6 @@ def _component(deployment: Deployment, name: str, family: StoreFamily | None) ->
 def model_binding(
     deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
 ) -> ModelBindingConfig | None:
-    """The operator's model binding, counting in the stores schema when the binding lists
-    `model`: one budget for every instance, kept across restarts. Otherwise as given."""
     if (
         bindings.model is None
         or family is None
@@ -406,8 +319,6 @@ def model_binding(
 def _vector(
     deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
 ) -> VectorBindingConfig | None:
-    """pgvector in the family's schema, when the release declares `vector_search` and the
-    stores binding lists `vector`. Without the component the declaration is refused."""
     if family is None or not _component(deployment, "vector", family):
         return None
     store = PostgresVectorStore(family.source, family.scope)
@@ -417,8 +328,6 @@ def _vector(
 def _services(
     deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
 ) -> ServicesBindingConfig | None:
-    """The operator's catalog with the PostgreSQL binding store. Both are needed: a missing
-    one leaves the declaration refused at admission."""
     given = bindings.services
     if (
         family is None
@@ -438,8 +347,6 @@ def _services(
 async def _messaging(
     deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
 ) -> MessagingBindingConfig | None:
-    """The messaging binding, or None when the release declares none or the operator or the
-    stores binding gives nothing to build it from (admission then refuses the release)."""
     if "messaging" not in deployment.settings:
         return None
     operator = bindings.messaging
@@ -458,8 +365,6 @@ async def _messaging(
 async def _platform(
     deployment: Deployment, bindings: DatabricksBindings, family: StoreFamily | None
 ) -> PlatformBindingConfig | None:
-    """The platform assets binding: the newest receipt the operator's apply wrote to the
-    ledger. A release that declares platform assets starts only once one exists."""
     declared = deployment.settings.get("platform_assets")
     if declared is None or bindings.platform is None or family is None:
         return None

@@ -1,9 +1,3 @@
-"""Who a call on a shared table installation is for (SD-035 3.3). The host signs each
-transaction with UMF's `umf.signed-identity/0.1` profile: a person as their permanent id with
-the roles the gate gave them, batch work as the application. Groups are not signed: UMF's first
-shared release refuses group rules, so no rule could read them (SD-035 3.9), and a shared
-installation with group roles is refused until they are."""
-
 from __future__ import annotations
 
 import base64
@@ -38,8 +32,6 @@ def shared_profile(configuration: Mapping[str, Any]) -> bool:
 
 
 def check_shared(configuration: Mapping[str, Any]) -> None:
-    """What a host refuses to serve on a shared installation: group roles, whose signed groups
-    nothing here provides yet."""
     if configuration.get("groupRoles"):
         raise ValueError(
             "a shared installation with group roles is not served: "
@@ -48,19 +40,16 @@ def check_shared(configuration: Mapping[str, Any]) -> None:
 
 
 def fingerprint(key: bytes) -> str:
-    """SHA-256 of the key under a fixed label: shows that two places hold the same key."""
     return hashlib.sha256(FINGERPRINT_LABEL + key).hexdigest()
 
 
 def encode(key_id: str, key: bytes) -> str:
-    """The secret's text: the key id and the 32-byte key, base64url without padding."""
     if not KEY_ID.fullmatch(key_id) or len(key) != 32:
         raise ValueError("malformed identity key")
     return key_id + "." + base64.urlsafe_b64encode(key).decode().rstrip("=")
 
 
 def decode(value: str) -> tuple[str, bytes]:
-    """The key id and key the host signs with. The message never carries the value."""
     match = SECRET.fullmatch(value.strip())
     if match is None:
         raise ValueError("malformed identity key secret")
@@ -68,7 +57,6 @@ def decode(value: str) -> tuple[str, bytes]:
 
 
 def identity_signer(secret: str) -> tuple[IdentitySigner, str]:
-    """The host's signer from its secret, and the fingerprint it logs at start."""
     from umf_access.unified.signed_identity import IdentitySigner
 
     key_id, key = decode(secret)
@@ -76,7 +64,6 @@ def identity_signer(secret: str) -> tuple[IdentitySigner, str]:
 
 
 def permanent_id(subject: str, *, local: bool = False) -> bool:
-    """Whether a host may sign `subject` for a person: `local:` ids on the local host only."""
     return PERSON.fullmatch(subject) is not None or (
         local and LOCAL.fullmatch(subject) is not None
     )
@@ -85,7 +72,6 @@ def permanent_id(subject: str, *, local: bool = False) -> bool:
 def person(
     subject: str, roles: Sequence[str], *, local: bool = False
 ) -> IdentityStatement:
-    """A person as the gate admitted them: their permanent id, never an email address."""
     from umf_access.unified.signed_identity import IdentityStatement
 
     if not permanent_id(subject, local=local):
@@ -94,7 +80,6 @@ def person(
 
 
 def batch_identity() -> IdentityStatement:
-    """The application's batch identity, as the host signs it."""
     from umf_access.unified.signed_identity import IdentityStatement
 
     return IdentityStatement("batch", APPLICATION)

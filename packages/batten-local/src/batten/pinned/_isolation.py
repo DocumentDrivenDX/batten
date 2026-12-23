@@ -1,6 +1,3 @@
-"""How a run is confined: `sandbox-exec` on macOS, user, network, pid and mount namespaces
-on Linux, or nothing, which admission refuses unless the operator approves it."""
-
 from __future__ import annotations
 
 import shutil
@@ -31,9 +28,6 @@ def _quoted(path: Path | str) -> str:
 
 
 def profile(root: Path, writable: tuple[Path, ...]) -> str:
-    """Deny every socket; every write except under `writable` and a few devices; reading
-    the contents of anything but system directories and the run's `root`; and another
-    process's information, start-up arguments and environment, the host's included."""
     writes = " ".join(f"(subpath {_quoted(p)})" for p in writable)
     devices = " ".join(f"(literal {_quoted(d)})" for d in DEVICES)
     reads = " ".join(f"(subpath {_quoted(p)})" for p in (*SYSTEM, root))
@@ -48,8 +42,6 @@ def profile(root: Path, writable: tuple[Path, ...]) -> str:
 
 @dataclass(frozen=True)
 class Isolation:
-    """`kind` is `sandbox-exec`, `unshare` or `none`; `tool` is the wrapper's path."""
-
     kind: str
     tool: str = ""
 
@@ -76,8 +68,6 @@ def _works(argv: list[str]) -> bool:
 
 
 def probe() -> Isolation:
-    """The strongest isolation this machine allows, checked by starting `/usr/bin/true`
-    (or `/bin/true`) under it once."""
     true = "/usr/bin/true" if Path("/usr/bin/true").exists() else "/bin/true"
     if sys.platform == "darwin" and Path(SANDBOX_EXEC).exists():
         found = Isolation("sandbox-exec", SANDBOX_EXEC)

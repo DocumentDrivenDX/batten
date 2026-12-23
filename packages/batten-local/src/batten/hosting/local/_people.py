@@ -1,5 +1,3 @@
-"""What the local host answers when a job asks about a person."""
-
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -10,10 +8,6 @@ from batten.capabilities import PeopleBindingConfig, Person
 
 
 class LocalRoster:
-    """`people` without the revoked and without the job's own subject, which is the application
-    and not a person. An entry lists operations; its `roles` are optional, and without them the
-    answer says that the roles are not known."""
-
     def __init__(self, identities: LocalIdentities, job_subject: str | None) -> None:
         self._identities, self._job_subject = identities, job_subject
 

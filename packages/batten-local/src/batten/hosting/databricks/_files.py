@@ -1,11 +1,3 @@
-"""The Files API transport and the operator's `volumesBinding`, for the deployed host.
-
-No SDK is imported. The Databricks SDK's raw request path hides the response status, which
-a Range, a conditional write and a 412 all depend on, and it retries a seekable PUT body; so
-this is plain `http.client`, one connection per request, no redirects, no retries, with the
-`Authorization` header supplied by the caller: `databricks.sdk.Config().authenticate` for the
-app's own service principal, or the signed-in person's forwarded token."""
-
 from __future__ import annotations
 
 import http.client
@@ -68,8 +60,6 @@ class _Response:
 
 
 class HttpFilesApi:
-    """One blocking request at a time, safe to call from worker threads."""
-
     def __init__(
         self,
         base_url: str,
@@ -99,7 +89,6 @@ class HttpFilesApi:
         authenticate: Callable[[], Mapping[str, str]] | None = None,
         bounds: FilesBounds | None = None,
     ) -> HttpFilesApi:
-        """The same origin with another credential or API version (probes use this)."""
         derived = object.__new__(HttpFilesApi)
         derived._origin = self._origin
         derived._authenticate = authenticate or self._authenticate
@@ -146,9 +135,6 @@ class HttpFilesApi:
 
 @dataclass(frozen=True)
 class FilesHost:
-    """What the host knows about the workspace: where the Files API is, and how the app
-    itself signs in. `workspace_ref: default` is the workspace the app runs in."""
-
     base_url: str
     app_authenticate: Callable[[], Mapping[str, str]] | None = None
     bounds: FilesBounds = FilesBounds()
@@ -190,11 +176,6 @@ def volumes_provider(
     host: FilesHost,
     credentials: Credentials | None,
 ) -> VolumesProvider:
-    """A `volumesBinding` as a provider. Refuses anything it does not recognize.
-
-    The signed-in person's own token is the default credential (`authority_ref` absent means
-    `person`); the app's service principal is an explicit opt-in (`"app"`). A background job or
-    any caller that is not a signed-in person is refused under `person`."""
     keys = set(binding)
     if (
         not _REQUIRED <= keys <= _BINDING

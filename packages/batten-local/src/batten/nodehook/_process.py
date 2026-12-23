@@ -1,5 +1,3 @@
-"""One Node process in a fresh directory that holds exactly the admitted bytes."""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,7 +23,6 @@ class Ended:
 
 
 async def _drain(stream: asyncio.StreamReader, limit: int) -> tuple[bytes, bool]:
-    """Keep the first `limit` bytes of stderr and discard the rest, so the pipe never fills."""
     kept = bytearray()
     truncated = False
     while chunk := await stream.read(65536):
@@ -36,7 +33,6 @@ async def _drain(stream: asyncio.StreamReader, limit: int) -> tuple[bytes, bool]
 
 
 async def _line(stream: asyncio.StreamReader) -> tuple[bytes | None, str]:
-    """One message line and "", or the line (or None at the end) and why it is unusable."""
     try:
         line = await stream.readline()
     except ValueError:
@@ -49,13 +45,6 @@ async def _line(stream: asyncio.StreamReader) -> tuple[bytes | None, str]:
 
 
 class _Inbox:
-    """Everything the hook writes to stdout, read as it arrives and held for `receive`.
-
-    Reading never waits for the host's own writes. If it did, a hook sending several large
-    capability calls at once could fill the stdout pipe while the host blocked writing a
-    reply to a hook that had stopped reading, and only the deadline would end it. The
-    bounds are on the count and on the bytes held, and past either the process fails."""
-
     def __init__(self, limits: Limits) -> None:
         self.items: asyncio.Queue[bytes | HookFailure] = asyncio.Queue()
         self.held = 0
@@ -71,7 +60,7 @@ class _Inbox:
                     self.items.put_nowait(HookFailure(reason))
                 return
             if failed:
-                continue  # discard until the process is killed; keep the pipe empty
+                continue
             count += 1
             self.held += len(line)
             reason = self._refuse(count, line) if reason == "" else reason
@@ -98,7 +87,7 @@ class _Inbox:
         return item
 
 
-_HELD = 8  # messages' worth of bytes held for the consumer at most
+_HELD = 8
 
 
 def _directory(runner: bytes, module: bytes) -> Path:
@@ -111,7 +100,6 @@ def _directory(runner: bytes, module: bytes) -> Path:
 
 
 async def _make_directory(runner: bytes, module: bytes) -> Path:
-    """`_directory` on a worker thread; one made just as the caller is cancelled is removed."""
     work = asyncio.ensure_future(asyncio.to_thread(_directory, runner, module))
     try:
         return await asyncio.shield(work)
@@ -143,7 +131,6 @@ class NodeProcess:
     async def start(
         cls, node: NodeCommand, runner: bytes, module: bytes, limits: Limits
     ) -> NodeProcess:
-        """Write the files and start Node with an empty environment in that directory."""
         directory = None
         try:
             directory = await _make_directory(runner, module)
@@ -182,11 +169,9 @@ class NodeProcess:
             raise HookFailure("exited") from None
 
     async def receive(self) -> Message:
-        """The next message from the hook, within the per-call count and size bounds."""
         return decode(await self._inbox.take())
 
     async def close(self) -> Ended:
-        """Kill the process if it still runs, reap it, and always remove the directory."""
         if self._process.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 self._process.kill()

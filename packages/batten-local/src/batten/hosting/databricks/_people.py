@@ -1,5 +1,3 @@
-"""What a Databricks host answers when a job asks about a person."""
-
 from __future__ import annotations
 
 from typing import cast
@@ -12,18 +10,6 @@ from ._invited import Served
 
 
 class PinnedRoster:
-    """The people of the approved environment this process was started with. Nothing is read
-    from the workspace, so a person deactivated there is still in it until the environment
-    changes. Groups are read only with a person's own token, so when a group can grant a role
-    the listed roles may be too few. Where a group admits people, whether somebody off the
-    roster is in it cannot be known here: the answer is `not_known`, never None. The service
-    principal is not a person.
-
-    Where invitations admit people, `served.invited` gives the entry of somebody an invitation
-    admitted at their last read, with the roles of their live admissions (SD-034 5.6). Anybody
-    else off the roster is `not_known`: an invited person who has not been seen lately may
-    still hold an admission."""
-
     def __init__(
         self,
         deployment: Deployment,

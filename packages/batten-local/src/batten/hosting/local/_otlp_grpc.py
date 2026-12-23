@@ -1,7 +1,3 @@
-"""The OTLP/gRPC transport for the audit export, for a collector with no HTTP receiver.
-
-A Databricks App's own collector is one: it listens for gRPC on loopback only."""
-
 from __future__ import annotations
 
 import base64
@@ -16,7 +12,6 @@ from opentelemetry.proto.collector.trace.v1 import trace_service_pb2 as traces
 
 Frame = dict[str, object]
 
-# The codes OTLP lets a client send again; an unavailable collector is "unreachable".
 RETRYABLE = {
     "grpc_cancelled",
     "grpc_deadline_exceeded",
@@ -44,7 +39,6 @@ _IDS = {"traceId", "spanId", "parentSpanId"}
 
 
 def _protobuf_json(value: object) -> object:
-    """OTLP's JSON writes ids in hex; protobuf's JSON mapping reads bytes as base64."""
     if isinstance(value, dict):
         items = cast("Frame", value)
         return {
@@ -73,7 +67,6 @@ class GrpcSender:
     def send(
         self, signal: str, body: Frame, count: int, timeout: float
     ) -> tuple[str | None, int]:
-        """The failure code, if any, and how many of `count` frames are lost for good."""
         method, request, response, rejected = _CALLS[signal]
         call = self._channel.unary_unary(
             method,

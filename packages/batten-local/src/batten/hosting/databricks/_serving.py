@@ -1,5 +1,3 @@
-"""What every deployed Databricks host does between start and stop, whoever owns the HTTP app."""
-
 from __future__ import annotations
 
 import time
@@ -50,7 +48,6 @@ if TYPE_CHECKING:
 
 
 def hostname_of(origin: str) -> str:
-    """The host of the App's own origin, which must be exactly `https://<host>`."""
     url = urlsplit(origin)
     if url.scheme != "https" or not url.hostname or origin != f"https://{url.hostname}":
         raise ValueError("expected canonical Databricks Apps HTTPS origin")
@@ -59,7 +56,6 @@ def hostname_of(origin: str) -> str:
 
 @asynccontextmanager
 async def draining(bindings: DatabricksBindings | None) -> AsyncGenerator[None, None]:
-    """Open realtime streams end when the app stops, before the host drains."""
     try:
         yield
     finally:
@@ -69,7 +65,6 @@ async def draining(bindings: DatabricksBindings | None) -> AsyncGenerator[None, 
 def person_purposes(
     deployment: Deployment, bindings: DatabricksBindings | None
 ) -> frozenset[str]:
-    """What the release uses a signed-in person's own token for (`_credentials.SCOPES`)."""
     if bindings is None:
         return frozenset()
     found: set[str] = set()
@@ -94,12 +89,6 @@ async def end_streams(bindings: DatabricksBindings | None) -> None:
 
 @dataclass(frozen=True)
 class Limits:
-    """How much one host process does at once. The pools are database connections: the
-    capability stores' and, when the stores binding names an agent schema, the agent store's.
-    `token_seconds` is the longest a person's own token is held for one request, and
-    `admission_seconds` how long an invited person's admissions are trusted before they are
-    read again (SD-034 5.6)."""
-
     store_connections: int = 8
     agent_connections: int = 4
     max_concurrency: int = 4
@@ -110,10 +99,6 @@ class Limits:
 
 @dataclass(frozen=True)
 class Running:
-    """A started host. `live` is the operator's bindings with what the host built itself;
-    `purposes` is what it uses a person's own token for. `runtime` serves the declared
-    agents, with their sessions in `agents`."""
-
     host: Host
     log: LocalObservations
     root: Path
@@ -125,7 +110,6 @@ class Running:
     purposes: frozenset[str]
 
     async def drain(self) -> None:
-        """End every event stream and close the agents, which cancels a running turn."""
         await end_streams(self.live)
         if self.runtime is not None:
             await self.runtime.aclose()
@@ -134,7 +118,6 @@ class Running:
 def agent_routes(
     started: Running, identities: DatabricksIdentities, origin: str, path: str
 ) -> list[BaseRoute]:
-    """The agent API under `path`, when the release declares agents."""
     if started.runtime is None or started.agents is None:
         return []
     return [
@@ -149,8 +132,6 @@ def agent_routes(
 
 
 def transfer_routes(started: Running, path: str) -> list[BaseRoute]:
-    """The upload and download route at `path`, when the operator gave `transfers`: as the
-    person the gate let in, with the pending tokens in the stores schema."""
     given = None if started.live is None else started.live.transfers
     if given is None or started.family is None or started.capabilities is None:
         return []
@@ -172,8 +153,6 @@ def transfer_routes(started: Running, path: str) -> list[BaseRoute]:
 
 
 class Serving:
-    """A checked deployment, ready to start. Construction refuses an unsound composition."""
-
     def __init__(
         self,
         deployment: Deployment,
@@ -225,8 +204,6 @@ class Serving:
         return stage(self.deployment, hosted, self.identities.effective_people)
 
     def _served(self, family: StoreFamily | None, log: LocalObservations) -> Served:
-        """Who the people are for `context.invitations()` and `context.person()`; where the
-        operator allows invitations, the door that admits invited people as well."""
         identities, plan = self.identities, self.deployment.invitations
         if plan is not None and plan.allowance is not None and family is not None:
             store = PostgresInvitations(family.source, self.deployment.artifact.id)
@@ -240,7 +217,6 @@ class Serving:
         return Served(caller_of(identities.effective_people), invited)
 
     def _joining(self, gate: LateHost) -> None:
-        """Once the host exists, the invited door runs `joined` as the batch actor."""
         door, plan = self.identities.invited, self.deployment.invitations
         if door is None or plan is None:
             return
@@ -255,8 +231,6 @@ class Serving:
     async def running(
         self, recording: Callable[[LocalObservations], None]
     ) -> AsyncGenerator[Running, None]:
-        """Open the stores, build the capabilities, start the host and admit the release.
-        `recording` gets the audit log as soon as there is one. Nothing here migrates."""
         deployment, limits = self.deployment, self.limits
         hosted = connected(self._database)
         with self._staged(hosted) as (provider, root):

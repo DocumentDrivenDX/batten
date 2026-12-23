@@ -1,10 +1,3 @@
-"""`batten-databricks receipts-prune BUNDLE DEPLOYMENT`: drop expired action receipts.
-
-Receipts are the host's proof of replay, so the App's runtime login may only insert and read
-them. Pruning deletes rows and advances the horizon, which needs the schema owner: run it from
-the operator's workstation or a scheduled job with `BATTEN_PROVISION_DATABASE_URL`, the same
-login `--provision` uses. It prints the number of receipts removed."""
-
 from __future__ import annotations
 
 import argparse

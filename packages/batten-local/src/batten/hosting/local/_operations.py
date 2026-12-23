@@ -1,5 +1,3 @@
-"""The operations of a prepared release, as every host that serves one declares them."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -10,8 +8,6 @@ Slots = Mapping[str, tuple[tuple[str, str], ...]]
 
 
 def parse_slots(declared: object) -> Slots:
-    """`capabilities.json` `audit`: for each action, its attribute slots and the input field
-    each one copies (CONTRACT-001)."""
     if not isinstance(declared, dict):
         raise ValueError("capabilities.json declares invalid audit attributes")
     try:
@@ -23,7 +19,6 @@ def parse_slots(declared: object) -> Slots:
 
 
 def release_operations(names: Sequence[str], slots: Slots) -> tuple[Operation, ...]:
-    """The snapshot and every declared action, each with its audit attributes."""
     unknown = sorted(set(slots) - set(names))
     if unknown:
         raise ValueError(

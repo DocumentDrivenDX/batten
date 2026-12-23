@@ -1,6 +1,3 @@
-"""What a prepared release declares about its resources (CONTRACT-035), read the same way by
-every host that serves one."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -13,15 +10,11 @@ from batten.entitlements import EntitlementSettings, parse_entitlements
 
 @dataclass(frozen=True)
 class ReleaseEntitlements:
-    """`capabilities.json` `entitlements` (the settings) and `resources` (for each action, the
-    resource it acts on)."""
-
     settings: EntitlementSettings | None = None
     resources: Mapping[str, Resource] = field(default_factory=dict)
 
     @classmethod
     def take(cls, declared: dict[str, object]) -> ReleaseEntitlements:
-        """Remove both members from `declared` and parse them."""
         settings = declared.pop("entitlements", None)
         resources = declared.pop("resources", {})
         if not isinstance(resources, dict) or (resources and settings is None):
@@ -35,7 +28,6 @@ class ReleaseEntitlements:
         )
 
     def apply(self, operations: tuple[Operation, ...]) -> tuple[Operation, ...]:
-        """The operations with their resources; those a kind's `resolve` names are reads."""
         reads = frozenset[str]() if self.settings is None else self.settings.resolves
         missing = sorted(set(self.resources) - {o.id for o in operations})
         if missing:
@@ -59,14 +51,10 @@ def parse_resource(value: object) -> Resource:
 
 
 def fixture_groups(actors: Mapping[str, Mapping[str, Any]], actor: Actor) -> list[str]:
-    """The groups a local fixture actor is declared with, none when it names none."""
     return list(actors[actor.subject].get("groups", ()))
 
 
 def check_fixture_groups(actors: Mapping[str, Mapping[str, Any]]) -> None:
-    """Entitlements and the directory read an actor's `groups`, and the worker's rules its
-    `attributes.groups`. An actor that declares both must declare the same groups, so that a
-    local test cannot pass on a disagreement (SD-022, 3.2)."""
     for actor in actors.values():
         attributes = actor.get("attributes")
         if "groups" not in actor or not isinstance(attributes, Mapping):

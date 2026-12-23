@@ -1,5 +1,3 @@
-"""The use-time `messaging/stage/<resource>` check before an action stages messages."""
-
 from __future__ import annotations
 
 import asyncio
@@ -22,13 +20,11 @@ def refused_staging(
     key: str,
     reply: Reply,
 ) -> OperationOutcome | None:
-    """Ask the ledger once per distinct resource, before any effect runs. A refusal commits
-    nothing, not even a receipt; a ledger that cannot answer fails closed (CONTRACT-913)."""
     if gate is None or not reply.messages:
         return None
     found = _emit.requirements(channels)
 
-    async def ask(resource: str) -> str:  # run_coroutine_threadsafe wants a coroutine
+    async def ask(resource: str) -> str:
         return await gate(resource)
 
     for resource in sorted({found[m["channel"]].resource for m in reply.messages}):
@@ -38,7 +34,7 @@ def refused_staging(
             status = asyncio.run_coroutine_threadsafe(ask(resource), loop).result(
                 timeout
             )
-        except Exception:  # a gate that cannot answer fails closed
+        except Exception:
             status = "unavailable"
         if status == "unavailable":
             return OperationOutcome("unavailable", key, {}, "ledger_unavailable")

@@ -1,19 +1,3 @@
-"""Invitations and the people they admitted, on PostgreSQL, shared by every instance of one
-application. The tables are version 2 of the `identity` component (`batten.postgres.identity`).
-
-A join is decided by `batten.invitations.decide` inside one transaction that holds the
-application's join lock, so two joins never both take the last use and one user id never gets two
-permanent ids. That transaction is always READ COMMITTED, whatever the database's default: each
-statement after the lock then sees every join committed before it. Under a snapshot taken before
-the lock, as repeatable read takes it, the lock would protect nothing. The join's record is
-written before COMMIT, so a record that fails rolls the admission back; such a join is not
-retried, so the record is not written twice. A record kept on this source is written on the
-join's own transaction (`ConnectionSource.sharing`), so a join holding the lock never waits
-for a second connection from the pool. A record that swallows a database error leaves the
-transaction failed, which COMMIT would end as a rollback without an error: such a join is
-refused with `StoreUnavailable`, so the store never returns a join it did not keep. The runtime role can insert rows and set a revocation or a removal once; it cannot
-delete a row or change anything else."""
-
 from __future__ import annotations
 
 import json
@@ -117,9 +101,6 @@ def _admission(row: Sequence[Any]) -> Admission:
 
 
 class PostgresInvitations:
-    """A `batten.invitations.Store` for one application. A database failure raises
-    `StoreUnavailable`; a refusal raises `InvitationError`."""
-
     def __init__(self, source: ConnectionSource, application: str) -> None:
         self._source, self._application = source, application
         schema = source.settings.schema

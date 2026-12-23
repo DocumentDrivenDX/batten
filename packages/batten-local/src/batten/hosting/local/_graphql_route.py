@@ -1,5 +1,3 @@
-"""Mount Lintel for one application. Missing optional imports leave the host without the route."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -30,7 +28,7 @@ from ._graphql_guard import (
     query_errors,
 )
 
-_CHANGES = "batten.graphql.changes"  # keys of changes that may be saved
+_CHANGES = "batten.graphql.changes"
 
 
 class SessionResolver(Protocol):
@@ -112,7 +110,7 @@ async def _command(
     try:
         result = await context.session.invoke(spec.ref, arguments, key, None)
     except ExecutionError as error:
-        if error.code != "BUSY":  # a definite refusal: nothing was saved
+        if error.code != "BUSY":
             context.changes.clear()
         _fail(info, error)
         return None
@@ -429,10 +427,6 @@ async def _execute(
 def _session_checks(
     app: ASGIApp, identities: SessionResolver, denials: IngressDenials
 ) -> ASGIApp:
-    """Before the app: refuse a request sent for someone other than the session's person.
-    After it: refuse an answer whose session ended before it is sent. A change is exempt
-    from the second: a 401 after a saved change would look like nothing happened."""
-
     async def checked(scope: Scope, receive: Receive, send: Send) -> None:
         request = Request(scope)
         cookie = request.cookies.get("batten_local")
@@ -464,7 +458,6 @@ def graphql_routes(
     exposure: GraphqlExposure | None,
     max_response_bytes: int,
 ) -> tuple[BaseRoute, ...]:
-    """GraphQL route for `exposure`, or nothing when the extra is not installed."""
     if exposure is None:
         return ()
     try:

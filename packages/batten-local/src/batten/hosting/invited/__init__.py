@@ -1,8 +1,3 @@
-"""People admitted by invitation, on any host that keeps them (SD-034): the door that reads a
-person's admissions and joins them by a link, the join page, and what binds
-`context.invitations()` and runs the release's `joined` operation. Each host adds who a
-signed-in person is on its platform and the checks of its own requests."""
-
 from __future__ import annotations
 
 from ._binding import (

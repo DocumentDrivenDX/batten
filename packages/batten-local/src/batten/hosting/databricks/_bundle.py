@@ -1,9 +1,3 @@
-"""The real `BundleApi`: workspace REST reads and writes plus the pinned `databricks` CLI.
-
-Every endpoint path, field and CLI output shape here is an assumption about the Databricks
-API that a run on the dev workspace has to confirm (the design lists each as a probe); the
-unit tests drive it through a fake `Rest`. Nothing here deletes: no destroy, no `DELETE`."""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,9 +19,6 @@ Rest = Callable[[str, str, Mapping[str, Any] | None], Mapping[str, Any]]
 Cli = Callable[[list[str], Path], str]
 TERMINAL = {"TERMINATED", "SKIPPED", "INTERNAL_ERROR"}
 KINDS = {"jobs", "pipelines", "schemas", "volumes"}
-# A schema's `updated_at` moves a second or two after a volume is created in it (measured on
-# the dev workspace), so a fingerprint of the whole body is stale as soon as a bundle that
-# declares both has deployed. Fingerprint the definition only.
 DEFINITION = (
     "name",
     "catalog_name",
@@ -45,7 +36,7 @@ DEFINITION = (
 def run_cli(argv: list[str], cwd: Path) -> str:
     done = run(argv, cwd=cwd, capture_output=True, text=True, check=False, timeout=900)
     if done.returncode != 0:
-        raise OSError("databricks CLI failed")  # stdout and stderr stay out of logs
+        raise OSError("databricks CLI failed")
     return done.stdout
 
 
@@ -65,9 +56,6 @@ def _parse(raw: bytes) -> Marker:
 
 
 class WorkspaceApi:
-    """`BundleApi` for one workspace. `stage` is a local directory the operator's CLI deploys
-    from; `profile` and `cli` are the operator's (the app never builds this class)."""
-
     def __init__(
         self,
         rest: Rest,
@@ -94,8 +82,6 @@ class WorkspaceApi:
             return await self._call(method, path, data)
         except LookupError:
             return None
-
-    # -- reads --------------------------------------------------------------------
 
     async def read_marker(self, root: str) -> Marker | None:
         found = await self._try(
@@ -191,8 +177,6 @@ class WorkspaceApi:
         return RunState(
             str(run["run_id"]), outcome, float(run.get("end_time", 0)) / 1000
         )
-
-    # -- writes (operator only) -----------------------------------------------------
 
     async def write_tree(self, root: str, files: Mapping[str, bytes]) -> None:
         target = self._stage / hashlib.sha256(root.encode()).hexdigest()[:16]

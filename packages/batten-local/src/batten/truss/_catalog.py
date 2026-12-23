@@ -1,5 +1,3 @@
-"""The UMF document Truss accepts for a declared graph."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -58,8 +56,6 @@ def edge_record(kind: str) -> str:
 
 
 def catalog_document(spec: GraphSpec) -> dict[str, Any]:
-    """The UMF document for a declared graph: a record per node type, and per edge type an
-    association relationship from its declared source types to its declared target types."""
     if not spec.nodes:
         raise ValueError("the Truss graph provider needs at least one node type")
     elements: list[dict[str, Any]] = []

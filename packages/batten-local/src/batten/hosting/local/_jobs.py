@@ -1,5 +1,3 @@
-"""Local execution of runs and schedules: operations invoked as the application itself."""
-
 from __future__ import annotations
 
 import asyncio
@@ -15,13 +13,6 @@ from batten.runtime import Host, job_limit
 
 
 class HostExecutor:
-    """Runs a job's function as one admitted operation under a batch service identity.
-
-    The operation goes through the same admission, identity check, audit and timeout as a
-    request. A run may take as long as it declares, up to the operator's `max_job_seconds`
-    (`job_limit`). The run id is the operation's idempotency key.
-    """
-
     def __init__(self, host: Host, identities: LocalIdentities, subject: str) -> None:
         self._host, self._identities, self._subject = host, identities, subject
 
@@ -61,8 +52,6 @@ class HostExecutor:
 
 
 class LocalJobs:
-    """A SQLite store, a supervisor and its loop for one local host."""
-
     def __init__(
         self,
         store: SqliteStore,
@@ -74,7 +63,6 @@ class LocalJobs:
         interval: float,
         permitted: Callable[[ScheduleSpec], Awaitable[bool]] | None = None,
     ) -> None:
-        """Refuses a job or schedule that declares more time than the operator allows."""
         unlisted = {s.function for s in schedules} - {j.function for j in jobs}
         for spec in (*jobs, *(JobSpec(name, name) for name in sorted(unlisted))):
             job_limit(host.config, spec.function, spec.timeout_ms)
@@ -91,12 +79,10 @@ class LocalJobs:
         self._loop: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
-        """Fail runs a dead process left running, then begin ticking."""
         await self.supervisor.recover()
         self._loop = asyncio.create_task(self.supervisor.run_forever(self._interval))
 
     async def tick(self) -> None:
-        """One pass; safe to call from cron or a script alongside a running host."""
         await self.supervisor.tick()
 
     async def aclose(self) -> None:
@@ -114,7 +100,6 @@ async def _allowed(
     schedule: ScheduleSpec,
     permitted: Callable[[ScheduleSpec], Awaitable[bool]] | None,
 ) -> bool:
-    """The service identity may run the function and the ledger still approves it."""
     if not identities.can(subject, schedule.function):
         return False
     return permitted is None or await permitted(schedule)

@@ -1,5 +1,3 @@
-"""Translate only an exact upstream Key batch frame into selected node slots."""
-
 import json
 from collections.abc import Mapping
 from typing import Protocol, cast

@@ -1,5 +1,3 @@
-"""Who a workspace says a person's own token belongs to, and the groups they are in."""
-
 from __future__ import annotations
 
 import asyncio
@@ -17,17 +15,10 @@ Verified = tuple[str, str] | tuple[str, str, frozenset[str] | Mapping[str, str]]
 
 
 class TokenVerifier(Protocol):
-    """Who a workspace says this token belongs to: `(user id, user name)`, or None. A verifier
-    that also reads the person's workspace groups returns `(user id, user name, groups)`:
-    all of the person's groups as the workspace reports them (nested ones, if it reports them),
-    as ids or as `{id: display name}`, or None when they could not be read."""
-
     def __call__(self, token: str) -> Awaitable[Verified | None]: ...
 
 
 class _NoRedirect(HTTPRedirectHandler):
-    """A redirect would carry the bearer token to another host; refuse it."""
-
     def redirect_request(self, *args: object, **kwargs: object) -> None:
         return None
 
@@ -36,19 +27,6 @@ _OPENER = build_opener(_NoRedirect)
 
 
 class WorkspaceMe:
-    """Verifies a token by asking the workspace who it belongs to (SCIM `Me`), and reads the
-    person's groups, with their display names, from the same answer. Databricks documents `Me` as listing inherited
-    groups too (type `indirect`), so nesting would be the workspace's to resolve; the dev
-    workspace showed only `direct` entries, so that is documented, not observed. A `groups`
-    value that is not a list of objects with string ids, or lists more than 1,000 groups, is a
-    failed read, not an empty one.
-    This stricter parse and the 64 KiB cap apply to every `token`-mode deployment, and so does
-    refusing an answer that says the person is not active.
-
-    The caller sends only the token it was given, to the workspace host the deployment names,
-    to the workspace host only (no redirects), with a per-read timeout, a total deadline and a
-    response cap. Any failure is `None`: unknown, never "let it through"."""
-
     path = "/api/2.0/preview/scim/v2/Me"
 
     def __init__(
@@ -66,7 +44,6 @@ class WorkspaceMe:
         self._require_active = require_active
 
     def _body(self, token: str) -> bytes | None:
-        """The response, read in chunks inside the total deadline, or None."""
         request = HttpRequest(self._url, headers={"Authorization": f"Bearer {token}"})
         stop = time.monotonic() + self._deadline
         body = b""

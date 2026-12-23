@@ -1,9 +1,3 @@
-"""Staging messages inside a transaction the caller owns (CONTRACT-007 `transactional_publish`).
-
-The action host holds one synchronous psycopg transaction. `stage_sync` writes a message and its
-deliveries on that connection and never commits. A failure poisons the transaction and aborts the
-PostgreSQL transaction, so the business writes cannot commit without the staged messages."""
-
 from __future__ import annotations
 
 import json
@@ -27,8 +21,6 @@ from ._schema import OPEN, topology_digest
 
 @dataclass(frozen=True)
 class StageTarget:
-    """Where staged rows go: the messaging schema and deployment scope of one store."""
-
     schema: str
     scope: str
 
@@ -54,17 +46,15 @@ class StageLimits:
 
 
 class StageLimitExceeded(MessagingError):
-    """A per-action count or byte cap: deterministic, unlike store backpressure."""
+    pass
 
 
 @dataclass(frozen=True)
 class StagedPublication:
-    message_id: str  # not an acceptance receipt
+    message_id: str
 
 
 class PostgresTransaction:
-    """The `TransactionContext` for one host-owned action transaction."""
-
     def __init__(
         self,
         issuer: StageIssuer,
@@ -91,15 +81,12 @@ class PostgresTransaction:
 
 
 class StageIssuer:
-    """Built once at admission; it issues contexts only for its own store."""
-
     def __init__(self, target: StageTarget) -> None:
         self._target = target
 
     def open(
         self, connection: psycopg.Connection[Any], *, actor: str, deadline: float
     ) -> PostgresTransaction:
-        """`deadline` is a monotonic-clock instant the context stops being usable."""
         return PostgresTransaction(self, connection, actor=actor, expires_at=deadline)
 
     def owns(self, target: object) -> bool:
@@ -112,7 +99,6 @@ def lock_resources_sync(
     requirements: Sequence[Requirement],
     clock: float,
 ) -> None:
-    """Lock and bump the distinct target resource rows in sorted order, before any staging."""
     connection = _checked(target, transaction, clock)
     ordered = sorted({r.resource: r for r in requirements}.items())
     try:
@@ -145,7 +131,6 @@ def stage_sync(
     clock: float,
     publisher: str,
 ) -> StagedPublication:
-    """Write `message` and one delivery per subscription on the action's connection."""
     connection = _checked(target, transaction, clock)
     try:
         return _stage(
@@ -162,7 +147,7 @@ def stage_sync(
         _poison(transaction, connection)
         raise
     except psycopg.Error:
-        transaction.poisoned = True  # the driver already aborted the transaction
+        transaction.poisoned = True
         raise
 
 
@@ -181,7 +166,6 @@ def _checked(
 def _poison(
     transaction: PostgresTransaction, connection: psycopg.Connection[Any]
 ) -> None:
-    """Mark the context unusable and make the enclosing transaction unable to commit."""
     transaction.poisoned = True
     try:
         connection.execute("SELECT 1 / 0")
@@ -208,7 +192,6 @@ def _stage(
         or sum(len(k.encode()) + len(v.encode()) for k, v in message.headers.items())
         > limits.max_header_bytes
     ):
-        # This message can never fit: deterministic, unlike a full queue.
         raise StageLimitExceeded("limit_exceeded")
     digest = message_digest(message)
     now = connection.execute("SELECT clock_timestamp()").fetchone()
@@ -265,9 +248,7 @@ def _stage(
     assert pending is not None
     wanted = size * len(requirement.subscriptions)
     if wanted > limits.max_pending_bytes:
-        raise StageLimitExceeded(
-            "limit_exceeded"
-        )  # it can never fit, however empty the queue
+        raise StageLimitExceeded("limit_exceeded")
     if pending[0] + wanted > limits.max_pending_bytes:
         raise MessagingError("limit_exceeded")
     cursor = connection.execute(

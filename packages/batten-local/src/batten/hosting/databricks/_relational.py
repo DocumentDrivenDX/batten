@@ -1,9 +1,3 @@
-"""The `app-data` binding of a deployed host: which provider serves it and how it connects.
-
-The pinned host document names the provider. For Lakebase it also names the endpoint, host
-and database the app's service principal may mint credentials for, so an environment edit
-cannot redirect the app."""
-
 from __future__ import annotations
 
 import os
@@ -25,22 +19,17 @@ HOSTED = "batten.umf_postgres.hosted"
 SHARED = "shared"
 PROVIDERS = (PREPARED, PREPARED_LAKEBASE, HOSTED)
 PIN_FIELDS = {"endpoint", "host", "database"}
-CONNECTIONS = 16  # per process, unless BATTEN_DATABASE_CONNECTIONS says otherwise
+CONNECTIONS = 16
 
 
 @dataclass(frozen=True)
 class ConnectionBudget:
-    """How many database connections one host process may hold. `calls` is for the
-    application's own data, opened per call; `stores` is the pool of every capability
-    store; `agents` is the pool of the agent session store, when there is one. A host with several instances multiplies the total by their number."""
-
     calls: int = CONNECTIONS // 2
     stores: int = CONNECTIONS // 2
     agents: int = 0
 
     @classmethod
     def of(cls, total: int, *, agents: bool = False) -> ConnectionBudget:
-        """Equal shares; what does not divide goes to `calls`."""
         shares = 3 if agents else 2
         if total < shares:
             raise ValueError("BATTEN_DATABASE_CONNECTIONS is too small")
@@ -60,21 +49,16 @@ class ConnectionBudget:
 
 @dataclass(frozen=True)
 class DataBinding:
-    """`pin` is set when the connection is Lakebase. `shared` when the UMF tables are installed
-    on the shared person role and the host signs each call (SD-035)."""
-
     provider: str = PREPARED
     pin: LakebasePin | None = None
     shared: bool = False
 
     @property
     def tables(self) -> bool:
-        """Whether this binding is the `TablePort` provider (`HostedTables`)."""
         return self.provider == HOSTED
 
     @property
     def per_person(self) -> bool:
-        """UMF tables with a database role for each person."""
         return self.tables and not self.shared
 
     @property
@@ -83,7 +67,6 @@ class DataBinding:
 
 
 def data_binding(provider: object, settings: object) -> DataBinding:
-    """The binding's provider and settings, or a refusal. Exact fields only."""
     if provider == HOSTED and isinstance(settings, dict) and "identity" in settings:
         if settings["identity"] != SHARED:
             raise ValueError("unsupported PostgreSQL binding or environment policy")
@@ -106,7 +89,6 @@ def data_binding(provider: object, settings: object) -> DataBinding:
 
 
 def lakebase_pin(settings: object) -> LakebasePin:
-    """The endpoint, host and database an operator approved. Exact fields only."""
     if not isinstance(settings, dict) or set(settings) != PIN_FIELDS:
         raise ValueError("unsupported PostgreSQL binding or environment policy")
     values = [settings[name] for name in ("host", "database", "endpoint")]
@@ -116,8 +98,6 @@ def lakebase_pin(settings: object) -> LakebasePin:
 
 
 def binding_settings(binding: DataBinding) -> dict[str, Any]:
-    """The settings object the document must carry for `binding`: the inverse of
-    `data_binding`, so admission can compare the whole binding for equality."""
     pin = binding.pin
     fields = (
         {}
@@ -149,7 +129,6 @@ READERS: dict[str, Callable[[], str]] = {
 
 
 def environment() -> dict[str, str]:
-    """The variables a deployed app's database connection reads, those that are set."""
     values: dict[str, str] = {}
     for name, read in READERS.items():
         try:
@@ -165,9 +144,6 @@ def provisioning_connection(
     *,
     credentials: LakebaseCredentials | None = None,
 ) -> HostedConnection:
-    """The provisioning identity's connection. `BATTEN_PROVISION_DATABASE_URL` carries its
-    own password. On Lakebase `BATTEN_PROVISION_USER` names the role instead, and the
-    operator's workspace login mints a password for each connection."""
     env = environment() if env is None else env
     dsn, user = (
         env.get("BATTEN_PROVISION_DATABASE_URL"),
@@ -192,7 +168,6 @@ def provisioning_connection(
 
 
 def provisioning_dsn(binding: DataBinding | None = None) -> str:
-    """`provisioning_connection` as a connection string for a step that connects at once."""
     return provisioning_connection(binding or DataBinding()).fresh_dsn()
 
 
@@ -203,8 +178,6 @@ def connection_for(
     credentials: LakebaseCredentials | None = None,
     max_concurrent: int = 8,
 ) -> HostedConnection:
-    """The runtime connection. Lakebase reads only the approved endpoint variables; a DSN
-    deployment reads `BATTEN_DATABASE_URL`. Refusals name the variable."""
     env = environment() if env is None else env
     if binding.pin is None:
         if "BATTEN_DATABASE_URL" not in env:

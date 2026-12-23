@@ -1,5 +1,3 @@
-"""The operation routes every deployed host serves, behind the request gate."""
-
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -26,13 +24,10 @@ STATUSES = {
 async def call_in_scope(
     host: Host, call: OperationCall, scoped: bool
 ) -> OperationOutcome:
-    """Hooks run only inside a live scope, so a deployment that has them opens one for the
-    signed-in person around the call; others call the host as they always have."""
     return await (host.invoke_scoped(call) if scoped else host.invoke(call))
 
 
 async def operation_reply(host: Host, request: Request, scoped: bool) -> Response:
-    """Invoke the operation a signed-in person's request names."""
     result = await call_in_scope(host, await read_call(request), scoped)
     return JSONResponse(asdict(result), status_code=STATUSES.get(result.status, 200))
 
@@ -40,7 +35,6 @@ async def operation_reply(host: Host, request: Request, scoped: bool) -> Respons
 def credentials_reply(
     identities: DatabricksPersonIdentities, request: Request, purposes: frozenset[str]
 ) -> Response:
-    """What the host uses this person's token for, and whether the token has the scope."""
     actor = cast(Actor, request.state.actor)
     return JSONResponse({"purposes": identities.credentials.scopes(actor, purposes)})
 

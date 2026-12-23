@@ -1,10 +1,3 @@
-"""Native inventory so Lintel can admit the desk's operations.
-
-This table deployment has no Weft generated artifact. Every digest below is the
-SHA-256 of the value this module declares beside it. None of them is a UMF
-source tree, a Weft build, or a receipt. The SQL is `SELECT 1` and is not run.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -174,7 +167,6 @@ def _manifest(
 
 
 def native_table(module: str, source: str, operations: tuple[tuple[str, str], ...]):
-    """Admit a native inventory whose operation ids and kinds match `operations`."""
     files, programs = _files(module, source, operations)
     manifest, trusted, target = _manifest(module, source, files, programs)
     executor = prepare_generated(manifest, files, trusted, target)

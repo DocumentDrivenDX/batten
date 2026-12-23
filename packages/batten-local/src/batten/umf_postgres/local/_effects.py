@@ -1,9 +1,3 @@
-"""Checking a bundled worker's reply before any statement runs.
-
-A reply is accepted whole or not at all. Profile `umf.app.local-postgres/1` keeps its rule of
-exactly one effect for a success and none for a refusal. Profile `/2` admits an ordered list of up
-to `MAX_EFFECTS` effects (the CONTRACT-900 recipe bound) and a `messages` list."""
-
 from __future__ import annotations
 
 import re
@@ -16,7 +10,7 @@ from . import _sets
 MAX_EFFECTS = 256
 MAX_HEADERS = 32
 KINDS = frozenset({"insert", "update", "delete"})
-SELECTING = frozenset({"set", "assert"})  # profile /2 with `umf.actions.sets/1`
+SELECTING = frozenset({"set", "assert"})
 _SHAPES = {
     "insert": {"record", "kind", "values"},
     "update": {"record", "kind", "key", "values"},
@@ -41,8 +35,6 @@ def parse_reply(
     channels: Collection[str] = (),
     snapshot: bool = False,
 ) -> Reply:
-    """The checked reply, or `ValueError` naming the first rule it breaks. A member of the
-    wrong JSON type (a list where a name belongs) is a malformed reply, not a host fault."""
     try:
         return _parse(raw, records, multi, channels, snapshot)
     except (TypeError, KeyError, AttributeError):
@@ -103,7 +95,6 @@ _OPTIONAL = {"headers", "correlation_id"}
 
 
 def _check_message(message: object, channels: Collection[str]) -> str:
-    """One `emit` effect (CONTRACT-913): the worker never chooses message or causation ids."""
     if not isinstance(message, dict):
         raise ValueError("worker message is not an object")
     item = cast(dict[str, Any], message)
@@ -163,7 +154,6 @@ def _members(
 def _check_effect(
     effect: object, records: Mapping[str, Mapping[str, Any]], multi: bool
 ) -> tuple[str, str] | None:
-    """The row an exact-key effect changes, or None for a selector effect."""
     if not isinstance(effect, dict):
         raise ValueError("worker effect is not an object")
     item = cast(dict[str, Any], effect)

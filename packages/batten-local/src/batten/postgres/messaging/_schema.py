@@ -1,5 +1,3 @@
-"""Tables, indexes and the component declaration of the messaging store."""
-
 from __future__ import annotations
 
 import hashlib
@@ -75,7 +73,6 @@ COMPONENT = Component(
                 *INDEXES,
             ),
             (
-                # FOR UPDATE needs UPDATE, so the two lock rows carry it.
                 Grant("messaging_resources", ("SELECT", "INSERT", "UPDATE")),
                 Grant("messaging_subscriptions", ("SELECT", "INSERT", "UPDATE")),
                 Grant("messaging_messages", ("SELECT", "INSERT", "DELETE")),

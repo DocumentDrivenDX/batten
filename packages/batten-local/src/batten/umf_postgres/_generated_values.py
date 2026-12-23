@@ -1,5 +1,3 @@
-"""Shared generated-provider input snapshots and read-profile refusals."""
-
 from collections.abc import Mapping
 from typing import cast
 
@@ -7,7 +5,6 @@ from batten.contracts import OperationCall, OperationOutcome
 
 
 def snapshot_inputs(values: Mapping[str, object], maximum: int) -> dict[str, object]:
-    """Snapshot exact scalar wire values before awaiting authority or native I/O."""
     copied: dict[str, object] = {}
     used = 0
     for name, value in values.items():
@@ -47,7 +44,6 @@ def read_refusal(call: OperationCall) -> OperationOutcome | None:
 
 
 def native_read_refusal(result: Mapping[str, object], schema: str) -> OperationOutcome:
-    """Preserve the upstream fixed error vocabulary without exposing diagnostics."""
     status, code = "unavailable", "native_refused"
     error = result.get("error")
     if (
