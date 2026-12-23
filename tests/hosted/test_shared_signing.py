@@ -19,7 +19,6 @@ from lakebase_fake import APP, LakebaseFake
 from table_deployment import unseeded
 from test_shared_install import SharedOperator, operator_database
 from test_tables_install import Operator
-from umf_access.unified import SessionError
 from umf_access.unified.signed_identity import IdentitySigner, IdentityStatement
 
 pytestmark = pytest.mark.integration
@@ -189,9 +188,9 @@ def test_a_shared_installation_opens_only_with_its_key(
 
         with pytest.raises(ValueError, match="needs the host's identity key"):
             opened(None)
-        with pytest.raises(SessionError):
+        with pytest.raises(ValueError, match="not one of the installation's"):
             opened(IdentitySigner(signer.key_id, os.urandom(32)))
-        with pytest.raises(SessionError):
+        with pytest.raises(ValueError, match="not one of the installation's"):
             opened(IdentitySigner("kother", signer.key))
         caplog.clear()
         with caplog.at_level(logging.INFO, "batten.umf_postgres.hosted_tables"):
