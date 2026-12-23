@@ -1,5 +1,3 @@
-"""A snapshot read carries no effects; the effect-count rules belong to writes."""
-
 from __future__ import annotations
 
 import json
@@ -17,8 +15,6 @@ pytestmark = pytest.mark.integration
 
 
 def feed(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any]) -> None:
-    """The real `_evaluate`, with the worker process answering `body`."""
-
     def fake(argv: list[str], **options: Any) -> subprocess.CompletedProcess[bytes]:
         return subprocess.CompletedProcess(argv, 0, json.dumps(body).encode(), b"")
 

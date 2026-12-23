@@ -1,5 +1,3 @@
-"""UmfTableProvider adapts the table port to the UMF access contract."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping

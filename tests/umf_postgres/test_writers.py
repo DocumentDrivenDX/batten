@@ -1,5 +1,3 @@
-"""Concurrent writers on the one database."""
-
 from __future__ import annotations
 
 import asyncio
@@ -18,8 +16,6 @@ pytestmark = pytest.mark.integration
 async def test_a_writer_that_waited_for_the_lock_is_not_aborted_by_ssi(
     database: str, tmp_path: Path
 ) -> None:
-    """The lock is taken before the snapshot, so the second writer starts from the state the
-    first committed: it neither fails with 40001 nor reports an unknown outcome."""
     one, two = (worker(tmp_path, database, multi=True) for _ in range(2))
     one.raw = reply(SUBMIT[:1])
     two.raw = reply([
@@ -33,8 +29,6 @@ async def test_a_writer_that_waited_for_the_lock_is_not_aborted_by_ssi(
 async def test_a_key_reused_after_its_receipt_expired_stages_fresh_messages(
     database: str, staged: Scripted
 ) -> None:
-    """Receipts are kept for a day and messages for a week. A message id that repeated after
-    the receipt was pruned would count as already staged and never be delivered."""
     staged.raw = reply(SUBMIT[:1], [EMIT])
     await staged.invoke(call("k1"))
     later = NOW + timedelta(days=2)
@@ -65,9 +59,6 @@ async def test_a_writer_that_cannot_get_the_lock_gives_up_with_nothing_started(
 async def test_a_connection_lost_at_commit_is_uncertain_and_the_same_key_settles_it(
     database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The backend is killed after the action ran and before COMMIT is acknowledged. The caller
-    cannot know the outcome (`uncertain`); a lookup finds no receipt, and a retry with the
-    same key applies the action once."""
     import psycopg
 
     app = worker(tmp_path, database, multi=True)
