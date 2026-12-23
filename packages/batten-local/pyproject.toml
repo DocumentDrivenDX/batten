@@ -22,9 +22,9 @@ dependencies = [
 [project.optional-dependencies]
 otlp-grpc = ["grpcio>=1.80,<2", "opentelemetry-proto>=1.45,<2"]
 lakebase = ["databricks-sdk>=0.81.0"]
-authoring = ["umf-access>=0.10.21,<0.11", "umf-codegen>=0.10.21,<0.11", "umf-weft>=0.4.57,<0.5"]
+authoring = ["umf-access>=0.10.23,<0.11", "umf-codegen>=0.10.23,<0.11", "umf-weft>=0.4.57,<0.5"]
 truss = ["umf-truss==0.0.58", "umf-weft==0.4.59"]
-lintel = ["novirhyza-batten-lintel==0.1.0a5", "lintel-api==0.1.0a8", "umf-access[generated]==0.10.21"]
+lintel = ["novirhyza-batten-lintel==0.1.0a5", "lintel-api==0.1.0a8", "umf-access[generated]==0.10.23"]
 tether = ["novirhyza-batten-tether[postgres]==0.1.0a5"]
 serving = ["novirhyza-batten-tether[postgres,openai]==0.1.0a5", "databricks-sdk>=0.81.0"]
 

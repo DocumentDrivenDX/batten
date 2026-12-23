@@ -5,6 +5,7 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- UMF pin moved from 0.10.21 to 0.10.23 (`umf-core`, `umf-access`, `umf-codegen` in the dev group, the `authoring` and `lintel` extras and the workspace scripts' floors); CI and `scripts/prepare_approval.py` build the generated Access executor from the `umf-v0.10.23` source. UMF 0.10.23 has the proposed shared person role (`umf.signed-identity/0.1`), which batten does not use yet. Generated PostgreSQL `numeric` columns, and `timestamptz` columns with a precision below 6, now store the unconstrained type with a CHECK, so an insert that would round is refused. A migration plan written by UMF 0.10.21 that keeps the old column shape must be prepared again (`migration-replan-required`); plans already stored in an installed ledger still apply.
 - Fixed: `batten run --readmit` refused every release whose records or fields have a description, with `unsupported PostgreSQL install statement N`, because UMF's install compiler writes descriptions as `COMMENT ON TABLE` and `COMMENT ON COLUMN`. Readmission now accepts exactly those two, for a table in `app_data` and a single string literal or `NULL`; a comment on anything else is still refused. Descriptions are checked against the candidate tables and not copied to the store: the store keeps the ones it was installed with. Tested on local PostgreSQL 18.
 
 ## 0.1.0a4
