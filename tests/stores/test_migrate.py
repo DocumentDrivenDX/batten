@@ -1,5 +1,3 @@
-"""The migration runner and `prepare`, against a real PostgreSQL 18."""
-
 from __future__ import annotations
 
 import asyncio
@@ -140,10 +138,8 @@ async def test_prepare_refuses_missing_changed_and_non_additive_newer(
         await prepare(*COMPONENTS, things(THING, LOG))
     with pytest.raises(ValueError, match="migration differs: things"):
         await prepare(things(replace(THING, additive=True)))
-    # A newer additive version is accepted by code that does not know it ...
     await migrate(admin, SCHEMA, [LOGIN], [*COMPONENTS, things(THING, LOG)])
     await prepare(*COMPONENTS, things(THING))
-    # ... a newer non-additive one is not.
     breaking = Migration(
         3, ("ALTER TABLE {schema}.thing ADD COLUMN extra text",), (), additive=False
     )

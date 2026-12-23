@@ -21,7 +21,6 @@ Make = Callable[..., PostgresSpend]
 
 @pytest.fixture
 async def make(store_database: str) -> AsyncGenerator[Make]:
-    """Each call is another instance: its own pool on the same database."""
     sources: list[ConnectionSource] = []
 
     def build(scope: str = "test.app", **options: Any) -> PostgresSpend:
@@ -49,7 +48,7 @@ async def test_what_one_instance_spent_counts_on_the_next(make: Make) -> None:
     held = await first.reserve("chat", 60, HOUR)
     assert held is not None
     await first.settle("chat", held, 75)
-    second = make()  # a restart, or another instance
+    second = make()
     assert await second.reserve("chat", 26, HOUR) is None
     assert await second.reserve("chat", 25, HOUR) is not None
     assert await rows(second) == [("test.app", "chat", 25), ("test.app", "chat", 75)]
@@ -78,13 +77,13 @@ async def test_settling_at_zero_gives_the_estimate_back(make: Make) -> None:
 async def test_the_window_passes_and_its_rows_go(make: Make) -> None:
     clock = {"now": NOW}
     spend = make(clock=lambda: clock["now"])
-    lost = await spend.reserve("chat", 100, HOUR)  # the host stopped before it settled
+    lost = await spend.reserve("chat", 100, HOUR)
     assert lost is not None
     clock["now"] += timedelta(seconds=3599)
     assert await spend.reserve("chat", 1, HOUR) is None
     clock["now"] += timedelta(seconds=1)
     assert await spend.reserve("chat", 40, HOUR) is not None
-    await spend.settle("chat", lost, 90)  # too late: it brings nothing back
+    await spend.settle("chat", lost, 90)
     assert await rows(spend) == [("test.app", "chat", 40)]
 
 

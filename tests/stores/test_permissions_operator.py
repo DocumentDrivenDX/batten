@@ -1,5 +1,3 @@
-"""The operator CLI and the approval app on real PostgreSQL (Unix socket, never TCP 5432)."""
-
 from __future__ import annotations
 
 import json
@@ -27,7 +25,6 @@ CREDENTIAL = Draft("secrets/use/crm-api", {}, True, "credential")
 
 @pytest.fixture
 async def host(store_database: str, ledger_keys: LedgerKeys) -> AsyncIterator[Ledger]:
-    """What a starting host does: submit its manifest's requests as the host, with authors."""
     source = ConnectionSource(SourceSettings(store_database, SCHEMA, max_size=2))
     ledger = Ledger(PostgresEventStore(source, keys=ledger_keys), Policy())
     for application in ("desk", "gone"):
@@ -74,9 +71,7 @@ async def test_list_approve_reject_and_revoke_through_the_cli(
     done = await go("approve", external[:12], "--as", "user:ops@example.com")
     assert done == [{"request": external, "status": "approved"}]
     first = await go("approve", credential, "--as", "user:ops@example.com")
-    assert (
-        first[0]["status"] == "pending"
-    )  # a credential needs a second, different person
+    assert first[0]["status"] == "pending"
     second = await go("approve", credential, "--as", "user:ops2@example.com")
     assert second[0]["status"] == "approved"
     assert await host.key_status("desk", "r1", "secrets/use/crm-api") == "approved"
@@ -209,7 +204,7 @@ async def test_an_approval_in_the_app_reaches_a_host_on_another_connection(
         try:
             yield
         finally:
-            await source.aclose()  # the pool lives on the app's own event loop
+            await source.aclose()
 
     async def identify(request: Request) -> str | None:
         return request.headers.get("x-test-user")
@@ -291,7 +286,7 @@ async def test_check_compares_the_ledger_with_a_manifest_and_never_decides(
     listed = await cli(
         store_database, ledger_keys, capsys, "list", "--application", "desk"
     )
-    assert {r["status"] for r in listed} == {"pending"}  # check decided nothing
+    assert {r["status"] for r in listed} == {"pending"}
     credential = next(r for r in listed if r["risk"] == "credential")["request"]
     external = next(r for r in listed if r["risk"] == "external")["request"]
     for request, people in (

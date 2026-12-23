@@ -1,6 +1,3 @@
-"""The PostgreSQL send ledger across instances. The shared cases are in
-`tests/notify/test_send_ledger.py`; these need several connection sources."""
-
 from __future__ import annotations
 
 import asyncio
@@ -92,7 +89,7 @@ async def test_a_crashed_claim_is_reclaimed_by_another_instance_after_the_lease(
         PostgresSendLedger(s, "test.app", clock=lambda: clock["now"]) for s in sources
     )
     try:
-        lost = await claim(first, "k")  # the instance dies before commit
+        lost = await claim(first, "k")
         with pytest.raises(NotifyError, match="backpressure"):
             await claim(second, "k")
         clock["now"] += timedelta(seconds=61)
@@ -100,7 +97,7 @@ async def test_a_crashed_claim_is_reclaimed_by_another_instance_after_the_lease(
         assert isinstance(taken, Reservation) and taken.token != lost.token
         assert isinstance(await second.commit(taken, "p"), Receipt)
         with pytest.raises(NotifyError, match="unavailable"):
-            await first.commit(lost, "late")  # the duplicate window, as documented
+            await first.commit(lost, "late")
     finally:
         for source in sources:
             await source.aclose()
@@ -128,7 +125,7 @@ async def test_accepted_keys_past_retention_are_pruned_and_send_again(store_data
     try:
         await ledger.commit(await claim(ledger, "old"), "p")
         clock["now"] += timedelta(days=2)
-        await claim(ledger, "other")  # the claim path prunes
+        await claim(ledger, "other")
         assert isinstance(await claim(ledger, "old"), Reservation)
     finally:
         await source.aclose()

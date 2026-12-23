@@ -1,6 +1,3 @@
-"""The first admission of each person on a shared table installation (SD-035 3.4): the row
-and its audit record are written together, once."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -82,7 +79,6 @@ async def test_a_record_that_fails_leaves_no_row_and_refuses(
 async def test_the_row_and_its_record_commit_together(
     store_family: StoreFamily, store_database: str, pg_server: PgServer
 ) -> None:
-    """A failure after both writes, before the commit, keeps neither."""
     audit = PostgresAudit(store_family.source, "test-app")
     frame: dict[str, object] = {
         "actor": ANA.subject,
