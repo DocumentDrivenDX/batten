@@ -106,6 +106,42 @@ async def test_p5_which_vector_extension_exists() -> None:
     await source.aclose()
 
 
+async def test_p9_who_owns_the_vector_functions() -> None:
+    """Probe: the stores migration can close pgvector's functions to PUBLIC, which UMF tables
+    need, only when the identity that creates the extension owns them. Print who does; the
+    extension is rolled back."""
+    async with await psycopg.AsyncConnection.connect(
+        make_conninfo(conninfo(), password=await token())
+    ) as admin:
+        for name in ("vector", "lakebase_vector"):
+            try:
+                async with admin.transaction(force_rollback=True):
+                    await admin.execute(f"CREATE EXTENSION {name} CASCADE")
+                    found = await admin.execute(
+                        "SELECT e.extname, e.extowner::regrole::text, p.proowner::regrole::text,"
+                        " pg_has_role(current_user, p.proowner, 'USAGE'), count(*)"
+                        " FROM pg_depend d JOIN pg_proc p ON p.oid = d.objid"
+                        " JOIN pg_extension e ON e.oid = d.refobjid"
+                        " WHERE d.deptype = 'e' AND d.classid = 'pg_proc'::regclass"
+                        " AND d.refclassid = 'pg_extension'::regclass"
+                        " AND e.extname IN ('vector', 'lakebase_vector')"
+                        " GROUP BY 1, 2, 3, 4"
+                    )
+                    for (
+                        extension,
+                        owner,
+                        functions,
+                        ours,
+                        count,
+                    ) in await found.fetchall():
+                        print(
+                            f"creating {name}: {count} functions of {extension} (owner {owner})"
+                            f" belong to {functions}; this identity can close them: {ours}"
+                        )
+            except psycopg.Error as error:
+                print(f"creating {name}: {str(error).splitlines()[0][:200]}")
+
+
 async def test_the_ledger_round_trips_under_the_workspace_key() -> None:
     raw = setting("LEDGER_KEY")
     key = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))

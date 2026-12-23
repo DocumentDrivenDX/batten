@@ -45,6 +45,16 @@ from ._platform import PlatformOperator, service_for
 Admit = Callable[[Path, Path], Deployment]
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the bearer token to another host; refuse it."""
+
+    def redirect_request(self, *args: object, **kwargs: object) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def arguments(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="batten-databricks platform")
     parser.add_argument("action", choices=["plan", "apply", "recover"])
@@ -99,7 +109,8 @@ def read_sources(directory: Path, manifest: Manifest) -> dict[str, bytes]:
 
 
 def rest_over_cli(host: str, profile: str) -> Rest:
-    """HTTPS to the workspace with a token from the operator's own CLI login."""
+    """HTTPS to the workspace with a token from the operator's own CLI login. Redirects are
+    refused, so the token only ever goes to the configured host (as `_workspace_me` does)."""
     if not host.startswith("https://"):
         raise ValueError("DATABRICKS_HOST must be an https URL")
 
@@ -122,7 +133,7 @@ def rest_over_cli(host: str, profile: str) -> Rest:
         request.add_header("Authorization", "Bearer " + token())
         request.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(request, timeout=60) as reply:
+            with _OPENER.open(request, timeout=60) as reply:
                 raw = reply.read(8 * 1024 * 1024)
         except urllib.error.HTTPError as error:
             if error.code == 404:

@@ -59,6 +59,38 @@ requires a key. An unconfirmed mutation is uncertain and an unconfirmed read is
 unavailable. Hosts may reuse this adapter with any provider that implements the
 port and the table result envelope.
 
+### Authorization of table operations
+
+The manifest of a `batten.bundle/1` release may hold `authorization`, a map from a declared table
+operation to `{"kind": "roles", "roles": [...]}`. Only a caller who holds one of the roles passes. An
+operation with no entry is refused for everyone, and an absent or empty map allows nothing. A
+`policy` entry, an empty role list and an operation the model does not declare refuse the release.
+The map is in the manifest because the application's owner publishes that and the operator pins the
+bundle by digest: an operator cannot add a grant to a deployment.
+
+The Databricks hosts read it when they serve installed UMF tables (CONTRACT-001). They accept
+several tables and the kinds read, insert, update and delete. The local runner above does not read
+it and refuses a manifest that holds it.
+
+### An application's own operations
+
+Instead of `authorization`, the manifest of a `batten.bundle/1` release may hold `operations`
+([SD-012](../solution-designs/SD-012-application-operations-on-databricks.md)): a list of
+`{id, mutation, roles, timeout_seconds?, attributes?, resource?, job?}`, the operations that the application's
+own code answers. `roles` is required, and an empty list allows nobody. `job: true` lets the
+application's batch actor run the operation as a job function, if it also holds one of the roles; a
+job for any other operation is refused. The model's table commands
+are then not operations: a call that names one is refused as undeclared, even when the caller holds
+every role. Only the application's code reaches them, as the person who called, under UMF's row
+rules. A manifest with both members is refused. So is an id that starts with `tables.`, which is
+how the table port names its commands.
+
+With `operations`, the manifest may also hold `entitlements`, the settings of
+[CONTRACT-035](CONTRACT-035-resource-entitlements.md). An operation that names a `resource` needs
+them, and a kind's `resolve` is one of the operations. The host reads the rows from the installed
+tables as the application's batch role. The Databricks hosts read both members; the local runner
+above refuses them.
+
 ## Lifecycle and verification
 
 The optional local package supplies `batten run FILE`. Startup requires an
@@ -190,23 +222,55 @@ later); `--allow-ungated-network` is a local-development opt-in for Node 22.13 o
 without egress containment at the process boundary. A hook naming an operation the app
 does not declare refuses start. The host binds each declared storage resource to a local
 object store under the app's store (`storage/<resource>`), and secrets and connections
-from the operator's profile layers (`--profile`, repeatable; later wins). A resource name
-must be a valid storage resource name (never a path) and names may not differ only by
-case; both are checked before any directory is named. Any other declared capability
+from the operator's profile layers (`--profile`, repeatable; later wins). It fills a declared
+`directory` from the release's fixture actors (CONTRACT-036); TypeScript hooks cannot call it
+yet. A resource name must be a valid storage resource name (never a path) and names may not
+differ only by case; both are checked before any directory is named. Any other declared capability
 refuses start.
 
 `capabilities.json` may also hold `audit`, the attribute slots of each action (CONTRACT-001).
-It is not a capability and needs no binding. A deployed Databricks host refuses a release that
+It may also hold `entitlements` and `resources`, who may act on which record (CONTRACT-035). None
+of these is a capability or needs a binding. A deployed Databricks host refuses a release that
 carries hooks or capability settings, but it admits one whose `capabilities.json` holds only
-`audit`.
+these.
 
 Everything that can refuse the release (storage names, profile, hooks, composition) runs
 before the store is admitted to it: a refused release preserves the admitted digest,
 and a `--init` that cannot finish removes the store it made. Storage directories are made
 only by `--init` and `--readmit`; an ordinary start refuses a missing one rather than
-opening an empty store. `--profile` and `--allow-ungated-network` are refused on a plain
-bundle and with `--prepared`. The HTTP route opens a scope per call when the app has
+opening an empty store. `--profile`, `--allow-ungated-network` and `--max-request-bytes`
+are refused on a plain bundle and with `--prepared`. The HTTP route opens a scope per call when the app has
 hooks, and `--operation` runs its call in a scope of its own. A failed hook's stderr is
 never logged; it reaches only an explicit `observe` callback.
 A deployment host that does not admit bundled hooks or capability settings refuses a
 release that carries them.
+
+### Request size in a bundled app
+
+Three bounds lie on the path of a call, and the operator sets the first:
+
+| Bound | Default | Set by |
+| --- | --- | --- |
+| HTTP request body | 16384 bytes | `--max-request-bytes BYTES`, from 16384 to 1048576 |
+| Hook `start` message (and every other hook message) | 1 MiB | four times the request bound, never less than 1 MiB |
+| Operation and inputs in the worker's message | 64 KiB | fixed: the reserve the store keeps free of rows |
+
+The release cannot raise any of them. A body over the request bound is HTTP 400
+`invalid` and is not parsed. The hook bound follows the request bound because the
+`start` message carries the inputs as ASCII JSON, where a string can grow to three times
+its bytes in the body. A call whose `start` message is still over the hook bound (an
+`--operation` call has no body bound) is `invalid` (`inputs_too_large`), and no hook
+process runs.
+
+The worker's message is its snapshot plus the call. Admission and every write keep the
+snapshot under 4 MiB less 64 KiB, so the worker refuses a call whose operation and
+inputs (JSON, as the worker's message carries them) exceed 64 KiB: `invalid`
+(`inputs_too_large`, HTTP 400), before the store is read. A larger call therefore
+needs a hook that proceeds with smaller inputs: for example, one that stores the
+large value through its declared storage, or that turns a batch of edits into the
+rows it writes. A hook that proceeds with the caller's inputs unchanged gets the
+worker's refusal. The host's own input bound (16384 values, 8 MiB of text) applies
+as before, so a large structure is best sent as one JSON string.
+
+The plain local host's file transfer route (single-use tokens) is not served by a
+bundled app.

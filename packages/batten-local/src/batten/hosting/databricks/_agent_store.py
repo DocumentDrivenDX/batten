@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from batten.postgres import StoreUnavailable
 from batten.umf_postgres.hosted import HostedConnection, connection_failure
 
+from ._agent_operator import AgentOperator
 from ._deployment import Deployment
 
 if TYPE_CHECKING:
@@ -64,10 +65,14 @@ async def provision_agent_schema(
 
 @asynccontextmanager
 async def opened_agent_store(
-    deployment: Deployment, hosted: HostedConnection, connections: int
+    deployment: Deployment,
+    hosted: HostedConnection,
+    connections: int,
+    agents: AgentOperator | None = None,
 ) -> AsyncGenerator[PostgresResources | None, None]:
     """The agent schema's store, or None when the deployment names none. Refuses a schema that
-    is missing or at another revision; never migrates."""
+    is missing or at another revision; never migrates. The operator's `client_limits` say how
+    many entries of a turn it reads."""
     plan = deployment.stores
     if plan is None or plan.agent_schema is None:
         yield None
@@ -81,6 +86,7 @@ async def opened_agent_store(
             hosted.conninfo,
             schema=plan.agent_schema,
             pool_size=connections,
+            client_limits=None if agents is None else agents.binding.client_limits,
             **_where(deployment, hosted),
         ) as resources:
             yield resources

@@ -412,3 +412,44 @@ async def test_admission_and_runtime_resolution(tmp_path):
         HostCapabilities(gate, capture, {"platform_assets": other}, platform=binding)
     with pytest.raises(AssetError, match="capability_unavailable"):
         assets(HostCapabilities(gate, capture, {}).context(scope()))
+
+
+class LosingCapture(Capture):
+    def __init__(self, lose: str) -> None:
+        super().__init__()
+        self.lose = lose
+
+    async def capture(self, actor, operation, invocation, status, mutation) -> None:
+        if status == self.lose:
+            raise RuntimeError("fabricated sink failure")
+        await super().capture(actor, operation, invocation, status, mutation)
+
+
+@pytest.mark.parametrize("lose", ["started", "ok"])
+async def test_resolve_reports_audit_unavailable_when_capture_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lose: str
+) -> None:
+    _, service = build(tmp_path)
+    manifest = parse_manifest(manifest_dict())
+    _, receipt = await deploy(service, manifest)
+    real_inspect = service.inspect
+    inspects = 0
+
+    async def counting_inspect(found_receipt, found_manifest):
+        nonlocal inspects
+        inspects += 1
+        return await real_inspect(found_receipt, found_manifest)
+
+    monkeypatch.setattr(service, "inspect", counting_inspect)
+    binding = PlatformBindingConfig(service, receipt, INVENTORY, releases())
+    caps = HostCapabilities(
+        Gate(),
+        LosingCapture(lose),
+        {"platform_assets": manifest_dict()},
+        platform=binding,
+    )
+    client = assets(caps.context(scope()))
+    with pytest.raises(AssetError) as refused:
+        await client.resolve("review-table")
+    assert refused.value.code == "audit_unavailable"
+    assert inspects == (0 if lose == "started" else 1)

@@ -13,6 +13,7 @@ from batten.contracts import (
     HostConfig,
     HostServices,
     Operation,
+    OperationCall,
     OperationOutcome,
     PreparedSelectedExecution,
     RequestScopedSelectedExecution,
@@ -282,3 +283,23 @@ class SelectedSession:
         if not task.cancelled():
             task.exception()
         return True
+
+
+class _RecordingHost(Protocol):
+    operations: dict[str, Operation]
+    _scopes: dict[str, ExecutionScope]
+    _scope_resources: dict[str, SelectedSession]
+
+
+def record_result(
+    host: _RecordingHost, call: OperationCall, result: OperationOutcome
+) -> None:
+    """A selected request whose call was refused releases none of its data."""
+    operation, scope = host.operations.get(call.operation), call.scope
+    if operation and operation.mutation and result.status == "uncertain":
+        return  # a refusal would say it failed
+    if scope is None or host._scopes.get(scope.lease_id) is not scope:
+        return
+    resource = host._scope_resources.get(scope.lease_id)
+    if resource is not None and resource.active:
+        resource.record(result)

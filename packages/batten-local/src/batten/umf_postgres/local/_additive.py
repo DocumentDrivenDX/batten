@@ -160,12 +160,14 @@ def _new_fields(table: str, old: Table, new: Table) -> dict[str, Column]:
 _IDENTIFIER = r'(?:"(?:[^"]|"")+"|[a-z_][a-z_0-9]*)'
 _SCHEMA = r'(?:"app_data"|app_data)'
 _TABLE = rf"{_SCHEMA}\.{_IDENTIFIER}"
+_TEXT = r"""(?:[Ee]'(?:\\[\s\S]|''|[^'\\])*'|'(?:''|[^'])*'|NULL)"""
 _INSTALL = re.compile(
     rf"CREATE TABLE {_TABLE}\s*\("
     rf"|CREATE (?:UNIQUE )?INDEX {_IDENTIFIER} ON {_TABLE}\s"
     rf"|CREATE POLICY {_IDENTIFIER} ON {_TABLE}\s"
     rf"|ALTER TABLE {_TABLE} (?:ADD CONSTRAINT |(?:ENABLE|FORCE) ROW LEVEL SECURITY\s*$)"
-    rf"|(?:GRANT|REVOKE) [^;]+? ON (?:SCHEMA {_SCHEMA}|(?:TABLE )?{_TABLE}) (?:TO|FROM) ",
+    rf"|(?:GRANT|REVOKE) [^;]+? ON (?:SCHEMA {_SCHEMA}|(?:TABLE )?{_TABLE}) (?:TO|FROM) "
+    rf"|COMMENT ON (?:TABLE {_TABLE}|COLUMN {_TABLE}\.{_IDENTIFIER}) IS {_TEXT}\Z",
     re.IGNORECASE,
 )
 

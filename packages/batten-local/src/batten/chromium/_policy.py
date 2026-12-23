@@ -17,6 +17,8 @@ RESOLVER_CAP_MS = 800
 
 # Public-looking addresses the egress rule accepts but a render must still refuse.
 EXTRA_DENIED = (ipaddress.ip_network("168.63.129.16/32"),)
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+SIXTOFOUR = ipaddress.ip_network("2002::/16")
 
 
 class Resolver(Protocol):
@@ -40,16 +42,28 @@ class SystemResolver:
 
 
 def _inner(address: IPAddress) -> IPAddress:
-    """The IPv4 an IPv4-mapped IPv6 address carries, else the address itself."""
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+    """The IPv4 an IPv4-mapped (`::ffff:0:0/96`), 6to4 (`2002::/16`) or well-known NAT64
+    (`64:ff9b::/96`) IPv6 address carries, else the address itself.
+
+    Site-specific NAT64 translation prefixes cannot be inferred from an IPv6 address and
+    must be blocked with operator deny entries or deployment network controls."""
+    if not isinstance(address, ipaddress.IPv6Address):
+        return address
+    if address.ipv4_mapped is not None:
         return address.ipv4_mapped
+    if address in NAT64:
+        return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+    if address in SIXTOFOUR:
+        return ipaddress.IPv4Address((int(address) >> 80) & 0xFFFFFFFF)
     return address
 
 
 class AddressPolicy:
     """The egress rule (`batten.network.egress.address`: public unicast only, embedded IPv4
-    unwrapped) plus the Azure wire server and the operator's own deny list. One implementation
-    of the address rule; this adds only what a browser must refuse beyond it."""
+    unwrapped for IPv4-mapped, 6to4 and well-known NAT64 `64:ff9b::/96`) plus the Azure wire
+    server and the operator's own deny list. Site-specific NAT64 translation prefixes need
+    operator deny entries or deployment network controls. One implementation of the address
+    rule; this adds only what a browser must refuse beyond it."""
 
     def __init__(self, deny: Iterable[str] = (), allow_private: bool = False) -> None:
         self._extra = EXTRA_DENIED + tuple(ipaddress.ip_network(n) for n in deny)

@@ -121,7 +121,9 @@ LocalApplication(..., browser=ChromiumConfig(
   same sandbox string with `+nosandbox` appended, which is the approval ADR-019 asks for.
 - **Three layers, all of which must agree.** Chromium's resolver rules; a per-job loopback proxy that
   allows `CONNECT host:443` to approved hosts only, resolves once, requires every answer to be a public
-  address (the Azure wire server and metadata ranges are denied explicitly) and connects to the checked
+  address (the Azure wire server and metadata ranges are denied explicitly; embedded IPv4 deny
+  checks cover IPv4-mapped, 6to4 and well-known NAT64 `64:ff9b::/96` forms, while site-specific
+  NAT64 translation requires operator deny entries or deployment network controls) and connects to the checked
   address; and a DevTools interceptor that checks scheme, method (GET, HEAD, OPTIONS), host, port, path
   prefix and the request count for every request, including redirects and out-of-process frames.
 - **Refused outright in version 1:** WebSockets, workers (the Fetch domain cannot be enabled on them, so
