@@ -674,7 +674,8 @@ async def exclude_reader(call, context, proceed):
 ## Relational data on Lakebase
 
 The prepared worker ran on a workspace, as an App under its service principal, past one token's
-lifetime (2026-12-15). No workspace run of `HostedTables` is recorded yet.
+lifetime (2026-12-15). `HostedTables` ran on a workspace on 2026-12-23, on a shared installation
+over the DSN binding (SD-035 5.2); not yet on the Lakebase binding.
 Everything else below was exercised only against a PostgreSQL 18 cluster that imitates
 Lakebase (TLS, password tokens, a cold start).
 
@@ -882,9 +883,40 @@ restart every instance, and only then run `--remove-key`.
 call as anybody. Deploy only release code you trust with every person's rows; the same holds for the local
 host's `identity-key` file.
 
-This needs the `umf-migration-runtime` wheel of UMF 0.10.24 or later, which can write the key. It ran on
-local PostgreSQL 18 with Lakebase imitated, with a key file; not on a workspace, and the Databricks secret
-store only against a fake. Invitations on a shared installation have not run end to end on the Databricks
+**On Lakebase the host login is a password login.** Lakebase gives the login it makes for an App's
+database resource the `REPLICATION` attribute, which nobody can take away, and UMF refuses it as a host
+login (`identity-login-invalid`): a replication login can stream every committed change, the key's row
+included. So:
+
+1. Turn on PostgreSQL password logins for the project (`enable_pg_native_login`; it is off by default):
+   `databricks postgres update-project projects/PROJECT spec.enable_pg_native_login --json
+   '{"spec": {"enable_pg_native_login": true}}'`.
+2. As the provisioning identity, create the login with nothing but `LOGIN` and a long random password:
+   `CREATE ROLE notebook_host LOGIN NOREPLICATION NOSUPERUSER NOCREATEROLE NOCREATEDB NOBYPASSRLS PASSWORD
+   '...'`. Generate the password where it is used, inside a job in the workspace, and write it straight to
+   a secret; never print it.
+3. Put the whole connection string in that secret: `host`, `port`, `dbname`, `user`, `password`,
+   `sslmode=verify-full` and `sslrootcert=/etc/ssl/certs/ca-certificates.crt`.
+4. Bind the data with the DSN binding, `{"connection": "dsn", "identity": "shared"}`, and name the login as
+   `identityHostLogin` and as `--login` of both `stores-migrate` and `tables-migrate`. Provision with
+   `BATTEN_PROVISION_DATABASE_URL`, for example with a credential your workspace sign-in mints;
+   `BATTEN_PROVISION_USER` needs a Lakebase pin.
+5. Give the App **no database resource**, only secret resources: `BATTEN_DATABASE_URL` from the connection
+   string's secret, `BATTEN_IDENTITY_KEY`, `BATTEN_HOST_MATERIAL` and, with `permissions`,
+   `BATTEN_LEDGER_KEY`. A database resource would give the App's own identity a replication login again.
+   A job of the deployment needs `BATTEN_DATABASE_URL` from the same secret.
+
+**Rotating the password is a short outage.** The host reads the secret at start and opens a connection for
+each call, so from `ALTER ROLE ... PASSWORD` until a new deployment of the App, every call answers `503`
+(`unavailable`). Write the new password to the secret and change it in the database in one step, then
+deploy the App at once; on the dev workspace the calls failed for about 27 seconds. UMF names exactly one
+`identityHostLogin`, so two logins cannot overlap yet.
+
+This needs the `umf-migration-runtime` wheel of UMF 0.10.24 or later, which can write the key; it is a
+release asset of the UMF release, not on PyPI, so check it against the release's `SHA256SUMS`. It ran on
+local PostgreSQL 18 with Lakebase imitated, and on the dev workspace on 2026-12-23 with one person, the
+password login above and the key in a Databricks secret (SD-035 5.2). That two people see only their own
+rows is shown by the native tests, not on a workspace. Invitations on a shared installation have not run end to end on the Databricks
 host: the start allows them, and the door and signing are each tested, but no test has an invited person
 join and then call the tables there.
 
