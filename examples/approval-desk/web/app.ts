@@ -23,12 +23,10 @@ function savePending(call: Call): void {
   if (actor) localStorage.setItem(PENDING + actor.id, JSON.stringify(call));
 }
 
-// Tabs share the stored record, so it may by now hold another change.
 function stored(owner: string, call: Call): boolean {
   return !!localStorage.getItem(PENDING + owner)?.includes(`"key":"${call.key}"`);
 }
 
-// The answer to `call` is definite. Its sender still has to hear it.
 function keep(owner: string, call: Call, saved: boolean): void {
   if (stored(owner, call)) localStorage.setItem(PENDING + owner, JSON.stringify({...call, saved}));
 }
@@ -55,7 +53,7 @@ function editable(record: RequestRecord): void {
   label.htmlFor = 'edit-title'; label.textContent = 'Update the pending summary';
   const input = document.createElement('textarea');
   input.id = 'edit-title'; input.value = record.title; input.maxLength = 240;
-  input.disabled = busy; // The answer draws this again, and a draft typed meanwhile would be lost.
+  input.disabled = busy;
   const button = document.createElement('button');
   button.textContent = 'Save changes'; button.type = 'button';
   button.disabled = busy || !!pending || needsRefresh;
@@ -95,7 +93,6 @@ function render(): void {
   renderDetail();
 }
 
-// After a refusal, show whoever is signed in if that is no longer the person shown. True: the page moved on.
 async function follow(outcome: Outcome, note: string): Promise<boolean> {
   const current = epoch;
   const changed = outcome.status === 'actor_changed'
@@ -120,8 +117,6 @@ async function list(person: Actor, note?: string): Promise<void> {
   needsRefresh = false; render();
 }
 
-// `note` is added to the news that the person changed. Without it, a refusal is shown and not followed,
-// so that entering never repeats itself.
 async function load(note?: string): Promise<void> {
   if (!actor) return;
   const current = epoch;
@@ -142,7 +137,6 @@ function explain(outcome: Outcome): void {
 const REFUSED = ['actor_changed', 'denied', 'invalid', 'precondition_failed'];
 function definite(outcome: Outcome, first: boolean): boolean {
   if (outcome.status === 'succeeded') return true;
-  // A refused check says nothing about the change. Only its receipt, which shows no effect, does.
   return first ? REFUSED.includes(outcome.status) : outcome.code === 'stale_or_denied';
 }
 
@@ -167,7 +161,6 @@ async function settle(call: Call, outcome: Outcome, first: boolean, owner: strin
   else message('The original outcome is still not confirmed. Check it again before doing anything else.', true);
 }
 
-// Record a new change before it is sent, unless another tab has one open: then show that one.
 function claim(call: Call, first: boolean): boolean {
   if (!first) return true;
   notice.hidden = true; restorePending();
@@ -183,7 +176,6 @@ async function check(): Promise<void> {
   await load('');
 }
 
-// An answer that came while the page asked who is signed in, or after it moved on, waits in the sender's record.
 async function conclude(call: Call, outcome: Outcome, first: boolean, owner: string, current: number): Promise<void> {
   const known = definite(outcome, first);
   if (known) keep(owner, call, outcome.status === 'succeeded');
@@ -232,18 +224,16 @@ async function arrive(chosen: string, note?: string, confirmed?: Actor | null): 
   await load();
 }
 
-// Clear the page, log in as `chosen` if given, then show `confirmed`, or else whoever the session says is signed in.
 async function enter(chosen = '', note?: string, confirmed?: Actor | null): Promise<void> {
   const current = ++epoch;
   busy = false; actor = null; records = []; selected = null; pending = null; needsRefresh = false; lookAgain = false;
-  summary.value = ''; // An edit draft goes with the detail.
+  summary.value = '';
   actorSelect.disabled = true; notice.hidden = true; requests.setAttribute('aria-busy', 'false'); render();
   try {await arrive(chosen, note, confirmed);}
   catch {if (current === epoch) fail((chosen ? 'This local identity is unavailable. ' : 'Start the local host to use this app. ') + (note || ''));}
   finally {if (current === epoch) {actorSelect.disabled = false; ready();}}
 }
 
-// What to tell a person whose view is replaced; nothing if nobody was signed in.
 function left(): string | undefined {
   if (!actor) return undefined;
   return pending ? unconfirmed(actor.id) : '';
@@ -263,7 +253,6 @@ async function leave(value: Actor | null): Promise<void> {
   else await enter('', left(), value);
 }
 
-// While someone is being signed in the question waits, so that `enter` keeps its note.
 async function look(): Promise<void> {
   if (document.hidden) return;
   lookAgain = entering();

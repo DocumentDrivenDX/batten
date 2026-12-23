@@ -21,7 +21,6 @@ OPERATIONS = (
 
 
 def source_digest() -> str:
-    """SHA-256 of the operations this route publishes. Not a Weft or UMF artifact."""
     body = {
         "fields": FIELDS,
         "operations": OPERATIONS,
