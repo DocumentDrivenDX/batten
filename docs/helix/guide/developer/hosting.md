@@ -812,6 +812,46 @@ another machine than the install.
   must be the release's, so release it with `"seedSets": []`.
 - **Keep the files.** Keep the release's model and `migration.json`. The next upgrade is built from them.
 
+### Install on the shared person role
+
+A table installation is either per-person, as above, or shared (SD-035): one database role for every
+person, and the host signs each call with who it is for. Nothing converts one into the other. **The hosts
+do not sign calls yet, so do not serve a shared installation;** what is built is its install and its key
+change.
+
+- **Configuration.** Add `"identityProfile": "umf.signed-identity/0.1"` and `"identityHostLogin"`, the
+  runtime login, the one `--login` names. `groupRoles` is `{}`: the first shared release of UMF refuses
+  group rules and `currentPrincipal`, so the model uses `owner`, `allow`, `deny`, `via` and `related`
+  rules. Name no `identityBatchLogin`: the runtime login does batch work too. On Lakebase, also put
+  `databricks_superuser` in `identityKeyReaders`; its members can read the key, and so sign as anyone.
+- **`roles.json`** is `{"people": {}, "memberships": {}}`. Nobody gets a role of their own.
+- **The key.** Add `--identity-key-file PATH`, a file only its owner can read, for a local host, or
+  `--identity-key-secret SCOPE/KEY`, a Databricks secret written with your workspace sign-in. The install
+  generates a signing key and writes it to the installation's key table and to that store, before the
+  commit; if either write fails, nothing is installed. The key is never printed. The command prints the
+  head and `identityKey`, with the key's id and a fingerprint (a SHA-256 of the key under a fixed label).
+- **What it grants.** The runtime login may act as the person role and the batch role, with `SET` and
+  nothing else. UMF then checks that it, the person role and the batch role cannot read the key.
+- **It refuses** `shared_profile` (people named, `--login` is not `identityHostLogin`, an
+  `identityBatchLogin`, or no key store), `identity-key-logged` (the session's logging settings could
+  record the key; turn statement, duration and sampled logging with parameters off for the provisioning
+  identity), `identity-login-invalid`, `identity-key-exposed` and `identity_key_store_failed`.
+- **`--add-person`** refuses with `shared_profile`.
+- **Change the key** in two commands, as the provisioning identity:
+
+  ```sh
+  batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE --add-key --identity-key-file PATH
+  batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE --remove-key OLD_KEY_ID
+  ```
+
+  `--add-key` adds a new key beside the old one and then replaces the store's key; if the store refuses,
+  the new key is removed again. Values signed with the old key still verify. Start every host instance
+  again, then run `--remove-key` with the old id. It refuses `unknown_key` and `last_key`.
+
+This needs the `umf-migration-runtime` wheel of UMF 0.10.24 or later, which can write the key. It ran on
+local PostgreSQL 18 with Lakebase imitated, with a key file; not on a workspace, and the Databricks secret
+store only against a fake.
+
 ### Two orders on Lakebase
 
 On Lakebase, with `vector` in the stores binding, two orders work. Use the first when you can, because it

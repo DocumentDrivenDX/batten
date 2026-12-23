@@ -9,6 +9,7 @@ from batten.umf_postgres.hosted_tables import META_SCHEMA, read_installation
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from ._identity_key import KeyStore, encode, new_key, shared_profile, shown, write_key
 from .provision import act_as, provision_table_roles
 
 if TYPE_CHECKING:
@@ -179,7 +180,12 @@ def install(
     memberships: dict[str, list[str]],
     adopt_roles: bool = False,
     replay_head: str | None = None,
-) -> str:
+    identity: KeyStore | None = None,
+) -> dict[str, Any]:
+    """The initial install in one transaction. On the shared profile (SD-035 3.2) there are no
+    people: the runtime login may act as the person and batch roles only, and a new signing key
+    goes to UMF's key table and to `identity`, the host's secret store, before the commit. The
+    result has the head and, on the shared profile, the key's id and fingerprint."""
     selected = describe_prepared_table_migration(
         migration,
         trusted_artifact_digest=artifact_digest,
@@ -191,60 +197,139 @@ def install(
     configuration = check_binding(bundle, binding)
     if admin.info.server_version // 10000 != 18:
         raise ValueError("PostgreSQL 18 required")
-    if not people or len(set(people.values())) != len(people):
+    shared = shared_profile(configuration)
+    if shared:
+        check_shared(configuration, people, memberships, login)
+        if identity is None:
+            raise ValueError(
+                "shared_profile: name the host's identity key store "
+                "(--identity-key-file or --identity-key-secret)"
+            )
+    elif identity is not None:
+        raise ValueError("an identity key store applies to a shared installation only")
+    elif not people or len(set(people.values())) != len(people):
         raise ValueError("prepared installation requires distinct person roles")
     settings = {
         "runtimeRole": login,
         "memberships": memberships,
         "adoptRoles": adopt_roles,
     }
-    with admin.transaction():
-        lock_tables(admin)
-        if replay_head is None:
-            if admin.execute(
-                "SELECT pg_catalog.to_regclass('batten_tables.installation')"
-            ).fetchone() != (None,):
-                raise ValueError("table installation already exists")
-            provision_table_roles(
-                admin, configuration, people, memberships, adopt=adopt_roles
-            )
-        else:
-            installed = read_installation(admin)
-            if (
-                installed["bundle"] != bundle
-                or installed["binding"] != binding
-                or installed["people"] != people
-                or installed["installationSettings"] != settings
-                or installed["reference"]["headDigest"] != replay_head
-            ):
-                raise ValueError(
-                    "prepared installation differs from the committed head"
-                )
-        result = apply_as_owner(
-            admin,
-            configuration["ownerRole"],
-            migration,
-            artifact_digest=artifact_digest,
-            approved=approved,
-            head=None,
-            replay_head=replay_head,
-            people=people,
-        )
-        if result["status"] != "already-applied":
-            store(
+    key: tuple[str, bytes] | None = None
+    try:
+        with admin.transaction():
+            head = _install(
                 admin,
-                {
-                    "version": 1,
-                    "people": people,
-                    "installationSettings": settings,
-                    "bundle": bundle,
-                    "binding": binding,
-                    "reference": result["installationReference"],
-                },
-                login,
-                person_roles=tuple(people.values()),
+                migration,
+                bundle,
+                binding,
+                configuration,
+                artifact_digest=artifact_digest,
+                approved=approved,
+                login=login,
+                people=people,
+                memberships=memberships,
+                settings=settings,
+                adopt_roles=adopt_roles,
+                replay_head=replay_head,
             )
-    return str(result["headDigest"])
+            if identity is not None and head[1]:
+                key = new_key()
+                write_key(admin, configuration, *key)
+                identity.put(encode(*key))
+    except BaseException:
+        if key is not None and identity is not None:
+            identity.discard()
+        raise
+    return {"head": head[0], **({"identityKey": shown(*key)} if key else {})}
+
+
+def check_shared(
+    configuration: dict[str, Any],
+    people: dict[str, str],
+    memberships: dict[str, list[str]],
+    login: str | None,
+) -> None:
+    """A shared installation names nobody, and its one runtime login signs for people and
+    batch work alike (SD-035 3.2)."""
+    if people or memberships:
+        raise ValueError(
+            "shared_profile: a shared installation names no people and no memberships"
+        )
+    if configuration.get("identityHostLogin") != login:
+        raise ValueError(
+            "shared_profile: --login must be the configuration's identityHostLogin"
+        )
+    if "identityBatchLogin" in configuration:
+        raise ValueError(
+            "shared_profile: the runtime login does batch work too; "
+            "remove identityBatchLogin from the configuration"
+        )
+
+
+def _install(
+    admin: Any,
+    migration: bytes,
+    bundle: dict[str, Any],
+    binding: dict[str, Any],
+    configuration: dict[str, Any],
+    *,
+    artifact_digest: str,
+    approved: str,
+    login: str | None,
+    people: dict[str, str],
+    memberships: dict[str, list[str]],
+    settings: dict[str, Any],
+    adopt_roles: bool,
+    replay_head: str | None,
+) -> tuple[str, bool]:
+    """The head, and whether this call applied the migration."""
+    lock_tables(admin)
+    if replay_head is None:
+        if admin.execute(
+            "SELECT pg_catalog.to_regclass('batten_tables.installation')"
+        ).fetchone() != (None,):
+            raise ValueError("table installation already exists")
+        provision_table_roles(
+            admin, configuration, people, memberships, adopt=adopt_roles
+        )
+        if shared_profile(configuration) and login is not None:
+            act_as(admin, configuration["personRole"], login)
+            act_as(admin, configuration["batchRole"], login)
+    else:
+        installed = read_installation(admin)
+        if (
+            installed["bundle"] != bundle
+            or installed["binding"] != binding
+            or installed["people"] != people
+            or installed["installationSettings"] != settings
+            or installed["reference"]["headDigest"] != replay_head
+        ):
+            raise ValueError("prepared installation differs from the committed head")
+    result = apply_as_owner(
+        admin,
+        configuration["ownerRole"],
+        migration,
+        artifact_digest=artifact_digest,
+        approved=approved,
+        head=None,
+        replay_head=replay_head,
+        people=people,
+    )
+    if result["status"] != "already-applied":
+        store(
+            admin,
+            {
+                "version": 1,
+                "people": people,
+                "installationSettings": settings,
+                "bundle": bundle,
+                "binding": binding,
+                "reference": result["installationReference"],
+            },
+            login,
+            person_roles=tuple(people.values()),
+        )
+    return str(result["headDigest"]), result["status"] != "already-applied"
 
 
 def apply_as_owner(

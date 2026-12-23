@@ -189,9 +189,7 @@ def prepare_command(argv: list[str], admit: Admit) -> int:
     return 0
 
 
-def tables_command(argv: list[str], admit: Admit) -> int:
-    """Install or upgrade from prepared artifacts, or inspect a source plan."""
-    parser = argparse.ArgumentParser(prog="batten-databricks tables-migrate")
+def tables_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("bundle", type=Path)
     parser.add_argument("deployment", type=Path)
     parser.add_argument("--config", type=Path)
@@ -207,39 +205,54 @@ def tables_command(argv: list[str], admit: Admit) -> int:
     parser.add_argument("--add-person", metavar="LOGIN")
     parser.add_argument("--user-id")
     parser.add_argument("--group", action="append")
+    parser.add_argument("--identity-key-file", type=Path)
+    parser.add_argument("--identity-key-secret", metavar="SCOPE/KEY")
+    parser.add_argument("--add-key", action="store_true")
+    parser.add_argument("--remove-key", metavar="KEY_ID")
     prepared_arguments(parser)
+
+
+def tables_command(argv: list[str], admit: Admit) -> int:
+    """Install or upgrade from prepared artifacts, or inspect a source plan."""
+    parser = argparse.ArgumentParser(prog="batten-databricks tables-migrate")
+    tables_arguments(parser)
     args = parser.parse_args(argv)
     try:
         admitted = admit_tables(args, admit)
-        data = admitted.data
+        if args.add_key or args.remove_key is not None:
+            return key_command(admitted.data, args)
         if args.add_person is not None:
             return add_person_command(admitted, args)
-        if args.user_id is not None or args.group:
-            raise ValueError("--user-id and --group go with --add-person")
-        if args.grant_batch:
-            own = {"bundle", "deployment", "login", "grant_batch"}
-            if any(
-                v not in (None, False) for k, v in vars(args).items() if k not in own
-            ):
-                raise ValueError("--grant-batch runs alone")
-            return grant_batch_command(data, args.login)
-        if args.prepared_migration is not None:
-            run = prepared_plan if args.plan else prepared_migration
-            return run(args, data)
-        if (
-            args.install
-            or args.approve_digest is not None
-            or args.expected_head is not None
-        ):
-            raise ValueError(
-                "table installation and forward application require --prepared-migration"
-            )
-        if args.config is None:
-            raise ValueError("source planning requires --config")
-        return source_plan(args, data)
+        return table_change(admitted.data, args)
     except (KeyError, OSError, ValueError, TypeError) as error:
         print(f"tables-migrate refused: {error}")
         return 2
+
+
+def table_change(data: DataBinding, args: argparse.Namespace) -> int:
+    if not args.install and (args.identity_key_file or args.identity_key_secret):
+        raise ValueError("an identity key store goes with --install or --add-key")
+    if args.user_id is not None or args.group:
+        raise ValueError("--user-id and --group go with --add-person")
+    if args.grant_batch:
+        own = {"bundle", "deployment", "login", "grant_batch"}
+        if any(v not in (None, False) for k, v in vars(args).items() if k not in own):
+            raise ValueError("--grant-batch runs alone")
+        return grant_batch_command(data, args.login)
+    if args.prepared_migration is not None:
+        run = prepared_plan if args.plan else prepared_migration
+        return run(args, data)
+    if (
+        args.install
+        or args.approve_digest is not None
+        or args.expected_head is not None
+    ):
+        raise ValueError(
+            "table installation and forward application require --prepared-migration"
+        )
+    if args.config is None:
+        raise ValueError("source planning requires --config")
+    return source_plan(args, data)
 
 
 def source_plan(args: argparse.Namespace, data: DataBinding) -> int:
@@ -290,6 +303,64 @@ def add_person_command(admitted: Deployment, args: argparse.Namespace) -> int:
             ) from None
     print(json.dumps(done))
     return 0
+
+
+def key_command(data: DataBinding, args: argparse.Namespace) -> int:
+    """`--add-key --identity-key-file PATH | --identity-key-secret SCOPE/KEY`, then, once
+    every host instance has started with the new key, `--remove-key OLD_ID` (SD-035 3.2).
+    Run as the identity that installed the tables. Prints key ids and fingerprints only."""
+    from batten.umf_postgres.local.tables import (
+        add_identity_key,
+        retire_identity_key,
+    )
+
+    own = {"bundle", "deployment", "login", "add_key", "remove_key"}
+    if args.add_key:
+        own |= {"identity_key_file", "identity_key_secret"}
+    if (args.add_key and args.remove_key is not None) or any(
+        v not in (None, False) for k, v in vars(args).items() if k not in own
+    ):
+        raise ValueError("--add-key and --remove-key each run alone")
+    with connect_once(provisioning_dsn(data), autocommit=True) as db:
+        try:
+            if args.add_key:
+                store = key_store(args.identity_key_file, args.identity_key_secret)
+                if store is None:
+                    raise ValueError(
+                        "--add-key needs --identity-key-file or --identity-key-secret"
+                    )
+                done = add_identity_key(db, store)
+            else:
+                done = retire_identity_key(db, args.remove_key)
+        except psycopg.OperationalError:
+            raise  # the command's own handler says the database was lost
+        except psycopg.Error as error:
+            raise ValueError(
+                f"key_change_refused (SQLSTATE {error.sqlstate})"
+            ) from None
+    print(json.dumps(done))
+    return 0
+
+
+def workspace_secrets() -> Any:
+    """The workspace's secrets API under the operator's sign-in, imported only when used."""
+    from databricks.sdk import WorkspaceClient
+
+    return WorkspaceClient().secrets
+
+
+def key_store(file: Path | None, secret: str | None) -> Any:
+    """The host's secret store the signing key goes to: an owner-only file for a local
+    host, or a Databricks secret `SCOPE/KEY` for an app. None when neither is named."""
+    from batten.umf_postgres.local.tables import DatabricksKeyStore, FileKeyStore
+
+    if file is not None and secret is not None:
+        raise ValueError("name one identity key store: a file or a Databricks secret")
+    if file is not None:
+        return FileKeyStore(file)
+    if secret is not None:
+        return DatabricksKeyStore(secret, workspace_secrets)
+    return None
 
 
 def grant_batch_command(data: DataBinding, login: str) -> int:
@@ -386,7 +457,7 @@ def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
     )
     with connect_once(provisioning_dsn(data), autocommit=True) as db:
         if args.install:
-            head = install_prepared_tables(
+            done = install_prepared_tables(
                 db,
                 migration,
                 binding,
@@ -394,12 +465,15 @@ def prepared_migration(args: argparse.Namespace, data: DataBinding) -> int:
                 people=roles["people"],
                 memberships=roles["memberships"],
                 adopt_roles=args.adopt_roles,
+                identity=key_store(args.identity_key_file, args.identity_key_secret),
             )
         else:
-            head = apply_prepared_upgrade(
-                db, migration, binding, **pins, head=args.expected_head
-            )
-    print(json.dumps({"head": head}))
+            done = {
+                "head": apply_prepared_upgrade(
+                    db, migration, binding, **pins, head=args.expected_head
+                )
+            }
+    print(json.dumps(done))
     return 0
 
 
