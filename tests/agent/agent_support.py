@@ -1,10 +1,3 @@
-"""Fabricated approval-desk double and Tether composition for the agent unit tests.
-
-The double keeps the desk's operation names, inputs and outcome shapes, and its idempotency:
-a repeated key returns the recorded outcome; the same key with other inputs is refused.
-The native tests run the real desk on PostgreSQL.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -117,8 +110,6 @@ def agent_settings(**changes: object) -> dict[str, object]:
 
 @dataclass
 class Frames:
-    """`Observations` that keep every frame for assertions."""
-
     items: list[tuple[str, str, str, str, bool]] = field(default_factory=list)
 
     @asynccontextmanager
@@ -145,8 +136,6 @@ class People:
 
 
 class Desk:
-    """`Execution` for list/get/submit/decide over fabricated rows."""
-
     def __init__(self) -> None:
         self.rows: dict[str, dict[str, str]] = {}
         self.hidden: set[str] = set()
@@ -305,8 +294,6 @@ async def client_host(
 
 
 async def unhurried(work: Awaitable[object]) -> None:
-    """Finish `work` however often the caller is cancelled, as a shielded write does. Tether
-    cancels a model call more than once."""
     task = asyncio.ensure_future(work)
     while not task.done():
         with suppress(asyncio.CancelledError):
@@ -323,8 +310,6 @@ def binding() -> AgentBindingConfig:
         estimator=context["estimator"],
         client_limits=client_limits,
         model_limits=model_limits,
-        # The native desk's first query can be slow on a loaded runner; a fact or hook that
-        # times out fails the step closed, which the tests would read as a refusal.
         execution_limits=ExecutionLimits(hook_timeout_seconds=30),
         fact_timeout_seconds=20,
     )
@@ -375,9 +360,6 @@ async def agent_runtime(
 
 
 class FileDesk(Desk):
-    """The desk double with its rows, recorded outcomes and change count in a JSON file, so
-    it survives the killed process in the restart test."""
-
     def __init__(self, path: Path) -> None:
         super().__init__()
         self.path = path
@@ -404,7 +386,6 @@ class FileDesk(Desk):
 async def postgres_storage(
     conninfo: str, schema: str, *, lease_seconds: float = 1.0
 ) -> AsyncGenerator[PostgresResources]:
-    """The runtime role's view of a provisioned store, with a short lease for the tests."""
     limits = StorageLimits(lease_seconds=lease_seconds)
     async with agent_store(conninfo, schema=schema, limits=limits) as resources:
         yield resources

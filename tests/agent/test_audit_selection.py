@@ -1,7 +1,3 @@
-"""Which of Tether's audit records the sink declines before Tether queues them
-(`accepts_audit`): exactly those `emit` would throw away, so a declined record is never one
-that had to be written."""
-
 from __future__ import annotations
 
 import pytest
@@ -25,10 +21,10 @@ def gate(origin: str, allowed: bool, reason: str) -> dict[str, JsonValue]:
 
 
 KEPT: list[tuple[str, dict[str, JsonValue]]] = [
-    ("authorization", gate("client", True, "allowed")),  # a gate of a turn or a read
-    ("authorization", gate("client", False, "other")),  # a refusal, whatever its reason
+    ("authorization", gate("client", True, "allowed")),
+    ("authorization", gate("client", False, "other")),
     ("authorization", gate("client", False, "denied")),
-    ("authorization", gate("engine", True, "other")),  # not a follower's gate
+    ("authorization", gate("engine", True, "other")),
     ("model_call", {"status": "completed"}),
     ("tool_call", {"status": "completed", "invocation_id": "i-1"}),
     ("confirmation", {"state": "requested"}),
@@ -38,7 +34,7 @@ KEPT: list[tuple[str, dict[str, JsonValue]]] = [
     ("session_closed", {}),
 ]
 DECLINED: list[tuple[str, dict[str, JsonValue]]] = [
-    ("authorization", gate("client", True, "other")),  # a follower's allowed gate
+    ("authorization", gate("client", True, "other")),
     ("session_started", {}),
     ("session_settings", {}),
     ("user_message", {}),

@@ -1,6 +1,4 @@
-"""CONTRACT-035 rule 6 of the decision: a follower's read gates and a turn's own gates may reuse
-an allowed decision for one second. A dispatch and any other read never do. The clock is
-fabricated."""
+"""CONTRACT-035 rule 6: a follower's read gates and a turn's own gates may reuse an allowed decision for one second."""
 
 from __future__ import annotations
 
@@ -45,8 +43,6 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
 
 
 class Reading(World):
-    """Counts the reads of the entitlement rows."""
-
     def __init__(self, *script: Any) -> None:
         super().__init__(*script)
         self.reads = 0
@@ -66,12 +62,10 @@ class Reading(World):
 
 
 async def event(storage: ProvidedStorage, session: str, title: str) -> None:
-    """A change in the session that asks no gate of its own."""
     await storage.store.update(session, "ada", SessionPatch(title=title))
 
 
 async def until(stream: AsyncIterator[Change], title: str) -> None:
-    """Read the stream through the change that gives the session this title."""
     async with asyncio.timeout(5):
         async for item in stream:
             entries = getattr(item, "entries", ())
@@ -95,11 +89,11 @@ async def test_a_stream_decides_once_a_second_and_a_revoked_row_ends_it(
 
         world.revoke()
         with pytest.raises(ExecutionDenied, match="policy_denied"):
-            await client.get(session)  # any other read sees it at once
+            await client.get(session)
         with pytest.raises(ExecutionDenied, match="policy_denied"):
             await client.send(session, "hello")
         with pytest.raises(ExecutionDenied, match="policy_denied"):
-            await anext(client.follow(session_id=session, since=0))  # and a new stream
+            await anext(client.follow(session_id=session, since=0))
 
         clock.now += 0.99
         await event(storage, session, "t3")
@@ -126,7 +120,6 @@ async def test_reuse_is_for_one_session_and_is_renewed_only_by_a_decision(
         ]):
             await event(storage, session, f"t{number}")
             if number == 0:
-                # The stream starts with both sessions' creation, which it decides too.
                 await until(stream, "t0")
                 reads = world.reads
                 assert reads == 2
@@ -137,7 +130,7 @@ async def test_reuse_is_for_one_session_and_is_renewed_only_by_a_decision(
         await event(storage, first, "t3")
         await until(stream, "t3")
         assert world.reads == 2
-        clock.now += 0.6  # 1.2 s after the decision, though it was reused since
+        clock.now += 0.6
         await event(storage, first, "t4")
         await until(stream, "t4")
         assert world.reads == 3
@@ -155,7 +148,7 @@ async def test_a_refused_or_failed_answer_is_never_reused(clock: Clock) -> None:
                     await client.get(session)
                 world.restore()
                 await client.get(session)
-                with streaming():  # a stream of its own: nothing carried over
+                with streaming():
                     stop()
                     with pytest.raises(ExecutionDenied):
                         await client.get(session)
@@ -163,7 +156,6 @@ async def test_a_refused_or_failed_answer_is_never_reused(clock: Clock) -> None:
 
 @asynccontextmanager
 async def followed_turn(world: Reading) -> AsyncGenerator[tuple[Any, list[str]]]:
-    """A turn with a follower that has just been allowed, and whose clock never moves."""
     async with world.stored() as (runtime, _):
         session = await runtime.start_session(ADA, AGENT, A)
         client, seen = runtime.client(ADA), list[str]()
@@ -205,14 +197,13 @@ async def test_a_turn_asks_once_a_second_for_each_held_resource(clock: Clock) ->
             world.app.resolved.clear()
             turn = await runtime.client(ADA).send(session, "hello")
             while len(world.model.requests) <= len(script):
-                await asyncio.sleep(0)  # ask no gate from outside the turn
+                await asyncio.sleep(0)
             gates = [r for r in world.hook if r.action != "dispatch"]
             counts.append((len(gates), [id for _, id in world.app.resolved]))
             assert (await turn.result()).stop_reason == "final"
     (few, quiet), (many, busy) = counts
     assert few > 2 and many > few + 6
-    assert quiet == ["one", "sibling"]  # one call for each, however many gates asked
-    # Each dispatch asks for both again, then for its record, and so does `Host.invoke`.
+    assert quiet == ["one", "sibling"]
     assert busy == ["one", "sibling", *["one", "sibling", "one", "one"] * 3]
 
 
@@ -220,7 +211,6 @@ async def test_a_turn_asks_once_a_second_for_each_held_resource(clock: Clock) ->
 async def test_a_turn_is_refused_at_its_first_gate_a_second_after_a_revocation(
     clock: Clock, later: float, steps: int
 ) -> None:
-    """The clock moves only here, so the row goes as long after the turn's answer as it can."""
     world = Reading(change("one"))
 
     def revoke(request: AgentRequest) -> bool:
@@ -233,19 +223,18 @@ async def test_a_turn_is_refused_at_its_first_gate_a_second_after_a_revocation(
     async with world.stored() as (runtime, _):
         session = await runtime.start_session(ADA, AGENT, A)
         await runtime.client(ADA).send(session, "hello")
-        async with asyncio.timeout(5):  # nothing but the turn asks a gate meanwhile
+        async with asyncio.timeout(5):
             while len(world.model.requests) < 2 and not world.refusals(GATE):
                 await asyncio.sleep(0)
         assert len(world.model.requests) == steps
         with pytest.raises(ExecutionDenied, match="policy_denied"):
-            await runtime.client(ADA).send(session, "again")  # a new turn starts empty
+            await runtime.client(ADA).send(session, "again")
     assert world.refusals(GATE)[0].startswith("not_entitled gate=")
 
 
 async def test_a_turn_does_not_reuse_what_a_follower_beside_it_was_allowed(
     clock: Clock,
 ) -> None:
-    """The turn asked at 100 s and the follower at 100.5 s. The row is gone at 101 s."""
     world = Reading(change("one"))
     dispatched, go_on = asyncio.Event(), asyncio.Event()
 
@@ -267,15 +256,13 @@ async def test_a_turn_does_not_reuse_what_a_follower_beside_it_was_allowed(
         world.revoke()
         clock.now += 0.5
         go_on.set()
-        while not world.refusals(GATE):  # nothing but the turn asks a gate meanwhile
+        while not world.refusals(GATE):
             await asyncio.sleep(0)
         assert len(world.model.requests) == 1
-        await anext(stream)  # the follower's own answer is half a second old
+        await anext(stream)
 
 
 async def test_an_answer_is_as_old_as_its_question(clock: Clock) -> None:
-    """Reading the rows takes half a second, and that half counts."""
-
     class Slow(Reading):
         async def read(
             self, subjects: Collection[str], ids: Collection[str]
@@ -290,7 +277,7 @@ async def test_an_answer_is_as_old_as_its_question(clock: Clock) -> None:
         client, counts = runtime.client(ADA), list[int]()
         world.reads = 0
         with _within(session, Reuse()):
-            for later in (0, 0.25, 0.25):  # 0, 0.75 and 1 s after the question
+            for later in (0, 0.25, 0.25):
                 clock.now += later
                 await client.get(session)
                 counts.append(world.reads)
@@ -318,7 +305,7 @@ async def test_a_turn_asks_again_after_a_refusal_and_for_any_other_session(
                     with pytest.raises(ExecutionDenied):
                         await client.get(first)
                 world.restore()
-                assert await reads(first) == 1  # the refusals were not kept
+                assert await reads(first) == 1
                 assert await reads(first) == 0
                 assert await reads(second) > 0
                 assert await reads(second) > 0
@@ -337,15 +324,12 @@ async def test_every_dispatch_asks_about_the_record_it_names(clock: Clock) -> No
         session = await runtime.start_session(ADA, AGENT, A)
         turn = await runtime.client(ADA).send(session, "hello")
         assert (await turn.result()).stop_reason == "final"
-    # The first call is refused by the host's own check, the second already at dispatch.
     assert world.refusals(REFUSAL) == ["excluded tool=change"]
     assert [id for _, id in world.app.resolved] == ["one"] * 3
     assert world.changed == []
 
 
 class Wire:
-    """One GET on the mounted API, as raw ASGI in the test's own loop."""
-
     def __init__(self, api: Router, path: str, query: str = "") -> None:
         self.api, self.status, self.chunks = api, 0, bytearray()
         self.asked = False
@@ -383,7 +367,6 @@ class Wire:
 
 
 async def test_the_event_route_reuses_for_its_own_stream_only(clock: Clock) -> None:
-    """Over HTTP, Tether also reads the session again for every event it sends."""
     world = Reading()
     async with world.stored() as (runtime, storage):
         session = await runtime.start_session(ADA, AGENT, A)

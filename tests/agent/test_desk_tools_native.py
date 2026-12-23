@@ -39,8 +39,6 @@ def local_desk(where: Path) -> LocalRuntime:
 
 
 async def installed_desk(base: Path) -> Path:
-    """The desk's data and assets, installed once for a test run. Installing takes far longer
-    than the tests do, so each one opens a copy."""
     installed, where = base / "installed-desk", base / "installing-desk"
     if not installed.exists():
         shutil.rmtree(where, ignore_errors=True)

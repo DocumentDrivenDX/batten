@@ -42,7 +42,6 @@ def test_a_limit_outside_its_range_is_refused_by_name(entries: int) -> None:
 
 
 async def test_a_store_that_reads_fewer_entries_is_refused_at_start() -> None:
-    """Tether's in-memory store reads 1,000 and has no setting."""
     host = await desk_host(Desk(), Frames(), ["alex"])
     settings = agent_settings()
     with pytest.raises(ValueError, match="max_lookup_entries is 1001, more than"):
@@ -53,7 +52,6 @@ async def test_a_store_that_reads_fewer_entries_is_refused_at_start() -> None:
 
 
 async def provisioned(server: PgServer) -> str:
-    """A new agent store, as the runtime role opens it."""
     database = "agent_" + os.urandom(4).hex()
     server.execute(q(f"CREATE DATABASE {database}"))
     server.execute(q(f"GRANT CREATE ON DATABASE {database} TO {PROVISIONER}"))
@@ -64,7 +62,6 @@ async def provisioned(server: PgServer) -> str:
 
 
 def turn(steps: int, calls: int = 1) -> ScriptedModel:
-    """`steps` steps that each call `list` `calls` times, then an answer."""
     step = call("list", {})
     many = tuple(
         c.model_copy(update={"id": f"c{i}"})
@@ -79,8 +76,6 @@ def turn(steps: int, calls: int = 1) -> ScriptedModel:
 async def test_the_longest_default_turn_reads_back_under_the_default_limits(
     pg_server: PgServer,
 ) -> None:
-    """Ties the default `max_steps` to the default `max_lookup_entries` and `max_read_bytes`:
-    a call of one tool in every step but the last, which answers."""
     conninfo, desk, frames = await provisioned(pg_server), Desk(), Frames()
     settings = agent_settings()
     (agent,) = cast(list[dict[str, object]], settings["agents"])
@@ -112,8 +107,6 @@ async def test_the_longest_default_turn_reads_back_under_the_default_limits(
         ).fetchone()
     assert row is not None
     entries, size = int(row[0]), int(row[1])
-    # The turn fits both default limits. Since Tether 0.4.1 its entries are fewer and larger, so
-    # TURN_ENTRIES of them would pass `max_read_bytes` first.
     assert entries <= TURN_ENTRIES and size < limits.max_read_bytes
 
 

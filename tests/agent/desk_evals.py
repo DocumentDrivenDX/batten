@@ -58,9 +58,6 @@ def free_port() -> int:
 
 
 class ClosedSessions:
-    """State tied to a session: the desk's `authorize` hook refuses every tool in a session
-    that a fixture closed."""
-
     def __init__(self) -> None:
         self.ids: set[str] = set()
 
@@ -155,9 +152,6 @@ async def run_desk_cases(
 
 
 class FabricatedDesk:
-    """The fabricated model the cassette is recorded from: it lists first, then answers from
-    the rows it read, and proposes `decide` with the row's real id and revision."""
-
     provider = "fabricated-desk"
 
     def stream(self, request: ModelRequest) -> AsyncIterator[StreamItem]:
@@ -176,7 +170,7 @@ class FabricatedDesk:
                 content="I cannot read requests in this session.", finish_reason="stop"
             )
         read = json.loads(last.content)
-        if "rows" not in read:  # the answer to a change, after the reviewer approved it
+        if "rows" not in read:
             return ModelResponse(
                 content="The decision is recorded.", finish_reason="stop"
             )

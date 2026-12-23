@@ -1,5 +1,3 @@
-"""The evaluation runner on the desk double (unit): parsing, checks and skipped live cases."""
-
 from __future__ import annotations
 
 import json
@@ -116,7 +114,7 @@ async def test_a_case_starts_about_its_held_resources_and_its_fixture_knows_the_
 
     async def without(
         count: int = 1,
-    ) -> None:  # no required parameter: called as before
+    ) -> None:
         assert count == 1
         plain.append(None)
 
@@ -167,7 +165,6 @@ async def test_a_case_starts_about_its_held_resources_and_its_fixture_knows_the_
 async def refused(
     desk: Desk, refusals: dict[str, str], *script: ModelResponse, **agent: object
 ) -> EvalResult:
-    """One case that declares `refused`; its `called` is whatever the script calls."""
     frames, port = Frames(), RecordingPort(ScriptedModel([*script, DONE]))
     called = [c.name for r in script for c in r.tool_calls]
     line = {

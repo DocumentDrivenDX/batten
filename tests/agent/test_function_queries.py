@@ -1,5 +1,4 @@
-"""`query` on what `authorize` and `attributes` are asked about (CONTRACT-033): a query that did
-not succeed never ends in an allowed request or a described frame."""
+"""`query` on what `authorize` and `attributes` are asked about (CONTRACT-033): a query that did not succeed never ends in an allowed request or a described frame."""
 
 from __future__ import annotations
 
@@ -15,7 +14,6 @@ from tether.models.testing import ScriptedModel
 
 
 async def told(desk: Desk, authorize: Callable[[AgentRequest], Awaitable[bool]]) -> str:
-    """What the model is told about its `list` call; only its dispatch asks `authorize`."""
     frames, model = Frames(), ScriptedModel([call("list", {}), final()])
 
     async def dispatch(request: AgentRequest) -> bool:

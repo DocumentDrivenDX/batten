@@ -1,7 +1,3 @@
-"""Child process for the restart test: approve a `decide`, then hang inside it until killed.
-
-Arguments: conninfo, schema, desk file, session file, sentinel file."""
-
 from __future__ import annotations
 
 import asyncio

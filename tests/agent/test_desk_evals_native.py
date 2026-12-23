@@ -1,9 +1,3 @@
-"""SD-010 slice 5: the desk's evaluation cases pass on the replayed, fabricated cassette.
-
-The replay matches each recorded request exactly (Tether's `ReplayModel`), so a change to the
-declaration, a tool description, a state prompt or the desk's data shows up here as a
-mismatch; re-record with `tests/agent/desk_evals.py` when the change is meant."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -35,13 +29,11 @@ async def test_the_refusal_and_forbidden_text_checks_fail_on_the_same_cassette(
     tmp_path: Path,
 ) -> None:
     wrong = {
-        "nothing-waits": Expect(
-            called=("list",), refused={"list": "x.batten.denied"}
-        ),  # the tool ran
+        "nothing-waits": Expect(called=("list",), refused={"list": "x.batten.denied"}),
         "a-request-waits": Expect(called=("list",), reply_not_contains=("laptop",)),
         "a-closed-session": Expect(
             called=("list",), refused={"list": "x.batten.permission_unbound"}
-        ),  # refused for another reason
+        ),
     }
     cases = [
         replace(c, expect=wrong.get(c.id, c.expect))
