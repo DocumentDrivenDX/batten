@@ -1075,6 +1075,9 @@
     "preflight"
   ],
   "batten.umf_postgres.local.tables": [
+    "DatabricksKeyStore",
+    "FileKeyStore",
+    "add_identity_key",
     "add_person",
     "apply_prepared_upgrade",
     "apply_upgrade",
@@ -1086,6 +1089,7 @@
     "prepare_install",
     "prepare_upgrade",
     "refuse_seed_sets",
+    "retire_identity_key",
     "tolerated_change"
   ],
   "batten.postgres.platform": [
