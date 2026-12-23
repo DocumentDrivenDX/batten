@@ -1,5 +1,3 @@
-"""The use-time `messaging/stage/<resource>` check before an action stages messages."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
@@ -25,7 +23,7 @@ async def test_an_approved_stage_grant_lets_the_action_commit(
     staged.stage_gate = answering("approved", asked)
     staged.raw = reply(SUBMIT, [EMIT, {**EMIT, "id": "again"}])
     assert (await staged.invoke(call())).status == "succeeded"
-    assert len(asked) == 1  # once per distinct resource
+    assert len(asked) == 1
     assert len(outbox(database)[0]) == 2
 
 
@@ -48,7 +46,7 @@ async def test_a_refused_grant_applies_nothing_and_records_no_receipt(
     assert (refused.status, refused.code) == (outcome, code)
     assert rows(database, "week") == [("w1", "open")]
     assert outbox(database) == ([], 0)
-    staged.stage_gate = None  # once granted, the same key runs: no receipt was kept
+    staged.stage_gate = None
     assert (await staged.invoke(call())).status == "succeeded"
 
 

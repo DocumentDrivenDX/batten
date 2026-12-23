@@ -1,6 +1,3 @@
-"""Login pins on PostgreSQL: whose a login is, shared by every instance, and released only by
-the owner of the schema."""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,8 +22,8 @@ async def test_a_login_stays_with_the_first_person_who_used_it(store_family) -> 
     now[0] += timedelta(hours=1)
     again = PostgresPins(store_family.source, store_family.scope, clock=lambda: now[0])
     assert await again.admit(ANA, "11")
-    assert not await again.admit(ANA, "22")  # the login passed to somebody else
-    assert await again.admit(ANA, "11")  # and the refusal changed nothing
+    assert not await again.admit(ANA, "22")
+    assert await again.admit(ANA, "11")
     assert await PostgresPins(store_family.source, "other.app").admit(ANA, "22")
 
 
@@ -53,14 +50,13 @@ async def test_an_approved_roster_replaces_a_pin_and_outlives_its_entry(
         pins = PostgresPins(source, "app", clock=lambda: START)
         assert await pins.admit(ANA, "11")
         assert await pinned(admin, SCHEMA, "app", ANA) == Pin("11", START, START)
-        await pins.pin_roster({ANA: "11"})  # the same person: their times stay
+        await pins.pin_roster({ANA: "11"})
         assert await pinned(admin, SCHEMA, "app", ANA) == Pin("11", START, START)
         await pins.pin_roster({ANA: "22"})
         assert await pinned(admin, SCHEMA, "app", ANA) == Pin("22", None, None)
         assert not await pins.admit(ANA, "11")
         assert await pins.admit(ANA, "22")
 
-        # Only the id that is pinned releases it, and nobody but the owner can.
         assert not await release(admin, SCHEMA, "app", ANA, "11")
         with (
             psycopg.connect(pg_server.conninfo(LOGIN, database)) as db,

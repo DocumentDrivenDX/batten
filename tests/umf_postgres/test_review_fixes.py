@@ -1,5 +1,3 @@
-"""Review findings on the hosted/local worker: deterministic limits, malformed JSON, dates, grants."""
-
 from __future__ import annotations
 
 import json
@@ -31,7 +29,7 @@ async def test_a_message_over_the_size_limit_is_a_recorded_rejection_not_retryab
     staged.raw = reply(SUBMIT, [big])
     first = await staged.invoke(call())
     assert (first.status, first.code) == ("precondition_failed", "MESSAGE_LIMIT")
-    again = await staged.invoke(call())  # replayed from the receipt, not retried
+    again = await staged.invoke(call())
     assert again.code == "MESSAGE_LIMIT"
     assert rows(database, "week") == [("w1", "open")]
     assert outbox(database) == ([], 0)
@@ -63,9 +61,7 @@ async def test_prune_uses_the_login_it_is_given_not_the_workers_own(
     staged.raw = reply(SUBMIT)
     assert (await staged.invoke(call("k-old"))).status == "succeeded"
     staged.clock = lambda: NOW + timedelta(days=30)
-    staged._uri = (
-        "host=invalid.invalid connect_timeout=1"  # the worker's own login would fail
-    )
+    staged._uri = "host=invalid.invalid connect_timeout=1"
     assert await staged.prune(database) == 1
 
 
@@ -84,9 +80,7 @@ async def test_a_full_outbox_is_backpressure_before_the_commit_never_uncertain(
 
 async def test_header_size_is_counted_in_bytes(database: str, staged: Scripted) -> None:
     staged.message_limits = Limits(max_header_bytes=10)
-    staged.raw = reply(
-        SUBMIT, [{**EMIT, "headers": {"k": "\U0001f600" * 4}}]
-    )  # 17 bytes
+    staged.raw = reply(SUBMIT, [{**EMIT, "headers": {"k": "\U0001f600" * 4}}])
     over = await staged.invoke(call())
     assert (over.status, over.code) == ("precondition_failed", "MESSAGE_LIMIT")
 

@@ -1,10 +1,3 @@
-"""The store tests' database fixtures on a Lakebase database, for the workspace job.
-
-Loaded with `-p workspace_fixtures` in place of `tests/conftest.py`. One identity owns and runs
-everything (a Lakebase project has no superuser to hand out), so tests that need a separate
-provisioner and runtime login are not part of the run. Each test gets its own database cloned from
-a migrated template, as the native fixtures do."""
-
 from __future__ import annotations
 
 import asyncio
@@ -37,8 +30,6 @@ def workspace_config(request: pytest.FixtureRequest) -> None:
 
 @dataclass(frozen=True)
 class LakebaseServer:
-    """What `PgServer` is to the native tests: connection strings with a fresh credential."""
-
     def conninfo(self, user: str, database: str) -> str:
         return make_conninfo(conninfo(), dbname=database, password=credential())
 
@@ -52,12 +43,10 @@ class LakebaseServer:
 
 
 def build_template(server: LakebaseServer, logins: list[str]) -> None:
-    """A migrated template database that new test databases are cloned from. `logins` are the
-    identities that will run store code."""
     server.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(TEMPLATE)))
     with psycopg.connect(server.conninfo("", TEMPLATE), autocommit=True) as template:
         template.execute("CREATE EXTENSION IF NOT EXISTS vector")
-    with ThreadPoolExecutor(1) as pool:  # a loop may already be running in the caller
+    with ThreadPoolExecutor(1) as pool:
         pool.submit(
             asyncio.run,
             migrate(
@@ -72,8 +61,6 @@ def build_template(server: LakebaseServer, logins: list[str]) -> None:
 
 @pytest.fixture(scope="session")
 def pg_server() -> Iterator[LakebaseServer]:
-    """In an app run the operator's job already provisioned the template (`provisioned`), and
-    the app's identity only clones it."""
     server = LakebaseServer()
     if not CONFIG.get("provisioned"):
         build_template(server, [setting("USER")])
@@ -85,9 +72,6 @@ def conninfo_for(database: str) -> str:
 
 
 def warm(server: LakebaseServer, database: str) -> None:
-    """Connect once before the test does. The first connections to a just-created database
-    sometimes failed (`SSL connection has been closed unexpectedly`) and took longer than the
-    store's 5 s acquire timeout; this records how many attempts it took."""
     started = time.monotonic()
     for attempt in range(1, 11):
         try:
@@ -136,8 +120,6 @@ def new_database(pg_server: LakebaseServer) -> Iterator[Callable[[bool], str]]:
 def store_database(
     pg_server: LakebaseServer, new_database: Callable[[bool], str]
 ) -> str:
-    """Runtime conninfo for a fresh database. The credential is minted now and lives about an
-    hour, longer than any one test."""
     return pg_server.conninfo("", new_database(True))
 
 

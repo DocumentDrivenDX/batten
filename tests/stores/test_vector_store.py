@@ -1,6 +1,3 @@
-"""PostgresVectorStore against the SQLite store: the same answers, and what only the
-database can show (readers inside the ranking statement, privileges, faults)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -72,7 +69,6 @@ async def test_ranking_agrees_with_the_sqlite_store(
 async def test_the_result_is_exactly_what_the_caller_may_read(
     store_family: StoreFamily,
 ):
-    """`LIMIT k` yields k readable rows: nothing unreadable is ranked first and dropped."""
     spec = CollectionSpec("docs", 3)
     store = PostgresVectorStore(store_family.source, store_family.scope)
     rng = random.Random(3)
@@ -115,7 +111,7 @@ async def test_scopes_and_collections_do_not_leak(store_family: StoreFamily):
     await first.upsert(spec_a, [Item("same", [1, 0], ["*"])], "x")
     assert await second.query(spec_a, (1, 0), 5, {}, "x") == []
     assert await first.query(spec_b, (1, 0), 5, {}, "x") == []
-    await second.upsert(spec_a, [Item("same", [0, 1], ["*"])], "x")  # no conflict
+    await second.upsert(spec_a, [Item("same", [0, 1], ["*"])], "x")
     assert await first.delete(spec_a, ["same"], "x") == 1
     assert [m.id for m in await second.query(spec_a, (0, 1), 5, {}, "x")] == ["same"]
 
@@ -160,7 +156,7 @@ async def test_a_database_failure_is_unavailable_without_native_text(
     holder = asyncio.ensure_future(tight.run(hold))
     await asyncio.sleep(0.05)
     try:
-        with pytest.raises(StoreUnavailable) as caught:  # the pool is exhausted
+        with pytest.raises(StoreUnavailable) as caught:
             await store.query(spec, (1, 0), 1, {}, "x")
         assert str(caught.value) == "store unavailable"
     finally:
@@ -212,8 +208,6 @@ async def test_both_stores_match_the_same_items_by_keyword(
 async def test_an_installed_vector_store_gains_keyword_search(
     pg_server: PgServer, new_database
 ):
-    """From migration 1 with rows: an old host keeps running, its items are found once they
-    are upserted with text."""
     name = new_database(False)
     with psycopg.connect(
         pg_server.conninfo("postgres", name), autocommit=True

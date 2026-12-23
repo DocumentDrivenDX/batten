@@ -1,5 +1,3 @@
-"""Fabricated host bindings; no credentials, cloud services or runtime internals."""
-
 from __future__ import annotations
 
 import asyncio
@@ -88,8 +86,6 @@ KINDS = ["local", "volumes-fake"]
 
 
 class Clock:
-    """A settable clock for the Volumes provider's expiry."""
-
     def __init__(self) -> None:
         self.now = 1_800_000_000.0
 
@@ -99,8 +95,6 @@ class Clock:
 
 @dataclass
 class Kit:
-    """One provider kind, its grant, and a way to start over on the same backing state."""
-
     kind: str
     provider: StorageProvider
     grant: Grant
@@ -111,7 +105,6 @@ class Kit:
 
 @pytest_asyncio.fixture(params=KINDS)
 async def kit(request: pytest.FixtureRequest, tmp_path: Path, limits: Limits):
-    """The same conformance suite over every provider kind."""
     clock, opened = Clock(), []
     fake = FakeFilesApi(clock=clock) if request.param != "local" else None
     if request.param == "local":
