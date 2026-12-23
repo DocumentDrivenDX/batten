@@ -11,9 +11,10 @@ from typing import Any, cast
 import pytest
 from approval_desk.operations import DECLARED, ENTITLEMENTS
 from batten.contracts import Actor
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _deployment, _job_command, embedded
 from batten.hosting.databricks._documents import digest
 from batten.hosting.databricks._environment import identity_key_from_environment
+from batten.hosting.databricks._job_command import job_command
 from batten.hosting.databricks._relational import (
     HOSTED,
     DataBinding,
@@ -39,6 +40,7 @@ STORES = {
 }
 AUDIT_ONLY = {"stores": {**STORES["stores"], "components": ["audit"]}, "messaging": []}
 SECRET = encode("k1", bytes(range(32)))
+SHARED_JOBS = SimpleNamespace(jobs="jobs", stores=None, data=SHARED)
 
 
 @pytest.fixture(autouse=True)
@@ -167,3 +169,63 @@ def test_invitations_are_allowed_on_shared_tables_and_refused_on_per_person_tabl
     assert allowed.invitations.allowance is not None
     with pytest.raises(ValueError, match="refused with UMF tables"):
         invited(tmp_path / "per-person", DataBinding(HOSTED))
+
+
+def stubbed(module: Any, monkeypatch: pytest.MonkeyPatch, admitted: object) -> None:
+    """Every other environment read of `module` stubbed, so only the key is read."""
+    for name in dir(module):
+        if (
+            name.endswith("_from_environment")
+            and name != "identity_key_from_environment"
+        ):
+            monkeypatch.setattr(module, name, lambda *_: None)
+    monkeypatch.setattr(module, "admit", lambda *_: admitted)
+    monkeypatch.setattr(module, "connection_for", lambda *_, **__: "connection")
+
+
+def test_a_job_reads_the_key_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stubbed(_job_command, monkeypatch, SHARED_JOBS)
+    for name in ("apply", "check_entry", "request_from"):
+        monkeypatch.setattr(_job_command, name, lambda *_: None)
+
+    async def principal(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr(_job_command, "check_principal", principal)
+    monkeypatch.setattr(_job_command, "workspace_user", lambda: "principal")
+    given: list[object] = []
+
+    async def execute(*_: object, identity_key: str | None, **__: object) -> int:
+        given.append(identity_key)
+        return 0
+
+    monkeypatch.setattr(_job_command, "execute_job", execute)
+    argv = ["bundle", "deployment", "--function", "submit"]
+    monkeypatch.delenv("BATTEN_IDENTITY_KEY", raising=False)
+    assert job_command(argv) == 2
+    assert "BATTEN_IDENTITY_KEY required" in capsys.readouterr().err
+    monkeypatch.setenv("BATTEN_IDENTITY_KEY", SECRET)
+    assert job_command(argv) == 0
+    assert given == [SECRET]
+
+
+def test_an_embedded_host_reads_the_key_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stubbed(embedded, monkeypatch, SHARED_JOBS)
+    given: list[object] = []
+
+    def construct(
+        _host: object, *_: object, identity_key: str | None, **__: object
+    ) -> None:
+        given.append(identity_key)
+
+    monkeypatch.setattr(embedded.EmbeddedHost, "__init__", construct)
+    monkeypatch.delenv("BATTEN_IDENTITY_KEY", raising=False)
+    with pytest.raises(ValueError, match="BATTEN_IDENTITY_KEY required"):
+        embedded.EmbeddedHost.from_environment(Path("bundle"), Path("deployment"))
+    monkeypatch.setenv("BATTEN_IDENTITY_KEY", SECRET)
+    embedded.EmbeddedHost.from_environment(Path("bundle"), Path("deployment"))
+    assert given == [SECRET]

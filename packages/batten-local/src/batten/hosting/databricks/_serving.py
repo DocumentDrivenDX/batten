@@ -284,7 +284,11 @@ class Serving:
                     pins = await roster_pins(deployment, family)
                     if pins is not None and deployment.admitting:
                         self.identities.open_door(Door(pins, log))
-                    if family is not None and deployment.data.shared:
+                    if deployment.data.shared:
+                        if family is None:
+                            raise ValueError(
+                                "a shared installation needs the stores binding"
+                            )
                         seen = PostgresPeopleSeen(family.source, family.scope)
                         self.identities.first_admissions = FirstAdmissions(seen, log)
                     served = self._served(family, log)

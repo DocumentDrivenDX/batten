@@ -321,13 +321,18 @@ async def test_a_key_file_of_another_user_or_behind_a_link_stops_the_start(
         await local.aclose()
 
 
-async def test_a_host_login_that_can_read_the_key_table_stops_the_start(
-    data: Path,
+@pytest.mark.parametrize(
+    "privilege", ["SELECT", "TRUNCATE", "SELECT (outer_pad)", "UPDATE (key_id)"]
+)
+async def test_a_host_login_that_can_reach_the_key_table_stops_the_start(
+    data: Path, privilege: LiteralString
 ) -> None:
     async for found in opened(data):
         with psycopg.connect(found.server(), autocommit=True) as db:
             db.execute(
-                "GRANT SELECT ON notebook_app.umf_identity_keys TO batten_tables_host"
+                "GRANT "
+                + privilege
+                + " ON notebook_app.umf_identity_keys TO batten_tables_host"
             )
     local = runtime(data)
     try:

@@ -525,7 +525,8 @@ admits them.
    `audit` and `identity` in the local cluster. Every audit frame is committed there before
    `audit.jsonl`, and a person's first admission writes `people_seen` and `identity:first_admission`
    in one transaction (`path`: `development` or `invitation`), as in point 6a of the Databricks
-   gate. If it cannot be written the call is refused.
+   gate. The local host has no gate, so it records the admission at the person's first operation,
+   before the operation runs. If it cannot be written the call is refused.
 
 A major version changes only for a breaking change; additive changes keep the same
 major. A provider lists the majors it supports in the inventory.
