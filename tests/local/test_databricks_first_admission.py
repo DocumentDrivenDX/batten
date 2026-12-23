@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from batten.contracts import Actor, Observations
 from batten.hosting.databricks._admission import FirstAdmissions, permanent
@@ -69,6 +69,41 @@ async def test_a_failed_record_refuses_the_call_until_it_is_written(
     assert seen.rows == {"workspace-user:11": "group"}
     place.log.broken = True
     assert await place.identity.refusal(ANA, TOKEN) is None
+
+
+class Held:
+    def __init__(self, entries: dict[str, dict[str, object]]) -> None:
+        self.entries = entries
+
+    def entry(self, subject: str) -> dict[str, object] | None:
+        return self.entries.get(subject)
+
+
+class Doors:
+    def __init__(self, people: dict[str, dict[str, object]], invited: object) -> None:
+        self.people, self.invited = people, invited
+        self.guests = Held({})
+
+
+async def test_an_invited_person_is_known_by_the_id_minted_for_them() -> None:
+    key = "invited:" + "d" * 32
+    held = Held({"user:guest@example.org": {"key": key}})
+    invited = type("Invited", (), {"held": held})()
+    doors = cast(Any, Doors({}, invited))
+    guest = Actor("user:guest@example.org", session="77@456")
+    assert permanent(doors, guest) == (key, "invitation")
+    assert permanent(cast(Any, Doors({}, None)), guest) is None
+
+
+async def test_somebody_without_a_permanent_id_is_refused(tmp_path: Path) -> None:
+    seen = Seen()
+    first = FirstAdmissions(
+        seen, cast(Observations, Place(deploy(tmp_path, [ADMITS])).log)
+    )
+    service = Actor("user:robot@example.org", session="robot")
+    doors = cast(Any, Doors({service.subject: {"id": "app-id-of-a-robot"}}, None))
+    assert await first.enter(doors, service) == "no_permanent_id"
+    assert seen.rows == {}
 
 
 async def test_no_record_without_a_shared_installation(tmp_path: Path) -> None:

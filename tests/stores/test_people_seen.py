@@ -79,6 +79,29 @@ async def test_a_record_that_fails_leaves_no_row_and_refuses(
         await log.aclose()
 
 
+async def test_the_row_and_its_record_commit_together(
+    store_family: StoreFamily, store_database: str, pg_server: PgServer
+) -> None:
+    """A failure after both writes, before the commit, keeps neither."""
+    audit = PostgresAudit(store_family.source, "test-app")
+    frame: dict[str, object] = {
+        "actor": ANA.subject,
+        "operation": "identity:first_admission",
+        "invocation": "call-1",
+        "status": "admitted",
+        "mutation": False,
+    }
+
+    async def written_then_lost() -> None:
+        await audit.append(frame)
+        raise RuntimeError("lost before the commit")
+
+    seen = PostgresPeopleSeen(store_family.source, "test-app")
+    with pytest.raises(RuntimeError):
+        await seen.first(SUBJECT, "group", written_then_lost)
+    assert counts(store_database, pg_server) == (0, 0)
+
+
 async def test_the_runtime_cannot_forget_a_person(
     store_family: StoreFamily, store_database: str
 ) -> None:
