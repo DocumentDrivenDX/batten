@@ -4,6 +4,8 @@ in the data binding. The key comes from the environment only, and the two go tog
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from batten.contracts import Actor
@@ -17,6 +19,7 @@ from batten.hosting.databricks._relational import (
 )
 from batten.hosting.databricks._signed import signed_person
 from batten.hosting.databricks.identity import DatabricksIdentities
+from batten.hosting.invited import Guest, Guests
 from batten.umf_postgres.signing import encode
 from table_deployment import ANA, BEN, CAM, SUBJECTS, table_deployment
 
@@ -94,6 +97,29 @@ def test_a_person_is_signed_by_workspace_user_id_with_their_roles(
     assert identify(Actor(ANA, session=SUBJECTS[ANA])).roles == ("member",)
     assert identify(Actor(BEN, session=SUBJECTS[BEN])).roles == ("member", "reviewer")
     assert identify(Actor("user:nobody@example.org", session="9@456")) is None
+
+
+def test_an_invited_person_is_signed_by_the_id_minted_for_them(tmp_path: Path) -> None:
+    deployment = table_deployment(tmp_path, SHARED, stores=STORES)[0]
+    identities = DatabricksIdentities(deployment, None)
+    held = Guests(60.0, lambda: 0.0)
+    key = "invited:" + "e" * 32
+    guest = Actor("user:guest@example.org", session="77@456")
+    entry = {
+        "id": "77@456",
+        "key": key,
+        "email": "guest@example.org",
+        "roles": ["member"],
+    }
+    held.keep(guest.subject, Guest("77@456", entry, 60.0))
+    identities.invited = cast(Any, SimpleNamespace(held=held))
+    signed = signed_person(identities)(guest)
+    assert (signed.kind, signed.subject, signed.roles, signed.groups) == (
+        "person",
+        key,
+        ("member",),
+        (),
+    )
 
 
 __all__ = ["cohort"]

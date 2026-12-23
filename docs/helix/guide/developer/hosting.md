@@ -850,7 +850,9 @@ Databricks host serves a shared installation (below); the local host does not ye
 **Serve it on Databricks.** Add `"identity": "shared"` to the hosted PostgreSQL binding's settings in the
 deployment document, beside `"connection"`, and list `audit` and `identity` in the stores binding. Give the
 App the key in `BATTEN_IDENTITY_KEY`, from an App secret resource on the secret `--identity-key-secret`
-wrote; never put the value in `app.yaml`, the document or a command line. The host then:
+wrote; never put the value in `app.yaml`, the document or a command line. A job of the same
+deployment (`batten-databricks job`) needs `BATTEN_IDENTITY_KEY` too, from the same secret: it signs its
+batch work as the application and serves no person. The host then:
 
 - signs each table call for the admitted person, by their permanent id (`workspace-user:<workspace user
   id>`, or `invited:<32 hex>` for an invited person) and their roles, and batch work as the application;
