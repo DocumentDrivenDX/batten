@@ -1,26 +1,3 @@
-"""Operator-run probe: does Chromium start under Databricks Apps constraints? (not run by CI).
-
-Uses the Databricks CLI profile `ashlar-dev` and one app named `batten-test-browser-probe`. It
-deploys `browser_app/`, which tries to start `chrome-headless-shell` with its sandbox and
-without it (scrubbed environment, as the provider launches it), reads the answer back through
-the Apps proxy with the operator's own OAuth token, prints it, and deletes the app. `--keep`
-leaves the app; `--cleanup` only deletes it. Nothing is written to the repository.
-
-The browser is supplied by the operator, never downloaded by this script: either `--binary-dir`
-(a local directory holding `chrome-headless-shell` and its files, synced into the app bundle;
-whether the sync limit allows it is one of the questions) or `--fetch-url` (a zip the *app*
-downloads itself, which also tests outbound access to that host). Both need `--sha256`.
-
-What the report answers (design section 7, items 1 to 5):
-  1. how the binary arrives (bundle sync or fetch) and that it matches its sha256;
-  2. missing shared libraries (`missing_libraries`) and the OS image;
-  3. `with_sandbox.started`: if false and `without_sandbox.started` is true, the sandbox cannot
-     run here and the deployment needs `allow_nosandbox` (an approved state, see
-     `hosting/databricks/_browser.py`); if both are false the browser cannot run at all;
-  4. outbound DNS and HTTPS to `--egress-host`;
-  5. writable temp space, `/proc`, pids and memory limits, user-namespace settings.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -60,7 +37,6 @@ def app_yaml(
     zip_md5: str = "",
     zip_size: str = "",
 ) -> str:
-    """The app's command and the three values it reads; JSON strings are valid YAML scalars."""
     env = {
         "PROBE_SHA256": sha256,
         "PROBE_FETCH_URL": fetch_url,
@@ -79,8 +55,6 @@ SOURCES = ("batten-storage", "batten", "batten-local")
 
 
 def bundle_provider(staged: Path, requirements: list[str]) -> None:
-    """Batten's own sources and the entry that runs the provider and the conformance catalogue
-    on the browser that started (no network fixture beyond the loopback one it builds)."""
     for name in SOURCES:
         shutil.copytree(
             ROOT / "packages" / name / "src",
@@ -108,12 +82,9 @@ def deploy(
     requirements: list[str] | None = None,
 ) -> str:
     spec = json.dumps({"name": app, "description": "batten browser probe; delete me"})
-    # No `--no-wait`: `create` waits until the app's compute is active, which `deploy` needs.
     cli("apps", "create", "--json", spec)
     path = folder(app)
     with tempfile.TemporaryDirectory() as staged:
-        # The template is not a .py file: it reads the environment, which the repository's
-        # boundary check forbids in checked source; the probe app is deployed code, not ours.
         shutil.copy(SOURCE / "app.py.template", Path(staged) / "app.py")
         (Path(staged) / "app.yaml").write_text(
             app_yaml(sha256, fetch_url, egress, files, zip_md5, zip_size)

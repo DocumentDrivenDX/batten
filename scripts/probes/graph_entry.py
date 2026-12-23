@@ -1,10 +1,3 @@
-"""Runs inside a Databricks serverless job: the Truss graph provider against a Lakebase project.
-
-Arguments: the Unity Catalog volume directory holding `sources.tar.gz` and `config.json`
-(`host`, `database`, `endpoint`, `user`, optionally `runtime_user` and `runtime_password`).
-Prints one `RESULT ok|FAIL name detail` line per check; a failure carries the verbatim error.
-The job runs as the operator, who owns the Lakebase project, so the owner is that person."""
-
 from __future__ import annotations
 
 import asyncio
@@ -35,11 +28,8 @@ ROLES = ("bg_reader_probe", "bg_writer_probe")
 
 
 def emit(line: str) -> None:
-    """Print a line and append it to `out.txt` beside the config: a crash of the Python
-    process (Truss's JavaScript engine can abort it) loses the job's own output."""
     print(line, flush=True)
     lines.append(line)
-    # Rewritten whole: a Unity Catalog volume does not support appending.
     (Path(sys.argv[1]) / f"out-{STAMP}.txt").write_text("\n".join(lines) + "\n")
 
 
@@ -57,8 +47,6 @@ def unpack(volume: Path) -> dict[str, str]:
     work = Path(tempfile.mkdtemp(prefix="batten-graph-"))
     with tarfile.open(volume / "sources.tar.gz") as archive:
         archive.extractall(work, filter="data")
-    # A stub in place of pgserver-pg18: the hosted code only imports it
-    # (batten.umf_postgres.local does); nothing here starts a local server.
     stub = work / "stubs" / "pgserver"
     stub.mkdir(parents=True)
     (stub / "__init__.py").write_text("")
@@ -73,7 +61,6 @@ def unpack(volume: Path) -> dict[str, str]:
 
 
 def find_bun() -> str:
-    """`bun` on the path, else the executable the `pybun` wheel installed."""
     from importlib import metadata
 
     found = shutil.which("bun")
@@ -151,7 +138,6 @@ def provision(
     from batten.truss.graph import GraphRoles, provision_graph
 
     try:
-        # A thread of its own: Truss runs a JavaScript engine that refuses a running loop.
         with ThreadPoolExecutor(1) as pool:
             installed = pool.submit(
                 provision_graph,
@@ -173,8 +159,6 @@ def provision(
 
 
 def runtime_role(config: dict[str, str], owner: Callable[[], Any]) -> Any:
-    """A password login role other than the owner, made by the owner with a random password
-    that lives in this process only. Returns (name, connect) or None."""
     import secrets
 
     from psycopg import sql
@@ -210,8 +194,6 @@ def reprovision(
     login: Callable[[], Any],
     login_role: str,
 ) -> None:
-    """A second `provision_graph` on the installed database: it is refused with
-    `already_installed`, and the schema and the graph are as they were."""
     from batten.graph import Ref
     from batten.truss.graph import TrussGraphBackend
 
@@ -267,8 +249,6 @@ def provision_again(
 
 
 class Release:
-    """Just what `graph_binding` reads of a deployment."""
-
     def __init__(self, declaration: dict[str, Any]) -> None:
         self.settings = {"graph_data": declaration}
 
@@ -281,8 +261,6 @@ async def runtime_checks(
     password: str,
     owner: Callable[[], Any],
 ) -> None:
-    """The Databricks binding as the runtime role: it reads and writes the graph and cannot
-    alter it."""
     from batten.graph import ABSENT, PutNode, Ref
     from batten.hosting.databricks._graph import graph_binding
     from psycopg import errors
@@ -415,14 +393,12 @@ async def operations(backend: Any) -> None:
 def main() -> int:
     import faulthandler
 
-    # A SIGABRT leaves the job with no output: have Python write where it was to the volume.
     with open(Path(sys.argv[1]) / f"out-{STAMP}-fault.txt", "w") as fault:
         faulthandler.enable(file=fault, all_threads=True)
         return run()
 
 
 def aside(coroutine: Any) -> None:
-    """Run a coroutine in a thread of its own: the job's kernel already has a running loop."""
     with ThreadPoolExecutor(1) as pool:
         pool.submit(asyncio.run, coroutine).result()
 
@@ -477,5 +453,5 @@ def run() -> int:
 
 if __name__ == "__main__":
     code = main()
-    if code:  # the job runtime reports even SystemExit(0) as a failure
+    if code:
         raise SystemExit(code)
