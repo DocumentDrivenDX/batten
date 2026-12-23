@@ -390,6 +390,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
             "a deployment that serves UMF tables takes jobs only when the release declares "
             "its own operations"
         )
+    groups = group_roles(env, release.roles)
     admitting = admitting_groups(env)
     operations = release.names
     companions = bound_companions(release.companions, operations, env)
@@ -406,9 +407,6 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     if admitting:
         check_admission(stores, release.command is not None or data.tables)
     _stores_binding.check_shared_stores(data.shared, stores)
-    invited = invitations_plan(
-        settings, env["access"], release, stores, data.per_person, plan is not None
-    )
     return Deployment(
         release.artifact,
         release.command,
@@ -426,14 +424,16 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         release.grants,
         stores,
         data,
-        group_roles(env, release.roles),
+        groups,
         admitting,
         host["mode"],
         release.operations,
         release.own_operations,
         release.entitlements,
         group_names(env),
-        invited,
+        invitations_plan(
+            settings, env["access"], release, stores, data.per_person, plan is not None
+        ),
         companions,
     )
 
