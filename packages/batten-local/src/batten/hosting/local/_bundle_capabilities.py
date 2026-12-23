@@ -5,6 +5,8 @@ and the capability settings it declares (`capabilities.json`). Both are members 
 manifest pins, so the operator admits them with the manifest digest at initialization,
 as it admits the worker. The local host binds storage itself (a directory per resource
 under the store) and takes secrets and connections from the operator's profile files.
+`capabilities.json` may also declare `reads`: operations with no worker action that the
+release's own hook answers (`_bundle_reads`).
 """
 
 from __future__ import annotations
@@ -21,7 +23,8 @@ from batten.storage import Limits, StorageError, StorageProvider, parse_requirem
 from batten.storage.local import create_store, initialize
 
 from ._bundle import HOOK, SETTINGS, parse_json
-from ._operations import Slots, parse_slots
+from ._bundle_reads import read_hook
+from ._operations import Reads, Slots, parse_reads, parse_slots
 from ._profile import load_profile
 from ._release_entitlements import ReleaseEntitlements
 
@@ -58,11 +61,12 @@ STORAGE_LIMITS = Limits(**{f.name: _STORAGE[f.name] for f in fields(Limits)})
 @dataclass(frozen=True)
 class BundleCapabilities:
     """What a release carries beyond the worker: hook modules, declared settings, and audit
-    attributes and entitlements, which need no binding."""
+    attributes, reads and entitlements, which need no binding."""
 
     hooks: Mapping[str, tuple[bytes, str]]
     settings: Mapping[str, object]
     slots: Slots = field(default_factory=dict)
+    reads: Reads = field(default_factory=dict)
     entitled: ReleaseEntitlements = field(default_factory=ReleaseEntitlements)
 
     @classmethod
@@ -76,6 +80,7 @@ class BundleCapabilities:
                 hooks[found.group(1)] = (content, pins[name])
         settings: Mapping[str, object] = {}
         slots: Slots = {}
+        reads: Reads = {}
         entitled = ReleaseEntitlements()
         if SETTINGS in files:
             parsed = parse_json(files[SETTINGS].decode("utf-8"))
@@ -83,13 +88,22 @@ class BundleCapabilities:
                 raise ValueError("capabilities.json must be a JSON object")
             settings = dict(cast(dict[str, object], parsed))
             slots = parse_slots(settings.pop("audit", {}))
+            reads = parse_reads(settings.pop("reads", {}))
             entitled = ReleaseEntitlements.take(settings)
             unbound = sorted(set(settings) - BINDABLE)
             if unbound:
                 raise ValueError(
                     f"the bundled host cannot bind declared capabilities yet: {', '.join(unbound)}"
                 )
-        return cls(hooks, settings, slots, entitled)
+        return cls(hooks, settings, slots, reads, entitled)
+
+    def check_reads(self, actions: Sequence[str]) -> None:
+        """Each read needs its hook module and an id no other operation has."""
+        for name in self.reads:
+            if name == "snapshot" or name in actions:
+                raise ValueError(f"read {name} has the id of another operation")
+            if name not in self.hooks:
+                raise ValueError(f"read {name} has no hook module (hooks/{name}.mjs)")
 
     def write_hooks(
         self,
@@ -100,6 +114,8 @@ class BundleCapabilities:
     ) -> dict[str, Hook]:
         """Write each admitted module under `root` and build its hook (digest re-checked).
 
+        A read's hook is built to answer it: no worker action and no writes.
+
         `max_message_bytes` bounds each protocol message, the `start` carrying the call
         included."""
         if not self.hooks:
@@ -109,12 +125,13 @@ class BundleCapabilities:
         for operation, (content, sha256) in self.hooks.items():
             path = root / "hooks" / f"{operation}.mjs"
             path.write_bytes(content)
-            built[operation] = node_hook(
+            hook = node_hook(
                 path,
                 sha256,
                 allow_ungated_network=allow_ungated_network,
                 max_message_bytes=max_message_bytes,
             )
+            built[operation] = read_hook(hook) if operation in self.reads else hook
         return built
 
     def resources(self) -> list[str]:

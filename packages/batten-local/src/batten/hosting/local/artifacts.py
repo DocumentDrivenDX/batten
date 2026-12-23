@@ -24,7 +24,11 @@ def prepare_release(raw: bytes):
     files = _archive_contents(BytesIO(raw))
     artifact, command, title, extras, grants = _prepared(files)
     if extras.hooks or extras.settings:
-        carried = [*(f"hooks/{name}.mjs" for name in extras.hooks), *extras.settings]
+        carried = [
+            *(f"hooks/{name}.mjs" for name in extras.hooks),
+            *extras.settings,
+            *(["reads"] if extras.reads else []),
+        ]
         raise ValueError(
             "this host does not admit hook modules or capability settings from a bundle yet: "
             + ", ".join(sorted(carried))
