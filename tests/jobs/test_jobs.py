@@ -423,3 +423,63 @@ async def test_supervisor_recover_fails_orphaned_runs_without_rerunning_them():
     assert runner.ran == []
     record = await run.record()
     assert (record.state, record.code) == ("failed", "interrupted")
+
+
+async def test_schedule_dispatch_is_bound_to_schedule_function_on_id_collision():
+    clock = Clock()
+    job_specs = [
+        JobSpec("nightly", "run-job", max_concurrency=1),
+        JobSpec("cleanup", "run-other"),
+    ]
+    schedule_specs = [
+        ScheduleSpec("nightly", "nightly", "*/10 * * * *", "UTC"),
+        ScheduleSpec("hourly", "cleanup", "*/10 * * * *", "UTC"),
+    ]
+    jobs, store = client(job_specs, schedule_specs, clock=clock)
+    seen = []
+
+    class Trace:
+        async def run(self, spec, inputs, record):
+            seen.append((spec.function, record.origin, record.schedule))
+            return None
+
+    supervisor = Supervisor(store, Trace(), job_specs, schedule_specs, clock=clock)
+    await supervisor.tick()  # arms at 12:00
+    clock.advance(minutes=10, seconds=5)
+    await supervisor.tick()
+    await supervisor.drain()
+    assert set(seen) == {
+        ("nightly", "schedule", "nightly"),
+        ("cleanup", "schedule", "hourly"),
+    }
+    assert await jobs.job("nightly").runs() == [] == await jobs.job("cleanup").runs()
+    history = await jobs.schedule("nightly").history()
+    assert [(r.origin, r.schedule) for r in history] == [("schedule", "nightly")]
+
+    seen.clear()
+    await jobs.job("nightly").start({}, run_key="api-1")
+    await supervisor.tick()
+    await supervisor.drain()
+    assert seen == [("run-job", "api", None)]
+
+    seen.clear()
+    colliding = JobSpec("nightly", "run-job")
+    inserted = {}
+    for key, sched in (("legacy-declared", "nightly"), ("legacy-missing", "missing")):
+        inserted[sched], _ = await store.insert_run(
+            colliding,
+            key,
+            {},
+            origin="schedule",
+            schedule=sched,
+            started_by=None,
+            now=clock(),
+        )
+    await supervisor.tick()
+    await supervisor.drain()
+    assert seen == [("nightly", "schedule", "nightly")]
+    failed = await store.get("nightly", inserted["missing"].run_id)
+    assert failed is not None and (failed.state, failed.code) == (
+        "failed",
+        "unknown_job",
+    )

@@ -5,6 +5,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from batten.umf_postgres.hosted_tables import host_material
+from batten.umf_postgres.signing import decode
+
 from ._credentials import CEILING_SECONDS
 from ._deployment import Deployment, load
 from ._stores import ledger_key, needs_key
@@ -34,6 +37,34 @@ def key_from_environment(deployment: Deployment) -> bytes | None:
     if not needs_key(deployment):
         return None
     return ledger_key(os.environ["BATTEN_LEDGER_KEY"])
+
+
+def material_from_environment(deployment: Deployment) -> bytes | None:
+    """The cursor and outcome secrets, read only when the host serves UMF tables. Every
+    instance needs the same value."""
+    if not deployment.data.tables:
+        return None
+    return host_material(os.environ["BATTEN_HOST_MATERIAL"])
+
+
+def identity_key_from_environment(deployment: Deployment) -> str | None:
+    """The host's identity key (`BATTEN_IDENTITY_KEY`, from an App secret resource), read only
+    when the deployment declares a shared table installation. Set without that declaration, or
+    missing with it, the start is refused. No refusal carries the value."""
+    try:
+        raw: str | None = os.environ["BATTEN_IDENTITY_KEY"]
+    except KeyError:
+        raw = None
+    if not deployment.data.shared:
+        if raw is not None:
+            raise ValueError(
+                "BATTEN_IDENTITY_KEY is set but the deployment declares no shared installation"
+            )
+        return None
+    if not raw:
+        raise ValueError("BATTEN_IDENTITY_KEY required for a shared table installation")
+    decode(raw)
+    return raw
 
 
 def authors_from_environment() -> tuple[str, ...]:

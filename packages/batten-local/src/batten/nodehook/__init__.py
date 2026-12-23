@@ -6,6 +6,7 @@ stdout. The module reaches egress, storage and jobs only through the host, which
 each request to the context a Python hook would be given."""
 
 from ._hook import NodeHook, NodeRun, node_hook
+from ._node import locate
 from ._wire import PROTOCOL
 
-__all__ = ["PROTOCOL", "NodeHook", "NodeRun", "node_hook"]
+__all__ = ["PROTOCOL", "NodeHook", "NodeRun", "locate", "node_hook"]

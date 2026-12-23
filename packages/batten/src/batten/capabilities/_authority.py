@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol, cast
 
 from batten.contracts import Actor, ExecutionScope
 from batten.secrets import SecretsError
-from batten.storage import Requirement, StorageError
+from batten.storage import Requirement, StorageError, in_assigned_namespace
 
 
 class ScopeGate(Protocol):
@@ -92,6 +93,9 @@ class NoSource:
         return None
 
 
+_SECRET_PURPOSE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+
+
 class SecretsAuthority:
     def __init__(self, gate: ScopeGate, scope: ExecutionScope, capture: Capture):
         self._gate, self._scope, self._capture = gate, scope, capture
@@ -107,9 +111,14 @@ class SecretsAuthority:
 
     async def observe(self, purpose: str, outcome: str) -> None:
         scope = self._scope
+        label = purpose if _SECRET_PURPOSE.fullmatch(purpose) else "-"
         await self._capture.capture(
-            scope.principal, f"secret:{purpose}", scope.request_id, outcome, False
+            scope.principal, f"secret:{label}", scope.request_id, outcome, False
         )
+
+
+_EGRESS_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
+_EGRESS_MUTATIONS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 class EgressAudit:
@@ -117,15 +126,23 @@ class EgressAudit:
         self._scope, self._capture = scope, capture
 
     async def observe(
-        self, connection: str, method: str, status: int | str, duration_ms: int
+        self,
+        connection: str,
+        method: str,
+        status: int | str,
+        duration_ms: int,
+        *,
+        host: str | None = None,
     ) -> None:
         scope = self._scope
+        verb = method if method in _EGRESS_METHODS else "-"
+        outcome = f"{verb} {status}" if host is None else f"{verb} {status} host={host}"
         await self._capture.capture(
             scope.principal,
             f"egress:{connection}",
             scope.request_id,
-            f"{method} {status}",
-            method != "GET",
+            outcome,
+            verb in _EGRESS_MUTATIONS,
         )
 
 
@@ -138,7 +155,8 @@ class StorageAuthority:
 
     A call must be inside the application's declaration (operation and features), the
     scope's lease must be live and the ledger must still allow `storage:{op}:{resource}`;
-    all of that is decided before the provider touches anything. Audit carries the
+    a key in the host-assigned namespace needs an `assigned` authority, which reaches nothing
+    else; all of that is decided before the provider touches anything. Audit carries the
     resource, operation, outcome and counts, never keys, versions, upload ids or digests."""
 
     def __init__(
@@ -148,7 +166,9 @@ class StorageAuthority:
         capture: Capture,
         requirement: Requirement,
         revision: str,
+        assigned: bool = False,
     ) -> None:
+        self._assigned = assigned
         self._gate, self._scope, self._capture = gate, scope, capture
         self._requirement = requirement
         self._resource = requirement.resource
@@ -182,6 +202,7 @@ class StorageAuthority:
         if (
             operation not in requirement.operations
             or not features <= requirement.features
+            or in_assigned_namespace(key) is not self._assigned
             or not self._gate.scope_active(self._scope)
         ):
             raise StorageError("denied")

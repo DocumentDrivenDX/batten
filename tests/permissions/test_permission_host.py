@@ -381,9 +381,83 @@ async def test_jobs_follow_the_run_as_grant_for_starts_and_schedule_firings(
         permissions=PermissionBindingConfig(ledger, "review-queue", "r1", grants),
     )
     schedule = caps.schedule_specs[0]
+    nightly = caps.context(scope()).jobs().schedule("nightly")
     assert await caps.permissions.job_access(schedule)
+    await nightly.pause()
+    await nightly.resume()
+    await nightly.history()
     await _revoke(ledger, requests, "jobs/run-as/sync-all")
     assert not await caps.permissions.job_access(schedule)
+    for call in (
+        lambda: caps.context(scope()).jobs().job("sync").start({}, run_key="k"),
+        nightly.pause,
+        nightly.resume,
+        nightly.history,
+    ):
+        with pytest.raises(JobsError) as denied:
+            await call()
+        assert denied.value.code == "permission_denied"
+
+
+async def _colliding_jobs_host(root: Path):
+    root.mkdir()
+    settings = {
+        "jobs": [{"id": "nightly", "function": "run-job"}],
+        "schedules": [
+            {
+                "id": "nightly",
+                "function": "run-schedule",
+                "when": "0 2 * * *",
+                "timezone": "UTC",
+            }
+        ],
+    }
+    ledger = Ledger(
+        SqliteEventStore(root / "p.db"), Policy(), lambda: datetime.now(UTC)
+    )
+    requests = await ledger.submit(
+        "review-queue", "r1", SHA, permission_drafts(settings), requested_by="author"
+    )
+    standing = Approver("ops", frozenset({"operator", "standing-owner"}))
+    for request in requests:
+        await ledger.decide(
+            request.id,
+            "approve",
+            standing,
+            decision_id=f"j-{request.id}",
+            expected_version=1,
+        )
+    grants = await ledger.grants("review-queue", "r1")
+    caps = HostCapabilities(
+        Gate(),
+        Capture(),
+        settings,
+        jobs=JobsBindingConfig(StoreBackend(SqliteStore(root / "j.db"))),
+        permissions=PermissionBindingConfig(ledger, "review-queue", "r1", grants),
+    )
+    return ledger, requests, caps
+
+
+async def test_jobs_and_schedules_with_the_same_id_follow_their_own_grants(
+    tmp_path: Path,
+):
+    ledger, requests, caps = await _colliding_jobs_host(tmp_path / "job_revoked")
+    await _revoke(ledger, requests, "jobs/run-as/run-job")
     with pytest.raises(JobsError) as denied:
-        await caps.context(scope()).jobs().job("sync").start({}, run_key="k")
+        await caps.context(scope()).jobs().job("nightly").start({}, run_key="k1")
     assert denied.value.code == "permission_denied"
+    nightly = caps.context(scope()).jobs().schedule("nightly")
+    assert await caps.permissions.job_access(caps.schedule_specs[0])
+    await nightly.pause()
+    await nightly.resume()
+    await nightly.history()
+
+    ledger, requests, caps = await _colliding_jobs_host(tmp_path / "schedule_revoked")
+    await _revoke(ledger, requests, "jobs/run-as/run-schedule")
+    assert not await caps.permissions.job_access(caps.schedule_specs[0])
+    nightly = caps.context(scope()).jobs().schedule("nightly")
+    for call in (nightly.pause, nightly.resume, nightly.history):
+        with pytest.raises(JobsError) as denied:
+            await call()
+        assert denied.value.code == "permission_denied"
+    await caps.context(scope()).jobs().job("nightly").start({}, run_key="k2")

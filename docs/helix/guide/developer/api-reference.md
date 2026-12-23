@@ -24,6 +24,15 @@ class Actor:
 ```
 
 
+### `add_attribute`
+
+*function.* Add one host-known attribute to the current call's facts, for the frames captured after it; nothing outside a call.
+
+```python
+def add_attribute(name: str, value: Attribute) -> None
+```
+
+
 ### `ArtifactRef`
 
 *frozen dataclass.* Identifies the application artifact a host serves: an `id` and its `digest`. `Host.admit` compares it for equality.
@@ -74,12 +83,14 @@ class AuditFacts:
     code: str | None = None
     traceparent: tuple[str, str] | None = None
     trace: tuple[str, str] | None = None
+    via: str | None = None
+    client: str | None = None
 ```
 
 
 ### `call_facts`
 
-*function.* The facts of a call: its declared slots read from its inputs, and the caller's `traceparent` ids. A slot without a short scalar value is named in `omitted`.
+*function.* The facts of a call: its declared slots read from its inputs, the caller's `traceparent` ids, and the surface facts (`via`, `client`) already set. A slot without a short scalar value is named in `omitted`.
 
 ```python
 def call_facts(slots: Slots, inputs: object) -> AuditFacts
@@ -146,7 +157,7 @@ class ExecutionScope:
 
 ### `HostConfig`
 
-*frozen dataclass.* The artifact, its declared operations, `max_concurrency` and `timeout_seconds` (both must be positive; the host refuses otherwise) and optional `selected_capabilities` pins, which are copied into a read-only mapping. `max_operation_seconds` is the ceiling for an operation that declares its own limit; it cannot be below `timeout_seconds`, which is the ceiling when it is unset.
+*frozen dataclass.* The artifact, its declared operations, `max_concurrency` and `timeout_seconds` (both must be positive; the host refuses otherwise) and optional `selected_capabilities` pins, which are copied into a read-only mapping. `max_operation_seconds` is the ceiling for an operation that declares its own limit; it cannot be below `timeout_seconds`, which is the ceiling when it is unset. `max_job_seconds` is the same for a scope of the application's own batch actor, which must ask for it with `deadline_monotonic`.
 
 ```python
 class HostConfig:
@@ -156,6 +167,7 @@ class HostConfig:
     timeout_seconds: float
     selected_capabilities: Mapping[str, str] = field(default_factory=lambda: dict[str, str]())
     max_operation_seconds: float | None = None
+    max_job_seconds: float | None = None
 ```
 
 
@@ -170,6 +182,7 @@ class HostServices:
     execution: Execution
     ownership: str = 'borrowed'
     monotonic: Callable[[], float] = field(default=time.monotonic, repr=False)
+    presence: PresenceVerifier | None = None
 ```
 
 
@@ -180,6 +193,24 @@ class HostServices:
 ```python
 class Identity(Protocol):
     async def check(self, actor: Actor, operation: str) -> bool
+```
+
+
+### `INVITED_PERSON`
+
+*constant.* The prefix of the permanent id the host makes for a person admitted by invitation, followed by 32 random hex digits. No platform id has it, so the two kinds never collide (SD-034, SD-035).
+
+```python
+INVITED_PERSON = 'invited:'
+```
+
+
+### `LOCAL_PERSON`
+
+*constant.* The prefix of the permanent id the local host mints for a development identity on a shared table installation, followed by 32 random hex digits, kept in the data directory. Only the local host signs it; a Databricks host refuses it (SD-035 3.8).
+
+```python
+LOCAL_PERSON = 'local:'
 ```
 
 
@@ -196,7 +227,7 @@ class Observations(Protocol):
 
 ### `Operation`
 
-*frozen dataclass.* A declared operation: its `id`, whether it is a `mutation`, the selection kinds it accepts, its audit `attributes` (at most 8 `(slot, input field)` pairs copied to every audit frame of a call) and, optionally, how long one call may take (`timeout_seconds`, capped by `HostConfig.max_operation_seconds`).
+*frozen dataclass.* A declared operation: its `id`, whether it is a `mutation`, the selection kinds it accepts, its audit `attributes` (at most 8 `(slot, input field)` pairs copied to every audit frame of a call) and, optionally, how long one call may take (`timeout_seconds`, capped by `HostConfig.max_operation_seconds`) and the `resource` the caller must be entitled to, which rules out selection kinds.
 
 ```python
 class Operation:
@@ -205,6 +236,8 @@ class Operation:
     selection_kinds: tuple[str, ...] = ()
     attributes: tuple[tuple[str, str], ...] = ()
     timeout_seconds: float | None = None
+    resource: Resource | None = None
+    person_only: bool = False
 ```
 
 
@@ -223,6 +256,7 @@ class OperationCall:
     confirmation: str | None = None
     issued_at: str | None = None
     cursor: str | None = None
+    presence: Mapping[str, object] | None = field(default=None, repr=False)
     def snapshot(self) -> OperationCall
 ```
 
@@ -269,6 +303,16 @@ class PreparedSelectedExecution(RequestScopedSelectedExecution, Protocol):
 ```
 
 
+### `PresenceVerifier`
+
+*protocol.* Admits a call to a person-only operation (CONTRACT-037): `verify(call)` answers `None`, or the refusal code the gate returns as `denied`. `batten.presence.Presence` is the WebAuthn one.
+
+```python
+class PresenceVerifier(Protocol):
+    async def verify(self, call: OperationCall) -> str | None
+```
+
+
 ### `recorded`
 
 *function.* Runs a capability call under the host's required audit: permission, a `started` frame, the call, then how it ended. Without the first frame the call does not run.
@@ -286,6 +330,27 @@ async def recorded(authority: EffectAuthority | None, operation: str, mutation: 
 class RequestScopedSelectedExecution(SelectedExecution, Protocol):
     def capabilities(self) -> Mapping[str, str]
     def open_request(self, scope: ExecutionScope) -> AbstractAsyncContextManager[None]
+```
+
+
+### `Resource`
+
+*frozen dataclass.* The resource an operation acts on: its `kind`, the `input` field that holds the id, and the `action` the caller must be entitled to (CONTRACT-035).
+
+```python
+class Resource:
+    kind: str
+    input: str
+    action: str
+```
+
+
+### `resource_id`
+
+*function.* The id a call's inputs hold for a `Resource`, as text or GraphQL's `{"string": ...}`; `None` when it is missing.
+
+```python
+def resource_id(resource: Resource, inputs: object) -> str | None
 ```
 
 
@@ -360,6 +425,35 @@ class ShutdownReport:
 ```
 
 
+### `StandingIdentity`
+
+*protocol, runtime checkable.* An `Identity` that can also say whether it still admits a person at all, whatever they ask for. The agent policy asks it through `Host.still_admitted` at every gate, so a running turn or a followed stream ends when the person loses access. The local host's identity service has it. One without it is asked at each call only.
+
+```python
+class StandingIdentity(Identity, Protocol):
+    async def still_admitted(self, actor: Actor) -> bool
+```
+
+
+### `surfaced`
+
+*function.* Context manager that marks every call made inside as having come through a surface (`mcp`, `tether`), with an MCP client's declared name when it is short printable text; frames then carry `via` and `client`.
+
+```python
+@contextmanager
+def surfaced(via: str, client: str | None=None) -> Generator[None]
+```
+
+
+### `WORKSPACE_PERSON`
+
+*constant.* The prefix of a workspace person's permanent id, followed by their workspace user id. The one place it is defined (SD-035).
+
+```python
+WORKSPACE_PERSON = 'workspace-user:'
+```
+
+
 ## `batten.runtime`
 
 
@@ -368,7 +462,7 @@ class ShutdownReport:
 *function.* Builds a `Host` from a `HostConfig` and `HostServices`. It is the same as calling `Host(config, services)`.
 
 ```python
-def create_host(config: HostConfig, services: HostServices) -> Host
+def create_host(config: HostConfig, services: HostServices, entitlements: EntitlementSource | None=None) -> Host
 ```
 
 
@@ -378,7 +472,7 @@ def create_host(config: HostConfig, services: HostServices) -> Host
 
 ```python
 class Host:
-    def __init__(self, config: HostConfig, services: HostServices)
+    def __init__(self, config: HostConfig, services: HostServices, entitlements: EntitlementSource | None=None)
 ```
 
 
@@ -409,9 +503,18 @@ async def readiness(self) -> str
 ```
 
 
+#### `Host.still_admitted`
+
+Whether the host's identity service still admits the person, for work that outlives a request. True for a batch actor, and for a service that has no such answer (`StandingIdentity`).
+
+```python
+async def still_admitted(self, actor: Actor) -> bool
+```
+
+
 #### `Host.open_scope`
 
-Issues an `ExecutionScope` for an actor and request id. Raises `RuntimeError` when the host is not running and admitted, or when `max_concurrency` scopes are open, and `ValueError` for an empty request id or an unusable deadline. The deadline is the configured timeout from now (the limit of `operation` when it is named), or an earlier one passed in.
+Issues an `ExecutionScope` for an actor and request id. Raises `RuntimeError` when the host is not running and admitted, or when `max_concurrency` scopes are open, and `ValueError` for an empty request id or an unusable deadline. The deadline is the configured timeout from now (the limit of `operation` when it is named), or an earlier one passed in. A batch actor may pass a later one, up to `HostConfig.max_job_seconds`.
 
 ```python
 async def open_scope(self, actor: Actor, request_id: str, *, deadline_monotonic: float | None=None, api_digest: str | None=None, consistency: str | None=None, operation: str | None=None) -> ExecutionScope
@@ -470,4 +573,13 @@ Cancels running calls, waits up to the configured timeout, closes scope resource
 
 ```python
 async def aclose(self) -> ShutdownReport
+```
+
+
+### `job_limit`
+
+*function.* How many seconds one run of an operation may take as a job: the smaller of what the operation and the job declare, under `HostConfig.max_job_seconds`. Raises `ValueError`, naming the operation, for a declaration above that ceiling; without a ceiling it is at most an ordinary call's limit.
+
+```python
+def job_limit(config: HostConfig, function: str, timeout_ms: int | None=None) -> float
 ```
