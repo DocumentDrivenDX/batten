@@ -1,9 +1,3 @@
-"""The MCP tool catalog (CONTRACT-039): declared operations offered to outside agents.
-
-A catalog is declared apart from any agent workflow. Each entry has the shape of an agent's
-tool entry (CONTRACT-032), so one operation is described the same way on both surfaces.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
@@ -28,8 +22,6 @@ ENTRY_KEYS = frozenset({
 
 
 class CatalogError(Exception):
-    """`invalid_catalog`; `detail` names a key, never a value."""
-
     def __init__(self, detail: str) -> None:
         super().__init__("invalid_catalog")
         self.code, self.detail = "invalid_catalog", detail
@@ -37,9 +29,6 @@ class CatalogError(Exception):
 
 @dataclass(frozen=True)
 class McpTool:
-    """One catalog entry. `destructive` and `idempotent` are the author's hints for a tool
-    whose operation changes data; a read-only tool carries neither."""
-
     entry: ToolEntry
     title: str | None = None
     destructive: bool | None = None
@@ -87,7 +76,6 @@ def _entry(item: object) -> McpTool:
 
 
 def parse_catalog(settings: object) -> ToolCatalog:
-    """Validate the `batten.mcp/1` settings object, `{"tools": [...], "instructions"?}`."""
     if not isinstance(settings, Mapping) or not set(settings) <= CATALOG_KEYS:
         raise CatalogError("settings")
     items = settings.get("tools")
@@ -106,8 +94,6 @@ def parse_catalog(settings: object) -> ToolCatalog:
 
 
 def check_catalog(catalog: ToolCatalog, operations: Collection[Operation]) -> None:
-    """Admission: every tool names a declared operation that is not person-only, and only a
-    tool whose operation changes data carries the change hints."""
     by_id = {op.id: op for op in operations}
     for tool in catalog.tools:
         operation = by_id.get(tool.entry.operation)
