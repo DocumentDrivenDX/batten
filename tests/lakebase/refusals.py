@@ -1,5 +1,3 @@
-"""What a host or command says when it cannot log in, and what it must never say."""
-
 from __future__ import annotations
 
 from types import SimpleNamespace

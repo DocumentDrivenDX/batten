@@ -1,6 +1,3 @@
-"""What the tests of Databricks jobs share: a fabricated service principal, a release's jobs
-and a fake of the workspace's Jobs API."""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -15,8 +12,6 @@ PREFIX = "batten-example"
 
 
 class JobsApi:
-    """Shaped like `WorkspaceClient().jobs`, holding the release's jobs."""
-
     def __init__(self, declared: Sequence[dict[str, Any]]) -> None:
         self.started: list[tuple[int, dict[str, str]]] = []
         names = [f"{PREFIX}.job.{spec['id']}" for spec in declared]
@@ -37,8 +32,6 @@ class JobsApi:
 
 
 def with_jobs(*functions: str) -> dict[str, Any]:
-    """For `table_deployment`: a roster with the service principal, as a worker, and one job
-    for each function."""
     people: dict[str, Any] = roster()
     people["identityBindings"].append({
         "principal": SP,

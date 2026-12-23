@@ -1,8 +1,4 @@
-"""A fabricated UMF model whose records are guarded by `related` and `via` row rules.
-
-`Access` is the batch-written access record of CONTRACT-035 rule 6: one row per document and
-native person role that may read it. A document is readable through a `related` rule on that
-record, a note through a `via` rule on its document."""
+"""The batch-written `Access` record of CONTRACT-035 rule 6."""
 
 from __future__ import annotations
 
@@ -179,7 +175,6 @@ def commands() -> list[dict[str, object]]:
             },
             write=True,
         ),
-        # The application runs these two as its batch actor; the policy denies people both.
         command(
             "grant_access",
             KEYS["Access"],
@@ -211,7 +206,6 @@ def commands() -> list[dict[str, object]]:
 def model(
     document_rule: dict[str, object] = READABLE, *, detail: str = "string"
 ) -> dict[str, Any]:
-    """`detail="json"` stores the document's detail as `jsonb`."""
     fields = [
         {
             "id": name,
