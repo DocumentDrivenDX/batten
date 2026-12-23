@@ -72,7 +72,7 @@ They are never a release, so validating at admission would not see them.
 
 ## 3. What UMF offers today
 
-Read from UMF 0.10.21, the version Batten pins, and tried against the studio's fabricated
+Read from UMF 0.10.24, the version Batten pins, and tried against the studio's fabricated
 timesheets example (a 561 KB app definition):
 
 - **Python has the same registry API as JavaScript.** `umf-core` ships
@@ -187,7 +187,7 @@ Three sources, fixed when the host starts:
 
 | Source | Packages | Semantics | Admitted by |
 | --- | --- | --- | --- |
-| UMF core | The core schema of the installed `umf-core` | UMF's | Batten's pin (`umf-core==0.10.21` today) |
+| UMF core | The core schema of the installed `umf-core` | UMF's | Batten's pin (`umf-core==0.10.24` today) |
 | Bundled | Packages the host offers by id and version: `umf.actions` 0.1.0 first. Batten's own `batten.application`, `batten.host` and `batten.environment` 0.1.0 (CONTRACT-014) are a candidate | UMF's (actions), structural (Batten's) | The release names them; the host refuses one it doesn't offer |
 | Release | JSON extension packages the app carries, such as the studio's `umf.app`, `umf.ux`, `umf.connect` | Left to the caller (§5) | The operator, by digest |
 
@@ -359,7 +359,7 @@ Each slice is small, ordered, and tested on fabricated documents and packages on
    slice 1 without `umf.actions`. A host that has only the package's structure to check says so,
    with `SEMANTICS_UNCHECKED`. If UMF has not shipped the function when the first consumer needs
    it, the owner decides whether to call `CodegenEngine` from one module until it does.
-5. **The host's UMF can differ from the author's** (0.10.21 here, 0.10.10 in the studio's Node
+5. **The host's UMF can differ from the author's** (0.10.24 here, 0.10.10 in the studio's Node
    SDK). **Is reporting `umf.version` enough, or should a release pin it?** Recommended: report it.
    A pin would make every host upgrade refuse releases that still validate.
 6. **Should the host offer `batten.application`, `batten.host` and `batten.environment` as bundled
