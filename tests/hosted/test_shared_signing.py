@@ -223,4 +223,4 @@ def test_a_per_person_installation_refuses_a_key(
             asyncio.run(tables.open())
 
 
-__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
+__all__ = ["lakebase_fake"]
