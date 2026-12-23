@@ -34,7 +34,9 @@ class Provider:
 
     admitted: list[str]
 
-    def __init__(self, data: Path, *_: object) -> None:
+    def __init__(
+        self, data: Path, *_: object, allow_ungated_network: bool = False
+    ) -> None:
         self.data = data
 
     async def initialize(self, *, ddl: tuple[str, ...]) -> None:
@@ -72,6 +74,7 @@ def namespace(**given: Any) -> argparse.Namespace:
         port=8999,
         init=False,
         readmit=False,
+        shared=False,
         profile=None,
         operation=None,
         actor=None,
@@ -79,6 +82,7 @@ def namespace(**given: Any) -> argparse.Namespace:
         key=None,
         phase="invoke",
         allow_ungated_network=UNGATED,
+        max_request_bytes=None,
         prepared=None,
         prepared_sha256=None,
         postgres_install=None,
@@ -191,6 +195,7 @@ async def test_the_http_route_is_scoped_exactly_when_the_app_has_hooks(
     release = extras() if hooked else BundleCapabilities({}, {})
     assert await start(tmp_path, namespace(init=True), release) == 0
     assert seen[0]["scoped"] is hooked
+    assert seen[0]["max_body_bytes"] == 16_384
 
 
 @needs_node
@@ -212,7 +217,12 @@ async def test_operation_runs_one_hooked_call_in_a_scope_of_its_own(
 
 
 @pytest.mark.parametrize(
-    "option", [{"profile": [Path("p.json")]}, {"allow_ungated_network": True}]
+    "option",
+    [
+        {"profile": [Path("p.json")]},
+        {"allow_ungated_network": True},
+        {"max_request_bytes": 65_536},
+    ],
 )
 async def test_worker_only_options_are_refused_on_a_plain_bundle(
     tmp_path: Path, option: dict[str, Any]

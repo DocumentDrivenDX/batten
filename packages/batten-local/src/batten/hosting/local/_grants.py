@@ -8,7 +8,8 @@ from typing import Any
 
 LOG = logging.getLogger("batten.hosting")
 
-# Roles that may call an action. None: a policy, which only the worker can evaluate.
+# Roles that may call an action. None: the host does not narrow it by role, because something
+# behind it decides: a policy in the worker, or UMF's row rules under an application's own code.
 Grants = dict[str, frozenset[str] | None]
 
 
@@ -40,6 +41,19 @@ def _roles(authorization: object) -> frozenset[str] | None:
     ):
         raise ValueError("invalid action authorization")
     return frozenset(roles)
+
+
+def named_roles(roles: object) -> frozenset[str]:
+    """The roles an application's own operation names. An empty list allows nobody."""
+    return _roles({"kind": "roles", "roles": roles}) or frozenset()
+
+
+def role_grant(authorization: object) -> frozenset[str]:
+    """The roles a table operation declares. A policy needs a worker, and tables have none."""
+    roles = _roles(authorization)
+    if not roles:
+        raise ValueError("a table operation's authorization must name roles")
+    return roles
 
 
 def may_call(
@@ -80,4 +94,12 @@ def warn_refused(operations: Sequence[str], grants: Mapping[str, object]) -> Non
         LOG.warning("%s", notice)
 
 
-__all__ = ["Grants", "action_grants", "may_call", "refusal_notice", "warn_refused"]
+__all__ = [
+    "Grants",
+    "action_grants",
+    "may_call",
+    "named_roles",
+    "refusal_notice",
+    "role_grant",
+    "warn_refused",
+]

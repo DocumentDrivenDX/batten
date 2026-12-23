@@ -9,10 +9,9 @@ import tomllib
 from pathlib import Path
 
 PACKAGES = ("batten-storage", "batten", "batten-local")
-FIND_LINKS = "https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2"
 # The same commits the CI check job checks out. Do not move them here alone.
 LINTEL_COMMIT = "b4af3474e2f8c89bc4892d6587366a3fb013fefe"
-UMF_COMMIT = "63a45f6d9fe5847a0f9fe575ce28a87b1619e71a"
+UMF_COMMIT = "8d71759f3148075f436ba7f70ac97e2c019ea4f1"
 
 
 def run(args: list[str], cwd: Path) -> None:
@@ -175,8 +174,6 @@ def install(
             str(pins),
             "--find-links",
             str(wheels),
-            "--find-links",
-            FIND_LINKS,
             *reinstall,
             *requirements,
             *extra,
@@ -210,7 +207,7 @@ def main() -> None:
         lintel_wheel, executor_wheel = qualified(root, wheels)
         adapter = build(root, root / "packages/batten-lintel", wheels)
         pinned = (lintel_wheel, executor_wheel, adapter)
-        extra = ("novirhyza-batten-local[lintel]==0.1.0a3",)
+        extra = ("novirhyza-batten-local[lintel]==0.1.0a5",)
     install(root, cache / "approval-runtime", wheels, pins, [*host, app], pinned, extra)
     install(root, cache / "prepared-runtime", wheels, pins, host)
 

@@ -18,7 +18,7 @@ from agent_support import (
     desk_host,
 )
 from batten.agent import AgentError, check_agents, parse_agents
-from batten.contracts import Actor, OperationOutcome
+from batten.contracts import Actor, OperationCall, OperationOutcome, audit_facts
 from batten.tether import (
     OperationTool,
     OutcomeUncertain,
@@ -188,6 +188,33 @@ async def test_a_tool_without_a_host_actor_never_invokes() -> None:
     args = tools["list"].input_model.model_validate({})
     assert await tools["list"].run(context, args) == "denied: unauthenticated"
     assert desk.calls == []
+
+
+class ObservedDesk(Desk):
+    """Keeps the surface the audit facts name while each call runs."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.surfaces: list[str | None] = []
+
+    async def invoke(self, call: OperationCall) -> OperationOutcome:
+        facts = audit_facts()
+        self.surfaces.append(facts.via if facts else None)
+        return await super().invoke(call)
+
+
+async def test_a_tool_call_is_marked_as_coming_through_tether() -> None:
+    desk = ObservedDesk()
+    tools = {t.name: t for t in await tools_for(desk, Frames())}
+    context = ToolContext(
+        actor=tether_actor(Actor("alex", "cookie")),
+        invocation_id="i",
+        capabilities={SessionRef: SessionRef("s")},
+        retrieve=retrieve,
+    )
+    await tools["list"].run(context, tools["list"].input_model.model_validate({}))
+    assert desk.surfaces == ["tether"]
+    assert audit_facts() is None
 
 
 def test_keys_are_uuid_hex_and_deterministic() -> None:

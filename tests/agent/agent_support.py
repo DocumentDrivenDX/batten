@@ -7,10 +7,11 @@ The native tests run the real desk on PostgreSQL.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
@@ -303,6 +304,15 @@ async def client_host(
             await host.aclose()
 
 
+async def unhurried(work: Awaitable[object]) -> None:
+    """Finish `work` however often the caller is cancelled, as a shielded write does. Tether
+    cancels a model call more than once."""
+    task = asyncio.ensure_future(work)
+    while not task.done():
+        with suppress(asyncio.CancelledError):
+            await asyncio.shield(task)
+
+
 def binding() -> AgentBindingConfig:
     client_limits, model_limits = limits()
     context = fabricated_model_context()
@@ -333,15 +343,17 @@ async def agent_runtime(
     storage: ProvidedStorage | None = None,
     cap: int = 1024,
     attributes: Attributes | None = None,
+    config: AgentBindingConfig | None = None,
+    operations: Sequence[Operation] = OPERATIONS,
 ) -> AsyncGenerator[AgentRuntime]:
-    config = binding()
+    config = config or binding()
     if storage is not None:
         config = replace(config, storage=storage)
     aliases = [AliasSpec("assistant", max_output_tokens=cap)]
     runtime = await AgentRuntime.open(
         host=host,
         application=ARTIFACT.id,
-        operations=OPERATIONS,
+        operations=operations,
         settings=settings,
         model=ModelBindingConfig({
             "assistant": AliasBinding(

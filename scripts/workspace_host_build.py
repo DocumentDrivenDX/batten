@@ -14,9 +14,7 @@ from pathlib import Path
 from workspace_host_names import COMPONENTS, SCHEMA, HostNames, app_info, workspace
 from workspace_stores import ROOT, databricks
 
-FIND_LINKS = "https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2"
-
-LOCAL_VERSION = "0.1.0a3"
+LOCAL_VERSION = "0.1.0a5"
 
 PINNED = (
     "umf-core",
@@ -140,8 +138,7 @@ def build_wheels(root: Path) -> tuple[Path, str, list[str]]:
     stamp = f"{LOCAL_VERSION}.post{int(time.time())}"
     for built in sorted(wheels.glob("*.whl")):
         restamp(built, stamp)
-    lines = [f"--find-links {FIND_LINKS}"]
-    lines += [f"./wheels/{w.name}" for w in sorted(wheels.glob("*.whl"))]
+    lines = [f"./wheels/{w.name}" for w in sorted(wheels.glob("*.whl"))]
     lines += ["psycopg[binary]==" + version("psycopg")]
     lines += [f"{n}=={version(n)}" for n in PINNED if n != "psycopg"]
     return wheels, stamp, lines
@@ -266,9 +263,8 @@ def app_folder(
 
 
 def job_folder(root: Path) -> None:
-    """The operator job's files. `pgserver-pg18` is a GitHub release wheel the job cannot
-    resolve, so the job imports `batten-local` from source and a stub where
-    `batten.umf_postgres.local` imports pgserver."""
+    """The operator job's files. The job never starts a local server, so it imports
+    `batten-local` from source and a stub where `batten.umf_postgres.local` imports pgserver."""
     job = root / "job"
     job.mkdir()
     shutil.copy(

@@ -141,6 +141,6 @@ None. Resolved while building:
    `batten.tether.run_cases`, over Tether's testing package: Tether's `ReplayModel` replays a
    fabricated cassette recorded once with Tether's `RecordingModel`, and batten runs each JSON
    Lines case as one turn in a new session of the application's `AgentRuntime`, checking the
-   stop reason, the tools offered and called, and the reply text. Tether's testing package has
+   stop reason, the tools offered, called and refused, and the reply text. Tether's testing package has
    no case runner; batten's adds no model or loop of its own. Cases marked `"model": "live"` are
    listed and skipped.

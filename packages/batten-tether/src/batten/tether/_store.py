@@ -14,11 +14,14 @@ Lakebase's differ from a plain PostgreSQL's because its storage layer makes writ
 from __future__ import annotations
 
 import re
+import selectors
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager
+from time import monotonic
 from typing import TYPE_CHECKING, Any, LiteralString, NoReturn
+from weakref import WeakKeyDictionary
 
-from tether.client import Actor, CommitUnknown, StoreError
+from tether.client import Actor, ClientLimits, CommitUnknown, StoreError
 
 if TYPE_CHECKING:
     from psycopg import AsyncConnection
@@ -42,11 +45,26 @@ GRANTS: tuple[LiteralString, ...] = (
     "REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {schema} FROM PUBLIC",
     "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {schema} TO {role}",
 )
+TURN_ENTRIES = 2_000
+"""What an operator who sets no `max_lookup_entries` gets. A turn of the default `max_steps` with
+one tool call in each step stores about 460 entries, and before Tether 0.4.1 about 1,640;
+Tether's own default is 1,000."""
 MAX_LIFETIME_S = 2_700  # under the one-hour Lakebase token
 MAX_IDLE_S = 300
+CHECK_IDLE_S = 5.0
+"""The server is asked whether a pooled connection is alive, which is a round trip, only when it
+was last taken this long ago. A turn takes one for each of its gates. A server that ends a
+connection sooner is still noticed: see `_heard`."""
 MAX_ROLE_BYTES = 63
 Password = Callable[[], Awaitable[str]]
 FailureCode = Callable[[Exception], str]
+
+
+def turn_entries(limits: ClientLimits | None, default: int = TURN_ENTRIES) -> int:
+    """The operator's `max_lookup_entries`, or `default` when they set none."""
+    if limits is None or "max_lookup_entries" not in limits.model_fields_set:
+        return default
+    return limits.max_lookup_entries
 
 
 def _schema(value: str) -> str:
@@ -111,6 +129,14 @@ def _connection_class(
     return Fresh
 
 
+def _heard(connection: AsyncConnection[Any]) -> bool:
+    """Whether the server sent something, or closed, while nobody used the connection. It asks
+    the local socket only. A peer that vanished without a word is not heard."""
+    with selectors.DefaultSelector() as selector:
+        selector.register(connection.fileno(), selectors.EVENT_READ)
+        return bool(selector.select(0))
+
+
 @asynccontextmanager
 async def _pool(
     conninfo: str, size: int, password: Password | None, attempts: _Attempts
@@ -118,8 +144,15 @@ async def _pool(
     from psycopg import Error
     from psycopg_pool import AsyncConnectionPool
 
+    taken: WeakKeyDictionary[AsyncConnection[Any], float] = WeakKeyDictionary()
+
     async def check(connection: AsyncConnection[Any]) -> None:
+        last, now = taken.get(connection), monotonic()
+        taken[connection] = now
+        recent = last is not None and now - last < CHECK_IDLE_S
         try:
+            if recent and not _heard(connection):
+                return
             await AsyncConnectionPool.check_connection(connection)
         except Error as error:
             attempts.failed(error)
@@ -242,14 +275,22 @@ async def agent_store(
     *,
     schema: str = DEFAULT_SCHEMA,
     limits: StorageLimits | None = None,
+    client_limits: ClientLimits | None = None,
     pool_size: int = 8,
     password: Password | None = None,
     lakebase_endpoint: str | None = None,
     failure_code: FailureCode | None = None,
 ) -> AsyncGenerator[PostgresResources]:
     """Run as the runtime role: open the provisioned store, verifying its revision; it never
-    migrates. Pass `resources.storage` as `AgentBindingConfig.storage`."""
-    from tether.client.postgres import PostgresResources
+    migrates. Pass `resources.storage` as `AgentBindingConfig.storage`, and the same
+    `client_limits` here as there: the store's `page_limit` is raised to what they read.
+    `limits` without `client_limits` are used as they are."""
+    from tether.client.postgres import PostgresResources, StorageLimits
+
+    if limits is None or client_limits is not None:
+        limits = limits or StorageLimits()
+        entries = max(limits.page_limit, turn_entries(client_limits))
+        limits = limits.model_copy(update={"page_limit": entries})
 
     schema, profile = _schema(schema), _profile(lakebase_endpoint)
     attempts = _Attempts(failure_code)

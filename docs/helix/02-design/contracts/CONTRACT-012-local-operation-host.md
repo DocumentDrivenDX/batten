@@ -73,6 +73,10 @@ an OTLP receiver, production telemetry or native attribution beyond observed fac
 
 ### File transfers
 
+**Status:** built on the local host and on the standalone and embedded Databricks hosts, which share
+one route. The Databricks hosts are tested on local PostgreSQL 18 and have not run on a workspace.
+Resumable and ranged transfers are not built.
+
 The host moves file bytes over HTTP without putting them in an operation's JSON.
 [CONTRACT-006](CONTRACT-006-object-storage.md) object storage holds the bytes and owns their
 limits and publication. This section adds only the transport and who may use it.
@@ -86,7 +90,8 @@ therefore decide who gets one. The browser never sends or sees the object key.
 Rules:
 
 1. A token is bound to the person, their session, the application, the issuing operation, the
-   direction and the object. An upload token is also bound to the exact size and media type.
+   direction and the object. It is issued only inside a live scope of a declared operation. On
+   Databricks the session is the forwarded user id, so a token follows the person across browsers. An upload token is also bound to the exact size and media type.
 2. It is valid for 60 seconds by default (at most one hour) and for one attempt. Presenting it
    with a live session spends it, even if the attempt is refused or fails. A transfer that started
    in time may finish after the token expires.
@@ -96,15 +101,25 @@ Rules:
    short lifetime bounds that gap.
 4. The token travels in a request header, never a URL, so it stays out of access logs, history and
    referrers. Both methods need the exact `Origin`.
-5. An upload creates the object and never replaces one. One byte too many or too few stores
+5. An upload creates the object and never replaces one. `upload` writes the key the application
+   chose with the create-only condition, and is refused where the store cannot enforce it.
+   `upload_assigned` works on such a store. The host names the object with 128 random bits and
+   returns that id, not a key. The object is in a namespace that only this route writes: every
+   other storage call with a key or prefix there is refused, and listings leave it out. The write
+   is create-only where the store enforces it. Elsewhere it has no condition, and the property
+   rests on the namespace and on a token that writes once. One byte too many or too few stores
    nothing. The host does not inspect content, so the declared media type is the uploader's claim.
 6. A download is always an attachment with `nosniff` and `no-store`, so stored markup cannot run
    as a page of the application.
-7. Tokens live in the host's memory, with a limit on how many are pending for each person and in
-   total. A restart drops them, and the person repeats the operation. A host with several
-   instances needs sticky routing or a shared store; neither is built.
+7. The number of pending tokens is limited for each person and in total. The local host keeps
+   tokens in memory, and a restart drops them. A Databricks host keeps them in the stores schema
+   (component `transfers`), by their SHA-256. Any instance honours a token once; the limits and
+   the expiry, in database time, hold across instances. Without that component a host that is
+   given `transfers` does not start. If the store cannot answer, the attempt is `unavailable`.
 8. A transfer runs under its issuing operation's time limit and holds one of the host's scopes.
-9. Audit records `transfer:<operation>` once for each attempt: `started`, or the status of a
+9. Audit records `transfer:issue:<operation>` as `started` before a token exists, then as
+   `succeeded` or `unavailable`; without the first frame there is no token. It records
+   `transfer:<operation>` once for each attempt: `started`, or the status of a
    refusal before any byte moves (`denied`, `invalid` for a media type, `unavailable` when no scope
    is free) with its code. After `started`, the storage frames of the same request id say how it ended. No frame
    carries a token, key or filename. If the `transfer` frame cannot be written, nothing moves and
@@ -117,7 +132,7 @@ Rules:
 | Size or media type differs | 400 | `invalid` |
 | No such object | 404 | `not_found` |
 | The object already exists | 409 | `precondition_failed` |
-| No scope or storage capacity, storage or audit failed, or a download timed out | 503 | `unavailable` |
+| No scope or storage capacity; storage, the token store or audit failed; or a download timed out | 503 | `unavailable` |
 | An upload timed out or its publication is unknown | 202 | `uncertain` |
 
 After `uncertain` or a lost response, the application's own operation checks whether the object
@@ -129,7 +144,8 @@ An operation may declare `timeout_seconds`. It replaces the host's default for t
 calls and for the scope opened for them. The operator's `max_operation_seconds` caps it; without
 that setting the host's default is the cap, so an application alone can only ask for less. A scope
 opened with an earlier deadline still wins. A mutation that times out stays `uncertain`. Agent turns
-keep their own limits (CONTRACT-033).
+keep their own limits (CONTRACT-033). A job's run has its own ceiling, `max_job_seconds`
+(CONTRACT-021), which only a batch actor's scope can use.
 
 ### Streamed outcomes (specified, not built)
 
