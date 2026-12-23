@@ -1,6 +1,3 @@
-"""A host that cannot log in as it starts leaves with status 2 and a code, and neither its log
-nor its last line holds the server's own text."""
-
 from __future__ import annotations
 
 from base64 import b64encode

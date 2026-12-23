@@ -1,7 +1,3 @@
-"""The operator adds one person to installed UMF tables (SD-033), and a group admits only the
-people added that way. On a PostgreSQL 18 cluster that imitates Lakebase; fabricated people
-and ids. Nothing here ran on a workspace."""
-
 from __future__ import annotations
 
 import json
@@ -39,7 +35,7 @@ pytestmark = pytest.mark.integration
 
 __all__ = ["cohort", "lakebase_fake"]
 
-INSTALLED = {ANA: PEOPLE[ANA], BEN: PEOPLE[BEN]}  # Cam comes later
+INSTALLED = {ANA: PEOPLE[ANA], BEN: PEOPLE[BEN]}
 CAM_ID = SUBJECTS[CAM].split("@")[0]
 CAM_ROLE = f"approval_u{CAM_ID}"
 ADMITTING = "777"
@@ -70,7 +66,6 @@ def run(place: Place, *statements: str) -> None:
 
 
 def state(place: Place) -> list[Any]:
-    """Everything an add could change."""
     return [
         place.sql("SELECT metadata FROM batten_tables.installation"),
         place.sql(
@@ -107,7 +102,6 @@ async def test_a_person_added_later_reads_and_writes_their_own_rows(
             "role": CAM_ROLE,
             "groups": list(groups),
         }
-        # The running host learns of them when it starts again.
         assert (await submit(client, CAM, "chair")).status_code != 200
     async with running(place.app()) as client:
         assert (await submit(client, CAM, "chair")).status_code == 200
@@ -147,10 +141,10 @@ async def test_the_audit_row_is_written_with_the_role(place: Place) -> None:
         ("cam@example.org", CAM_ID, (), "malformed"),
         (CAM, "3a", (), "malformed"),
         (CAM, CAM_ID, ("auditors",), "unknown_group"),
-        (ANA, "1", (), "collision"),  # installed with the tables
-        ("user:dan@example.org", CAM_ID, (), "collision"),  # the user id is Cam's
-        (CAM, CAM_ID, ("reviewers",), "collision"),  # other groups than the first run
-        (CAM, "4", (), "collision"),  # another user id for an added login
+        (ANA, "1", (), "collision"),
+        ("user:dan@example.org", CAM_ID, (), "collision"),
+        (CAM, CAM_ID, ("reviewers",), "collision"),
+        (CAM, "4", (), "collision"),
     ],
 )
 async def test_unknown_and_colliding_names_are_refused_and_change_nothing(
@@ -192,8 +186,7 @@ async def test_the_runtime_login_cannot_make_roles_or_hand_out_the_person_role(
     ):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             run(place, f"SET ROLE {APP}", statement)
-    # An operator who gave the login such a right gets a refusal, and nothing changes.
-    run(place, f"ALTER ROLE {APP} CREATEROLE")  # roles belong to the whole cluster
+    run(place, f"ALTER ROLE {APP} CREATEROLE")
     try:
         before = state(place)
         with pytest.raises(ValueError, match="runtime_login_too_strong"):
@@ -234,9 +227,6 @@ async def test_an_installation_nobody_was_added_to_serves_as_before(
         assert (await submit(client, ANA, "laptop")).status_code == 200
         assert await listed(client, BEN) == ["laptop"]
     assert place.sql("SELECT to_regclass('batten_tables.people_added')") == [(None,)]
-
-
-# The command, as an operator runs it.
 
 
 def command(
@@ -287,11 +277,7 @@ async def test_the_command_adds_a_roster_person_once(
     assert json.loads(capsys.readouterr().out)["status"] == "unchanged"
 
 
-# Admission by group with UMF tables.
-
-
 def admitting_roster() -> dict[str, object]:
-    """Ana and Ben on the roster; a workspace group admits members. Cam is on no roster."""
     return {
         "identityBindings": [
             {"principal": p, "subject": SUBJECTS[p], "key": f"key-{SUBJECTS[p]}"}
@@ -310,8 +296,6 @@ def token_of(person: str) -> str:
 
 
 class Workspace:
-    """What `Me` says about each token: user id, email and groups."""
-
     def __init__(self) -> None:
         self.groups: dict[str, frozenset[str]] = {CAM: frozenset({ADMITTING})}
 
@@ -372,15 +356,15 @@ async def test_a_group_admits_only_the_people_the_operator_added(
 ) -> None:
     place, workspace = admitting
     async with running(place.app()) as client:
-        assert await ask(client, ANA) == 200  # the roster does not change
-        assert await ask(client, CAM) == 403  # in the group, not added
+        assert await ask(client, ANA) == 200
+        assert await ask(client, CAM) == 403
         add(place.fake, place.database)
-        assert await ask(client, CAM) == 403  # added, before the restart
+        assert await ask(client, CAM) == 403
     assert refused(place) == ["not_added", "not_added"]
     async with running(place.app()) as client:
         assert await ask(client, CAM) == 200
         workspace.groups[CAM] = frozenset()
-        assert await ask(client, DAN, "4") == 403  # in no group either
+        assert await ask(client, DAN, "4") == 403
     admitted = place.sql(
         "SELECT actor FROM batten_store.audit_events WHERE operation = 'identity:admitted'"
     )

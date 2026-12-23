@@ -1,7 +1,3 @@
-"""The Databricks host on a shared table installation (SD-035 3.7): it signs each call with the
-key the installation wrote, records each person's first admission and refuses to start without
-the key, or with a key and no shared installation. Fabricated people; no workspace."""
-
 from __future__ import annotations
 
 import json
@@ -164,7 +160,6 @@ OWN = (
 
 
 def job_deployment(fake: LakebaseFake, name: str, path: Path) -> Any:
-    """A shared deployment whose job `sweep` is a hook that may write through `batch_tables`."""
     jobs = with_jobs("sweep")
     return table_deployment(
         path,
@@ -194,8 +189,6 @@ async def test_a_job_signs_batch_work_and_nobody_else(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """What `batten-databricks job` stages over a shared installation, through `_staged`: no
-    person, batch work signed as the application with the deployment's key."""
     operator = SharedOperator(tmp_path / "operator", monkeypatch, capsys)
     key_file = tmp_path / "identity-key"
     with operator_database(lakebase_fake, monkeypatch) as (name, _):
@@ -256,8 +249,6 @@ async def test_the_job_command_runs_on_the_shared_installation_with_its_key(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """`execute_job`, as `batten-databricks job` calls it: the hook writes through
-    `batch_tables`, signed as the application; without the key the job is refused."""
     operator = SharedOperator(tmp_path / "operator", monkeypatch, capsys)
     key_file = tmp_path / "identity-key"
     with operator_database(lakebase_fake, monkeypatch) as (name, _):
@@ -321,8 +312,6 @@ CAM = "user:cam@example.org"
 
 
 class Workspace:
-    """What `Me` says about each token: Ana on the roster, Cam only in the admitting group."""
-
     def __init__(self) -> None:
         self.people = {ANA: ("1", frozenset[str]()), CAM: ("3", frozenset({GROUP}))}
 

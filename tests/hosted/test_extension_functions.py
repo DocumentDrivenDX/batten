@@ -1,8 +1,3 @@
-"""pgvector and UMF tables in one database. PostgreSQL lets PUBLIC execute an extension's
-functions, and UMF then refuses to install; the stores migration takes that right away when the
-provisioning login owns the functions. On Lakebase the platform owns them, and the operator can
-accept that for one extension by name."""
-
 from __future__ import annotations
 
 import logging
@@ -72,12 +67,10 @@ async def test_tables_install_beside_pgvector_once_its_functions_are_closed(
             assert open_functions(lakebase_fake, name) > 100
             await provision_stores(target, admin, [APP])
             assert open_functions(lakebase_fake, name) == 0
-            # A second stores schema finds them closed and still gets its own grant.
             other = deployment(DataBinding(HOSTED), "batten_other")
             await provision_stores(other, admin, [APP])
             may = "has_function_privilege('batten_other_runtime', 'vector_dims(vector)', 'EXECUTE')"
             assert db.execute(q(f"SELECT {may}")).fetchone() == (True,)
-            # An extension update can add a function that PUBLIC may execute.
             db.execute("GRANT EXECUTE ON FUNCTION vector_dims(vector) TO PUBLIC")
         with pytest.raises(CatalogError, match="external-authority-present"):
             install(lakebase_fake, name)
@@ -119,8 +112,6 @@ async def test_functions_of_another_owner_are_refused_or_reported(
 
 @contextmanager
 def platform_database(fake: LakebaseFake) -> Generator[tuple[str, HostedConnection]]:
-    """A database where another role than the provisioning login owns pgvector's functions,
-    and one event trigger function of the platform is open too, as on Lakebase."""
     with fake.database() as name:
         with psycopg.connect(superuser(fake, name), autocommit=True) as db:
             db.execute("CREATE EXTENSION vector")
@@ -138,7 +129,6 @@ async def test_the_operator_accepts_the_functions_of_one_named_extension(
     target = deployment(DataBinding(HOSTED))
     with platform_database(lakebase_fake) as (name, admin):
         before = open_functions(lakebase_fake, name)
-        # Twice: a later run needs the option again and then changes nothing.
         for _ in range(2):
             await provision_stores(target, admin, [APP], platform_extensions=["vector"])
         assert open_functions(lakebase_fake, name) == before
@@ -158,7 +148,6 @@ async def test_the_operator_accepts_the_functions_of_one_named_extension(
                 found = await store.query(spec, (1.0, 0.0), 5, {}, "ana")
                 assert [match.id for match in found] == ["one"]
         assert "can execute the functions of extension vector" in caplog.text
-        # An extension update can add an open function. It belongs to the extension.
         with psycopg.connect(superuser(lakebase_fake, name), autocommit=True) as db:
             db.execute("CREATE FUNCTION public.added() RETURNS int RETURN 1")
             with pytest.raises(ValueError, match=r"every role: public\.added\(\)"):
@@ -192,7 +181,6 @@ async def test_the_login_closes_the_functions_it_owns_in_a_named_extension(
 async def test_a_run_without_the_option_removes_the_recorded_name(
     lakebase_fake: LakebaseFake, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Only a deployment without UMF tables passes without the option."""
     target = deployment(DataBinding())
     with platform_database(lakebase_fake) as (name, admin):
         hosted = HostedConnection(
@@ -215,8 +203,6 @@ async def test_a_run_without_the_option_removes_the_recorded_name(
 async def test_a_fallback_of_the_named_extension_is_refused(
     lakebase_fake: LakebaseFake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """This PostgreSQL has no `lakebase_vector`, so pgvector plays the fallback of an
-    extension that is not available."""
     monkeypatch.setitem(_extensions.FALLBACK_EXTENSIONS, "absent", "vector")
     needs = [Component("example", (), ("absent",))]
     with lakebase_fake.database() as name:

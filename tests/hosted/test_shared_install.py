@@ -1,7 +1,3 @@
-"""Installing tables on the shared person role (SD-035 3.2), as an operator does with
-`tables-prepare` and `tables-migrate --install`, and changing the signing key. All data is
-fabricated."""
-
 from __future__ import annotations
 
 import json
@@ -49,8 +45,6 @@ NOTE = sql.SQL("{}.note").format(sql.Identifier(SCHEMA))
 
 
 def runtime() -> ModuleType:
-    """What the `umf-migration-runtime` wheel exports, from the `umf-access` modules UMF
-    builds it from."""
     module = ModuleType("umf_migration_runtime")
     for name in (
         "CatalogError",
@@ -65,8 +59,6 @@ def runtime() -> ModuleType:
 
 
 class SharedOperator(Operator):
-    """The operator of `Operator`, with the notebook on the shared profile: no people."""
-
     def __init__(
         self,
         folder: Path,
@@ -108,9 +100,6 @@ class SharedOperator(Operator):
 
 
 class Secrets:
-    """A workspace secret scope that already holds a value and refuses a new one, or takes it
-    and then has the installing session cut (`accepted`), so that the commit fails."""
-
     def __init__(self, accepted: Callable[[], None] | None = None) -> None:
         self.held = {("scope", "key"): "operator's own"}
         self.accepted = accepted
@@ -163,7 +152,6 @@ def operator_database(
 
 
 def session(fake: LakebaseFake, name: str, key_file: Path) -> SyncSession:
-    """The host's part, played here: sign each transaction with the key in the store."""
     credentials = fake.credentials()
 
     @contextmanager
@@ -231,7 +219,6 @@ def test_a_refused_key_leaves_no_installation(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The key goes to both stores or neither, with the installation."""
     operator = SharedOperator(tmp_path, monkeypatch, capsys)
     key_file = tmp_path / "identity-key"
     with operator_database(lakebase_fake, monkeypatch) as (_, admin):

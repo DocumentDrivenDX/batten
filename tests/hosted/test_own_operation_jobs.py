@@ -1,7 +1,3 @@
-"""A job runs an application's own operation as its batch actor, over installed UMF tables
-(SD-012 section 2.3), on a PostgreSQL 18 cluster that imitates Lakebase. Fabricated people,
-principal and Jobs API; nothing here ran on a workspace."""
-
 from __future__ import annotations
 
 import json
@@ -54,7 +50,7 @@ OPERATIONS = (
 MAY_CALL = {
     "admit": ["worker", "reviewer"],
     "notify": ["worker"],
-    "close": ["member"],  # a job function, but not for the jobs' principal
+    "close": ["member"],
     "review": ["worker"],
     "readers": ["member"],
 }
@@ -67,8 +63,6 @@ def access(person: str) -> dict[str, object]:
 
 
 class Desk:
-    """The application's own code. It also tries to use the tables as it may not."""
-
     made: list[Desk] = []
 
     def __init__(self, tables: TablePort, subjects: Mapping[str, str]) -> None:
@@ -97,13 +91,12 @@ class Desk:
 
     async def invoke(self, call: OperationCall) -> OperationOutcome:
         self.calls.append(call)
-        # The caller, and a person whom the code names by itself.
         for actor in (call.actor, Actor(ANA, session=SUBJECTS[ANA])):
             self.answers += [
                 await self.table(actor, "grant_access", access(CAM), "k-1"),
                 await self.table(actor, "list_all_access", {}, None),
             ]
-        if call.operation == "review":  # a read, with the key that every run has
+        if call.operation == "review":
             self.answers.append(
                 await self.tables.execute(
                     call.actor,
@@ -122,8 +115,6 @@ class Desk:
 
 
 class Desks(Place):
-    """The library's deployment, its App and its job process."""
-
     def __init__(
         self, monkeypatch: pytest.MonkeyPatch, fake: LakebaseFake, name: str, path: Path
     ) -> None:
@@ -187,7 +178,6 @@ class Desks(Place):
         )
 
     def for_job(self) -> DatabricksBindings:
-        """The secrets come from the application, since no task parameter may hold one."""
         self.asked += 1
         material = urlsafe_b64encode(MATERIAL).decode()
         self.monkeypatch.setenv("BATTEN_LEDGER_KEY", urlsafe_b64encode(KEY).decode())
@@ -211,7 +201,6 @@ class Desks(Place):
             assert grant_batch(db, APP) == "library_batch"
 
     def revoke(self, *roles: str) -> None:
-        """Take roles from the runtime login, as if an operator had never granted them."""
         with psycopg.connect(
             self.fake.provisioning_dsn(self.database), autocommit=True
         ) as db:
@@ -262,7 +251,6 @@ async def test_a_job_writes_as_the_batch_actor_and_people_read_the_change(
     assert place.granted() == [("plan", "library_ana")] and place.held == [1]
     (desk,) = Desk.made
     assert [(c.operation, c.actor) for c in desk.calls] == [("admit", BATCH)]
-    # The same map as the App's, and no way to a table outside the hook, for anyone.
     assert desk.subjects == {role: person for person, role in PEOPLE.items()}
     assert desk.answers == [{"error": {"code": "DENIED"}}] * 4
     assert place.recorded() == [
@@ -273,7 +261,6 @@ async def test_a_job_writes_as_the_batch_actor_and_people_read_the_change(
         ("tables:batch:list_all_access", "ok"),
         ("admit", "succeeded"),
     ]
-    # A retried run has the run's key, so its write is the one already made.
     job_main(place.for_job, argv(place, "admit", reader=ANA))
     job_main(place.for_job, argv(place, "admit", "run-2", reader=BEN))
     assert place.granted() == [("plan", "library_ana"), ("plan", "library_ben")]
@@ -286,10 +273,8 @@ async def test_a_job_writes_as_the_batch_actor_and_people_read_the_change(
             assert (status, found["result"]) == (200, {"readers": readers}), found
         status, found = await call(client, ANA, "admit", reader=CAM)
         assert (status, found["status"]) == (403, "denied")
-        # The App binds `batch_tables` too, for the hook of a person who may call it.
         status, found = await call(client, BEN, "admit", reader=CAM)
         assert (status, found["status"]) == (200, "succeeded"), found
-    # The listed write stays refused to every person.
     (desk,) = Desk.made
     assert desk.subjects == {role: person for person, role in PEOPLE.items()}
     assert [a for a in desk.answers[::2]] == [{"error": {"code": "DENIED"}}] * 8
@@ -297,8 +282,6 @@ async def test_a_job_writes_as_the_batch_actor_and_people_read_the_change(
 
 
 async def test_a_job_that_only_reads_gives_the_tables_no_key(place: Desks) -> None:
-    """UMF refuses a read with an idempotency key, and every run has one. The hook's read sends
-    none, and the execution's table port refuses the job before UMF is asked."""
     place.grant()
     await approve(place)
     job_main(place.for_job, argv(place, "admit", reader=ANA))
@@ -321,7 +304,6 @@ async def test_a_job_that_only_reads_gives_the_tables_no_key(place: Desks) -> No
 async def test_a_job_opens_no_session_as_a_person(
     place: Desks, sessions: list[tuple[str, str]]
 ) -> None:
-    """Nor does it need a person's role, so the login has none of them here."""
     place.grant()
     await approve(place)
     place.revoke(*PEOPLE.values())
@@ -338,7 +320,6 @@ async def test_a_job_runs_on_a_release_with_entitlements(
     sessions: list[tuple[str, str]],
     capsys: Said,
 ) -> None:
-    """The function names a resource. No row lets anyone act on it, and a job needs none."""
     monkeypatch.setattr(_deployment, "version", lambda _name: "0.1.0")
     monkeypatch.setattr(Desk, "made", [])
     given = with_jobs("remind")
@@ -376,7 +357,6 @@ async def test_a_job_runs_on_a_release_with_entitlements(
             monkeypatch.setenv("BATTEN_HOST_MATERIAL", material)
             return bound
 
-        # The first run asks for the permissions, as an App's first start does.
         assert "permission_pending" in refusal(
             lambda: job_main(bindings, argv(place, "remind", id="request-1")), capsys
         )
@@ -396,7 +376,6 @@ async def test_a_job_function_starts_another(place: Desks, capsys: Said) -> None
     ((number, sent),) = place.jobs_api.started
     assert number == place.jobs_api.ids["batten-example.job.run-notify"]
     assert (sent["function"], sent["started_by"]) == ("notify", SP)
-    # Databricks gives these parameters to the second run.
     given = argv(place, sent["function"], sent["run_key"], **json.loads(sent["inputs"]))
     job_main(place.for_job, given)
     last = Desk.made[-1].calls[0]
@@ -418,7 +397,6 @@ async def test_a_job_function_starts_another(place: Desks, capsys: Said) -> None
 async def test_only_the_bound_principal_runs_a_job(
     place: Desks, monkeypatch: pytest.MonkeyPatch, capsys: Said
 ) -> None:
-    """A person's token and another service principal's, before anything is opened."""
     for signed_in in ("ana@example.org", OTHER):
         monkeypatch.setattr(_job_command, "workspace_user", lambda who=signed_in: who)
         said = refusal(lambda: job_main(place.for_job, argv(place, "admit")), capsys)
@@ -427,14 +405,12 @@ async def test_only_the_bound_principal_runs_a_job(
 
 
 async def test_what_a_job_lacks_is_named(place: Desks, capsys: Said) -> None:
-    """Each is refused before the function: no declared job, none of its roles, no batch role for
-    the login, no execution, and the stock command, which has no bindings."""
     said = refusal(lambda: job_main(place.for_job, argv(place, "readers")), capsys)
     assert "not declared as a job or schedule" in said
     place.grant()
     await approve(place)
     capsys.readouterr()
-    with pytest.raises(SystemExit) as closed:  # `job: true`, but none of its roles
+    with pytest.raises(SystemExit) as closed:
         job_main(place.for_job, argv(place, "close"))
     assert closed.value.code == 1
     assert json.loads(capsys.readouterr().out)["status"] == "denied"
@@ -454,4 +430,4 @@ async def test_what_a_job_lacks_is_named(place: Desks, capsys: Said) -> None:
     assert all(not desk.calls for desk in Desk.made) and place.granted() == []
 
 
-__all__ = ["lakebase_fake", "sessions"]  # fixtures, imported from their modules
+__all__ = ["lakebase_fake", "sessions"]
