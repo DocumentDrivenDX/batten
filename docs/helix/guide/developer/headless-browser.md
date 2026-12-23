@@ -6,6 +6,12 @@ operator-approved page to PNG or PDF with bounded time and size. It is designed 
 application whose author you do not trust, so a manifest only *asks* and the operator
 *approves* each source by binding it.
 
+**Not planned for hosts.**
+[SD-037](../../02-design/solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md) bars
+headless Chromium from hosts, so `batten.chromium` is to be removed from them and no host is
+to serve a render with it. How an application gets a rendered page without a browser on the
+host is not decided. The rest of this guide describes the code that still ships.
+
 **Both hosts use one provider: `batten.chromium`**, `chrome-headless-shell` driven over the
 DevTools protocol on a pipe, with request limiting as the boundary. It is qualified on macOS and,
 with supplied libraries, on x86-64 Ubuntu 22.04 in a Databricks App (see "Qualify a sandbox"). The

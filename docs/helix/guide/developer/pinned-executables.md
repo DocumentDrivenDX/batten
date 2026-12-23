@@ -10,6 +10,11 @@ ships in `batten.pinned`. `HostCapabilities` admits and serves the capability wh
 binding (`ExecutablesBindingConfig`), but neither the local host nor the Databricks host builds one
 yet, so both refuse to start an application that declares `executables`. Only Python hooks reach it.
 
+**Not planned for hosts.**
+[SD-037](../../02-design/solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md) rules that a
+host starts no program of another language, so no host is to build a binding. Whether these
+modules are removed or kept as unbound library code is open.
+
 ## Declare
 
 ```python

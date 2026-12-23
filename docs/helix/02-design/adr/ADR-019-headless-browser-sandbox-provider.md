@@ -16,7 +16,13 @@ ddx:
 
 # ADR-019: The headless browser runs where Batten runs, and request limiting is the boundary
 
-**Status**: Proposed. Design only: no provider code exists.
+**Status**: Superseded for hosts by
+[SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md), which bars headless
+Chromium from hosts: no host starts a browser process. The provider this record designs
+(`batten.chromium`) ships and is to be removed from hosts. How an application gets a rendered
+page without a browser on the host is not decided. The text below is the design as it stood.
+
+**Before SD-037**: Proposed. Design only: no provider code exists.
 
 An earlier draft of this record chose a disposable container per render behind a proxy on a
 separate network. It is withdrawn: a Databricks app cannot start containers or build

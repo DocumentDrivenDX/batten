@@ -426,7 +426,7 @@
         "Never run against a Databricks workspace: whether the link fragment survives a guest's first sign-in is not known (SD-034 slice 3a)",
         "The join page asks for no fields, so a role that declares joinFields cannot be joined from it yet",
         "Refused with UMF tables until the shared database role with a signed person is built (SD-034 5.9)",
-        "Reached from Python hooks only, not from TypeScript hooks",
+        "Reached from Python hooks only",
         "CONTRACT-035 covers inviting to a resource; CONTRACT-001 the invited door on Databricks",
         "No developer guide"
       ]
@@ -1288,7 +1288,7 @@
         "Standard-library HTTPS transport only. Names that resolve to private, loopback, link-local or metadata addresses are refused after DNS resolution (an operator on the local host may allow private addresses with allow_private_hosts); no proxy or workspace-policy awareness. On a Databricks app (dev workspace, 2026-12-07 and 2026-12-09) public names resolved to public addresses, no proxy variable was set, TLS connected on 443 and a probe route called the repository's `HttpsTransport()` directly and completed a request to a public host; the deployment declares no egress, so the host's own egress binding was not exercised and no Databricks provider is recorded. A dial to example.com on port 5432 failed with network unreachable, most likely a missing IPv6 route; it shows nothing about egress policy. The workspace policy was the default and was not changed, so a restrictive policy is unmeasured",
         "Hooks receive the context, but the approval desk defines none",
         "A connection that carries the signed-in person's own token works on the Databricks host only, with an exchange the operator supplies (`tests/network/test_person_egress.py`, `tests/local/test_databricks_person_egress.py`, fakes). No real identity provider or workspace has been called",
-        "The public-fetch connection (any public host on 443, one per application, approved, rate limited and audited per fetch) is tested with fakes only (`tests/network/test_public_fetch.py`, `tests/permissions/test_public_fetch_permissions.py`); it has not run on a workspace, its rate is counted per process, not across replicas, and TypeScript hooks cannot call `fetch`"
+        "The public-fetch connection (any public host on 443, one per application, approved, rate limited and audited per fetch) is tested with fakes only (`tests/network/test_public_fetch.py`, `tests/permissions/test_public_fetch_permissions.py`); it has not run on a workspace, its rate is counted per process, not across replicas, and only Python hooks can call `fetch`"
       ],
       "interface": {
         "id": "batten.network.egress",
@@ -1382,14 +1382,14 @@
       "kind": "capability",
       "package": null,
       "imports": [],
-      "summary": "An app runs an operator-pinned program that is not Python, such as a JavaScript tool under Bun, on a directory of its files and reads back the output and the files written. The client and its enforcement are built (module executables) and the local runner is built (module pinned); HostCapabilities admits and serves the capability when a host passes a binding, but neither host builds one yet, so the capability stays designed.",
+      "summary": "An app runs an operator-pinned program that is not Python, such as a JavaScript tool under Bun, on a directory of its files and reads back the output and the files written. The client and its enforcement are built (module executables) and the local runner is built (module pinned); HostCapabilities admits and serves the capability when a host passes a binding, but neither host builds one, and SD-037 rules that none is to be built: the capability is not planned for hosts.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-040-pinned-executables.md",
       "guide": "docs/helix/guide/developer/pinned-executables.md",
       "tests": [],
       "gaps": [
-        "No host builds a binding: the local host and the Databricks host refuse to start an application that declares a tool",
-        "No Databricks runner; whether an App allows the network isolation is unknown (CONTRACT-040 open question 3)",
-        "Reached from Python hooks only, not from TypeScript hooks"
+        "Not planned for hosts (SD-037): no host builds a binding, and the local host and the Databricks host refuse to start an application that declares a tool",
+        "No Databricks runner, and none is planned",
+        "Reached from Python hooks only"
       ],
       "interface": {
         "id": "batten.executables",
@@ -1546,7 +1546,7 @@
       "gaps": [
         "No Databricks provider exists; it waits for a workspace check (SD-028 section 8)",
         "The Databricks hosts refuse an application that declares a directory",
-        "Reached from Python hooks only, not from TypeScript hooks"
+        "Reached from Python hooks only"
       ],
       "interface": {
         "id": "batten.directory",
@@ -1626,7 +1626,7 @@
       "imports": [
         "batten.nodehook"
       ],
-      "summary": "Application hooks written in TypeScript: `node_hook` admits an ES module by SHA-256 and returns a `Hook` that runs it in a Node process per call (empty environment, Node's permission model on), speaking `batten.hook.node/1` on stdin and stdout. The module reaches egress, storage and jobs only through the host, which dispatches each request to the context a Python hook would be given.",
+      "summary": "Withdrawn by SD-037 and to be removed; transitional code on the local host only. Application hooks written in TypeScript: `node_hook` admits an ES module by SHA-256 and returns a `Hook` that runs it in a Node process per call (empty environment, Node's permission model on), speaking `batten.hook.node/1` on stdin and stdout. The module reaches egress, storage and jobs only through the host, which dispatches each request to the context a Python hook would be given.",
       "contract": "docs/helix/02-design/contracts/CONTRACT-003-composition.md",
       "design": "docs/helix/02-design/solution-designs/SD-007-typescript-hooks.md",
       "guide": null,
@@ -1635,7 +1635,7 @@
         "tests/local/test_node_hook_process.py"
       ],
       "gaps": [
-        "Slice 1 of SD-007 only: local host, capability table version 1 with egress, storage and jobs. No models, browser, notify, realtime or assets, no `.d.ts` types package, and not admitted on the Databricks host",
+        "SD-007 is withdrawn by SD-037: no Node process is to run on a host. Slice 1 only, local host, capability table version 1 with egress, storage and jobs; nothing more will be built, and it is not admitted on the Databricks host",
         "On Node 22 the permission model cannot deny network access; only Node 22.22.0 has been run",
         "No guide; SD-007 and the `batten.nodehook` docstrings describe the protocol"
       ]

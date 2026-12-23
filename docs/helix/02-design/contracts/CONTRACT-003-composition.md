@@ -117,10 +117,16 @@ host MUST satisfy equivalent evidence rules without importing the ontology modul
 ### Application code and exceptional platform dependencies
 
 Manifests, UMF and UMF extensions MUST be the first authoring layer. Local
-Python/TypeScript hooks and controls MAY add detailed behavior using language
-standard facilities and the selected platform's public APIs. Here, pure
+Python hooks, and local Python or TypeScript controls, MAY add detailed behavior using
+language standard facilities and the selected platform's public APIs. Here, pure
 Python/TypeScript means no added third-party dependency, not effect-free functions.
 Effects still require declared operations and scoped host services.
+
+Hooks are Python and run in the host's process
+([SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)). A host MUST NOT run a
+TypeScript or JavaScript hook, and MUST NOT start an interpreter of another language.
+TypeScript is for controls that run in the browser. The local host's `batten.nodehook` is
+transitional code that SD-037 removes.
 
 Application-local code MUST be included in the digest-covered artifact inventory
 and referenced by inert admitted entry IDs. Assessment MUST NOT import that code.

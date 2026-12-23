@@ -114,22 +114,21 @@ here. An outside rendering service reached through egress is the option the repo
 
 ## 6. Documents
 
-Edited with this record: SD-007, CONTRACT-015, CONTRACT-040, `ROADMAP.md` and the hosting
-guide.
+Edited with this record:
 
-Still to be brought in line, each by its own change:
-
-- CONTRACT-003, FEAT-002, ADR-009 and the concerns list, which allow "Python/TypeScript"
-  hooks.
-- SD-002, which describes SD-007's amendment for TypeScript modules in a release.
-- SD-006, whose profiles are retired with the worker.
+- SD-007, CONTRACT-015, CONTRACT-040, `ROADMAP.md` and the hosting guide.
+- CONTRACT-003, FEAT-002, ADR-009 and the concerns list: hooks are Python, and TypeScript
+  is for controls in the browser.
+- SD-002: SD-007's amendment for TypeScript modules in a release is withdrawn.
+- SD-006: its profiles are retired with the worker.
 - ADR-019 and the headless browser guide, for the Chromium ruling.
-- The `typescript-hooks` and `pinned-executables` entries in `docs/services.json`, the
-  pinned executables guide, and the guides that mention TypeScript hooks (jobs, identity
-  directory).
-- The open designs that assume a worker or hook code in a release: one host serving many
-  draft apps, UMF validation a hook can call, reads a TypeScript hook answers, and an
-  application's own server as a companion. Their authors revise or close them.
+- The `typescript-hooks` and `pinned-executables` entries in `docs/services.json`, and
+  the pinned executables, jobs and identity directory guides.
+
+Still to be brought in line, by their authors: the open designs that assume a worker or
+hook code in a release. They are one host serving many draft apps, UMF validation a hook
+can call, reads a TypeScript hook answers, and an application's own server as a
+companion.
 
 ## 7. Open questions
 
