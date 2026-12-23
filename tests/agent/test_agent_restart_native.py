@@ -58,7 +58,6 @@ async def test_a_killed_turn_recovers_interrupted_and_resumes_with_the_same_key(
     database = "agent_" + os.urandom(4).hex()
     pg_server.execute(q(f"CREATE DATABASE {database}"))
     pg_server.execute(q(f"GRANT CREATE ON DATABASE {database} TO {PROVISIONER}"))
-    # The host runs as a role that owns nothing in the provisioned schema (ADR-021).
     await provision_agent_store(
         pg_server.conninfo(PROVISIONER, database), runtime_role=LOGIN, schema=SCHEMA
     )
