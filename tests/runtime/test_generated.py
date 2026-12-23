@@ -1,5 +1,3 @@
-"""Public generated provider preserves scope, exact input wires and safe outcomes."""
-
 from contextlib import nullcontext
 from dataclasses import replace
 from typing import Literal, cast

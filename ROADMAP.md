@@ -105,9 +105,11 @@ designed but not built. Nothing here is a claim about the current release.
   a host that learns of an added person without a restart, removing a person or changing their database
   groups, and adding people on the local development host, whose people are fixed at `init`. Spare roles
   ([SD-031](docs/helix/02-design/solution-designs/SD-031-people-added-after-a-table-install.md)) are
-  rejected. One shared database role with a signed person, which needs neither, is designed in
-  [SD-035](docs/helix/02-design/solution-designs/SD-035-a-person-added-while-the-host-runs.md) and not
-  built; it waits for UMF's slices 2 to 4 and a UMF release.
+  rejected. One shared database role with a signed person, which needs neither, is built
+  ([SD-035](docs/helix/02-design/solution-designs/SD-035-a-person-added-while-the-host-runs.md) slices 0 to 6,
+  on UMF 0.10.24) and ran on the dev workspace with one person; two people kept apart was tested on local
+  PostgreSQL 18 only. Not built: slice 7, for an application whose rules name a group, and changing the host
+  login's password without an outage, which needs UMF to accept two host logins.
 - **People who are not workspace users.** Admission by an invitation that an application's operation
   creates, for users of the Databricks account with no workspace access (guests of the account's identity
   provider), is designed in

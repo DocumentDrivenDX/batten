@@ -1,8 +1,3 @@
-"""Probes of the Databricks data-plane adapters, run from the operator's machine against the dev
-workspace (profile `ashlar-dev`). `workspace_data_plane.py` creates the scratch resources and
-calls these; every function takes a `Report` and records `ok` or `FAIL` lines. Fabricated data
-only; nothing here deletes a resource it did not create."""
-
 from __future__ import annotations
 
 import asyncio
@@ -134,8 +129,6 @@ def sql_probe(w: WorkspaceClient, warehouse: str, table: str, report: Report) ->
 
 
 class Watched:
-    """The statement API, remembering what was asked of it."""
-
     def __init__(self, api: object) -> None:
         self._api, self.calls, self.ids = api, [], []
 
@@ -155,8 +148,6 @@ class Watched:
 def slow_sql_probe(
     w: WorkspaceClient, warehouse: str, table: str, report: Report
 ) -> None:
-    """Statements that outlast the first request, the time limit, and one result chunk.
-    Fabricated rows from `range`; `table` has the columns `sql_probe` gave it."""
     api = Watched(w.statement_execution)
     work = "sha2(repeat(cast(r.id AS STRING), 200), 512)"
 
@@ -337,9 +328,7 @@ async def jobs_probe(
         cancelled is not None and cancelled.state == "cancelled",
         cancelled and cancelled.code,
     )
-    missing = (
-        1  # run ids on a workspace are large; the platform answers this one NotFound
-    )
+    missing = 1
     try:
         w.jobs.get_run(missing)
         platform_says_missing = False
@@ -353,7 +342,7 @@ async def jobs_probe(
         "",
     )
     fired = await backend.schedule_runs("every5", 5)
-    for _ in range(70):  # a */5 schedule fires within five minutes
+    for _ in range(70):
         if fired:
             break
         await asyncio.sleep(5)
@@ -366,8 +355,6 @@ async def jobs_probe(
 
 
 def files_probe(w: WorkspaceClient, volume_root: str, report: Report) -> None:
-    """What Files API 2.0 does with the conditions the adapter refuses: `If-None-Match` is
-    ignored, and `overwrite=false` is an atomic create-only (one winner among concurrent writes)."""
     base = f"{w.config.host}/api/2.0/fs/files{volume_root}/{PREFIX}raw"
 
     def put(
@@ -406,7 +393,6 @@ def files_probe(w: WorkspaceClient, volume_root: str, report: Report) -> None:
 
 
 def run_as_probe(w: WorkspaceClient, app: str, prefix: str, report: Report) -> None:
-    """The platform's answer to `run_as` an app's service principal without its user role."""
     principal = w.apps.get(app).service_principal_client_id
     try:
         w.jobs.create(

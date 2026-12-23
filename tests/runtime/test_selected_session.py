@@ -1,5 +1,3 @@
-"""Selected resources are admitted independently and cleaned by their owner task."""
-
 from __future__ import annotations
 
 import asyncio
@@ -232,7 +230,7 @@ def selected_services(
     ],
 )
 async def test_selected_session_admission_and_owner_cleanup(mode: str) -> None:
-    """@covers HOST-04 @covers HOST-05 @covers generated request snapshot admission"""
+    """@covers HOST-04 @covers HOST-05"""
     artifact, authority, clock = (
         ArtifactRef("fabricated", "digest"),
         Authority(),

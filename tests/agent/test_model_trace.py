@@ -75,7 +75,7 @@ async def test_a_model_call_sends_its_own_span_and_carries_the_declared_attribut
     for frame in audit:
         assert (frame["trace_id"], frame["span_id"]) == (TRACE, span["span_id"])
         assert frame["attributes"] == KNOWN
-        assert frame["omitted"] == ["area"]  # a list: not one the slot can hold
+        assert frame["omitted"] == ["area"]
     assert span["attributes"]["batten.attribute.engagement"] == "E-1"
 
 

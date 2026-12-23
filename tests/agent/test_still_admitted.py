@@ -25,8 +25,6 @@ REFUSAL = "agent:refusal:unknown"
 
 
 class Standing(People):
-    """People, and an answer to whether one is still admitted."""
-
     def __init__(self, answer: Callable[[Actor], bool]) -> None:
         super().__init__(["ada"])
         self.answer, self.asked = answer, 0

@@ -1,4 +1,4 @@
-"""SD-010 slice 2: declared operations as Tether tools (CONTRACT-032 conformance 1-5)."""
+"""Declared operations as Tether tools (CONTRACT-032 conformance 1-5)."""
 
 from __future__ import annotations
 
@@ -123,7 +123,7 @@ async def test_a_turn_lists_and_reads_through_host_invoke() -> None:
     assert result.stop_reason == "final"
     assert [c.operation for c in desk.calls] == ["list", "get"]
     assert all(c.actor == Actor("alex", "cookie") for c in desk.calls)
-    assert all(c.key is None for c in desk.calls)  # reads carry no command key
+    assert all(c.key is None for c in desk.calls)
     offered = model.requests[0].tools
     assert {t.name for t in offered} == {"list", "get", "decide"}
     seen = model.requests[1].messages[-1].content
@@ -191,8 +191,6 @@ async def test_a_tool_without_a_host_actor_never_invokes() -> None:
 
 
 class ObservedDesk(Desk):
-    """Keeps the surface the audit facts name while each call runs."""
-
     def __init__(self) -> None:
         super().__init__()
         self.surfaces: list[str | None] = []

@@ -43,6 +43,11 @@ from test_served_tables import KEY, STORES, cohort, embedding, post, running
 from test_shared_install import AUTHORIZATION, SharedOperator, operator_database
 
 pytestmark = pytest.mark.integration
+ADMISSION = {
+    "schema": "batten_store",
+    "components": ["audit", "identity"],
+    "sharesApplicationData": True,
+}
 
 
 def members() -> dict[str, object]:
@@ -63,6 +68,7 @@ async def started(
     people: dict[str, object] | None = None,
     verifier: TokenVerifier | None = None,
     mode: str = "standalone",
+    stores: dict[str, object] | None = None,
 ) -> Any:
     deployment = table_deployment(
         path,
@@ -71,7 +77,7 @@ async def started(
         authorization=AUTHORIZATION,
         people=people or members(),
         source=json.dumps(model()).encode(),
-        stores={"stores": STORES, "messaging": []},
+        stores=stores or {"stores": STORES, "messaging": []},
     )[0]
     credentials = fake.credentials()
     connection = HostedConnection(
@@ -101,13 +107,17 @@ def rows(answer: Any) -> list[str]:
     return [row["note_id"] for row in answer.json()["result"]["rows"]]
 
 
-@pytest.mark.parametrize("mode", ["standalone", "embedded"])
+@pytest.mark.parametrize(
+    ("mode", "stores"),
+    [("standalone", None), ("embedded", None), ("standalone", {"stores": ADMISSION})],
+)
 async def test_the_host_signs_each_person_and_records_their_first_admission(
     lakebase_fake: LakebaseFake,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     mode: str,
+    stores: dict[str, object] | None,
 ) -> None:
     operator = SharedOperator(tmp_path / "operator", monkeypatch, capsys)
     key_file = tmp_path / "identity-key"
@@ -115,7 +125,7 @@ async def test_the_host_signs_each_person_and_records_their_first_admission(
         operator.install_shared(f"--identity-key-file={key_file}")
         key = key_file.read_text()
         deployment, app = await started(
-            lakebase_fake, name, tmp_path / "d", key, True, mode=mode
+            lakebase_fake, name, tmp_path / "d", key, True, mode=mode, stores=stores
         )
         await provision_stores(
             deployment, HostedConnection(lakebase_fake.provisioning_dsn(name)), [APP]

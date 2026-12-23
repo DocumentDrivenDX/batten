@@ -1,5 +1,3 @@
-"""`context.invitations()`: who may invite, within which limits, and what the audit says."""
-
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -68,8 +66,6 @@ class Capture:
 
 
 class Entitled:
-    """`host` may invite to room-1 only; the asked questions are kept."""
-
     def __init__(self):
         self.asked: list[tuple[str, str, str, str]] = []
         self.reason = "not_entitled"

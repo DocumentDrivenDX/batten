@@ -1,5 +1,4 @@
-"""When the agent store's pool asks the server whether a connection is alive (CONTRACT-033
-Store)."""
+"""When the agent store's pool asks the server whether a connection is alive (CONTRACT-033 Store)."""
 
 from __future__ import annotations
 
@@ -25,7 +24,6 @@ END = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_
 
 @pytest.fixture
 def asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Every statement sent to the store. The pool's check is the empty one."""
     sent: list[str] = []
     execute = psycopg.AsyncCursor.execute
 
@@ -78,10 +76,6 @@ async def test_a_connection_the_server_ended_is_replaced(
 
 
 class Relay:
-    """Passes connections on to the server, until `lose` makes the peer of those that exist
-    vanish: their sockets stay open, show nothing, and nobody reads what is sent. With `answers`,
-    the next thing sent on one finds that the peer is gone, as after a restart."""
-
     def __init__(self, server: str) -> None:
         self.server, self.opened, self.lost = server, 0, 0
         self.answers = False
@@ -129,8 +123,6 @@ async def relayed(conninfo: str) -> AsyncGenerator[tuple[Relay, str]]:
 async def test_a_vanished_peer_fails_one_call_and_the_next_recovers(
     pg_server: PgServer, asked: list[str]
 ) -> None:
-    """Within the limit the local socket shows nothing, so the call that takes the connection
-    finds out."""
     conninfo = await provisioned(pg_server)
     async with (
         relayed(conninfo) as (relay, through),
@@ -150,8 +142,6 @@ async def test_a_vanished_peer_fails_one_call_and_the_next_recovers(
 async def test_a_silent_peer_holds_one_connection_until_it_is_closed(
     pg_server: PgServer, monkeypatch: pytest.MonkeyPatch, idle: float
 ) -> None:
-    """A peer that never answers costs a call Tether's `io_seconds`, whether the pool asks it
-    first or not. The next call takes another connection."""
     monkeypatch.setattr(_store, "CHECK_IDLE_S", idle)
     conninfo, limits = await provisioned(pg_server), StorageLimits(io_seconds=1)
     async with (
@@ -164,5 +154,5 @@ async def test_a_silent_peer_holds_one_connection_until_it_is_closed(
             await store.recover_owner(ANA)
         assert await store.recover_owner(ANA) == ()
         assert relay.opened == 2
-        for writer in relay.writers[:2]:  # what the operating system does in the end
+        for writer in relay.writers[:2]:
             writer.close()

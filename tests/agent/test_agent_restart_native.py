@@ -1,9 +1,4 @@
-"""CONTRACT-033 conformance 7 and CONTRACT-032 conformance 4 on Tether's PostgreSQL store.
-
-The schema is provisioned by one role and the host runs as another that owns nothing in it.
-A child process approves a `decide`, applies it and is killed inside the call. A new runtime
-on the same store recovers the turn as `interrupted`; resuming it reruns the call with the
-same key, and the row has changed once."""
+"""CONTRACT-033 conformance 7 and CONTRACT-032 conformance 4 on Tether's PostgreSQL store."""
 
 from __future__ import annotations
 
@@ -40,7 +35,6 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def child_path() -> list[str]:
-    """The child's import path: pytest's configured `pythonpath` plus this directory."""
     config = tomllib.loads((ROOT / "pyproject.toml").read_text())
     paths = config["tool"]["pytest"]["ini_options"]["pythonpath"]
     return [str(ROOT / p) for p in paths] + [str(CHILD.parent)]
@@ -64,8 +58,6 @@ async def test_a_killed_turn_recovers_interrupted_and_resumes_with_the_same_key(
     database = "agent_" + os.urandom(4).hex()
     pg_server.execute(q(f"CREATE DATABASE {database}"))
     pg_server.execute(q(f"GRANT CREATE ON DATABASE {database} TO {PROVISIONER}"))
-    # The provisioning identity owns and migrates the schema; the host runs as a role that
-    # owns nothing in it (ADR-021).
     await provision_agent_store(
         pg_server.conninfo(PROVISIONER, database), runtime_role=LOGIN, schema=SCHEMA
     )
@@ -89,7 +81,7 @@ async def test_a_killed_turn_recovers_interrupted_and_resumes_with_the_same_key(
     desk = FileDesk(desk_file)
     assert desk.changes == 1
     (key,) = desk.recorded
-    await asyncio.sleep(1.5)  # the killed process's lease expires
+    await asyncio.sleep(1.5)
 
     frames = Frames()
     host = await desk_host(desk, frames, ["alex", "sam"])
@@ -119,7 +111,7 @@ async def test_the_runtime_role_cannot_migrate_or_change_the_schema(
     await provision_agent_store(
         pg_server.conninfo(PROVISIONER, database), runtime_role=LOGIN, schema=SCHEMA
     )
-    with pytest.raises(Exception):  # Tether reports the refused DDL as commit_unknown
+    with pytest.raises(Exception):
         await provision_agent_store(
             pg_server.conninfo(LOGIN, database), runtime_role=LOGIN, schema="other"
         )

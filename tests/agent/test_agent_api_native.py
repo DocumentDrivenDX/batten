@@ -1,8 +1,4 @@
-"""CONTRACT-033 HTTP on the real approval desk: Tether's API behind the local host's gate.
-
-Driven as raw ASGI in the test's own event loop (Tether binds its loop). A turn is answered
-and its entries replay from `/events`; another person's session is not found; an actor change
-and an unauthenticated request are refused."""
+"""CONTRACT-033 HTTP on the real approval desk: Tether's API behind the local host's gate."""
 
 from __future__ import annotations
 
@@ -66,8 +62,6 @@ def http_scope(method: str, path: str, headers: Mapping[str, str]) -> dict[str, 
 
 
 class Exchange:
-    """One request: delivers the body once, collects the response, stops a stream early."""
-
     def __init__(self, body: bytes, stream_until: bytes | None) -> None:
         self.body, self.until = body, stream_until
         self.status, self.chunks, self.cookie = 0, bytearray(), ""
@@ -94,8 +88,6 @@ class Exchange:
 
 
 class Client:
-    """A minimal same-loop ASGI client that keeps the local session cookie."""
-
     def __init__(self, app: Any, origin: str) -> None:
         self.app, self.origin, self.cookie = app, origin, ""
 
@@ -226,7 +218,7 @@ async def test_a_session_turn_and_replay_through_the_mounted_api(
     )
     assert status == 202, accepted
     result = None
-    deadline = asyncio.get_running_loop().time() + 60  # past the 20 s fact budget
+    deadline = asyncio.get_running_loop().time() + 60
     while asyncio.get_running_loop().time() < deadline:
         status, result = await blake.json("GET", accepted["result_url"])
         if result is not None:

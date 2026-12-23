@@ -1,4 +1,4 @@
-"""SD-010 slice 1: agent model calls through a declared alias (CONTRACT-024 amendment)."""
+"""Agent model calls through a declared alias (CONTRACT-024 amendment)."""
 
 from __future__ import annotations
 
@@ -163,11 +163,11 @@ async def test_a_turn_cut_short_keeps_its_estimate() -> None:
     assert isinstance(spend, Spend)
     with pytest.raises(OSError):
         await drain(model, request())
-    assert spend.used("assistant", 86_400.0) == 0  # nothing came back
+    assert spend.used("assistant", 86_400.0) == 0
     port.answers = 1
     with pytest.raises(OSError):
         await drain(model, request())
-    assert spend.used("assistant", 86_400.0) > 64  # work was done, amount unknown
+    assert spend.used("assistant", 86_400.0) > 64
 
 
 async def test_a_spend_store_that_is_down_refuses_the_turn() -> None:
@@ -216,7 +216,6 @@ async def test_a_caller_alias_sends_the_token_the_databricks_gate_holds() -> Non
         assert port.sent == ["Bearer tok-alex"]
         with pytest.raises(ModelAttemptDenied, match="permission_denied"):
             await drain(model, asked(sam))
-    # The request is over: nothing is sent, and nothing falls back to the application.
     with pytest.raises(ModelAttemptDenied, match="permission_denied"):
         await drain(model, asked(alex))
     assert len(port.requests) == 1

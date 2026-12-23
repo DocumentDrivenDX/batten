@@ -1,9 +1,4 @@
-"""Tether's model port served through a declared `batten.model` alias (CONTRACT-024 amendment).
-
-Every agent model call passes the alias's ledger grant, its budget and the host's audit, and
-sends the identity the alias binding names. The wire adapter is Tether's own (or a scripted
-double), wrapped; batten adds no model client of its own.
-"""
+"""Tether's model port served through a declared `batten.model` alias (CONTRACT-024 amendment)."""
 
 from __future__ import annotations
 
@@ -48,10 +43,7 @@ JSON_ONLY = "Reply with only a JSON value that matches this JSON Schema: "
 
 
 class TetherBackend:
-    """A `batten.model.Backend` served by a Tether `ModelPort`.
-
-    Bind it as an alias's backend in `ModelBindingConfig`: agents stream through the port,
-    and `Alias.complete` (including structured output) keeps working for the same alias."""
+    """A `batten.model.Backend` served by a Tether `ModelPort`."""
 
     def __init__(self, port: ModelPort) -> None:
         self.port = port
@@ -104,18 +96,12 @@ def _usage(reported: TokenUsage) -> Usage:
 
 
 def _stands(ended: BaseException | None) -> bool:
-    """Whether a call's ending reaches the caller even if it could not be recorded: a refusal
-    keeps its own reason, and a cancelled or closed stream stays so. A finished or failed call
-    becomes `audit_unavailable`."""
     return isinstance(ended, ModelAttemptDenied) or (
         ended is not None and not isinstance(ended, Exception)
     )
 
 
 class _Attempts:
-    """Tether's adapters send nothing without an attempt recorder, which a session's journal
-    is. `complete` has no session: the alias's own frame is its record."""
-
     def __init__(self, call: str) -> None:
         self._call = call
 
@@ -143,15 +129,7 @@ def _estimate(request: ModelRequest, cap: int) -> int:
 
 
 class AliasModel:
-    """The one `ModelPort` a batten host gives Tether. `request.model` is the agent's alias.
-
-    Each call has a span, whose id goes to the provider as `traceparent`, and carries the
-    attributes the host gives it.
-
-    Order: the alias is bound to a Tether backend; the request carries a host actor; the
-    ledger allows `model/alias/<alias>`; a `caller` alias has a live credential; the budget
-    holds its estimate; the call is recorded as started. Any refusal happens before a request is sent and
-    is audited without text."""
+    """The one `ModelPort` a batten host gives Tether; `request.model` is the agent's alias."""
 
     provider = "batten"
 
@@ -164,11 +142,6 @@ class AliasModel:
         attributes: Attributes | None = None,
         attributes_seconds: float = 2.0,
     ) -> None:
-        """`specs` are the application's declared aliases: an alias not declared is unknown,
-        and a request never asks for more output than the declared (approved) cap. `guard` is
-        the ledger check, required: a host with no ledger passes explicit grants
-        (`declared_grants`), never nothing. `attributes` describes a call for the
-        audit log and gets at most `attributes_seconds`."""
         self._aliases, self._spend = binding.aliases, binding.spend
         self._capture, self._guard = capture, guard
         self._attributes, self._seconds = attributes, attributes_seconds
@@ -201,14 +174,13 @@ class AliasModel:
             except Exception:
                 await self._settle(alias, held, 0)
                 raise ModelAttemptDenied("audit_unavailable") from None
-            # Always: without a span of its own the call names none, never the one it was given.
             sent = sent.model_copy(update={"traceparent": span.traceparent})
             async with aclosing(self._answer(port, sent, alias, held)) as answer:
                 async for item in answer:
                     if not isinstance(item, ModelResponse):
                         yield item
                         continue
-                    final = item  # held until the ending is recorded
+                    final = item
                     if item.usage is not None:
                         outcome = "ok" + _usage(item.usage).audited()
         except ModelAttemptDenied as error:
@@ -224,7 +196,6 @@ class AliasModel:
 
     @staticmethod
     async def _ending(recording: Awaitable[None], ended: BaseException | None) -> None:
-        """Record how the call ended, or refuse it, unless it has an ending of its own."""
         try:
             await recording
         except Exception:
@@ -285,10 +256,6 @@ class AliasModel:
     async def _answer(
         self, port: ModelPort, sent: ModelRequest, alias: str, held: str
     ) -> AsyncGenerator[StreamItem]:
-        """Stream the provider's answer, with the text that waits joined (`read_ahead`), and
-        settle what it cost. A call that failed before it answered costs nothing. One cut short
-        after that, or whose usage the provider does not report, keeps its estimate, because the
-        provider did work and did not say how much."""
         answered = False
         try:
             async with aclosing(read_ahead(port, sent)) as items:
@@ -309,7 +276,6 @@ class AliasModel:
 
 
 def host_credential_of(request: ModelRequest) -> HostCredential | None:
-    """The host credential on a model request, checked against the session principal."""
     credential = request.credential
     if isinstance(credential, HostCredential):
         return (

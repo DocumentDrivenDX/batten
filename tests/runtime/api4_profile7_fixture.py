@@ -1,5 +1,3 @@
-"""Pure value loaders for genuine prepared API4 and generated profile7 data."""
-
 import hashlib
 import json
 from pathlib import Path
