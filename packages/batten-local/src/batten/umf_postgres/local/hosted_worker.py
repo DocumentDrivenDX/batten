@@ -16,8 +16,9 @@ from batten.umf_postgres.hosted import (
 )
 
 from . import _emit, settled
+from ._hosted_readmit import Incoming, Installed, create_pin, readmit, withdraw_rights
 from .app_worker import AppWorkerPostgres
-from .prepared import PreparedCommand
+from .prepared import PreparedCommand, tables_digest
 from .provision import grant_runtime, preflight
 
 
@@ -47,6 +48,7 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         )
         if self.channels and messaging is None:
             raise ValueError("emitted channels need the stores schema for messaging")
+        self._stored = messaging is not None
         if messaging is not None:
             self.target = messaging
         self._hosted = connection
@@ -109,17 +111,50 @@ class HostedWorkerPostgres(AppWorkerPostgres):
             raise ValueError("an approved PostgreSQL installation plan is required")
         with connect_once(require_tls_dsn(administrator)) as db:
             self._install(db, self.ddl, seed=seed, adopt_roles=adopt_roles)
-            db.execute(
-                "CREATE TABLE batten_guard.installation (digest text PRIMARY KEY)"
-            )
-            db.execute(
-                "INSERT INTO batten_guard.installation VALUES (%s)",
-                (self.command.digest,),
-            )
-            db.execute(
-                "GRANT SELECT ON batten_guard.installation TO batten_guard_runner"
-            )
+            create_pin(db, self.command.digest, tables_digest(self.ddl))
             grant_runtime(db, runtime_role, entitlements=self._entitled)
+
+    def pin_release(
+        self,
+        administrator: str,
+        runtime_role: str,
+        *,
+        installed: Installed | None = None,
+        audit: bool = False,
+        withdraw: bool = False,
+        check: bool = False,
+    ) -> dict[str, Any]:
+        """Pin this release on a store another one with the same tables made (SD-024), or with
+        `withdraw` take away the rights the pinned release does not need. All of it is one
+        transaction, which `check` rolls back. `audit` is whether the stores schema keeps the
+        audit record; the row is then required."""
+        if not self.ddl:
+            raise ValueError("an approved PostgreSQL installation plan is required")
+        new = Incoming(
+            self.command.digest,
+            tables_digest(self.ddl),
+            self.ddl,
+            self.multi,
+            runtime_role,
+            self._entitled,
+            self.target if self._stored else None,
+            bool(self.channels),
+            self.target if audit else None,
+        )
+        try:
+            with connect_once(require_tls_dsn(administrator)) as db:
+                found = (
+                    withdraw_rights(db, new)
+                    if withdraw
+                    else readmit(db, new, installed)
+                )
+                if check:
+                    db.rollback()
+                return {**found, "check": check}
+        except DatabaseUnreachable:
+            raise
+        except psycopg.Error as error:
+            raise ValueError(f"database refused: {type(error).__name__}") from None
 
     def check(self, administrator: str, runtime_role: str | None) -> dict[str, Any]:
         with connect_once(require_tls_dsn(administrator)) as db:
@@ -147,4 +182,4 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         }
 
 
-__all__ = ["HostedWorkerPostgres", "require_tls_dsn"]
+__all__ = ["HostedWorkerPostgres", "Installed", "require_tls_dsn"]

@@ -82,6 +82,7 @@ ROOTS = {
         "messaging",
         "nodehook",
         "postgres",
+        "postgres.audit",
         "postgres.messaging",
     ),
     "hosting.invited": (

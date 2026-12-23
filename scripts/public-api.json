@@ -15,6 +15,7 @@
   ],
   "batten.umf_postgres.local.hosted_worker": [
     "HostedWorkerPostgres",
+    "Installed",
     "require_tls_dsn"
   ],
   "batten.umf_postgres.entitlement_rows": [
@@ -1023,7 +1024,9 @@
   ],
   "batten.postgres.audit": [
     "COMPONENT",
-    "PostgresAudit"
+    "INSERT",
+    "PostgresAudit",
+    "audit_row"
   ],
   "batten.postgres.identity": [
     "COMPONENT",
@@ -1088,11 +1091,13 @@
   "batten.umf_postgres.local.provision": [
     "FLAGS",
     "GUARD_ROLES",
+    "acts_as_batch",
     "create_guard_roles",
     "create_login_role",
     "flags_of",
     "grant_runtime",
-    "preflight"
+    "preflight",
+    "withdraw_batch"
   ],
   "batten.umf_postgres.local.tables": [
     "DatabricksKeyStore",
