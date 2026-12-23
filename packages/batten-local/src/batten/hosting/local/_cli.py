@@ -124,6 +124,7 @@ def _refuse_worker_options(args: argparse.Namespace) -> None:
     for given, flag in (
         (args.profile, "--profile"),
         (args.allow_ungated_network, "--allow-ungated-network"),
+        (getattr(args, "companion", None), "--companion"),
         (args.max_request_bytes is not None, "--max-request-bytes"),
     ):
         if given:
@@ -263,6 +264,13 @@ def main() -> None:
         action="store_true",
         help="local development only: run hooks on Node 22.13+ that does not deny the network "
         "(egress allowlists are then not enforced at the process boundary)",
+    )
+    run.add_argument(
+        "--companion",
+        action="append",
+        metavar="ID=SOCKET",
+        help="serve a companion the release declares on a Unix socket at this absolute path "
+        "(SD-023); its token is written beside the socket at each start (repeatable)",
     )
     run.add_argument(
         "--max-request-bytes",

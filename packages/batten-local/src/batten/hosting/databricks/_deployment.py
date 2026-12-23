@@ -12,7 +12,7 @@ from typing import Any
 
 from batten.contracts import ArtifactRef, HostConfig, Operation
 from batten.entitlements import EntitlementSettings
-from batten.hosting.local.artifacts import parse_json
+from batten.hosting.local.artifacts import Companion, parse_json
 from batten.jobs import JobsError, JobSpec, ScheduleSpec, parse_jobs, parse_schedules
 from batten.runtime import job_limit
 from batten.umf_postgres.local.prepared import PreparedCommand
@@ -21,11 +21,13 @@ from . import _stores_binding
 from ._admission import check_admission
 from ._channels import PROFILE as PROFILE
 from ._channels import declared_settings
+from ._companions import bound_companions
 from ._documents import (
     SERVICE,
     admitting_groups,
     bounded,
     digest,
+    environment_fields,
     group_roles,
     object_fields,
     pin,
@@ -199,6 +201,7 @@ class Deployment:
     entitlements: EntitlementSettings | None = None
     group_names: GroupNames = None  # what the worker sees of a person's groups (SD-022)
     invitations: InvitationsPlan | None = None
+    companions: tuple[Companion, ...] = ()
 
     def __post_init__(self) -> None:
         for function in sorted(self.jobs.functions if self.jobs else ()):
@@ -330,13 +333,7 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     env_raw, env = descriptor(directory, "environment")
     if digest(env_raw) != approved_environment:
         raise ValueError("environment approval digest differs")
-    object_fields(
-        env,
-        "kind id version application release host access publish roles data identityBindings"
-        + (" groupRoles" if "groupRoles" in env else "")
-        + (" groupNames" if "groupNames" in env else ""),
-        "environment",
-    )
+    environment_fields(env)
     app_raw, app = descriptor(directory, "application")
     host_raw, host = descriptor(directory, "host")
     object_fields(app, "kind id version sdk requires artifacts hooks", "application")
@@ -395,8 +392,9 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         )
     groups = group_roles(env, release.roles)
     admitting = admitting_groups(env)
-    people = principals(env, release.roles, admitting=bool(admitting))
     operations = release.names
+    companions = bound_companions(release.companions, operations, env)
+    people = principals(env, release.roles, companions, admitting=bool(admitting))
     bindings = host["bindings"]
     plan = _jobs_plan(bindings[1:count], jobs_extras, consumer, operations, people)
     _check_functions(plan, release.jobs)
@@ -409,9 +407,6 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     if admitting:
         check_admission(stores, release.command is not None or data.tables)
     _stores_binding.check_shared_stores(data.shared, stores)
-    invited = invitations_plan(
-        settings, env["access"], release, stores, data.per_person, plan is not None
-    )
     return Deployment(
         release.artifact,
         release.command,
@@ -436,7 +431,10 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
         release.own_operations,
         release.entitlements,
         group_names(env),
-        invited,
+        invitations_plan(
+            settings, env["access"], release, stores, data.per_person, plan is not None
+        ),
+        companions,
     )
 
 

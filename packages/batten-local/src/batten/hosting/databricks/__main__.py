@@ -12,13 +12,18 @@ from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
 
-from batten.contracts import Observations
-from batten.hosting.local.artifacts import LocalObservations
+from batten.asgi import IngressDenials
+from batten.contracts import Actor, Observations
+from batten.hosting.local.artifacts import (
+    Companion,
+    CompanionListener,
+    LocalObservations,
+)
 from batten.jobs.databricks import DatabricksJobs, JsonFactories
 from batten.umf_postgres.hosted import HostedConnection
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import FileResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import BaseRoute, Route
 
 from ._capabilities import (
@@ -226,6 +231,9 @@ def create_app(
         routes=app_routes(given, realtime_keepalive, lambda: app.state.log, identities),
     )
     app.state.identities, app.state.drain = identities, drain
+    app.state.companions = [
+        companion_listener(c, identities, app) for c in deployment.companions
+    ]
     app.add_middleware(
         RequestGate,
         identities=identities,
@@ -235,6 +243,33 @@ def create_app(
         headers=_HEADERS,
     )
     return app
+
+
+def companion_listener(
+    companion: Companion, identities: DatabricksIdentities, app: Starlette
+) -> CompanionListener:
+    """A bound companion's socket (SD-023): the same operation route as a person's, for the
+    companion's service actor, once the host has started. Refusals are audited on the host's
+    log by reason class, rate-limited as the request gate's are."""
+    denials: list[tuple[Observations, IngressDenials]] = []
+
+    async def dispatch(request: Request, _actor: Actor) -> Response:
+        host = getattr(app.state, "host", None)
+        if host is None:
+            return JSONResponse({"status": "unavailable"}, status_code=503)
+        return await operation_reply(host, request, app.state.scoped)
+
+    async def refuse(reason: str, actor: Actor | None) -> None:
+        log = getattr(app.state, "log", None)
+        if log is None:
+            return
+        if not denials or denials[0][0] is not log:
+            denials[:] = [(log, IngressDenials(log))]
+        await denials[0][1].refuse(reason, actor)
+
+    return CompanionListener(
+        companion, lambda: identities.companion_actor(companion.id), dispatch, refuse
+    )
 
 
 def stores_migrate_command(argv: list[str]) -> int:
@@ -346,7 +381,12 @@ def main() -> None:
                 host_material=material_from_environment(admitted),
                 identity_key=identity_key_from_environment(admitted),
             )
-            serve(app, int(os.environ["DATABRICKS_APP_PORT"]), app.state.drain)
+            serve(
+                app,
+                int(os.environ["DATABRICKS_APP_PORT"]),
+                app.state.drain,
+                app.state.companions,
+            )
     except UNREACHED as error:
         parser.exit(STATUS, f"deployment {unreached(error)}\n")
     except (KeyError, OSError, ValueError) as error:

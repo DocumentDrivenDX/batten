@@ -220,6 +220,7 @@ cannot isolate and the binding does not say `unisolated`.
 
 Without a container the program runs as the host's operating-system user, and what that
 exposes depends on the platform (rule 4). On Linux the host user's files and path-named Unix sockets are reachable,
+a companion's socket directory and token file (SD-023) included,
 and a concurrent run of the same user could rewrite another run's copy of the executable
 before it starts; run the host as a user that owns nothing else. On macOS a process the
 program starts in a new session can outlive the run. Disk use under `work/`, `home/` and

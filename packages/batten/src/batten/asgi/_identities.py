@@ -42,6 +42,7 @@ class LocalIdentities:
         self.max_sessions, self.ttl = max_sessions, ttl_seconds
         self.sessions: dict[str, tuple[str, float]] = {}
         self._service: dict[str, str] = {}
+        self._companions: dict[str, tuple[str, frozenset[str]]] = {}
         self.revoked: set[str] = set()
 
     def login(self, subject: str) -> str | None:
@@ -67,6 +68,16 @@ class LocalIdentities:
         reference = secrets.token_urlsafe(32)
         self._service[reference] = subject
         return Actor(subject, reference, "batch")
+
+    def companion(self, subject: str, operations: frozenset[str]) -> Actor | None:
+        """The actor of an application's own server for this start (SD-023), limited to the
+        operations its release lists. It is a service actor, never reachable from a cookie;
+        a new start replaces the last one's."""
+        if subject not in self._people or subject in self.revoked:
+            return None
+        reference = secrets.token_urlsafe(32)
+        self._companions[subject] = (reference, operations)
+        return Actor(subject, reference, "service")
 
     def release(self, actor: Actor) -> None:
         self._service.pop(actor.session or "", None)
@@ -101,10 +112,23 @@ class LocalIdentities:
 
     async def still_admitted(self, actor: Actor) -> bool:
         """Whether the session `actor` signed in with is still open: not after they are revoked
-        or sign out, nor once it has expired."""
+        or sign out, nor once it has expired. A companion's (SD-023) lasts for its start."""
+        if actor.kind == "service":
+            held = self._companions.get(actor.subject)
+            return (
+                held is not None
+                and actor.session is not None
+                and actor.subject not in self.revoked
+                and secrets.compare_digest(actor.session, held[0])
+            )
         return self.resolve(actor.session) == actor
 
     async def check(self, actor: Actor, operation: str) -> bool:
         if not await self.still_admitted(actor):
+            return False
+        if (
+            actor.kind == "service"
+            and operation not in self._companions[actor.subject][1]
+        ):
             return False
         return operation in cast(list[str], self._people[actor.subject]["operations"])

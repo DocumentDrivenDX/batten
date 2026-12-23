@@ -1,14 +1,19 @@
 {
   "batten.hosting.local.artifacts": [
+    "Companion",
+    "CompanionListener",
     "DrainingServer",
     "TABLES",
     "LocalObservations",
     "TableRelease",
+    "bind_companions",
+    "check_operations",
     "may_call",
     "parse_json",
     "prepare_release",
     "refusal_notice",
     "release_operations",
+    "serve_alongside",
     "table_release",
     "warn_refused",
     "with_operations"

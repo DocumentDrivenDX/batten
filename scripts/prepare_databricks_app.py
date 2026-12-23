@@ -32,6 +32,7 @@ from batten.hosting.databricks._deployment import (
     object_fields,
     pin,
 )
+from batten.hosting.databricks._documents import OPTIONAL_ENVIRONMENT
 from batten.hosting.databricks._relational import (
     DataBinding,
     binding_settings,
@@ -272,11 +273,14 @@ def prepare(
     hooks = [{"operation": name} for name in capabilities.get("hooks", [])]
     composed = bool(hooks or capability_requirements(capabilities))
     given = parse_json(bounded(identity_file).decode())
-    optional = ("groupRoles", "groupNames")
-    present = [k for k in optional if isinstance(given, dict) and k in given]
     identities = object_fields(
         given,
-        " ".join(["identityBindings", "roles", *present]),
+        "identityBindings roles"
+        + "".join(
+            f" {k}"
+            for k in OPTIONAL_ENVIRONMENT
+            if isinstance(given, dict) and k in given
+        ),
         "operator identity map",
     )
     consumer = pin(

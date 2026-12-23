@@ -9,8 +9,12 @@ from pathlib import Path
 from typing import Any, cast
 
 from batten.contracts import WORKSPACE_PERSON
+from batten.hosting.local.artifacts import Companion
 
 SERVICE = re.compile(r"service-principal:([A-Za-z0-9-]{8,64})")
+OPTIONAL_ENVIRONMENT = ("groupRoles", "groupNames", "companions")
+"""Members an approved environment may carry beyond the required ones: roles a workspace group
+grants, what the worker sees of groups, and companion bindings (SD-023)."""
 GROUP_KEY = WORKSPACE_PERSON
 """A person whom a group admits has this prefix and their workspace user id as their key."""
 
@@ -45,14 +49,29 @@ def object_fields(value: object, fields: str, label: str) -> dict[str, Any]:
     return cast(dict[str, Any], value)
 
 
+def environment_fields(env: dict[str, Any]) -> None:
+    object_fields(
+        env,
+        "kind id version application release host access publish roles data identityBindings"
+        + "".join(f" {k}" for k in OPTIONAL_ENVIRONMENT if k in env),
+        "environment",
+    )
+
+
 def pin(identifier: str, raw: bytes) -> dict[str, str]:
     return {"id": identifier, "sha256": digest(raw)}
 
 
 def principals(
-    env: dict[str, Any], declared: Set[str], *, admitting: bool = False
+    env: dict[str, Any],
+    declared: Set[str],
+    companions: Iterable[Companion] = (),
+    *,
+    admitting: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """The roster. With `admitting`, a group admits people too, so it may be empty."""
+    """The roster: each identity binding, and each bound companion (SD-023) as principal
+    `companion:<id>`, with the roles the environment assigns them. With `admitting`, a group
+    admits people too, so it may name nobody."""
     given = env["access"]
     invited = (
         " invitations" if isinstance(given, dict) and "invitations" in given else ""
@@ -96,6 +115,14 @@ def principals(
         }
     if sorted(p for p in people if p.startswith("user:")) != sorted(entries):
         raise ValueError("identity bindings must match allowed users")
+    for companion in companions:
+        people[companion.principal] = {
+            "id": companion.principal,
+            "key": companion.id,
+            "email": "",
+            "name": companion.id,
+            "roles": [],
+        }
     assign_roles(people, declared, env["roles"])
     if any(not p["roles"] for p in people.values()):
         raise ValueError("allowed user has no declared role")

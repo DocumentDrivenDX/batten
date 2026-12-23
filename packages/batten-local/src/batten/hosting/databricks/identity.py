@@ -6,7 +6,8 @@ Two faces, one `check`:
   (`x-forwarded-email`, `x-forwarded-user`) against the deployment's roster, and allowed an
   operation only when one of their roles is among the roles the application declares for it;
 - the environment's service principal, as a batch actor, for the declared job functions only.
-  It never arrives over HTTP.
+  It never arrives over HTTP;
+- an application's own server, as a companion (SD-023), on its socket only.
 
 The person's forwarded access token is held for the one request that carries it, in a
 `TokenVault`, and `ForwardedCredentials` hands it to a declared use for that person's own call and
@@ -39,6 +40,7 @@ from ._admission import (
     guest,
     refuse_reused_logins,
 )
+from ._companions import StartedCompanions
 from ._credentials import CEILING_SECONDS, ForwardedCredentials, TokenVault
 from ._deployment import IDENTITY, Deployment
 from ._documents import identity_form, user_id, workspaces
@@ -452,6 +454,11 @@ class DatabricksIdentities(DatabricksPersonIdentities):
             if deployment.jobs is None
             else JobIdentity(deployment, deployment.jobs)
         )
+        self._companions = StartedCompanions(deployment.companions)
+
+    def companion_actor(self, companion: str) -> Actor:
+        """The actor of a bound companion (SD-023) for a new start; it replaces the last one's."""
+        return self._companions.start(companion)
 
     def batch_actor(self) -> Actor:
         """The service principal as a batch actor; the deployment must declare jobs."""
@@ -462,7 +469,16 @@ class DatabricksIdentities(DatabricksPersonIdentities):
     async def check(self, actor: Actor, operation: str) -> bool:
         if actor.kind == "batch":
             return self._jobs is not None and await self._jobs.check(actor, operation)
+        if actor.kind == "service":
+            return self._companions.may(actor, operation) and self._granted(
+                self.people[actor.subject], operation
+            )
         return await super().check(actor, operation)
+
+    async def still_admitted(self, actor: Actor) -> bool:
+        if actor.kind == "service":
+            return self._companions.admitted(actor)
+        return await super().still_admitted(actor)
 
     def _granted(self, entry: Mapping[str, object], operation: str) -> bool:
         return (self._worker and operation == SNAPSHOT) or super()._granted(
