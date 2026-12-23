@@ -6,6 +6,8 @@ import argparse
 import json
 from collections.abc import Generator
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import psycopg
 import pytest
@@ -133,6 +135,19 @@ def test_an_older_pin_is_adopted_after_batten_itself_was_upgraded(
     assert "approval digest differs" in capsys.readouterr().err
     assert operator.readmit(new, *given, old[2]) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "readmitted"
+
+
+def test_a_deployment_that_serves_umf_tables_is_refused(
+    operator: Operator, capsys: pytest.CaptureFixture[str]
+) -> None:
+    release = operator.release("old")
+
+    def serves_tables(_bundle: Path, _deployment: Path) -> Any:
+        return SimpleNamespace(data=SimpleNamespace(tables=True))
+
+    given = [*operator.approve(release), "--login", APP]
+    assert readmit_command(given, serves_tables) == 2
+    assert "not_prepared" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

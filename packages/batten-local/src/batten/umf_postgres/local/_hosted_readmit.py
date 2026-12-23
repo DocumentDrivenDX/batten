@@ -4,14 +4,14 @@ Everything here runs on the caller's one transaction, as the provisioning identi
 
 from __future__ import annotations
 
-import json
 import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import psycopg
+from batten.postgres.audit import INSERT, audit_row
 from batten.postgres.messaging import StageTarget
 from psycopg import errors, sql
 
@@ -157,37 +157,23 @@ def _record(
     if new.audit is None:
         return
     row = db.execute("SELECT current_user").fetchone()
-    actor = f"database:{row[0] if row else ''}"
-    invocation, status = uuid.uuid4().hex, "succeeded"
     frame = {
         "type": "audit",
         "application": new.audit.scope,
-        "actor": actor,
+        "actor": f"database:{row[0] if row else ''}",
         "operation": operation,
-        "invocation": invocation,
-        "status": status,
+        "invocation": uuid.uuid4().hex,
+        "status": "succeeded",
         "mutation": True,
         "at_ns": time.time_ns(),
         "attributes": {"previous": previous, "release": new.digest},
     }
     try:
         with _emit.as_owner(db, new.audit.schema):
-            db.execute(
-                new.audit.q(
-                    "INSERT INTO {s}.audit_events"
-                    " (application, actor, operation, invocation, status, mutation, frame)"
-                    " VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)"
-                ),
-                (
-                    new.audit.scope,
-                    actor,
-                    operation,
-                    invocation,
-                    status,
-                    True,
-                    json.dumps(frame, separators=(",", ":")),
-                ),
+            insert = sql.SQL(cast("LiteralString", INSERT)).format(
+                schema=sql.Identifier(new.audit.schema)
             )
+            db.execute(insert, audit_row(new.audit.scope, frame))
     except psycopg.Error as error:
         raise ReadmitRefused(
             "audit_unavailable", f"no audit row ({type(error).__name__})"
