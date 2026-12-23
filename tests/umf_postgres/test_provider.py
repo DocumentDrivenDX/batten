@@ -151,3 +151,15 @@ async def test_an_identified_call_runs_as_who_the_host_says_and_names_them() -> 
         assert facts is not None and facts.attributes == {}
     assert refused == {"error": {"code": "DENIED"}}
     assert binding.identities == [signed]
+
+
+async def test_a_resolver_that_names_batch_work_is_refused() -> None:
+    binding = Binding()
+    provider = create_umf_provider(
+        lambda: binding,
+        Authority(True),
+        identify=lambda _actor: SessionIdentity("batch", "application"),
+    )
+    await provider.prepare()
+    assert await run(provider) == {"error": {"code": "DENIED"}}
+    assert binding.identities == []

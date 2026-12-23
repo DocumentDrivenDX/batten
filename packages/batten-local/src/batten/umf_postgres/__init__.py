@@ -59,7 +59,8 @@ class NativeBinding(Protocol):
 
 
 Identify = Callable[[Actor], Any]
-"""Who a call is for, as UMF's session takes it, or None to refuse it."""
+"""Who a call is for, as UMF's session takes it, or None to refuse it. Anything but a person
+statement is refused: batch work never goes through the provider."""
 
 
 def table_request(
@@ -152,7 +153,7 @@ class UmfTableProvider:
         )
         if self._identify is not None:
             identity = self._identify(actor)
-            if identity is None:
+            if getattr(identity, "kind", None) != "person":
                 return {"error": {"code": "DENIED"}}
             add_attribute("subject", identity.subject)
         else:
