@@ -90,6 +90,7 @@ def edge(source: str, target: str, symbol: str) -> None:
 
 ENVIRONMENT_INPUTS = {
     "tests.boundaries.test_graphql_client": {"CI"},
+    "tests.hosted.test_tables_install": {"BATTEN_UMF_RUNTIME"},
     "scripts.note_task_gate.catalog_apps": {
         "APP_ORIGIN",
         "DATABRICKS_APP_PORT",
