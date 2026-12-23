@@ -265,6 +265,7 @@ async def test_the_socket_admits_only_this_starts_token(sockets: Path) -> None:
         unlisted = await client.post("/api/operations/bare", json=call, headers=bearer)
         listed = await client.post("/api/operations/chores", json=call, headers=bearer)
         elsewhere = await client.post("/api/session", json=call, headers=bearer)
+        read = await client.get("/api/operations/chores", headers=bearer)
     assert (missing.status_code, missing.json()) == (
         401,
         {"status": "denied", "code": "unauthenticated"},
@@ -276,7 +277,7 @@ async def test_the_socket_admits_only_this_starts_token(sockets: Path) -> None:
         {"status": "denied", "code": "denied"},
     )
     assert (listed.status_code, listed.json()["echo"]) == (200, call)
-    assert elsewhere.status_code == 404
+    assert (elsewhere.status_code, read.status_code) == (404, 404)
     assert recorded.calls == [
         ("chores", Actor("companion:helper", session="start-1", kind="service"))
     ]
@@ -323,15 +324,39 @@ async def test_a_restart_rotates_the_token(sockets: Path) -> None:
     assert [actor.session for _, actor in recorded.calls] == ["start-1", "start-2"]
 
 
-def test_a_path_that_is_not_a_socket_is_refused(sockets: Path) -> None:
-    sockets.mkdir(mode=0o700)
-    (sockets / "helper.sock").write_text("someone else's")
+def _listener_at(path: Path) -> CompanionListener:
     recorded = Recorded()
-    listener = CompanionListener(
-        Companion("helper", frozenset({"chores"}), sockets / "helper.sock"),
+    return CompanionListener(
+        Companion("helper", frozenset({"chores"}), path),
         recorded.actor,
         recorded.dispatch,
         recorded.refuse,
     )
+
+
+def test_a_loose_directory_that_exists_is_made_private(sockets: Path) -> None:
+    sockets.mkdir()
+    sockets.chmod(0o755)
+    listener = _listener_at(sockets / "helper.sock")
+    listener.open().close()
+    assert stat.S_IMODE(sockets.stat().st_mode) == 0o700
+    assert stat.S_IMODE((sockets / "helper.sock").stat().st_mode) == 0o600
+    listener.close()
+
+
+def test_a_directory_another_user_owns_is_refused(sockets: Path) -> None:
+    """The guide's example is under `/tmp`, where another user may have made it first."""
+    sockets.mkdir(mode=0o700)
+    with (
+        patch("os.getuid", return_value=sockets.stat().st_uid + 1),
+        pytest.raises(ValueError, match="is not the host's own"),
+    ):
+        _listener_at(sockets / "helper.sock").open()
+    assert list(sockets.iterdir()) == []
+
+
+def test_a_path_that_is_not_a_socket_is_refused(sockets: Path) -> None:
+    sockets.mkdir(mode=0o700)
+    (sockets / "helper.sock").write_text("someone else's")
     with pytest.raises(ValueError, match="is taken"):
-        listener.open()
+        _listener_at(sockets / "helper.sock").open()
