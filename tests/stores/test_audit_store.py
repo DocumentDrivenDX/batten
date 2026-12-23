@@ -1,5 +1,3 @@
-"""The durable audit record: committed before `append` returns, and never changed after."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -78,7 +76,7 @@ async def test_the_running_host_cannot_change_or_remove_a_row(
     async def work(cur: Any) -> None:
         await cur.execute(q(statement.format(s=SCHEMA)))
 
-    with pytest.raises(StoreUnavailable):  # insufficient privilege
+    with pytest.raises(StoreUnavailable):
         await store_family.source.run(work)
     assert len(await rows(store_family, "test-app")) == 1
 
