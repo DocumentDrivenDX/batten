@@ -78,6 +78,12 @@ rest of its message is the snapshot; a larger call is refused as `invalid`
 (`inputs_too_large`) unless a hook proceeds with smaller inputs. Send a large structure
 as one JSON string. See CONTRACT-015.
 
+The hooks of a bundled app are TypeScript modules run in a Node process, on the local host
+only. They and the prepared worker are transitional:
+[SD-037](../../02-design/solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)
+rules that no Node process runs on a host and withdraws them. Write new hooks in Python,
+as operator-installed code that the deployment names. Do not build on bundled `.mjs` hooks.
+
 ### Keep agent sessions
 
 Name a schema in `LocalApplication(agent_schema="batten_agent")` and install the `tether` extra of
