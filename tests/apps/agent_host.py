@@ -102,12 +102,15 @@ async def main(data: Path, port: int, assets: Path) -> None:
         )
 
     origin = f"http://127.0.0.1:{port}"
-    local.mount(mount_api(runtime, HostAuthenticator(resolve, roles), origin=origin))
+    api = mount_api(runtime, HostAuthenticator(resolve, roles), origin=origin)
+    local.mount(api, drain=runtime.aclose)
     try:
         await local.serve()
     finally:
-        await runtime.aclose()
-        await local.aclose()
+        try:
+            await runtime.aclose()
+        finally:
+            await local.aclose()
 
 
 if __name__ == "__main__":

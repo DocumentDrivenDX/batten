@@ -15,35 +15,20 @@ from batten.browser import Browser
 from batten.contracts import Actor, ExecutionScope
 from batten.governed import Catalog, GovernedError, parse_statements
 from batten.governed import parse_settings as parse_governed
-from batten.graph import (
-    Graph,
-    GraphError,
-    GraphSpec,
-    parse_graph,
-)
+from batten.graph import Graph, GraphError, GraphSpec, parse_graph
 from batten.jobs import (
     Jobs,
     JobsError,
     JobSpec,
     ScheduleSpec,
-    create_jobs,
     parse_jobs,
     parse_schedules,
 )
 from batten.messaging import Messaging, MessagingError, Requirement
 from batten.messaging import parse_requirements as parse_messaging
-from batten.model import (
-    AliasSpec,
-    ModelError,
-    Models,
-    parse_aliases,
-)
+from batten.model import AliasSpec, ModelError, Models, parse_aliases
 from batten.network.egress import Authority as EgressAuthority
-from batten.network.egress import (
-    Egress,
-    EgressError,
-    parse_connections,
-)
+from batten.network.egress import Egress, EgressError, parse_connections
 from batten.notify import (
     ChannelSpec,
     Notifications,
@@ -54,32 +39,15 @@ from batten.ontology import (
     Ontology,
     OntologyError,
     OntologySpec,
-    create_ontology,
     parse_ontology,
 )
 from batten.platform import Assets
-from batten.realtime import (
-    ChannelSpec as RealtimeChannelSpec,
-)
-from batten.realtime import (
-    Realtime,
-    RealtimeError,
-)
-from batten.realtime import (
-    parse_channels as parse_realtime,
-)
-from batten.secrets import (
-    Secrets,
-    create_secrets,
-    parse_requirements,
-)
+from batten.realtime import ChannelSpec as RealtimeChannelSpec
+from batten.realtime import Realtime, RealtimeError
+from batten.realtime import parse_channels as parse_realtime
+from batten.secrets import Secrets, create_secrets, parse_requirements
 from batten.services import Services
-from batten.vector import (
-    CollectionSpec,
-    VectorError,
-    Vectors,
-    parse_collections,
-)
+from batten.vector import CollectionSpec, VectorError, Vectors, parse_collections
 
 from . import _builders as builders
 from ._assets import PlatformAssets, PlatformBindingConfig
@@ -87,7 +55,6 @@ from ._authority import (
     Capture,
     EgressAudit,
     NoSource,
-    ScopeAuthority,
     ScopeGate,
     SecretsAuthority,
 )
@@ -108,6 +75,8 @@ from ._bindings import (
 )
 from ._browser import BrowserBindingConfig, BrowserWiring
 from ._declared import Declared, drafts_from, parse_declared, permission_drafts
+from ._directory import DirectoryBindingConfig, DirectoryWiring
+from ._executables import ExecutablesBindingConfig, ExecutablesWiring
 from ._hooks import (
     Context,
     ContextFactory,
@@ -116,9 +85,20 @@ from ._hooks import (
     Proceed,
     with_hooks,
 )
+from ._invitations import (
+    Caller,
+    Entitled,
+    Invitations,
+    InvitationsBindingConfig,
+    InvitationsWiring,
+    InvitationView,
+    Issued,
+)
+from ._people import PeopleBindingConfig, PeopleError, PeopleWiring, Person, Roster
 from ._permissions import PermissionBindingConfig, PermissionRuntime
 from ._services import ServicesBindingConfig, ServicesWiring
 from ._storage import ScopedClients, StorageWiring
+from ._tables import BatchTablesBindingConfig, BatchTablesWiring
 
 SETTINGS_KEYS = frozenset({
     "secrets",
@@ -135,8 +115,13 @@ SETTINGS_KEYS = frozenset({
     "messaging",
     "platform_assets",
     "browser",
+    "executables",
     "service_binding",
     "storage",
+    "people",
+    "batch_tables",
+    "directory",
+    "invitations",
     "agents",  # served by batten.tether, which validates it at admission
 })
 
@@ -214,8 +199,13 @@ class HostCapabilities:
         messaging: MessagingBindingConfig | None = None,
         platform: PlatformBindingConfig | None = None,
         browser: BrowserBindingConfig | None = None,
+        executables: ExecutablesBindingConfig | None = None,
         services: ServicesBindingConfig | None = None,
         storage: StorageBindingConfig | None = None,
+        people: PeopleBindingConfig | None = None,
+        batch_tables: BatchTablesBindingConfig | None = None,
+        directory: DirectoryBindingConfig | None = None,
+        invitations: InvitationsBindingConfig | None = None,
         permissions: PermissionBindingConfig | None = None,
     ) -> None:
         if not set(settings) <= SETTINGS_KEYS:
@@ -234,25 +224,29 @@ class HostCapabilities:
         self._requirements = parse_requirements(settings.get("secrets", ()))
         self._specs = parse_connections(settings.get("connections", ()))
         self._secrets_binding, self._egress_binding = secrets, egress
-        self._ontology_binding = ontology
         self._jobs_binding, self._governed_binding = jobs, governed
-        self._notify_binding = notify
-        self._graph_binding = graph
-        self._messaging_binding = messaging
+        self._notify_binding, self._graph_binding = notify, graph
+        self._messaging_binding, self._vector_binding = messaging, vector
         self.stores = StorageWiring(settings.get("storage"), storage, gate, capture)
+        self.tables = BatchTablesWiring(settings, batch_tables, gate, capture)
+        self.people, self.invitations = (
+            PeopleWiring(settings, people, gate, capture),
+            InvitationsWiring(settings, invitations, gate, capture),
+        )
+        self.directory = DirectoryWiring(settings, directory, gate, capture)
         self.service_binding = ServicesWiring(
             settings.get("service_binding"), services, gate, capture
         )
         self.platform = PlatformAssets(
             settings.get("platform_assets"), platform, gate, capture
         )
-        self.browser = BrowserWiring(
-            settings.get("browser"), browser, self._specs, gate, capture
+        self.browser, self.executables = (
+            BrowserWiring(settings.get("browser"), browser, self._specs, gate, capture),
+            ExecutablesWiring(settings, executables, gate, capture),
         )
         self._messages: tuple[Requirement, ...] = (
             parse_messaging(settings["messaging"]) if "messaging" in settings else ()
         )
-        self._vector_binding = vector
         self._collections: tuple[CollectionSpec, ...] = (
             parse_collections(settings["vector_search"])
             if "vector_search" in settings
@@ -267,7 +261,7 @@ class HostCapabilities:
             parse_governed(catalog) if "governed_data" in settings else (),
             parse_statements(catalog),
         )
-        self._realtime_binding = realtime
+        self._ontology_binding, self._realtime_binding = ontology, realtime
         self._realtime_specs: tuple[RealtimeChannelSpec, ...] = ()
         if "realtime" in settings:
             declared = settings["realtime"]
@@ -301,7 +295,10 @@ class HostCapabilities:
         check_aliases(self._agents, {a.id for a in self._aliases})
         self.platform.admit()
         self.browser.admit()
+        self.executables.admit()
         self.service_binding.admit()
+        self.people.admit()
+        self.invitations.admit()
         sound = self._messaging_binding
         if sound is not None and not all(
             r.features <= sound.features and set(r.profiles) <= set(sound.codecs)
@@ -330,6 +327,8 @@ class HostCapabilities:
                 raise error("capability_unavailable")
         self._admit_channels()
         self.stores.admit()
+        self.tables.admit()
+        self.directory.admit()
         if self._realtime_specs:
             if self._realtime_binding is None:
                 raise RealtimeError("capability_unavailable")
@@ -397,14 +396,12 @@ class HostCapabilities:
         )
 
     def build_ontology(self, scope: ExecutionScope) -> Ontology:
-        spec, binding = self._ontology_spec, self._ontology_binding
-        if spec is None or binding is None:
-            raise OntologyError("unknown_ontology_item")
-        return create_ontology(
-            spec,
-            binding.backend,
-            scope.principal,
-            ScopeAuthority(self._gate, scope, self._capture, OntologyError),
+        return builders.ontology(
+            self._ontology_spec,
+            self._ontology_binding,
+            scope,
+            self._gate,
+            self._capture,
         )
 
     @property
@@ -416,15 +413,9 @@ class HostCapabilities:
         return self._schedule_specs
 
     def build_jobs(self, scope: ExecutionScope) -> Jobs:
-        binding = self._jobs_binding
-        if binding is None:
-            raise JobsError("capability_unavailable")
-        return create_jobs(
-            self._job_specs,
-            self._schedule_specs,
-            binding.backend,
-            scope.principal,
-            ScopeAuthority(self._gate, scope, self._capture, JobsError),
+        specs = (self._job_specs, self._schedule_specs)
+        return builders.jobs(
+            specs, self._jobs_binding, scope, self._gate, self._capture
         )
 
     def context(self, scope: ExecutionScope) -> InvocationContext:
@@ -454,29 +445,42 @@ class HostCapabilities:
         gate: Callable[[], bool],
         actor: Actor | None = None,
     ) -> Egress:
-        permit = self.permissions.egress_permit
+        rules = self.permissions
         return builders.egress(
-            self._specs, self._egress_binding, secrets, authority, gate, permit, actor
+            self._specs, self._egress_binding, secrets, authority, gate, rules, actor
         )
 
 
 __all__ = [
+    "BatchTablesBindingConfig",
     "BrowserBindingConfig",
+    "Caller",
     "Capture",
     "Context",
     "ContextFactory",
+    "DirectoryBindingConfig",
+    "ExecutablesBindingConfig",
     "Hook",
     "HookedExecution",
     "Proceed",
     "EgressBinding",
+    "Entitled",
     "HostCapabilities",
     "InvocationContext",
+    "Invitations",
+    "InvitationsBindingConfig",
+    "InvitationView",
+    "Issued",
     "GovernedBindingConfig",
     "GraphBindingConfig",
     "JobsBindingConfig",
     "MessagingBindingConfig",
+    "PeopleBindingConfig",
+    "PeopleError",
     "PermissionBindingConfig",
+    "Person",
     "PlatformBindingConfig",
+    "Roster",
     "ServicesBindingConfig",
     "StorageBindingConfig",
     "ModelBindingConfig",

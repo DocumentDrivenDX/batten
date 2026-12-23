@@ -20,7 +20,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 LOGIN_REJECTED = "database_login_rejected"
 AUTH_FAILURES = frozenset({"28P01", "28000"})
-STARTING = frozenset({"57P03", "53300"})  # cannot_connect_now, too_many_connections
+STARTING = frozenset({"57P03", "53300"})
 DELAYS = (0.25, 1.0)
 
 
@@ -46,9 +46,6 @@ class NotConnected(Exception):
     """No session was made, so nothing was sent: a write is safe to report as unavailable."""
 
 
-# Lakebase refuses a bad or aged token without a SQLSTATE and without the words "password
-# authentication failed" (measured on the dev workspace): "Provided authentication token is
-# not a valid JWT encoding" and "OAuth: User is not authorized".
 REJECTIONS = ("authentication failed", "authentication token", "oauth: ")
 
 
@@ -140,7 +137,7 @@ class ConnectionSlots:
             self._free += 1
 
     def _abandon(self, turn: Future[None]) -> None:
-        if not turn.cancel():  # the slot was handed over before the waiter left
+        if not turn.cancel():
             self._release()
 
     @contextmanager

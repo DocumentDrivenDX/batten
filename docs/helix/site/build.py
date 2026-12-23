@@ -46,8 +46,11 @@ SERVICE_PAGES = [
     ("platform-assets", "Platform assets"),
     ("service-binding", "Service binding"),
     ("permission-requests", "Permission requests"),
+    ("entitlements", "Resource entitlements"),
+    ("identity-directory", "Identity directory"),
     ("ontology", "Ontology"),
     ("headless-browser", "Headless browser"),
+    ("pinned-executables", "Pinned executables"),
     ("postgres-services", "PostgreSQL services"),
     ("api-reference", "API reference"),
 ]

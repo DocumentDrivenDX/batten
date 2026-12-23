@@ -103,4 +103,6 @@ application is an opaque handle, not a workspace name.
 
 Destroy (the Databricks provider has no delete path and a plan never emits one), ownership
 transfer, migration phases, reading approvals from the permission ledger, and externally attested
-receipts. Removing an app retains its assets. The Databricks provider has not run on a workspace.
+receipts. Removing an app retains its assets. The Databricks bundle provider ran on the dev
+workspace with a SQLite ledger; `batten-databricks platform` and the PostgreSQL ledger have not
+run together there.

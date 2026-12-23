@@ -44,6 +44,7 @@ class BrowserWiring:
         self._links = {
             c.id: Link(c.host, (c.secret_purpose or c.person_audience) is not None)
             for c in connections
+            if c.host is not None
         }
 
     def admit(self) -> None:

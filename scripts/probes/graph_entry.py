@@ -57,7 +57,7 @@ def unpack(volume: Path) -> dict[str, str]:
     work = Path(tempfile.mkdtemp(prefix="batten-graph-"))
     with tarfile.open(volume / "sources.tar.gz") as archive:
         archive.extractall(work, filter="data")
-    # pgserver-pg18 is a GitHub release wheel, not on PyPI. The hosted code only imports it
+    # A stub in place of pgserver-pg18: the hosted code only imports it
     # (batten.umf_postgres.local does); nothing here starts a local server.
     stub = work / "stubs" / "pgserver"
     stub.mkdir(parents=True)

@@ -5,7 +5,7 @@ operations once; Batten hosts them behind a public operation API with identity,
 audit capture, bounded concurrency and an ASGI transport, on top of UMF and Weft
 tables stored in PostgreSQL 18.
 
-**Status: alpha (0.1.0a3).** What CI tests today, on Linux: the host runtime, the ASGI
+**Status: alpha (0.1.0a4).** What CI tests today, on Linux: the host runtime, the ASGI
 registry and operation endpoints, the local object store and the UMF table provider
 (compiling the approval model with released `umf-codegen`) on Python 3.11, the
 Databricks Apps default, and the example approval desk end to end on a real pgserver
@@ -33,14 +33,13 @@ Local identities are loopback development stubs, not production authentication.
 
 ## Install and run the example
 
-Needs Python 3.11 to 3.13 on Linux or macOS arm64. `pgserver-pg18` is not on PyPI
-yet, so the install points pip at its GitHub release.
+Needs Python 3.11 to 3.13 on Linux or macOS arm64.
 
 <!-- quickstart -->
 ```sh
 python -m venv .venv
 . .venv/bin/activate
-pip install --pre --find-links https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2 novirhyza-batten-approval-desk
+pip install --pre novirhyza-batten-approval-desk
 batten-approval init
 batten-approval call --actor alex --operation list
 batten-approval serve
@@ -68,7 +67,10 @@ the script again to install without it.
 
 ## Packages
 
-All distributions share one version and one `v*` release tag.
+All distributions share one version and one `v*` release tag. Each distribution
+publishes from its own job under its own `pypi-<project name>` environment, so
+failed publish jobs can be re-run after registering the next batch of PyPI
+trusted publishers without duplicating files (`.github/workflows/release.yml`).
 
 | PyPI name | Import | What it is |
 |---|---|---|
