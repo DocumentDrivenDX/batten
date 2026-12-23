@@ -1,7 +1,3 @@
-"""The headless browser on the Databricks host, against a stub browser binary.
-
-Nothing here ran against a Databricks workspace or a real Chromium."""
-
 from __future__ import annotations
 
 import ast

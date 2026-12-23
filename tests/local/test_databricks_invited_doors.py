@@ -1,6 +1,3 @@
-"""The invited door beside the group door, and the bounds of a join's record (SD-034 5.2 and
-5.6), on the Databricks host with fakes only: a fabricated workspace, pins and store."""
-
 from __future__ import annotations
 
 from collections.abc import Collection
@@ -52,8 +49,6 @@ def deployment(tmp_path: Path) -> Deployment:
 
 
 class Doors(Place):
-    """A host whose admitting group and invitations both admit people off the roster."""
-
     def __init__(self, deployment: Deployment) -> None:
         super().__init__(
             replace(deployment, invitations=InvitationsPlan(DECLARATION, ALLOWANCE))
@@ -176,8 +171,6 @@ async def test_one_person_may_try_a_good_link_only_so_often(
 
 
 class Failing(Log):
-    """An audit log that cannot write rows whose status starts with `failing`."""
-
     failing = "-"
 
     async def capture(
@@ -253,8 +246,6 @@ ROOMS = parse_entitlements({"kinds": [{"id": "room"}], "actions": ["enter", "inv
 
 
 class Rows:
-    """The application's entitlement rows, and the tables that read them."""
-
     batch = None
 
     def __init__(self, *rows: EntitlementRow) -> None:
@@ -273,8 +264,6 @@ def room(subject: str, id: str) -> EntitlementRow:
 async def test_an_invited_person_is_decided_under_their_permanent_id(
     doors: Doors,
 ) -> None:
-    """SD-034 5.4: the row `joined` writes for the permanent id admits them to the invited
-    room only, and a row for the address they signed in with counts for nothing."""
     doors.groups(OTHER)
     assert await doors.join(await invite(doors.store)) == 200
     assert await doors.get() == 200

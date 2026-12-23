@@ -1,6 +1,3 @@
-"""A real uvicorn server on an ephemeral port: httpx's ASGITransport buffers the whole
-response, so it cannot observe a stream that stays open."""
-
 from __future__ import annotations
 
 import asyncio

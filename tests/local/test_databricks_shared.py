@@ -1,6 +1,3 @@
-"""A deployment declares a shared table installation (SD-035 3.7) with `"identity": "shared"`
-in the data binding. The key comes from the environment only, and the two go together."""
-
 from __future__ import annotations
 
 import json
@@ -133,8 +130,6 @@ __all__ = ["cohort"]
 
 
 def invited(folder: Path, data: DataBinding) -> Any:
-    """A table deployment that declares invitations, loaded again once the operator has
-    allowed them in the environment's `access`."""
     declared = {
         "invitable": {"reviewer": {"inviters": ["member"], "scopes": ["request"]}},
         "joined": "submit",
@@ -172,7 +167,6 @@ def test_invitations_are_allowed_on_shared_tables_and_refused_on_per_person_tabl
 
 
 def stubbed(module: Any, monkeypatch: pytest.MonkeyPatch, admitted: object) -> None:
-    """Every other environment read of `module` stubbed, so only the key is read."""
     for name in dir(module):
         if (
             name.endswith("_from_environment")

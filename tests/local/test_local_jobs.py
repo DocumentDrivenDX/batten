@@ -1,5 +1,3 @@
-"""Local jobs: service identity, host-executed runs and the supervisor loop. No database."""
-
 from __future__ import annotations
 
 import asyncio
@@ -185,9 +183,7 @@ async def test_start_recovers_orphans_then_loops_until_closed(tmp_path: Path) ->
     host, jobs, caps, _, execution, _ = await build(tmp_path)
     scope = await host.open_scope(Actor("alex"), "req")
     stale = await job(caps.context(scope), "import").start({}, run_key="old")
-    await jobs.store.claim(
-        1, jobs.supervisor._clock()
-    )  # a dead process left it running
+    await jobs.store.claim(1, jobs.supervisor._clock())
     await jobs.start()
     await asyncio.sleep(0.01)
     assert (await stale.record()).code == "interrupted"
@@ -226,7 +222,7 @@ async def stalled_run(tmp_path: Path, execution: Stalled, **limits):
 async def test_a_run_takes_the_longer_time_it_declares(
     tmp_path: Path, limits: dict[str, Any], ended: tuple[str, str]
 ) -> None:
-    execution = Stalled(31.0, 88.0, 2.0)  # past the ordinary 30, to 119, past 120
+    execution = Stalled(31.0, 88.0, 2.0)
     assert await stalled_run(tmp_path, execution, ceiling=600.0, **limits) == ended
     assert execution.survived == [31.0, 88.0]
 
@@ -234,9 +230,9 @@ async def test_a_run_takes_the_longer_time_it_declares(
 @pytest.mark.parametrize(
     "limits",
     [
-        {"timeout_ms": 120_000},  # no ceiling: the declaration can only lower the limit
+        {"timeout_ms": 120_000},
         {"declared": 120.0},
-        {"ceiling": 600.0},  # a ceiling alone gives no run more time
+        {"ceiling": 600.0},
     ],
 )
 async def test_a_run_keeps_the_ordinary_limit(

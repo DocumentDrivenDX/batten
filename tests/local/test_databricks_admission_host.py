@@ -1,6 +1,3 @@
-"""Admission by group through the served Databricks host, on local PostgreSQL 18 with a fake
-workspace and a fake worker: the pin and the record are the real ones."""
-
 from __future__ import annotations
 
 import json
@@ -38,8 +35,6 @@ ANA = {"email": "ana@example.org", "user": "11@456"}
 
 
 class Host:
-    """One database, the people the workspace knows, and instances of the host."""
-
     def __init__(self, path: Path, server: PgServer, database: str) -> None:
         self.path, self.server, self.database = path, server, database
         self.now, self.worker = 0.0, Provider()
@@ -166,7 +161,7 @@ def test_a_change_whose_caller_left_the_group_while_it_ran_is_uncertain(
 
     monkeypatch.setattr(host.worker, "invoke", slow)
     with host.instance() as client:
-        assert run(client, ANA).json()["status"] == "succeeded"  # still a member
+        assert run(client, ANA).json()["status"] == "succeeded"
         host.join("11", "ana@example.org", OTHER)
         ended = run(client, ANA, "b" * 32).json()
         assert (ended["status"], ended["code"]) == ("uncertain", "authority_revoked")
@@ -191,18 +186,18 @@ def test_a_login_that_passed_to_somebody_else_stays_shut_until_the_operator_open
         assert run(client, ANA).status_code == 200
     new = {"email": "ana@example.org", "user": "33@456"}
     host.join("33", "ana@example.org", GROUP)
-    with host.instance() as client:  # another instance reads the same pin
+    with host.instance() as client:
         assert run(client, new).status_code == 403
         assert [row[1] for row in host.rows("identity:refused")] == ["mismatch"]
         code, shown = release()
         assert (code, shown["user_id"], shown["status"]) == (0, "11", "pinned")
         assert shown["first_admitted"] is not None
-        assert release("--user-id", "33")[0] == 2  # not the id that is pinned
+        assert release("--user-id", "33")[0] == 2
         assert run(client, new).status_code == 403
         assert release("--user-id", "11")[1]["status"] == "released"
         assert run(client, new).status_code == 200
         host.now = WINDOW
-        assert run(client, ANA).status_code == 403  # the old person is now the stranger
+        assert run(client, ANA).status_code == 403
 
 
 def test_somebody_who_leaves_the_roster_stays_pinned(host: Host) -> None:

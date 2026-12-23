@@ -1,7 +1,3 @@
-"""Platform assets on the deployed Databricks host: the stores binding must list `platform`,
-the host reads the operator's receipt from the ledger and cannot apply. A fake workspace
-stands in for Databricks; nothing here ran against one."""
-
 from __future__ import annotations
 
 import hashlib

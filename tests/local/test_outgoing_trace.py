@@ -42,8 +42,6 @@ AUDIT = {"audit": {"save": {"engagement": "engagement_id"}}}
 
 
 class Wire:
-    """Keeps the headers of every request and answers each the same way."""
-
     def __init__(self) -> None:
         self.sent: list[Mapping[str, str]] = []
 
@@ -58,8 +56,6 @@ class People:
 
 
 class Calling:
-    """An operation that calls a connection twice and a model once."""
-
     def __init__(self, wire: Wire) -> None:
         spec = ConnectionSpec("crm", "api.example.com", frozenset({"GET"}))
         caps = Caps(approved_hosts=frozenset({"api.example.com"}))
@@ -105,7 +101,6 @@ async def test_egress_and_model_calls_carry_the_operations_span(tmp_path: Path) 
     own = f"00-{TRACE}-{span['span_id']}-01"
     first, second, model = wire.sent
     assert first["traceparent"] == model["traceparent"] == own
-    # An application that sends its own header keeps it, and only one is sent.
     assert [v for k, v in second.items() if k.lower() == "traceparent"] == ["own"]
     for frame in lines(tmp_path / "audit.jsonl"):
         assert frame["attributes"] == {"engagement": "E-1"}
@@ -113,7 +108,7 @@ async def test_egress_and_model_calls_carry_the_operations_span(tmp_path: Path) 
 
 async def test_nothing_is_sent_outside_a_call() -> None:
     wire = Wire()
-    with correlated([f"00-{TRACE}-{CALLER}-00"]):  # the caller's span is not ours
+    with correlated([f"00-{TRACE}-{CALLER}-00"]):
         assert outgoing_traceparent() is None
         await Calling(wire).connection.request("GET", "/a")
     assert "traceparent" not in wire.sent[0]

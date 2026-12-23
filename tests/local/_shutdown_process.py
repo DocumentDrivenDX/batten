@@ -1,11 +1,3 @@
-"""Child process for the shutdown test: the approval desk on the local host with the agent API,
-a realtime channel and a route whose stream never ends.
-
-Arguments: data directory, port, assets, agent store conninfo, agent schema, `drained` to hand
-the host the agent runtime's close or `undrained` for a caller that does not, and the seconds
-the model takes to stop once it is cancelled. `lose` as the last one refuses the audit record
-of the turn's end."""
-
 from __future__ import annotations
 
 import asyncio
@@ -43,8 +35,6 @@ REALTIME = {"channels": [{"id": "requests", "payload": "request-event"}]}
 
 
 class SilentModel:
-    """A model that never answers, so that the turn still runs when the signal arrives."""
-
     provider = "fabricated-silent"
 
     def __init__(self, stopping: float) -> None:
@@ -60,8 +50,6 @@ class SilentModel:
 
 
 class Refusing:
-    """The host's observations, which refuse the record of a turn's end."""
-
     def __init__(self, inner: LocalObservations) -> None:
         self._inner = inner
 
@@ -114,7 +102,7 @@ async def main(
     await local.initialize()
     await local.open()
     config = binding()
-    if float(stopping):  # the close must outlast Tether's own limit
+    if float(stopping):
         limits = config.client_limits.model_copy(
             update={"shutdown_timeout_seconds": 0.1}
         )

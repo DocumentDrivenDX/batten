@@ -191,9 +191,12 @@ async def test_an_unusable_traceparent_starts_a_local_trace(
 def test_http_joins_the_trace_and_audits_ingress_denials(tmp_path: Path) -> None:
     log = LocalObservations(tmp_path, "app-1", timeout_ms=1000)
     app = create_app(
-        host_for(people(), log), people_ := people(), tmp_path, origin=ORIGIN,
+        host_for(people(), log),
+        people_ := people(),
+        tmp_path,
+        origin=ORIGIN,
         max_body_bytes=4096,
-    )  # fmt: skip
+    )
     body = {"inputs": {"workspace_id": "w"}}
     with TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 1)) as client:
         post = client.post
@@ -230,8 +233,6 @@ async def test_repeated_denials_are_bounded_and_counted(tmp_path: Path) -> None:
 
 
 class Collector(ThreadingHTTPServer):
-    """A fake OTLP/HTTP collector on loopback."""
-
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), Handler)
         self.status, self.reply = 200, b"{}"
@@ -365,7 +366,6 @@ async def test_a_partial_success_counts_as_lost(
 def slow_export(
     monkeypatch: pytest.MonkeyPatch, outcome: tuple[str | None, int]
 ) -> tuple[_otlp.OtlpExport, list[dict[str, object]], threading.Event]:
-    """An export whose post outlasts the wait for it at shutdown."""
     notes: list[dict[str, object]] = []
     started, release = threading.Event(), threading.Event()
     export = _otlp.OtlpExport(
@@ -441,7 +441,6 @@ def test_invalid_operator_settings_refuse_without_echo(
 async def test_capture_outside_the_host_still_exports(
     tmp_path: Path, collector: Collector
 ) -> None:
-    """Agent and capability frames use `capture` alone, with no facts."""
     log = LocalObservations(
         tmp_path,
         "app-1",

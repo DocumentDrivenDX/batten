@@ -1,7 +1,3 @@
-"""The Databricks gate records each person's first admission on a shared table installation
-(SD-035 3.4), on every door, before the first call goes on. Nothing here ran against a
-workspace."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable

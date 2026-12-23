@@ -1,6 +1,3 @@
-"""A pending release is approved through the approval app, starts, and stops at its next
-firing once the approval is revoked. Fakes only: a shared memory ledger stands in for PostgreSQL."""
-
 from __future__ import annotations
 
 from dataclasses import replace

@@ -1,5 +1,3 @@
-"""List paging, resolver errors, and wrapped inputs on a host that has hooks."""
-
 from __future__ import annotations
 
 import json

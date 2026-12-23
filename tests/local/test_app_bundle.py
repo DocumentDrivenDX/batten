@@ -1,5 +1,3 @@
-"""The installed CLI runs original UMF commands on local PostgreSQL."""
-
 from __future__ import annotations
 
 import hashlib

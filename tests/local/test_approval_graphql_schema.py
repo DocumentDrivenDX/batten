@@ -1,5 +1,3 @@
-"""The schema file is the API: the host checks it at start and its SHA-256 is the digest."""
-
 import hashlib
 from dataclasses import replace
 from pathlib import Path

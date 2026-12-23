@@ -1,8 +1,3 @@
-"""The Databricks identity provider, with fakes only: grants, the request gate, the token
-vault and token verification.
-
-Nothing here ran against a Databricks workspace; `scripts/probes/` holds the probes that do."""
-
 from __future__ import annotations
 
 import json
@@ -107,9 +102,9 @@ async def test_a_person_is_allowed_only_the_operations_their_roles_grant(
     )
     assert await identity.check(PERSON, "submit")
     assert await identity.check(PERSON, "snapshot")
-    assert await identity.check(PERSON, "audit")  # policy: the worker decides
-    assert not await identity.check(PERSON, "approve")  # role not held
-    assert not await identity.check(PERSON, "undeclared")  # unknown operation refused
+    assert await identity.check(PERSON, "audit")
+    assert not await identity.check(PERSON, "approve")
+    assert not await identity.check(PERSON, "undeclared")
     assert not await identity.check(replace(PERSON, session="999@456"), "submit")
     assert not await identity.check(replace(PERSON, session=None), "submit")
     assert not await identity.check(Actor("user:other@example.org", "123@456"), "x")
@@ -166,7 +161,6 @@ class Log:
 def app_for(
     identity: DatabricksIdentities, log: Log
 ) -> tuple[Starlette, list[dict[str, object]]]:
-    """A probe app behind the real gate. The probe reports what a handler could see."""
     seen: list[dict[str, object]] = []
 
     async def probe(request: Request) -> Response:
@@ -244,7 +238,6 @@ async def test_the_gate_admits_the_person_and_holds_their_token_for_the_request(
     assert seen == [
         {"token_header": False, "credential": TOKEN, "other": None, "batch": None}
     ]
-    # The hold ended with the request.
     assert await identity.credentials.credential(PERSON) is None
     assert log.frames == []
 
@@ -299,8 +292,6 @@ async def test_a_post_needs_the_exact_origin(deployment: Deployment) -> None:
 async def test_a_real_sized_token_is_held_and_an_enormous_one_is_not(
     deployment: Deployment,
 ) -> None:
-    """The proxy forwards a 1,264-byte JWT (dev workspace, 2026-12-09); the 256-byte limit that
-    suits the email and user headers once refused every token."""
     app, seen = app_for(DatabricksIdentities(deployment), Log())
     real = "a" * 1264
     assert (await call(app, headers(token=real)))[0] == 200
@@ -345,7 +336,7 @@ async def test_token_verification_refuses_a_token_that_is_not_the_persons(
     app, seen = app_for(identity, log)
     assert (await call(app, headers()))[0] == 200
     assert (await call(app, headers()))[0] == 200
-    assert calls == [TOKEN]  # cached by the token's hash for the cache window
+    assert calls == [TOKEN]
     now[0] = 61.0
     assert (await call(app, headers()))[0] == 200
     assert calls == [TOKEN, TOKEN]
@@ -359,7 +350,6 @@ async def test_token_verification_refuses_a_token_that_is_not_the_persons(
 async def test_token_mode_admits_a_real_sized_token_and_refuses_an_enormous_one(
     deployment: Deployment,
 ) -> None:
-    """Token mode refused every request while the token header shared the 256-byte limit."""
     real = "a" * 1264
     known = {real: ("123", "person@example.org")}
     app, seen = app_for(DatabricksIdentities(deployment, verifier(known)), Log())

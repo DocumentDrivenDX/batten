@@ -1,8 +1,3 @@
-"""Network egress on the deployed Databricks host, with fakes only.
-
-The host builds `HostCapabilities` with the permission ledger as the gate; approved hosts
-and secret pairing come from grants. Nothing here ran against a workspace or a network."""
-
 from __future__ import annotations
 
 import json
@@ -50,8 +45,6 @@ class Source:
 
 
 class Transport:
-    """A fake of the outside world: every request succeeds and is recorded."""
-
     address_policy = PUBLIC_ONLY
 
     def __init__(self) -> None:
@@ -76,7 +69,6 @@ OPS2 = Approver("ops2", frozenset({"operator", "secret-owner"}))
 
 
 async def approve(store: DurableStore) -> None:
-    """The credential key needs two approvers; the others need one."""
     ledger = Ledger(store, Policy())
     for approver in (OPS, OPS2):
         for item in await ledger.pending(approver):
@@ -164,8 +156,6 @@ async def test_the_lab_egress_features_pass_through_the_host_construction(
 
 
 class Unchecked(Transport):
-    """A transport that reports no address policy."""
-
     address_policy = None
 
 

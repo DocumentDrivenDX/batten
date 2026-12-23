@@ -1,7 +1,3 @@
-"""A person revoked while the local host runs loses what they already have open: an agent
-session's stream, a turn that is running and a realtime channel. The host is built and served but never opened, so no
-PostgreSQL. The loop's clock is moved by hand, so the real 15 s intervals need no wait."""
-
 from __future__ import annotations
 
 import asyncio
@@ -46,7 +42,6 @@ BASE = "/apps/approval-desk/api"
 async def listening(
     local: LocalRuntime, path: str, who: str
 ) -> AsyncGenerator[tuple[Reader, str]]:
-    """An open stream of `who`, and their session cookie."""
     cookie = local.identities.login(who)
     assert cookie is not None
     async with (
@@ -67,15 +62,13 @@ async def ends_within(
     clock: LoopClock,
     each: Callable[[int], Awaitable[None]] | None = None,
 ) -> None:
-    """The stream ends once the clock has moved this far, with `each` called after every
-    second. The clock then stands still while the server writes its last audit row."""
     rest = asyncio.create_task(reader.rest())
     try:
         for second in range(1, seconds + 1):
             await clock.advance(1)
             if each is not None:
                 await each(second)
-            await asyncio.sleep(0.02)  # the server and the client take their turns
+            await asyncio.sleep(0.02)
         await asyncio.wait({rest}, timeout=5)
         assert rest.done(), f"still open: {reader.seen[-300:]!r}"
     finally:
@@ -84,13 +77,10 @@ async def ends_within(
 
 
 def after(reader: Reader) -> list[int]:
-    """The seconds after the revocation whose events the person was still given."""
     return sorted({int(n) for n in re.findall(rb"after-(\d+)", reader.seen)})
 
 
 class Anyone:
-    """The access of a broker the application supplies, which knows nobody's revocation."""
-
     async def allowed(self, subject: str, channel: str) -> bool:
         return True
 
@@ -122,7 +112,7 @@ async def test_a_revoked_person_loses_an_open_realtime_channel(
         await ends_within(RECHECK + 1, alex, clock, publish)
         assert all(second < RECHECK for second in after(alex))
         broker.publish(spec, {"id": "later"}, None)
-        await asyncio.wait_for(blake.until(b"later"), 3)  # nobody else's stream ends
+        await asyncio.wait_for(blake.until(b"later"), 3)
     log = (tmp_path / "data/audit.jsonl").read_text()
     assert log.count('"revoked"') == 1
 
@@ -145,7 +135,6 @@ async def test_a_person_who_signs_out_loses_an_open_realtime_channel(
 async def agents(
     local: LocalRuntime, model: ModelPort | None = None, frames: Frames | None = None
 ) -> AsyncGenerator[tuple[AgentRuntime, ProvidedStorage]]:
-    """The agent API mounted on the local host, as an application mounts it."""
 
     def person(request: Request) -> Actor | None:
         return local.identities.resolve(request.cookies.get("batten_local"))
@@ -167,7 +156,6 @@ async def agents(
 
 
 async def rename(storage: ProvidedStorage, session: str, who: str, title: str) -> None:
-    """A change in the session that asks no gate of its own."""
     await storage.store.update(session, who, SessionPatch(title=title))
 
 
@@ -219,7 +207,6 @@ async def shown(stream: AsyncIterator[Change], title: str) -> None:
 async def test_a_revoked_person_loses_a_stream_followed_in_process(
     tmp_path: Path,
 ) -> None:
-    """`AgentRuntime.client(actor).follow`, which no request and no cookie stands behind."""
     local = runtime(tmp_path)
     async with agents(local) as (running, storage):
         session = await started(local, running, "alex")
@@ -235,8 +222,6 @@ async def test_a_revoked_person_loses_a_stream_followed_in_process(
 
 
 class Paused:
-    """A model that answers in two parts and waits between them until `go` is set."""
-
     provider = "paused"
 
     def __init__(self) -> None:
@@ -277,7 +262,7 @@ async def test_a_person_who_lost_access_loses_the_turn_that_is_running(
         with pytest.raises(ExecutionDenied, match="policy_denied"):
             await asyncio.wait_for(turns["alex"][1].result(), 5)
         ended = await asyncio.wait_for(turns["blake"][1].result(), 5)
-        assert ended.stop_reason == "final"  # nobody else's turn ends
+        assert ended.stop_reason == "final"
     refused = frames.of("agent:refusal:unknown")
     assert {f[0] for f in refused} == {"alex"}
     assert all(f[3].startswith("person_not_admitted gate=") for f in refused)

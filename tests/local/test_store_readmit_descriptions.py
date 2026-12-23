@@ -1,5 +1,3 @@
-"""Re-admission of a release that describes its records and fields (`COMMENT ON`)."""
-
 from __future__ import annotations
 
 from pathlib import Path

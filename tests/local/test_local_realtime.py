@@ -1,6 +1,3 @@
-"""The local host's realtime route over a real socket. No PostgreSQL: the host is built and
-served but never opened, and the route needs only identities and the broker."""
-
 from __future__ import annotations
 
 import asyncio
@@ -40,9 +37,7 @@ def runtime(tmp_path: Path, **changes: object) -> LocalRuntime:
     (assets / "index.html").write_text("<h1>app</h1>")
     (assets / "thumbnail.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
     base = replace(application(MODEL, assets), capability_settings=SETTINGS, **changes)
-    (tmp_path / "data").mkdir(
-        exist_ok=True
-    )  # `initialize` makes this; the stream needs only the log
+    (tmp_path / "data").mkdir(exist_ok=True)
     settings = LocalSettings(tmp_path / "data", free_port(), 4, 60.0, 16384, 16, 600.0)
     return LocalRuntime(base, settings)
 
@@ -66,8 +61,6 @@ def client_for(local: LocalRuntime) -> httpx.AsyncClient:
 
 
 class Reader:
-    """Reads one open stream in pieces; `until` waits for a marker, `rest` for the end."""
-
     def __init__(self, response: httpx.Response) -> None:
         self._chunks, self.seen = response.aiter_raw(), b""
 
@@ -93,7 +86,7 @@ async def test_refusals_are_the_same_over_http(tmp_path: Path) -> None:
     ):
         for channel, who, status in (
             ("invoices", None, 403),
-            ("invoices", "blake", 403),  # a person, but not in the audience
+            ("invoices", "blake", 403),
             ("nope", "alex", 404),
         ):
             async with stream(local, client, channel, who) as response:
@@ -110,7 +103,7 @@ async def test_refusals_are_the_same_over_http(tmp_path: Path) -> None:
 
 
 async def test_a_signed_in_person_receives_published_messages(tmp_path: Path) -> None:
-    local = runtime(tmp_path)  # no audiences given: everyone, as initialize writes
+    local = runtime(tmp_path)
     assert local._broker is not None
     broker = local._broker
     async with (
@@ -129,7 +122,7 @@ async def test_a_signed_in_person_receives_published_messages(tmp_path: Path) ->
             assert b"event: message" in got
             assert body["channel"] == "invoices" and body["value"] == {"id": "inv-1"}
             assert "at" in body
-        await eventually(lambda: broker.count() == 0)  # the client disconnected
+        await eventually(lambda: broker.count() == 0)
 
 
 async def test_a_user_channel_reaches_only_the_person_it_is_for(tmp_path: Path) -> None:
@@ -163,7 +156,7 @@ class Revocable:
 
 async def test_keepalive_revocation_and_shutdown_end_a_stream(tmp_path: Path) -> None:
     access = Revocable()
-    broker = Broker(access)  # a broker the host is given still works
+    broker = Broker(access)
     local = runtime(
         tmp_path, realtime=RealtimeBindingConfig(broker), realtime_keepalive=0.1
     )
@@ -176,7 +169,7 @@ async def test_keepalive_revocation_and_shutdown_end_a_stream(tmp_path: Path) ->
             reader = Reader(response)
             await reader.until(b": keepalive\n\n")
             access.revoked = True
-            await asyncio.wait_for(reader.rest(), 3)  # ends within one keepalive
+            await asyncio.wait_for(reader.rest(), 3)
         await eventually(lambda: broker.count() == 0)
         access.revoked = False
         async with stream(local, client, "invoices", "alex") as response:
@@ -208,7 +201,7 @@ def test_the_audiences_file_round_trips_and_refuses_junk(tmp_path: Path) -> None
 
 
 def test_a_host_reads_the_audiences_file_in_its_data_directory(tmp_path: Path) -> None:
-    (tmp_path / "data").mkdir()  # runtime() would also create it
+    (tmp_path / "data").mkdir()
     write_audiences(
         tmp_path / "data/realtime-audiences.json", {"invoices": frozenset()}
     )
@@ -245,5 +238,5 @@ async def test_the_local_server_ends_streams_before_it_waits_for_connections(
         async with stream(local, client, "invoices", "alex") as response:
             reader = Reader(response)
             await reader.until(b": open\n\n")
-            server.should_exit = True  # as SIGTERM does; uvicorn would wait for us
+            server.should_exit = True
             assert b": closed\n\n" in await asyncio.wait_for(reader.rest(), 5)

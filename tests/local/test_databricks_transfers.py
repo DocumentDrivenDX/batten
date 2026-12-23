@@ -1,8 +1,3 @@
-"""Uploads and downloads on the deployed Databricks host, on local PostgreSQL 18: a token one
-instance issued is honoured once, by any instance, for the person it was issued to. The UMF
-worker is a fake and storage is a local directory or a fake Files API; nothing here ran on a
-workspace."""
-
 from __future__ import annotations
 
 import asyncio
@@ -67,8 +62,6 @@ def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class Person:
-    """One signed-in person's browser, at one instance."""
-
     def __init__(
         self, client: httpx.AsyncClient, subject: str, token: str | None = None
     ) -> None:
@@ -105,9 +98,6 @@ class Person:
 
 
 class Place:
-    """A migrated database, one directory of objects and a prepared deployment, from which
-    each call to `instance` starts another host of the same application."""
-
     def __init__(self, path: Path, server: PgServer, database: str, mode: str) -> None:
         self.path, self.server, self.database, self.mode = path, server, database, mode
         self.count = 0
@@ -156,7 +146,6 @@ class Place:
         return example().create_app(host)
 
     async def approved(self, deployment: Deployment) -> None:
-        """The first start submits the release's requests; an operator approves them."""
         with pytest.raises(PermissionsError, match="permission_pending"):
             async with started(self.app(deployment, Transfers())):
                 pytest.fail("the host opened")
@@ -344,8 +333,6 @@ def files() -> Iterator[Served]:
 async def test_on_volumes_an_assigned_object_cannot_be_created_or_replaced_by_key(
     place: Place, files: Served
 ) -> None:
-    """A fake Files API behind the real adapter, which claims no conditional writes. The
-    bytes move under the token the proxy forwarded for the person who asked."""
     binding = {k: v for k, v in BINDING.items() if k != "authority_ref"}
     sizes = {"max_object_bytes": 1 << 20, "max_part_bytes": 1 << 19}
     bounds = {"max_chunk_bytes": 1 << 16, "max_transfer_buffer_bytes": 1 << 20}

@@ -1,5 +1,3 @@
-"""The hooks of the deployed-host transfer tests."""
-
 from __future__ import annotations
 
 from typing import Any, cast
@@ -64,7 +62,6 @@ def hooks(transfers: Transfers) -> dict[str, Any]:
     async def overwrite(
         call: OperationCall, context: Context, proceed: Proceed
     ) -> OperationOutcome:
-        """What a careless hook could do: write without a condition, at a caller's key."""
         store = cast(InvocationContext, context).storage("attachments")
         try:
             await store.write(str(call.inputs["name"]), b"bad", condition=AnyVersion())

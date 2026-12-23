@@ -1,6 +1,3 @@
-"""The deployed Databricks host with the `audit` component, on local PostgreSQL 18. The UMF worker
-is replaced by a fake; nothing here ran on a workspace."""
-
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Generator
@@ -85,7 +82,6 @@ async def host(
     pg_server: PgServer,
     new_database: Any,
 ) -> Host:
-    """On a migrated database, with its permission requests approved."""
     deployment = deploy(tmp_path, {**SETTINGS, "stores": STORES})
     database = new_database(True)
     found = Host(deployment, pg_server, database, tmp_path)
@@ -115,7 +111,7 @@ async def test_the_record_outlives_the_host_and_its_disk(host: Host) -> None:
         assert reply.status_code == 200, reply.text
     expected = [("submit", "started", True), ("submit", "succeeded", True)]
     assert host.rows() == expected
-    (host.root / "audit/audit.jsonl").unlink()  # an App's disk does not survive
+    (host.root / "audit/audit.jsonl").unlink()
     async with host.running() as client:
         await client.post("/api/operations/submit", json={**CHANGE, "key": "b" * 32})
     assert host.rows() == expected * 2

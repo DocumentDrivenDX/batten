@@ -1,5 +1,3 @@
-"""`batten-databricks receipts-prune`: a count on success, a refusal (exit 2) on any failure."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
