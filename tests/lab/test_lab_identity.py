@@ -1,10 +1,3 @@
-"""Identity in the capability lab: the lab hard-codes one person, so this builds the person,
-the batch actor and the credentials the way a host does, and uses governed data through them.
-
-Identity is not a `HostCapabilities` binding. A host supplies `HostServices.identity` and the
-capabilities see only the resulting `ExecutionScope.principal`; the one thing a capability
-receives from the provider is the person's credential, through `ForwardedCredentials`."""
-
 from dataclasses import replace
 
 import pytest
@@ -39,9 +32,7 @@ async def test_governed_reads_use_the_callers_vault_token_and_release_it(binding
         result = await table.query(["id"], where={"id": "inv-1"})
     assert result.rows == (("inv-1",),)
     with pytest.raises(GovernedError):
-        await table.query(
-            ["id"], where={"id": "inv-1"}
-        )  # the hold ended with the request
+        await table.query(["id"], where={"id": "inv-1"})
     assert TOKEN not in repr(capture.frames) and TOKEN not in repr(result)
 
 

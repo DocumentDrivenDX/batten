@@ -1,5 +1,3 @@
-"""The lab's identity directory: one person who sees everyone, on the in-memory provider."""
-
 from batten.capabilities import DirectoryBindingConfig
 from batten.directory import GroupIdentity, UserIdentity
 from batten.directory.memory import FixturePerson, MemoryIdentityDirectory

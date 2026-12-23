@@ -1,5 +1,3 @@
-"""The lab's platform assets on the Databricks bundle provider, over a fake workspace."""
-
 import hashlib
 import time
 from pathlib import Path
@@ -34,7 +32,6 @@ def build(
 
 
 async def platform(data: dict, tmp_path: Path) -> PlatformBindingConfig:
-    """Deploy the lab's package as an operator would, then bind what the application sees."""
     files = {n: t.encode() for n, t in data["files"].items()}
     inventory = {n: hashlib.sha256(b).hexdigest() for n, b in files.items()}
     workspace = FakeWorkspace()
@@ -63,7 +60,6 @@ async def platform(data: dict, tmp_path: Path) -> PlatformBindingConfig:
         Context("ana", "ops", True),
         releases,
     )
-    # The application's service reads the ledger and the workspace; it cannot write either.
     app = DeploymentService(
         build(data, tmp_path, workspace, read_only=True),
         ledger,
