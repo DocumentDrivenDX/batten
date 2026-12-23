@@ -590,11 +590,11 @@
         "tests/agent"
       ],
       "gaps": [
-        "A bundled app (CONTRACT-015) cannot declare a model alias or an agent. SD-019 proposes it; not built",
         "No developer guide of its own; the hosting guide covers Databricks, and ADR-022, CONTRACT-032 and the CONTRACT-024 amendment are the reference",
         "Evaluation cases run only on replayed fabricated cassettes, and the browser test on a fabricated desk model; no live model has run through the binding",
         "The Databricks host serves the agent API and binds a serving endpoint as an alias (`tests/local/test_databricks_agents.py`: local PostgreSQL 18, a fabricated endpoint, two people on two instances). On the dev workspace (2026-12-15) one person ran streamed turns with a tool call on a Claude serving endpoint from two Apps that share one Lakebase database, and followed one past the proxy's 301-second limit. Each event sent to a client that follows a session is checked first, which adds at least one `agent:authorization` row to the audit record; an idle follower adds none",
-        "A session can be followed from any instance, but the answer streams as it is written only from the one that runs the turn (ADR-022)"
+        "A session can be followed from any instance, but the answer streams as it is written only from the one that runs the turn (ADR-022)",
+        "A bundled app (CONTRACT-015) cannot declare a model alias or an agent. SD-019 proposes it; not built"
       ]
     },
     {
