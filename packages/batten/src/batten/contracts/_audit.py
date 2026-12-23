@@ -9,11 +9,12 @@ import re
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 MAX_ATTRIBUTES = 8
 MAX_ATTRIBUTE_LENGTH = 128
 _SLOT = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_VIA = re.compile(r"[a-z][a-z0-9_]{0,15}")
 _TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}")
 
 Attribute = str | int | bool
@@ -25,7 +26,9 @@ class AuditFacts:
     """What the host knows about the current call beyond the capture arguments.
 
     `traceparent` is untrusted correlation and never identity. `trace` is the local
-    `(trace id, span id)`, set by the provider when it opens the call's span."""
+    `(trace id, span id)`, set by the provider when it opens the call's span. `via` names the
+    surface the call came through (`mcp`, `tether`) and `client` the name an MCP client
+    declared for itself; both are set by the surface, and `client` is the caller's own word."""
 
     attributes: Mapping[str, Attribute] = field(
         default_factory=lambda: dict[str, Attribute]()
@@ -34,6 +37,8 @@ class AuditFacts:
     code: str | None = None
     traceparent: tuple[str, str] | None = None
     trace: tuple[str, str] | None = None
+    via: str | None = None
+    client: str | None = None
 
 
 _FACTS: ContextVar[AuditFacts | None] = ContextVar("batten_audit_facts", default=None)
@@ -50,6 +55,18 @@ def audited(facts: AuditFacts) -> Generator[None]:
         yield
     finally:
         _FACTS.reset(token)
+
+
+@contextmanager
+def surfaced(via: str, client: str | None = None) -> Generator[None]:
+    """Mark every call made inside as having come through `via`. A `client` that is not 1 to
+    64 printable characters is left out."""
+    if _VIA.fullmatch(via) is None:
+        raise ValueError("invalid surface")
+    named = client if client and len(client) <= 64 and client.isprintable() else None
+    current = _FACTS.get() or AuditFacts()
+    with audited(replace(current, via=via, client=named)):
+        yield
 
 
 @contextmanager
@@ -92,6 +109,8 @@ def call_facts(slots: Slots, inputs: object) -> AuditFacts:
         values,
         tuple(name for name, _ in slots if name not in values),
         traceparent=current.traceparent if current else None,
+        via=current.via if current else None,
+        client=current.client if current else None,
     )
 
 

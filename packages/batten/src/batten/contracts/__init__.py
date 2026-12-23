@@ -18,6 +18,7 @@ from batten.contracts._audit import (
     check_slots,
     correlated,
     outgoing_traceparent,
+    surfaced,
 )
 from batten.contracts._connection_routes import connection_routes_digest
 from batten.contracts._effects import EffectAuthority, outcome_of, recorded
@@ -348,6 +349,7 @@ __all__ = [
     "call_facts",
     "connection_routes_digest",
     "correlated",
+    "surfaced",
     "outcome_of",
     "outgoing_traceparent",
     "recorded",

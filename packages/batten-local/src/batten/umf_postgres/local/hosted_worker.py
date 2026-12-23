@@ -38,11 +38,18 @@ class HostedWorkerPostgres(AppWorkerPostgres):
         *,
         ddl: tuple[str, ...] = (),
         entitlements: bool = False,
+        allow_ungated_network: bool = False,
     ):
         """`connection` is None only for provisioning, which uses its own DSN. `entitlements`
         is True when the release declares them; only then does provisioning let the runtime
         login act as the batch role."""
-        super().__init__(source.parent, command, worker, source)
+        super().__init__(
+            source.parent,
+            command,
+            worker,
+            source,
+            allow_ungated_network=allow_ungated_network,
+        )
         if self.channels and messaging is None:
             raise ValueError("emitted channels need the stores schema for messaging")
         self._stored = messaging is not None
