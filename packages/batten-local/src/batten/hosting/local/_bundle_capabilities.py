@@ -23,10 +23,12 @@ from batten.storage.local import create_store, initialize
 from ._bundle import HOOK, SETTINGS, parse_json
 from ._operations import Slots, parse_slots
 from ._profile import load_profile
+from ._release_entitlements import ReleaseEntitlements
 
 # What a bundled app may declare on the local host: storage is bound here; secrets and
-# connections come from the operator's profile. Anything else is refused at start.
-BINDABLE = frozenset({"storage", "secrets", "connections"})
+# connections come from the operator's profile; the directory comes from the release's fixture
+# actors (`_directory.py`). Anything else is refused at start.
+BINDABLE = frozenset({"storage", "secrets", "connections", "directory"})
 
 _STORAGE = {
     "max_object_bytes": 64 << 20,
@@ -55,12 +57,13 @@ STORAGE_LIMITS = Limits(**{f.name: _STORAGE[f.name] for f in fields(Limits)})
 
 @dataclass(frozen=True)
 class BundleCapabilities:
-    """What a release carries beyond the worker: hook modules, declared settings and audit
-    attributes, which need no binding."""
+    """What a release carries beyond the worker: hook modules, declared settings, and audit
+    attributes and entitlements, which need no binding."""
 
     hooks: Mapping[str, tuple[bytes, str]]
     settings: Mapping[str, object]
     slots: Slots = field(default_factory=dict)
+    entitled: ReleaseEntitlements = field(default_factory=ReleaseEntitlements)
 
     @classmethod
     def read(
@@ -73,23 +76,32 @@ class BundleCapabilities:
                 hooks[found.group(1)] = (content, pins[name])
         settings: Mapping[str, object] = {}
         slots: Slots = {}
+        entitled = ReleaseEntitlements()
         if SETTINGS in files:
             parsed = parse_json(files[SETTINGS].decode("utf-8"))
             if not isinstance(parsed, dict):
                 raise ValueError("capabilities.json must be a JSON object")
             settings = dict(cast(dict[str, object], parsed))
             slots = parse_slots(settings.pop("audit", {}))
+            entitled = ReleaseEntitlements.take(settings)
             unbound = sorted(set(settings) - BINDABLE)
             if unbound:
                 raise ValueError(
                     f"the bundled host cannot bind declared capabilities yet: {', '.join(unbound)}"
                 )
-        return cls(hooks, settings, slots)
+        return cls(hooks, settings, slots, entitled)
 
     def write_hooks(
-        self, root: Path, *, allow_ungated_network: bool = False
+        self,
+        root: Path,
+        *,
+        allow_ungated_network: bool = False,
+        max_message_bytes: int = 1_048_576,
     ) -> dict[str, Hook]:
-        """Write each admitted module under `root` and build its hook (digest re-checked)."""
+        """Write each admitted module under `root` and build its hook (digest re-checked).
+
+        `max_message_bytes` bounds each protocol message, the `start` carrying the call
+        included."""
         if not self.hooks:
             return {}
         (root / "hooks").mkdir()
@@ -98,7 +110,10 @@ class BundleCapabilities:
             path = root / "hooks" / f"{operation}.mjs"
             path.write_bytes(content)
             built[operation] = node_hook(
-                path, sha256, allow_ungated_network=allow_ungated_network
+                path,
+                sha256,
+                allow_ungated_network=allow_ungated_network,
+                max_message_bytes=max_message_bytes,
             )
         return built
 

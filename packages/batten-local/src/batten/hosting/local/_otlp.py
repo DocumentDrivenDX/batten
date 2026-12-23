@@ -139,6 +139,8 @@ def _log(frame: Frame) -> Frame:
             "mutation",
             "code",
             "omitted",
+            "via",
+            "client",
         )
         if key in frame
     } | {"batten.attribute." + key: value for key, value in slots.items()}

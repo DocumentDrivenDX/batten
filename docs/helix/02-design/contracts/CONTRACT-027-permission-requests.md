@@ -57,7 +57,7 @@ Out of scope for version 1:
 An approval and a binding are two separate facts. A request can be approved and unbound, and the
 application is then refused with `permission_unbound`, not silently started.
 
-Built in `batten.permissions`; see [the guide](../../guide/developer/permission-requests.md). Differences from the design: the ledger is an event log with the projections folded in the process rather than stored tables; `GrantSet`, not `grants`, is what admission reads, and `PermissionBindingConfig` carries one; `permission_unbound` is the existing admission refusal of the unbound capability, not a new code; the use-time check covers vector, messaging, realtime, notifications, model, governed data, platform assets, egress (host and secret pairing, per request), secrets (`secrets/use`) and jobs (`jobs/run-as`, including each schedule firing in the local supervisor), graph writes (`graph/write/<graph>`, apart from the graph's reads), ontology (`ontology/read/<module>`, `ontology/invoke/<action>`) and service use (`services/consumer/<consumer>`, one request for the declared consumer because the catalog is operator-supplied); `default_allow` with `LOCAL_POLICY` approves every request as `local-default` for local use and a normal-policy ledger refuses it; the grant ID is not yet in the audit frame; the approver interface is the operator CLI (`batten-databricks permissions`) and a minimal approval app (`batten.asgi.approval`, with a Databricks wrapper as its own app) whose roles are a static operator-approved table, and there is no notification. A `version` on a pending request counts the events about it, and `decide` must name it.
+Built in `batten.permissions`; see [the guide](../../guide/developer/permission-requests.md). Differences from the design: the ledger is an event log with the projections folded in the process rather than stored tables; `GrantSet`, not `grants`, is what admission reads, and `PermissionBindingConfig` carries one; `permission_unbound` is the existing admission refusal of the unbound capability, not a new code; the use-time check covers vector, messaging, realtime, notifications, model, governed data, platform assets, egress (host and secret pairing, per request), secrets (`secrets/use`) and jobs (`jobs/run-as`, including each schedule firing in the local supervisor), graph writes (`graph/write/<graph>`, apart from the graph's reads), ontology (`ontology/read/<module>`, `ontology/invoke/<action>`) and service use (`services/consumer/<consumer>`, one request for the declared consumer because the catalog is operator-supplied) and asking about a person (`people/read/roster`); `default_allow` with `LOCAL_POLICY` approves every request as `local-default` for local use and a normal-policy ledger refuses it; the grant ID is not yet in the audit frame; the approver interface is the operator CLI (`batten-databricks permissions`) and a minimal approval app (`batten.asgi.approval`, with a Databricks wrapper as its own app) whose roles are a static operator-approved table, and there is no notification. A `version` on a pending request counts the events about it, and `decide` must name it.
 
 ## Normative Surface
 
@@ -73,10 +73,12 @@ digest, never to a display name or free text.
 | Capability | Permission (kind) | Risk class | Params | Default approvers |
 | --- | --- | --- | --- | --- |
 | Egress | `egress/host/<host>` | external | methods, limits | operator |
+| Egress, public fetch (CONTRACT-029) | `egress/public/<connection>` | external | hosts (any public), port 443, GET, per_minute, limits | operator |
 | Egress + secrets | `secrets/send/<purpose>@<host>` | credential | purpose, host | operator and secret owner |
 | Egress as the person | `egress/person/<audience>@<host>` | credential | audience, host | operator and secret owner |
 | Secrets | `secrets/use/<purpose>` | credential | purpose | secret owner |
 | Headless browser | `browser/source/<id>` | external | hosts, formats, limits | operator |
+| Pinned executables | `executables/tool/<id>` | external | argument prefix, timeout, network | operator |
 | Model | `model/alias/<alias>` | data | alias, window budget | operator |
 | Notifications | `notify/channel/<id>` | external | recipient scope, rate | operator |
 | Realtime | `realtime/channel/<id>` | routine | audience | operator |
@@ -84,6 +86,8 @@ digest, never to a display name or free text.
 | Governed data | `governed/table/<table>` | data | columns, operations | data owner |
 | Governed data | `governed/statement/<id>` | data | exact text, tables, parameters, limit | data owner |
 | Platform assets | `platform/requirement/<id>` | data | access, release | resource owner |
+| People | `people/read/roster` | data | none | operator |
+| Identity directory | `directory/read/<self, people, groups or members>` | data | none | operator |
 | Services | `services/use/<requirement>` | data | export | provider owner |
 | Messaging, vector, graph | `<cap>/resource/<id>` | routine | quota | operator |
 
@@ -100,8 +104,10 @@ approvers. A request names the risk class its capability assigns; an application
   and never used to route or decide.
 - **Decision** `{id, request, outcome, approver, role, decided_at, conditions, expires_at,
   note, expected_version}`. `outcome` is `approve` or `deny`. `conditions` may only **narrow**
-  the request (fewer hosts, a lower budget, a shorter lifetime); the resulting grant shows both
-  the request and the narrowed params. A decision cannot widen.
+  the request, and only for the fields a use-time reader enforces: `columns` on a governed
+  table, `methods` on an egress host and `per_minute` on the public-fetch connection; a condition on any other field is refused as
+  `invalid_request`. The resulting grant shows both the request and the narrowed params. A
+  decision cannot widen.
 - **Grant** `{id, request, params, valid_from, valid_until, decisions}` derived from the
   decisions that satisfy the request's approval rule. What the host consults.
 - **Event** `{seq, at, kind, subject, actor, previous_hash, hash}`. The ledger is an append-only

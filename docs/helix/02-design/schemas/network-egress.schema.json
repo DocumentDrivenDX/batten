@@ -6,12 +6,30 @@
   "items": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["id", "host", "methods"],
+    "required": ["id", "methods"],
+    "oneOf": [
+      {"required": ["host"], "not": {"required": ["public"]}},
+      {
+        "required": ["public"],
+        "not": {"anyOf": [{"required": ["host"]}, {"required": ["auth"]}]},
+        "properties": {
+          "methods": {"const": ["GET"]}
+        }
+      }
+    ],
     "properties": {
       "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$"},
       "host": {
         "type": "string",
         "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$"
+      },
+      "public": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["per_minute"],
+        "properties": {
+          "per_minute": {"type": "integer", "minimum": 1, "maximum": 600}
+        }
       },
       "methods": {
         "type": "array",

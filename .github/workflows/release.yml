@@ -1,7 +1,11 @@
 name: Release
 
 # Runs only on a version tag (v0.1.0a3, ...). A manual dispatch builds and
-# smoke-tests but never publishes.
+# smoke-tests but never publishes. Each distribution publishes in its own job
+# under its own environment "pypi-<project name>", so PyPI trusted publishers
+# (one pending publisher per owner/repo/workflow/environment) can be registered
+# in batches; failed jobs can be re-run after registering the next batch,
+# skipping files already on PyPI.
 on:
   push:
     tags: ['v*']
@@ -14,6 +18,11 @@ on:
 
 permissions:
   contents: read
+  # ci.yml (called below) requests this read scope to classify documentation-
+  # only pull requests, and a caller must grant every scope the called workflow
+  # requests or the call fails at startup. Read-only; Release's own jobs never
+  # touch pull requests.
+  pull-requests: read
 
 jobs:
   test:
@@ -38,6 +47,8 @@ jobs:
           exit 1
       - uses: astral-sh/setup-uv@v6
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
       - run: uv sync --frozen --all-packages --python 3.13
       - run: bun install --frozen-lockfile
       - name: Tag matches the one workspace version
@@ -81,14 +92,36 @@ jobs:
         run: python scripts/smoke_install.py dist
       - name: An agent turn on the Tether wheel without its postgres extra
         run: python scripts/smoke_tether.py dist
+      - name: The official MCP client calls a tool on the batten-mcp wheel
+        run: python scripts/smoke_mcp.py dist
 
+  # One job per project, each under its own environment. PyPI allows only one
+  # pending trusted publisher per owner/repo/workflow/environment tuple, so the
+  # separate environment names let the owner register publishers batch by batch.
+  # fail-fast: false lets every batch upload what it can; skip-existing makes it
+  # safe to re-run a leg whose files already reached PyPI, so re-running the
+  # failed jobs after each registration batch completes the release. The
+  # github-release job below runs only when all eight legs succeeded.
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: smoke
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - novirhyza-batten
+          - novirhyza-batten-storage
+          - novirhyza-batten-local
+          - novirhyza-batten-d1
+          - novirhyza-batten-tether
+          - novirhyza-batten-mcp
+          - novirhyza-batten-lintel
+          - novirhyza-batten-approval-desk
     environment:
-      name: pypi
-      url: https://pypi.org/project/novirhyza-batten/
+      name: pypi-${{ matrix.project }}
+      url: https://pypi.org/project/${{ matrix.project }}/
     permissions:
       id-token: write
     steps:
@@ -96,10 +129,25 @@ jobs:
         with:
           name: dist
           path: dist
-      - run: rm dist/SHA256SUMS
+      - name: Select this project's files
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: |
+          mkdir -p selected
+          version="${GITHUB_REF_NAME#v}"
+          normalized="${PROJECT//-/_}"
+          shopt -s nullglob
+          files=( "dist/${normalized}-${version}"* "dist/${PROJECT}-${version}"* )
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "no dist files for ${PROJECT} ${version}" >&2
+            exit 1
+          fi
+          cp "${files[@]}" selected/
+          ls -l selected
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: dist/
+          packages-dir: selected/
+          skip-existing: true
 
   github-release:
     needs: publish

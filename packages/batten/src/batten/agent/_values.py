@@ -146,6 +146,11 @@ def _tool(item: object) -> ToolEntry:
     )
 
 
+def parse_tool_entry(item: object) -> ToolEntry:
+    """One tool entry (CONTRACT-032), for a surface that declares tools apart from an agent."""
+    return _tool(item)
+
+
 def _state(item: object) -> StateSpec:
     if not isinstance(item, Mapping) or not set(item) <= STATE_KEYS:
         raise _fail("states")
@@ -256,7 +261,8 @@ def check_agents(
 ) -> None:
     """Admission: every tool is a declared operation, every alias is declared, and (when
     `facts` is given) every fact a state names is registered. A tool calls the operation's
-    plain form; selection kinds are never used by a tool (CONTRACT-032)."""
+    plain form; selection kinds are never used by a tool (CONTRACT-032). A person-only
+    operation is never a tool (CONTRACT-037)."""
     by_id = {op.id: op for op in operations}
     for agent in agents:
         if agent.alias not in aliases:
@@ -264,6 +270,8 @@ def check_agents(
         for entry in agent.tools:
             if entry.operation not in by_id:
                 raise _fail("operation")
+            if by_id[entry.operation].person_only:
+                raise _fail("person_only")
         if facts is not None and not agent.facts <= set(facts):
             raise AgentError("unknown_fact", agent.id)
 

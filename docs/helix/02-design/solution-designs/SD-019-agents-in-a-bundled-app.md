@@ -22,140 +22,133 @@ ddx:
       kind: informed_by
     - id: SD-010
       kind: informed_by
+    - id: CONTRACT-037
+      kind: informed_by
+    - id: CONTRACT-039
+      kind: informed_by
+    - id: SD-007
+      kind: informed_by
 ---
 
-# SD-019: Agent sessions in a bundled app, with files a person attaches
+# SD-019: Agent sessions in a bundled app
 
-**Status**: Proposed. Nothing in it is built.
+**Status**: Proposed. Nothing in it is built. Files a person attaches to a turn, which an earlier
+version of this record also covered, are left to a later design (section 5).
 
 ## 1. Why
 
-Batten already has an agent. ADR-022 makes Tether the loop. CONTRACT-024's amendment routes
-streamed, tool-calling model calls through a declared alias, including calls made as the
-signed-in person. CONTRACT-032 turns declared operations into tools. CONTRACT-033 declares
-agents and their states, keeps sessions in Tether's store, and mounts Tether's web API with
-its `/events` stream. SD-010 built all of this on the local and Databricks hosts. So
-**streaming a model's reply and running tools are designed and built.** This record doesn't
-design them again.
+Batten already has an agent. ADR-022 makes Tether the loop, CONTRACT-024 streams its model calls
+through a declared alias, CONTRACT-032 turns declared operations into tools, and CONTRACT-033 declares
+agents, keeps sessions and mounts Tether's API with its `/events` stream. This record designs none of
+that again.
 
-The first consumer is UX Builder Studio. Its App Expert streams a model's reply, runs tools
-and keeps conversations. It runs today on its own Node worker, with a realtime server backed
-by Redis. Moving it onto Batten's agent leaves two gaps:
-
-- **A bundled app can't declare an agent.** The studio's backend is a bundled app with
-  TypeScript hooks (CONTRACT-015, SD-007). A bundled release may declare storage, secrets and
-  connections. Any other capability refuses start, including `batten.model` and
-  `batten.agent`.
-- **A person can't attach a file to a turn.** The App Expert takes the files a person
-  attaches (a spreadsheet, a PDF, a screenshot). It gives them to the model with the message
-  and keeps them with the conversation. Tether's turns carry `AttachmentRef`s, but
-  CONTRACT-033 doesn't say where the bytes live, who may attach them, or how they reach the
-  model.
+The first consumer is UX Builder Studio, whose App Expert streams replies and runs tools from its own
+Node worker, with a realtime server backed by Redis. The studio's backend is a bundled app with
+TypeScript hooks (CONTRACT-015, SD-007), and **a bundled app can't declare an agent**. It may declare
+storage, secrets, connections and a directory. Any other capability refuses start.
 
 ## 2. What does not change
 
-- Tether owns turns, approvals, resume, cancel and `/events` (ADR-022). Anything the studio
-  needs from the loop itself goes upstream to Tether.
-- Tools are declared operations through `Host.invoke`, with the same gate, audit and
-  idempotency as a browser's call (CONTRACT-032). An operation answered by a TypeScript hook
-  is a tool like any other.
-- Model calls go through an alias, with its budget, ledger grant and identity mode
-  (CONTRACT-024).
-- Text streams only from the process that runs the turn. That is a known limit (ADR-022),
-  not changed here.
+- Tether owns turns, approvals, resume, cancel and `/events` (ADR-022).
+- A tool is a declared operation through the host's gate, with the same audit and idempotency as a
+  browser's call. One answered by a TypeScript hook is a tool like any other.
+- A model call goes through an alias, with its budget, grant and identity mode (CONTRACT-024).
+- Text streams only from the process that runs the turn (ADR-022).
 
 ## 3. Design
 
-### 3.1 A bundled app may declare agents
+### 3.1 What a bundled release may declare
 
-`capabilities.json` in a bundled release may also hold:
+`capabilities.json` may also hold:
 
-- `batten.model` aliases (CONTRACT-024), and
+- `batten.model` aliases (CONTRACT-024);
 - `batten.agent` settings (CONTRACT-033): agents, their tools and states.
 
-The bundled host binds aliases from the operator's profile layers, as it binds secrets and
-connections today. It builds the Tether binding exactly as `LocalRuntime` does. It mounts
-Tether's API at `/api/agent` (and at `/apps/<slug>/api/agent` on SD-013's host).
-Admission refuses:
+Instructions and prompt files are members of the release, so the manifest pins them by digest. The
+bundled host binds aliases from the operator's profile layers, as it binds secrets and connections.
+It keeps the agent store in a schema of the app's own cluster, as `LocalRuntime` does for an
+application that names one, and mounts Tether's API at `/api/agent`.
 
-- a tool that names an operation the bundle doesn't declare;
-- an alias with no binding;
-- an agent store the operator didn't bind. A bundled app's agent store is a schema in the
-  app's own store, as the stores binding names one on Databricks.
+This widens what a release admitted by digest can do: it can spend the operator's model budget and
+call its own operations in a loop. The bounds are the operator's: an alias with no binding refuses
+start, every alias has a budget, and an agent's `max_steps` stays under the operator's ceiling.
 
-The instructions and any state prompt files are members of the release. The manifest pins
-them by digest, like every other member.
+### 3.2 What admission refuses
 
-### 3.2 Files a person attaches
+- a tool naming an operation the bundle doesn't declare;
+- **a tool naming a person-only operation** (CONTRACT-037 rule 6), with `invalid_declaration`,
+  detail `person_only`;
+- an alias with no binding, or an agent naming an undeclared alias;
+- an agent store that was not provisioned at `--init` or `--readmit`;
+- `batten.mcp` settings (section 3.3).
 
-An agent may declare an attachment resource:
+The person-only check exists in `batten.agent` and `batten.tether`. But a bundled app can't declare a
+person-only operation today: the host builds each operation without the flag, and mounts no presence
+routes. So nothing is missed now. The change that lets a release declare one must carry the flag into
+the operation agent admission reads, and this design's tests hold a case for it.
 
-```json
-{"attachments": {"storage": "conversation-files", "media_types": ["image/png", "application/pdf", "text/csv"],
-                 "max_bytes": 10485760, "per_turn": 5}}
-```
+### 3.3 MCP, decided in the same amendment
 
-- `storage` names a storage resource the app declares (CONTRACT-006). Objects go under
-  `<session>/<id>`, written `create_only`.
-- A person uploads through the host's file transfer (CONTRACT-012). The session's owner asks
-  the agent API for an upload token for a session, a media type and an exact size. The token
-  is bound to the person, the session and the object. Nobody else can attach to, or read from,
-  someone else's session.
-- The turn request names the uploaded ids. The binding turns each into Tether's
-  `AttachmentRef`: id, media type, size and SHA-256, all checked against the object. The
-  model gets the bytes in the form the alias's provider accepts (an image, a document or text).
-  A type the provider can't take is refused before the turn starts.
-- A tool may return attachments too (`ToolOutput.attachments`). They are written to the same
-  resource and carry the same refs.
-- Closing or deleting a session deletes its objects. SD-015's destroy deletes an app's.
-- Audit records each attachment's id, type, size and digest. It never records its name or
-  content.
+A bundled app declaring an MCP catalog would be the same change to CONTRACT-015. But no host serves
+MCP from a declaration yet (CONTRACT-039, "Not built"), so an accepted catalog would do nothing.
+Recommended: the amendment names `batten.mcp` as refused, and it becomes admissible in the slice that
+makes the hosts serve it. An agent and a catalog can then share one tool entry (CONTRACT-039, open
+question 2).
 
-### 3.3 What the studio stops needing
+### 3.4 What the studio stops needing
 
-- **The Redis-backed realtime server.** A turn's events come from Tether's `/events`, behind
-  the host's gate. Changes to the app the person is looking at reach the page through the
-  host's realtime channels (CONTRACT-023).
-- **Tools answered by the person's own page.** The App Expert changes an app today by driving
-  the studio's page. On Batten, the page and the agent call the same declared operations, so
-  "everything the agent does is something the person could do" still holds. Batten doesn't
-  need tools answered by a browser.
-- **Its own conversations store.** The studio keeps a session id, title and scope in its own
-  records (CONTRACT-033 allows an app to keep session ids). Renaming and archiving are the
-  studio's own operations.
+- **Its Redis-backed realtime server for replies.** A turn's events come from `/events`.
+- **Tools answered by the person's own page.** The page and the agent call the same operations.
+- **Its own store of messages.** It keeps each session's id, title and scope in its records.
+
+It keeps its own handling of attached files until section 5's design exists, so the App Expert can't
+move in full on this record alone.
 
 ## 4. Alternatives considered
 
-- **Keep the App Expert outside Batten.** It would keep its own model calls, budget and
-  realtime around Batten's gate, which is what moving the backend is meant to end.
-- **Attachments as operation inputs.** Inputs are bounded and kept by the receipt, and file
-  bytes don't belong there. File transfer already exists for this.
-- **Tools answered by the page.** This would need a loop change in Tether, and Batten's
-  operations already give the same guarantee.
+- **Keep the App Expert outside Batten.** Its model calls, budget and audit would stay around the
+  gate, which moving the backend is meant to end.
+- **Run agents only in applications composed in code.** That needs no change to CONTRACT-015, but the
+  studio's backend is a release, and its tools are the release's operations.
 
-## 5. Slices
+## 5. Left for a later design: files a person attaches
 
-1. A bundled app declares aliases and agents. The local bundled host binds them, keeps the
-   agent store in the app's store, and mounts the API. Tests: CONTRACT-033's conformance cases
-   on a bundled app; a tool that is an operation with a TypeScript hook; a refused undeclared
-   tool.
-2. Attachments: declaration, upload tokens per session, refs, model parts, deletion. Tests:
-   another person's session can't be attached to or read; a digest mismatch is refused; an
-   unsupported type is refused before the model is called.
-3. The same on SD-013's host and, after SD-007 slice 3, on the Databricks host.
+It needs its own record because it rests on Tether and adds untrusted input. What is known:
 
-## 6. Depends on
+- **Tether carries references, not bytes.** At the pinned 0.4.2 a turn's input and a tool's output have
+  `attachments` of type `AttachmentRef` (`tether.types`). The model adapter puts only their metadata in
+  the prompt, as text, and never fetches the bytes (`tether.runtime.pydantic_ai.attachments`).
+  CONTRACT-033 says nothing about them.
+- **A file is untrusted input to a model that can call tools.** A PDF can carry instructions, and the
+  tools are real operations. Recommended bound: in a session with an attachment, every effectful tool
+  asks first, whatever the agent's `approval` says.
+- **The bytes leave the host for the model's provider.** Recommended: the alias's grant names the media
+  types it may receive, so the operator approves them.
 
-- SD-010, built.
-- CONTRACT-012's file transfer, built on the local host.
-- SD-013 for slice 3's host of many apps.
+Requests to Tether that design would start from. ADR-022 sends each upstream. None is filed here:
+
+1. a model adapter that passes an attachment's bytes, from a store the host supplies, in the form the
+   provider accepts;
+2. a refusal before the turn starts for a media type the model can't take;
+3. approval that can depend on the session having an attachment.
+
+## 6. Slices
+
+1. A bundled app declares aliases and agents on the local host. Tests: CONTRACT-033's conformance
+   cases on a bundled app; a tool answered by a TypeScript hook; each refusal in section 3.2.
+2. The Databricks host. This is far off: it refuses a bundled release that carries hooks or capability
+   settings today (CONTRACT-015), and hooks there are SD-007 slice 3.
 
 ## 7. Open questions
 
-1. The App Expert ends a turn that has used its rounds with one last step that may not call a
-   tool, so the person always gets a written summary. Should Tether offer that as a step
-   policy, or should a Batten agent declare it?
-2. The App Expert asks the person to choose between options, shown as buttons. Is a Tether
-   approval enough for that, or does Tether need an "ask" stop reason with choices?
-3. Should attachments count against the alias's token budget before the call, using the
-   provider's own estimate?
+1. **Should a bundled app run agents at all?** CONTRACT-015 limits the bundled worker to an explicitly
+   trusted local profile. Recommended: yes, on the local host, within the bounds of section 3.1. The
+   agent reaches nothing the release's own operations don't.
+2. **Should `batten.mcp` be admitted in the same amendment?** Recommended: named and refused, until a
+   host serves it.
+3. **Should attachments be a separate design?** Recommended: yes, after Tether answers the first
+   request in section 5.
+
+Two further needs of the App Expert are requests to Tether, not Batten decisions, and are not filed
+here: a last step that may not call a tool when a turn has used its steps, and a stop reason that asks
+the person to choose between options.

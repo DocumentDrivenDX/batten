@@ -25,7 +25,8 @@ class ScheduleState:
 
 
 class Store(Protocol):
-    """Durable queue and history. `insert_run` is idempotent by `(job, run_key)`."""
+    """Durable queue and history. `insert_run` is idempotent by `(job, run_key)` and, for
+    scheduled runs, by `(schedule, run_key)`."""
 
     async def insert_run(
         self,

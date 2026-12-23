@@ -147,7 +147,13 @@ test('the desk shows and draws nothing until the host says who is signed in', as
   const {first, second} = await tabs(browser);
   await choose(first, 'alex');
   await submit(first, 'Fabricated and kept');
+  await first.locator('#edit-title:enabled').waitFor();
+  // No draft can be typed while the page is about to draw its field again.
+  const reload = await hold(first, '**/api/operations/list');
+  await submit(first, 'Fabricated and kept as well');
   await shows(first, 'alex', 'The current record has been saved.');
+  await expect(first.locator('#edit-title')).toBeDisabled();
+  await reload.release();
   for (const draft of ['#title', '#edit-title']) await first.locator(draft).fill('Fabricated draft of Alex');
   // The same person: the rows and both drafts come back as they were.
   let who = await hold(first, '**/api/session');
