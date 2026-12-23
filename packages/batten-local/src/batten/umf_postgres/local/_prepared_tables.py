@@ -215,6 +215,7 @@ def install(
         "adoptRoles": adopt_roles,
     }
     key: tuple[str, bytes] | None = None
+    stored = False
     try:
         with admin.transaction():
             head = _install(
@@ -236,8 +237,9 @@ def install(
                 key = new_key()
                 write_key(admin, configuration, *key)
                 identity.put(encode(*key))
+                stored = True
     except BaseException:
-        if key is not None and identity is not None:
+        if stored and identity is not None:
             identity.discard()
         raise
     return {"head": head[0], **({"identityKey": shown(*key)} if key else {})}

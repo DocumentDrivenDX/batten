@@ -16,7 +16,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from batten.hosting.databricks import _deployment
+from batten.hosting.databricks import _data_commands, _deployment
 from batten.umf_postgres.local._identity_key import decode, fingerprint
 from hosted_fixtures import lakebase_fake
 from lakebase_fake import APP, LakebaseFake
@@ -105,6 +105,19 @@ class SharedOperator(Operator):
         }
         argv = ["--install", f"--config={self.roles}", *self.files(1), *more]
         return self.migrate(1, *argv, pins=pins, code=code)
+
+
+class Secrets:
+    """A workspace secret scope that already holds a value and refuses a new one."""
+
+    def __init__(self) -> None:
+        self.held = {("scope", "key"): "operator's own"}
+
+    def put_secret(self, scope: str, key: str, *, string_value: str) -> None:
+        raise OSError("refused")
+
+    def delete_secret(self, scope: str, key: str) -> None:
+        del self.held[scope, key]
 
 
 def installed(admin: psycopg.Connection[Any]) -> bool:
@@ -222,6 +235,12 @@ def test_a_refused_key_leaves_no_installation(
         missing = tmp_path / "absent" / "identity-key"
         said = operator.install_shared(f"--identity-key-file={missing}", code=2)
         assert "the directory does not exist" in said
+        assert not installed(admin)
+        secrets = Secrets()
+        monkeypatch.setattr(_data_commands, "workspace_secrets", lambda: secrets)
+        said = operator.install_shared("--identity-key-secret=scope/key", code=2)
+        assert "secret store refused the key" in said
+        assert secrets.held == {("scope", "key"): "operator's own"}
         assert not installed(admin)
         with psycopg.connect(lakebase_fake.admin, autocommit=True) as platform:
             platform.execute(
