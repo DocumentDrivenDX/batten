@@ -1,5 +1,3 @@
-"""What the Databricks host hands the worker so emitted messages are checked and bounded."""
-
 from __future__ import annotations
 
 from batten.hosting.databricks._capabilities import MessagingOperator
@@ -31,4 +29,4 @@ def test_without_an_operator_the_defaults_stand_and_other_providers_are_untouche
     bind_staging(worker, granted, None)
     assert (worker.stage_gate, worker.message_limits) == (granted, None)
     other = object()
-    bind_staging(other, granted, None)  # not a prepared worker: nothing to bind
+    bind_staging(other, granted, None)

@@ -113,7 +113,6 @@ async def test_a_failed_store_leaves_no_half_initialized_data(tmp_path: Path) ->
 
 @pytest.fixture
 def initialized(tmp_path: Path) -> Generator[Path]:
-    """An initialized desk. A killed host leaves its PostgreSQL running; stop it at the end."""
     asyncio.run(desk(tmp_path).initialize())
     yield tmp_path
     running = PostmasterInfo.read_from_pgdata(tmp_path / "data/pgdata")
@@ -126,7 +125,6 @@ def initialized(tmp_path: Path) -> Generator[Path]:
 async def host(
     path: Path, mode: str
 ) -> AsyncGenerator[tuple[asyncio.subprocess.Process, httpx.AsyncClient]]:
-    """A running host process, and Blake's browser."""
     port = free_port()
     process = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -181,7 +179,7 @@ async def test_a_killed_turn_is_interrupted_after_a_restart_and_can_be_resumed(
         await process.wait()
     running = PostmasterInfo.read_from_pgdata(initialized / "data/pgdata")
     assert running is not None
-    with psycopg.connect(running.get_uri()) as admin:  # its 30 seconds have passed
+    with psycopg.connect(running.get_uri()) as admin:
         expired = admin.execute(
             q(
                 f"UPDATE {SCHEMA}.sessions SET lease_until = now() - interval '1 second'"
@@ -209,8 +207,6 @@ async def test_a_killed_turn_is_interrupted_after_a_restart_and_can_be_resumed(
 async def test_the_store_reads_as_many_entries_of_a_turn_as_the_application_says(
     tmp_path: Path,
 ) -> None:
-    """The default of 2,000 refuses a runtime that asks for more. A raised limit starts, up to
-    that limit and not past it, and with raised bytes reads a turn of more than 2,000 entries."""
     three = reading(3_000)
     bytes_ = three.client_limits.model_copy(update={"max_read_bytes": 2 * 1024 * 1024})
     raised = replace(three, client_limits=bytes_)

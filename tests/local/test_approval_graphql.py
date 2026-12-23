@@ -1,5 +1,3 @@
-"""Mounted approval-desk GraphQL. A skipped permission check would let decide succeed."""
-
 from __future__ import annotations
 
 import builtins
@@ -51,8 +49,6 @@ DECIDE = (
 
 
 class Memory:
-    """Succeeds at every native call, including decide. The host must refuse first."""
-
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.rows = [dict(SEED)]
@@ -125,7 +121,7 @@ def desk(
     runtime = LocalRuntime(
         definition, LocalSettings(tmp_path, 8820, 4, 30, body_bytes, 8, 60)
     )
-    setattr(runtime.tables, "entitlement_rows", _seeded_rows)  # no database is open
+    setattr(runtime.tables, "entitlement_rows", _seeded_rows)
     return runtime, memory
 
 

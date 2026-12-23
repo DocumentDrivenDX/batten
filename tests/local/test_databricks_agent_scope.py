@@ -1,6 +1,3 @@
-"""An embedded host's agent session about one resource, on local PostgreSQL 18 with a
-fabricated serving endpoint. Nothing here ran on a workspace."""
-
 from __future__ import annotations
 
 from dataclasses import replace
@@ -21,13 +18,12 @@ from batten.tether import AgentRequest
 from starlette.requests import Request
 
 pytestmark = pytest.mark.integration
-__all__ = ["cohort", "http", "place"]  # fixtures
+__all__ = ["cohort", "http", "place"]
 
 
 async def test_an_application_route_starts_a_session_about_one_resource(
     place: Place, http: httpx.AsyncClient
 ) -> None:
-    """The application sets the scope from its own route; the browser's routes cannot."""
     seen: list[AgentRequest] = []
 
     async def authorize(request: AgentRequest) -> bool:

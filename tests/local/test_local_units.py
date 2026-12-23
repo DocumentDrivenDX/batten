@@ -1,5 +1,3 @@
-"""Local settings, stub identities and audit capture; no database needed."""
-
 from __future__ import annotations
 
 import json

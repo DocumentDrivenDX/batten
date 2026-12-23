@@ -1,5 +1,3 @@
-"""Provision and invoke a hosted release from installed, compiler-free wheels."""
-
 import hashlib
 import json
 import subprocess
@@ -10,7 +8,6 @@ import pytest
 from batten.hosting.databricks import _deployment
 from prepare_databricks_app import prepare
 
-# The worker decides who may call it; an action that declares nothing is refused.
 POLICY = {"kind": "policy", "profile": "p", "resources": []}
 
 ROOT = Path(__file__).resolve().parents[2]

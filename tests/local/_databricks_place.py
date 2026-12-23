@@ -1,6 +1,3 @@
-"""One approved release with agents on local PostgreSQL 18, its fabricated worker and serving
-endpoint, and the people who use it."""
-
 from __future__ import annotations
 
 import asyncio
@@ -93,8 +90,6 @@ def headers(person: str, token: bool = True) -> dict[str, str]:
 
 
 class Worker(Provider):
-    """The worker, and whose token was live while it ran."""
-
     def __init__(self) -> None:
         super().__init__()
         self.held: list[str | None] = []
@@ -105,8 +100,6 @@ class Worker(Provider):
 
 
 class Endpoint(httpx.AsyncBaseTransport):
-    """A serving endpoint that asks for the tool, then answers. `gate` holds every reply."""
-
     def __init__(self) -> None:
         self.authorization: list[str | None] = []
         self.traces: set[str | None] = set()
@@ -121,7 +114,7 @@ class Endpoint(httpx.AsyncBaseTransport):
         body = json.loads(request.content)
         self.bodies.append(body)
         self.urls.add(str(request.url))
-        if "parallel_tool_calls" in body:  # as a Claude endpoint on Databricks does
+        if "parallel_tool_calls" in body:
             return httpx.Response(400, json={"error_code": "BAD_REQUEST"})
         await self.gate.wait()
         if body["messages"][-1]["role"] == "tool":
@@ -162,7 +155,6 @@ class Endpoint(httpx.AsyncBaseTransport):
 
 
 def embedding(host: EmbeddedHost) -> Starlette:
-    """An application that embeds the host and adds no route of its own."""
 
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncGenerator[None]:
@@ -175,8 +167,6 @@ def embedding(host: EmbeddedHost) -> Starlette:
 
 
 class Place:
-    """One approved release, its database and its serving endpoint, for several instances."""
-
     def __init__(
         self,
         path: Path,
@@ -194,7 +184,6 @@ class Place:
         return load(*self.release(mode))
 
     def roster(self) -> dict[str, object]:
-        """The approved environment's people: everybody in `PEOPLE`, as members."""
         people = [
             {"principal": f"user:{n}@example.org", "subject": f"{i}@456", "key": n}
             for n, i in PEOPLE.items()
@@ -207,7 +196,6 @@ class Place:
         }
 
     def release(self, mode: str) -> tuple[Path, Path, str]:
-        """The deployment directory, the bundle and the pin an operator approves."""
         archive, directory, pin = build(
             self.path, None, self.roster(), self.settings, (SUBMIT,), mode
         )
@@ -263,7 +251,6 @@ class Place:
     async def instance(
         self, bindings: DatabricksBindings | None = None, **more: Any
     ) -> AsyncGenerator[str]:
-        """The address of one running App instance that embeds the host."""
         host = self.embedded(Path(mkdtemp(dir=self.path)), bindings, **more)
         self.hosts.append(host)
         port = free_port()
@@ -271,7 +258,6 @@ class Place:
             yield f"http://127.0.0.1:{port}/api"
 
     async def prepare(self) -> None:
-        """Provision the agent schema and approve what the release asks for."""
         deployment = self.deployment()
         admin = HostedConnection(self.server.conninfo("postgres", self.database))
         agents = "agents" in self.settings
@@ -306,7 +292,6 @@ async def place(
     pg_server: PgServer,
     new_database: Callable[[bool], str],
 ) -> Place:
-    """A parameter, if given, is the release's settings instead of `SETTINGS`."""
     settings = getattr(request, "param", SETTINGS)
     found = Place(tmp_path, pg_server, new_database(True), settings)
 
@@ -320,8 +305,6 @@ async def place(
 
 
 class Person:
-    """One signed-in person's browser."""
-
     def __init__(self, http: httpx.AsyncClient, name: str, token: bool = True) -> None:
         self.http, self.headers = http, headers(name, token)
         self.following: list[str] = []
@@ -339,7 +322,6 @@ class Person:
         return session, turn["turn_id"]
 
     async def follow(self, api: str, session: str, until: str) -> str:
-        """The session's event stream, read until it shows `until`."""
         url, seen = f"{api}/agent/events?session_id={session}&since=0", ""
         async with (
             asyncio.timeout(20),

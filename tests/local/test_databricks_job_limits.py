@@ -1,5 +1,3 @@
-"""How long a job may take on the Databricks host: what it declares, under the operator's ceiling."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -25,9 +23,9 @@ def limited(timeout_ms: int | None, **operator: object) -> dict[str, object]:
 @pytest.mark.parametrize(
     ("jobs", "steps", "survived"),
     [
-        (JOBS, (4.0, 2.0), [4.0]),  # five seconds declared
-        (limited(None, max_seconds=600), (29.0, 2.0), [29.0]),  # none declared
-        (limited(120_000), (29.0, 2.0), [29.0]),  # no ceiling
+        (JOBS, (4.0, 2.0), [4.0]),
+        (limited(None, max_seconds=600), (29.0, 2.0), [29.0]),
+        (limited(120_000), (29.0, 2.0), [29.0]),
         (limited(120_000, max_seconds=600), (31.0, 88.0, 2.0), [31.0, 88.0]),
     ],
 )

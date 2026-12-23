@@ -1,6 +1,3 @@
-"""The real `BundleApi` driven through a fake REST client and a fake CLI. The endpoint shapes
-are assumptions a dev-workspace run confirms; these tests pin what this code sends."""
-
 from __future__ import annotations
 
 import json
@@ -108,7 +105,7 @@ async def test_deploy_runs_the_pinned_cli_in_the_staged_bundle(tmp_path: Path) -
     api = WorkspaceApi(Rest(), profile="dev", stage=tmp_path, cli=cli)
     await api.write_tree("/r/pkg", {"reviews/databricks.yml": b"{}"})
     op = await api.deploy_bundle("/r/pkg", "dev")
-    assert op.resources == {"jobs.j": "5"}  # only the kinds Batten owns
+    assert op.resources == {"jobs.j": "5"}
     assert [a[:3] for a, _ in seen] == [["databricks", "--profile", "dev"]] * 2
     assert seen[0][0][3:] == ["bundle", "deploy", "-t", "dev"]
     assert seen[0][1].name == "reviews"

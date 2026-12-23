@@ -1,15 +1,3 @@
-"""Child process for the Databricks shutdown test: one host in a process of its own.
-
-Arguments: the mode, the directory of the release, the cluster's administrator conninfo, the
-database, the audit directory and the port, then, for `command`, the command's own arguments.
-The modes:
-
-- `embedded`: an application that embeds the host, served by `EmbeddedHost.serve`;
-- `standalone`: `create_app` with an operator's bindings, served by `serve`;
-- `command`: `python -m batten.hosting.databricks`, which takes no bindings.
-
-The worker and the serving endpoint are fabricated, and the endpoint never answers."""
-
 from __future__ import annotations
 
 import sys

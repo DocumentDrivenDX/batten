@@ -1,5 +1,3 @@
-"""`--provision ROLE --check` is a report: it must not link the outbox or write anything."""
-
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager

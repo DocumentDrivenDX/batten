@@ -1,9 +1,3 @@
-"""Child process for the agent store test: the approval desk on the local host, which keeps its
-agent sessions in its own PostgreSQL cluster.
-
-Arguments: data directory, port, assets, and `silent` for a model that never answers or
-`answers` for one that does."""
-
 from __future__ import annotations
 
 import asyncio
@@ -39,8 +33,6 @@ SCHEMA = "batten_agent"
 
 
 class SilentModel:
-    """A model that never answers, so that the turn still runs when the process is killed."""
-
     provider = "fabricated-silent"
 
     async def stream(self, request: ModelRequest) -> AsyncIterator[StreamItem]:

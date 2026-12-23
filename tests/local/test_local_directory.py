@@ -37,7 +37,6 @@ FIND = Operation("find", False)
 async def find(
     call: OperationCall, context: Context, proceed: Proceed
 ) -> OperationOutcome:
-    """An admin view's search: whom, and which groups, an access record can name."""
     directory = context.directory()
     text = str(call.inputs["text"])
     try:
@@ -77,7 +76,6 @@ def settings(data: Path) -> LocalSettings:
 
 
 def admin(data: Path) -> LocalRuntime:
-    """Its directory needs no database, so this host is never opened."""
     return LocalRuntime(
         LocalApplication(
             AppListing("admin", "Admin", "Fabricated admin view", "admin.svg"),
@@ -164,7 +162,6 @@ def test_an_unknown_view_refuses_the_start(view: object) -> None:
 
 @asynccontextmanager
 async def desk(data: Path) -> AsyncGenerator[Desk]:
-    """The approval desk with the admin view, where Alex manages access."""
     given = definition(ran := [])
     alex: Any = given.people["alex"]
     manager = {**alex, "operations": [*alex["operations"], "find"], "directory": "all"}

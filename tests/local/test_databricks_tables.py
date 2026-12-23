@@ -1,6 +1,3 @@
-"""A deployment that serves UMF tables: what its bundle must declare, and how the host calls
-the table port. Fakes only; no database is reached."""
-
 from __future__ import annotations
 
 import json
@@ -70,7 +67,7 @@ async def test_the_bundle_says_who_may_call_each_table_operation(
         "decide_request": True,
     }
     people = DatabricksIdentities(deployment)
-    for prefix in ("", "tables."):  # the host asks, then the table port
+    for prefix in ("", "tables."):
         assert await people.check(person(ANA), prefix + "submit_request")
         assert await people.check(person(BEN), prefix + "decide_request")
         assert not await people.check(person(ANA), prefix + "decide_request")
@@ -81,7 +78,6 @@ async def test_the_bundle_says_who_may_call_each_table_operation(
 async def test_a_bundle_that_grants_nothing_allows_nothing(
     tmp_path: Path, authorization: dict[str, object] | None
 ) -> None:
-    """Nobody can hold a role the release does not name, so it has no roster either."""
     with pytest.raises(ValueError, match="unknown or duplicate role"):
         table_deployment(tmp_path, authorization=authorization)
 
@@ -151,8 +147,6 @@ def test_there_is_no_worker_to_stage_and_the_secrets_are_required(
 
 
 class Port:
-    """Records the last call and answers with what the test sets."""
-
     def __init__(self, answer: Mapping[str, object]) -> None:
         self.answer, self.sent = answer, dict[str, object]()
 
@@ -172,7 +166,6 @@ def call(operation: str, **more: Any) -> OperationCall:
 
 
 async def test_a_denied_snapshot_never_reaches_its_hook(tmp_path: Path) -> None:
-    """Without a worker, `snapshot` is a command's name like any other, and needs its grant."""
     source = MODEL.read_bytes().replace(b'"edit_request"', b'"snapshot"')
     granted = {**AUTHORIZATION, "snapshot": roles("reviewer")}
     deployment, _, _ = table_deployment(tmp_path, source=source, authorization=granted)
@@ -217,8 +210,6 @@ async def test_a_denied_snapshot_never_reaches_its_hook(tmp_path: Path) -> None:
 
 
 class Broken:
-    """Installed tables that PostgreSQL refuses to open."""
-
     provider = batch = None
 
     def __init__(self, error: Exception) -> None:

@@ -1,6 +1,3 @@
-"""People admitted by invitation on the Databricks host (SD-034 slice 5a), with fakes only:
-the in-memory store, a fabricated roster and no workspace."""
-
 from __future__ import annotations
 
 import json
@@ -73,7 +70,6 @@ def deployment(tmp_path: Path) -> Deployment:
 async def invite(
     store: MemoryStore, role: str = "guest", email: str | None = None
 ) -> str:
-    """A link into `ROOM`: one use for an address, two for a shared link."""
     uses = 2 if email is None else 1
     made = plan(
         rules(DECLARATION, ALLOWANCE),
@@ -87,8 +83,6 @@ async def invite(
 
 
 class Place:
-    """An inviting host's identity behind the real gate, over the in-memory store."""
-
     def __init__(self, deployment: Deployment) -> None:
         self.now, self.log, self.store = 0.0, Log(), MemoryStore()
         self.identity = DatabricksIdentities(deployment, clock=lambda: self.now)

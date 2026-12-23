@@ -1,5 +1,3 @@
-"""Prepared operations under the real Apps gate with a synthetic workspace verifier."""
-
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 

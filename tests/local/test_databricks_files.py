@@ -1,5 +1,3 @@
-"""`HttpFilesApi` and `volumes_provider` against the fake Files API served over loopback HTTP."""
-
 from __future__ import annotations
 
 import threading

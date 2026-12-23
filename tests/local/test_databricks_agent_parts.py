@@ -1,5 +1,3 @@
-"""The parts of the Databricks agent host that need no database."""
-
 from __future__ import annotations
 
 import asyncio
@@ -57,8 +55,6 @@ class Clock:
 
 
 async def test_a_turn_keeps_its_own_hold_and_its_siblings_lose_the_token() -> None:
-    """The turn, a task the request started before it and one after it, all still running when
-    the request has ended."""
     vault, ended = TokenVault(), asyncio.Event()
 
     async def later() -> list[str | None]:
@@ -72,7 +68,7 @@ async def test_a_turn_keeps_its_own_hold_and_its_siblings_lose_the_token() -> No
             last = asyncio.create_task(later())
         after = asyncio.create_task(later())
         assert vault.token_for(ANA) == "tok-ana"
-    assert vault.token_for(ANA) is None  # the request's own context holds nothing now
+    assert vault.token_for(ANA) is None
     ended.set()
     assert await turn == ["tok-ana", None]
     assert await before == await after == [None, None]
@@ -123,7 +119,7 @@ async def test_a_loan_ends_at_the_requests_own_ceiling() -> None:
         held = _HELD.get()
     assert held is not None and held.token == "tok-ana"
     await asyncio.sleep(0.05)
-    assert held.token is None  # not only refused: gone
+    assert held.token is None
 
 
 async def test_nothing_is_lent_without_a_token() -> None:
@@ -133,14 +129,12 @@ async def test_nothing_is_lent_without_a_token() -> None:
     with vault.hold(ANA, None), vault.lend() as give_back:
         give_back()
     with vault.hold(ANA, "tok-ana") as end:
-        end()  # the response has been sent
+        end()
         with vault.lend():
             assert vault.token_for(ANA) is None
 
 
 class Turns:
-    """A Tether client whose turns end when the test says."""
-
     def __init__(self) -> None:
         self.end: asyncio.Future[object] = asyncio.get_running_loop().create_future()
         self.refuse = False

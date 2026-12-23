@@ -1,6 +1,3 @@
-"""The order in which `LocalRuntime.aclose` ends an agent turn and closes what it uses: the turn
-first, then the agent store, then the PostgreSQL that holds it."""
-
 from __future__ import annotations
 
 import asyncio
@@ -23,8 +20,6 @@ pytestmark = pytest.mark.integration
 
 
 class SilentModel:
-    """A model that never answers, so that the turn still runs when the host closes."""
-
     provider = "fabricated-silent"
 
     def __init__(self) -> None:
@@ -39,7 +34,6 @@ class SilentModel:
 def watched(
     local: LocalRuntime, store: PostgresResources, patch: pytest.MonkeyPatch
 ) -> list[str]:
-    """What was closed, in order. The agent store must be closed before PostgreSQL stops."""
     closed: list[str] = []
     tables, observations = local.tables.aclose, local.observations.aclose
 
@@ -59,7 +53,6 @@ def watched(
 
 
 async def stop_reason(path: Path, session: str, turn: str) -> str | None:
-    """What a host that starts again finds of the turn."""
     local = desk(path)
     await local.open()
     try:
@@ -82,7 +75,6 @@ async def stop_reason(path: Path, session: str, turn: str) -> str | None:
 async def test_a_close_records_the_turn_then_closes_its_store_then_postgresql(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drain_fails: bool
 ) -> None:
-    """Also when a mount's drain raises: the rest is closed, and the caller gets the error."""
     await desk(tmp_path).initialize()
     local, model, frames = desk(tmp_path), SilentModel(), Frames()
     await local.open()
@@ -148,7 +140,6 @@ async def test_an_open_that_fails_after_the_store_is_open_closes_it(
 async def test_a_stop_during_the_drain_still_closes_the_store_and_postgresql(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop: type[BaseException]
 ) -> None:
-    """Ctrl-C while the host drains. The caller gets it after PostgreSQL has stopped."""
     await desk(tmp_path).initialize()
     local, draining = desk(tmp_path), asyncio.Event()
     await local.open()

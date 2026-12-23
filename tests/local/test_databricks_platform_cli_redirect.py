@@ -1,5 +1,3 @@
-"""The platform CLI sends the operator's bearer token: it must not follow redirects."""
-
 from __future__ import annotations
 
 import json
@@ -38,8 +36,6 @@ def test_rest_over_cli_refuses_redirects_while_sending_the_operator_token(
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        # The opener the CLI uses refuses redirects, so a 3xx surfaces as an error and
-        # the token never reaches the redirect target.
         request = urllib.request.Request(f"http://127.0.0.1:{server.server_port}/start")
         request.add_header("Authorization", "Bearer FAKE-TOKEN")
         with pytest.raises(urllib.error.HTTPError) as raised:
@@ -47,8 +43,6 @@ def test_rest_over_cli_refuses_redirects_while_sending_the_operator_token(
         assert raised.value.code == 302
         assert seen == []
 
-        # And the CLI opens through that no-redirect opener: a redirect becomes the
-        # ordinary workspace-call failure, not a followed one.
         class Refusing:
             def open(self, req: object, timeout: float | None = None) -> None:
                 raise urllib.error.HTTPError(str(req), 302, "Found", Message(), None)

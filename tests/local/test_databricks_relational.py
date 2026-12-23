@@ -1,6 +1,3 @@
-"""The `app-data` binding of a deployed host: which providers are admitted, with which
-settings, and how each connects. Fakes only; no database is reached."""
-
 from __future__ import annotations
 
 from pathlib import Path

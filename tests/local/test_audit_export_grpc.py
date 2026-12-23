@@ -192,7 +192,7 @@ def test_a_name_grpc_cannot_send_refuses_the_start(
 ) -> None:
     monkeypatch.setenv("BATTEN_OTLP_ENDPOINT", "http://127.0.0.1:4314")
     monkeypatch.setenv("BATTEN_OTLP_HEADERS", f"{name}=fabricated-secret")
-    LocalObservations(tmp_path, "app-1", timeout_ms=1000)  # HTTP can send it
+    LocalObservations(tmp_path, "app-1", timeout_ms=1000)
     monkeypatch.setenv("BATTEN_OTLP_PROTOCOL", "grpc")
     with pytest.raises(ValueError, match="BATTEN_OTLP_HEADERS") as refused:
         LocalObservations(tmp_path, "app-1", timeout_ms=1000)

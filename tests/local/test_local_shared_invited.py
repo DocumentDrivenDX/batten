@@ -1,8 +1,3 @@
-"""An invited person on the local host's shared table installation (SD-035 3.8), with the fabricated
-notebook, against local PostgreSQL 18: Dana, from outside, joins by a link after `init` and reads
-and writes only her own notes on her first call, signed as her `invited:` id, beside development
-identities who see only theirs."""
-
 from __future__ import annotations
 
 import asyncio
@@ -118,7 +113,6 @@ def rows(server: str, query: LiteralString) -> list[tuple[Any, ...]]:
 
 
 async def join(found: Opened, person: httpx.AsyncClient, who: str, email: str) -> None:
-    """Sign `person` in as `who` and join the notebook by Rowan's link to `email`."""
     issued = await found.call("rowan", "invite", notebook="nb1", email=email)
     assert issued.status == "succeeded", issued
     assert (await person.post("api/local-session", json={"actor": who})).is_success

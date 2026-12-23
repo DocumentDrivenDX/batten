@@ -1,8 +1,3 @@
-"""A person's warehouse choice through the deployed host, with fakes only.
-
-Nothing here ran against a Databricks workspace or a PostgreSQL database.
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -188,7 +183,6 @@ async def _unchanged(directory, deployment, ledger, identity, person) -> None:
 async def test_people_choose_a_warehouse_through_the_deployed_host(
     tmp_path: Path,
 ) -> None:
-    """Two people choose on the host path; a batch actor and a removed id do not send SQL."""
     directory = tmp_path / "choice"
     directory.mkdir()
     deployment = _deployment_for(directory)

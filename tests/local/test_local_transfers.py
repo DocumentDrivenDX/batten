@@ -1,6 +1,3 @@
-"""A transfer on the local host over a real socket: `LocalApplication.transfers` mounts the
-route beside the application's API. No PostgreSQL: a hook answers both operations."""
-
 from __future__ import annotations
 
 from dataclasses import fields, replace

@@ -1,5 +1,3 @@
-"""A hosted job run carries its start as the `issued_at` a `/2` write requires."""
-
 from __future__ import annotations
 
 from typing import Any
@@ -15,7 +13,6 @@ def test_a_run_start_becomes_a_utc_instant_with_a_z() -> None:
 
 
 def test_the_printed_jobs_pass_milliseconds() -> None:
-    """`job.start_time.iso_datetime` has no offset on a workspace, so the jobs do not use it."""
     task: Any = wheel_task({}, "a", "b")("job", "f")
     parameters = task["python_wheel_task"]["parameters"]
     given = parameters[parameters.index("--issued-at") + 1]
