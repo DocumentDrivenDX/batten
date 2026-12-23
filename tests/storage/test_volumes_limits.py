@@ -1,5 +1,3 @@
-"""The host's object limit holds on the Volumes adapter before the service sees a byte."""
-
 from __future__ import annotations
 
 import asyncio
@@ -80,14 +78,13 @@ async def test_two_concurrent_writes_of_one_part_number_refuse_with_a_conflict(
         for r in fake.requests
         if r.method == "PUT" and r.query.get("part_number") == "1"
     ]
-    assert len(parts) == 1  # the loser sent nothing natively
+    assert len(parts) == 1
     done = await store.complete_upload(session.upload, written)
     assert done.info.size_bytes == 20
     await provider.aclose()
 
 
 async def test_a_colon_in_a_key_is_refused_before_any_request(limits: Limits) -> None:
-    """A colon is not portable, so Volumes refuses it as the other adapters do."""
     fake = FakeFilesApi()
     provider = create_provider(
         AppSource(fake),
