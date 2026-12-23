@@ -26,9 +26,11 @@ from batten.umf_postgres import hosted
 from batten.umf_postgres.local import hosted_worker
 from batten.umf_postgres.local.install_plan import write_install_plan
 from batten.umf_postgres.local.prepared import PreparedCommand
+from batten.umf_postgres.local.provision import GUARD_ROLES
 from pgsupport import LOGIN, PgServer
 from prepare_databricks_app import prepare
 from prepare_postgres_install import compile_install_statements
+from psycopg import sql
 from release_fixture import USER, WORKER, release
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
@@ -50,6 +52,22 @@ def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
 def socket() -> Generator[Path]:
     with short_directory() as root:
         yield root / "helper.sock"
+
+
+@pytest.fixture
+def no_guard_roles(pg_server: PgServer) -> Generator[None]:
+    """Provisioning creates the guard roles, which belong to the whole test cluster and outlive
+    the database. Ask for this before `new_database`, whose databases must be dropped first."""
+
+    def drop() -> None:
+        for role in GUARD_ROLES:
+            pg_server.execute(
+                sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role))
+            )
+
+    drop()
+    yield
+    drop()
 
 
 @pytest.fixture
@@ -129,6 +147,7 @@ async def test_the_databricks_host(
     socket: Path,
     monkeypatch: pytest.MonkeyPatch,
     pg_server: PgServer,
+    no_guard_roles: None,
     new_database: Callable[[bool], str],
 ) -> None:
     for module in (hosted, hosted_worker):
