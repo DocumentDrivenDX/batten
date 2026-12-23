@@ -168,9 +168,13 @@ def _grant(name: str, subject: tuple[str, str], on: tuple[str, str], effect: str
 
 
 def release(
-    directory: Path, capabilities: object = CAPABILITIES
+    directory: Path,
+    capabilities: object = CAPABILITIES,
+    *,
+    actors: Iterable[dict[str, object]] = (),
+    worker: str = WORKER,
 ) -> tuple[Path, str, bytes]:
-    """The archive, its manifest digest and its worker."""
+    """The archive, its manifest digest and its worker. `actors` are more fixture identities."""
     source = json.dumps({
         "id": "fixture.store",
         "umf": "0.10.0",
@@ -210,6 +214,7 @@ def release(
                 "groups": ["g-1"],
             },
             {"id": "g-1", "name": "Not the group", "roles": ["member"]},
+            *actors,
         ],
         "physical": physical(),
         "records": [
@@ -223,7 +228,7 @@ def release(
     }
     members = {
         "prepared.json": json.dumps(prepared).encode(),
-        "worker.mjs": WORKER.encode(),
+        "worker.mjs": worker.encode(),
         "capabilities.json": json.dumps(capabilities).encode(),
     }
     manifest = json.dumps({
@@ -241,4 +246,4 @@ def release(
         bundle.writestr("application.umf.json", source)
         for name, body in members.items():
             bundle.writestr(name, body)
-    return archive, hashlib.sha256(manifest).hexdigest(), WORKER.encode()
+    return archive, hashlib.sha256(manifest).hexdigest(), worker.encode()
