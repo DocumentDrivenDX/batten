@@ -5,14 +5,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
 
+from batten.contracts import Operation
 from batten.hosting.databricks._deployment import Deployment, load
 from batten.hosting.databricks._relational import HOSTED, DataBinding
-from prepare_databricks_app import prepare
+from prepare_databricks_app import OWN_BUNDLE, prepare
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL = ROOT / "examples/approval-desk/model/approval.umf.json"
@@ -20,6 +21,14 @@ RESOURCE = "postgres:example/app"
 ANA, BEN, CAM = (f"user:{name}@example.org" for name in ("ana", "ben", "cam"))
 PEOPLE = {ANA: "approval_ana", BEN: "approval_ben", CAM: "approval_cam"}
 MEMBERSHIPS = {"reviewers": [BEN]}
+CONFIGURATION = {
+    "module": "approval",
+    "schema": "approval_app",
+    "ownerRole": "approval_owner",
+    "personRole": "approval_person",
+    "batchRole": "approval_batch",
+    "groupRoles": {"reviewers": "approval_reviewers"},
+}
 SUBJECTS = {person: f"{n}@456" for n, person in enumerate(PEOPLE, 1)}
 
 
@@ -56,6 +65,39 @@ def bundle(
     return path
 
 
+def unseeded() -> bytes:
+    """The desk's model without its seed set, which a prepared install refuses."""
+    document = json.loads(MODEL.read_bytes())
+    document["modules"][0]["extensions"]["umf.tables"]["seedSets"] = []
+    return json.dumps(document).encode()
+
+
+def with_text_column(source: bytes, name: str) -> bytes:
+    """The next release: the first table has one more optional text column. Its field comes
+    last in the module's elements, because UMF refuses one put among the others."""
+    document = json.loads(source)
+    module = document["modules"][0]
+    table = module["extensions"]["umf.tables"]["tables"][0]
+    elements = {element["id"]: element for element in module["elements"]}
+    reference = {"module": module["id"], "element": name}
+    module["elements"].append({
+        "id": name,
+        "name": name,
+        "kind": "field",
+        "scalarType": "string",
+        "cardinality": "one",
+        "nullability": "absent-allowed",
+        "extensions": {},
+    })
+    elements[table["record"]["element"]]["members"].append(reference)
+    table["columns"].append({
+        "field": reference,
+        "name": name,
+        "nativeType": {"kind": "text"},
+    })
+    return json.dumps(document).encode()
+
+
 def roster() -> dict[str, object]:
     """Ana and Cam are members. Ben is a member and a reviewer."""
     return {
@@ -79,10 +121,15 @@ def table_deployment(
     people: dict[str, object] | None = None,
     stores: dict[str, Any] | None = None,
     jobs: Mapping[str, object] | None = None,
+    operations: Sequence[Operation] | None = None,
+    may_call: Mapping[str, Sequence[str]] | None = None,
+    job_operations: Sequence[str] = (),
+    source: bytes | None = None,
+    entitlements: Mapping[str, object] | None = None,
 ) -> tuple[Deployment, Path, str]:
     """The admitted deployment, its bundle and the digest the operator approved."""
     folder.mkdir(parents=True, exist_ok=True)
-    archive = bundle(folder / "app.bab", authorization)
+    archive = bundle(folder / "app.bab", authorization, source)
     for name in ("app.js", "app.css"):
         (folder / name).write_text(f"/* fabricated {name} */")
     (folder / "identities.json").write_text(json.dumps(people or roster()))
@@ -101,7 +148,13 @@ def table_deployment(
         given["stores"],
         data or DataBinding(HOSTED),
         mode,
+        operations,
+        may_call,
+        entitlements=entitlements,
+        job_operations=job_operations,
     )
+    if operations is not None:
+        archive = folder / OWN_BUNDLE
     return load(folder, archive, approval), archive, approval
 
 

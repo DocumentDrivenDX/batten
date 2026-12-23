@@ -179,6 +179,19 @@ async def test_a_message_over_the_bound_ends_the_hook() -> None:
 
 
 @needs_node
+async def test_a_call_too_large_to_start_the_hook_is_invalid_and_runs_nothing() -> None:
+    runs: list[NodeRun] = []
+    inner = Inner()
+    large = OperationCall("a", {"x": "y" * 8192}, ALEX, key=KEY)
+    result = await hook("passthrough", runs, max_message_bytes=4096)(
+        large, context(), inner
+    )
+    assert result == OperationOutcome("invalid", KEY, {}, "inputs_too_large")
+    assert inner.calls == 0
+    assert runs[0].failure == "inputs_too_large" and runs[0].pid is None
+
+
+@needs_node
 async def test_messages_past_the_count_bound_end_the_hook() -> None:
     runs: list[NodeRun] = []
     inner = Inner()

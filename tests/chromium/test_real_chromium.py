@@ -92,7 +92,7 @@ async def test_a_binding_built_from_configuration_renders(fixture):
             identity(PIN, PIN.sha256),
             (f"{FIXTURE_HOST}/public",),
             "ops",
-            limits=Limits(refusal_floor_ms=1000),
+            limits=Limits(refusal_floor_ms=5000),
         )
     }
     binding = build_browser_binding(replace(config, sources=sources))

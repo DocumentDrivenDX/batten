@@ -67,6 +67,13 @@ def check_browser(declared: bool, operator: BrowserOperator | None) -> None:
         raise ValueError("browser source runs without the sandbox: not approved")
 
 
+def bound_hosts(operator: BrowserOperator | None) -> dict[str, tuple[str, ...]] | None:
+    """The hosts the operator approved per source id, for the permission draft."""
+    if operator is None:
+        return None
+    return {name: source.hosts for name, source in operator.chromium.sources.items()}
+
+
 async def browser_binding(
     operator: BrowserOperator, capture: Observations
 ) -> BrowserBindingConfig:

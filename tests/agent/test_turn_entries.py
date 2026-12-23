@@ -63,8 +63,16 @@ async def provisioned(server: PgServer) -> str:
     return server.conninfo(LOGIN, database)
 
 
-def turn(steps: int) -> ScriptedModel:
-    return ScriptedModel([call("list", {}) for _ in range(steps)] + [final()])
+def turn(steps: int, calls: int = 1) -> ScriptedModel:
+    """`steps` steps that each call `list` `calls` times, then an answer."""
+    step = call("list", {})
+    many = tuple(
+        c.model_copy(update={"id": f"c{i}"})
+        for i, c in enumerate(step.tool_calls * calls)
+    )
+    return ScriptedModel(
+        [step.model_copy(update={"tool_calls": many})] * steps + [final()]
+    )
 
 
 @pytest.mark.integration
@@ -104,9 +112,9 @@ async def test_the_longest_default_turn_reads_back_under_the_default_limits(
         ).fetchone()
     assert row is not None
     entries, size = int(row[0]), int(row[1])
-    # As many entries of this size as the default allows also fit in the default bytes.
-    assert 1_000 < entries <= TURN_ENTRIES
-    assert TURN_ENTRIES * size / entries < limits.max_read_bytes
+    # The turn fits both default limits. Since Tether 0.4.1 its entries are fewer and larger, so
+    # TURN_ENTRIES of them would pass `max_read_bytes` first.
+    assert entries <= TURN_ENTRIES and size < limits.max_read_bytes
 
 
 def test_a_limit_the_operator_sets_is_kept() -> None:
@@ -124,7 +132,7 @@ async def test_a_turn_past_the_limit_is_kept_and_a_raised_limit_reads_it(
     async with (
         agent_store(conninfo, client_limits=small.client_limits) as store,
         agent_runtime(
-            host, frames, turn(3), settings, storage=store.storage, config=small
+            host, frames, turn(4), settings, storage=store.storage, config=small
         ) as runtime,
     ):
         client = runtime.client(ALEX)
@@ -132,7 +140,7 @@ async def test_a_turn_past_the_limit_is_kept_and_a_raised_limit_reads_it(
         handle = await client.send(session, "hello")
         with pytest.raises(StoreError, match="lookup_limit"):
             await handle.result()
-        assert len(desk.calls) == 3
+        assert len(desk.calls) == 4
 
     async with (
         agent_store(conninfo, client_limits=raised.client_limits) as store,
@@ -144,8 +152,8 @@ async def test_a_turn_past_the_limit_is_kept_and_a_raised_limit_reads_it(
         kept = await client.turn_result(session, handle.turn_id)
         assert kept is not None and kept.stop_reason == "final"
         again = await (await client.send(session, "again")).result()
-        assert again.stop_reason == "final" and len(desk.calls) == 18
-        assert (await client.get(session)).summary.entry_count > 1_200
+        assert again.stop_reason == "final" and len(desk.calls) == 19
+        assert (await client.get(session)).summary.entry_count > 400
 
     async with agent_store(conninfo) as store:
         with pytest.raises(ValueError, match="max_lookup_entries is 3000, more than"):

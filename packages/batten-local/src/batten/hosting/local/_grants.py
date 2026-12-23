@@ -8,7 +8,8 @@ from typing import Any
 
 LOG = logging.getLogger("batten.hosting")
 
-# Roles that may call an action. None: a policy, which only the worker can evaluate.
+# Roles that may call an action. None: the host does not narrow it by role, because something
+# behind it decides: a policy in the worker, or UMF's row rules under an application's own code.
 Grants = dict[str, frozenset[str] | None]
 
 
@@ -40,6 +41,11 @@ def _roles(authorization: object) -> frozenset[str] | None:
     ):
         raise ValueError("invalid action authorization")
     return frozenset(roles)
+
+
+def named_roles(roles: object) -> frozenset[str]:
+    """The roles an application's own operation names. An empty list allows nobody."""
+    return _roles({"kind": "roles", "roles": roles}) or frozenset()
 
 
 def role_grant(authorization: object) -> frozenset[str]:
@@ -92,6 +98,7 @@ __all__ = [
     "Grants",
     "action_grants",
     "may_call",
+    "named_roles",
     "refusal_notice",
     "role_grant",
     "warn_refused",

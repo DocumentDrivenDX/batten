@@ -5,7 +5,7 @@ keeps in the application's PostgreSQL 18 database. It is native only: no portabl
 imports it. The application's own records are a different thing: they go through the table
 port, which the UMF provider answers (see [hosting](hosting.md)).
 
-Eight components share one connection source, one schema and one migration runner:
+These components share one connection source, one schema and one migration runner:
 
 | Component | Class | Module | Serves |
 |---|---|---|---|
@@ -17,7 +17,9 @@ Eight components share one connection source, one schema and one migration runne
 | `services` | `PostgresBindingStore` | `batten.postgres.services` | service binding revisions ([service binding](service-binding.md)) |
 | `platform` | `PostgresLedger` | `batten.postgres.platform` | platform deployment claims, receipts and lease ([platform assets](platform-assets.md)) |
 | `model` | `PostgresSpend` | `batten.postgres.model` | the tokens each model alias has spent ([AI model](ai-model.md)) |
+| `transfers` | `PostgresTransferTokens` | `batten.postgres.transfers` | pending upload and download tokens ([hosting](hosting.md#move-files)) |
 | `audit` | `PostgresAudit` | `batten.postgres.audit` | the host's audit record, append-only ([hosting](hosting.md)) |
+| `identity` | `PostgresPins` | `batten.postgres.identity` | whose each login is, where a group admits people ([hosting](hosting.md#let-a-workspace-group-decide-who-may-enter)) |
 | `settings` | `PostgresSettings` | `batten.postgres.settings` | a person's settings, including the warehouse choice ([governed data](governed-data.md)) |
 
 Each module exports a `COMPONENT`: its name, ordered migrations and the extensions it needs
@@ -27,7 +29,7 @@ from PUBLIC and gives it to the runtime role ([vector search](vector-search.md))
 
 ## Roles and schema
 
-`migrate(admin_conninfo, schema, logins, components, *, password=None, adopt_roles=False, private_extensions=False)`
+`migrate(admin_conninfo, schema, logins, components, *, password=None, adopt_roles=False, private_extensions=False, platform_extensions=())`
 is the operator's step. In one transaction it takes an advisory lock (two concurrent runs
 serialize), creates `<schema>_owner` and `<schema>_runtime` as `NOLOGIN` roles without
 `SUPERUSER`, `BYPASSRLS`, `CREATEDB`, `CREATEROLE` or `REPLICATION` (with `adopt_roles` it
@@ -45,9 +47,10 @@ then installs triggers that refuse updates and deletes and grants the runtime ro
 requests and receipts, and the service binding store's `service_bindings` and
 `service_activations` are such tables).
 
-PostgreSQL 18 is required. The store trigger functions are executable by `PUBLIC`, so UMF
-tables cannot share a database with the store family until that grant is revoked (recorded
-in `docs/services.json`).
+PostgreSQL 18 is required. Each run takes EXECUTE on the store trigger function away from
+`PUBLIC`, so UMF tables can share the database. `platform_extensions` names extensions whose
+functions stay open because the platform owns them ([vector search](vector-search.md)); the
+names are kept in `store_platform_extensions`, and `prepare` logs them.
 
 ## The connection source
 

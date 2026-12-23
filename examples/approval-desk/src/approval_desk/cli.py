@@ -13,33 +13,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from batten.asgi import AppListing
-from batten.contracts import ArtifactRef, Operation, OperationCall, Resource
+from batten.contracts import ArtifactRef, OperationCall
 from batten.hosting.local import LocalApplication, LocalRuntime, LocalSettings
 
 from .deployment import load_deployment
 from .exposure import graphql_exposure
-from .operations import QUERIES, ApprovalOperations
-
-# Who may decide a request is data: rows of the `entitlements` record. The model seeds one,
-# which lets the reviewers decide every request.
-ENTITLEMENTS = {
-    "kinds": [{"id": "request", "resolve": "locate"}],
-    "actions": ["decide"],
-}
-RESOURCES = {"decide": Resource("request", "id", "decide")}
+from .operations import DECLARED, ENTITLEMENTS, ApprovalOperations
 
 
 def application(model: Path, assets: Path) -> LocalApplication:
-    selection = {"list": ("connection",), "get": ("get_many",)}
-    operations = tuple(
-        Operation(
-            name,
-            name not in QUERIES,
-            selection.get(name, ()),
-            resource=RESOURCES.get(name),
-        )
-        for name in ("list", "get", "locate", "submit", "edit", "decide")
-    )
     ordinary = [
         "list",
         "get",
@@ -76,7 +58,7 @@ def application(model: Path, assets: Path) -> LocalApplication:
         ArtifactRef("MA-001", digest.hexdigest()),
         model,
         assets,
-        operations,
+        DECLARED,
         people,
         {subject: "approval_" + subject for subject in people},
         {"reviewers": ["blake"]},

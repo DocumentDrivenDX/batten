@@ -133,6 +133,45 @@ service principal in the identities file as `service-principal:<id>`.
 creates them. The run key and function arrive as
 job parameters and the idempotency key is `sha256(function:run_key)[:32]`.
 
+**Jobs of a release with hooks.** `batten-databricks job` has no operator bindings, so it refuses a
+release that declares hooks, and most that declare capabilities. Prepare the release for an
+[embedded host](hosting.md#on-databricks) and start its jobs from an entry point in your own wheel:
+
+```python
+import os
+
+from batten.hosting.databricks.embedded import DatabricksBindings, job_main
+
+
+def bindings() -> DatabricksBindings:
+    os.environ["BATTEN_LEDGER_KEY"] = read_from_your_secret_scope()
+    return DatabricksBindings(hooks={"import": import_hook}, jobs_api=..., jobs_task=..., ...)
+
+
+def main() -> None:  # [project.scripts] my-job = "my_app.job:main"
+    job_main(bindings)
+```
+
+- Print the definitions with `batten-databricks job-definitions ... --entry-point my-app:my-job`
+  (the wheel's name, then the script's). List your wheel in the task template's libraries or
+  environment.
+- `bindings` takes nothing and is called after the `--setting` values are in the environment and the
+  workspace has said that the process is the bound service principal. The same function can serve
+  your App.
+- A release that declares jobs needs `jobs_api` and `jobs_task` in its bindings here too, as in the
+  App; a run without them is refused. With them a job function may start another declared job, as in
+  [a hook](#use-it-from-a-hook). An id that is not a declared job is refused with `unknown_job`. The
+  second run is started by the application's batch actor and runs as it. Derive its `run_key` from
+  the first run's (`call.key`), so that a retry starts it once. In Databricks the service principal
+  needs `CAN_MANAGE_RUN` on the job it starts.
+- The rules of the stock command hold: one declared function, as the application's batch actor and
+  never as a person, recorded before each effect and within the job's time limit. An embedded
+  deployment must have the durable audit record.
+
+**Jobs over UMF tables.** A release that serves UMF tables takes jobs when it declares its own
+operations and marks the ones a job may run. See
+[Jobs over UMF tables](hosting.md#jobs-over-umf-tables).
+
 **What the job's compute needs.** Serverless compute sets no environment variables, so
 `job-definitions` writes the approved values into the task's parameters as
 `--setting NAME=VALUE`: the environment SHA-256, the PostgreSQL resource, the audit directory
@@ -141,7 +180,7 @@ the service principal as the login. Add or replace one with `--setting` on `job-
 example `--setting BATTEN_LAKEBASE_CA_FILE=/etc/ssl/certs/ca-certificates.crt` on serverless.
 Anyone who can see a job can read its parameters, so a name that holds a secret is refused. A
 deployment that uses `BATTEN_DATABASE_URL` or the permission ledger's key therefore needs compute
-that sets those variables, not serverless.
+that sets those variables, not serverless, or an entry point of its own that reads them.
 
 The prepared worker also needs `node` on the path and the `pgserver-pg18` wheel. On serverless,
 list both in the job environment's `dependencies`: the PyPI package `nodejs-wheel` supplies
@@ -185,11 +224,67 @@ the operation.
 
 ## Asking about another person
 
-A run acts as the application, and Batten has no call that answers "is this person still admitted,
-and with which roles?" on either host. `LocalIdentities.can(subject, operation)` knows it on the
-local host, but a hook's `context` does not offer it. On Databricks a hook and the prepared worker
-see the service principal's own roster entry only. A job can read what the application records about
-a person in its own tables. Do not build an `Actor` for the person to ask: that would act as them.
+A run acts as the application, so a job that works through items with owners has to ask whether
+each owner is still admitted. Declare that the application asks, and ask from the job function's
+hook:
+
+```python
+settings = {"jobs": [...], "people": {"operations": ["read"]}}
+
+async def sweep(call, context, proceed):
+    # The `Actor.subject` the application recorded. No answer is a `PeopleError`: let it fail
+    # the run, and never read it as "not admitted". Only `not_known` lasts: skip that person.
+    try:
+        owner = await context.person("alex")
+    except PeopleError as error:
+        if error.code != "not_known":
+            raise
+        return await proceed()
+    if owner is None:
+        ...                              # the roster does not admit them
+    elif "reviewer" in owner.roles:
+        ...
+    elif not owner.roles_complete:
+        ...                              # they may hold the role; the host cannot tell
+```
+
+| Answer | Meaning |
+|---|---|
+| `None` | The roster does not admit this subject |
+| `Person(subject, roles, roles_complete)` | Admitted, with these roles. When `roles_complete` is false they may hold more |
+| `PeopleError` with code `unavailable` | The host could not answer. It may the next time |
+| `PeopleError` with code `not_known` | The host can never answer for this person: a workspace group may admit them. Skip them and leave their access alone |
+
+Only a batch actor may ask: a person's call is `permission_denied`, also when their call runs the
+same hook. A use the application did not declare is `not_declared`. With a permission ledger the
+declaration is the request `people/read/roster` (risk class `data`), and revoking it stops the next
+call. The audit has `people:read:roster` with the outcome, and never who was asked about or their
+roles. The identity the run acts as (`job_subject`, or the service principal) is not a person, so
+asking about it gives `None`. The answer is not an actor and gives no access. Do not build an
+`Actor` from it: that would act as the person.
+
+**Local.** The answer comes from `people` without the revoked. An entry lists operations, not
+roles, so it may have an optional `roles` list, which only this call reads. Without it `roles` is empty and
+`roles_complete` is false. Name every role the application has in `LocalApplication(roles=...)`: an
+entry with any other role is refused when the host is built.
+
+**Databricks.** The answer comes from the roster in the pinned environment, for subjects of the form
+`user:<email>`. Nothing is read from the workspace and no person's token is needed.
+
+- **It is only as fresh as the pinned environment.** A person the workspace has deactivated is still
+  admitted here until you approve an environment without them and start the job with it.
+- **Roles granted by a workspace group are not included**, because groups are read with the person's
+  own token. When the environment's `groupRoles` names a group, `roles_complete` is false for
+  everyone.
+- **Where a group admits people** (`admit` in `groupRoles`), a job cannot know whether somebody off the
+  roster is in the group, because only their own sign-in shows it. The answer is the error `not_known`,
+  however often you ask. Access left with somebody who is no longer in the group has no effect, because
+  they cannot sign in. `None` is then the answer only for a subject that is no login.
+- **A job reaches it through `job_main`.** A hook needs operator bindings. The stock
+  `batten-databricks job` command takes none and refuses a release that declares hooks, so start the
+  job from your own entry point (see "Jobs of a release with hooks" above).
+
+TypeScript hooks are out of scope: only a Python hook can ask.
 
 ## Limits
 
@@ -197,8 +292,8 @@ a person in its own tables. Do not build an `Actor` for the person to ask: that 
   declared schedule ran on serverless compute as their service principal, and Databricks fired the
   schedule itself. The service-principal identity carries an empty email; whether the generated
   hosted worker accepts that is unverified.
-- **Hooks on Databricks need operator bindings and the permission ledger** (see SD-002). The
-  `batten-databricks job` command takes no bindings, so it refuses a release that declares hooks.
+- **Hooks on Databricks need operator bindings and the permission ledger** (see SD-002). A job with
+  hooks starts from the application's own entry point, which has not run on a workspace.
 - **Owner confirmation of a schedule** (`confirmation_required`) is not built.
 - **Databricks schedules do not recheck access at firing**; they run as the job's own
   `run_as` principal. Pause the schedule to stop it.

@@ -1,5 +1,6 @@
-"""CONTRACT-035 rule 6 of the decision: a follower's read gates may reuse an allowed decision
-for one second. A turn, a dispatch and any other read never do. The clock is fabricated."""
+"""CONTRACT-035 rule 6 of the decision: a follower's read gates and a turn's own gates may reuse
+an allowed decision for one second. A dispatch and any other read never do. The clock is
+fabricated."""
 
 from __future__ import annotations
 
@@ -17,8 +18,9 @@ from typing import Any, cast
 import pytest
 from batten.entitlements import EntitlementRow
 from batten.tether import AgentRequest, AgentRuntime, HostAuthenticator, mount_api
-from batten.tether._follow import reuse_for, streaming
-from entitled import ADA
+from batten.tether._follow import Reuse, stream_for, streaming
+from batten.tether._session import _within
+from entitled import ADA, row
 from starlette.routing import Mount, Router
 from test_session_entitlements import AGENT, GATE, REFUSAL, A, World, change
 from tether.client import Change, ExecutionDenied, ProvidedStorage, SessionPatch
@@ -192,22 +194,153 @@ async def test_dispatch_sees_a_revoked_row_at_once_beside_a_follower(
     assert world.changed == []
 
 
-async def test_a_turns_own_gate_sees_a_revoked_row_at_once_beside_a_follower(
-    clock: Clock,
+async def test_a_turn_asks_once_a_second_for_each_held_resource(clock: Clock) -> None:
+    held = {"item": ("one", "sibling")}
+    counts: list[tuple[int, list[object]]] = []
+    for script in ([], [change("one"), change("one"), change("one")]):
+        world = Reading(*script)
+        async with world.stored() as (runtime, _):
+            session = await runtime.start_session(ADA, AGENT, held)
+            world.hook.clear()
+            world.app.resolved.clear()
+            turn = await runtime.client(ADA).send(session, "hello")
+            while len(world.model.requests) <= len(script):
+                await asyncio.sleep(0)  # ask no gate from outside the turn
+            gates = [r for r in world.hook if r.action != "dispatch"]
+            counts.append((len(gates), [id for _, id in world.app.resolved]))
+            assert (await turn.result()).stop_reason == "final"
+    (few, quiet), (many, busy) = counts
+    assert few > 2 and many > few + 6
+    assert quiet == ["one", "sibling"]  # one call for each, however many gates asked
+    # Each dispatch asks for both again, then for its record, and so does `Host.invoke`.
+    assert busy == ["one", "sibling", *["one", "sibling", "one", "one"] * 3]
+
+
+@pytest.mark.parametrize(("later", "steps"), [(0.99, 2), (1.0, 1)])
+async def test_a_turn_is_refused_at_its_first_gate_a_second_after_a_revocation(
+    clock: Clock, later: float, steps: int
 ) -> None:
+    """The clock moves only here, so the row goes as long after the turn's answer as it can."""
     world = Reading(change("one"))
 
     def revoke(request: AgentRequest) -> bool:
-        if request.action == "call_tool":
+        if request.action == "dispatch":
             world.revoke()
+            clock.now += later
         return True
 
     world.on_hook = revoke
-    async with followed_turn(world) as (turn, _):
+    async with world.stored() as (runtime, _):
+        session = await runtime.start_session(ADA, AGENT, A)
+        await runtime.client(ADA).send(session, "hello")
+        async with asyncio.timeout(5):  # nothing but the turn asks a gate meanwhile
+            while len(world.model.requests) < 2 and not world.refusals(GATE):
+                await asyncio.sleep(0)
+        assert len(world.model.requests) == steps
         with pytest.raises(ExecutionDenied, match="policy_denied"):
-            await turn.result()
+            await runtime.client(ADA).send(session, "again")  # a new turn starts empty
     assert world.refusals(GATE)[0].startswith("not_entitled gate=")
-    assert world.changed == [] and len(world.model.requests) == 1
+
+
+async def test_a_turn_does_not_reuse_what_a_follower_beside_it_was_allowed(
+    clock: Clock,
+) -> None:
+    """The turn asked at 100 s and the follower at 100.5 s. The row is gone at 101 s."""
+    world = Reading(change("one"))
+    dispatched, go_on = asyncio.Event(), asyncio.Event()
+
+    async def pause(request: AgentRequest) -> bool:
+        if request.action == "dispatch":
+            dispatched.set()
+            await go_on.wait()
+        return True
+
+    world.authorize = pause
+    async with world.stored() as (runtime, _), asyncio.timeout(5):
+        session = await runtime.start_session(ADA, AGENT, A)
+        client = runtime.client(ADA)
+        await client.send(session, "hello")
+        await dispatched.wait()
+        clock.now += 0.5
+        stream = client.follow(session_id=session, since=0)
+        await anext(stream)
+        world.revoke()
+        clock.now += 0.5
+        go_on.set()
+        while not world.refusals(GATE):  # nothing but the turn asks a gate meanwhile
+            await asyncio.sleep(0)
+        assert len(world.model.requests) == 1
+        await anext(stream)  # the follower's own answer is half a second old
+
+
+async def test_an_answer_is_as_old_as_its_question(clock: Clock) -> None:
+    """Reading the rows takes half a second, and that half counts."""
+
+    class Slow(Reading):
+        async def read(
+            self, subjects: Collection[str], ids: Collection[str]
+        ) -> Sequence[EntitlementRow]:
+            found = await super().read(subjects, ids)
+            clock.now += 0.5
+            return found
+
+    world = Slow()
+    async with world.stored() as (runtime, _):
+        session = await runtime.start_session(ADA, AGENT, A)
+        client, counts = runtime.client(ADA), list[int]()
+        world.reads = 0
+        with _within(session, Reuse()):
+            for later in (0, 0.25, 0.25):  # 0, 0.75 and 1 s after the question
+                clock.now += later
+                await client.get(session)
+                counts.append(world.reads)
+    assert counts == [1, 1, 2]
+
+
+async def test_a_turn_asks_again_after_a_refusal_and_for_any_other_session(
+    clock: Clock,
+) -> None:
+    world = Reading()
+    async with world.stored() as (runtime, _):
+        first = await runtime.start_session(ADA, AGENT, A)
+        second = await runtime.start_session(ADA, AGENT, A)
+        client = runtime.client(ADA)
+
+        async def reads(session: str) -> int:
+            before = world.reads
+            await client.get(session)
+            return world.reads - before
+
+        for stop in (world.revoke, world.fail):
+            with _within(first, Reuse()):
+                stop()
+                for _ in range(2):
+                    with pytest.raises(ExecutionDenied):
+                        await client.get(first)
+                world.restore()
+                assert await reads(first) == 1  # the refusals were not kept
+                assert await reads(first) == 0
+                assert await reads(second) > 0
+                assert await reads(second) > 0
+
+
+async def test_every_dispatch_asks_about_the_record_it_names(clock: Clock) -> None:
+    world = Reading(change("one"), change("one"))
+
+    def exclude(request: AgentRequest) -> bool:
+        if request.action == "dispatch":
+            world.app.rows.append(row("ada", "item", "one", "deny", action="change"))
+        return True
+
+    world.on_hook = exclude
+    async with world.stored() as (runtime, _):
+        session = await runtime.start_session(ADA, AGENT, A)
+        turn = await runtime.client(ADA).send(session, "hello")
+        assert (await turn.result()).stop_reason == "final"
+    # The first call is refused by the host's own check, the second already at dispatch.
+    assert world.refusals(REFUSAL) == ["excluded tool=change"]
+    assert [id for _, id in world.app.resolved] == ["one"] * 3
+    assert world.changed == []
 
 
 class Wire:
@@ -297,7 +430,7 @@ async def test_only_the_event_route_is_a_stream(
     gate = cast(Any, SimpleNamespace(action="read_session"))
 
     async def tether(*_: Any) -> None:
-        found.append(reuse_for(gate) is not None)
+        found.append(stream_for(gate) is not None)
 
     monkeypatch.setattr("batten.tether._api.create_api", lambda **_: tether)
     runtime = cast(AgentRuntime, SimpleNamespace(clients=None))
