@@ -1,9 +1,6 @@
-"""What a request lends to the turn it starts.
-
-Tether answers the request that starts a turn at once and runs the turn behind it, in a copy of
-that request's context. Something the host holds only for the request, such as the signed-in
-person's token, would be gone before the first model call, so the host lends it until the turn
-ends."""
+"""What a request lends to the turn it starts; Tether runs the turn in a copy of the
+request's context.
+"""
 
 from __future__ import annotations
 
@@ -18,15 +15,9 @@ from tether.client import Actor, Answer, ClientProtocol, ClientProvider, TurnHan
 LOG = logging.getLogger("batten.tether")
 
 Lend = Callable[[], AbstractContextManager[Callable[[], None]]]
-"""Entered as a request starts a turn and left once it has started, so what it sets in the
-context reaches the turn and nothing else of the request. What it yields is called when the
-turn has ended or did not start."""
 
 
 class LendingClient:
-    """A Tether client whose `send`, `confirm` and `resume` lend for the turn they start.
-    Everything else is the client's own."""
-
     def __init__(
         self, client: ClientProtocol, lend: Lend, watching: set[asyncio.Task[None]]
     ) -> None:
@@ -66,7 +57,7 @@ class LendingClient:
 async def _until_ended(handle: TurnHandle, give_back: Callable[[], None]) -> None:
     try:
         await handle.result()
-    except Exception as error:  # the turn's own record says how it ended
+    except Exception as error:
         LOG.info("turn ended without a result: %s", type(error).__name__)
     finally:
         give_back()

@@ -1,10 +1,4 @@
-"""Tether's one policy decision point, composed by batten (CONTRACT-033, ADR-022).
-
-The first refusal wins: the request carries no host actor; the host no longer admits the person;
-the ledger refuses; the person no longer holds a resource the session is about, when the host declares entitlements (CONTRACT-035);
-the application's `authorize` hook refuses or raises. Tether's allow-all default is never
-installed.
-"""
+"""Tether's one policy decision point, composed by batten (CONTRACT-033, ADR-022)."""
 
 from __future__ import annotations
 
@@ -26,24 +20,13 @@ from ._session import HeldScopes, reuse_for, session_of
 Guard = Callable[[str], Awaitable[bool]]
 Admitted = Callable[[HostActor], Awaitable[bool]]
 NOT_ADMITTED = "person_not_admitted"
-"""The reason in the audit record. Tether and the person are told `policy_denied`."""
-# Writes a refused gate's frame: actor, resource, session, status, the refused resource.
 RefusalFrame = Callable[[HostActor, str, str | None, str, AuditFacts], Awaitable[None]]
 
 
 @dataclass(frozen=True)
 class AgentRequest(Asked):
-    """What the application's hook sees: the host actor, Tether's action and resource, the
-    session and its held scope, and for a tool dispatch (`action == "dispatch"`) the agent,
-    the operation and the validated arguments, so a record-level rule can read the record as
-    the actor and compare it with the scope on every call (SD-010 section 4).
-
-    `session_id` is None only where no session exists yet or the person's own list is read
-    (the resource is `owner:<subject>`). `held` is what `AgentRuntime.start_session` set, and
-    is empty for a session a client created.
-
-    `query` reads a record as `actor`, at every gate. A query that does not succeed makes
-    the decision a denial."""
+    """What the application's `authorize` hook sees; `query` reads a record as `actor`, and a
+    query that does not succeed makes the decision a denial (SD-010 section 4)."""
 
     actor: HostActor
     action: str
@@ -61,14 +44,7 @@ Authorize = Callable[[AgentRequest], Awaitable[bool]]
 
 
 class SessionActors:
-    """The host credential last seen for each session and subject on an allowed policy request.
-
-    Tether's provider hooks receive the session but not the actor; Tether asks the policy
-    `read_session` for the session (with the turn's actor) when a turn starts and when it
-    reads the session's messages before each model step, so the state facts and the role
-    check act as the turn's actor. Tether asks the policy before its own owner check, so the
-    map is keyed by subject too, and a hook reads only the session owner's entry: another
-    person asking about the session id cannot stand in for the owner. Bounded and in memory."""
+    """The host credential last seen per session and subject on an allowed policy request."""
 
     def __init__(self, capacity: int = 4096) -> None:
         self._seen: OrderedDict[tuple[str, str], HostCredential] = OrderedDict()
@@ -86,8 +62,7 @@ class SessionActors:
 
 
 class BattenPolicy:
-    """`tether.client.Policy` for a batten host. `AgentRuntime` composes it; without `scopes`
-    there is no held scope to read outside a turn, so a gate that needs one refuses."""
+    """`tether.client.Policy` for a batten host; `AgentRuntime` composes it."""
 
     def __init__(
         self,
@@ -125,7 +100,6 @@ class BattenPolicy:
         return await self._allowed(request, credential.actor)
 
     async def _allowed(self, request: AuthzRequest, actor: HostActor) -> Decision:
-        """A follower's stream writes its own rows: one as it opens, then one for each event."""
         stream = stream_for(request)
         if stream is None or not stream.following or self._followed is None:
             return Decision(allowed=True, reason="allowed")
@@ -138,8 +112,6 @@ class BattenPolicy:
         return Decision(allowed=True, reason=FOLLOWED)
 
     async def _standing(self, request: AuthzRequest, actor: HostActor) -> str | None:
-        """Whether the host still admits the person, asked at every gate, then the ledger. A
-        turn and a follower go on long after the request that the host's gate let in."""
         if not await self._admitted(actor):
             if self._refusal is not None:
                 await self._refusal(
@@ -153,12 +125,10 @@ class BattenPolicy:
         return None if await self._ledger(request) else "policy_denied"
 
     async def _resources(self, request: AuthzRequest, actor: HostActor) -> str | None:
-        """The entitlement check on the held scope, then the application's hook."""
         if self._entitlements is None and self._authorize is None:
             return None
         session_id, held = session_of(request), dict(request.held)
         if not held and session_id is not None:
-            # Tether sends the scope only while a turn runs.
             held = await self._scopes.of(session_id, request.actor)
         if self._entitlements is not None:
             refused = await self._entitlements.held(
@@ -185,8 +155,6 @@ class BattenPolicy:
         return None if allowed is True else "policy_denied"
 
     async def _ledger(self, request: AuthzRequest) -> bool:
-        """`call_model` needs `model/alias/<alias>`. The agent and tool grants are checked by
-        the batten provider, which knows the agent; Tether's request does not name it."""
         if request.action != "call_model":
             return True
         alias = request.resource.removeprefix("model:")

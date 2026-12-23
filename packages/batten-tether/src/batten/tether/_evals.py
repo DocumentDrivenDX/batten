@@ -1,11 +1,4 @@
-"""The agent evaluation runner (ADR-022 open question 1, SD-010 slice 5).
-
-A thin batten runner over Tether: each case is one turn in a new session of a running
-`AgentRuntime`, its model a replayed, fabricated Tether cassette (`tether.client.testing.
-replay_model`). A case that needs a live model is listed and skipped. The runner checks what
-the turn did (stop reason, tools offered, called and refused, reply text), never how a model
-words it.
-"""
+"""The agent evaluation runner over Tether (ADR-022 open question 1)."""
 
 from __future__ import annotations
 
@@ -40,12 +33,9 @@ EXPECT_KEYS = frozenset({
     "reply_not_contains",
 })
 NOT_RUN = frozenset({"denied", "invalid_arguments"})
-"""Tether's journal statuses for a call that was refused before the tool ran."""
 
 
 class EvalError(Exception):
-    """`invalid_case`; `detail` names the case line and key, never its text."""
-
     def __init__(self, detail: str) -> None:
         super().__init__("invalid_case")
         self.code, self.detail = "invalid_case", detail
@@ -54,11 +44,11 @@ class EvalError(Exception):
 @dataclass(frozen=True)
 class Expect:
     stop_reason: str = "final"
-    offered: tuple[str, ...] | None = None  # the tools of the turn's first model step
-    called: tuple[str, ...] = ()  # in order
+    offered: tuple[str, ...] | None = None
+    called: tuple[str, ...] = ()
     not_called: tuple[str, ...] = ()
     reply_contains: str | None = None
-    refused: Mapping[str, str] = field(default_factory=dict)  # tool: code
+    refused: Mapping[str, str] = field(default_factory=dict)
     reply_not_contains: tuple[str, ...] = ()
 
 
@@ -70,7 +60,7 @@ class EvalCase:
     agent: str | None = None
     setup: str | None = None
     model: Literal["replay", "live"] = "replay"
-    held: Mapping[str, tuple[str, ...]] | None = None  # ids by kind
+    held: Mapping[str, tuple[str, ...]] | None = None
 
 
 @dataclass(frozen=True)
@@ -153,7 +143,6 @@ def _case(line: str, number: int) -> EvalCase:
 
 
 def parse_cases(text: str) -> tuple[EvalCase, ...]:
-    """JSON Lines, one case per non-blank line; ids are unique."""
     cases = tuple(
         _case(line, number)
         for number, line in enumerate(text.splitlines(), 1)
@@ -165,8 +154,6 @@ def parse_cases(text: str) -> tuple[EvalCase, ...]:
 
 
 class RecordingPort:
-    """Wraps the cassette port and keeps each request, so the runner sees what was offered."""
-
     def __init__(self, inner: ModelPort) -> None:
         self.inner, self.provider = inner, inner.provider
         self.requests: list[ModelRequest] = []
@@ -179,13 +166,9 @@ class RecordingPort:
 async def _answers(
     client: ClientProtocol, session_id: str, result: TurnResult
 ) -> list[tuple[str, str | None]]:
-    """Each answered call of the session's only turn, in order: its tool, and the refusal code
-    the model was given, or None when the tool ran. Only Tether's journal says whether a tool
-    that returned an error had run."""
     not_run: set[tuple[object, object]] = set()
     start: int | None = 0
     while start is not None:
-        # A small page, so that the binding's own page limit allows it.
         page = await client.entries(session_id, start=start, limit=10)
         not_run |= {
             (e.facts.get("tool"), e.facts.get("reason"))
@@ -202,7 +185,7 @@ async def _answers(
             refused = (
                 (name, text) in not_run
                 if message.is_error
-                else text.partition(": ")[0] in REFUSALS  # `result_text`
+                else text.partition(": ")[0] in REFUSALS
             )
             answers.append((name, text if refused else None))
     return answers
@@ -227,7 +210,6 @@ def check(
     if set(called) & set(expect.not_called):
         failures.append("called a forbidden tool")
     for tool, code in expect.refused.items():
-        # Every call of the tool, so one that ran is never hidden by one that was refused.
         codes = [given for name, given in answers if name == tool]
         if not codes or codes != [code] * called.count(tool):
             failures.append(f"{tool} was not refused {code}")
@@ -246,7 +228,6 @@ def check(
 def _prepare(
     fixture: Callable[..., Awaitable[None]], session_id: str
 ) -> Awaitable[None]:
-    """Call the fixture, with the session id as its required parameter if it has one."""
     for p in inspect.signature(fixture).parameters.values():
         if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
             if p.kind is p.KEYWORD_ONLY:
@@ -264,11 +245,6 @@ async def run_cases(
     roles: frozenset[str] = frozenset(),
     setup: Mapping[str, Callable[..., Awaitable[None]]] | None = None,
 ) -> tuple[EvalResult, ...]:
-    """Run each replay case in order (the cassette replays in the same order) and skip the
-    live ones. `setup` names the application's fixtures a case may ask for before its prompt is
-    sent: a fixture with a required parameter is given the id of the case's session, and one
-    without is called with nothing. A case that names `held` resources has its session started
-    by `AgentRuntime.start_session`, before its fixture runs."""
     results: list[EvalResult] = []
     fixtures = dict(setup or {})
     client = runtime.client(actor, roles=roles)

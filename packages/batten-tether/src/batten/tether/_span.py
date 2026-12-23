@@ -26,15 +26,7 @@ UNKNOWN = "attributes"
 
 @dataclass(frozen=True)
 class AgentCall(Asked):
-    """The frame that `Attributes` describes. It holds ids only, never an argument or text.
-
-    `operation` is the declared operation a tool call or its refusal names. `agent` and `turn`
-    are None when the frame's writer does not know them: a request about a session that Tether
-    checks outside a turn names neither, and a refusal or state change names no turn. The
-    session of a refused request is the one it asked for, which may be another person's.
-
-    `query` reads a record as `actor`, also after the request or the turn has ended. When a query
-    does not succeed, the attributes are omitted."""
+    """The frame that `Attributes` describes; ids only, never an argument or text."""
 
     actor: Actor
     agent: str | None
@@ -44,17 +36,11 @@ class AgentCall(Asked):
 
 
 Attributes = Callable[[AgentCall], Awaitable[Mapping[str, object]]]
-"""What a host adds to every frame of an agent and to the span of its model call, by slot name:
-which workflow or engagement the session belongs to. The host keeps that relation itself. It is
-asked once for each frame, and once for a model call."""
 
 
 async def described(
     attributes: Attributes | None, call: AgentCall | None, seconds: float
 ) -> AuditFacts:
-    """The call's facts. Attributes describe a call and never decide it: when they cannot be
-    read in time, or are not valid slots, the frame says `attributes` is omitted. The function
-    has a task of its own, so one that outlasts its cancellation holds nothing up."""
     if attributes is None or call is None:
         return call_facts((), {})
     asked = asyncio.create_task(_ask(attributes, call))
@@ -77,7 +63,6 @@ async def _ask(attributes: Attributes, call: AgentCall) -> dict[str, object]:
 
 
 def joined(facts: AuditFacts, known: AuditFacts | None) -> AuditFacts:
-    """`facts` with the slots the binding itself sets, which win."""
     if known is not None:
         facts.attributes = {**facts.attributes, **known.attributes}
         facts.omitted = (*facts.omitted, *known.omitted)
@@ -102,9 +87,6 @@ class Scoped(Protocol):
 
 
 class CallSpan:
-    """The span is held by a task of its own. A model call is an async generator: whoever
-    reads it may close it from another task, and a scope must be left where it was entered."""
-
     def __init__(
         self,
         observations: Capture,
@@ -124,7 +106,6 @@ class CallSpan:
             return outgoing_traceparent()
 
     async def open(self) -> None:
-        """A provider that keeps no spans opens none. One that fails to open refuses."""
         if not isinstance(self._observations, Scoped):
             return
         opened = asyncio.Event()
@@ -151,7 +132,6 @@ class CallSpan:
             await self._observations.capture(*self._call, status, False)
 
     async def finish(self, status: str) -> None:
-        """End the span and record how the call ended, which it does even when the span fails."""
         try:
             await self.close()
         finally:

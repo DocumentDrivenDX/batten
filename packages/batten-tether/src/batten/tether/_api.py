@@ -1,7 +1,4 @@
-"""Tether's web API mounted behind the host's gate (CONTRACT-033 HTTP).
-
-Batten does not rewrite Tether's routes. It supplies the `Authenticator`, which returns the
-actor the host's gate already resolved, and the host's exact origin."""
+"""Tether's web API mounted behind the host's gate (CONTRACT-033 HTTP)."""
 
 from __future__ import annotations
 
@@ -37,19 +34,11 @@ FAILED = (
     b"event: stream_failed\n"
     b'data: {"type":"stream_failed","reason":"audit_unavailable"}\n\n'
 )
-"""The last event of a stream that stopped because a row could not be written. Batten adds it, as
-Tether ends every stream in the same quiet way. It holds nothing of the session."""
 
 
 class HostAuthenticator:
-    """`tether_web_api.Authenticator` over the host's own request gate.
-
-    `resolve` is the host's session lookup (the signed-in session, after the gate's exact
-    `Origin` check on non-GET requests). `x-batten-actor` can only refuse: when sent, it must
-    name the resolved subject. `admitted`, when given, is asked as well each time: a host whose
-    `resolve` returns the actor stored when the request began uses it to learn that the person is
-    no longer admitted, so a stream that stays open ends at its next event or heartbeat. Its
-    refusal is 403 `denied`, as the host's gate answers, not 401: the person did sign in."""
+    """`tether_web_api.Authenticator` over the host's own request gate; a sent
+    `x-batten-actor` must name the resolved subject or the request is refused 409."""
 
     def __init__(
         self,
@@ -77,9 +66,6 @@ class HostAuthenticator:
 
 
 class _Recovering:
-    """The host's authenticator, which also finds the person's turns that a process left
-    behind when it died. Their leases have expired; marked interrupted, they can be resumed."""
-
     def __init__(
         self,
         inner: Authenticator,
@@ -98,7 +84,7 @@ class _Recovering:
             self._asked[actor.id] = now
             try:
                 await self._store.recover_owner(actor)
-            except Exception as error:  # the request itself meets the same store
+            except Exception as error:
                 LOG.warning("agent turns not recovered: %s", type(error).__name__)
         return actor
 
@@ -113,12 +99,6 @@ def mount_api(
     lend: Lend | None = None,
     store: PostgresResources | None = None,
 ) -> Mount:
-    """A route for the application's app: Tether's API at `<path><prefix>`, by default
-    `/apps/<slug>/api/agent` once the registry mounts the application. `lend` is entered
-    as a request starts a turn, and what it yields is called when the turn has ended.
-    With `store`, the PostgreSQL store the runtime keeps its sessions in, a turn whose process
-    died becomes `interrupted`, and can be resumed, once its lease has expired and its owner
-    uses the API again."""
     api = create_api(
         clients=runtime.clients if lend is None else lending(runtime.clients, lend),
         authenticator=authenticator
@@ -128,8 +108,6 @@ def mount_api(
     )
 
     async def served(scope: Scope, receive: Receive, send: Send) -> None:
-        # Tether's event route reads the session again for every event it sends.
-        # The whole path is compared, as another route's parameter may end the same way.
         events = f"{scope.get('root_path', '')}{prefix}/events"
         if scope["type"] == "http" and scope["path"] == events:
             await _follow(api, scope, receive, send)
@@ -140,8 +118,6 @@ def mount_api(
 
 
 async def _follow(api: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
-    """Tether asks its last gate for an event and then sends it, so the event's row is written
-    here, between the two."""
     with streaming() as stream:
 
         async def recorded(message: Message) -> None:
@@ -149,7 +125,7 @@ async def _follow(api: ASGIApp, scope: Scope, receive: Receive, send: Send) -> N
                 event = _event(message.get("body", b""))
                 if event is not None:
                     await stream.sent(*event)
-                elif stream.unrecorded:  # the opening row failed
+                elif stream.unrecorded:
                     raise ExecutionDenied(UNRECORDED)
             await send(message)
 
@@ -166,8 +142,6 @@ async def _follow(api: ASGIApp, scope: Scope, receive: Receive, send: Send) -> N
 
 
 def _event(body: bytes) -> tuple[str, str | None] | None:
-    """The name and session of the one event Tether puts in a part of the body. A heartbeat is
-    a comment, not an event: its gates are asked and it has no row."""
     if not body.startswith(b"event: "):
         return None
     lines = body.decode().split("\n")
