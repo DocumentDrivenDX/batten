@@ -194,8 +194,10 @@ async def test_only_the_local_host_signs_a_local_id() -> None:
     hosted.provider._factory = lambda: binding
     await hosted.provider.prepare()
     assert await run(hosted.provider) == {"error": {"code": "DENIED"}}
-    local = create_umf_provider(lambda: binding, Authority(True))
-    local.sign(lambda _actor: named, local=True)
+    with pytest.raises(RuntimeError, match="only the local host"):
+        hosted.provider.sign(lambda _actor: named)
+    local = create_umf_provider(lambda: binding, Authority(True), local=True)
+    local.sign(lambda _actor: named)
     await local.prepare()
     assert await run(local) == {"ok": True}
     assert binding.identities == [named]
@@ -207,15 +209,23 @@ async def test_only_the_local_host_signs_a_local_id() -> None:
 @pytest.mark.parametrize("subject", ["local:alex", "local:" + "A" * 32, "local:"])
 async def test_the_local_host_signs_only_a_minted_local_id(subject: str) -> None:
     binding = Binding()
-    provider = create_umf_provider(lambda: binding, Authority(True))
-    provider.sign(lambda _actor: IdentityStatement("person", subject), local=True)
+    provider = create_umf_provider(lambda: binding, Authority(True), local=True)
+    provider.sign(lambda _actor: IdentityStatement("person", subject))
     await provider.prepare()
     assert await run(provider) == {"error": {"code": "DENIED"}}
     assert binding.identities == []
 
 
-async def test_a_provider_that_serves_calls_is_not_told_to_sign() -> None:
-    provider = create_umf_provider(Binding, Authority(True))
+async def test_only_the_local_hosts_provider_is_told_to_sign_and_before_it_serves() -> (
+    None
+):
+    with pytest.raises(RuntimeError, match="only the local host"):
+        create_umf_provider(Binding, Authority(True)).sign(lambda _actor: None)
+    with pytest.raises(ValueError, match="by `sign`"):
+        create_umf_provider(
+            Binding, Authority(True), identify=lambda _actor: None, local=True
+        )
+    provider = create_umf_provider(Binding, Authority(True), local=True)
     await provider.prepare()
     with pytest.raises(RuntimeError, match="already serves"):
-        provider.sign(lambda _actor: None, local=True)
+        provider.sign(lambda _actor: None)

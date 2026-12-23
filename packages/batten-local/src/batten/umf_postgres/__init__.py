@@ -118,8 +118,10 @@ class UmfTableProvider:
     person. One that names nobody here, such as the application's batch actor, is refused.
 
     `identify` says who a call is for when the host signs it (a shared installation, SD-035
-    3.3); the signed subject is then added to the call's audit frames as `subject`. A host
-    that learns the installation's profile only when it opens gives it then, by `sign`."""
+    3.3); the signed subject is then added to the call's audit frames as `subject`. Only a
+    provider made with `local`, the local host's, signs a development identity's `local:` id;
+    it learns the installation's profile when it opens, and is given `identify` then, by
+    `sign`. Every other provider refuses `sign`."""
 
     def __init__(
         self,
@@ -127,19 +129,25 @@ class UmfTableProvider:
         authority: Identity,
         reserved: frozenset[str] = frozenset(),
         identify: Identify | None = None,
+        *,
+        local: bool = False,
     ):
+        if local and identify is not None:
+            raise ValueError("the local host's provider is given `identify` by `sign`")
         self._factory, self._authority = factory, authority
         self._reserved = reserved
         self._identify = identify
-        self._local = False
+        self._local = local
         self._native: NativeBinding | None = None
 
-    def sign(self, identify: Identify, *, local: bool = False) -> None:
-        """Sign every call from now on for whom `identify` names. `local` lets it name a
-        development identity's `local:` id (SD-035 3.8). Before the provider is prepared only."""
+    def sign(self, identify: Identify) -> None:
+        """On the local host's provider, sign every call from now on for whom `identify` names,
+        a development identity's `local:` id included (SD-035 3.8). Before it is prepared only."""
+        if not self._local:
+            raise RuntimeError("only the local host's provider is told to sign")
         if self._native is not None:
             raise RuntimeError("the provider already serves calls")
-        self._identify, self._local = identify, local
+        self._identify = identify
 
     async def prepare(self) -> None:
         if self._native is None:
@@ -200,8 +208,10 @@ def create_umf_provider(
     authority: Identity,
     reserved: frozenset[str] = frozenset(),
     identify: Identify | None = None,
+    *,
+    local: bool = False,
 ) -> UmfTableProvider:
-    return UmfTableProvider(factory, authority, reserved, identify)
+    return UmfTableProvider(factory, authority, reserved, identify, local=local)
 
 
 __all__ = [

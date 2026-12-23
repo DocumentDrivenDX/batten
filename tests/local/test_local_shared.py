@@ -23,6 +23,7 @@ from batten.contracts import ArtifactRef, Operation, OperationCall, OperationOut
 from batten.hosting.local import LocalApplication, LocalRuntime, LocalSettings
 from batten.tables import TablePort
 from batten.tables.execution import TableExecution
+from batten.umf_postgres.local import _local_shared
 from batten.umf_postgres.signing import LOCAL
 from shared_person_model import CONFIGURATION, model
 from shared_requests import SharedRequests, assets
@@ -282,3 +283,55 @@ async def test_a_per_person_directory_is_untouched_without_the_flag(
         await LocalRuntime(given, settings).initialize(shared=True)
     assert (data / "deployment.json").read_bytes() == before
     assert not (data / "identity-key").exists()
+
+
+async def test_a_first_admission_that_cannot_be_written_refuses_the_call(
+    data: Path,
+) -> None:
+    async for found in opened(data):
+        with psycopg.connect(found.server(), autocommit=True) as db:
+            db.execute("REVOKE INSERT ON batten_store.people_seen FROM PUBLIC")
+            db.execute(
+                "REVOKE INSERT ON batten_store.people_seen FROM batten_store_runtime"
+            )
+        refused = await found.add("ana", "a1")
+        assert refused.status == "denied", refused
+        seen = "SELECT count(*) FROM batten_store.people_seen"
+        assert rows(found.server(), seen) == [(0,)]
+        assert rows(found.server(), "SELECT count(*) FROM notebook_app.note") == [(0,)]
+
+
+@pytest.mark.parametrize("how", ["owner", "link"])
+async def test_a_key_file_of_another_user_or_behind_a_link_stops_the_start(
+    data: Path, how: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = data / "identity-key"
+    if how == "owner":
+        other = os.getuid() + 1
+        monkeypatch.setattr(_local_shared.os, "getuid", lambda: other)
+    else:
+        moved = data / "moved-key"
+        key.rename(moved)
+        key.symlink_to(moved)
+    local = runtime(data)
+    try:
+        with pytest.raises(ValueError, match="owner only"):
+            await local.open()
+    finally:
+        await local.aclose()
+
+
+async def test_a_host_login_that_can_read_the_key_table_stops_the_start(
+    data: Path,
+) -> None:
+    async for found in opened(data):
+        with psycopg.connect(found.server(), autocommit=True) as db:
+            db.execute(
+                "GRANT SELECT ON notebook_app.umf_identity_keys TO batten_tables_host"
+            )
+    local = runtime(data)
+    try:
+        with pytest.raises(ValueError, match="can reach the identity keys"):
+            await local.open()
+    finally:
+        await local.aclose()
