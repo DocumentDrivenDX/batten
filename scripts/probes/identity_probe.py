@@ -34,7 +34,6 @@ def deploy() -> str:
     user = json.loads(cli("current-user", "me", "-o", "json"))["userName"]
     path = f"/Workspace/Users/{user}/{APP}"
     with tempfile.TemporaryDirectory() as staged:
-        # Packaged as .template: the boundary check forbids os.environ in checked source.
         shutil.copy(SOURCE / "app.py.template", Path(staged) / "app.py")
         shutil.copy(SOURCE / "app.yaml", Path(staged) / "app.yaml")
         cli("sync", staged, path)

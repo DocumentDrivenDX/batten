@@ -85,7 +85,6 @@ def deploy(
     cli("apps", "create", "--json", spec)
     path = folder(app)
     with tempfile.TemporaryDirectory() as staged:
-        # Packaged as .template: the boundary check forbids os.environ in checked source.
         shutil.copy(SOURCE / "app.py.template", Path(staged) / "app.py")
         (Path(staged) / "app.yaml").write_text(
             app_yaml(sha256, fetch_url, egress, files, zip_md5, zip_size)

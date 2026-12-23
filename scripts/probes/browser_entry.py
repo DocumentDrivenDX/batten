@@ -213,7 +213,6 @@ def main() -> int:
     info("starts with its sandbox", f"{with_sandbox} {with_detail}")
     without, without_detail = start(binary, True)
     info("starts without its sandbox", f"{without} {without_detail}")
-    # A container that blocks the setuid sandbox needs --no-sandbox (ADR-019).
     if not result(
         "starts in at least one mode",
         with_sandbox or without,
