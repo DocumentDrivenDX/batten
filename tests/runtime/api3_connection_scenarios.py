@@ -1,5 +1,3 @@
-"""Pure scenario and observation data for the API3 selected-session workflow."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping

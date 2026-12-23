@@ -1,5 +1,3 @@
-"""Protocol fixture for the joined route mode in generated Host checks."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
@@ -22,7 +20,6 @@ from umf_access_generated_executor import (
 async def joined_route_observation(
     kind: Literal["person", "batch"],
 ) -> tuple[object, ...]:
-    """Exercise route pins, value frames and fixed refusals on one binding."""
     root = GeneratedJoinedReadRoot("root-key", "demo", "Task", "demo", "TaskNote")
     executor = cast(
         GeneratedExecutor,

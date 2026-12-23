@@ -1,5 +1,3 @@
-"""Declared batch commands without a database: the declaration, the answers and the gate."""
-
 import pytest
 from batten.capabilities import (
     BatchTablesBindingConfig,
@@ -128,8 +126,6 @@ async def test_a_write_that_is_not_confirmed_is_an_error_and_recorded(answer, co
 
 
 async def test_undeclared_and_wrong_kind_calls_are_refused_and_recorded():
-    """A hook that catches the error cannot hide the refusal, and text that is not a command
-    name never reaches the record."""
     port, capture = Port(written()), Capture()
     batch = tables(port, capture=capture)
     for refused in (

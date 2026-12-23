@@ -1,5 +1,3 @@
-"""Load a frozen fabricated generated artifact without a compiler dependency."""
-
 import json
 from collections.abc import Mapping
 from pathlib import Path

@@ -1,5 +1,3 @@
-"""Public invocation scopes preserve actor attribution and refuse stale authority."""
-
 from __future__ import annotations
 
 import asyncio

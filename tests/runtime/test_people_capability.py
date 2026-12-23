@@ -1,5 +1,3 @@
-"""`context.person`: who may ask, what the answers mean and what the audit says."""
-
 import json
 from datetime import UTC, datetime
 from pathlib import Path
