@@ -17,7 +17,7 @@ from tether.client import (
 )
 
 AHEAD = 64
-JOINED = 1_000  # Tether drops a follower's text event over 16 KiB of JSON
+JOINED = 1_000
 
 
 class _InOrder:
