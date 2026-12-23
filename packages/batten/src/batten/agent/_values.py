@@ -146,6 +146,11 @@ def _tool(item: object) -> ToolEntry:
     )
 
 
+def parse_tool_entry(item: object) -> ToolEntry:
+    """One tool entry (CONTRACT-032), for a surface that declares tools apart from an agent."""
+    return _tool(item)
+
+
 def _state(item: object) -> StateSpec:
     if not isinstance(item, Mapping) or not set(item) <= STATE_KEYS:
         raise _fail("states")

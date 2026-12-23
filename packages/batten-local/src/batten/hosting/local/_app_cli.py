@@ -337,7 +337,11 @@ async def _run(
     ):
         raise ValueError("explicit fixture actor and admitted operation required")
     provider = AppWorkerPostgres(
-        data, command, root / "worker.mjs", root / "application.umf.json"
+        data,
+        command,
+        root / "worker.mjs",
+        root / "application.umf.json",
+        allow_ungated_network=args.allow_ungated_network,
     )
     entitlements = worker_entitlements(
         extras.entitled.settings,

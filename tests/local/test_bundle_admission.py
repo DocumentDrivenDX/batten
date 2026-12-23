@@ -34,7 +34,9 @@ class Provider:
 
     admitted: list[str]
 
-    def __init__(self, data: Path, *_: object) -> None:
+    def __init__(
+        self, data: Path, *_: object, allow_ungated_network: bool = False
+    ) -> None:
         self.data = data
 
     async def initialize(self, *, ddl: tuple[str, ...]) -> None:

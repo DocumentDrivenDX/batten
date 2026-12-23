@@ -52,7 +52,7 @@ call from the browser.
   - the mapping of outcomes to tool results.
 - **Out of scope:**
   - which operations an agent may use (CONTRACT-033 declares them);
-  - MCP tools (a later record);
+  - MCP tools ([CONTRACT-039](CONTRACT-039-mcp-server.md));
   - selections: a tool always calls the operation's plain form with inputs and never sends a
     `Selection`, even when the operation also declares `Operation.selection_kinds`.
 - **Only metadata batten already has.** A batten `Operation` exposes `id`, `mutation` and
