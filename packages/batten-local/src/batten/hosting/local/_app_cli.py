@@ -235,7 +235,7 @@ def _listener(
     ingress = OperationIngress(host, 16_384, scoped=scoped)
 
     def actor() -> Actor:
-        found = identities.companion(companion.id, companion.operations)
+        found = identities.companion(companion.principal, companion.operations)
         if found is None:
             raise ValueError(f"companion {companion.id} has no local identity")
         return found
@@ -340,9 +340,9 @@ async def _run(
         extras.companions, getattr(args, "companion", None) or []
     )
     for companion in companions:
-        if companion.id not in people:
+        if companion.principal not in people:
             raise ValueError(
-                f"companion {companion.id} needs a fixture identity of the same id"
+                f"companion {companion.id} needs the fixture identity {companion.principal}"
             )
     provider = AppWorkerPostgres(
         data,

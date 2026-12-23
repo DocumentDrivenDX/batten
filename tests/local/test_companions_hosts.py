@@ -1,9 +1,8 @@
 """Companions (SD-023) on the local host and the standalone Databricks host: the same
-socket, as the fixture identity of the same id locally and as `companion:<id>` there."""
+socket and the same subject, `companion:<id>`: a fixture identity locally, a principal there."""
 
 from __future__ import annotations
 
-import argparse
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -13,6 +12,7 @@ import httpx2 as httpx
 import pytest
 import uvicorn
 from _stream import free_port
+from _ungated import cli_args
 from batten.asgi import LocalIdentities
 from batten.hosting.databricks import __main__ as standalone
 from batten.hosting.databricks import _deployment, _serving
@@ -53,18 +53,18 @@ def sockets() -> Generator[Path]:
 async def test_the_local_host_serves_a_companion_as_its_fixture_identity(
     tmp_path: Path, sockets: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """On the local host the companion is the fixture identity of the same id, as a service
+    """On the local host the companion is the fixture identity `companion:<id>`, as a service
     actor, with that identity's roles: listed and the worker's passes; listed but a member's
     is refused; a worker's action the release does not list for it never reaches the worker."""
     archive = _bundle(tmp_path, DECLARED)
     with archive.open("rb") as raw:
         artifact, command, _, extras, grants = _prepared(_archive_contents(raw))
     command.value["actors"] = [
-        {"id": "helper", "name": "Helper", "roles": ["worker"]},
+        {"id": "companion:helper", "name": "Helper", "roles": ["worker"]},
         {"id": "alex", "name": "A", "roles": ["member"]},
     ]
     worker = Worker()
-    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_: worker)
+    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_, **__: worker)
     found: dict[str, tuple[int, str]] = {}
 
     async def run(server: uvicorn.Server, listeners: list[CompanionListener]) -> None:
@@ -87,7 +87,7 @@ async def test_the_local_host_serves_a_companion_as_its_fixture_identity(
             listener.close()
 
     monkeypatch.setattr(_app_cli, "serve_alongside", run)
-    args = argparse.Namespace(
+    args = cli_args(
         port=free_port(),
         init=False,
         readmit=False,
@@ -108,7 +108,7 @@ async def test_the_local_host_serves_a_companion_as_its_fixture_identity(
         "bare": (403, "denied"),
     }
     assert [(op, actor.subject, actor.kind) for op, actor in worker.calls] == [
-        ("chores", "helper", "service")
+        ("chores", "companion:helper", "service")
     ]
 
 
@@ -118,9 +118,12 @@ async def test_the_local_host_needs_a_fixture_identity_for_its_companion(
     archive = _bundle(tmp_path, DECLARED)
     with archive.open("rb") as raw:
         artifact, command, _, extras, grants = _prepared(_archive_contents(raw))
-    command.value["actors"] = [{"id": "alex", "name": "A", "roles": ["member"]}]
-    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_: Worker())
-    args = argparse.Namespace(
+    command.value["actors"] = [
+        {"id": "alex", "name": "A", "roles": ["member"]},
+        {"id": "helper", "name": "Helper", "roles": ["worker"]},
+    ]
+    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_, **__: Worker())
+    args = cli_args(
         port=free_port(),
         init=False,
         readmit=False,
@@ -129,7 +132,7 @@ async def test_the_local_host_needs_a_fixture_identity_for_its_companion(
         profile=None,
         companion=[f"helper={sockets / 'helper.sock'}"],
     )
-    with pytest.raises(ValueError, match="needs a fixture identity"):
+    with pytest.raises(ValueError, match="needs the fixture identity companion:helper"):
         await _run(args, artifact, command, tmp_path, tmp_path, extras, {}, grants)
 
 
@@ -251,6 +254,39 @@ def test_the_standalone_host_serves_its_companion(
     assert token not in written
 
 
+def second_release(root: Path) -> Path:
+    found = root / "other"
+    found.mkdir()
+    return found
+
+
+def test_a_companion_is_not_answered_before_the_host_has_started(
+    tmp_path: Path, sockets: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive, directory, approval = _deployment_for(
+        tmp_path, DECLARED, _people(sockets / "helper.sock")
+    )
+    worker = Worker()
+    with _staged(tmp_path, monkeypatch, worker):
+        app = standalone.create_app(
+            load(directory, archive, approval),
+            "host=unused",
+            f"https://{HOST}",
+            tmp_path / "audit",
+        )
+    (listener,) = app.state.companions
+    listener.open().close()
+    token = listener.companion.token_file.read_text()
+    reply = TestClient(listener).post(
+        "/api/operations/chores",
+        json={"inputs": {}, "key": KEY},
+        headers={"authorization": f"Bearer {token}"},
+    )
+    listener.close()
+    assert (reply.status_code, reply.json()) == (503, {"status": "unavailable"})
+    assert worker.calls == []
+
+
 async def test_a_companion_beside_group_roles_is_admitted_for_its_start_only(
     tmp_path: Path, sockets: Path
 ) -> None:
@@ -274,6 +310,13 @@ async def test_a_companion_beside_group_roles_is_admitted_for_its_start_only(
     assert not await identities.check(first, "bare")
     entry = identities.effective_people["companion:helper"]
     assert (entry["roles"], entry["attributes"]) == (["worker"], {"groups": []})
+    unlisted = _deployment_for(
+        second_release(tmp_path),
+        {"companions": [{"id": "helper", "operations": ["roled"]}]},
+        people,
+    )
+    other = DatabricksIdentities(load(unlisted[1], unlisted[0], unlisted[2]), never)
+    assert not await other.check(other.companion_actor("helper"), "chores")
     second = identities.companion_actor("helper")
     assert not await identities.still_admitted(first)
     assert not await identities.check(first, "chores")

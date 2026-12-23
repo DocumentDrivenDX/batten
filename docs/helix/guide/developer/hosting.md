@@ -620,8 +620,10 @@ This is tested with a fake workspace and local PostgreSQL 18, and not run on a w
 ## Let an application's own server call its host
 
 An application with a server of its own beside its host, in another process or language, calls
-the host as a companion (SD-023). The release names the companion and the operations it may
-call, in `capabilities.json`:
+the host as a companion (SD-023). It is tested on one machine, and not run on a Databricks
+workspace. An App that runs both processes needs a launcher of its own; Batten has none yet.
+
+The release names the companion and the operations it may call, in `capabilities.json`:
 
 ```json
 {"companions": [{"id": "studio-server", "operations": ["snapshot", "register_app"]}]}
@@ -643,7 +645,8 @@ least one role. In the identities file that `prepare_databricks_app.py` takes:
 ```
 
 On the local host, `batten run app.bab --companion studio-server=/tmp/batten/studio-server.sock`
-binds it, and the companion acts as the fixture actor of the same id, with that actor's roles.
+binds it. The companion acts as the release's fixture actor `companion:studio-server`, with that
+actor's roles, and a release without that actor refuses start.
 
 At each start the host writes a new token to `<socket directory>/<id>.token`, mode `0600`, in a
 `0700` directory. The companion reads it and sends it on each call, reading it again after a
@@ -662,7 +665,7 @@ route. It refuses a missing or wrong token (`401 unauthenticated`), any `x-forwa
 don't pass (`403 denied`). Each refusal is audited with a reason class, never the token. A socket
 path must be absolute and at most 100 bytes. The companion reaches the hosted worker as
 `{"id": "companion:<id>", "key": "<id>", "email": "", "name": "<id>", "roles": [...]}`; with no
-email, name it in records rules by subject or role.
+email, name it in records rules by subject or role. The subject is the same on the local host.
 
 ## Access records an application writes while it runs
 

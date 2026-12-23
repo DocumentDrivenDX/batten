@@ -14,6 +14,8 @@ ddx:
       kind: informed_by
     - id: CONTRACT-015
       kind: informed_by
+    - id: CONTRACT-040
+      kind: informed_by
     - id: SD-012
       kind: informed_by
 ---
@@ -108,7 +110,10 @@ token, so governed data, files under the `person` authority, `caller` model alia
 `auth.person` egress all refuse it, as they refuse any service actor.
 
 The trust boundary is the container and its user, as it already is for the App's own service
-principal credentials. Code that can read the token file is the companion.
+principal credentials. Code that can read the token file is the companion. That includes a
+pinned executable on Linux, which can read the host user's files (CONTRACT-040, residual risk). No
+host builds an executables binding yet. One that does must keep the socket's directory out of the
+program's reach before it serves a companion.
 
 ### 3.3 What it may call
 
@@ -181,20 +186,24 @@ rate-limited, as `IngressDenials` does for the public route. The token never app
 3. A workspace run: a companion process in an App reads and writes through the socket, and a
    request from outside the App can't reach it.
 
-## 7. Open questions
+## 7. Questions for the owner, with a recommendation for each
 
-1. Should the operator be able to rotate a companion's token without a restart?
-2. Should a companion be able to read the receipts of its own earlier writes, for recovery after
-   a crash?
-3. Is one declared list of operations enough, or should a companion also be limited to reads
-   unless the operator allows writes?
+1. **Should the operator be able to rotate a companion's token without a restart?** Recommended:
+   no. A restart already rotates it, the token never leaves the container, and code that could
+   read the old one can read the new one.
+2. **Should a companion be able to read the receipts of its own earlier writes, for recovery
+   after a crash?** Recommended: not in these slices. A retry with the same key already returns
+   the receipt. A companion that has lost its keys needs its own design.
+3. **Is one declared list of operations enough, or should a companion also be limited to reads
+   unless the operator allows writes?** Recommended: the list is enough. The operator decides
+   writes already, through the roles it assigns.
 
 ## 8. As built
 
 - **Local host.** `batten run BUNDLE --companion ID=SOCKET` binds a companion. Its identity is the
-  fixture actor of the same id, with that actor's roles, because the local worker knows people
-  only as fixtures. Its subject is therefore `<id>`, not `companion:<id>`. A companion with no
-  fixture of its id refuses start.
+  release's fixture actor `companion:<id>`, with that actor's roles, because the local worker
+  knows callers only as fixtures. Its subject is the same on both hosts, so records rules,
+  receipts and audit rows match. A companion with no such fixture refuses start.
 - **Databricks host, standalone.** The environment's `companions` binds each companion, and its
   roles come from the `roles` assignments that name `companion:<id>`. A bound companion with no
   role refuses start. `prepare_databricks_app.py` copies `companions` from the identities file
