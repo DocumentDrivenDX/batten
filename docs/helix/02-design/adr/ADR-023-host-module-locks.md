@@ -8,6 +8,8 @@ ddx:
   links:
     - id: batten.prd
       kind: derived_from
+    - id: SD-037
+      kind: derived_from
     - id: ADR-003
       kind: informed_by
     - id: ADR-017
@@ -22,8 +24,8 @@ ddx:
 
 ## Problem
 
-The backend is Python only: one Python process, importing modules only from a set chosen
-at design time. Compiled extension modules (`umf-core`, `umf-weft`, `psycopg`) are part of
+The backend is Python only ([SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)):
+one Python process, importing modules only from a set chosen at design time. Compiled extension modules (`umf-core`, `umf-weft`, `psycopg`) are part of
 that set; spawned interpreters are not. Before this record the Databricks host compared
 the versions of about ten named distributions with the host descriptor. Transitive
 packages, hashes and anything else installed were unchecked, and an App's
@@ -45,8 +47,9 @@ packages, hashes and anything else installed were unchecked, and an App's
    --wheels DIR` adds the App's own wheels with their hashes.
 3. **The cohort is the lock.** The host descriptor pins the lock file's digest. At
    start the Databricks host compares every installed distribution with the lock for
-   its platform and refuses on any difference: one missing, one extra, or one at
-   another version.
+   its platform and refuses with `dependency_unapproved` on any difference: one
+   missing, one extra, or one at another version. Wheel file hashes are checked when the
+   install file is installed; at start the host compares names and versions.
 4. **Changing the lock is a decision.** `scripts/host_locks.py check` resolves each
    profile again from the packages' metadata, constrained to `uv.lock`, and fails when
    the result differs from the committed lock, when the install file differs from the
@@ -57,7 +60,8 @@ packages, hashes and anything else installed were unchecked, and an App's
    module waits for a lock change. The first set is `typing_extensions` alone.
 6. **Truss is not in a host lock.** `umf-truss` brings `mini-racer`, an embedded V8
    engine, and Truss's provisioning runs `bun`. Both are JavaScript runtimes, barred
-   from hosts. The `truss` extra stays for development; graph data
+   from hosts (SD-037 rule 3). A host with the `truss` extra installed is refused at
+   start, because Truss is not in its lock. The `truss` extra stays for development; graph data
    (`batten.data.graph/1`) and the Truss ontology backend do not run on a host until
    a provider without them exists.
 
@@ -76,5 +80,8 @@ packages, hashes and anything else installed were unchecked, and an App's
 - The whole-set check sees everything on the interpreter's path. An image that
   preinstalls other distributions must start the host from an environment made from
   the install file alone.
+- Batten's local package depends on `pgserver-pg18`, so the `databricks-apps` lock carries
+  it (and `psutil`, `fasteners`, `platformdirs`) although that host uses Lakebase. SD-037
+  leaves `pgserver` without a ruling.
 - The local host does not check the lock at start; it runs in development
   environments that carry test tools.

@@ -27,6 +27,15 @@ identifies the release and pins its contents. Separate deployment documents
 under CONTRACT-014 select the host and bind environment-specific identity,
 data, providers and policy to the release.
 
+**End state ([SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md)).**
+A bundle is a UMF document plus declarations, and the host interprets it in Python. The
+prepared worker (`prepared.json`, `worker.mjs`, the worker members of `batten.bundle/2`)
+and bundled hook modules (`hooks/<operation>.mjs`) are removed from this contract. No Node
+process runs on any host. Hooks are Python code the operator installs and the deployment
+names; a deployed host never takes hook code from a bundle. The sections marked
+transitional below describe code that still ships. They stay true until that code is
+removed, and nothing new is to be built on them.
+
 Local PostgreSQL is the first execution target. Its runner chooses a built-in
 local fixture profile and takes its port and data directory from the operator.
 Additional targets qualify preparation profiles and admit the same portable
@@ -142,6 +151,9 @@ and inputs. Unqualified operations refuse before opening PostgreSQL.
 
 ### Bundled application worker
 
+**Transitional.** SD-037 removes the prepared worker. This section describes the code
+until it is removed.
+
 An application archive may use the separate `batten.bundle/2` manifest. Its
 portable application member retains its original bytes and digest. The
 manifest adds a digest-pinned `prepared.json` and `worker.mjs`. The local
@@ -204,9 +216,14 @@ or re-admit a database-managed store. The current Batten also refuses the
 older bundle after a schema upgrade. To return to the earlier schema, restore
 a pre-upgrade backup.
 
-Bundled worker execution is limited to this explicitly trusted local profile.
+Bundled worker execution is limited to this explicitly trusted local profile and, as
+transitional code under SD-037, the Databricks host's prepared worker.
 
 ### Hooks and capabilities in a bundled app
+
+**Transitional.** SD-037 removes bundled hook modules and withdraws SD-007. This section
+describes the local host's code until it is removed. Bundled `.mjs` hooks run on the
+local host and will not be admitted anywhere else.
 
 A prepared inventory may also carry TypeScript hook modules (SD-007), one per
 operation as `hooks/<operation>.mjs`, and `capabilities.json`, the capability
@@ -230,9 +247,10 @@ refuses start.
 
 `capabilities.json` may also hold `audit`, the attribute slots of each action (CONTRACT-001).
 It may also hold `entitlements` and `resources`, who may act on which record (CONTRACT-035). None
-of these is a capability or needs a binding. A deployed Databricks host refuses a release that
-carries hooks or capability settings, but it admits one whose `capabilities.json` holds only
-these.
+of these is a capability or needs a binding. A deployed Databricks host never takes hook code
+from a bundle: it refuses a release that carries hook modules or capability settings, and admits
+one whose `capabilities.json` holds only these. It runs the operator's Python hooks, which the
+deployment descriptor names by operation.
 
 Everything that can refuse the release (storage names, profile, hooks, composition) runs
 before the store is admitted to it: a refused release preserves the admitted digest,
@@ -246,6 +264,8 @@ A deployment host that does not admit bundled hooks or capability settings refus
 release that carries them.
 
 ### Request size in a bundled app
+
+**Transitional** where it describes hook messages and the worker's message.
 
 Three bounds lie on the path of a call, and the operator sets the first:
 

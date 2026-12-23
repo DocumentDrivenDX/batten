@@ -65,6 +65,16 @@ def test_a_shared_installation_needs_the_stores_that_record_admissions(
     assert deployment.data.shared
 
 
+def test_a_shared_installation_takes_the_stores_binding_with_no_other_capability(
+    tmp_path: Path,
+) -> None:
+    lean = {"stores": STORES["stores"]}
+    deployment = table_deployment(tmp_path / "shared", SHARED, stores=lean)[0]
+    assert deployment.stores is not None and not deployment.composed
+    with pytest.raises(ValueError, match="exactly the declared bindings"):
+        table_deployment(tmp_path / "per-person", stores=lean)
+
+
 def test_the_key_and_the_field_go_together_and_the_key_is_never_shown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -120,13 +120,16 @@ def check_cohort(cohort: object) -> None:
     found = _lock.differences(_lock.load(LOCK), installed())
     if found:
         raise ValueError(
-            f"installed distributions differ from the {LOCK} lock: " + ", ".join(found)
+            f"dependency_unapproved: installed distributions differ from the {LOCK} lock: "
+            + ", ".join(found)
         )
 
 
 def app_data(
     host: dict[str, Any], consumer: dict[str, str], env: dict[str, Any]
 ) -> tuple[str, DataBinding]:
+    if not isinstance(host["bindings"], list) or not host["bindings"]:
+        raise ValueError("exactly the declared bindings required")
     binding = object_fields(
         host["bindings"][0],
         "consumer requirement provider placement ownership resource settings",
@@ -336,15 +339,16 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     ):
         raise ValueError("unsupported Databricks host profile")
     count = 1 + len(jobs_extras)
+    resource, data = app_data(host, consumer, env)
     _declared_bindings(
         host["bindings"],
         count,
         composed
+        or data.shared
         or "groupRoles" in env
         or "groupNames" in env
         or host["mode"] == EMBEDDED,
     )
-    resource, data = app_data(host, consumer, env)
     if "batch_tables" in extras and not data.tables:
         raise ValueError("batch_tables needs a deployment that serves UMF tables")
     renderer = {

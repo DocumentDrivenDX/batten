@@ -361,9 +361,8 @@ its refusal without a workspace.
 
 **A bundled application cannot call the port from its own code yet.** A bundle's hooks are
 TypeScript, they reach only the capabilities in the hook's table (`batten.nodehook`), and the bundled
-local host gives that table nothing for a directory. A release that declares one starts. Slice 5 adds
-the calls. Until then the port
-serves Python hooks. TypeScript hooks are not admitted on the Databricks host at all (SD-007).
+local host gives that table nothing for a directory. A release that declares one starts. No call is
+planned: SD-037 makes hooks Python and removes the TypeScript hook runtime. The port serves Python hooks.
 
 ## 8. The Databricks provider: what must be checked
 
@@ -745,7 +744,8 @@ Databricks does not offer assignments that cannot take effect.
    this record. Run on 2026-12-16, with parts not checked (section 8.1).
 4. **The Databricks provider**, only if slice 3 answers questions 1 to 6. Done when it passes the same
    suite against a fake written from slice 3, and then runs as an App with two people.
-5. **TypeScript hooks on the bundled local host.**
+5. **Withdrawn.** It planned directory calls for TypeScript hooks on the bundled local host. SD-037
+   makes hooks Python and removes that runtime.
 
 **Not covered:** creating, changing or removing people; creating groups or changing who is in them;
 account administration; admitting anyone to a host; deciding access; synchronising a directory;

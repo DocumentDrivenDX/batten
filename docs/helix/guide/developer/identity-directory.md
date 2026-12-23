@@ -87,7 +87,8 @@ whose values differ, as below.
 
 A prepared release declares `directory` in `capabilities.json`. `batten run` fills it from the fixture
 actors: `id`, `name`, `groups`, and `"directory": "all"` on an actor who may see everyone. The
-release starts, but its TypeScript hooks cannot call the port yet. Whether your authoring tool keeps
+release starts, but its TypeScript hooks cannot call the port, and will not: they are withdrawn
+(SD-037). Whether your authoring tool keeps
 the extra field on an actor is for you to check.
 
 ## Test with the in-memory provider

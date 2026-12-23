@@ -85,7 +85,8 @@ def test_the_host_refuses_an_installed_set_that_is_not_the_lock(
     )
     monkeypatch.setattr(_deployment, "installed", lambda: extra)
     with pytest.raises(
-        ValueError, match=r"databricks-apps lock: mini-racer 0\.14\.1 \(locked absent\)"
+        ValueError,
+        match=r"dependency_unapproved: .*databricks-apps lock: mini-racer 0\.14\.1 \(locked absent\)",
     ):
         _deployment.check_cohort(_deployment.installed_cohort())
     monkeypatch.setattr(_deployment, "installed", lambda: exact)
