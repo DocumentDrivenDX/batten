@@ -78,7 +78,7 @@ and do not share a declaration.
   interrupted turn, follow and replay (Tether CONTRACT-002 and CONTRACT-003). A Tether pin change
   that alters them is a version change here.
 - **Out of scope:**
-  - MCP tools;
+  - MCP tools ([CONTRACT-039](CONTRACT-039-mcp-server.md));
   - skills and context-scope registries (an application uses Tether provider hooks directly until
     a state needs them);
   - a live-model evaluation; the runner replays fabricated cassettes (below);

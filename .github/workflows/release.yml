@@ -92,6 +92,8 @@ jobs:
         run: python scripts/smoke_install.py dist
       - name: An agent turn on the Tether wheel without its postgres extra
         run: python scripts/smoke_tether.py dist
+      - name: The official MCP client calls a tool on the batten-mcp wheel
+        run: python scripts/smoke_mcp.py dist
 
   # One job per project, each under its own environment. PyPI allows only one
   # pending trusted publisher per owner/repo/workflow/environment tuple, so the
@@ -99,7 +101,7 @@ jobs:
   # fail-fast: false lets every batch upload what it can; skip-existing makes it
   # safe to re-run a leg whose files already reached PyPI, so re-running the
   # failed jobs after each registration batch completes the release. The
-  # github-release job below runs only when all seven legs succeeded.
+  # github-release job below runs only when all eight legs succeeded.
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: smoke
@@ -114,6 +116,7 @@ jobs:
           - novirhyza-batten-local
           - novirhyza-batten-d1
           - novirhyza-batten-tether
+          - novirhyza-batten-mcp
           - novirhyza-batten-lintel
           - novirhyza-batten-approval-desk
     environment:

@@ -20,7 +20,10 @@ from batten.contracts import (
     Operation,
     OperationCall,
     OperationOutcome,
+    audit_facts,
+    call_facts,
     correlated,
+    surfaced,
 )
 from batten.hosting.local import _otlp
 from batten.hosting.local._observations import LocalObservations
@@ -119,6 +122,36 @@ async def test_a_value_that_is_not_a_short_scalar_is_named_not_copied(
     for frame in frames(tmp_path / "audit.jsonl"):
         assert frame["attributes"] == {"workspace": "w"}
         assert frame["omitted"] == ["note"]
+
+
+async def test_a_frame_names_the_surface_and_client_it_came_through(
+    tmp_path: Path,
+) -> None:
+    with surfaced("mcp", "fabricated-client"):
+        await run(tmp_path, "alex", "read", {"workspace_id": "w-1"})
+    await run(tmp_path, "alex", "read", {"workspace_id": "w-1"})
+    first, second, plain, _ = frames(tmp_path / "audit.jsonl")
+    span, _ = frames(tmp_path / "spans.jsonl")
+    assert (first["via"], first["client"]) == (second["via"], second["client"])
+    assert (first["via"], first["client"]) == ("mcp", "fabricated-client")
+    assert "via" not in plain and "client" not in plain
+    assert span["attributes"]["batten.via"] == "mcp"
+
+
+@pytest.mark.parametrize("client", ["", "x" * 65, "a\nb", None])
+def test_a_client_name_that_is_not_short_printable_text_is_left_out(
+    client: str | None,
+) -> None:
+    with surfaced("mcp", client):
+        facts = call_facts((), {})
+    assert (facts.via, facts.client) == ("mcp", None)
+
+
+@pytest.mark.parametrize("via", ["", "MCP", "m cp", "x" * 17])
+def test_a_surface_name_is_checked(via: str) -> None:
+    with pytest.raises(ValueError), surfaced(via):
+        pass
+    assert audit_facts() is None
 
 
 @pytest.mark.parametrize(
