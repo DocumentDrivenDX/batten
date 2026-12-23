@@ -1,9 +1,3 @@
-"""A fabricated UMF model for the shared person role of `umf.signed-identity/0.1` (SD-035 3.9).
-
-One record, `Note`, guarded by `owner` rules only: every person reads and writes the notes whose
-`note_owner` is their signed subject, and the batch identity reads and writes them all. `add_note`
-takes `note_owner` as a parameter, which the host fills with the signed subject."""
-
 from __future__ import annotations
 
 from typing import Any
