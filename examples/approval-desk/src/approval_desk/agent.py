@@ -1,10 +1,4 @@
-"""The approval desk's assistant (SD-010 section 3): its declaration, its fact and its cases.
-
-It lists and reads requests, and offers `decide` only while a request awaits the signed-in
-reviewer; `decide` always asks the reviewer first. The declaration is plain settings and the
-fact reads only through the desk's own `list` operation, so this module imports no Tether;
-`batten.tether` serves it.
-"""
+"""The approval desk's assistant declaration, fact and evaluation cases."""
 
 from __future__ import annotations
 
@@ -87,8 +81,6 @@ SETTINGS: dict[str, object] = {"agents": [AGENT]}
 
 
 class FactContext(Protocol):
-    """The part of `batten.tether.FactContext` this fact uses."""
-
     @property
     def actor(self) -> Actor: ...
 
@@ -98,8 +90,6 @@ class FactContext(Protocol):
 
 
 async def awaiting_me(context: FactContext) -> bool:
-    """True when a request in state `pending`, owned by someone else, is visible to the
-    session's actor. It reads through `list` as that actor, so the desk's row policy holds."""
     outcome = await context.query("list")
     if outcome.status != "succeeded":
         raise RuntimeError(outcome.code or outcome.status)
@@ -119,11 +109,8 @@ FACTS = {"awaiting_me": awaiting_me}
 
 
 def evaluation_cases() -> str:
-    """The desk's JSON Lines evaluation cases (CONTRACT-033 `evals`)."""
     return files("approval_desk").joinpath(EVALS).read_text(encoding="utf-8")
 
 
 def evaluation_cassette() -> str:
-    """The fabricated Tether cassette the replay cases run on, recorded once by
-    `tests/agent/desk_evals.py` against fabricated desk data."""
     return files("approval_desk").joinpath(CASSETTE).read_text(encoding="utf-8")

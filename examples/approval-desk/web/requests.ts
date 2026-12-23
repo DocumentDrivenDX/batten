@@ -17,14 +17,14 @@ const detail = element<HTMLElement>('#detail');
 const refresh = element<HTMLButtonElement>('#refresh');
 const next = element<HTMLButtonElement>('#next');
 let actor: Actor | null = null;
-let last = ''; // The person shown last, to say when that changes.
+let last = '';
 let rows: Row[] = [];
 let start = 0;
 let cursor: string | null = null;
 let chosen = '';
 let loading = false;
-let known = false; // The list was answered.
-let epoch = 0; // Each question raises it. An answer to an older one is dropped.
+let known = false;
+let epoch = 0;
 
 const record = ({decidedBy, ...rest}: Row): RequestRecord => ({...rest, decided_by: decidedBy});
 
@@ -80,7 +80,6 @@ async function ask<T>(question: (actor: string) => Promise<T>, show: (answer: T)
   if (current === epoch) {loading = false; render();}
 }
 
-/** Without `follow`, a refusal is shown and not followed, so that entering never repeats itself. */
 async function load(after: string | null, follow = true): Promise<void> {
   loading = true; chosen = ''; describe('');
   if (follow) notice.hidden = true;
@@ -103,7 +102,6 @@ async function open(id: string): Promise<void> {
   }, true);
 }
 
-/** Drop every row, then show `confirmed`, or else whoever the session says is signed in. */
 async function enter(confirmed?: Actor | null): Promise<void> {
   const current = ++epoch;
   actor = null; loading = false; notice.hidden = true; clear(); render();

@@ -20,7 +20,6 @@ from batten.contracts import (
 from batten.tables import TablePort
 
 RECORD = ("approval", "Request")
-# 240-character titles at four UTF-8 bytes, plus one continuation, fit in 16384.
 PAGE_SIZE = 13
 OPERATIONS = {
     "list": "list_requests",
@@ -30,8 +29,6 @@ OPERATIONS = {
     "edit": "edit_request",
     "decide": "decide_request",
 }
-# The same declaration for every host: the local one takes it as it is, and the Databricks
-# preparation writes it into the bundle.
 QUERIES = {"list", "get", "locate"}
 DECLARED = tuple(
     Operation(
@@ -42,8 +39,6 @@ DECLARED = tuple(
     )
     for name in OPERATIONS
 )
-# Who may decide a request is data: rows of the `entitlements` record. The model seeds one,
-# which lets the reviewers decide every request.
 ENTITLEMENTS: dict[str, object] = {
     "kinds": [{"id": "request", "resolve": "locate"}],
     "actions": ["decide"],
@@ -83,7 +78,6 @@ def rows(value: object, subjects: Mapping[str, str]) -> list[dict[str, str]]:
 
 
 def graphql_call(call: OperationCall) -> bool:
-    """`{string: ...}` is the GraphQL transport, not every scoped call."""
     scope = call.scope
     return (
         scope is not None
@@ -93,7 +87,6 @@ def graphql_call(call: OperationCall) -> bool:
 
 
 def literal(value: object, graphql: bool) -> str:
-    """Plain strings are the HTTP contract. GraphQL may send `{string: ...}`."""
     if isinstance(value, str):
         return value
     if (
@@ -291,7 +284,6 @@ class ApprovalOperations:
 
 
 def located(found: list[dict[str, str]], invocation: str) -> OperationOutcome:
-    """The id of a request the caller can read, which the host asks for before `decide`."""
     if not found:
         return OperationOutcome("not_found", invocation, {}, "not_found")
     return OperationOutcome("succeeded", invocation, {"id": found[0]["id"]})

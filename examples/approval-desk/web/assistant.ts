@@ -21,7 +21,6 @@ let actor: Actor | null = null;
 let current: string | null = null;
 let events: EventSource | null = null;
 let waiting: Pending | null = null;
-// Provisional reply text per model attempt, assembled by offset; the newest attempt shows.
 const replies = new Map<string, string>();
 let attempt = '';
 
@@ -59,7 +58,6 @@ async function history(): Promise<Text[]> {
   return texts;
 }
 
-// What an approval will execute: the tool and its bound arguments, shown before the choice.
 function describe(asked: Pending): void {
   const shown = element('#pending-text');
   const args = asked.arguments;
@@ -98,7 +96,7 @@ function show(): void {
 function delta(value: Delta): void {
   const offset = Number(value.offset);
   const before = replies.get(value.attempt_id) ?? '';
-  // Offsets count code points, as Python does; a string's own slice counts UTF-16 units.
+  // Offsets count code points, as Python does; JS strings slice in UTF-16 units (https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/slice).
   replies.set(value.attempt_id, Array.from(before).slice(0, offset).join('') + value.text);
   attempt = value.attempt_id;
   document.dispatchEvent(new CustomEvent('assistant-delta', {detail: replies.get(attempt)}));
