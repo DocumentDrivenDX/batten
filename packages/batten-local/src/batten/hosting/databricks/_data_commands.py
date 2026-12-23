@@ -333,7 +333,7 @@ def key_command(data: DataBinding, args: argparse.Namespace) -> int:
             else:
                 done = retire_identity_key(db, args.remove_key)
         except psycopg.OperationalError:
-            raise  # the command's own handler says the database was lost
+            raise
         except psycopg.Error as error:
             raise ValueError(
                 f"key_change_refused (SQLSTATE {error.sqlstate})"

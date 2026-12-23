@@ -353,4 +353,4 @@ def test_a_per_person_install_takes_no_key(
         assert not key_file.exists()
 
 
-__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
+__all__ = ["lakebase_fake"]
