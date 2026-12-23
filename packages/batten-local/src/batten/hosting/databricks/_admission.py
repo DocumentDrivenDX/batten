@@ -9,18 +9,27 @@ from dataclasses import replace
 from typing import Any, Protocol
 
 from batten.asgi import IngressDenials
-from batten.contracts import Actor, AuditFacts, Observations, audit_facts, audited
-from batten.hosting.invited import Guest
+from batten.contracts import (
+    WORKSPACE_PERSON,
+    Actor,
+    AuditFacts,
+    Observations,
+    audit_facts,
+    audited,
+)
+from batten.hosting.invited import AUDIT_UNAVAILABLE, Guest
+from batten.hosting.invited import FirstAdmissions as FirstAdmissions
 from batten.hosting.invited import Guests as Guests
+from batten.hosting.invited import Seen as Seen
 
 from ._documents import GROUP_KEY, user_id
 from ._stores_binding import StoresPlan
 
 ADMITTED = "identity:admitted"
+NO_PERMANENT_ID = "no_permanent_id"
 NO_GROUP = "no_admitting_group"
 NOT_ADDED = "not_added"  # in an admitting group, with no role in the installed tables
 PIN_UNAVAILABLE = "pin_unavailable"
-AUDIT_UNAVAILABLE = "audit_unavailable"
 
 
 def check_admission(stores: StoresPlan | None, served: bool) -> None:
@@ -79,6 +88,39 @@ def guest(actor: Actor, roles: frozenset[str], until: float) -> Guest:
         },
         until,
     )
+
+
+class Doors(Protocol):
+    """The doors of a host's gate: its roster, whom a group admitted, and invitations."""
+
+    @property
+    def people(self) -> Mapping[str, Mapping[str, Any]]: ...
+    @property
+    def guests(self) -> Guests: ...
+    @property
+    def invited(self) -> Any: ...
+
+
+def permanent(doors: Doors, actor: Actor) -> tuple[str, str] | None:
+    """An admitted person's permanent id, and the door that admitted them: the workspace user
+    id of a roster or group person, the minted id of an invited one (SD-035 3.3)."""
+    entry = doors.people.get(actor.subject)
+    if entry is not None:
+        found = user_id(str(entry["id"]))
+        return (WORKSPACE_PERSON + found, "roster") if found.isdigit() else None
+    guest = doors.guests.entry(actor.subject)
+    if guest is not None:
+        return str(guest["key"]), "group"
+    held = None if doors.invited is None else doors.invited.held.entry(actor.subject)
+    return None if held is None else (str(held["key"]), "invitation")
+
+
+async def enter(first: FirstAdmissions, doors: Doors, actor: Actor) -> str | None:
+    """None once the admitted person's first admission is recorded, else the reason."""
+    found = permanent(doors, actor)
+    if found is None:
+        return NO_PERMANENT_ID
+    return await first.admit(actor, *found)
 
 
 class Door:

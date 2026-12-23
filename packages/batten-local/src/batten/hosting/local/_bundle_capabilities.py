@@ -106,11 +106,18 @@ class BundleCapabilities:
                 raise ValueError(f"read {name} has no hook module (hooks/{name}.mjs)")
 
     def write_hooks(
-        self, root: Path, *, allow_ungated_network: bool = False
+        self,
+        root: Path,
+        *,
+        allow_ungated_network: bool = False,
+        max_message_bytes: int = 1_048_576,
     ) -> dict[str, Hook]:
         """Write each admitted module under `root` and build its hook (digest re-checked).
 
-        A read's hook is built to answer it: no worker action and no writes."""
+        A read's hook is built to answer it: no worker action and no writes.
+
+        `max_message_bytes` bounds each protocol message, the `start` carrying the call
+        included."""
         if not self.hooks:
             return {}
         (root / "hooks").mkdir()
@@ -118,7 +125,12 @@ class BundleCapabilities:
         for operation, (content, sha256) in self.hooks.items():
             path = root / "hooks" / f"{operation}.mjs"
             path.write_bytes(content)
-            hook = node_hook(path, sha256, allow_ungated_network=allow_ungated_network)
+            hook = node_hook(
+                path,
+                sha256,
+                allow_ungated_network=allow_ungated_network,
+                max_message_bytes=max_message_bytes,
+            )
             built[operation] = read_hook(hook) if operation in self.reads else hook
         return built
 

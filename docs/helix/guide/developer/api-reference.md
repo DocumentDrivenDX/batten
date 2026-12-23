@@ -24,6 +24,15 @@ class Actor:
 ```
 
 
+### `add_attribute`
+
+*function.* Add one host-known attribute to the current call's facts, for the frames captured after it; nothing outside a call.
+
+```python
+def add_attribute(name: str, value: Attribute) -> None
+```
+
+
 ### `ArtifactRef`
 
 *frozen dataclass.* Identifies the application artifact a host serves: an `id` and its `digest`. `Host.admit` compares it for equality.
@@ -193,6 +202,15 @@ class Identity(Protocol):
 
 ```python
 INVITED_PERSON = 'invited:'
+```
+
+
+### `LOCAL_PERSON`
+
+*constant.* The prefix of the permanent id the local host mints for a development identity on a shared table installation, followed by 32 random hex digits, kept in the data directory. Only the local host signs it; a Databricks host refuses it (SD-035 3.8).
+
+```python
+LOCAL_PERSON = 'local:'
 ```
 
 

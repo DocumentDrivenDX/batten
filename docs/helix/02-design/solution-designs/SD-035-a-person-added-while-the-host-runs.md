@@ -102,7 +102,9 @@ only to the two stores and prints only the fingerprint.
 2. The provider opens a UMF session under UMF's shared policy, which names the person role and the batch
    role and no people.
 3. Inside the transaction UMF reads the connection's facts and the host signs a statement: kind `person`,
-   the subject, the declared roles, and only the groups the release's entitlements or rules name.
+   the subject and the declared roles. It signs no groups until group rules exist (slice 7): no rule can
+   read them before then, and a host refuses to serve a shared installation that maps any group to a
+   role, so a release that brings group rules cannot be served until signing groups is revisited.
 4. UMF checks the value before the operation and at the end. Row rules verify it and treat anything else
    as no access.
 5. Batch work signs kind `batch`. A person's value never satisfies a batch rule.
@@ -117,10 +119,13 @@ can be written for a person before their first visit.
 
 ### 3.4 First admission
 
-The host keeps one row per subject in the identity store (`batten_identity.people_seen`: subject, first
-admission time, the admitting path). On a call from a subject with no row it writes a required audit row
-`identity:first_admission` with the subject and the path, then the row. If either write fails, the call is
-refused with the uniform refusal. The row is not a grant: removing it changes nothing but the next audit.
+The host keeps one row per subject in the identity store: the table `people_seen` of the stores
+binding's `identity` component (subject, first admission time, the admitting path), beside the login pins
+and the invitations, not a schema of its own. At the gate, on every door (roster, group, invitation), a
+call from a subject with no row writes the row and a required audit row `identity:first_admission` with
+the subject and the path, in one transaction. If either write fails, neither is kept and the call is
+refused with the uniform refusal (`audit_unavailable`); a later call tries again. A repeat call writes
+nothing. The row is not a grant: removing it changes nothing but the next audit.
 
 ### 3.5 Removal
 
@@ -136,8 +141,10 @@ A value lives one transaction, so an open transaction keeps its access until it 
 
 ### 3.6 Saved results and receipts
 
-UMF stores each saved result under the signed kind and subject. Batten's receipts and audit frames carry
-the same subject. A retry after the person's groups changed is refused, as today.
+UMF stores each saved result under the signed kind and subject. An audit frame's `actor` stays the
+subject the gate admitted, as on every host; each frame of a table call on a shared installation also
+carries the signed subject as the attribute `subject` (CONTRACT-001). A retry after the person's groups
+changed is refused, as today.
 
 ### 3.7 The Databricks host
 
@@ -150,6 +157,18 @@ SD-033 3.1 checks it, and must also be unable to read the key.
 On a shared installation the tables no longer limit who the local host can serve. A person its gate admits
 after `init`, by a new development identity or later by invitation, reads and writes on their first call,
 with no new data directory and no change to the tables.
+
+`init --shared` (`LocalRuntime.initialize(shared=True)`) installs the tables on the shared profile with
+no people, a host login that may act as the person and batch roles only, and a new key, written to the
+key table and to `identity-key` in the data directory, readable by its owner only; the host refuses to
+start if the file's permissions are wider. Without the flag nothing changes, and an existing data
+directory is never adopted. A development identity has no platform id, so the host mints one,
+`local:<32 hex>` (`batten.contracts.LOCAL_PERSON`), the first time it opens with that identity, and keeps
+it in `deployment.json`: stable for the data directory, never a name that could pass to somebody else.
+Only the local host signs a `local:` id; a Databricks host refuses one. An invited person signs as their
+`invited:` id, as on Databricks. The data directory's stores schema holds `audit` and `identity` even
+without invitations, and the first admission is committed there with its audit frame in one
+transaction, as in 3.4.
 
 ### 3.9 What it does not cover
 

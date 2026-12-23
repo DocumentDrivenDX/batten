@@ -57,6 +57,16 @@ def audited(facts: AuditFacts) -> Generator[None]:
         _FACTS.reset(token)
 
 
+def add_attribute(name: str, value: Attribute) -> None:
+    """Add one host-known attribute to the current call's facts, for the frames captured
+    after it; outside a call it does nothing. It replaces a declared slot of the same name."""
+    if _SLOT.fullmatch(name) is None:
+        raise ValueError("invalid audit attribute name")
+    facts = _FACTS.get()
+    if facts is not None:
+        facts.attributes = {**facts.attributes, name: value}
+
+
 @contextmanager
 def surfaced(via: str, client: str | None = None) -> Generator[None]:
     """Mark every call made inside as having come through `via`. A `client` that is not 1 to

@@ -10,20 +10,20 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 export class InvitedHost {
   private process: ChildProcess | null = null;
-  constructor(readonly url: string, private readonly port: number, private readonly workspace: string) {}
-  static async create(): Promise<InvitedHost> {
+  constructor(readonly url: string, private readonly port: number, private readonly workspace: string, private readonly script: string) {}
+  static async create(script = 'invited_host.py'): Promise<InvitedHost> {
     const listener = createServer();
     await new Promise<void>(done => listener.listen(0, '127.0.0.1', done));
     const address = listener.address();
     if (!address || typeof address === 'string') throw new Error('missing allocated port');
     await new Promise<void>(done => listener.close(() => done()));
-    const host = new InvitedHost(`http://127.0.0.1:${address.port}`, address.port, mkdtempSync(join(tmpdir(), 'batten-invited-')));
+    const host = new InvitedHost(`http://127.0.0.1:${address.port}`, address.port, mkdtempSync(join(tmpdir(), 'batten-invited-')), script);
     await host.start();
     return host;
   }
   async start(): Promise<void> {
-    const paths = ['packages/batten-storage/src', 'packages/batten/src', 'packages/batten-local/src', 'tests/invited'];
-    const child = spawn(join(root, '.venv/bin/python'), [join(root, 'tests/apps/invited_host.py'), join(this.workspace, 'data'), String(this.port)], {
+    const paths = ['packages/batten-storage/src', 'packages/batten/src', 'packages/batten-local/src', 'tests/invited', 'tests/lakebase'];
+    const child = spawn(join(root, '.venv/bin/python'), [join(root, 'tests/apps', this.script), join(this.workspace, 'data'), String(this.port)], {
       cwd: this.workspace, stdio: ['ignore', 'pipe', 'pipe'],
       env: {PYTHONPATH: paths.map(path => join(root, path)).join(':')},
     });

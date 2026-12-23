@@ -249,6 +249,7 @@
         "batten.umf_postgres.hosted",
         "batten.umf_postgres.entitlement_rows",
         "batten.umf_postgres.hosted_tables",
+        "batten.umf_postgres.signing",
         "batten.umf_postgres.local.provision",
         "batten.umf_postgres.local.tables"
       ],

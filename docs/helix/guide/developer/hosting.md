@@ -68,6 +68,16 @@ if the scratch server is still running, then remove that temporary directory.
 Use the scratch path here. Your application data is in the separate `--data`
 directory.
 
+### Take larger requests in a bundled app
+
+A bundled app takes operation request bodies up to 16 KiB. To take more, start it with
+`batten run BUNDLE --max-request-bytes BYTES`, up to 1048576. The release cannot raise
+the bound itself. Hooks get a message bound to match (four times the request bound, at
+least 1 MiB). The worker still takes at most 64 KiB of operation and inputs, because the
+rest of its message is the snapshot; a larger call is refused as `invalid`
+(`inputs_too_large`) unless a hook proceeds with smaller inputs. Send a large structure
+as one JSON string. See CONTRACT-015.
+
 ### Keep agent sessions
 
 Name a schema in `LocalApplication(agent_schema="batten_agent")` and install the `tether` extra of
@@ -811,6 +821,89 @@ another machine than the install.
 - **No seed sets.** Both commands refuse a model that declares one, and name it. The installed model
   must be the release's, so release it with `"seedSets": []`.
 - **Keep the files.** Keep the release's model and `migration.json`. The next upgrade is built from them.
+
+### Install on the shared person role
+
+A table installation is either per-person, as above, or shared (SD-035): one database role for every
+person, and the host signs each call with who it is for. Nothing converts one into the other. The
+Databricks host and the local host serve a shared installation (below).
+
+- **Configuration.** Add `"identityProfile": "umf.signed-identity/0.1"` and `"identityHostLogin"`, the
+  runtime login, the one `--login` names. `groupRoles` is `{}`: the first shared release of UMF refuses
+  group rules and `currentPrincipal`, so the model uses `owner`, `allow`, `deny`, `via` and `related`
+  rules. Name no `identityBatchLogin`: the runtime login does batch work too. On Lakebase, also put
+  `databricks_superuser` in `identityKeyReaders`; its members can read the key, and so sign as anyone.
+- **`roles.json`** is `{"people": {}, "memberships": {}}`. Nobody gets a role of their own.
+- **The key.** Add `--identity-key-file PATH`, a file only its owner can read, for a local host, or
+  `--identity-key-secret SCOPE/KEY`, a Databricks secret written with your workspace sign-in. The install
+  generates a signing key and writes it to the installation's key table and to that store, before the
+  commit; if either write fails, nothing is installed. The key is never printed. The command prints the
+  head and `identityKey`, with the key's id and a fingerprint (a SHA-256 of the key under a fixed label).
+- **What it grants.** The runtime login may act as the person role and the batch role, with `SET` and
+  nothing else. UMF then checks that it, the person role and the batch role cannot read the key.
+- **It refuses** `shared_profile` (people named, `--login` is not `identityHostLogin`, an
+  `identityBatchLogin`, or no key store), `identity-key-logged` (the session's logging settings could
+  record the key; turn statement, duration and sampled logging with parameters off for the provisioning
+  identity), `identity-login-invalid`, `identity-key-exposed` and `identity_key_store_failed`.
+- **`--add-person`** refuses with `shared_profile`.
+- **Change the key** in two commands, as the provisioning identity:
+
+  ```sh
+  batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE --add-key --identity-key-file PATH
+  batten-databricks tables-migrate BUNDLE DEPLOYMENT --login ROLE --remove-key OLD_KEY_ID
+  ```
+
+  `--add-key` adds a new key beside the old one and then replaces the store's key; if the store refuses,
+  the new key is removed again. Values signed with the old key still verify. Start every host instance
+  again, then run `--remove-key` with the old id. It refuses `unknown_key` and `last_key`.
+
+**Serve it on Databricks.** Add `"identity": "shared"` to the hosted PostgreSQL binding's settings in the
+deployment document, beside `"connection"`, and list `audit` and `identity` in the stores binding. Give the
+App the key in `BATTEN_IDENTITY_KEY`, from an App secret resource on the secret `--identity-key-secret`
+wrote; never put the value in `app.yaml`, the document or a command line. A job of the same
+deployment (`batten-databricks job`) needs `BATTEN_IDENTITY_KEY` too, from the same secret: it signs its
+batch work as the application and serves no person. The host then:
+
+- signs each table call for the admitted person, by their permanent id (`workspace-user:<workspace user
+  id>`, or `invited:<32 hex>` for an invited person) and their roles, and batch work as the application;
+- writes `identity:first_admission` and the person's `people_seen` row in one transaction on their first
+  call, and refuses the call if it cannot;
+- lets an admitting group admit anybody in it, with no `--add-person`, and allows invitations;
+- logs the key id and fingerprint at start, never the key.
+
+The start is refused when the field and the key do not go together (`BATTEN_IDENTITY_KEY required`, or
+set without the field), when the installation is not shared, when the key is not one of the
+installation's, when the runtime login can reach the key table, and when the installation maps a group to
+a role. **A host reads the key only at start:** after `--add-key`, update the secret if you named a file,
+restart every instance, and only then run `--remove-key`.
+
+**Who can sign.** The application's own code runs in the host's process, so it can read
+`BATTEN_IDENTITY_KEY`, as it can the host material and the ledger key. With the key it could sign a table
+call as anybody. Deploy only release code you trust with every person's rows; the same holds for the local
+host's `identity-key` file.
+
+This needs the `umf-migration-runtime` wheel of UMF 0.10.24 or later, which can write the key. It ran on
+local PostgreSQL 18 with Lakebase imitated, with a key file; not on a workspace, and the Databricks secret
+store only against a fake. Invitations on a shared installation have not run end to end on the Databricks
+host: the start allows them, and the door and signing are each tested, but no test has an invited person
+join and then call the tables there.
+
+**Serve it on the local host.** `batten run BUNDLE --init --shared`, or
+`LocalRuntime.initialize(shared=True)`, makes a new data directory on the shared profile: the application's
+configuration gains `identityProfile` and the host login `batten_tables_host`, nobody is named, and the key
+goes to `<data>/identity-key`, readable by its owner only. A configuration with group roles is refused.
+Without the flag nothing changes, and an existing data directory is never adopted. The host then:
+
+- refuses to start if `identity-key` may be read or changed by anybody but its owner, or if the host login
+  can reach the key table, and connects as that login;
+- gives each development identity a permanent id `local:<32 hex>` the first time it starts with it, kept in
+  `deployment.json`, and signs its table calls for it; an invited person signs as their `invited:` id;
+- keeps `audit` and `identity` in the `batten_store` schema of the local cluster, commits every audit
+  frame there first, and records each first admission there at the person's first operation, where the
+  Databricks host records it at the gate.
+
+Only the local host signs a `local:` id. For an invited person to call a table command, the invitation
+grants name it as `tables.<operation>` beside the operation itself.
 
 ### Two orders on Lakebase
 
