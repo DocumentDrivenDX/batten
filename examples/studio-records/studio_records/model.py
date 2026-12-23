@@ -141,6 +141,23 @@ def listing(
     )
 
 
+def lookup(name: str, record: str, field: str) -> dict[str, object]:
+    return command(
+        name,
+        (field,),
+        {
+            "kind": "read",
+            "table": TABLES[record],
+            "fields": [ref(f) for f in FIELDS[record]],
+            "where": where(field),
+            "orderBy": [],
+            "result": "optional",
+            "maxRows": 1,
+        },
+        write=False,
+    )
+
+
 def insert(name: str, record: str) -> dict[str, object]:
     fields = FIELDS[record]
     return command(
@@ -166,6 +183,8 @@ def commands() -> list[dict[str, object]]:
         listing("list_members", "TeamMember", ("tm_team",)),
         listing("list_apps", "App"),
         listing("list_versions", "AppVersion", ("ver_app",), descending=True),
+        lookup("get_team", "Team", "team_id"),
+        lookup("find_version", "AppVersion", "ver_key"),
         insert("insert_team", "Team"),
         insert("insert_member", "TeamMember"),
         insert("insert_app", "App"),

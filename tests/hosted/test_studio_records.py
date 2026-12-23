@@ -169,9 +169,10 @@ async def test_a_team_an_app_and_its_versions_as_each_person(place: Place) -> No
         assert (empty["result"]["teams"], empty["result"]["apps"]) == ([], [])
 
     stored = place.sql(
-        "SELECT ver_number, ver_by FROM studio_app.app_version ORDER BY 1"
+        "SELECT ver_number, ver_by, ver_sha256 = encode(sha256(convert_to(ver_document,"
+        " 'UTF8')), 'hex') FROM studio_app.app_version ORDER BY 1"
     )
-    assert stored == [("000001", "studio_ana"), ("000002", "studio_ana")]
+    assert stored == [("000001", "studio_ana", True), ("000002", "studio_ana", True)]
     audit = place.sql(
         "SELECT operation, status FROM batten_store.audit_events"
         " WHERE operation LIKE 'tables:batch:%' OR operation = 'create_team' ORDER BY seq"

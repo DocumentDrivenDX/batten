@@ -15,7 +15,8 @@ from umf import validate_document
 async def validated_save(
     call: OperationCall, _context: Context, proceed: Proceed
 ) -> OperationOutcome:
-    """A saved version must be a valid UMF document; the version is written as the caller."""
+    """A saved version must be a valid UMF document, stored in canonical form; the version is
+    written as the caller."""
     key = call.key or ""
     source = call.inputs.get("document")
     if not isinstance(source, str):
@@ -32,8 +33,13 @@ async def validated_save(
         ]
         return OperationOutcome("invalid", key, {"errors": found}, "definition_invalid")
     canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
-    sha256 = hashlib.sha256(canonical.encode()).hexdigest()
-    return await proceed({**call.inputs, "document": canonical, "sha256": sha256})
+    claimed = call.inputs.get("sha256")
+    if (
+        claimed is not None
+        and claimed != hashlib.sha256(canonical.encode()).hexdigest()
+    ):
+        return OperationOutcome("invalid", key, {"input": "sha256"}, "sha256_mismatch")
+    return await proceed({**call.inputs, "document": canonical})
 
 
 async def team_with_admin(

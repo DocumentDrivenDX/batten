@@ -28,6 +28,8 @@ COMMANDS = [
     "list_members",
     "list_apps",
     "list_versions",
+    "get_team",
+    "find_version",
     "insert_team",
     "insert_app",
     "insert_version",

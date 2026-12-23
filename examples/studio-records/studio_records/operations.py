@@ -3,6 +3,7 @@ person who called, under the model's row rules."""
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -72,9 +73,7 @@ class StudioRecords:
 
     async def create_team(self, call: OperationCall) -> OperationOutcome:
         team = derived(call, "team")
-        if any(
-            row["team_id"] == team for row in await self.read(call, "list_teams", {})
-        ):
+        if await self.read(call, "get_team", {"team_id": team}):
             return OperationOutcome(
                 "succeeded", call.key or "", {"team": team, "admin": self.me(call)}
             )
@@ -110,19 +109,16 @@ class StudioRecords:
 
     async def save_version(self, call: OperationCall) -> OperationOutcome:
         app, me = text(call, "app"), self.me(call)
-        sha = call.inputs.get("sha256")
-        if not isinstance(sha, str) or len(sha) != 64:
-            raise ValueError("sha256")
+        document = text(call, "document")
         mine = derived(call, "version")
-        recent = await self.read(call, "list_versions", {"ver_app": app})
-        for row in recent:
-            if row["ver_key"] == mine:
-                return OperationOutcome(
-                    "succeeded",
-                    call.key or "",
-                    {"app": app, "version": int(row["ver_number"])},
-                )
-        number = int(recent[0]["ver_number"]) + 1 if recent else 1
+        found = await self.read(call, "find_version", {"ver_key": mine})
+        if found:
+            number = int(found[0]["ver_number"])
+            return OperationOutcome(
+                "succeeded", call.key or "", {"app": app, "version": number}
+            )
+        latest = await self.read(call, "list_versions", {"ver_app": app}, size=1)
+        number = int(latest[0]["ver_number"]) + 1 if latest else 1
         await self.write(
             call,
             "insert_version",
@@ -133,8 +129,8 @@ class StudioRecords:
                 "ver_by": me,
                 "ver_at": now(),
                 "ver_summary": text(call, "summary"),
-                "ver_sha256": sha,
-                "ver_document": text(call, "document"),
+                "ver_sha256": hashlib.sha256(document.encode()).hexdigest(),
+                "ver_document": document,
                 "ver_key": mine,
             },
         )
@@ -214,19 +210,26 @@ class StudioRecords:
         *,
         size: int | None = None,
     ) -> list[dict[str, str]]:
-        native = await self.tables.execute(
-            call.actor,
-            command,
-            strings(values),
-            key=None,
-            phase="invoke",
-            mutation=False,
-            size=size,
-        )
-        if "error" in native:
-            raise Refused(*status(native["error"]), command)
-        table = cast(dict[str, object], native["table"])
-        return cast(list[dict[str, str]], table["rows"])
+        rows: list[dict[str, str]] = []
+        cursor: str | None = None
+        while True:
+            native = await self.tables.execute(
+                call.actor,
+                command,
+                strings(values),
+                key=None,
+                phase="invoke",
+                mutation=False,
+                cursor=cursor,
+                size=size,
+            )
+            if "error" in native:
+                raise Refused(*status(native["error"]), command)
+            table = cast(dict[str, object], native["table"])
+            rows.extend(cast(list[dict[str, str]], table["rows"]))
+            cursor = cast("str | None", table.get("cursor"))
+            if size is not None or not cursor:
+                return rows
 
     async def write(
         self, call: OperationCall, command: str, part: str, values: Mapping[str, str]
