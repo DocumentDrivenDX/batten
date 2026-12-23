@@ -1,5 +1,3 @@
-"""Canonical metadata pin for an admitted set of generated connection routes."""
-
 import json
 import re
 from collections.abc import Iterable
@@ -15,7 +13,6 @@ def connection_routes_digest(
     artifact_digest: str,
     routes: Iterable[tuple[str, str, str, str]],
 ) -> str:
-    """Hash immutable route pins using the Batten connection-routes/1 preimage."""
     pins = tuple(tuple(route) for route in routes)
     values = (application_id, application_digest, api_digest, artifact_digest)
     if any(not _valid_text(value) for value in values):

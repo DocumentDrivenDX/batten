@@ -1,5 +1,3 @@
-"""Optional loopback operation transport; no database or provider imports."""
-
 from __future__ import annotations
 
 import json
@@ -40,7 +38,6 @@ def create_app(
     scoped: bool = False,
     api_digest: str | None = None,
 ) -> Starlette:
-    """Mount loopback operations with optional scoped hooks and prepared API pins."""
     if not origin.startswith("http://127.0.0.1:") or max_body_bytes < 1:
         raise ValueError("explicit loopback origin and request bound required")
     routes = Routes(

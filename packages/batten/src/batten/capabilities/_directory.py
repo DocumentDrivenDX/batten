@@ -1,5 +1,3 @@
-"""The identity directory: admit what is declared, then serve it as the person calling."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -19,18 +17,11 @@ from ._authority import Capture, ScopeAuthority, ScopeGate
 
 
 class DirectoryContext(Protocol):
-    """The part of a hook's context that names people and groups."""
-
     def directory(self) -> IdentityDirectory: ...
 
 
 @dataclass(frozen=True)
 class DirectoryBindingConfig:
-    """Host configuration: the directory, and how the host knows a person's own id in it.
-
-    `own_id` must not ask the directory. Without it, or when it answers None, a person's
-    question about their own groups counts as one about somebody else."""
-
     backend: Backend
     own_id: Callable[[Actor], str | None] | None = None
 

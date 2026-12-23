@@ -1,5 +1,3 @@
-"""Per-invocation clients: a capability's declared specs, its binding and a live scope."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
@@ -52,8 +50,6 @@ def egress(
     rules: PermissionRuntime,
     actor: Actor | None,
 ) -> Egress:
-    """`actor` is whose token a connection may carry; None at admission, when nobody asks.
-    `rules` asks the ledger, when one is bound, before every request and every fetch."""
     if binding is None:
         return Egress({})
     tokens = binding.person

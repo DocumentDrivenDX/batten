@@ -1,5 +1,3 @@
-"""Portable secrets capability `batten.secrets/1`. Importing it reads no file."""
-
 from ._resolver import (
     Authority,
     SecretRequirement,

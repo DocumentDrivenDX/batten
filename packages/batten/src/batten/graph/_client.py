@@ -35,9 +35,6 @@ Clock = Callable[[], datetime]
 
 
 class Backend(Protocol):
-    """Storage. `apply` is atomic and idempotent by `request_id`; every other method reads.
-    Pages carry opaque continuation tokens and positions the backend issued."""
-
     async def apply(
         self, changes: Sequence[Change], request_id: str, actor: str, now: datetime
     ) -> Receipt: ...
@@ -112,8 +109,6 @@ class Graph:
         limit: int = 50,
         after: str | None = None,
     ) -> EdgePage:
-        """The edges touching `node`, ordered by edge type then id, a page at a time:
-        `after` is the previous page's `continuation`."""
         self._ref(node.type, node.id, self._spec.node_types)
         if direction not in ("out", "in", "both"):
             raise GraphError("invalid_request", "direction")
@@ -127,8 +122,6 @@ class Graph:
         )
 
     async def apply(self, changes: Sequence[Change], *, request_id: str) -> Receipt:
-        """Commit all changes or none. A repeated `request_id` with the same changes returns
-        the original receipt; with different changes it is `precondition_failed`."""
         _ident(request_id, "request_id")
         if not changes or len(changes) > MAX_CHANGES:
             raise GraphError("invalid_request", "changes")
@@ -184,9 +177,6 @@ class Graph:
     async def history(
         self, type: str, id: str, limit: int = 50, after: str | None = None
     ) -> HistoryPage:
-        """Committed revisions of one node or edge, newest first, a page at a time. Needs
-        `history`. A provider may return none for an entity that was deleted: the feed is
-        the complete record."""
         self._needs_history()
         known = self._spec.node_types | self._spec.edge_types
         ref = self._ref(type, id, known)
@@ -196,9 +186,6 @@ class Graph:
         )
 
     async def feed(self, after: str | None = None, limit: int = 100) -> FeedPage:
-        """Whole committed transactions after a position, oldest first; start with `None`
-        and resume from `next`. A position is opaque and comes only from a feed page. Needs
-        `history`."""
         self._needs_history()
         count, cursor = _limit(limit), _token(after, "after")
         return await self._run(

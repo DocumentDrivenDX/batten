@@ -1,5 +1,3 @@
-"""Email over SMTP with the standard library. The host supplies the credential."""
-
 from __future__ import annotations
 
 import asyncio
@@ -18,15 +16,6 @@ MAX_TIMEOUT = 15.0
 
 
 class SmtpBackend:
-    """Sends through one relay; the sender and credential are operator-owned.
-
-    `tls="starttls"` upgrades a plain connection, `"implicit"` connects over TLS. `context`
-    decides what is trusted and defaults to the system's verified context; an unverified
-    context is never the default. `timeout` (seconds, at most 15) applies to each socket
-    operation, so a send ends within about six times that. `credentials`, when given, is
-    awaited for `(username, password)` at each send, so the host can back it with
-    `batten.secrets`; it takes the place of `username` and `password`."""
-
     def __init__(
         self,
         host: str,

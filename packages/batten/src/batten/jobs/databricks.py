@@ -1,15 +1,3 @@
-"""Databricks Jobs as the backend for runs and schedules.
-
-Each declared job and schedule becomes one Databricks job, named `<prefix>.job.<id>` or
-`<prefix>.schedule.<id>`. Databricks fires schedules, queues and runs the work, and keeps
-the history; this module reconciles definitions, starts runs idempotently, and maps run
-state back. It imports no SDK: `api` is a `WorkspaceClient().jobs` (or anything shaped
-like it), and `Factories` builds the SDK's request objects.
-
-What the job's task executes is the host's decision (`Factories.task`); the Databricks host
-profile supplies `batten-databricks job` for it.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -54,11 +42,7 @@ _RESULTS = {
 
 
 class Factories(Protocol):
-    """Builds Databricks request objects so this module needs no SDK import."""
-
-    def task(self, name: str, function: str) -> object:
-        """The task that runs `function`; its compute and code are host choices."""
-        ...
+    def task(self, name: str, function: str) -> object: ...
 
     def cron(self, quartz: str, timezone: str, paused: bool) -> object: ...
 
@@ -68,12 +52,6 @@ class Factories(Protocol):
 
 
 class SdkFactories:
-    """`Factories` over `databricks-sdk`.
-
-    The host imports the SDK and passes `databricks.sdk.service.jobs` as `sdk`, so this
-    package never imports it: `SdkFactories(jobs, task_for)`.
-    """
-
     def __init__(self, sdk: Any, task_for: Callable[[str, str], object]) -> None:
         self._sdk, self._task_for = sdk, task_for
 
@@ -99,12 +77,6 @@ class SdkFactories:
 
 
 class JsonFactories:
-    """`Factories` that produce the Jobs API's plain JSON objects.
-
-    With `DatabricksJobs.definitions()` this renders job definitions for
-    `databricks jobs create --json` without importing the SDK.
-    """
-
     def __init__(self, task_for: Callable[[str, str], object]) -> None:
         self._task_for = task_for
 
@@ -138,15 +110,12 @@ def _millis(value: object) -> datetime | None:
 
 
 def _gone(error: Exception) -> bool:
-    """The platform's answer for an id it does not hold (`NotFound`, `ResourceDoesNotExist`),
-    recognised by class name so this module imports no SDK."""
     return any(
         c.__name__ in {"NotFound", "ResourceDoesNotExist"} for c in type(error).__mro__
     )
 
 
 def _parameter(run: object, name: str) -> str:
-    """What a run was started with: the platform keeps it as `job_parameters`."""
     for item in _items(getattr(run, "job_parameters", None) or []):
         if getattr(item, "name", None) == name:
             return str(getattr(item, "value", "") or "")
@@ -154,7 +123,6 @@ def _parameter(run: object, name: str) -> str:
 
 
 def run_state(life_cycle: str, result: str) -> tuple[str, str | None]:
-    """Map Databricks lifecycle and result states to a run state and failure code."""
     if life_cycle in _QUEUED:
         return "queued", None
     if life_cycle in _RUNNING:
@@ -227,7 +195,6 @@ class DatabricksJobs:
         return fields
 
     def definitions(self) -> dict[str, Mapping[str, object]]:
-        """The Databricks job definition for every declared job and schedule, by name."""
         wanted: list[tuple[str, Mapping[str, object]]] = []
         for spec in self._jobs.values():
             name = self._name("job", spec.id)
@@ -246,7 +213,6 @@ class DatabricksJobs:
         return dict(wanted)
 
     async def declare(self) -> dict[str, int]:
-        """Create or reset the Databricks job for every declared job and schedule."""
         wanted = self.definitions()
         for name, fields in wanted.items():
             await self._upsert(name, fields)

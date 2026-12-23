@@ -1,10 +1,3 @@
-"""Databricks SQL as the platform: statements run with the signed-in person's own token.
-
-This module imports no SDK. The host supplies `api_for(credential)`, which returns a
-`WorkspaceClient(token=...).statement_execution` for that person, and `parameter`, which
-builds an SDK `StatementParameterListItem`. Platform grants decide what each person sees.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
@@ -79,10 +72,6 @@ class DatabricksSql:
         choices: Store | None = None,
         timeout_seconds: float = 25.0,
     ) -> None:
-        """`timeout_seconds` is the longest one statement may take before it is cancelled. Keep
-        it below the host's own time limit for a call, which ends a write with nothing known.
-        `wait_timeout` is only how long the first request stays open: the statement API takes
-        `0s`, or `5s` to `50s`."""
         if not 0 < timeout_seconds < float("inf"):
             raise GovernedError("invalid_request", "timeout_seconds")
         self._seconds = timeout_seconds
@@ -93,16 +82,13 @@ class DatabricksSql:
 
     @property
     def offered(self) -> tuple[str, ...]:
-        """Warehouses the operator offers. The constructor's id is the default."""
         return self._offered
 
     @property
     def choices(self) -> Store | None:
-        """The person's settings, or None when this host keeps one warehouse."""
         return self._choices
 
     def with_choices(self, choices: Store) -> DatabricksSql:
-        """The same offer, reading and writing choices in `choices`."""
         return DatabricksSql(
             self._api_for,
             self._default,
@@ -114,7 +100,6 @@ class DatabricksSql:
         )
 
     async def choose(self, person: str, warehouse: str) -> None:
-        """Store `warehouse` for `person`. The host passes the session's subject."""
         if self._choices is None:
             raise GovernedError(
                 "capability_unavailable",
@@ -134,7 +119,6 @@ class DatabricksSql:
             raise GovernedError(code, "warehouse") from None
 
     async def warehouse_choice(self, person: str) -> tuple[tuple[str, ...], str | None]:
-        """The offer, and the stored id even when it is no longer offered."""
         if self._choices is None:
             return self._offered, None
         try:
@@ -162,19 +146,11 @@ class DatabricksSql:
     async def execute(
         self, credential: str, operation: Operation, *, person: str | None = None
     ) -> Result:
-        """Run the operation as the person, within `timeout_seconds`.
-
-        The time limit covers every call to the platform, and a read answered after it is
-        refused. A write that is cancelled gets up to three seconds more to say how it ended.
-
-        A statement that could not be sent in time is `unavailable` and is never sent later.
-        A write whose ending is not known is `uncertain`: it may have happened, so look at the
-        table before you repeat it."""
         warehouse = await self._resolve(person)
         sql, params = render(operation, _quote)
         extra: dict[str, object] = {}
         if isinstance(operation, NamedRead):
-            extra["row_limit"] = operation.limit  # reports truncation, unlike LIMIT
+            extra["row_limit"] = operation.limit
         reading = isinstance(operation, (Select, NamedRead))
         run = StatementRun(self._api_for(credential), not reading, self._seconds)
         response = await run.finished(

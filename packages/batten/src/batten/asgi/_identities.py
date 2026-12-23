@@ -1,5 +1,3 @@
-"""Explicit local-only stub identities; session references never come from app input."""
-
 from __future__ import annotations
 
 import copy
@@ -61,7 +59,6 @@ class LocalIdentities:
         return cookie
 
     def service(self, subject: str) -> Actor | None:
-        """A batch actor for work the application starts itself; never reachable from HTTP."""
         if subject not in self._people or subject in self.revoked:
             return None
         reference = secrets.token_urlsafe(32)
@@ -72,11 +69,9 @@ class LocalIdentities:
         self._service.pop(actor.session or "", None)
 
     def entry(self, subject: str) -> Mapping[str, object] | None:
-        """The entry of `subject` while they are known and not revoked."""
         return None if subject in self.revoked else self._people.get(subject)
 
     def can(self, subject: str, operation: str) -> bool:
-        """Whether `subject` is still known, not revoked, and granted `operation`."""
         person = self.entry(subject)
         return person is not None and operation in cast(list[str], person["operations"])
 
@@ -100,8 +95,6 @@ class LocalIdentities:
         return {**profile, "id": actor.subject}
 
     async def still_admitted(self, actor: Actor) -> bool:
-        """Whether the session `actor` signed in with is still open: not after they are revoked
-        or sign out, nor once it has expired."""
         return self.resolve(actor.session) == actor
 
     async def check(self, actor: Actor, operation: str) -> bool:

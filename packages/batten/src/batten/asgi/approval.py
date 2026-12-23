@@ -43,14 +43,10 @@ STATUS = {
 
 
 class RoleSource(Protocol):
-    async def roles(self, subject: str) -> frozenset[str] | None:
-        """The approver's roles, or None when the subject is not an approver."""
-        ...
+    async def roles(self, subject: str) -> frozenset[str] | None: ...
 
 
 class StaticRoles:
-    """Roles from a table the operator approved; a subject not in it is not an approver."""
-
     def __init__(self, table: Mapping[str, Iterable[str]]) -> None:
         self._table = {subject: frozenset(roles) for subject, roles in table.items()}
 
@@ -59,7 +55,6 @@ class StaticRoles:
 
 
 def decision_id(request: str, version: int, subject: str, outcome: str) -> str:
-    """Server-made, so a double click repeats one decision instead of recording two."""
     text = json.dumps([request, version, subject, outcome])
     return hashlib.sha256(text.encode()).hexdigest()[:32]
 
@@ -257,8 +252,6 @@ def approval_app(
     *,
     lifespan: Lifespan[Starlette] | None = None,
 ) -> Starlette:
-    """The app. `origin` is the exact `Origin` every mutating request must carry. Pages and
-    script are public (they hold no data); every API route needs a known approver."""
     app = ApprovalApp(ledger, identify, roles, origin, audit)
     return Starlette(
         lifespan=lifespan,

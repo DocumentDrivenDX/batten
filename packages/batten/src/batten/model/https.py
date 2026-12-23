@@ -1,10 +1,3 @@
-"""Providers over HTTPS: the Anthropic Messages API and OpenAI-compatible chat endpoints.
-
-Both take a `Transport` (the egress transport, which opens port 443 and follows no
-redirect) and an async `key()` that the host backs with `batten.secrets`; the application
-never sees the key.
-"""
-
 from __future__ import annotations
 
 import json
@@ -107,8 +100,6 @@ class AnthropicBackend:
 
 
 class ChatCompletionsBackend:
-    """Any endpoint that speaks `/chat/completions`, such as Databricks model serving."""
-
     def __init__(
         self,
         transport: Transport,

@@ -1,5 +1,3 @@
-"""Request parsing and public operation endpoints."""
-
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator

@@ -18,9 +18,6 @@ MAX_PATH = 1024
 
 
 class ExecutableError(Exception):
-    """A refusal with a stable code: `unknown_tool`, `invalid_request`, `run_limit`,
-    `unavailable`, `backpressure`, `capability_unavailable` or `permission_denied`."""
-
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(code)
         self.code, self.detail = code, detail
@@ -28,8 +25,6 @@ class ExecutableError(Exception):
 
 @dataclass(frozen=True)
 class ToolSpec:
-    """A declared tool. It names no path, digest or backend."""
-
     id: str
     args: tuple[str, ...] = ()
     timeout_ms: int | None = None
@@ -42,8 +37,6 @@ class Declaration:
 
 @dataclass(frozen=True)
 class Limits:
-    """Ceilings. The operator sets them; a declaration may only lower the wall clock."""
-
     wall_clock_ms: int = 60_000
     stdout_bytes: int = 4 << 20
     stderr_bytes: int = 64 << 10
@@ -56,18 +49,12 @@ class Limits:
 
 @dataclass(frozen=True)
 class Asset:
-    """A support file the operator pins: where it is and the sha256 it must have."""
-
     path: str
     sha256: str
 
 
 @dataclass(frozen=True)
 class Job:
-    """What a runner is asked to do. `prefix` is the operator's approved prefix, where
-    `{tool}/<name>` names an asset; `args` are the caller's. In both, `{work}` alone or
-    followed by `/` names the directory that holds the caller's files."""
-
     id: str
     executable: str
     sha256: str
@@ -83,8 +70,6 @@ class Job:
 
 @dataclass(frozen=True)
 class Finished:
-    """What a runner reports. The client checks the ceilings again."""
-
     exit_code: int
     stdout: bytes
     stderr: bytes
@@ -107,7 +92,6 @@ class Ran:
 
 
 def path_ok(path: object) -> bool:
-    """A relative POSIX path that stays inside the run's directory."""
     if not isinstance(path, str) or not path or len(path) > MAX_PATH:
         return False
     if path.startswith("/") or "\\" in path or "\x00" in path:
@@ -116,7 +100,6 @@ def path_ok(path: object) -> bool:
 
 
 def check_files(files: Mapping[str, bytes], limits: Limits) -> None:
-    """Refuse a bad path, a file that is also a directory, or too many files or bytes."""
     if len(files) > limits.input_files:
         raise ExecutableError("invalid_request", "files")
     total = 0
@@ -145,12 +128,10 @@ def check_args(args: Sequence[str]) -> tuple[str, ...]:
 
 
 def asset_of(arg: str) -> str | None:
-    """The asset an argument names, or None when it names none."""
     return arg.removeprefix(TOOL_PREFIX) if arg.startswith(TOOL_PREFIX) else None
 
 
 def resolve(arg: str, tool: str, work: str) -> str:
-    """An argument with its placeholders replaced by the run's directories."""
     name = asset_of(arg)
     if name is not None:
         return f"{tool}/{name}"
@@ -160,7 +141,6 @@ def resolve(arg: str, tool: str, work: str) -> str:
 
 
 def check_caller_args(args: Sequence[str]) -> tuple[str, ...]:
-    """The caller's arguments: bounded, and never naming an asset."""
     found = check_args(args)
     if any(arg.startswith("{tool}") for arg in found):
         raise ExecutableError("invalid_request", "args")
@@ -188,7 +168,6 @@ def _tool(item: object) -> ToolSpec:
 
 
 def parse_declaration(settings: object) -> Declaration:
-    """Validate `{tools: [{id, args?, timeout_ms?}, ...]}`."""
     if not isinstance(settings, Mapping) or set(settings) != {"tools"}:
         raise ExecutableError("invalid_request", "settings")
     items = settings["tools"]

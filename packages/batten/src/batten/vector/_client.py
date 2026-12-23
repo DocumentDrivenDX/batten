@@ -28,8 +28,6 @@ MAX_SEARCH_WORDS = 64
 
 
 class Backend(Protocol):
-    """Storage and ranking. `subject` is the caller; a backend must hide what they may not read."""
-
     async def upsert(
         self, spec: CollectionSpec, items: Sequence[Item], subject: str
     ) -> int: ...
@@ -50,11 +48,6 @@ class Backend(Protocol):
 
 @runtime_checkable
 class KeywordBackend(Protocol):
-    """What a backend adds to serve collections that declare `text`. Items arrive with
-    `text`; `terms` are distinct `words()`, and an item matches when it holds them all.
-    A score may depend only on the item and the terms: one built from how common a word is
-    in the collection would tell a caller about items they may not read."""
-
     async def search(
         self,
         spec: CollectionSpec,
@@ -72,8 +65,6 @@ class Authority(Protocol):
 
 @dataclass(frozen=True)
 class Limits:
-    """Host caps: results per query and items per upsert or delete."""
-
     max_k: int = 100
     max_batch: int = 100
 
@@ -93,7 +84,6 @@ class Collection:
         self._owner, self.spec = owner, spec
 
     async def upsert(self, items: Sequence[Item]) -> int:
-        """Add or replace items; returns how many. Each item names who may read its source."""
         return await self._owner.upsert(self.spec, items)
 
     async def delete(self, ids: Sequence[str]) -> int:
@@ -106,10 +96,6 @@ class Collection:
         k: int = 10,
         filter: Mapping[str, object] | None = None,
     ) -> Sequence[Match]:
-        """The `k` best matches the caller may read, highest score first.
-
-        `filter` is equality on declared `filter_fields`.
-        """
         return await self._owner.query(self.spec, vector, k, filter or {})
 
     async def search(
@@ -119,11 +105,6 @@ class Collection:
         k: int = 10,
         filter: Mapping[str, object] | None = None,
     ) -> Sequence[Match]:
-        """The `k` best matches the caller may read whose text holds every word of `text`.
-
-        Only for a collection that declares `text`. Scores rank one result; do not compare
-        them with `query` scores or with another provider's.
-        """
         return await self._owner.search(self.spec, text, k, filter or {})
 
 
@@ -147,7 +128,6 @@ class Vectors:
         return Collection(self, spec)
 
     def _declared(self, spec: CollectionSpec) -> CollectionSpec:
-        """The declaration held under that id, and only if `spec` is that declaration."""
         declared = self.collection(spec.id).spec
         if declared != spec:
             raise VectorError("invalid_request", "collection")
@@ -271,7 +251,6 @@ class Vectors:
 
 
 def can_read(readers: Sequence[str], subject: str) -> bool:
-    """The access rule backends apply: the caller is named, or the item is for everyone."""
     return subject in readers or EVERYONE in readers
 
 

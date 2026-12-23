@@ -1,5 +1,3 @@
-"""Portable `batten.data.graph/1`. Imports no backend."""
-
 from ._client import (
     Authority,
     Backend,

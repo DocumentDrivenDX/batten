@@ -1,5 +1,3 @@
-"""Portable `batten.data.catalog/1`. Imports no platform."""
-
 from ._client import (
     Authority,
     Catalog,

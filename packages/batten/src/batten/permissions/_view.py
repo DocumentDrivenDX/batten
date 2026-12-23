@@ -1,5 +1,3 @@
-"""What readers of the ledger see: items, pending requests and the use-time check."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -11,8 +9,6 @@ from ._values import PermissionsError, Request
 
 @dataclass(frozen=True)
 class Item:
-    """One declared permission and where it stands."""
-
     key: str
     required: bool
     status: str
@@ -23,8 +19,6 @@ class Item:
 
 @dataclass(frozen=True)
 class Pending:
-    """A request awaiting a decision, with what the previous revision was granted."""
-
     request: Request
     version: int
     previous: Mapping[str, object] | None
@@ -32,9 +26,6 @@ class Pending:
 
 @dataclass(frozen=True)
 class Listed:
-    """A request as an operator sees it: status now, the version a decision must name, and
-    the grant it produced."""
-
     request: Request
     status: str
     version: int
@@ -44,8 +35,6 @@ class Listed:
 
 @dataclass(frozen=True)
 class GrantSet:
-    """The permissions of one application revision at one ledger version."""
-
     version: int
     items: tuple[Item, ...]
 
@@ -54,7 +43,6 @@ class GrantSet:
         return found[0].status if found else "absent"
 
     def unmet(self) -> tuple[Item, ...]:
-        """Required permissions that are not approved."""
         return tuple(i for i in self.items if i.required and i.status != "approved")
 
 
@@ -64,9 +52,6 @@ class StatusSource(Protocol):
 
 
 class LiveGrants:
-    """The use-time check: reads the ledger at its current version on every call, and fails
-    closed when the ledger cannot be read."""
-
     def __init__(self, ledger: StatusSource, application: str, revision: str) -> None:
         self._ledger, self._application, self._revision = ledger, application, revision
 
@@ -80,7 +65,6 @@ class LiveGrants:
         return await self.status(key) == "approved"
 
     async def params(self, key: str) -> Mapping[str, object] | None:
-        """What was approved, which a decision may have narrowed; None unless approved."""
         try:
             found = await self._ledger.grants(self._application, self._revision)
         except PermissionsError:

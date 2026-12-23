@@ -1,5 +1,3 @@
-"""Pinned executables: admit declared tools against the operator's approvals, then serve."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -21,9 +19,6 @@ from ._authority import Capture, ScopeAuthority, ScopeGate
 
 @dataclass(frozen=True)
 class ExecutablesBindingConfig:
-    """Operator configuration: one approval per tool (runner, pinned executable and assets,
-    ceilings, approver) and the concurrency count shared by the host."""
-
     tools: Mapping[str, ToolBinding]
     concurrency: Concurrency = field(default_factory=Concurrency)
 

@@ -1,5 +1,3 @@
-"""Object storage: admit declared resources against bound providers, then serve stores."""
-
 from __future__ import annotations
 
 import hashlib
@@ -35,7 +33,6 @@ T = TypeVar("T")
 
 
 def profile_revision(profile: ProviderProfile) -> str:
-    """A stable name for what a provider claims, so identities never cross profiles."""
     basis = "|".join([
         ",".join(sorted(profile.features)),
         profile.concurrency_domain,
@@ -45,7 +42,6 @@ def profile_revision(profile: ProviderProfile) -> str:
 
 
 def covers(requirement: StorageRequirement, profile: ProviderProfile) -> bool:
-    """A provider may satisfy `adapter_managed` natively, never the reverse."""
     domain = requirement.concurrency_domain
     return requirement.features <= profile.features and (
         domain == profile.concurrency_domain
@@ -54,8 +50,6 @@ def covers(requirement: StorageRequirement, profile: ProviderProfile) -> bool:
 
 
 class StorageWiring:
-    """The declared resources and their bound providers; builds one store per scope."""
-
     def __init__(
         self,
         declared: object | None,
@@ -71,7 +65,6 @@ class StorageWiring:
         )
 
     def admit(self) -> None:
-        """Every declared resource needs a bound provider whose profile covers it; no I/O."""
         bound = self._binding.resources if self._binding else {}
         for spec in self._specs.values():
             provider = bound.get(spec.resource)
@@ -81,12 +74,9 @@ class StorageWiring:
                 raise StorageError("unsupported")
 
     def transfer(self, scope: ExecutionScope) -> TransferStores:
-        """For the host's transfer route, never for a hook: it can write assigned objects."""
         return TransferStores(self, scope)
 
     def create_condition(self, resource: str) -> Absent | Any:
-        """How the host creates an object in its own namespace: create-only where the store
-        enforces it. Elsewhere the namespace alone keeps an object from being replaced."""
         provider = self._binding.resources.get(resource) if self._binding else None
         if provider is None:
             raise StorageError("denied")
@@ -113,13 +103,10 @@ class StorageWiring:
 
 
 class TransferStores:
-    """The stores of one transfer. Only the host has this: it alone writes assigned objects."""
-
     def __init__(self, stores: StorageWiring, scope: ExecutionScope) -> None:
         self._stores, self._scope = stores, scope
 
     def open(self, resource: str, assigned: bool) -> tuple[ObjectStore, Absent | Any]:
-        """The store, and the condition an upload to it is written with."""
         store = self._stores.build(self._scope, resource, assigned=assigned)
         if not assigned:
             return store, Absent()
@@ -139,8 +126,6 @@ OwnerT = TypeVar("OwnerT", bound=_Owner)
 
 
 class ScopedClients(Generic[OwnerT]):
-    """One live scope's memoized clients; the capability methods are added by the subclass."""
-
     def __init__(self, owner: OwnerT, scope: ExecutionScope) -> None:
         self._owner, self._scope = owner, scope
         self._made: dict[str, object] = {}
@@ -153,7 +138,7 @@ class ScopedClients(Generic[OwnerT]):
 
     def storage(self, resource: str) -> ObjectStore:
         if self._closed:
-            raise StorageError("denied")  # a task that outlived its hook
+            raise StorageError("denied")
         return self._once(
             f"storage:{resource}",
             lambda scope: self._owner.stores.build(scope, resource),
@@ -163,8 +148,6 @@ class ScopedClients(Generic[OwnerT]):
         return await self._owner.people.person(self._scope, subject)
 
     def assigned(self, resource: str) -> AssignedObjects:
-        """Objects uploaded under an id the host assigned, by that id. They cannot be written
-        here, and `storage` cannot reach them."""
         if self._closed:
             raise StorageError("denied")
         return self._once(
@@ -187,9 +170,6 @@ class ScopedClients(Generic[OwnerT]):
         return self._once("executables", self._owner.executables.build)
 
     async def aclose(self) -> None:
-        """Close every store this scope opened. A provider allows a limited number of open
-        stores, so one that stays open takes a place until the host restarts. A store that
-        fails to close is logged and changes nothing: the caller's outcome already stands."""
         self._closed = True
         for name, client in self._made.items():
             if not name.startswith("storage:"):

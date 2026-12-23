@@ -23,13 +23,6 @@ Slots = tuple[tuple[str, str], ...]
 
 @dataclass(eq=False)
 class AuditFacts:
-    """What the host knows about the current call beyond the capture arguments.
-
-    `traceparent` is untrusted correlation and never identity. `trace` is the local
-    `(trace id, span id)`, set by the provider when it opens the call's span. `via` names the
-    surface the call came through (`mcp`, `tether`) and `client` the name an MCP client
-    declared for itself; both are set by the surface, and `client` is the caller's own word."""
-
     attributes: Mapping[str, Attribute] = field(
         default_factory=lambda: dict[str, Attribute]()
     )
@@ -58,8 +51,6 @@ def audited(facts: AuditFacts) -> Generator[None]:
 
 
 def add_attribute(name: str, value: Attribute) -> None:
-    """Add one host-known attribute to the current call's facts, for the frames captured
-    after it; outside a call it does nothing. It replaces a declared slot of the same name."""
     if _SLOT.fullmatch(name) is None:
         raise ValueError("invalid audit attribute name")
     facts = _FACTS.get()
@@ -69,8 +60,6 @@ def add_attribute(name: str, value: Attribute) -> None:
 
 @contextmanager
 def surfaced(via: str, client: str | None = None) -> Generator[None]:
-    """Mark every call made inside as having come through `via`. A `client` that is not 1 to
-    64 printable characters is left out."""
     if _VIA.fullmatch(via) is None:
         raise ValueError("invalid surface")
     named = client if client and len(client) <= 64 and client.isprintable() else None
@@ -81,8 +70,6 @@ def surfaced(via: str, client: str | None = None) -> Generator[None]:
 
 @contextmanager
 def correlated(traceparent: list[str]) -> Generator[None]:
-    """Join the caller's trace for one request. Anything but one valid W3C header, with
-    nonzero ids, is ignored and the host starts its own trace."""
     match = _TRACEPARENT.fullmatch(traceparent[0]) if len(traceparent) == 1 else None
     if match is None or not int(match[1], 16) or not int(match[2], 16):
         yield
@@ -92,8 +79,6 @@ def correlated(traceparent: list[str]) -> Generator[None]:
 
 
 def outgoing_traceparent() -> str | None:
-    """The W3C header that names the current call's own span, for a request to another
-    service. None outside a call, or when the provider opened no span."""
     facts = _FACTS.get()
     if facts is None or facts.trace is None:
         return None
@@ -101,8 +86,6 @@ def outgoing_traceparent() -> str | None:
 
 
 def call_facts(slots: Slots, inputs: object) -> AuditFacts:
-    """Read the declared slots from a call's inputs. A value that is missing or not a
-    short printable scalar is left out and its slot named in `omitted`."""
     values: dict[str, Attribute] = {}
     for name, source in slots:
         value = inputs.get(source) if isinstance(inputs, Mapping) else None
@@ -125,7 +108,6 @@ def call_facts(slots: Slots, inputs: object) -> AuditFacts:
 
 
 def attribute_slots(declared: object) -> Slots:
-    """Slots from their declared JSON form, `{"<slot>": "<source field>"}`."""
     if not isinstance(declared, Mapping) or not all(
         isinstance(source, str) for source in declared.values()
     ):

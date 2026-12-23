@@ -1,5 +1,3 @@
-"""Headless browser: admit declared sources against the operator's approvals, then serve."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -23,9 +21,6 @@ from ._authority import Capture, ScopeAuthority, ScopeGate
 
 @dataclass(frozen=True)
 class BrowserBindingConfig:
-    """Operator configuration: one approval per source (sandbox, proxy, hosts, formats,
-    ceilings, approver) and the throttle shared by the host."""
-
     sources: Mapping[str, SourceBinding]
     throttle: Throttle = field(default_factory=Throttle)
 

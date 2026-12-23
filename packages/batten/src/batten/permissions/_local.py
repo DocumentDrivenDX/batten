@@ -33,8 +33,6 @@ async def default_allow(
     artifact_sha256: str,
     drafts: Sequence[Draft],
 ) -> GrantSet:
-    """Submit what the manifest asks for and approve all of it as `local-default`.
-    Idempotent: a second call decides only what is still pending."""
     if ledger.policy != LOCAL_POLICY:
         raise PermissionsError(
             "invalid_request", "default allow needs the local policy"

@@ -1,5 +1,3 @@
-"""May this person perform this action on this resource? Everything else is denied."""
-
 from __future__ import annotations
 
 import logging
@@ -33,9 +31,6 @@ Invoke = Callable[[OperationCall], Awaitable[OperationOutcome]]
 
 
 class Entitlements:
-    """One host's decisions. Nothing is kept between two of them, so a row that is added or
-    removed takes effect at the next call."""
-
     def __init__(
         self,
         source: EntitlementSource,
@@ -58,11 +53,6 @@ class Entitlements:
         *,
         scope: ExecutionScope | None = None,
     ) -> Decision:
-        """The decision for an authenticated `actor`. It never raises: a failure refuses.
-
-        A batch actor is decided by its declared job grants, which the host has already
-        checked, so it is allowed here and nothing is resolved. `scope` is the caller's own
-        live scope, when the decision is part of a call that has one."""
         if actor.kind == "batch":
             return Decision(True, ALLOWED)
         chain: Chain = ()
@@ -75,21 +65,18 @@ class Entitlements:
             chain = found
             reason = await self._judge(actor, action, chain)
             return Decision(reason == ALLOWED, reason, chain)
-        except Exception as error:  # its text may hold a record's contents
+        except Exception as error:
             _LOG.warning("entitlement check failed: %s", type(error).__name__)
             return Decision(False, UNAVAILABLE, chain)
 
     async def _chain(
         self, actor: Actor, kind: str, id: str, scope: ExecutionScope | None
     ) -> Chain | None:
-        """The resource and its parents, each read as the caller. None when the caller cannot
-        read one of them: what is above it is then unknown, and may exclude them."""
         chain: list[tuple[str, str]] = []
         current: str | None = id
         declared = self.settings.kinds[kind]
         while current is not None:
             parent: str | None = None
-            # A container at the top has nothing above it, so its child's record is enough.
             if declared.resolve and (declared.parent or not chain):
                 answer = await self._invoke(
                     OperationCall(declared.resolve, {"id": current}, actor, scope=scope)
@@ -98,7 +85,7 @@ class Entitlements:
                     return None
                 found = _record(answer, declared.parent is not None)
                 if found[0] != current:
-                    return None  # the caller's spelling is not the record's id
+                    return None
                 parent = found[1]
             chain.append((declared.id, current))
             if declared.parent is None:
@@ -107,8 +94,6 @@ class Entitlements:
         return tuple(chain)
 
     async def _judge(self, actor: Actor, action: str, chain: Chain) -> str:
-        """Subjects are typed pairs, so a person whose subject equals a group's id never
-        matches that group's rows."""
         if actor.kind != "person":
             return NOT_ENTITLED
         groups = self._source.groups(actor)
@@ -139,8 +124,6 @@ class Entitlements:
         return reason
 
     def _check(self, row: EntitlementRow) -> None:
-        """A row with an undeclared value may be an exclusion with a misspelled name, so it
-        refuses the call instead of being passed over."""
         if (
             row.subject_kind not in {"person", "group"}
             or row.resource_kind not in self.settings.kinds
@@ -151,8 +134,6 @@ class Entitlements:
 
 
 def _record(answer: OperationOutcome, parented: bool) -> tuple[str, str | None]:
-    """`{id, parent_id?}`. A kind with a parent must say which, or say null: leaving it out
-    would hide an exclusion on the parent."""
     if answer.status != "succeeded":
         raise RuntimeError("resolve failed")
     id, parent = answer.result["id"], None

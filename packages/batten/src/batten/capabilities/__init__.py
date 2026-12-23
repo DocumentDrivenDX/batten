@@ -1,11 +1,3 @@
-"""Host wiring for every declared capability.
-
-A host admits an application's declared settings against its bindings once (and against
-the permission ledger, when one is bound), then hands each invocation a context whose
-clients are bound to that invocation's live scope and write their audit through the host's
-required capture. Every capability the SDK ships comes through `HostCapabilities`.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -122,13 +114,11 @@ SETTINGS_KEYS = frozenset({
     "batch_tables",
     "directory",
     "invitations",
-    "agents",  # served by batten.tether, which validates it at admission
+    "agents",
 })
 
 
 class InvocationContext(ScopedClients["HostCapabilities"]):
-    """Satisfies `SecretsContext`, `EgressContext` and every capability context for one live scope."""
-
     def __init__(self, owner: HostCapabilities, scope: ExecutionScope):
         super().__init__(owner, scope)
 
@@ -178,8 +168,6 @@ class InvocationContext(ScopedClients["HostCapabilities"]):
 
 
 class HostCapabilities:
-    """Admit declared settings against bindings, then issue per-invocation contexts."""
-
     def __init__(
         self,
         gate: ScopeGate,

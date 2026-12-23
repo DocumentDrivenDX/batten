@@ -19,9 +19,6 @@ BREAK = re.compile(r"\n[ \t]*\n\s*")
 
 @dataclass(frozen=True)
 class Locator:
-    """Where a passage came from: pages counted from 1, both ends included, or character
-    offsets in the decoded text, `end` excluded."""
-
     kind: Literal["page", "offset"]
     start: int
     end: int
@@ -35,8 +32,6 @@ class Passage:
 
 @dataclass(frozen=True)
 class ExtractLimits:
-    """Host caps: document size, passages per document and characters per passage."""
-
     max_bytes: int = 16 * 1024 * 1024
     max_passages: int = 5_000
     max_chars: int = 8_000
@@ -50,9 +45,6 @@ class ExtractLimits:
 
 
 class Extractor(Protocol):
-    """Reads documents of `media_types`. It refuses bytes it cannot read with
-    `VectorError("unreadable")`; it never returns part of a document as if it were all."""
-
     @property
     def media_types(self) -> frozenset[str]: ...
 
@@ -67,8 +59,6 @@ async def extract_passages(
     media_type: str,
     limits: ExtractLimits = ExtractLimits(),
 ) -> tuple[Passage, ...]:
-    """The document's passages in order, checked against `limits`. A document over a limit
-    is refused, not cut short."""
     kind = media_type.split(";", 1)[0].strip().lower()
     if kind not in extractor.media_types:
         raise VectorError("unsupported_media_type")
@@ -100,9 +90,6 @@ async def extract_passages(
 
 
 class PlainText:
-    """UTF-8 text and Markdown, unparsed. Paragraphs are packed into passages of up to
-    `target` characters; a longer paragraph is split at white space."""
-
     media_types = frozenset({"text/plain", "text/markdown"})
 
     def __init__(self, target: int = 2_000) -> None:
@@ -137,7 +124,6 @@ class PlainText:
 
     @staticmethod
     def _end(text: str, at: int, size: int) -> int:
-        """The last paragraph break in the window, else the last white space, else its end."""
         if len(text) - at <= size:
             return len(text)
         window = text[at : at + size]

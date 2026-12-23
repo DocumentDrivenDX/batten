@@ -1,5 +1,3 @@
-"""Per-source concurrency, a per-minute rate and refusal alerts, shared by one host."""
-
 from __future__ import annotations
 
 import time
@@ -14,9 +12,6 @@ Alert = Callable[[str, int], None]
 
 
 class Throttle:
-    """The operator-wide cap, each source's running count and start times, and the
-    operator's switch to suspend one source without touching the others."""
-
     def __init__(
         self,
         operator_concurrency: int = 8,
@@ -54,7 +49,6 @@ class Throttle:
         self._running[source] = max(0, self._running.get(source, 1) - 1)
 
     def refused(self, source: str) -> None:
-        """Count a blocked render; repeated ones in a minute call the operator's alert."""
         now, seen = self._clock(), self._refusals.setdefault(source, deque())
         seen.append(now)
         while seen and now - seen[0] >= 60:

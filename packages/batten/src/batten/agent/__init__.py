@@ -1,7 +1,3 @@
-"""Portable `batten.agent/1` declaration: agents, their operation tools and their states.
-
-`batten.tether` (wheel `novirhyza-batten-tether`) serves it through Tether."""
-
 from ._values import (
     AgentDeclaration,
     AgentError,

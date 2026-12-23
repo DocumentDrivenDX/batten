@@ -1,10 +1,3 @@
-"""Fires due schedules into runs and executes queued runs against a `Store`.
-
-`tick` is idempotent: the run key of a firing is derived from the schedule and the
-scheduled instant, so two supervisors (or a supervisor and a cron-invoked tick) that
-race produce one run.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -27,16 +20,10 @@ def firing_key(schedule: str, at: datetime) -> str:
 def _latest_firing(
     rule: Recurrence, cursor: datetime, now: datetime
 ) -> datetime | None:
-    """The most recent firing in `(cursor, now]`, found by bisecting the timeline instead
-    of walking every slot. `next_after` is monotonic, so halving the span between `lo`
-    (a firing exists after it) and `hi` (no firing after it before `now`) isolates that
-    last firing in a logarithmic number of probes, however long the schedule has been
-    armed; a final short sweep collects whatever fires remain in the closing span, which
-    a timezone transition can place less than a minute apart."""
     first = rule.next_after(cursor)
     if first is None or first > now:
         return None
-    lo, hi = cursor, now  # a firing follows `lo`; none follows `hi` before `now`
+    lo, hi = cursor, now
     span = hi - lo
     while span > timedelta(seconds=1):
         probe = lo + span / 2
@@ -61,8 +48,6 @@ def due_firings(
     last: datetime | None,
     now: datetime,
 ) -> list[datetime]:
-    """Firings in `(max(armed, last), now]` that policy allows: `none` keeps only those
-    within a grace period of `now`; `latest` keeps the single most recent."""
     cursor = armed if last is None else max(armed, last)
     if catch_up == "latest":
         latest = _latest_firing(rule, cursor, now)
@@ -105,7 +90,6 @@ class Supervisor:
         self._last: dict[str, datetime] = {}
 
     async def tick(self) -> None:
-        """One pass: fire due schedules, start queued runs, honor cancel requests."""
         now = self._clock()
         for schedule in self._schedules:
             await self._fire(schedule, now)
@@ -113,11 +97,9 @@ class Supervisor:
         await self._start_queued(now)
 
     async def recover(self) -> int:
-        """Fail runs a previous process left running. Call once, before the first `tick`."""
         return await self._store.interrupt_running(self._clock())
 
     async def drain(self) -> None:
-        """Wait for runs started by this supervisor; used by tests and by shutdown."""
         while self._tasks:
             await asyncio.gather(*list(self._tasks.values()))
 

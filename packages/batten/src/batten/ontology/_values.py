@@ -11,8 +11,6 @@ CONSISTENCY = ("latest", "bulk")
 
 
 class OntologyError(Exception):
-    """A refusal with a code; never a statement, row or token."""
-
     def __init__(self, code: str, item: str | None = None) -> None:
         super().__init__(code if item is None else f"{code}: {item}")
         self.code = code

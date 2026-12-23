@@ -1,5 +1,3 @@
-"""The permission ledger: requests, decisions, grants and revocation over an event log."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
@@ -38,8 +36,6 @@ ENFORCED_CONDITIONS: Mapping[str, frozenset[str]] = {
 def _check_conditions(
     key: str, current: Mapping[str, object], conditions: Mapping[str, object]
 ) -> frozenset[str]:
-    """The fields a condition may name for `key`, after checking that these name only those,
-    only narrow, and keep a rate a positive integer."""
     allowed = next(
         (v for k, v in ENFORCED_CONDITIONS.items() if key.startswith(k)), frozenset()
     )
@@ -73,8 +69,6 @@ class Ledger:
     def policy(self) -> Policy:
         return self._policy
 
-    # -- plumbing -----------------------------------------------------------------
-
     def _apply_new(self, events: Sequence[Event]) -> None:
         for event in events:
             if event.seq <= self._state.version:
@@ -84,7 +78,6 @@ class Ledger:
             apply(self._state, event)
 
     async def _load(self) -> None:
-        """Fold in what the store has past this ledger's version."""
         try:
             while True:
                 batch = await self._store.read(self._state.version, BATCH)
@@ -97,7 +90,6 @@ class Ledger:
             raise PermissionsError("ledger_unavailable") from None
 
     async def _commit(self, plan: Callable[[State, Emitter], R]) -> R:
-        """Run `plan` on current state; append what it emitted; retry on a concurrent write."""
         for _ in range(5):
             await self._load()
             emit = Emitter(self._state, self._clock().isoformat())
@@ -119,8 +111,6 @@ class Ledger:
     def _status(self, state: State, request: str) -> str:
         return status_of(state, request, self._clock())
 
-    # -- submit -------------------------------------------------------------------
-
     async def submit(
         self,
         application: str,
@@ -132,9 +122,6 @@ class Ledger:
         authors: Sequence[str] = (),
         carry: bool = False,
     ) -> tuple[Request, ...]:
-        """Persist the permissions a manifest revision asks for. Idempotent. Requests the
-        revision no longer makes are withdrawn. `carry` lets an identical live grant of an
-        earlier revision stand; the host sets it only when identity and owner are unchanged."""
         at = self._clock().isoformat()
         people = (requested_by, *authors)
         requests = tuple(
@@ -241,8 +228,6 @@ class Ledger:
         }
         emit.add("granted", r.id, approvals[-1].approver, {"grant": grant})
 
-    # -- decide, revoke, withdraw -------------------------------------------------
-
     def _authorize(self, request: Request, approver: Approver) -> str:
         if (
             approver.subject in request.authors
@@ -266,8 +251,6 @@ class Ledger:
         expires_at: str | None = None,
         note: str = "",
     ) -> str:
-        """Record an approval or denial and return the request's status. Repeating a
-        `decision_id` returns the original result. Conditions may only narrow."""
         if outcome not in {"approve", "deny"}:
             raise PermissionsError("invalid_request", "outcome")
 
@@ -347,8 +330,6 @@ class Ledger:
         if any(
             not set(d.conditions) <= allowed for d in previous if d.outcome == "approve"
         ):
-            # An earlier partial approval predating the enforcement list cannot
-            # complete into a grant whose narrowed fields no reader enforces.
             raise PermissionsError("invalid_request", "condition is not enforced")
         self._grant(emit, req, approvals, {**current, **conditions}, rule)
         return "approved"
@@ -362,7 +343,6 @@ class Ledger:
         return params
 
     async def revoke(self, grant: str, reason: str, approver: Approver) -> None:
-        """End a grant at the next authorization boundary."""
 
         def plan(state: State, emit: Emitter) -> None:
             found = state.grants.get(grant)
@@ -379,7 +359,6 @@ class Ledger:
         await self._commit(plan)
 
     async def withdraw(self, request: str, by: str) -> None:
-        """The author took a pending request back."""
 
         def plan(state: State, emit: Emitter) -> None:
             if request not in state.requests:
@@ -392,7 +371,6 @@ class Ledger:
     async def add_envelope(
         self, ident: str, pattern: str, outcome: str, approver: Approver
     ) -> Envelope:
-        """A standing operator decision: `approve` or `deny` keys matching `pattern`."""
         if "operator" not in approver.roles:
             raise PermissionsError("approval_insufficient")
         if outcome not in {"approve", "deny"} or not pattern or not ident:
@@ -413,8 +391,6 @@ class Ledger:
 
         return await self._commit(plan)
 
-    # -- reads --------------------------------------------------------------------
-
     def _items(self, state: State, application: str, revision: str) -> tuple[Item, ...]:
         found: dict[str, Item] = {}
         for r in state.requests.values():
@@ -430,18 +406,15 @@ class Ledger:
         return tuple(sorted(found.values(), key=lambda i: i.key))
 
     async def grants(self, application: str, revision: str) -> GrantSet:
-        """What admission and use consult."""
         await self._load()
         return GrantSet(
             self._state.version, self._items(self._state, application, revision)
         )
 
     async def key_status(self, application: str, revision: str, key: str) -> str:
-        """`absent` or the status of one declared permission, read at the current version."""
         return (await self.grants(application, revision)).status(key)
 
     async def pending(self, approver: Approver) -> tuple[Pending, ...]:
-        """Pending requests the approver may decide, with the previous revision's grant."""
         await self._load()
         state, found = self._state, []
         for r in state.requests.values():
@@ -456,7 +429,6 @@ class Ledger:
         return tuple(sorted(found, key=lambda p: p.request.requested_at))
 
     async def listing(self, application: str | None = None) -> tuple[Listed, ...]:
-        """Every request, oldest first, optionally of one application."""
         await self._load()
         state, found = self._state, []
         for r in state.requests.values():
@@ -484,7 +456,6 @@ class Ledger:
             raise PermissionsError("ledger_unavailable") from None
 
     async def verify(self) -> bool:
-        """Recompute the hash chain over the whole log."""
         head, after = "", 0
         while True:
             batch = await self._store.read(after, BATCH)

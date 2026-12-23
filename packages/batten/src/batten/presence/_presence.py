@@ -83,11 +83,6 @@ def _descriptors(
 
 
 class Presence:
-    """Enrollment, challenges and verification for one application. It is the host's
-    `PresenceVerifier`; its ceremonies are reached only through the browser routes.
-    Every enrollment, refusal, suspect credential and removal is captured, and the
-    `notice` is called for each enrollment, suspect credential and removal."""
-
     def __init__(
         self,
         *,
@@ -104,7 +99,6 @@ class Presence:
         self._notice, self._now = notice, now
 
     async def verify(self, call: OperationCall) -> str | None:
-        """`None` to admit; `presence_unavailable` when the store fails."""
         try:
             await self._verify(call)
         except PresenceRefused as refused:
@@ -186,8 +180,6 @@ class Presence:
     async def challenge(
         self, actor: Actor, operation: str, inputs: Mapping[str, object]
     ) -> dict[str, object]:
-        """WebAuthn request options for one person-only call with exactly these inputs,
-        from this session."""
         _person(actor)
         mine = await self._store.credentials(actor.subject)
         if not mine:
@@ -223,7 +215,6 @@ class Presence:
         return await self._step_up.start(actor)
 
     async def finish_step_up(self, actor: Actor, ticket: str, proof: str) -> str:
-        """An enrollment grant, after the step-up named by `ticket` is finished."""
         try:
             _person(actor)
             if not await self._step_up.finish(actor, ticket, proof):
@@ -301,8 +292,6 @@ class Presence:
     async def register(
         self, actor: Actor, grant: str, response: Mapping[str, object]
     ) -> str:
-        """Verify an authenticator's attestation and store its credential; the grant is
-        spent whatever the outcome. Returns the credential id, base64url."""
         try:
             credential = await self._register(actor, grant, response)
         except PresenceRefused as refused:
@@ -359,7 +348,6 @@ class Presence:
         return credential
 
     async def remove(self, operator: Actor, credential_id: bytes) -> bool:
-        """Remove a credential at once, as the operator; captured and announced."""
         stored = await self._store.credential(credential_id)
         if stored is None or stored.removed_at is not None:
             return False
