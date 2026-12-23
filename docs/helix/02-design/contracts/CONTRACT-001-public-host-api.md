@@ -400,6 +400,13 @@ asked with their own token, says they are in that group.
    the ids of the admitting groups. If it cannot be written, they are refused. A refusal is the
    one uniform `403`; its reason (`no_admitting_group`, `not_added`, `mismatch`, `pin_unavailable`,
    `audit_unavailable`, `unverified`, `malformed`) goes to the audit record only.
+6a. On a UMF table installation of the shared person role (SD-035), the first admission of each
+   person, by any door, writes the row `people_seen` (component `identity`) and the required audit
+   row `identity:first_admission` in one transaction. The row's attributes are the person's
+   permanent id (`subject`: `workspace-user:<workspace user id>` or `invited:<32 hex>`) and the door
+   (`path`: `roster`, `group` or `invitation`). If it cannot be written, the call is refused with the
+   uniform `403` (`audit_unavailable`); a person with no permanent id is refused as
+   `no_permanent_id`. A repeat call writes nothing.
 7. The start is refused without `token` verification, without `audit` and `identity` in the stores
    binding (so the row of 6 outlives the App's own disk), and with `"admit"` other than `true`.
 8. **What outlives a request asks again** (SD-022 slice 3). An agent's turn asks
