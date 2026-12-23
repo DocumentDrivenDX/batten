@@ -21,6 +21,8 @@ from psycopg import sql
 from table_deployment import unseeded
 from test_shared_install import SharedOperator, operator_database
 from test_tables_install import Operator
+from umf_access import unified
+from umf_access.unified import SessionError
 from umf_access.unified.signed_identity import IdentitySigner, IdentityStatement
 
 pytestmark = pytest.mark.integration
@@ -204,6 +206,53 @@ def test_a_shared_installation_opens_only_with_its_key(
             f"signing as identity key {signer.key_id}, fingerprint {fingerprint(signer.key)}"
         ]
         assert secret.split(".")[1] not in " ".join(logged)
+
+
+class Refusal(Exception):
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+def test_only_the_session_functions_refusal_is_called_a_wrong_key(
+    lakebase_fake: LakebaseFake,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    operator = SharedOperator(tmp_path, monkeypatch, capsys)
+    key_file = tmp_path / "identity-key"
+    with operator_database(lakebase_fake, monkeypatch) as (name, _):
+        operator.install_shared(f"--identity-key-file={key_file}")
+        signer, _ = identity_signer(key_file.read_text())
+
+        def opened(sqlstate: str) -> None:
+            async def observe(*_: object) -> None:
+                raise SessionError("refused") from Refusal(sqlstate)
+
+            monkeypatch.setattr(unified, "observe_table_head_async", observe)
+            tables = HostedTables(
+                hosted(lakebase_fake, name),
+                operator.model(1),
+                Everyone(),
+                os.urandom(64),
+                signer=signer,
+                identify=identify,
+            )
+
+            async def scenario() -> None:
+                try:
+                    await tables.open()
+                finally:
+                    await tables.aclose()
+
+            asyncio.run(scenario())
+
+        with pytest.raises(ValueError, match="not one of the installation's"):
+            opened("28000")
+        with pytest.raises(SessionError, match="refused") as passed:
+            opened("40001")
+        assert isinstance(passed.value.__cause__, Refusal)
 
 
 def test_the_right_key_on_another_login_is_not_called_a_wrong_key(
