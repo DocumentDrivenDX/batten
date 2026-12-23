@@ -309,9 +309,9 @@ secret at start. A new deployment served again about 27 seconds later. Without a
 host logins, and UMF's configuration names exactly one; that is a question for UMF. A job of the deployment
 needs the same secret as `BATTEN_DATABASE_URL`; installs and upgrades run as the provisioning identity.
 
-**Two small batten faults it showed.** A standalone deployment whose stores file carries the required empty
-`messaging` list counts as composed, and then needs the `permissions` and `messaging` stores and a ledger
-key; the run listed both. A key that is not the installation's stops the start with an unhandled traceback
+**Two small batten faults it showed.** A standalone deployment of a shared installation was refused when the stores
+binding was its only capability, so the run declared an empty `messaging` list; that made it composed, and
+it then needed the `permissions` and `messaging` stores and a ledger key. A key that is not the installation's stops the start with an unhandled traceback
 where every other refusal prints one line.
 
 Slices 1 to 6 meet section 1 for models without group rules. Slice 7 is needed only by an application
