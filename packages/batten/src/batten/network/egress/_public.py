@@ -39,9 +39,6 @@ PATH = re.compile(r"^/(?!/)[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$")
 
 
 class FetchRate:
-    """Fetches in the last minute for each public-fetch connection. One instance lives in the
-    host binding, so the count spans invocations in that process; replicas count apart."""
-
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._seen: dict[str, list[float]] = {}
@@ -61,8 +58,6 @@ def has_unsafe_chars(text: str) -> bool:
 
 
 def public_url(url: str, name: str) -> tuple[str, str]:
-    """The host and request target of a public fetch. Only `https`, a DNS name (never an
-    address literal or user information) and port 443 are accepted."""
     if not isinstance(url, str) or len(url) > 8192 or has_unsafe_chars(url):
         raise EgressError("invalid_request", name)
     try:
@@ -90,8 +85,6 @@ def public_url(url: str, name: str) -> tuple[str, str]:
 
 
 def isolated_transport(transport: T) -> T | None:
-    """The transport's own transport for public fetches (`isolated()`: separate pools), when
-    it has one whose address policy refuses every kind of private answer."""
     isolated = getattr(transport, "isolated", None)
     if not callable(isolated):
         return None
@@ -100,8 +93,6 @@ def isolated_transport(transport: T) -> T | None:
 
 
 def _public_only(transport: object) -> bool:
-    """Whether the transport's address policy refuses private answers, tried on one of each
-    kind; a local operator's `allow_private_hosts` must not reach arbitrary names."""
     check = getattr(getattr(transport, "address_policy", None), "check", None)
     if not callable(check):
         return False

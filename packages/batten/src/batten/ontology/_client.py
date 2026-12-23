@@ -14,8 +14,6 @@ T = TypeVar("T")
 
 
 class Backend(Protocol):
-    """Runs one call as `actor`. A real backend maps the actor to that person's credential."""
-
     async def read(
         self,
         actor: Actor,

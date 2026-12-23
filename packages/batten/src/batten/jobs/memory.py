@@ -1,9 +1,3 @@
-"""In-memory `Store`: the reference implementation, for tests and single-process demos.
-
-It loses everything on exit and is not shared between processes; a host that needs
-durability binds a database-backed store instead.
-"""
-
 from __future__ import annotations
 
 import uuid

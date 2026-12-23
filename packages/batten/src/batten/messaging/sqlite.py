@@ -1,10 +1,3 @@
-"""Durable messaging in one SQLite file: at-least-once, leases, settlement, deduplication.
-
-Every transition is one immediate transaction, so competing consumers in several processes
-on one machine never claim the same delivery. It is not a network broker and not the
-PostgreSQL provider the contract names first.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -86,8 +79,6 @@ class SqliteMessageStore:
                 raise
             db.execute("COMMIT")
             return result
-
-    # -- publish and lookup -------------------------------------------------
 
     async def publish(
         self,
@@ -177,8 +168,6 @@ class SqliteMessageStore:
             return PublicationReceipt(message_id, _time(row[0]), False, None)
 
         return await asyncio.to_thread(self._write, work)
-
-    # -- receive ------------------------------------------------------------
 
     def _claim(
         self,
@@ -271,8 +260,6 @@ class SqliteMessageStore:
                 return found
             await asyncio.sleep(min(0.05, max(deadline - time.monotonic(), 0)))
 
-    # -- settle and extend --------------------------------------------------
-
     async def settle(
         self,
         requirement: Requirement,
@@ -347,7 +334,7 @@ class SqliteMessageStore:
             wanted = now + timedelta(milliseconds=visibility_ms)
             if wanted > cap:
                 raise MessagingError("limit_exceeded")
-            deadline = max(_time(current), wanted)  # never shortens
+            deadline = max(_time(current), wanted)
             db.execute(
                 "UPDATE deliveries SET leased_until = ? WHERE delivery_id = ?",
                 (_stamp(deadline), ident),

@@ -1,5 +1,3 @@
-"""The client-facing backend over a `Store`: what a host with its own supervisor binds."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -10,8 +8,6 @@ from ._values import JobSpec, RunRecord
 
 
 class StoreBackend:
-    """Starts, reads and cancels runs in a `Store`; a `Supervisor` executes them."""
-
     def __init__(self, store: Store, clock: Clock = lambda: datetime.now(UTC)) -> None:
         self._store, self._clock = store, clock
 

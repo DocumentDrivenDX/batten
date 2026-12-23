@@ -5,14 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-# What every audit frame of a call on a resource carries, beside the declared attributes.
 RESOURCE_SLOTS = ("resource_kind", "resource_action", "resource_id")
 
 
 @dataclass(frozen=True)
 class Resource:
-    """`input` is the input field that holds the id of a `kind`; the caller needs `action`."""
-
     kind: str
     input: str
     action: str
@@ -25,8 +22,6 @@ class Resource:
 
 
 def resource_id(resource: Resource, inputs: object) -> str | None:
-    """The id in a call's inputs, or None when it is missing. GraphQL sends text as
-    `{"string": ...}`."""
     value = inputs.get(resource.input) if isinstance(inputs, Mapping) else None
     if isinstance(value, Mapping) and set(value) == {"string"}:
         value = value["string"]

@@ -1,5 +1,3 @@
-"""Portable `batten.model/1`. Names an alias and a budget, never a vendor."""
-
 from ._client import (
     Alias,
     AliasBinding,

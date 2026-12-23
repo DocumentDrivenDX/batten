@@ -1,5 +1,3 @@
-"""A SQLite event log for the permission ledger."""
-
 from __future__ import annotations
 
 import asyncio
@@ -16,9 +14,6 @@ COLUMNS = "seq, at, kind, subject, actor, body, previous_hash, hash"
 
 
 class SqliteEventStore:
-    """Writes are `BEGIN IMMEDIATE` with a check of the last `seq`, so two writers cannot
-    both extend the same history. A database failure is `ledger_unavailable`."""
-
     def __init__(self, path: Path) -> None:
         self._path = path
         self._ready = False
@@ -32,8 +27,6 @@ class SqliteEventStore:
 
     @staticmethod
     def _prepare(db: sqlite3.Connection) -> None:
-        """Switching to WAL and creating the table take locks the busy timeout does not
-        cover, so a second writer starting at the same moment retries."""
         for attempt in range(100):
             try:
                 db.execute("PRAGMA journal_mode=WAL")

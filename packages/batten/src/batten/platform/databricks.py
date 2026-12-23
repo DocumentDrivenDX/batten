@@ -1,18 +1,3 @@
-"""The Databricks bundle provider for platform assets (format `batten.databricks.bundle/1`).
-
-One package is one bundle under `<root_path>/<package>/`: a JSON `databricks.yml` entry and
-its sources, deployed with `bundle deploy`, and a `.batten-digest` marker written last. The
-marker records the package digest, the native operation, the native resource IDs, a
-fingerprint of each resource at deploy time and the initialization phases that have run.
-Staleness and drift are read from live state, never from the bundle tool's own state, which
-does not look at the workspace.
-
-This module imports no SDK and no subprocess code. `BundleApi` is the whole outside world:
-`batten.hosting.databricks` supplies the real one, a test supplies a fake, and `ReadOnly`
-wraps either for the application, which inspects and never applies. There is no delete path:
-the plan has no `delete` action and `BundleApi` has no delete method.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -74,7 +59,6 @@ def _kinds(resources: object) -> dict[str, list[str]]:
 
 
 def parse_bundle(files: Mapping[str, bytes]) -> dict[str, list[str]]:
-    """The resource keys per kind of the package's entry file, or `asset_unsupported`."""
     entries = [name for name in files if name == ENTRY or name.endswith("/" + ENTRY)]
     if len(entries) != 1:
         raise _unsupported("bundle entry")
@@ -100,9 +84,7 @@ def parse_bundle(files: Mapping[str, bytes]) -> dict[str, list[str]]:
 class Marker:
     digest: str
     operation: str = ""
-    resources: Mapping[str, str] = field(
-        default_factory=dict
-    )  # "jobs.key" -> native ID
+    resources: Mapping[str, str] = field(default_factory=dict)
     fingerprints: Mapping[str, str] = field(default_factory=dict)
     phases: tuple[str, ...] = ()
 
@@ -115,9 +97,6 @@ class Operation:
 
 @dataclass(frozen=True)
 class ResourceState:
-    """A live read: `fingerprint` is a hash of the job or pipeline settings, or the
-    `updated_at` of a schema or volume."""
-
     native_id: str
     fingerprint: str
 
@@ -125,13 +104,11 @@ class ResourceState:
 @dataclass(frozen=True)
 class RunState:
     run_id: str
-    result: str  # succeeded | failed | running
+    result: str
     finished_at: float = 0.0
 
 
 class BundleApi(Protocol):
-    """Reads are used by the application and the operator; writes only by the operator."""
-
     async def packages(self, root: str) -> Mapping[str, Marker]: ...
 
     async def read_marker(self, root: str) -> Marker | None: ...
@@ -158,8 +135,6 @@ class BundleApi(Protocol):
 
 
 class ReadOnly:
-    """The application's view: every write is `asset_denied`."""
-
     def __init__(self, api: BundleApi) -> None:
         self._api = api
 
@@ -201,9 +176,6 @@ class ReadOnly:
 
 @dataclass(frozen=True)
 class Check:
-    """A typed readiness check. `kind` is `exists`, `columns` (all of `columns` present) or
-    `last_run_succeeded` (within `max_age` seconds). Nothing here is executed from app bytes."""
-
     kind: str
     columns: tuple[str, ...] = ()
     max_age: float = 0.0
@@ -223,19 +195,13 @@ class Limits:
 
 @dataclass(frozen=True)
 class Binding:
-    """The operator's side: no credentials. `outputs` maps `<package>/<output>` to the
-    native securable (`uc:table:cat.schema.t`, `uc:volume:...`, `job:<id>`); `access_map`
-    maps a declared access to a Unity Catalog privilege (`read` -> `SELECT`)."""
-
     root_path: str
     target: str
     environment: str
     catalogs: frozenset[str]
     outputs: Mapping[str, str] = field(default_factory=dict)
     access_map: Mapping[str, str] = field(default_factory=dict)
-    readiness: Mapping[str, Check] = field(
-        default_factory=dict
-    )  # predicate sha -> check
+    readiness: Mapping[str, Check] = field(default_factory=dict)
     limits: Limits = field(default_factory=Limits)
 
 
@@ -263,7 +229,6 @@ class BundleProvider:
         return f"{package}@{_digest(sorted(resources.items()))[:12]}"
 
     async def _live(self, marker: Marker) -> bool:
-        """Every recorded resource exists and still has its deploy-time fingerprint."""
         states = await self._api.resources(marker.resources)
         for key, wanted in marker.fingerprints.items():
             state = states.get(key)
@@ -272,7 +237,6 @@ class BundleProvider:
         return all(states.get(key) is not None for key in marker.resources)
 
     async def revision(self) -> str:
-        """A hash of every marker under the root and of each resource's live state."""
         seen = []
         for package, marker in sorted(
             (await self._api.packages(self._bind.root_path)).items()

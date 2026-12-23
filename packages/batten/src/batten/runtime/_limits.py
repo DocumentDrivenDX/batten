@@ -1,5 +1,3 @@
-"""How long one call may take: the host's default, an operation's own capped limit, or a job's."""
-
 from __future__ import annotations
 
 import math
@@ -47,10 +45,6 @@ def check_limits(config: HostConfig) -> None:
 def call_limit(
     config: HostConfig, operation: Operation | None, principal: Actor | None = None
 ) -> float:
-    """What the operation declares, up to the operator's ceiling; else the default.
-
-    `principal` is given where a scope's own deadline bounds the call as well. The
-    application's batch actor may then have as long as the operator allows a job."""
     limit = config.timeout_seconds
     if operation is not None and operation.timeout_seconds is not None:
         limit = min(operation.timeout_seconds, config.max_operation_seconds or limit)
@@ -62,9 +56,6 @@ def call_limit(
 def job_limit(
     config: HostConfig, function: str, timeout_ms: int | None = None
 ) -> float:
-    """How many seconds one run of `function` may take: the smaller of what the operation and
-    the job (`timeout_ms`) declare. Without `max_job_seconds` that can only be less than an
-    ordinary call's limit; with it, a longer declaration is refused and never shortened."""
     operation = next((op for op in config.operations if op.id == function), None)
     ordinary = call_limit(config, operation)
     declared = [
@@ -91,7 +82,6 @@ def job_limit(
 def scope_limits(
     host: _ScopedHost, call: OperationCall, timeout: float
 ) -> tuple[float, tuple[str, str] | None]:
-    """How long the call may still take, and why its scope or the host refuses it."""
     scope = call.scope
     if host.state != "running" or not host.admitted:
         return timeout, ("denied", "not_admitted")

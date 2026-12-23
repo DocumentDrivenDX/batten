@@ -28,8 +28,6 @@ HEADER_KEY = ID
 
 
 class PayloadCodec(Protocol):
-    """Host-injected. Encodes, decodes and validates bytes for an exact profile id."""
-
     async def encode(self, profile: str, value: object) -> bytes: ...
 
     async def decode(self, profile: str, body: bytes) -> object: ...
@@ -38,7 +36,6 @@ class PayloadCodec(Protocol):
 
 
 def _unrecorded(code: str, _operation: str) -> MessagingError:
-    """The contract's closed code list has no audit code, so `effect` says what is known."""
     return MessagingError("unavailable", "unknown" if code == "uncertain" else "none")
 
 
@@ -96,8 +93,6 @@ class Payloads:
 
 
 class Messaging:
-    """Everything a context needs for one live scope. Holds no I/O until a method runs."""
-
     def __init__(
         self,
         requirements: Sequence[Requirement],
@@ -149,8 +144,6 @@ class Messaging:
 
         return await recorded(self._authority, name, mutation, translated, _unrecorded)
 
-    # Operations below are called by Channel and Subscription.
-
     def validate(self, requirement: Requirement, message: OutgoingMessage) -> None:
         limits = self._limits
         if not isinstance(message, OutgoingMessage) or not ID.fullmatch(
@@ -179,7 +172,7 @@ class Messaging:
         self, requirement: Requirement, message: OutgoingMessage
     ) -> PublicationReceipt:
         self.validate(requirement, message)
-        await self.payloads().validate(message.payload)  # before any effect
+        await self.payloads().validate(message.payload)
         return await self.call(
             requirement,
             "publish",
@@ -228,11 +221,9 @@ class Channel:
         self._owner, self._requirement = owner, requirement
 
     async def publish(self, message: OutgoingMessage) -> PublicationReceipt:
-        """Durably accept `message` for every declared subscription, or raise."""
         return await self._owner.publish(self._requirement, message)
 
     async def lookup(self, message_id: str) -> PublicationReceipt | None:
-        """The retained acceptance, or None. None does not prove it never happened."""
         if "idempotent_publish" not in self._requirement.features:
             raise MessagingError("unsupported")
         return await self._owner.lookup(self._requirement, message_id)
@@ -256,11 +247,6 @@ class Subscription:
     async def receive(
         self, *, limit: int, wait_ms: int, visibility_ms: int
     ) -> tuple[Delivery, ...]:
-        """At most `limit` deliveries, each leased for `visibility_ms`. Settle every one.
-
-        An empty result means nothing was seen before the wait ended, not that the
-        subscription is drained.
-        """
         bounds = self._owner.limits
         count = _bounded(limit, 1, bounds.max_batch)
         wait = _bounded(wait_ms, 0, bounds.max_wait_ms)

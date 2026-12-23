@@ -1,5 +1,3 @@
-"""Portable `batten.messaging.channels/1`. Imports no provider and opens no connection."""
-
 from ._client import (
     Authority,
     Channel,

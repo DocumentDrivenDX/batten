@@ -1,5 +1,3 @@
-"""Platform assets: admit the declared manifest against a deployment, then serve clients."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -24,9 +22,6 @@ from ._authority import Capture, ScopeAuthority, ScopeGate
 
 @dataclass(frozen=True)
 class PlatformBindingConfig:
-    """Operator configuration: the deployment service, the receipt of what it deployed for
-    this application, the digest-covered inventory and trusted external release records."""
-
     service: DeploymentService
     receipt: Receipt
     inventory: Mapping[str, str]
@@ -34,8 +29,6 @@ class PlatformBindingConfig:
 
 
 class PlatformAssets:
-    """The declared manifest and, once admitted, the deployment it runs against."""
-
     def __init__(
         self,
         declared: object | None,

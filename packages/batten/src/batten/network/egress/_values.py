@@ -21,8 +21,6 @@ FORBIDDEN_HEADERS = frozenset({
 
 
 class EgressError(Exception):
-    """A refusal with a code; it never carries a URL, header or body."""
-
     def __init__(self, code: str, connection: str | None = None) -> None:
         super().__init__(code if connection is None else f"{code}: {connection}")
         self.code = code
@@ -34,9 +32,6 @@ PUBLIC_RATE_MAX = 600
 
 @dataclass(frozen=True)
 class ConnectionSpec:
-    """`host` is None for the public-fetch connection, which names its host per fetch and
-    carries `public_per_minute` instead."""
-
     id: str
     host: str | None
     methods: frozenset[str]
@@ -106,7 +101,6 @@ def _spec(item: object) -> ConnectionSpec:
 
 
 def _public(item: Mapping[object, object]) -> ConnectionSpec:
-    """The public-fetch connection: GET only, no credential, and a rate per minute."""
     ident, public, methods = item["id"], item["public"], item["methods"]
     rate = public.get("per_minute") if isinstance(public, Mapping) else None
     if not isinstance(rate, int) or isinstance(rate, bool):
@@ -139,8 +133,6 @@ AUTH = {"secret": "purpose", "person": "audience"}
 
 
 def _auth(auth: object) -> tuple[str | None, str | None]:
-    """Which credential the host adds, and its name: a secret's purpose or the audience of
-    the signed-in person's token."""
     if auth is None:
         return None, None
     if not isinstance(auth, Mapping) or len(auth) != 1:

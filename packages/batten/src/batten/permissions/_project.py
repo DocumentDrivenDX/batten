@@ -1,5 +1,3 @@
-"""The ledger's state, folded from its events. Pure; the events are the only source of truth."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -93,7 +91,6 @@ def grant_from(body: Mapping[str, object]) -> Grant:
 
 
 def apply(state: State, event: Event) -> None:
-    """Fold one event into `state`."""
     body = event.body
     state.version, state.head = event.seq, event.hash
     state.versions[event.subject] = state.versions.get(event.subject, 0) + 1
@@ -132,7 +129,6 @@ def moment(text: str) -> datetime:
 
 
 def status_of(state: State, request: str, now: datetime) -> str:
-    """`pending`, `approved`, `denied`, `withdrawn`, `revoked` or `expired`."""
     if request in state.withdrawn:
         return "withdrawn"
     if request in state.denied:

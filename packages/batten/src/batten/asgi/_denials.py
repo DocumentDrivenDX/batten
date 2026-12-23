@@ -1,5 +1,3 @@
-"""Audit of requests refused before any operation call exists."""
-
 from __future__ import annotations
 
 import time
@@ -16,12 +14,6 @@ WINDOW_SECONDS = 60.0
 
 
 class IngressDenials:
-    """Captures `identity:refused` with a reason, at most `LIMIT` frames per reason and
-    minute, so a client without a session cannot fill the log. The last frame before the
-    limit carries `limit_reached`; the next one after it states how many were `suppressed`.
-    The refusal stands whether or not its capture succeeds. Every route of a host takes its
-    limiter from `shared`, so the limit is the host's and not each route's."""
-
     def __init__(
         self,
         observations: Observations,
@@ -33,7 +25,6 @@ class IngressDenials:
 
     @classmethod
     def shared(cls, host: Host) -> IngressDenials:
-        """The one limiter of `host`."""
         found = _BY_HOST.get(host)
         if found is None:
             found = _BY_HOST[host] = cls(host.services.observations)

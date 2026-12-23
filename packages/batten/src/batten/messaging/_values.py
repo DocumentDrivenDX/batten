@@ -34,11 +34,8 @@ CODES = frozenset({
 
 
 class MessagingError(Exception):
-    """A refusal with a schema `error` code. `effect` is `none` only when nothing changed.
-    It never carries a payload, header, receipt string or native exception text."""
-
     def __init__(self, code: str, effect: str = "none", incident_id: str = "") -> None:
-        code = code if code in CODES else "unsupported"  # e.g. capability_unavailable
+        code = code if code in CODES else "unsupported"
         super().__init__(code)
         self.code, self.effect, self.incident_id = code, effect, incident_id
 
@@ -55,8 +52,6 @@ class Requirement:
 
 @dataclass(frozen=True)
 class Limits:
-    """Finite host bounds; a subset of `messaging.schema.json` `limits`."""
-
     max_payload_bytes: int = 262_144
     max_header_bytes: int = 4096
     max_headers: int = 32
@@ -70,8 +65,8 @@ class Limits:
     message_retention_ms: int = 604_800_000
     dedup_ms: int = 86_400_000
     recovery_ms: int = 86_400_000
-    max_inflight_per_owner: int = 1000  # leased deliveries per (resource, subscription)
-    terminal_retention_ms: int = 2_592_000_000  # how long `maintain` keeps settled rows
+    max_inflight_per_owner: int = 1000
+    terminal_retention_ms: int = 2_592_000_000
 
     def __post_init__(self) -> None:
         values = [getattr(self, name) for name in self.__dataclass_fields__]
@@ -178,7 +173,6 @@ def _requirement(item: object) -> Requirement:
 
 
 def parse_requirements(settings: object) -> tuple[Requirement, ...]:
-    """Validate `settings.messaging`: one requirement object per resource."""
     if not isinstance(settings, Sequence) or isinstance(settings, (str, bytes)):
         raise MessagingError("invalid_request")
     found = tuple(_requirement(item) for item in settings)

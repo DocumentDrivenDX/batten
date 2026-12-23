@@ -19,8 +19,6 @@ PendingKind = Literal["assert", "register", "grant"]
 
 
 class PresenceRefused(Exception):
-    """A presence step was refused; `code` is for the audit record, never the caller."""
-
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
@@ -37,7 +35,6 @@ def canonical(value: object) -> bytes:
 
 
 def inputs_digest(operation: str, inputs: object) -> str:
-    """Hex SHA-256 of the canonical JSON of the operation id and its inputs."""
     return hashlib.sha256(
         canonical({"operation": operation, "inputs": inputs})
     ).hexdigest()
@@ -46,7 +43,6 @@ def inputs_digest(operation: str, inputs: object) -> str:
 def challenge_binding(
     application: str, subject: str, operation: str, digest: str
 ) -> bytes:
-    """The second half of a challenge: what the person's assertion is for."""
     text = "\n".join((DOMAIN, application, subject, operation, digest))
     return hashlib.sha256(text.encode("utf-8", errors="strict")).digest()
 
@@ -58,8 +54,6 @@ def hashed(value: str | bytes) -> bytes:
 
 @dataclass(frozen=True)
 class Credential:
-    """A passkey enrolled for one subject. `public_key` is the COSE key."""
-
     id: bytes
     subject: str
     public_key: bytes
@@ -77,9 +71,6 @@ class Credential:
 
 @dataclass(frozen=True)
 class Pending:
-    """A challenge or grant waiting to be taken once. `key` is the assertion nonce, the
-    registration challenge, or the SHA-256 of a grant; `session` and `grant` are hashes."""
-
     kind: PendingKind
     key: bytes
     subject: str

@@ -1,6 +1,3 @@
-"""The approval app's one page and its script. The script writes only with `textContent`, so
-author text (a rationale, a parameter) is shown and never interpreted."""
-
 PAGE = (
     '<!doctype html><html lang="en"><meta charset="utf-8"><title>Permission requests</title>'
     "<style>body{font:14px system-ui;margin:2rem;max-width:60rem}article{border:1px solid #888;"

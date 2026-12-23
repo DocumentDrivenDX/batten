@@ -20,10 +20,6 @@ CATCH_UP = frozenset({"none", "latest"})
 
 
 class JobsError(Exception):
-    """A refusal with a stable code: `unknown_job`, `unknown_schedule`, `unknown_run`,
-    `permission_denied`, `suspended`, `backpressure`, `run_timeout`, `invalid_request`,
-    `capability_unavailable` or `unsupported_schedule`."""
-
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(code)
         self.code, self.detail = code, detail
@@ -91,7 +87,6 @@ def _limit(item: Mapping[str, object], key: str) -> int | None:
 
 
 def parse_jobs(raw: object) -> tuple[JobSpec, ...]:
-    """Parse `{jobs: [...]}` or the bare list; ids must be unique."""
     specs = []
     for item in _items(raw, "jobs"):
         if not set(item) <= {"id", "function", "timeout_ms", "max_concurrency"}:

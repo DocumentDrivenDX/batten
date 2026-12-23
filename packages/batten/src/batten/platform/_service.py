@@ -51,18 +51,13 @@ class DeploymentService:
         self._audit, self._lease_seconds = audit, lease_seconds
 
     async def _emit(self, frame: str, **fields: str) -> None:
-        """One audit frame: IDs, digests and codes only, never native IDs, hosts or content."""
         if self._audit is not None:
             await self._audit(
                 f"platform:{frame}", {"environment": self.environment, **fields}
             )
 
     async def current(self, manifest: Manifest) -> Receipt | None:
-        """The receipt of what is deployed now for this manifest (a restarted runtime's
-        starting point)."""
         return await self._ledger.latest(manifest.digest, self.environment)
-
-    # -- support and integrity -------------------------------------------------
 
     def supports(self, formats: set[Pin]) -> bool:
         return all((p.id, p.version) in self.provider.formats for p in formats)
@@ -79,15 +74,12 @@ class DeploymentService:
     def external(self, release: Ref, output: str) -> str | None:
         return self._externals.get(f"{release.id}/{output}")
 
-    # -- plan ---------------------------------------------------------------------
-
     async def plan(
         self,
         manifest: Manifest,
         inventory: Mapping[str, str],
         releases: Mapping[str, Release] | None = None,
     ) -> Plan:
-        """Read-only: validate, then compare each package with what is deployed."""
         order = validate(manifest, inventory, releases)
         formats = {p.format for p in manifest.packages}
         if not self.supports(formats):
@@ -139,8 +131,6 @@ class DeploymentService:
             digest_of(identity),
         )
 
-    # -- apply and recover --------------------------------------------------------
-
     def _receipt(
         self,
         request_id: str,
@@ -182,9 +172,6 @@ class DeploymentService:
         context: Context,
         releases: Mapping[str, Release] | None = None,
     ) -> Receipt:
-        """Apply an approved plan exactly once per `request_id`, as the only writer of its
-        ownership scope: the lease is held from before the plan is read until after the
-        receipt is written, so a competing apply sees `deployment_stale`."""
         if not context.may_apply:
             raise AssetError("asset_denied")
         holder = secrets.token_hex(8)
@@ -222,7 +209,6 @@ class DeploymentService:
     ) -> Receipt:
         earlier = await self._ledger.find(request_id)
         if earlier is None:
-            # A holder whose lease lapsed may have left work half done: settle it first.
             last = await self.current(manifest)
             if last is not None and last.status == "unsettled":
                 await self.recover(last, manifest, context)
@@ -236,7 +222,6 @@ class DeploymentService:
         if not kinds <= approval.permitted:
             raise AssetError("asset_denied", "change kind")
         if not await self._ledger.claim(request_id, plan.hash):
-            # Another caller reserved it between find and claim: join its outcome.
             lost = await self._ledger.find(request_id)
             if lost is None:
                 raise AssetError("deployment_unsettled", request_id)
@@ -275,7 +260,7 @@ class DeploymentService:
             for c in plan.changes
             if c.action != "none"
         }
-        for name, body in files.items():  # every refusal comes before the first effect
+        for name, body in files.items():
             await self.provider.check(name, body)
         found: dict[str, str] = {}
         operations: dict[str, str] = {}
@@ -323,8 +308,6 @@ class DeploymentService:
     async def recover(
         self, receipt: Receipt, manifest: Manifest, context: Context
     ) -> Receipt:
-        """Read-only reconciliation: observe each intended package and phase and record the
-        result. It never replays a native call."""
         if not self.verify(receipt) or receipt.manifest != manifest.digest:
             raise AssetError("asset_invalid", "receipt")
         found: dict[str, str] = {}
@@ -358,10 +341,7 @@ class DeploymentService:
         )
         return fresh
 
-    # -- inspect --------------------------------------------------------------------
-
     async def inspect(self, receipt: Receipt, manifest: Manifest) -> Assessment:
-        """Recheck contracts, readiness, grants and ownership now; no mutation."""
         if not self.verify(receipt) or receipt.manifest != manifest.digest:
             raise AssetError("asset_invalid", "receipt")
         if (

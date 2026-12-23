@@ -14,10 +14,6 @@ MAX_PAYLOAD_BYTES = 16384
 
 
 class RealtimeError(Exception):
-    """A refusal with a stable code: `unknown_channel`, `invalid_value`, `backpressure`,
-    `invalid_request`, `permission_denied`, `capability_unavailable`, `audit_unavailable`
-    (not published) or `uncertain` (perhaps published, not recorded)."""
-
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(code)
         self.code, self.detail = code, detail
@@ -25,10 +21,6 @@ class RealtimeError(Exception):
 
 @dataclass(frozen=True)
 class Limits:
-    """At most `publishes` per channel in any `window_seconds`; queues hold `queue` messages;
-    one person holds at most `subscribers_per_subject` streams and the process at most
-    `subscriptions`."""
-
     publishes: int = 600
     window_seconds: float = 60.0
     queue: int = 64
@@ -66,7 +58,6 @@ def _channel(item: object) -> ChannelSpec:
 
 
 def parse_channels(settings: object) -> tuple[ChannelSpec, ...]:
-    """Validate `settings.channels` against `realtime.schema.json`."""
     if not isinstance(settings, Sequence) or isinstance(settings, (str, bytes)):
         raise RealtimeError("invalid_request", "channels")
     found = tuple(_channel(item) for item in settings)
@@ -76,7 +67,6 @@ def parse_channels(settings: object) -> tuple[ChannelSpec, ...]:
 
 
 def json_value(value: object) -> bool:
-    """The default payload check: JSON, no NaN, at most 16 KiB."""
     try:
         return len(json.dumps(value, allow_nan=False).encode()) <= MAX_PAYLOAD_BYTES
     except (TypeError, ValueError):

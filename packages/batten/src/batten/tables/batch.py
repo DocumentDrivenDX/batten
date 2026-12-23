@@ -1,9 +1,3 @@
-"""Table commands an application runs as its own batch actor instead of as the caller.
-
-An application lists the commands by name. Only a hook it runs can run them as that actor,
-through the call's context. Asked for as a person, a listed write is refused, and a listed read
-runs under that person's own row rules."""
-
 from __future__ import annotations
 
 import re
@@ -25,8 +19,6 @@ _CODES = {
 
 
 class BatchTablesError(RuntimeError):
-    """`uncertain` means the write may have happened; the same key asks again safely."""
-
     def __init__(self, code: str, operation: str = ""):
         super().__init__(f"{code}: {operation}" if operation else code)
         self.code, self.operation = code, operation
@@ -49,8 +41,6 @@ class BatchRows:
 
 
 class BatchTablePort(Protocol):
-    """A provider's batch identity, limited to the commands it was opened with."""
-
     @property
     def operations(self) -> frozenset[str]: ...
     async def execute(
@@ -65,7 +55,6 @@ class BatchTablePort(Protocol):
 
 
 def parse_batch_tables(declared: object) -> BatchDeclaration:
-    """`{"writes": ["<command>", ...], "reads": ["<command>", ...]}`; either may be absent."""
     if not isinstance(declared, Mapping) or not set(declared) <= {"writes", "reads"}:
         raise BatchTablesError("invalid_declaration")
     writes, reads = _names(declared.get("writes")), _names(declared.get("reads"))
@@ -85,8 +74,6 @@ def _names(value: object) -> frozenset[str]:
 
 
 class BatchTables:
-    """One call's use of the declared batch commands, checked and recorded for that call."""
-
     def __init__(
         self,
         declared: BatchDeclaration,
@@ -98,8 +85,6 @@ class BatchTables:
     async def write(
         self, operation: str, inputs: Mapping[str, object], *, key: str
     ) -> int:
-        """Run one declared write and return how many rows it changed, which may be 0.
-        An empty key is `invalid`: the write could not be asked for again safely."""
         if operation not in self._declared.writes:
             raise await self._undeclared(operation, True)
 
@@ -115,7 +100,6 @@ class BatchTables:
     async def read(
         self, operation: str, inputs: Mapping[str, object], *, cursor: str | None = None
     ) -> BatchRows:
-        """Run one declared read. It sees what the batch actor may see, not the caller."""
         if operation not in self._declared.reads:
             raise await self._undeclared(operation, False)
 
@@ -127,9 +111,6 @@ class BatchTables:
         )
 
     async def _undeclared(self, operation: str, mutation: bool) -> BatchTablesError:
-        """The refusal, recorded under the caller so a hook that catches it cannot hide it.
-        It stands whether or not it can be recorded. Text that is not a command name is
-        recorded as `-`, because it could be anything."""
         name = operation if _NAME.fullmatch(operation) else "-"
         error = BatchTablesError("undeclared_operation", name)
         if self._authority is not None:

@@ -1,5 +1,3 @@
-"""What a transfer token stands for, and where a host keeps the pending ones."""
-
 from __future__ import annotations
 
 import time
@@ -12,8 +10,6 @@ from batten.storage import Absent, Any, ObjectStore
 
 @dataclass(frozen=True)
 class TransferTicket:
-    """One upload or download that a declared operation granted to one person."""
-
     actor: Actor
     application: ArtifactRef
     operation: str
@@ -21,9 +17,9 @@ class TransferTicket:
     resource: str
     key: str
     media_type: str
-    size_bytes: int | None  # set for an upload
+    size_bytes: int | None
     disposition: str = ""
-    assigned: bool = False  # `key` is the id of an object the host named
+    assigned: bool = False
 
     @property
     def upload(self) -> bool:
@@ -32,8 +28,6 @@ class TransferTicket:
 
 @dataclass(frozen=True)
 class TransferLimits:
-    """How long a token waits, and how many may wait in all and for each person."""
-
     ttl_seconds: float = 60.0
     max_pending: int = 1024
     max_pending_per_person: int = 32
@@ -47,31 +41,20 @@ class TransferLimits:
 
 
 class TransferTokens(Protocol):
-    """Pending tokens. A store that cannot answer raises `StorageError("unavailable")`."""
-
     async def add(
         self, token: str, ticket: TransferTicket, limits: TransferLimits
-    ) -> bool:
-        """Keep the token until it expires; False when too many are pending."""
-        ...
+    ) -> bool: ...
 
-    async def take(self, token: str) -> TransferTicket | None:
-        """Remove the token and return its ticket: to one caller only, and to nobody once it
-        has expired."""
-        ...
+    async def take(self, token: str) -> TransferTicket | None: ...
 
 
 class TransferStores(Protocol):
-    """The storage of one transfer's scope (`HostCapabilities.stores.transfer`)."""
-
-    def open(self, resource: str, assigned: bool) -> tuple[ObjectStore, Absent | Any]:
-        """The store that reaches the ticket's object, and an upload's write condition."""
-        ...
+    def open(
+        self, resource: str, assigned: bool
+    ) -> tuple[ObjectStore, Absent | Any]: ...
 
 
 class MemoryTokens:
-    """Tokens of one process: a restart drops them all."""
-
     def __init__(self) -> None:
         self._held: dict[str, tuple[float, TransferTicket]] = {}
 
@@ -91,6 +74,5 @@ class MemoryTokens:
         return True
 
     async def take(self, token: str) -> TransferTicket | None:
-        # Nothing awaits between the lookup and the removal, so two requests never share one.
         expires, ticket = self._held.pop(token, (0.0, None))
         return ticket if expires > time.monotonic() else None

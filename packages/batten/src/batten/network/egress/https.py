@@ -48,8 +48,6 @@ def _wrap(sock: socket.socket, host: str) -> socket.socket:
 
 
 class _Pinned(http.client.HTTPSConnection):
-    """Connects to an already checked address and verifies TLS against the host name."""
-
     def __init__(
         self,
         host: str,
@@ -85,10 +83,6 @@ class _Pinned(http.client.HTTPSConnection):
 
 
 class HttpsTransport:
-    """`allow_private_hosts` is the operator's opt-in, for a local host only: private,
-    loopback and link-local answers pass, cloud metadata and other special answers do not.
-    `resolver`, `connect` and `wrap` exist so tests can script the outside world."""
-
     def __init__(
         self,
         *,
@@ -109,10 +103,6 @@ class HttpsTransport:
         self._public_concurrent = public_concurrent
         self._public: HttpsTransport | None = None
         self._public_lock = threading.Lock()
-        # Egress has its own bounded pools, so slow servers cannot starve the default
-        # executor that storage and database calls use. Name resolution cannot be
-        # interrupted: it runs on a smaller pool and is abandoned at the deadline, so the
-        # threads a hostile resolver can hold are capped.
         self._pool = concurrent.futures.ThreadPoolExecutor(
             max_concurrent, thread_name_prefix="batten-egress"
         )
@@ -122,13 +112,9 @@ class HttpsTransport:
 
     @property
     def address_policy(self) -> AddressPolicy:
-        """The policy applied to every answer; a host that must keep it on checks this."""
         return self._policy
 
     def isolated(self) -> HttpsTransport:
-        """The transport for the public-fetch connection: the same rules, its own pools, and
-        always the public-address policy. Its hosts and name servers are chosen by a URL, so a
-        stalled lookup or a slow host holds only these threads, never an approved host's."""
         with self._public_lock:
             if self._public is None:
                 self._public = HttpsTransport(
@@ -248,7 +234,7 @@ class HttpsTransport:
                 break
             data += chunk
         if expected is not None and len(data) <= max_bytes and len(data) != expected:
-            raise OSError  # the server closed before the declared length
+            raise OSError
         reply_headers = reply.getheaders()
         if (
             300 <= reply.status < 400

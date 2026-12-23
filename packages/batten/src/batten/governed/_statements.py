@@ -31,8 +31,6 @@ _RELATION = re.compile(r"\b(?:from|join)\b(?!\s*[({])", re.IGNORECASE)
 
 @dataclass(frozen=True)
 class StatementSpec:
-    """`text` names tables only as `{source-id}`; `sources` is read from it."""
-
     id: str
     text: str
     sources: tuple[str, ...]
@@ -42,8 +40,6 @@ class StatementSpec:
 
 @dataclass(frozen=True)
 class NamedRead:
-    """One run of a declared statement: its sources resolved and its values checked."""
-
     text: str
     sources: tuple[SourceSpec, ...]
     values: Mapping[str, Scalar]
@@ -51,7 +47,6 @@ class NamedRead:
 
 
 def _check_text(text: str, parameters: Mapping[str, str]) -> tuple[str, ...]:
-    """The source ids the text reads, or a refusal."""
     bare = _LITERAL.sub("''", text)
     places = _PLACE.findall(bare)
     marks = [m for m in _MARK.finditer(bare) if not m.group().startswith("::")]
@@ -103,7 +98,6 @@ def _statement(item: object, sources: set[str]) -> StatementSpec:
 
 
 def parse_statements(settings: object) -> tuple[StatementSpec, ...]:
-    """The statements of a settings object; none when there is no object or no list."""
     if not isinstance(settings, Mapping) or "statements" not in settings:
         return ()
     items = settings["statements"]
@@ -117,7 +111,6 @@ def parse_statements(settings: object) -> tuple[StatementSpec, ...]:
 
 
 def bind_values(spec: StatementSpec, values: object) -> dict[str, Scalar]:
-    """Exactly the declared parameters, each of its declared type."""
     if not isinstance(values, Mapping) or set(values) != set(spec.parameters):
         raise GovernedError("invalid_request", "parameters")
     found: dict[str, Scalar] = {}

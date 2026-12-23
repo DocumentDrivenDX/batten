@@ -17,10 +17,6 @@ MAX_PATH = 2048
 
 
 class BrowserError(Exception):
-    """A refusal with a stable code: `unknown_source`, `egress_refused`, `render_limit`,
-    `unavailable`, `invalid_request`, `permission_denied` or `capability_unavailable`.
-    `egress_refused` never says why: no reason, address or resolution detail."""
-
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(code)
         self.code, self.detail = code, detail
@@ -32,8 +28,6 @@ class Refused(Exception):
 
 @dataclass(frozen=True)
 class SourceSpec:
-    """A declared render source. It names no address, credential or backend."""
-
     id: str
     connection: str | None = None
 
@@ -47,8 +41,6 @@ class Declaration:
 
 @dataclass(frozen=True)
 class Limits:
-    """Ceilings. The operator sets them; a declaration may only lower `max_pages`."""
-
     wall_clock_ms: int = 30_000
     memory_bytes: int = 1 << 30
     output_bytes: int = 10 << 20
@@ -62,8 +54,6 @@ class Limits:
 
 @dataclass(frozen=True)
 class Job:
-    """What a sandbox is asked to do. The URL is built from approved parts only."""
-
     id: str
     url: str
     format: str
@@ -88,8 +78,6 @@ class Rendered:
 
 
 def host_ok(host: str) -> bool:
-    """A public-looking DNS name: no IP literal in any encoding, no single label, no
-    local-only suffix. The proxy is the real boundary; this refuses the obvious early."""
     if host != host.lower() or len(host) > 253 or host.endswith("."):
         return False
     labels = host.split(".")
@@ -101,7 +89,6 @@ def host_ok(host: str) -> bool:
 
 
 def split_entry(entry: str) -> tuple[str, str]:
-    """`host` or `host/prefix` into the host and a prefix ('' or '/segment...')."""
     host, slash, rest = entry.partition("/")
     return host, (slash + rest).rstrip("/") if slash else ""
 
@@ -120,7 +107,6 @@ def _source(item: object) -> SourceSpec:
 
 
 def parse_declaration(settings: object) -> Declaration:
-    """Validate `{sources: [...], formats?: [...], max_pages?: int}`."""
     if not isinstance(settings, Mapping) or "sources" not in settings:
         raise BrowserError("invalid_request", "settings")
     if not set(settings) <= {"sources", "formats", "max_pages"}:

@@ -1,5 +1,3 @@
-"""The storage protocol a provider implements; every method raises `MessagingError`."""
-
 from __future__ import annotations
 
 import hashlib
@@ -18,7 +16,6 @@ from ._values import (
 
 
 def message_digest(message: OutgoingMessage) -> str:
-    """The content digest every store compares to tell a repeat publish from a conflict."""
     text = json.dumps([
         message.payload.profile,
         message.payload.body.hex(),

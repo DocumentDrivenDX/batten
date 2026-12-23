@@ -1,5 +1,3 @@
-"""Portable `batten.executables/1`. Runs operator-pinned programs inside the operator's runner."""
-
 from ._client import (
     Authority,
     Concurrency,

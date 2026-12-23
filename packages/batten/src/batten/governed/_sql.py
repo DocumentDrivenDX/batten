@@ -1,5 +1,3 @@
-"""Render operations to parameterized SQL. Identifiers are validated, never interpolated raw."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -49,7 +47,6 @@ def _where(
 def _named(
     operation: NamedRead, quote: Callable[[str], str], table: Callable[[str], str]
 ) -> str:
-    """Each `{source}` becomes its table, or a subquery of only its declared columns."""
     text = operation.text
     for spec in operation.sources:
         relation = table(spec.table)
@@ -65,10 +62,6 @@ def render(
     quote: Callable[[str], str],
     table: Callable[[str], str] | None = None,
 ) -> tuple[str, dict[str, Scalar]]:
-    """`(sql, named parameters)` with `:name` placeholders.
-
-    `table` maps the three-part name to the backend's own name; the default quotes each part.
-    """
     name = table or (lambda t: _table(t, quote))
     if isinstance(operation, NamedRead):
         return _named(operation, quote, name), dict(operation.values)

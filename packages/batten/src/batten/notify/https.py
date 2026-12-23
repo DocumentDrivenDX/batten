@@ -1,12 +1,3 @@
-"""A generic HTTPS JSON delivery backend for an email API or a chat service.
-
-The operator writes the request as a JSON skeleton; each string leaf may use `$to`, `$subject`,
-`$body` and `$sender`, filled with `string.Template` one leaf at a time, so a value cannot add
-keys or change the structure. The host, the path and every key are the operator's. The backend
-takes the egress `Transport` (port 443, no redirect) and an async `key()` that the host backs
-with `batten.secrets`; the application never sees the credential.
-"""
-
 from __future__ import annotations
 
 import html
@@ -33,21 +24,17 @@ FORBIDDEN = frozenset({"content-type", "content-length", "host", "transfer-encod
 
 @dataclass(frozen=True, repr=False)
 class HttpsBackendConfig:
-    host: str  # FQDN, port 443 only, no IP literal
-    target: str  # path and query, begins with "/", never substituted
-    request: Mapping[str, object]  # JSON skeleton; string leaves may use $to etc.
-    sender: str  # operator-owned From value, substituted as $sender
+    host: str
+    target: str
+    request: Mapping[str, object]
+    sender: str
     credential_header: str | None = "Authorization"
-    credential_scheme: str | None = (
-        "Bearer"  # None: the header value is the secret alone
-    )
+    credential_scheme: str | None = "Bearer"
     idempotency_header: str | None = None
-    success_json: tuple[str, object] | None = None  # e.g. ("ok", True)
-    id_path: str | None = None  # dotted path to the provider message id
+    success_json: tuple[str, object] | None = None
+    id_path: str | None = None
     refused_statuses: frozenset[int] = field(default_factory=frozenset)
-    timeout_ms: int = 10_000  # 1 to 30,000
-    # How the service renders text: `html` escapes `& < > " '` in subject and body; `chat`
-    # escapes `& < >` (Slack-style markup such as <!channel>); `plain` sends text as it is.
+    timeout_ms: int = 10_000
     format: Literal["plain", "html", "chat"] = "plain"
 
     def __repr__(self) -> str:
@@ -70,9 +57,7 @@ class HttpsBackendConfig:
         )
         if bad:
             raise ValueError("invalid https notify backend settings")
-        _fill(
-            self.request, dict.fromkeys(NAMES, "")
-        )  # fails on an unknown name or bad leaf
+        _fill(self.request, dict.fromkeys(NAMES, ""))
 
 
 def _header_ok(name: str | None) -> bool:
@@ -82,7 +67,6 @@ def _header_ok(name: str | None) -> bool:
 
 
 def _fill(node: object, names: Mapping[str, str]) -> object:
-    """Substitute per string leaf; keys, numbers and booleans are copied as they are."""
     if isinstance(node, str):
         try:
             return string.Template(node).substitute(names)

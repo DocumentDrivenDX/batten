@@ -1,5 +1,3 @@
-"""A SQLite ledger for deployment requests and receipts."""
-
 from __future__ import annotations
 
 import asyncio
@@ -13,9 +11,6 @@ from batten.platform import Receipt
 
 
 class SqliteLedger:
-    """Request-to-plan identity is committed before the first native effect; receipts are
-    append-only, so reconciliation adds a receipt and never rewrites one."""
-
     def __init__(self, path: Path) -> None:
         self._path = path
         self._ready = False

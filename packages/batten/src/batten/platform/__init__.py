@@ -1,9 +1,3 @@
-"""Portable `batten.platform.assets/1`: manifests, plans, receipts and resolution.
-
-Imports no vendor or native module; providers (`batten.platform.local`) and the ledger
-(`batten.platform.sqlite`) plug in beside it.
-"""
-
 from ._client import (
     AssetRef,
     Assets,

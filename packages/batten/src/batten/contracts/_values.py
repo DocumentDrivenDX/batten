@@ -1,5 +1,3 @@
-"""Owned immutable snapshots of bounded transport values."""
-
 import json
 import math
 from collections.abc import Mapping

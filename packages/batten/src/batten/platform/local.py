@@ -1,10 +1,3 @@
-"""A local-files provider: packages are written under a root directory.
-
-Format `batten.local.files/1`. Each package becomes `root/<package>/` holding its source
-files and a `.batten-digest` marker. An output is ready when its native directory exists.
-Externally owned resources are directories the operator binds by relative path.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -88,7 +81,7 @@ class LocalFilesProvider:
             self._safe(name)
 
     def supports_predicates(self, predicates: set[Ref]) -> bool:
-        return True  # existence is the only check
+        return True
 
     def output(self, native: str, output: str) -> str:
         return native

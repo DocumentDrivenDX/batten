@@ -26,8 +26,6 @@ class Kind:
 
 @dataclass(frozen=True)
 class EntitlementSettings:
-    """The parsed `batten.entitlements` settings."""
-
     kinds: Mapping[str, Kind]
     actions: frozenset[str]
     grants: str = "entitlements"
@@ -35,14 +33,11 @@ class EntitlementSettings:
 
     @property
     def resolves(self) -> frozenset[str]:
-        """The operations that read a record's id and parent. Each must be a query."""
         return frozenset(k.resolve for k in self.kinds.values() if k.resolve)
 
 
 @dataclass(frozen=True)
 class EntitlementRow:
-    """One row of the application's entitlement record."""
-
     subject_kind: str
     subject: str
     action: str
@@ -54,9 +49,6 @@ class EntitlementRow:
 
 @dataclass(frozen=True)
 class Decision:
-    """`chain` is each resource the decision looked at, as `(kind, id)`: the record first,
-    then its parents, as the records say. It is empty when the record was not resolved."""
-
     allowed: bool
     reason: str
     chain: tuple[tuple[str, str], ...] = ()
@@ -65,13 +57,9 @@ class Decision:
 class EntitlementRows(Protocol):
     async def __call__(
         self, subjects: Collection[str], ids: Collection[str]
-    ) -> Sequence[EntitlementRow]:
-        """The rows whose subject is one of `subjects` and whose resource id is one of
-        `ids`, read as the application's batch actor. It may return more."""
-        ...
+    ) -> Sequence[EntitlementRow]: ...
 
 
-# The groups the identity provider reports for a person, or None when it cannot tell.
 Groups = Callable[[Actor], Collection[str] | None]
 
 
@@ -81,10 +69,6 @@ def _signed_in(actor: Actor) -> str:
 
 @dataclass(frozen=True)
 class EntitlementSource:
-    """What a host gives `HostServices.entitlements`. `person` is the subject a person's rows
-    name: their sign-in subject, or the permanent id of somebody only an invitation admitted
-    (SD-034 5.4). It raises when the host cannot tell."""
-
     settings: EntitlementSettings
     rows: EntitlementRows = field(repr=False)
     groups: Groups = field(repr=False)
@@ -139,7 +123,6 @@ def _check_depth(kinds: Mapping[str, Kind]) -> None:
 
 
 def parse_entitlements(settings: object) -> EntitlementSettings:
-    """The settings, or `ValueError` (`invalid_declaration`) naming the first fault."""
     fields = {"kinds", "actions", "grants", "held_action"}
     if not isinstance(settings, Mapping) or not set(settings) <= fields:
         raise _invalid("entitlements take kinds, actions, grants and held_action")
@@ -163,8 +146,6 @@ def parse_entitlements(settings: object) -> EntitlementSettings:
 def check_operations(
     settings: EntitlementSettings, operations: Mapping[str, Operation]
 ) -> None:
-    """Refuse a declaration the operations do not match, so that no declared check can be
-    missing when a call arrives."""
     for name in settings.resolves:
         found = operations.get(name)
         if found is None or found.mutation or found.resource is not None:

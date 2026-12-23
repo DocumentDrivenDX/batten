@@ -69,12 +69,6 @@ async def _capture(
 
 
 class Transfers:
-    """Issues single-use tokens for uploads and downloads.
-
-    The application gives one instance to its hook and to the host. The hook decides who
-    may move which object, and the host serves the bytes. The local host keeps the tokens in
-    memory; a Databricks host keeps them in its stores schema, for every instance."""
-
     def __init__(
         self,
         *,
@@ -87,7 +81,6 @@ class Transfers:
         self._host: Host | None = None
 
     def bind(self, host: Host, tokens: TransferTokens | None = None) -> None:
-        """Called by `transfer_route`: the host whose calls may issue, and its token store."""
         self._host, self._tokens = host, tokens or self._tokens
 
     async def upload(
@@ -99,7 +92,6 @@ class Transfers:
         size_bytes: int,
         media_type: str,
     ) -> str:
-        """A token to create `key` with exactly `size_bytes` bytes of `media_type`."""
         return await self._upload(call, resource, key, size_bytes, media_type)
 
     async def _upload(
@@ -126,10 +118,6 @@ class Transfers:
         size_bytes: int,
         media_type: str,
     ) -> tuple[str, str]:
-        """A token to create an object the host names, and the id to ask for it by.
-
-        This works on a store that cannot enforce create-only. The object is in a namespace
-        that only the host writes, so knowing the id does not let anyone put one there."""
         object_id = new_assigned_id()
         token = await self._upload(
             call, resource, object_id, size_bytes, media_type, assigned=True
@@ -145,7 +133,6 @@ class Transfers:
         media_type: str,
         filename: str,
     ) -> str:
-        """A token to read `key` once, offered to the browser as `filename`."""
         return await self._download(call, resource, key, media_type, filename)
 
     async def download_assigned(
@@ -157,8 +144,7 @@ class Transfers:
         media_type: str,
         filename: str,
     ) -> str:
-        """`download`, for the id that `upload_assigned` returned."""
-        assigned_key(object_id)  # refuses anything that is not an id
+        assigned_key(object_id)
         return await self._download(
             call, resource, object_id, media_type, filename, assigned=True
         )
@@ -190,7 +176,6 @@ class Transfers:
         disposition: str = "",
         assigned: bool = False,
     ) -> str:
-        """Record, then keep the token: without the first record there is no token."""
         host, scope, actor = self._host, call.scope, call.actor
         if host is None:
             raise RuntimeError("no host serves these transfers")
@@ -238,12 +223,10 @@ class Transfers:
         return token
 
     async def take(self, token: str) -> TransferTicket | None:
-        """Spend the token. One caller gets its ticket, whichever instance it asks."""
         return await self._tokens.take(token) if token else None
 
 
 async def _exactly(source: AsyncIterable[bytes], size: int) -> AsyncIterator[bytes]:
-    """Pass on `source` in bounded parts; refuse a byte too many or too few."""
     seen = 0
     async for part in source:
         seen += len(part)
@@ -284,7 +267,7 @@ class _Endpoint:
             refused = await self._serve(request, sending)
         except StorageError as error:
             if started:
-                raise  # the declared length is now wrong, so the client sees a failure
+                raise
             status, http = _STATUS.get(error.code, ("unavailable", 503))
             if error.effect == "unknown":
                 status, http = "uncertain", 202
@@ -406,7 +389,6 @@ class _Endpoint:
         status: str,
         code: str | None = None,
     ) -> bool:
-        """The admission frame; the storage frames of the same request id say how it ended."""
         try:
             await _capture(
                 self._host,
@@ -431,9 +413,6 @@ def transfer_route(
     path: str = "/api/transfers",
     tokens: TransferTokens | None = None,
 ) -> Route:
-    """`PUT` uploads and `POST` downloads; the token is a header, so it stays out of URLs,
-    access logs and referrers. `person` names who sent a request the host has let in.
-    `tokens` keeps the pending tokens, in memory when it is absent."""
     transfers.bind(host, tokens)
     return Route(
         path, _Endpoint(transfers, host, person, stores), methods=["PUT", "POST"]

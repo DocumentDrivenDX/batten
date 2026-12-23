@@ -1,5 +1,3 @@
-"""Pure resolution: validate joins and artifacts, choose one export or refuse, emit evidence."""
-
 from __future__ import annotations
 
 import hashlib
@@ -19,9 +17,6 @@ Qualified = Mapping[str, frozenset[tuple[str, str]]]
 
 @dataclass(frozen=True)
 class Resolution:
-    """The inert evidence for one requirement. `export` is `None` when an optional
-    requirement has no candidate: it stays inactive and cannot be called."""
-
     requirement: ServiceRequirement
     export: ServiceExport | None
     evidence: Mapping[str, object]
@@ -29,7 +24,6 @@ class Resolution:
 
 
 def validate_catalog(catalog: Catalog) -> None:
-    """Every child agrees with exactly one parent and target; no dangling reference."""
     apps = {a.id for a in catalog.applications}
     interfaces = {i.id for i in catalog.interfaces}
     exports = {e.id for e in catalog.exports}
@@ -48,7 +42,6 @@ def validate_catalog(catalog: Catalog) -> None:
 
 
 def verify_artifacts(catalog: Catalog, artifacts: Mapping[str, bytes]) -> None:
-    """Every original artifact is present and matches its SHA-256; one ID, one digest."""
     wanted: list[tuple[str, str]] = [
         *((a.artifact_id, a.artifact_sha256) for a in catalog.applications),
         *((i.contract_artifact_id, i.contract_sha256) for i in catalog.interfaces),
@@ -69,8 +62,6 @@ def evidence_for(
     export: ServiceExport,
     deployment: str,
 ) -> tuple[Mapping[str, object], str]:
-    """The resolution evidence: snapshot, consumer, provider, revisions, descriptor,
-    profile, deployment and the dependency edge used by lifecycle checks."""
     apps = {a.id: a for a in catalog.applications}
     face = {i.id: i for i in catalog.interfaces}[export.interface_revision]
     consumer, provider = (
@@ -111,11 +102,6 @@ def resolve(
     deployment: str,
     visible: Callable[[str], bool] = lambda export: True,
 ) -> Resolution:
-    """Choose the one visible export that implements the exact interface revision.
-
-    No candidate: `service_unavailable` (required) or an inactive resolution (optional).
-    Several without an explicit selection: `service_ambiguous`. A profile the host has not
-    qualified: `service_incompatible`. Nothing picks the first or newest."""
     validate_catalog(catalog)
     need = {r.id: r for r in catalog.requirements}.get(requirement)
     if need is None:
@@ -142,8 +128,6 @@ def startup_order(
     deployment: str,
     visible: Callable[[str], bool] = lambda export: True,
 ) -> tuple[str, ...]:
-    """Application revisions, providers first, over every resolvable required requirement.
-    A required cycle is `component_cycle`; no order is guessed."""
     edges: dict[str, set[str]] = {a.id: set() for a in catalog.applications}
     for need in catalog.requirements:
         if not need.required:

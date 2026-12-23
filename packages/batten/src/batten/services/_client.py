@@ -1,5 +1,3 @@
-"""The host's binding operation, and what an application sees when it uses a service."""
-
 from __future__ import annotations
 
 import hashlib
@@ -21,15 +19,11 @@ from ._values import (
 
 @dataclass(frozen=True)
 class Operator:
-    """The verified identity of a binding operation and whether it may bind."""
-
     subject: str
     may_bind: bool = False
 
 
 class Binder:
-    """The host's authorized binding operation: resolve, issue a revision, activate it."""
-
     def __init__(
         self, catalog: Catalog, qualified: Qualified, store: Store, deployment: str
     ) -> None:
@@ -39,7 +33,6 @@ class Binder:
     def resolve(
         self, requirement: str, visible: Callable[[str], bool] = lambda export: True
     ) -> Resolution:
-        """Read-only: no binding, provisioning or execution side effect."""
         return resolve(
             self._catalog, requirement, self._qualified, self._deployment, visible
         )
@@ -51,14 +44,11 @@ class Binder:
         operator: Operator,
         visible: Callable[[str], bool] = lambda export: True,
     ) -> ServiceBinding:
-        """Record a new immutable revision for the resolved export. It is not active yet."""
         if not operator.may_bind:
             raise ServicesError("denied")
         found = self.resolve(requirement, visible)
         if found.export is None or not resource:
             raise ServicesError("service_unavailable")
-        # The resource is part of the revision, so the same resolution bound to another
-        # resource is a new revision, not a conflict with the first.
         pinned = hashlib.sha256(f"{found.evidence_sha256}:{resource}".encode())
         revision = f"{found.requirement.id}@{pinned.hexdigest()[:16]}"
         binding = ServiceBinding(
@@ -82,14 +72,12 @@ class Binder:
         )
 
     async def retire(self, requirement: str, operator: Operator) -> None:
-        """Deactivate. The next use is refused; nothing is replayed."""
         if not operator.may_bind:
             raise ServicesError("denied")
         await self._store.retire(requirement, operator.subject)
 
 
 def _unrecorded(_code: str, operation: str) -> ServicesError:
-    """The contract's closed code list has no audit code."""
     return ServicesError("store_unavailable", operation)
 
 
@@ -100,9 +88,6 @@ class Authority(Protocol):
 
 @dataclass(frozen=True)
 class ServiceHandle:
-    """A current binding: the transport, its pinned profile and the host's opaque resource.
-    Hand `resource` to the transport's own accessor; it grants nothing by itself."""
-
     requirement: str
     interface: str
     export: str
@@ -135,12 +120,9 @@ class Services:
         }
 
     def requirements(self) -> tuple[str, ...]:
-        """This application's declared requirement IDs."""
         return tuple(self._mine())
 
     async def use(self, requirement: str) -> ServiceHandle | None:
-        """Verify the active binding against the current catalog, provider and grants.
-        `None` for an optional requirement with no binding; a required one raises."""
         name = f"services:use:{requirement}"
         return await recorded(
             self._authority,
@@ -196,5 +178,4 @@ class ServicesContext(Protocol):
 
 
 def services(context: ServicesContext) -> Services:
-    """The invocation's services client; `batten.capabilities` supplies the context."""
     return context.services()

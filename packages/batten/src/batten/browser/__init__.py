@@ -1,5 +1,3 @@
-"""Portable `batten.browser/1`. Renders operator-approved pages inside the operator's sandbox."""
-
 from ._client import (
     Authority,
     Browser,

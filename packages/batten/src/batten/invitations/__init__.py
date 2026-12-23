@@ -1,6 +1,3 @@
-"""Portable invitations: who may invite whom, joining by a link, and removal (SD-034). Imports
-no provider, and assumes no way of signing in: the host says who the person is."""
-
 from ._declared import (
     INVITE,
     Allowance,

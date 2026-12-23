@@ -1,5 +1,3 @@
-"""Explicit local application directory; listing never grants app authority."""
-
 from __future__ import annotations
 
 import re
