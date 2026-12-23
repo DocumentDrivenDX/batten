@@ -29,7 +29,8 @@ Batten owns references from controls to native UMF fields/actions and host-conte
 services under CONTRACT-005. Headless installations omit all UI dependencies.
 
 Authors progress from manifests and native UMF/extensions to application-local
-Python/TypeScript controls and hooks. Detailed local code is a normal extension
+Python/TypeScript controls and Python hooks (SD-037: TypeScript runs in the browser
+only, and nothing but Python runs on a host). Detailed local code is a normal extension
 path using the supplied platform APIs and primitives. New third-party libraries
 are exceptional platform extensions requiring explicit owner approval, a pinned
 qualified closure and host admission. No application-driven installation is allowed.

@@ -36,6 +36,13 @@ approval shape); CONTRACT-027 (ledger key); CONTRACT-029 (network goes through e
 
 ## Status
 
+**Not planned for hosts.**
+[SD-037](../solution-designs/SD-037-python-only-backend-with-a-locked-module-set.md) rules
+that a Batten host is one Python process and starts no interpreter of another language. No host
+builds a binding for this capability and none is to be built, on the local host or on
+Databricks. The rest of this contract describes the modules that ship. Whether they are
+removed or kept as unbound library code is open in SD-037.
+
 The capability is `designed` in [SERVICES](../../../SERVICES.md) until a host serves it. Its
 modules ship: the client in `batten.executables` and the local runner in `batten.pinned`; see
 [the guide](../../guide/developer/pinned-executables.md). The client, admission, the
@@ -235,8 +242,7 @@ as the host.
 2. Programs the tool calls in turn. The evidence tool calls `git`, which is not pinned and
    not on the run's `PATH`. Recommendation: pin `git` as a second approved tool's assets
    only if the tool cannot run without it; otherwise have the tool stop calling it.
-3. The Databricks host. An App has no container runtime and may not allow unprivileged
-   namespaces; whether rule 4 holds there is unknown until a probe runs on a workspace.
+3. The Databricks host. Closed by SD-037: not planned. No probe is needed.
 4. The working directory. It is never the caller's directory (rule 2), so a tool that works
    on "the project in the current directory" must take the directory as an argument
    (`{work}/project`). Recommendation: the evidence tool accepts a project path, rather than
