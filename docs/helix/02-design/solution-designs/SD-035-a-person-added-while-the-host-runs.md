@@ -26,7 +26,9 @@ ddx:
 
 # SD-035: A person added while the host runs, through UMF's shared person role
 
-**Status**: Proposed. Nothing in it is built. The owner resumed one shared database role with a signed
+**Status**: Slices 0 to 6 are built and merged on UMF 0.10.24, and slice 6 ran on the workspace on
+2026-12-23 with one person (5.2); slice 7 is not started. The text below section 5.1 was written before
+the build and is kept as the design. The owner resumed one shared database role with a signed
 person on 2026-12-21, after pausing it on 2026-12-18, and accepted that the database then no longer
 separates people by role. This is option (b) of [SD-031](SD-031-people-added-after-a-table-install.md).
 UMF's side is UMF's own SD-034, ADR-008 and CONTRACT-087; "UMF's SD-034" below always means that
@@ -150,7 +152,8 @@ changed is refused, as today.
 
 On a shared installation SD-022's group path admits anybody in an admitting group, with no
 `people_added` row, and CONTRACT-001 rule 9 does not apply. The runtime login is checked at start as
-SD-033 3.1 checks it, and must also be unable to read the key.
+SD-033 3.1 checks it, and must also be unable to read the key. On Lakebase that login is a separate
+password login with no `REPLICATION`, not the App's own identity (5.2).
 
 ### 3.8 The local host
 
@@ -250,6 +253,67 @@ adds this to CONTRACT-087, which until then let the operator either turn logging
 secret. A reader of the key can sign as the batch identity as well as any person. The run used the unmerged draft of UMF's
 slice 2, and no host was running: the job played the host's part.
 
+### 5.2 The run on the workspace (slice 6)
+
+**It ran on 2026-12-23** on the dev workspace, from main at the merge of the slice 5 work, with UMF
+0.10.24, one person and the fabricated notebook model of the native tests. A scratch Lakebase project
+(PostgreSQL 18), a secret scope and one App were made for it and deleted afterwards; each was listed again
+to show it was gone. The database steps ran as the operator in one-off serverless jobs, because Lakebase
+does not answer outside the workspace. Two people were not run: that two people see only their own rows is
+shown by the native tests (section 6), not on the workspace.
+
+**Four findings change the runbook.**
+
+1. **Lakebase gives an App's login `REPLICATION`.** The role it creates for the App's service principal,
+   when the App has a database resource, has the attribute, and the operator cannot remove it: `ALTER ROLE
+   ... NOREPLICATION` as the provisioning identity is refused (`42501`), and the roles API has no field for
+   it. UMF refuses such a host login (`identity-login-invalid`), rightly: a replication login can stream
+   every committed change, the key's row included, and so sign as anybody. UMF is not loosened.
+2. **The platform's event triggers grant on every new table.** They give `SELECT` to `databricks_gateway`
+   and `databricks_reader_<database oid>`, and sometimes every right with grant option to
+   `databricks_superuser`; on a new schema, usage to those and create to `databricks_writer_<oid>`. The
+   functions are not `SECURITY DEFINER`, so the grantor is the table's owner, and UMF's install revokes them
+   on the key table itself: afterwards its grants name the owner only, and `identity-key-exposed` did not
+   fire. Naming the reader or gateway role in `identityKeyReaders` would let all of it sign as anyone; it is
+   not needed and not done.
+3. **`umf-migration-runtime` is not on PyPI.** It is a release asset of the UMF release; the job installed
+   the wheel after checking it against the release's `SHA256SUMS`.
+4. **Serverless jobs abort intermittently** on an OpenSSL self-test inside psycopg's binary build (about
+   half of the jobs here, at random). The work is idempotent and a second run passed each time. Pointing
+   OpenSSL at an empty configuration did not help.
+
+**The design that ran (option A, question 15).** The operator turns on the project's PostgreSQL password
+logins (`enable_pg_native_login`, off by default), and as the provisioning identity creates one login with
+`LOGIN` and nothing else: no replication, superuser, createrole, createdb or bypassrls. The password goes
+only into an App secret, as the whole connection string with `sslmode=verify-full`. The App has **no
+database resource**: removing it deleted the App's replication role from the project, and keeping it would
+leave the App's own identity able to read the key. The deployment uses the DSN binding with
+`"identity": "shared"`; that login is `identityHostLogin` and the stores' runtime login (`stores-migrate`
+and `tables-migrate --login`). Provisioning used `BATTEN_PROVISION_DATABASE_URL` with the operator's minted
+token, since `BATTEN_PROVISION_USER` needs a Lakebase pin. No batten code changed.
+
+**What held.** The install wrote the key to the secret scope and printed its id and fingerprint only. The
+roles that can reach the key table are `databricks_superuser`, the owner role and the provisioning identity;
+the host login cannot. The host (`python -m batten.hosting.databricks`) started with the key only in
+`BATTEN_IDENTITY_KEY` from an App secret; the person signed in, added a note and listed it, and a note owned
+by another id was refused. After two restarts with a fresh runtime, and four more deployments, the same
+permanent id read all its rows, and `people_seen` held one row for it with one `identity:first_admission`.
+A roster naming only another, fabricated person, with no admitting group, refused every call. A different
+key refused the start (UMF: `not-signed`), and no key refused it with `BATTEN_IDENTITY_KEY required`.
+Neither key nor the password appeared in the App's logs, the eighteen audit rows, the App's listing, its
+deployments, `app.yaml` or any response; the App's command line names only the bundle and the deployment.
+
+**Rotating the password** is a short outage. After `ALTER ROLE ... PASSWORD` and the new secret, every call
+to the running App answered a uniform `503` (`unavailable`): it opens a connection per call and reads the
+secret at start. A new deployment served again about 27 seconds later. Without an outage it would need two
+host logins, and UMF's configuration names exactly one; that is a question for UMF. A job of the deployment
+needs the same secret as `BATTEN_DATABASE_URL`; installs and upgrades run as the provisioning identity.
+
+**Two small batten faults it showed.** A standalone deployment of a shared installation was refused when the stores
+binding was its only capability, so the run declared an empty `messaging` list; that made it composed, and
+it then needed the `permissions` and `messaging` stores and a ledger key. A key that is not the installation's stops the start with an unhandled traceback
+where every other refusal prints one line.
+
 Slices 1 to 6 meet section 1 for models without group rules. Slice 7 is needed only by an application
 whose rules name a group.
 
@@ -306,4 +370,8 @@ identity) and CONTRACT-035 (access rows by subject) change with the slice that b
 13. **UMF's question 8, answered by the owner on 2026-12-22:** a separate login for batch work is supported
     and not required.
 14. **UMF's question 9, answered by the owner on 2026-12-22:** a retry after the person's groups changed is
-    refused, as today. UMF's question 10 fell away with question 2. No question for G2 is open.
+    refused, as today. UMF's question 10 fell away with question 2.
+15. **How does a Databricks App reach a shared installation, when Lakebase gives the App's login
+    `REPLICATION` (5.2)?** Answered by the owner on 2026-12-23: a separate password login with no
+    `REPLICATION`, the password only in an App secret, over `verify-full`. It ran in 5.2 and is the path for
+    Apps on the shared profile. Rotating its password without an outage is open, with UMF.
