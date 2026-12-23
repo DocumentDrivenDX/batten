@@ -1,10 +1,3 @@
-"""Batten's side of an MCP server (CONTRACT-039): who is offered which tool, and how a tool
-call becomes one `Host.invoke` as the signed-in person.
-
-The official MCP SDK serves the protocol, revision 2026-07-28 only. Every call runs inside
-`surfaced("mcp", <client name>)`, so each frame the host writes says it came through MCP.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -53,14 +46,11 @@ InvokeFor = Callable[[Context, OperationCall], Awaitable[OperationOutcome]]
 
 
 def mcp_key(application: str, subject: str, client_key: str) -> str:
-    """The host idempotency key for a client's key: scoped to the application and the person,
-    so no client can reach another person's or another surface's recorded outcome."""
     name = f"{application}\nmcp\n{subject}\n{client_key}"
     return uuid.uuid5(BATTEN_MCP_NAMESPACE, name).hex
 
 
 def client_name(meta: Mapping[str, Any] | None) -> str | None:
-    """The name a client declared for itself in a request's `_meta`; its own word."""
     info = (meta or {}).get(CLIENT_META)
     name = info.get("name") if isinstance(info, Mapping) else None
     return name if isinstance(name, str) else None
@@ -93,12 +83,6 @@ async def _current_revision_only(ctx: Context, call_next: CallNext) -> HandlerRe
 
 
 class McpServer:
-    """One catalog of declared operations, offered as MCP tools.
-
-    `permitted` is the host's own check of whether a person may call an operation
-    (`Identity.check`); `tools` offers a person only the tools it allows. `sdk` builds the SDK
-    server a transport runs; the transport says who the person is."""
-
     def __init__(
         self,
         catalog: ToolCatalog,
@@ -122,8 +106,6 @@ class McpServer:
         self._permitted = permitted
 
     def _definition(self, tool: McpTool) -> types.Tool:
-        """A tool that changes data is destructive and not idempotent unless its author says
-        otherwise, as MCP's own defaults have it."""
         mutation = self._operations[tool.entry.operation].mutation
         annotations = types.ToolAnnotations(
             read_only_hint=not mutation,
@@ -142,8 +124,6 @@ class McpServer:
         )
 
     async def tools(self, actor: Actor) -> list[types.Tool]:
-        """The tools `actor` may call. A check that fails hides the tool."""
-
         async def allowed(tool: McpTool) -> bool:
             try:
                 return await self._permitted(actor, tool.entry.operation) is True
@@ -165,8 +145,6 @@ class McpServer:
         meta: Mapping[str, Any] | None,
         invoke: Invoke,
     ) -> types.CallToolResult:
-        """One tool call as `actor`. An unknown tool is a protocol error; everything else is a
-        tool result."""
         tool = self.catalog.tool(name)
         if tool is None:
             raise MCPError(INVALID_PARAMS, "unknown tool")
@@ -214,9 +192,6 @@ class McpServer:
         return _text("unavailable", error=True)
 
     def sdk(self, person: PersonOf, invoke: InvokeFor) -> Server[Any]:
-        """The SDK server for one transport. `person` reads who sent a request; a request with
-        no person is refused before anything else happens."""
-
         def signed_in(ctx: Context) -> Actor:
             actor = person(ctx)
             if actor is None:

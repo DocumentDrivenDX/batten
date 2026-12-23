@@ -1,10 +1,3 @@
-"""MCP over streamable HTTP (CONTRACT-039), served stateless by the official SDK.
-
-The host's own gate signs the person in before a request arrives here; `person` reads who that
-is, for every request. There are no MCP sessions: each POST stands alone and is answered with
-one JSON body.
-"""
-
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Awaitable, Callable, Collection
@@ -27,10 +20,6 @@ RequestInvoke = Callable[[Request, OperationCall], Awaitable[OperationOutcome]]
 
 
 class McpHttp:
-    """An ASGI app to mount where the application serves MCP (for example `/mcp`), behind the
-    host's gate. `hosts` are the `Host` header values it answers; `origins` the browser
-    origins it lets call. Run it inside `running()`, from the application's lifespan."""
-
     def __init__(
         self,
         server: McpServer,
