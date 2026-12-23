@@ -190,6 +190,14 @@ ROOTS = {
     ),
     "app.approval": ("contracts", "runtime", "tables", "asgi", "hosting.local"),
     "app.embedded": ("hosting.databricks",),
+    "app.studio": (
+        "contracts",
+        "capabilities",
+        "tables",
+        "asgi",
+        "hosting.local",
+        "hosting.databricks",
+    ),
     "mcp": ("contracts", "agent", "model"),
     "presence": ("contracts",),
     "secrets": (),
@@ -313,6 +321,7 @@ VENDORS = {
         "tether",
     },
     "app.embedded": {"starlette"},
+    "app.studio": {"starlette", "umf"},
     "mcp": {"mcp", "mcp_types", "starlette"},
     "presence": {"webauthn", "starlette"},
     "realtime.sse": {"starlette"},
@@ -345,6 +354,8 @@ def owner(name: str) -> str:
         return "app.approval"
     if name == "examples.embedded-host.app":
         return "app.embedded"
+    if name.startswith(("examples.studio-records.", "studio_records.")):
+        return "app.studio"
     if not name.startswith("batten."):
         if name.startswith(("scripts.", "tests.", "docs.helix.site.", "skills.")):
             return "tools"

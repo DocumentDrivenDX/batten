@@ -27,7 +27,11 @@ def edge(source: str, target: str, symbol: str) -> None:
     if (
         target.startswith("batten.")
         or target == "approval_desk"
-        or target.startswith("approval_desk.")
+        or target.startswith((
+            "approval_desk.",
+            "studio_records.",
+            "examples.studio-records.",
+        ))
     ):
         destination = owner(target)
         if current != "tools" and destination != current:
