@@ -497,7 +497,8 @@ admits them.
    `on_roster`.
 3. **Holding.** An admitted outside person's roles are those of their live admissions, read again
    at most once a minute, and their operations those `LocalApplication.invitations.grants` give
-   those roles. Their entitlements are decided under their permanent id (CONTRACT-035). They are
+   those roles. A grant may name `tables.<operation>`, the table command of a declared operation, so
+   that on a shared table installation an invited person may call it. Their entitlements are decided under their permanent id (CONTRACT-035). They are
    left out of the directory and of the realtime audiences.
 4. **`joined` runs as `job_subject`'s batch actor** after each admission is first read, as on
    Databricks.
@@ -517,7 +518,8 @@ admits them.
 3. **Permanent ids.** Each development identity (an entry of `LocalApplication.people` that is not
    outside) gets `local:<32 hex>`, minted the first time the host opens with it and kept in
    `deployment.json` under `permanentIds`. An outside person's id is their admission's
-   `invited:<32 hex>`. Each table call is signed for that id, with the person's roles. Only the local
+   `invited:<32 hex>`. Each table call is signed for that id, with the person's roles; the job
+   subject's batch actor signs as the job subject's id and records no first admission. Only the local
    host signs a `local:` id; the Databricks host refuses a call its resolver names one for.
 4. **First admission.** `initialize(shared=True)` creates the stores schema `batten_store` with
    `audit` and `identity` in the local cluster. Every audit frame is committed there before

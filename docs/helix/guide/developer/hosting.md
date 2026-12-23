@@ -816,7 +816,7 @@ another machine than the install.
 
 A table installation is either per-person, as above, or shared (SD-035): one database role for every
 person, and the host signs each call with who it is for. Nothing converts one into the other. The
-Databricks host serves a shared installation (below); the local host does not yet.
+Databricks host and the local host serve a shared installation (below).
 
 - **Configuration.** Add `"identityProfile": "umf.signed-identity/0.1"` and `"identityHostLogin"`, the
   runtime login, the one `--login` names. `groupRoles` is `{}`: the first shared release of UMF refuses
@@ -869,7 +869,25 @@ restart every instance, and only then run `--remove-key`.
 
 This needs the `umf-migration-runtime` wheel of UMF 0.10.24 or later, which can write the key. It ran on
 local PostgreSQL 18 with Lakebase imitated, with a key file; not on a workspace, and the Databricks secret
-store only against a fake.
+store only against a fake. Invitations on a shared installation have not run end to end on the Databricks
+host: the start allows them, and the door and signing are each tested, but no test has an invited person
+join and then call the tables there.
+
+**Serve it on the local host.** `batten run BUNDLE --init --shared`, or
+`LocalRuntime.initialize(shared=True)`, makes a new data directory on the shared profile: the application's
+configuration gains `identityProfile` and the host login `batten_tables_host`, nobody is named, and the key
+goes to `<data>/identity-key`, readable by its owner only. A configuration with group roles is refused.
+Without the flag nothing changes, and an existing data directory is never adopted. The host then:
+
+- refuses to start if `identity-key` may be read or changed by anybody but its owner, or if the host login
+  can reach the key table, and connects as that login;
+- gives each development identity a permanent id `local:<32 hex>` the first time it starts with it, kept in
+  `deployment.json`, and signs its table calls for it; an invited person signs as their `invited:` id;
+- keeps `audit` and `identity` in the `batten_store` schema of the local cluster, commits every audit
+  frame there first, and records each first admission there as on Databricks.
+
+Only the local host signs a `local:` id. For an invited person to call a table command, the invitation
+grants name it as `tables.<operation>` beside the operation itself.
 
 ### Two orders on Lakebase
 
