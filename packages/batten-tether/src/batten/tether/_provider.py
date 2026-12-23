@@ -1,8 +1,6 @@
-"""The batten Tether provider (the public `Provider` protocol, no engine import).
-
-It supplies each tool its session reference, checks the agent and tool grants and the
-agent's roles, enforces workflow states, and runs the entitlement check and the application's
-record-level hook before every dispatch. Tether namespaces its refusals as `x.batten.<reason>`."""
+"""The batten Tether provider: grants, states, entitlements and the application hook
+before every dispatch; Tether namespaces its refusals as `x.batten.<reason>`.
+"""
 
 from __future__ import annotations
 
@@ -37,8 +35,7 @@ async def _deny(operation: str) -> bool:
 
 
 class StepRefused(Exception):
-    """A step refused before the model is called; Tether ends the turn with
-    `x.batten.provider_error` and the batten reason is in the audit frame."""
+    pass
 
 
 class BattenProvider:
@@ -59,8 +56,6 @@ class BattenProvider:
         attributes_seconds: float = 2.0,
         hook_seconds: float = ExecutionLimits().hook_timeout_seconds,
     ) -> None:
-        """Tether stops a provider hook, and so the step or the call, after `hook_seconds`.
-        `attributes` has at most the time that leaves a fifth of them to write the frame."""
         if agents and guard is None:
             raise ValueError(
                 "an agent provider needs the ledger guard or explicit grants"
@@ -84,7 +79,6 @@ class BattenProvider:
         return {SessionRef: SessionRef(session.id)}
 
     def _describe_by(self) -> float:
-        """Asked as a hook starts: when its frame must be written, described or not."""
         return asyncio.get_running_loop().time() + self._hook_seconds * 0.8
 
     async def _audit(
@@ -98,7 +92,6 @@ class BattenProvider:
         operation: str | None = None,
         facts: AuditFacts | None = None,
     ) -> None:
-        """`facts` name the resource an entitlement refusal is about."""
         if self._capture is None:
             return
         frame = (credential.actor, f"agent:{kind}:{agent.id}", session, status, False)
@@ -166,8 +159,6 @@ class BattenProvider:
     async def hidden_tools(
         self, session: SessionState, spec: AgentSpec
     ) -> frozenset[str]:
-        """The tools the state computed for this step does not offer (set by
-        `prompt_section`, which Tether calls first for the same step)."""
         return self._step.pop(session.id, frozenset())
 
     async def before_request(
@@ -223,8 +214,6 @@ class BattenProvider:
         call: ToolCall,
         operation: str,
     ) -> Refused | None:
-        """The held scope again, because it may have been revoked since the `call_tool` gate,
-        then the record the call names."""
         if self._entitlements is None:
             return None
         actor, held = credential.actor, session.held

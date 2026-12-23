@@ -1,8 +1,4 @@
-"""Read-only queries for the functions an application gives the binding (CONTRACT-033).
-
-State facts, `authorize` and `attributes` read through the same `Reader`: the application's
-declared operations that change nothing, as the session's person, through the host's own gate,
-which records each one."""
+"""Read-only queries for the functions an application gives the binding (CONTRACT-033)."""
 
 from __future__ import annotations
 
@@ -25,9 +21,6 @@ async def _unbound(operation: str, inputs: Mapping[str, object]) -> OperationOut
 
 @dataclass(frozen=True)
 class Asked:
-    """What a function is asked about, with `query` to read as `actor`. `query` works only
-    until the function returns, and only in a call the runtime makes."""
-
     actor: Actor
     _query: Query = field(default=_unbound, kw_only=True, repr=False, compare=False)
 
@@ -56,11 +49,6 @@ class Reader:
     def reading(
         self, function: Callable[[About], Awaitable[Answer]], *, in_turn: bool = False
     ) -> Callable[[About], Awaitable[Answer]]:
-        """`function`, able to query. When a query did not succeed there is no answer, even if
-        the function ignored that: `authorize` then denies and `attributes` are omitted.
-
-        `in_turn` runs the function's queries one at a time, so that describing frames never
-        takes more than one of the host's places from the calls people make."""
         place = asyncio.Lock() if in_turn else nullcontext()
 
         async def asked(about: About) -> Answer:
@@ -77,8 +65,6 @@ class Reader:
 
 
 class _Reads:
-    """The queries of one call of a function."""
-
     def __init__(
         self, reader: Reader, actor: Actor, place: AbstractAsyncContextManager[None]
     ) -> None:

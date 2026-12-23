@@ -1,9 +1,4 @@
-"""Which session a gate belongs to, and the resources that session was started about.
-
-Tether's policy request names the session only at some gates and carries the held scope only
-while a turn runs. The host knows both: it sees every command that starts work in a session, and
-it wrote the held scope when it created the session. Tether refuses `held` from every client
-(`managed_setting`), so nothing after creation can change it."""
+"""Which session a gate belongs to, and the resources that session was started about."""
 
 from __future__ import annotations
 
@@ -34,12 +29,9 @@ from ._follow import Reuse, followed, stream_for
 Held = dict[str, tuple[str, ...]]
 KIND = re.compile(r"[a-z][a-z0-9_]{0,62}")
 NAMED = frozenset({"read_session", "read_call_payload", "resume", "link_history"})
-"""Tether's actions whose resource is the session itself."""
 _current: ContextVar[tuple[str, Reuse | None] | None] = ContextVar(
     "batten_agent_session", default=None
 )
-"""The session a command works in, and what the turn it starts, or the read of its result, was
-allowed."""
 
 
 @contextmanager
@@ -52,7 +44,6 @@ def _within(session_id: str, reuse: Reuse | None = None) -> Generator[None]:
 
 
 def session_of(request: AuthzRequest) -> str | None:
-    """The session of a policy request; None for a person's own list of sessions."""
     if request.action in NAMED:
         named = request.resource
         return None if named.startswith("owner:") else named
@@ -61,9 +52,6 @@ def session_of(request: AuthzRequest) -> str | None:
 
 
 def reuse_for(request: AuthzRequest) -> Reuse | None:
-    """What this gate may reuse: its follower's stream's answers, or those of the turn or the
-    read of a turn's result it is asked in, when it is about that turn's own session. Any other
-    gate reuses nothing."""
     stream, current = stream_for(request), _current.get()
     if stream is not None:
         return stream
@@ -73,10 +61,6 @@ def reuse_for(request: AuthzRequest) -> Reuse | None:
 
 
 class ResultHandle:
-    """A turn's handle. Tether asks many read gates for one result, so each call of `result` has
-    a `Reuse` of its own, which begins empty and goes with the call. A call that waits for a long
-    turn asks again after it, because what it was allowed is then too old."""
-
     def __init__(self, handle: TurnHandle, session_id: str) -> None:
         self._handle, self._session_id = handle, session_id
 
@@ -93,10 +77,6 @@ class ResultHandle:
 
 
 class SessionClient:
-    """A Tether client that says which session its commands work in. Tether runs a turn in a
-    copy of the context that started it, so every gate of the turn knows its session, and the
-    gates of one turn share one `Reuse`, which begins empty with the command."""
-
     def __init__(self, client: ClientProtocol) -> None:
         self._client = client
 
@@ -140,7 +120,6 @@ class SessionClient:
 
 
 def checked(held: Mapping[str, Sequence[str]]) -> Held:
-    """Resource ids by kind. A session with no scope is an ordinary client's session."""
     if not held:
         raise ValueError("invalid held scope")
     for kind, ids in held.items():
@@ -155,9 +134,6 @@ def checked(held: Mapping[str, Sequence[str]]) -> Held:
 
 
 class HeldScopes:
-    """Reads and writes a session's held scope in Tether's own store. The scope never changes,
-    so what was read once is kept (bounded, in memory)."""
-
     def __init__(self, capacity: int = 4096) -> None:
         self.store: SessionStore | None = None
         self._seen: OrderedDict[tuple[str, str], Held] = OrderedDict()
@@ -169,8 +145,6 @@ class HeldScopes:
         return self.store.for_actor(actor)
 
     async def of(self, session_id: str, actor: Actor) -> Held:
-        """Empty for a session a client created, and for one the actor does not own, which
-        Tether itself then refuses."""
         key = (session_id, actor.id)
         if key in self._seen:
             self._seen.move_to_end(key)
@@ -191,8 +165,6 @@ class HeldScopes:
         value: dict[str, JsonValue] = {kind: list(ids) for kind, ids in held.items()}
         init = SessionInit(ref=ref, spec=agent, title=title, settings={"held": value})
         found = await self._store(actor).create(actor.id, init)
-        # Tether finds a `ref` by owner and ref alone, so this may be an existing session of
-        # another agent, or about something else.
         if found.spec_id != agent or await self.of(found.id, actor) != held:
             raise ValueError("session_ref_conflict")
         return found.id

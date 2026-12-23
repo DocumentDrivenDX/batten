@@ -1,8 +1,4 @@
-"""A provider's stream, read while the text before is still being handed over.
-
-Tether asks a gate for each piece of text it is given and takes the next only afterwards, so a
-model that is faster than a gate falls behind. Here the text that arrived in the meantime is
-handed over as one piece, under one gate. Nothing waits for more text to come."""
+"""A provider's stream, read while the text before is still being handed over."""
 
 from __future__ import annotations
 
@@ -20,16 +16,11 @@ from tether.client import (
     TextDelta,
 )
 
-AHEAD = 64  # items read and not yet taken
-JOINED = 1_000
-"""Characters of a joined piece. Tether drops a follower's text event over 16 KiB of JSON, and a
-character takes at most 12 bytes of it."""
+AHEAD = 64
+JOINED = 1_000  # Tether drops a follower's text event over 16 KiB of JSON
 
 
 class _InOrder:
-    """The session's recorder, as a provider that is read ahead sees it. The journal takes what
-    the provider reports only after the text before it was handed over, as without reading ahead."""
-
     def __init__(
         self, recorder: AttemptRecorder, delivered: Callable[[], Awaitable[None]]
     ) -> None:
@@ -51,7 +42,6 @@ class _InOrder:
 
 
 def _joined(item: StreamItem, following: StreamItem | None) -> TextDelta | None:
-    """Both as one piece, when they are text of one attempt and not too long together."""
     if not isinstance(item, TextDelta) or not isinstance(following, TextDelta):
         return None
     text = item.text + following.text
@@ -61,7 +51,6 @@ def _joined(item: StreamItem, following: StreamItem | None) -> TextDelta | None:
 
 
 def _first(pieces: deque[StreamItem | None]) -> tuple[StreamItem | None, int]:
-    """Take the first item with the text that joins it, and say how many items that was."""
     item, taken = pieces.popleft(), 1
     while item is not None and pieces:
         both = _joined(item, pieces[0])
@@ -90,8 +79,6 @@ async def _read(
 async def read_ahead(
     port: ModelPort, request: ModelRequest
 ) -> AsyncGenerator[StreamItem]:
-    """The items of `port.stream(request)` in order, then its error if it has one. An item is
-    handed over when the next is asked for. Closing this closes the provider's stream."""
     waiting: asyncio.Queue[StreamItem | None] = asyncio.Queue()
     room = asyncio.Semaphore(AHEAD)
     if request.attempts is not None:

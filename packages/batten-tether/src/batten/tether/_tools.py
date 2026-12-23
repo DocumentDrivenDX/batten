@@ -1,9 +1,4 @@
-"""Declared operations as Tether tools (CONTRACT-032).
-
-A tool call becomes exactly one `Host.invoke` as the turn's host actor, with a UUID key
-derived from the session and Tether's invocation id, so a resumed call reuses its key and
-the host returns the recorded outcome instead of applying the change twice.
-"""
+"""Declared operations as Tether tools (CONTRACT-032)."""
 
 from __future__ import annotations
 
@@ -32,26 +27,20 @@ class InvokingHost(Protocol):
 
 @dataclass(frozen=True)
 class SessionRef:
-    """The Tether session a tool runs in, supplied by the batten provider's capabilities."""
-
     id: str
 
 
 class OutcomeUncertain(Exception):
-    """An effectful call whose outcome the host could not confirm. Raising it makes Tether
-    record an unresolved effect that is not retried; the reason carries no host detail."""
+    """An effectful call whose outcome the host could not confirm; raising it leaves an
+    unresolved effect that is not retried."""
 
 
 def tool_key(application: str, session_id: str, invocation_id: str) -> str:
-    """The host idempotency key: 32 lowercase hex characters, stable across resume."""
     name = f"{application}\n{session_id}\n{invocation_id}"
     return uuid.uuid5(BATTEN_TOOL_NAMESPACE, name).hex
 
 
 class SchemaArguments(BaseModel):
-    """Arguments checked against the declaration's JSON Schema; the model is offered that
-    schema verbatim. The host validates again against the operation's own declaration."""
-
     model_config = ConfigDict(extra="allow", frozen=True)
     declared_schema: ClassVar[Mapping[str, object]] = {"type": "object"}
 
@@ -76,7 +65,6 @@ def arguments_model(entry: ToolEntry) -> type[SchemaArguments]:
 
 
 def result_text(outcome: OperationOutcome, mutation: bool) -> str:
-    """What the model sees. Refusals name the status and the host's code, nothing more."""
     if outcome.status == "succeeded":
         return json.dumps(dict(outcome.result), sort_keys=True, separators=(",", ":"))
     if outcome.status in REFUSALS:
@@ -87,12 +75,8 @@ def result_text(outcome: OperationOutcome, mutation: bool) -> str:
 
 
 class OperationTool:
-    """One Tether `Tool` for one tool entry of an agent declaration."""
-
     model_visible = True
-    replay: Literal["safe", "unsafe"] = (
-        "safe"  # the derived key makes a rerun idempotent
-    )
+    replay: Literal["safe", "unsafe"] = "safe"
     timeout_seconds: float | None = None
     definition_hash: str | None = None
     requires: frozenset[str] = frozenset()
@@ -128,7 +112,6 @@ class OperationTool:
             operation=self.operation.id,
             inputs=args.model_dump(mode="json"),
             actor=credential.actor,
-            # Only a change needs command identity; a read carries no key (CONTRACT-032).
             key=tool_key(self._application, session.id, ctx.invocation_id)
             if mutation
             else None,
@@ -144,9 +127,6 @@ def operation_tools(
     host: InvokingHost,
     application: str,
 ) -> tuple[OperationTool, ...]:
-    """Tether keeps one tool registry per client, so a tool name means one entry across
-    every agent of an application; admission refuses two different entries under one name,
-    including one an agent declared `manual` makes ask and another does not."""
     by_id = {op.id: op for op in operations}
     found: dict[str, OperationTool] = {}
     for agent in agents:
@@ -156,7 +136,6 @@ def operation_tools(
                 raise AgentError("invalid_declaration", "operation")
             if operation.person_only:
                 raise AgentError("invalid_declaration", "person_only")
-            # An agent declared `manual` asks before every change (CONTRACT-033 approval).
             asks = entry.always_ask or (
                 operation.mutation and agent.approval == "manual"
             )
