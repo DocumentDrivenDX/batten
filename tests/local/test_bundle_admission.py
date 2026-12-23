@@ -72,6 +72,7 @@ def namespace(**given: Any) -> argparse.Namespace:
         port=8999,
         init=False,
         readmit=False,
+        shared=False,
         profile=None,
         operation=None,
         actor=None,

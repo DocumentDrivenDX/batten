@@ -6,7 +6,7 @@ import shutil
 import uuid
 from collections.abc import Mapping
 from contextlib import AsyncExitStack
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from batten.asgi import (
     create_app,
@@ -42,12 +42,13 @@ from starlette.routing import BaseRoute
 
 from ._agent_store import LocalAgentStore
 from ._application import LocalApplication as LocalApplication
+from ._application import LocalInvitations
 from ._audiences import AUDIENCES_FILE, read_audiences, write_audiences
 from ._closing import Closing
 from ._directory import people_directory
 from ._graphql_guard import MIN_RESPONSE_BYTES
 from ._graphql_route import graphql_routes
-from ._invited import LocalInvitations, LocalInvited, LocalPeople, local_plan
+from ._invited import LocalPeople, local_invited
 from ._jobs import LocalJobs
 from ._notify import BuiltNotify, build_notify
 from ._observations import LocalObservations
@@ -56,6 +57,7 @@ from ._permissions import bind_permissions
 from ._profile import CapabilityProfile, PermissionsProfile, load_profile
 from ._server import GRACE_SECONDS, Drain, ReadyServer
 from ._settings import LocalSettings
+from ._shared import SharedStore, signed
 from .graphql import GraphqlExposure, GraphqlOperation
 
 if TYPE_CHECKING:
@@ -111,7 +113,10 @@ class LocalRuntime:
                 application.agent_client_limits,
             )
         )
-        self._invited = self._invitations(application)
+        self._invited = local_invited(
+            application, self.identities, self.tables, self.observations
+        )
+        self._shared = SharedStore(self.tables, application.artifact.id)
         subjects = {r: s for s, r in application.native_people.items()}
         execution = application.execution(self.tables.provider, subjects)
         gate = LateHost()
@@ -180,30 +185,6 @@ class LocalRuntime:
         self.jobs = self._build_jobs()
         self._mounted: list[BaseRoute] = []
         self._drains: list[Drain] = []
-
-    def _invitations(self, application: LocalApplication) -> LocalInvited:
-        job, given = application.job_subject, application.invitations
-        entry = None if job is None else application.people.get(job)
-        plan = local_plan(
-            application.capability_settings,
-            given,
-            roles=application.roles,
-            operations={
-                operation.id: operation for operation in application.operations
-            },
-            entitlements=application.entitlements,
-            job_operations=None
-            if entry is None
-            else cast(list[str], entry["operations"]),
-        )
-        return LocalInvited(
-            plan,
-            self.identities,
-            self.tables,
-            self.observations,
-            application.artifact.id,
-            {} if given is None else given.grants,
-        )
 
     def _inside(self) -> dict[str, Mapping[str, object]]:
         """The people who are not outside people, for the directory and realtime audiences."""
@@ -294,7 +275,11 @@ class LocalRuntime:
             self.capabilities.permissions.job_access,
         )
 
-    async def initialize(self, *, prepared: PreparedLocalInstall | None = None) -> None:
+    async def initialize(
+        self, *, prepared: PreparedLocalInstall | None = None, shared: bool = False
+    ) -> None:
+        """A new data directory. `shared` installs the tables on UMF's shared profile, where
+        they name nobody and each call is signed for its person (SD-035 3.8)."""
         app = self.application
         await initialize(
             self.settings.data,
@@ -303,12 +288,15 @@ class LocalRuntime:
             app.native_people,
             app.memberships,
             prepared=prepared,
+            shared=shared,
         )
         if self._broker is not None and self._audiences is not None:
             write_audiences(self.settings.data / AUDIENCES_FILE, self._audiences)
         store = self._invited.store
-        if self._agents is not None or store is not None:
+        if self._agents is not None or store is not None or shared:
             try:
+                if shared:
+                    await self._shared.provision()
                 if self._agents is not None:
                     await self.provision_agent_store()
                 if store is not None:
@@ -337,15 +325,11 @@ class LocalRuntime:
                 Actor("system"), "startup", incident, "started", False
             )
             async with self.observations.scope(Actor("system"), "startup", incident):
-                await self.tables.open()
+                await self.tables.open(signed(self.identities))
                 if self._entitled is not None:
                     # A record that cannot be read stops the start.
                     await self.tables.entitlement_rows(self._entitled.grants, (), ())
-            if self.tables.subjects != {
-                role: subject
-                for subject, role in self.application.native_people.items()
-            }:
-                raise ValueError("installed native identity profile changed")
+            await self._open_people()
             if self._agents is not None:
                 await self._agents.open()
             if self._invited.store is not None:
@@ -363,9 +347,21 @@ class LocalRuntime:
                 await self._invited.store.aclose()
             if self._agents is not None:
                 await self._agents.aclose()
+            await self._shared.aclose()
             await self.tables.aclose()
             await self.observations.aclose()
             raise
+
+    async def _open_people(self) -> None:
+        """On a shared installation each development identity's permanent id, and the store of
+        first admissions; else the installed person roles must be the application's."""
+        if self.tables.shared:
+            self.identities.ids = self.tables.permanent_ids(self._inside())
+            await self._shared.open(self.identities, self.observations)
+        elif self.tables.subjects != {
+            role: subject for subject, role in self.application.native_people.items()
+        }:
+            raise ValueError("installed native identity profile changed")
 
     def _storage_providers(self) -> tuple[StorageProvider, ...]:
         binding = self.application.storage
@@ -469,7 +465,7 @@ class LocalRuntime:
             report = await self.host.aclose()
             if report.state != "closed":
                 raise RuntimeError("local host still draining; resources retained")
-            await closing.run(*storage, *agents, *invited)
+            await closing.run(*storage, *agents, *invited, self._shared.aclose)
             await closing.run(self.tables.aclose, self.observations.aclose)
 
 

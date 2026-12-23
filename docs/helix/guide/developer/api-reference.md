@@ -205,6 +205,15 @@ INVITED_PERSON = 'invited:'
 ```
 
 
+### `LOCAL_PERSON`
+
+*constant.* The prefix of the permanent id the local host mints for a development identity on a shared table installation, followed by 32 random hex digits, kept in the data directory. Only the local host signs it; a Databricks host refuses it (SD-035 3.8).
+
+```python
+LOCAL_PERSON = 'local:'
+```
+
+
 ### `Observations`
 
 *protocol.* Port for audit. `scope` wraps one invocation; `capture` records its actor, operation, invocation id, status and whether it mutates. The host records refusals too; if the final capture fails the outcome is `capture_unavailable`: `unavailable`, or `uncertain` for a mutation.

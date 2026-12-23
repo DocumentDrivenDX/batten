@@ -4,7 +4,7 @@ group the operator marked with `admit`. What it needs to start, and what it keep
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any, Protocol
 
@@ -17,19 +17,19 @@ from batten.contracts import (
     audit_facts,
     audited,
 )
-from batten.hosting.invited import Guest
+from batten.hosting.invited import AUDIT_UNAVAILABLE, Guest
+from batten.hosting.invited import FirstAdmissions as FirstAdmissions
 from batten.hosting.invited import Guests as Guests
+from batten.hosting.invited import Seen as Seen
 
 from ._documents import GROUP_KEY, user_id
 from ._stores_binding import StoresPlan
 
 ADMITTED = "identity:admitted"
-FIRST_ADMISSION = "identity:first_admission"
 NO_PERMANENT_ID = "no_permanent_id"
 NO_GROUP = "no_admitting_group"
 NOT_ADDED = "not_added"  # in an admitting group, with no role in the installed tables
 PIN_UNAVAILABLE = "pin_unavailable"
-AUDIT_UNAVAILABLE = "audit_unavailable"
 
 
 def check_admission(stores: StoresPlan | None, served: bool) -> None:
@@ -90,14 +90,6 @@ def guest(actor: Actor, roles: frozenset[str], until: float) -> Guest:
     )
 
 
-class Seen(Protocol):
-    """Whom a shared installation has admitted (`batten.postgres.identity`)."""
-
-    async def first(
-        self, subject: str, path: str, recorded: Callable[[], Awaitable[None]]
-    ) -> bool: ...
-
-
 class Doors(Protocol):
     """The doors of a host's gate: its roster, whom a group admitted, and invitations."""
 
@@ -123,43 +115,12 @@ def permanent(doors: Doors, actor: Actor) -> tuple[str, str] | None:
     return None if held is None else (str(held["key"]), "invitation")
 
 
-class FirstAdmissions:
-    """The first admission of each person on a shared table installation (SD-035 3.4): the
-    row and its audit record, in one transaction, before the person's first call goes on. A
-    failed write refuses the call. Who is known already is kept in memory as well."""
-
-    def __init__(self, seen: Seen, log: Observations, limit: int = 4096) -> None:
-        self._seen, self._log, self._limit = seen, log, limit
-        self._known: set[str] = set()
-
-    async def enter(self, doors: Doors, actor: Actor) -> str | None:
-        """None once the admitted person's first admission is recorded, else the reason."""
-        found = permanent(doors, actor)
-        if found is None:
-            return NO_PERMANENT_ID
-        return await self.admit(actor, *found)
-
-    async def admit(self, actor: Actor, subject: str, path: str) -> str | None:
-        """None once `subject` (a permanent id) has been recorded, else the reason."""
-        if subject in self._known:
-            return None
-        facts = audit_facts() or AuditFacts()
-        named = {**facts.attributes, "subject": subject, "path": path}
-
-        async def recorded() -> None:
-            with audited(replace(facts, attributes=named)):
-                await self._log.capture(
-                    actor, FIRST_ADMISSION, uuid.uuid4().hex, "admitted", False
-                )
-
-        try:
-            await self._seen.first(subject, path, recorded)
-        except Exception:
-            return AUDIT_UNAVAILABLE
-        if len(self._known) >= self._limit:
-            self._known.clear()
-        self._known.add(subject)
-        return None
+async def enter(first: FirstAdmissions, doors: Doors, actor: Actor) -> str | None:
+    """None once the admitted person's first admission is recorded, else the reason."""
+    found = permanent(doors, actor)
+    if found is None:
+        return NO_PERMANENT_ID
+    return await first.admit(actor, *found)
 
 
 class Door:

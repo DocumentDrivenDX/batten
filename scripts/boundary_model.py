@@ -183,6 +183,7 @@ ROOTS = {
         "hosting.invited",
         "invitations",
         "postgres",
+        "postgres.audit",
         "postgres.identity",
         "postgres.invitations",
     ),

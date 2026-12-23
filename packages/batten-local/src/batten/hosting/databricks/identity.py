@@ -35,6 +35,7 @@ from ._admission import (
     Door,
     FirstAdmissions,
     Guests,
+    enter,
     guest,
     refuse_reused_logins,
 )
@@ -275,7 +276,7 @@ class DatabricksPersonIdentities:
         On a shared table installation a person's first admission is recorded first."""
         reason = await self._admission(actor, token, invited)
         if reason is None and self.first_admissions is not None:
-            reason = await self.first_admissions.enter(self, actor)
+            reason = await enter(self.first_admissions, self, actor)
         return reason
 
     async def _admission(

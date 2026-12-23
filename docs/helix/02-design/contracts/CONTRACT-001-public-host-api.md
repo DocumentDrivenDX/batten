@@ -234,7 +234,8 @@ frame. What the host knows beyond those arguments travels in a context variable
   are the host's own and carry that operation's slots.
 - *Signed subject.* On a table installation of UMF's shared person role (SD-035), the host
   adds the attribute `subject` to the frames of each table call: the permanent id it signed the
-  call for (`workspace-user:<id>` or `invited:<32 hex>`, or `application` for batch work). The
+  call for (`workspace-user:<id>`, `invited:<32 hex>` or, on the local host only,
+  `local:<32 hex>`, or `application` for batch work). The
   frame's `actor` is unchanged. A per-person installation adds no such attribute. A declared
   slot named `subject` is replaced by it.
 - *Frame fields.* An audit frame carries `at_ns`, and `code`, `attributes`, `omitted`,
@@ -403,7 +404,8 @@ asked with their own token, says they are in that group.
 6a. On a UMF table installation of the shared person role (SD-035), the first admission of each
    person, by any door, writes the row `people_seen` (component `identity`) and the required audit
    row `identity:first_admission` in one transaction. The row's attributes are the person's
-   permanent id (`subject`: `workspace-user:<workspace user id>` or `invited:<32 hex>`) and the door
+   permanent id (`subject`: `workspace-user:<workspace user id>` or `invited:<32 hex>`; on the local
+   host also `local:<32 hex>`) and the door
    (`path`: `roster`, `group` or `invitation`). If it cannot be written, the call is refused with the
    uniform `403` (`audit_unavailable`); a person with no permanent id is refused as
    `no_permanent_id`. A repeat call writes nothing.
@@ -499,6 +501,29 @@ admits them.
    left out of the directory and of the realtime audiences.
 4. **`joined` runs as `job_subject`'s batch actor** after each admission is first read, as on
    Databricks.
+
+**The local host on a shared table installation ([SD-035](../solution-designs/SD-035-a-person-added-while-the-host-runs.md) 3.8).**
+
+1. **Installation.** `LocalRuntime.initialize(shared=True)` (`batten run --init --shared`) installs
+   the tables on UMF's shared profile: they name no people and no memberships, the configuration
+   gains `identityProfile` and, unless it names one, `identityHostLogin` `batten_tables_host`, and a
+   new signing key goes to the key table and to `<data>/identity-key`, readable by its owner only.
+   Group roles refuse it. Without the flag a configuration naming the shared profile is refused, and
+   an existing data directory is refused either way and left as it was.
+2. **Start.** The profile is read from the data directory. The start is refused when the key file is
+   missing, is not a regular file of this user, or may be read or changed by anybody else, and when
+   the host login can reach the key table. The host connects as the host login, never as the
+   cluster's owner, and logs the key's id and fingerprint, never the key.
+3. **Permanent ids.** Each development identity (an entry of `LocalApplication.people` that is not
+   outside) gets `local:<32 hex>`, minted the first time the host opens with it and kept in
+   `deployment.json` under `permanentIds`. An outside person's id is their admission's
+   `invited:<32 hex>`. Each table call is signed for that id, with the person's roles. Only the local
+   host signs a `local:` id; the Databricks host refuses a call its resolver names one for.
+4. **First admission.** `initialize(shared=True)` creates the stores schema `batten_store` with
+   `audit` and `identity` in the local cluster. Every audit frame is committed there before
+   `audit.jsonl`, and a person's first admission writes `people_seen` and `identity:first_admission`
+   in one transaction (`path`: `development` or `invitation`), as in point 6a of the Databricks
+   gate. If it cannot be written the call is refused.
 
 A major version changes only for a breaking change; additive changes keep the same
 major. A provider lists the majors it supports in the inventory.

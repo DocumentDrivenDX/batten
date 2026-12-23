@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from batten.contracts import Actor, AuditFacts, audit_facts, audited
 from batten.tables import TablePort
 from batten.umf_postgres import AuthenticatedTransport, create_umf_provider
+from batten.umf_postgres.hosted_tables import HostedTables
+from batten.umf_postgres.signing import person
 from umf_access.unified import SessionIdentity
-from umf_access.unified.signed_identity import IdentityStatement
+from umf_access.unified.signed_identity import IdentitySigner, IdentityStatement
 
 
 class Transport:
@@ -171,3 +175,47 @@ async def test_a_resolver_may_name_only_a_person_by_permanent_id(named: object) 
     await provider.prepare()
     assert await run(provider) == {"error": {"code": "DENIED"}}
     assert binding.identities == []
+
+
+LOCAL_ID = "local:" + "a" * 32
+
+
+async def test_only_the_local_host_signs_a_local_id() -> None:
+    binding = Binding()
+    named = IdentityStatement("person", LOCAL_ID)
+    hosted = HostedTables(
+        cast(Any, None),
+        Path("model.umf.json"),
+        Authority(True),
+        bytes(64),
+        signer=IdentitySigner("k1", bytes(32)),
+        identify=lambda _actor: named,
+    )
+    hosted.provider._factory = lambda: binding
+    await hosted.provider.prepare()
+    assert await run(hosted.provider) == {"error": {"code": "DENIED"}}
+    local = create_umf_provider(lambda: binding, Authority(True))
+    local.sign(lambda _actor: named, local=True)
+    await local.prepare()
+    assert await run(local) == {"ok": True}
+    assert binding.identities == [named]
+    with pytest.raises(ValueError, match="permanent id"):
+        person(LOCAL_ID, ())
+    assert person(LOCAL_ID, ("member",), local=True).subject == LOCAL_ID
+
+
+@pytest.mark.parametrize("subject", ["local:alex", "local:" + "A" * 32, "local:"])
+async def test_the_local_host_signs_only_a_minted_local_id(subject: str) -> None:
+    binding = Binding()
+    provider = create_umf_provider(lambda: binding, Authority(True))
+    provider.sign(lambda _actor: IdentityStatement("person", subject), local=True)
+    await provider.prepare()
+    assert await run(provider) == {"error": {"code": "DENIED"}}
+    assert binding.identities == []
+
+
+async def test_a_provider_that_serves_calls_is_not_told_to_sign() -> None:
+    provider = create_umf_provider(Binding, Authority(True))
+    await provider.prepare()
+    with pytest.raises(RuntimeError, match="already serves"):
+        provider.sign(lambda _actor: None, local=True)

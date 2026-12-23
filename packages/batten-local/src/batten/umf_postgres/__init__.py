@@ -63,17 +63,18 @@ Identify = Callable[[Actor], Any]
 statement is refused: batch work never goes through the provider."""
 
 
-def _signable(identity: Any) -> bool:
-    """A person statement by permanent id, with no groups: what a host may sign for a call."""
+def _signable(identity: Any, local: bool) -> bool:
+    """A person statement by permanent id, with no groups: what a host may sign for a call.
+    A `local:` id only where `local`, on the local host."""
     from umf_access.unified.signed_identity import IdentityStatement
 
-    from .signing import PERSON
+    from .signing import permanent_id
 
     return (
         isinstance(identity, IdentityStatement)
         and identity.kind == "person"
         and isinstance(identity.subject, str)
-        and PERSON.fullmatch(identity.subject) is not None
+        and permanent_id(identity.subject, local=local)
         and not identity.groups
     )
 
@@ -117,7 +118,8 @@ class UmfTableProvider:
     person. One that names nobody here, such as the application's batch actor, is refused.
 
     `identify` says who a call is for when the host signs it (a shared installation, SD-035
-    3.3); the signed subject is then added to the call's audit frames as `subject`."""
+    3.3); the signed subject is then added to the call's audit frames as `subject`. A host
+    that learns the installation's profile only when it opens gives it then, by `sign`."""
 
     def __init__(
         self,
@@ -129,7 +131,15 @@ class UmfTableProvider:
         self._factory, self._authority = factory, authority
         self._reserved = reserved
         self._identify = identify
+        self._local = False
         self._native: NativeBinding | None = None
+
+    def sign(self, identify: Identify, *, local: bool = False) -> None:
+        """Sign every call from now on for whom `identify` names. `local` lets it name a
+        development identity's `local:` id (SD-035 3.8). Before the provider is prepared only."""
+        if self._native is not None:
+            raise RuntimeError("the provider already serves calls")
+        self._identify, self._local = identify, local
 
     async def prepare(self) -> None:
         if self._native is None:
@@ -168,7 +178,7 @@ class UmfTableProvider:
         )
         if self._identify is not None:
             identity = self._identify(actor)
-            if not _signable(identity):
+            if not _signable(identity, self._local):
                 return {"error": {"code": "DENIED"}}
             add_attribute("subject", identity.subject)
         else:
