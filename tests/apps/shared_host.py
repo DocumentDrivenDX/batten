@@ -1,9 +1,3 @@
-"""Serve the fabricated notebook on a shared table installation for the browser scenario.
-
-`python tests/apps/shared_host.py <data> <port>`: initializes a fresh shared data directory,
-lets Rowan invite to notebook `nb1`, and prints the ready line. Dana and Eli are fixture
-outside people; Rowan and Sasha are development identities."""
-
 from __future__ import annotations
 
 import asyncio

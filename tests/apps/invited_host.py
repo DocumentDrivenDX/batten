@@ -1,9 +1,3 @@
-"""Serve the fabricated shared-requests application for the invitation browser scenario.
-
-`python tests/apps/invited_host.py <data> <port>`: initializes a fresh application in `data`
-with invitations allowed, lets Rowan invite to and decide every request, and prints the ready
-line. Dana and Eli are fixture outside people."""
-
 from __future__ import annotations
 
 import asyncio
