@@ -60,8 +60,8 @@ class AppWorkerPostgres(AdmittedPostgres):
         allow_ungated_network: bool = False,
     ) -> None:
         super().__init__(data, command)
-        self.worker = worker
-        self.source = source
+        self.worker = worker.resolve()
+        self.source = source.resolve()
         self.node = locate(None, allow_ungated_network=allow_ungated_network)
         # The use-time `messaging/stage/<resource>` check; None passes (no ledger bound).
         self.stage_gate: Callable[[str], Awaitable[str]] | None = None
