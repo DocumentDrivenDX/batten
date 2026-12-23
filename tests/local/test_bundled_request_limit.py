@@ -92,8 +92,8 @@ async def serve(
     return the inputs that reached the worker."""
     seen: list[dict[str, object]] = []
 
-    def worker(*given: Any) -> Worker:
-        built = Worker(*given)
+    def worker(*given: Any, **options: Any) -> Worker:
+        built = Worker(*given, **options)
         built.seen = seen
         return built
 
