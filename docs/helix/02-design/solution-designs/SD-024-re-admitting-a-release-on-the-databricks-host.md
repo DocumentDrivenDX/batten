@@ -83,6 +83,10 @@ The digest is over the statements' text. A build with a newer UMF that words the
 differently is `tables_changed`, and it has no way forward until slice 2 compares the catalogs or
 release migrations are built. Until then, a build that must be re-admitted keeps its UMF version.
 
+UMF writes a record's or a field's description as a `COMMENT ON` statement. So a reworded
+description is `tables_changed` here, though the local host's `--readmit` accepts one. Slice 1
+stays an exact match, and slice 2's comparison takes descriptions up.
+
 **Entitlements.** A prepared release's entitlement record is a table in the application's schema,
 and CONTRACT-035 needs its row policy to let the batch role select. Both are in the plan. So a
 release that starts to declare entitlements is re-admitted only when an earlier release already

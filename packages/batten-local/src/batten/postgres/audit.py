@@ -46,7 +46,20 @@ INSERT = (
     " VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)"
 )
 
-__all__ = ["COMPONENT", "PostgresAudit"]
+__all__ = ["COMPONENT", "INSERT", "PostgresAudit", "audit_row"]
+
+
+def audit_row(application: str, frame: Mapping[str, object]) -> tuple[object, ...]:
+    """The values of `INSERT` for one audit frame."""
+    return (
+        application,
+        frame["actor"],
+        frame["operation"],
+        frame["invocation"],
+        frame["status"],
+        frame["mutation"],
+        json.dumps(frame, separators=(",", ":")),
+    )
 
 
 MAY_APPEND = "SELECT has_table_privilege({table}, 'INSERT')"
@@ -66,15 +79,7 @@ class PostgresAudit:
         )
 
     async def append(self, frame: Mapping[str, object]) -> None:
-        row = (
-            self._application,
-            frame["actor"],
-            frame["operation"],
-            frame["invocation"],
-            frame["status"],
-            frame["mutation"],
-            json.dumps(frame, separators=(",", ":")),
-        )
+        row = audit_row(self._application, frame)
 
         async def work(cur: AsyncCursor[Any]) -> None:
             await cur.execute(self._insert, row)

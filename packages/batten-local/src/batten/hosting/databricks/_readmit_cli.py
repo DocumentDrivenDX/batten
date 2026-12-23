@@ -67,7 +67,8 @@ def _arguments(argv: list[str]) -> argparse.Namespace:
     step.add_argument(
         "--withdraw",
         action="store_true",
-        help="after the deploy: take away the rights this release does not need",
+        help="take away the rights this release does not need; run it only after the deploy,"
+        " since the release still serving may need them",
     )
     return parser.parse_args(argv)
 

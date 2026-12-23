@@ -1005,7 +1005,9 @@
   ],
   "batten.postgres.audit": [
     "COMPONENT",
-    "PostgresAudit"
+    "INSERT",
+    "PostgresAudit",
+    "audit_row"
   ],
   "batten.postgres.identity": [
     "COMPONENT",
