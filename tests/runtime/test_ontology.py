@@ -7,7 +7,6 @@ from batten.ontology.arras import ArrasBackend
 SETTINGS = {"modules": ["shop"], "actions": ["place-order"]}
 
 
-# Stand-ins named like the Arras types they mimic; the adapter reads names and attributes.
 class Refused(Exception):
     pass
 

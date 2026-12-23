@@ -1,5 +1,3 @@
-"""Fabricated externally pinned artifact for public adapter boundary scenarios."""
-
 import hashlib
 import json
 
@@ -24,7 +22,6 @@ def digest(value: object) -> str:
 
 
 def native_fixture() -> AdmittedNativeTable:
-    """No executable program: this scenario tests host/port wiring, never SQL."""
     configuration: dict[str, object] = {
         "schema": "fabricated",
         "module": "fabricated",

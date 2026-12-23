@@ -1,5 +1,3 @@
-"""Public API3 staging keeps generated connections on the Host request owner."""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable

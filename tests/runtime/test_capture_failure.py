@@ -1,6 +1,3 @@
-"""When the host cannot record a capability call first, the provider is not called; when it
-cannot record how a change ended, the caller is told the change is uncertain."""
-
 from __future__ import annotations
 
 import sqlite3
@@ -44,8 +41,6 @@ class Gate:
 
 
 class Capture:
-    """Takes frames until one whose status contains `lose`."""
-
     def __init__(self, lose: str) -> None:
         self.lose, self.statuses = lose, list[str]()
 

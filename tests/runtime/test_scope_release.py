@@ -1,5 +1,3 @@
-"""A request scope's slot is given back when its cleanup has ended, not before."""
-
 from __future__ import annotations
 
 import asyncio
@@ -34,8 +32,6 @@ async def _wait_through_cancellation(release: asyncio.Event) -> None:
 
 
 class Services:
-    """Allows everything; calls and request cleanup last until `release` is set."""
-
     def __init__(self) -> None:
         self.release = asyncio.Event()
         self.started = asyncio.Event()
@@ -94,12 +90,10 @@ async def services() -> AsyncGenerator[Services]:
     try:
         yield services
     finally:
-        services.release.set()  # a failed test must not leave the loop waiting
+        services.release.set()
 
 
 async def _host(services: Services, timeout: float = 0.05) -> Host:
-    """A blocked cleanup outlasts any `timeout`. The clock stands still, so a scope
-    never expires, however slow the machine."""
     host = Host(
         HostConfig(ARTIFACT, (Operation("read", False),), 1, timeout, PINS),
         HostServices(services, services, services, monotonic=lambda: 0.0),
@@ -118,13 +112,11 @@ async def _scope(host: Host) -> ExecutionScope:
 async def _end_cleanup(services: Services) -> None:
     services.release.set()
     assert services.cleanup is not None
-    # The host's callbacks were added first, so they have run when this returns.
     await asyncio.wait({services.cleanup})
 
 
 async def _assert_one_slot_again(host: Host, closed: ExecutionScope) -> None:
     taken = await _scope(host)
-    # Asking again about the old scope answers `closed` and frees nothing.
     assert (await host.close_scope(closed)).state == "closed"
     with pytest.raises(RuntimeError, match="scope limit"):
         await _scope(host)
