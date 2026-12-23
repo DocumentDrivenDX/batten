@@ -119,10 +119,13 @@ can be written for a person before their first visit.
 
 ### 3.4 First admission
 
-The host keeps one row per subject in the identity store (`batten_identity.people_seen`: subject, first
-admission time, the admitting path). On a call from a subject with no row it writes a required audit row
-`identity:first_admission` with the subject and the path, then the row. If either write fails, the call is
-refused with the uniform refusal. The row is not a grant: removing it changes nothing but the next audit.
+The host keeps one row per subject in the identity store: the table `people_seen` of the stores
+binding's `identity` component (subject, first admission time, the admitting path), beside the login pins
+and the invitations, not a schema of its own. At the gate, on every door (roster, group, invitation), a
+call from a subject with no row writes the row and a required audit row `identity:first_admission` with
+the subject and the path, in one transaction. If either write fails, neither is kept and the call is
+refused with the uniform refusal (`audit_unavailable`); a later call tries again. A repeat call writes
+nothing. The row is not a grant: removing it changes nothing but the next audit.
 
 ### 3.5 Removal
 

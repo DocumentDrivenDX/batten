@@ -33,16 +33,18 @@ from ._admission import (
     NOT_ADDED,
     PIN_UNAVAILABLE,
     Door,
+    FirstAdmissions,
     Guests,
     guest,
     refuse_reused_logins,
 )
 from ._credentials import CEILING_SECONDS, ForwardedCredentials, TokenVault
-from ._deployment import IDENTITY, Deployment, JobsPlan
+from ._deployment import IDENTITY, Deployment
 from ._documents import identity_form, user_id, workspaces
 from ._forwarded import MAX_TOKEN_BYTES, ForwardedPeople, clean
 from ._group_names import EffectivePeople, GroupNames, worker_groups
-from ._invited import UNAVAILABLE, InvitedPeople, joined_operations
+from ._invited import UNAVAILABLE, InvitedPeople
+from ._job_identity import JobIdentity
 from ._workspace_me import TokenVerifier, Verified, WorkspaceMe
 
 INTERFACE = {"id": "batten.identity", "version": "1"}
@@ -53,35 +55,6 @@ RETRY_SECONDS = 10.0
 """How long a failed second read for a roster person is left alone. They keep their own roles."""
 NOT_BY_GROUP = frozenset({NO_GROUP, NOT_ADDED, UNVERIFIED})
 """Why a group did not admit somebody whom an invitation may still admit."""
-
-
-class JobIdentity:
-    """Admits the service principal, as a batch actor, for the plan's functions only, and for
-    the release's `joined` operation where invitations are allowed (SD-034 5.2). It
-    needs the roles a person would: a function whose action names roles the principal does not
-    hold, or declares no authorization, is refused before a hook runs. A principal that may
-    not call an allowed `joined` refuses the start: no invited person would be let in."""
-
-    def __init__(self, deployment: Deployment, plan: JobsPlan) -> None:
-        self._entry = deployment.identities[plan.run_as]
-        joined = joined_operations(deployment.invitations)
-        self._subject, self._functions = plan.run_as, plan.functions | joined
-        roles = cast(list[str], self._entry["roles"])
-        self._granted = frozenset(
-            f for f in self._functions if may_call(deployment.grants, f, roles)
-        )
-        if not joined <= self._granted:
-            raise ValueError("the jobs service principal may not call `joined`")
-
-    def actor(self) -> Actor:
-        return Actor(self._subject, session=self._entry["id"], kind="batch")
-
-    async def check(self, actor: Actor, operation: str) -> bool:
-        return (
-            actor == self.actor()
-            and operation in self._functions
-            and operation in self._granted
-        )
 
 
 @dataclass(frozen=True)
@@ -133,6 +106,7 @@ class DatabricksPersonIdentities:
         self._groups: dict[str, tuple[Mapping[str, str], float]] = {}
         self.guests = Guests(verification_ttl, clock)
         self._door: Door | None = None
+        self.first_admissions: FirstAdmissions | None = None
         self._inviting, self.invited = inviting, cast(InvitedPeople | None, None)
         self._grants = grants
         self._forwarded = ForwardedPeople(self.people)
@@ -297,7 +271,16 @@ class DatabricksPersonIdentities:
         doors are asked in order: the roster, the admitting groups, then invitations. An
         invited person is admitted by the forwarded headers and their live admissions; their
         token is not asked about (SD-034 5.4 and 5.8). Without `invited` the last door is not
-        asked, and `no_admitting_group` means a fresh read found them in no admitting group."""
+        asked, and `no_admitting_group` means a fresh read found them in no admitting group.
+        On a shared table installation a person's first admission is recorded first."""
+        reason = await self._admission(actor, token, invited)
+        if reason is None and self.first_admissions is not None:
+            reason = await self.first_admissions.enter(self, actor)
+        return reason
+
+    async def _admission(
+        self, actor: Actor, token: str | None, invited: bool
+    ) -> str | None:
         if actor.subject in self.people or not self._inviting:
             return await self._verify(actor, token)
         reason: str | None = NO_GROUP
