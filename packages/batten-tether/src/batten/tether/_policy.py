@@ -1,7 +1,7 @@
 """Tether's one policy decision point, composed by batten (CONTRACT-033, ADR-022).
 
-The first refusal wins: the request carries no host actor; the ledger refuses; the person no
-longer holds a resource the session is about, when the host declares entitlements (CONTRACT-035);
+The first refusal wins: the request carries no host actor; the host no longer admits the person;
+the ledger refuses; the person no longer holds a resource the session is about, when the host declares entitlements (CONTRACT-035);
 the application's `authorize` hook refuses or raises. Tether's allow-all default is never
 installed.
 """
@@ -21,9 +21,12 @@ from ._entitlements import SessionEntitlements
 from ._follow import FOLLOWED, Record, stream_for
 from ._identity import HostCredential, host_credential
 from ._reads import Asked
-from ._session import HeldScopes, session_of
+from ._session import HeldScopes, reuse_for, session_of
 
 Guard = Callable[[str], Awaitable[bool]]
+Admitted = Callable[[HostActor], Awaitable[bool]]
+NOT_ADMITTED = "person_not_admitted"
+"""The reason in the audit record. Tether and the person are told `policy_denied`."""
 # Writes a refused gate's frame: actor, resource, session, status, the refused resource.
 RefusalFrame = Callable[[HostActor, str, str | None, str, AuditFacts], Awaitable[None]]
 
@@ -90,6 +93,7 @@ class BattenPolicy:
         self,
         actors: SessionActors,
         guard: Guard,
+        admitted: Admitted,
         authorize: Authorize | None = None,
         scopes: HeldScopes | None = None,
         entitlements: SessionEntitlements | None = None,
@@ -97,6 +101,7 @@ class BattenPolicy:
         followed: Record | None = None,
     ) -> None:
         self._actors, self._guard, self._authorize = actors, guard, authorize
+        self._admitted = admitted
         self._scopes = scopes or HeldScopes()
         self._entitlements, self._refusal = entitlements, refusal
         self._followed = followed
@@ -105,10 +110,10 @@ class BattenPolicy:
         credential = host_credential(request.actor)
         if credential is None:
             return Decision(allowed=False, reason="denied")
-        if not await self._ledger(request):
-            return Decision(allowed=False, reason="policy_denied")
         try:
-            refused = await self._resources(request, credential.actor)
+            refused = await self._standing(request, credential.actor)
+            if refused is None:
+                refused = await self._resources(request, credential.actor)
         except Exception:
             refused = "policy_unavailable"
         if refused is not None:
@@ -132,6 +137,21 @@ class BattenPolicy:
                 return Decision(allowed=False, reason="policy_unavailable")
         return Decision(allowed=True, reason=FOLLOWED)
 
+    async def _standing(self, request: AuthzRequest, actor: HostActor) -> str | None:
+        """Whether the host still admits the person, asked at every gate, then the ledger. A
+        turn and a follower go on long after the request that the host's gate let in."""
+        if not await self._admitted(actor):
+            if self._refusal is not None:
+                await self._refusal(
+                    actor,
+                    request.resource,
+                    session_of(request),
+                    f"{NOT_ADMITTED} gate={request.action}",
+                    AuditFacts(),
+                )
+            return "policy_denied"
+        return None if await self._ledger(request) else "policy_denied"
+
     async def _resources(self, request: AuthzRequest, actor: HostActor) -> str | None:
         """The entitlement check on the held scope, then the application's hook."""
         if self._entitlements is None and self._authorize is None:
@@ -142,7 +162,7 @@ class BattenPolicy:
             held = await self._scopes.of(session_id, request.actor)
         if self._entitlements is not None:
             refused = await self._entitlements.held(
-                actor, held, session_id or "", stream_for(request)
+                actor, held, session_id or "", reuse_for(request)
             )
             if refused is not None:
                 if self._refusal is not None:

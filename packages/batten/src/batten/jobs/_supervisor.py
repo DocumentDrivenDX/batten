@@ -24,6 +24,36 @@ def firing_key(schedule: str, at: datetime) -> str:
     return f"schedule:{schedule}:{at.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}"
 
 
+def _latest_firing(
+    rule: Recurrence, cursor: datetime, now: datetime
+) -> datetime | None:
+    """The most recent firing in `(cursor, now]`, found by bisecting the timeline instead
+    of walking every slot. `next_after` is monotonic, so halving the span between `lo`
+    (a firing exists after it) and `hi` (no firing after it before `now`) isolates that
+    last firing in a logarithmic number of probes, however long the schedule has been
+    armed; a final short sweep collects whatever fires remain in the closing span, which
+    a timezone transition can place less than a minute apart."""
+    first = rule.next_after(cursor)
+    if first is None or first > now:
+        return None
+    lo, hi = cursor, now  # a firing follows `lo`; none follows `hi` before `now`
+    span = hi - lo
+    while span > timedelta(seconds=1):
+        probe = lo + span / 2
+        following = rule.next_after(probe)
+        if following is not None and following <= now:
+            lo = probe
+        else:
+            hi = probe
+        span = hi - lo
+    latest = None
+    following = rule.next_after(lo)
+    while following is not None and following <= now:
+        latest = following
+        following = rule.next_after(following)
+    return latest
+
+
 def due_firings(
     rule: Recurrence,
     catch_up: str,
@@ -34,8 +64,10 @@ def due_firings(
     """Firings in `(max(armed, last), now]` that policy allows: `none` keeps only those
     within a grace period of `now`; `latest` keeps the single most recent."""
     cursor = armed if last is None else max(armed, last)
-    if catch_up != "latest":
-        cursor = max(cursor, now - GRACE - timedelta(seconds=1))
+    if catch_up == "latest":
+        latest = _latest_firing(rule, cursor, now)
+        return [] if latest is None else [latest]
+    cursor = max(cursor, now - GRACE - timedelta(seconds=1))
     due: list[datetime] = []
     for _ in range(MAX_STEPS):
         following = rule.next_after(cursor)
@@ -43,8 +75,6 @@ def due_firings(
             break
         due.append(following)
         cursor = following
-    if catch_up == "latest":
-        return due[-1:]
     return [at for at in due if now - at <= GRACE]
 
 
@@ -60,15 +90,14 @@ class Supervisor:
         access: Access | None = None,
         capacity: int = 4,
     ) -> None:
-        by_id = {job.id: job for job in jobs}
+        self._specs: dict[str, JobSpec] = {job.id: job for job in jobs}
         self._for_schedule: dict[str, JobSpec] = {}
         for schedule in schedules:
             spec = next((j for j in jobs if j.function == schedule.function), None)
-            spec = spec or JobSpec(schedule.function, schedule.function)
-            by_id.setdefault(spec.id, spec)
-            self._for_schedule[schedule.id] = spec
+            self._for_schedule[schedule.id] = spec or JobSpec(
+                f"schedule:{schedule.id}", schedule.function
+            )
         self._store, self._executor, self._clock = store, executor, clock
-        self._specs = by_id
         self._schedules = tuple(schedules)
         self._rules = {s.id: recurrence(s.when, s.timezone) for s in schedules}
         self._access, self._capacity = access, capacity
@@ -139,13 +168,22 @@ class Supervisor:
             if task is not None:
                 task.cancel()
 
+    def _spec_for(self, record: RunRecord) -> JobSpec | None:
+        if record.origin == "schedule" or record.schedule is not None:
+            return (
+                None
+                if record.schedule is None
+                else self._for_schedule.get(record.schedule)
+            )
+        return self._specs.get(record.job)
+
     async def _start_queued(self, now: datetime) -> None:
         room = self._capacity - len(self._tasks)
         if room <= 0:
             return
         for claimed in await self._store.claim(room, now):
             record = claimed.record
-            spec = self._specs.get(record.job)
+            spec = self._spec_for(record)
             if spec is None:
                 await self._store.finish(record.run_id, "failed", "unknown_job", now)
                 continue

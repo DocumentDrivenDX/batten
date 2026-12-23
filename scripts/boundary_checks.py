@@ -63,6 +63,12 @@ def edge(source: str, target: str, symbol: str) -> None:
                 and symbol in {"run", "SubprocessError"}
             )
             and not (
+                # CONTRACT-040
+                source == "batten.pinned._isolation"
+                and target == "subprocess"
+                and symbol in {"run", "SubprocessError"}
+            )
+            and not (
                 source == "batten.umf_postgres.local.app_worker"
                 and target == "subprocess"
                 and symbol in {"run", "SubprocessError"}
@@ -84,6 +90,7 @@ def edge(source: str, target: str, symbol: str) -> None:
 
 ENVIRONMENT_INPUTS = {
     "tests.boundaries.test_graphql_client": {"CI"},
+    "tests.hosted.test_tables_install": {"BATTEN_UMF_RUNTIME"},
     "scripts.note_task_gate.catalog_apps": {
         "APP_ORIGIN",
         "DATABRICKS_APP_PORT",
@@ -100,6 +107,7 @@ ENVIRONMENT_INPUTS = {
     "batten.hosting.databricks.embedded": {"DATABRICKS_APP_PORT"},
     "batten.hosting.databricks._environment": {
         "BATTEN_HOST_MATERIAL",
+        "BATTEN_IDENTITY_KEY",
         "BATTEN_ENVIRONMENT_SHA256",
         "BATTEN_POSTGRES_RESOURCE",
         "BATTEN_APP_ORIGIN",
@@ -160,6 +168,7 @@ WHOLE_ENVIRONMENT = {
     # Serverless jobs start with no environment, so this module sets the variables of its
     # own closed `NAMES` list from the task's parameters, once, before anything reads them.
     ("batten.hosting.databricks._job_settings", "os.environ"),
+    ("skills.helix.scripts.check-comments", "os.environ"),
 }
 
 

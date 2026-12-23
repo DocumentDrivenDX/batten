@@ -9,7 +9,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 
-from batten.contracts import Execution
+from batten.contracts import Actor, Execution
 from batten.hosting.local.artifacts import LocalObservations
 from batten.permissions import PermissionsError
 from batten.postgres.permissions import LedgerKeys
@@ -18,15 +18,16 @@ from batten.umf_postgres.hosted import HostedConnection, connected
 from ._capabilities import (
     DatabricksBindings,
     effective_bindings,
-    storage_lifecycle,
     with_ledger,
     with_realtime,
 )
+from ._composition import storage_lifecycle
 from ._deployment import Deployment
 from ._environment import (
     admit,
     audit_from_environment,
     authors_from_environment,
+    identity_key_from_environment,
     key_from_environment,
     material_from_environment,
 )
@@ -45,6 +46,7 @@ def _staged(
     hosted: HostedConnection,
     bindings: DatabricksBindings | None,
     material: bytes | None,
+    identity_key: str | None = None,
 ) -> AbstractContextManager[tuple[Execution, Path]]:
     """What answers the function. Over UMF tables it is the application's own code, as in the
     App, but nobody is signed in. No session can be opened as a person, and `JobIdentity` admits
@@ -57,7 +59,21 @@ def _staged(
     if material is None or deployment.jobs is None:
         raise ValueError("a job over UMF tables needs the host material")
     authority = JobIdentity(deployment, deployment.jobs)
-    return stage_tables(deployment, hosted, authority, material, build, people=False)
+    return stage_tables(
+        deployment,
+        hosted,
+        authority,
+        material,
+        build,
+        people=False,
+        identity_key=identity_key,
+        identify=None if identity_key is None else nobody,
+    )
+
+
+def nobody(_actor: Actor) -> None:
+    """A job signs batch work only: nobody is a person in it."""
+    return None
 
 
 async def execute_job(
@@ -69,11 +85,13 @@ async def execute_job(
     ledger_key: bytes | None = None,
     authors: tuple[str, ...] = (),
     host_material: bytes | None = None,
+    identity_key: str | None = None,
 ) -> int:
     bindings = effective_bindings(deployment, bindings, authors)
     keys = None if ledger_key is None else LedgerKeys(ledger_key)
     hosted = connected(database)
-    with _staged(deployment, hosted, bindings, host_material) as (provider, _):
+    staged = _staged(deployment, hosted, bindings, host_material, identity_key)
+    with staged as (provider, _):
         audit.mkdir(parents=True, exist_ok=True, mode=0o700)
         log = LocalObservations(audit, deployment.artifact.id, timeout_ms=30_000)
         try:
@@ -83,7 +101,10 @@ async def execute_job(
                 log.durable = durable_audit(deployment, family)
                 live = with_settings(
                     with_realtime(
-                        with_ledger(bindings, family, keys), deployment, family
+                        with_ledger(bindings, family, keys),
+                        deployment,
+                        family,
+                        deployment.identities,
                     ),
                     deployment,
                     family,
@@ -146,6 +167,7 @@ def job_command(
                 ledger_key=key_from_environment(admitted),
                 authors=authors_from_environment(),
                 host_material=material_from_environment(admitted),
+                identity_key=identity_key_from_environment(admitted),
             )
         )
     except (KeyError, OSError, ValueError, RuntimeError, PermissionsError) as error:

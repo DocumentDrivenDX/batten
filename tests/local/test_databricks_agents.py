@@ -12,8 +12,8 @@ from _databricks_place import Person, Place, cohort, http, place
 from _stream import eventually, free_port, serving
 from batten.contracts import Actor as HostActor
 from batten.hosting.databricks import _serving
-from batten.hosting.databricks._agents import _Recovering
 from batten.hosting.databricks._credentials import ForwardedCredentials
+from batten.tether._api import _Recovering
 from starlette.requests import Request
 
 pytestmark = pytest.mark.integration

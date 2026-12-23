@@ -37,13 +37,20 @@ def module_file(module: str) -> Path:
 
 
 def definitions(module: str) -> dict[str, tuple[ast.AST, ast.Module]]:
-    """Each top-level class or function of the module, following `from x import y` into
-    the module that defines it."""
+    """Each top-level class, function or constant of the module, following `from x import y`
+    into the module that defines it."""
     tree = ast.parse(module_file(module).read_text())
     found: dict[str, tuple[ast.AST, ast.Module]] = {}
     for node in tree.body:
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             found[node.name] = (node, tree)
+        elif (
+            isinstance(node, ast.Assign)
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id.isupper()
+        ):
+            found[node.targets[0].id] = (node, tree)
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
             if module_file(node.module).is_file():
                 inner = definitions(node.module)
@@ -88,7 +95,13 @@ def declaration(node: ast.AST) -> tuple[str, str]:
     """The kind, and the code block, of one public name."""
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return "function", signature(node)
+    if isinstance(node, ast.Assign):
+        return "constant", ast.unparse(node)
     assert isinstance(node, ast.ClassDef)
+    return class_declaration(node)
+
+
+def class_declaration(node: ast.ClassDef) -> tuple[str, str]:
     bases = ", ".join(ast.unparse(b) for b in node.bases)
     lines = [f"class {node.name}({bases}):" if bases else f"class {node.name}:"]
     deco = decorators(node)

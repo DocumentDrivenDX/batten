@@ -79,7 +79,10 @@ def test_a_prepared_migration_changes_the_model_or_a_list(
         ("apply_as_owner", apply),
     ):
         monkeypatch.setattr(_prepared_tables, name, stand_in)
-    admin = SimpleNamespace(transaction=nullcontext)
+    statements: list[str] = []  # the upgrade takes the lock an add takes (SD-033)
+    admin = SimpleNamespace(
+        transaction=nullcontext, execute=lambda sql, *_: statements.append(sql)
+    )
     artifact = b'{"plans": [{"digest": "plan"}]}'
 
     def upgrade() -> str:
@@ -100,6 +103,7 @@ def test_a_prepared_migration_changes_the_model_or_a_list(
         }
         assert upgrade() == "next"
         assert applied == ["head"]
+        assert statements == ["SELECT pg_catalog.pg_advisory_xact_lock(1952542053, 1)"]
         return
     with pytest.raises(ValueError, match="not both"):
         describe_prepared_upgrade(admin, artifact, artifact_digest="artifact")

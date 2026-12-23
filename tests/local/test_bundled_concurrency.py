@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import hashlib
 import json
@@ -11,6 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
+from _ungated import cli_args
 from batten.contracts import (
     Actor,
     ArtifactRef,
@@ -153,12 +153,12 @@ async def test_operation_passes_issued_at_and_cursor_to_the_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     worker = Recording()
-    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_: worker)
+    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_, **__: worker)
     command = PreparedCommand(
         "d" * 64,
         {"operations": ["note"], "actors": [{"id": "alex", "name": "A", "roles": []}]},
     )
-    args = argparse.Namespace(
+    args = cli_args(
         port=8999,
         init=False,
         readmit=False,

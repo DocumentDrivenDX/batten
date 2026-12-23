@@ -33,7 +33,7 @@ partial indexes, and host extensions in `umf.tables`.
 | `packages/batten-local/pyproject.toml` | `umf-access>=0.1.0.dev8,<0.2`, `umf-codegen>=0.10.8,<0.11`, `umf-weft>=0.4.57,<0.5` |
 | `lintel` extra | `umf-access[generated]==0.1.0.dev10`, `umf-codegen==0.10.10` |
 | `uv.lock` | the four dev pins |
-| `.github/workflows/ci.yml` | UMF source at commit `d67da43` builds `umf_access_generated_executor` and `umf_access` wheels; codegen 0.10.10 installed from the `umf-v0.10.10` release assets |
+| `.github/workflows/ci.yml` | UMF source at commit `4382b12` builds `umf_access_generated_executor` and `umf_access` wheels; codegen 0.10.10 installed from the `umf-v0.10.10` release assets |
 
 ## What upstream did
 

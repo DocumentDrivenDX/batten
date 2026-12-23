@@ -34,6 +34,7 @@ SAFE = (
     "batten.operation",
     "batten.invocation",
     "batten.application",
+    "batten.via",
 )
 
 
@@ -159,6 +160,10 @@ def _facts_of(facts: AuditFacts | None) -> dict[str, object]:
             found["attributes"] = dict(facts.attributes)
         if facts.omitted:
             found["omitted"] = list(facts.omitted)
+        if facts.via is not None:
+            found["via"] = facts.via
+        if facts.client is not None:
+            found["client"] = facts.client
     if ids is not None:
         found["trace_id"], found["span_id"] = ids
     return found
@@ -214,6 +219,7 @@ class LocalObservations:
             context=_remote_parent(facts),
             attributes={
                 **{ATTRIBUTE + name: value for name, value in slots.items()},
+                **({"batten.via": facts.via} if facts and facts.via else {}),
                 "batten.actor": actor.subject,
                 "batten.operation": operation,
                 "batten.invocation": invocation,

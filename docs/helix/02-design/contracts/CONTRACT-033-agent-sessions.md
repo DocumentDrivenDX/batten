@@ -78,7 +78,7 @@ and do not share a declaration.
   interrupted turn, follow and replay (Tether CONTRACT-002 and CONTRACT-003). A Tether pin change
   that alters them is a version change here.
 - **Out of scope:**
-  - MCP tools;
+  - MCP tools ([CONTRACT-039](CONTRACT-039-mcp-server.md));
   - skills and context-scope registries (an application uses Tether provider hooks directly until
     a state needs them);
   - a live-model evaluation; the runner replays fabricated cassettes (below);
@@ -204,10 +204,32 @@ The standalone Databricks host runs no application code of its own, so it has no
 
 ### Evaluation cases
 
-The `evals` file holds one JSON object per line: `id`, `prompt`, optional `agent`, optional
-`setup` (the name of an application fixture run first), `model` (`replay`, the default, or
-`live`) and `expect` with `stop_reason` (default `final`), `offered` (the tools of the turn's first
-step), `called` (in order), `not_called` and `reply_contains`. `run_cases` runs the replay cases
+The `evals` file holds one JSON object per line:
+
+| Key | Meaning |
+| --- | --- |
+| `id`, `prompt` | required; ids are unique |
+| `agent` | the agent; the first declared one by default |
+| `held` | resource ids by kind. The session is started with them by `AgentRuntime.start_session` ([Session scope](#session-scope)), so the application's hook is asked about them before the fixture runs |
+| `setup` | the name of an application fixture, run after the session is created and before the prompt is sent. A fixture with a required parameter is given the session id; one without is called with nothing |
+| `model` | `replay` (the default) or `live` |
+| `expect` | the checks below |
+
+| Check | Passes when |
+| --- | --- |
+| `stop_reason` | the turn ended so; `final` by default |
+| `offered` | these are the tools of the turn's first step |
+| `called`, `not_called` | these tools were called, in order; none of these was |
+| `refused` | a map from tool to code: the tool was called, and every call of it was refused with that code |
+| `reply_contains` | a reply of the turn contains the text |
+| `reply_not_contains` | a list: no reply of the turn contains any of these texts |
+
+A refusal code is written as the model is given it: `x.batten.<reason>` or Tether's own reason
+(`policy_denied`, `invalid_arguments`) for a call that never reached the host, and
+`<status>: <code>` for one the host refused (CONTRACT-032). A tool that ran and failed, or whose
+outcome is not known, was not refused. No check reads citations, because a reply carries none.
+
+`run_cases` runs the replay cases
 in order, each in a new session, on Tether's `replay_model` over a fabricated cassette, and skips
 the live ones. A replay matches each recorded request exactly, so a change to the declaration,
 a description, a state prompt or the fixture data fails the case until the cassette is
@@ -223,8 +245,21 @@ re-recorded.
   only opens and verifies the store. Both take `password`, asked for a credential on every new
   connection, and `lakebase_endpoint`, which a Lakebase database needs: Tether refuses a server
   whose durability settings it does not expect. A refusal is a `ValueError` with the store's
-  code. Both need the wheel's `postgres` extra; the base install has
+  code. A pooled connection is asked whether it is alive, one round trip, when it was last taken five
+  seconds ago or more. One taken more recently is asked only when its socket shows that the server
+  sent something or closed, so a connection that the server ended is replaced either way. One whose
+  peer vanished without closing it shows nothing. If it is taken within the five seconds, the call
+  that takes it fails with Tether's `CommitUnknown("database_commit_unknown")`, or for a read
+  `StoreError("database_unavailable")`. When the network reports the peer as gone, that is at once;
+  the connection is discarded and the next call opens another. When nothing answers at all, the call
+  fails after Tether's `StorageLimits.io_seconds` (30 by default), and the connection keeps its place
+  in the pool until the operating system gives it up; the next call uses another place. Asking first
+  would not help there, because the question waits in the same way. Both need the wheel's `postgres` extra; the base install has
   the in-memory store and imports no PostgreSQL driver. Recovery runs as the runtime role.
+- The local host keeps the store in its own cluster when the application names a schema
+  (`LocalApplication.agent_schema`). `LocalRuntime.initialize` creates it, and
+  `LocalRuntime.provision_agent_store` creates or upgrades it in a data directory that exists.
+  `open` only opens it, as a login that owns nothing (`LocalRuntime.agent_store`).
 - A host with more than one instance must use a store with fenced leases.
 - Tether's in-memory store is for tests, and for a host that declares itself single-process and
   volatile. `AgentBindingConfig.storage` is the store (`tether.client.postgres.PostgresResources`
@@ -237,12 +272,16 @@ re-recorded.
   - A turn that passes it is not stopped. Its changes are made and its entries are kept, but reading
     its result fails with Tether's `lookup_limit` (HTTP 500 `internal_error`). A host started
     with a higher limit reads the same turn.
-  - The store must read as many. The Databricks hosts open it so; another host gives
+  - The store must read as many. The Databricks hosts open it so, and the local host does with
+    `LocalApplication.agent_client_limits`; another host gives
     `agent_store` the same `client_limits`. A store that reads fewer, such as the in-memory one
     above 1,000, is refused when the runtime opens.
 - Tether requires `resume="off"` for a store it does not own, so recovery is explicit: after a
   restart the host calls `PostgresResources.recover_owner(actor)`, which marks the actor's
   expired turns `interrupted`, and a client resumes them (`POST /sessions/{id}/resume`).
+  `mount_api(..., store=resources)` makes that call for each person at most every 30 seconds while
+  they use the API. The Databricks host passes its store, and a local application passes
+  `LocalRuntime.agent_store`.
 - Application records hold no session state. They may keep a session id the application wants to
   list.
 
@@ -271,13 +310,20 @@ re-recorded.
 - The batten `Authenticator.actor_for(request)` returns the actor the host's gate already
   resolved: the signed-in session, an exact `Origin` on non-GET requests, and `x-batten-actor`,
   which can only refuse (SD-009 section 2). A request the gate refused never reaches the API.
-  `batten.tether.HostAuthenticator` answers 401 `unauthenticated` without a session and 409
-  `actor_changed` when `x-batten-actor` names another subject.
+  `batten.tether.HostAuthenticator` answers 401 `unauthenticated` without a session, 409
+  `actor_changed` when `x-batten-actor` names another subject, and 403 `denied` when its optional
+  `admitted` says the host no longer admits the person, who did sign in.
 - The Databricks host serves the same API at `/api/agent`, behind its request gate, when a release
   declares agents (`batten.hosting.databricks`). It refuses to start unless the operator binds
   them, every agent's alias is bound to a Tether backend with identity `caller`, and the stores binding names an agent
   schema. A turn acts with the token of the request that started it (CONTRACT-017, the hold). The
   host asks the store for the person's expired turns at most every 30 seconds while they use it.
+  Its authenticator returns the actor the gate stored on the request, and first asks
+  `still_admitted` (`HostAuthenticator(..., admitted=...)`), on every request and at each event and
+  each heartbeat of a stream. A request it refuses before the answer has begun gets the gate's one
+  uniform 403 (`{"status": "denied", "code": "denied"}`), and the reason goes only to the audit
+  record (CONTRACT-001, admission by group, point 6). A stream that has begun ends at its next
+  event, which is not delivered, or its next heartbeat, with no error frame.
 - `ApiSettings.allowed_origins` is the host's own origin. The prefix and the limits come from
   operator settings.
 - Tether's client enforces owner-only reads. A foreign session reads as not found.
@@ -289,18 +335,26 @@ what Tether's request cannot name. The first refusal wins:
 1. a request without a host actor (`denied`). The ledger check is required: a host with no
    ledger passes explicit grants (`declared_grants`), and an agent provider without one refuses
    to start;
-2. the permission ledger:
+2. the host no longer admits the person (`Host.still_admitted`), asked at every Tether gate. A turn
+   and a follower go on long after the request that started them. On the local host a person is
+   admitted while the session they signed in with is open, so revoking them, signing out and the
+   end of the session each end a running turn, and a stream that `AgentRuntime.client(actor).follow`
+   reads, at the next gate. Tether is told `policy_denied`, and the audit frame
+   `agent:refusal:unknown` says `person_not_admitted`. A batch actor is not asked about. An identity
+   service that has no `still_admitted` (CONTRACT-001, `StandingIdentity`) is not asked here, only at
+   each call;
+3. the permission ledger:
    - `model/alias/<alias>` on every model call (policy);
    - `agent/session/<agent>` at every model step (provider);
    - `agent/tool/<agent>/<operation>` at every dispatch (provider);
-3. the agent's `roles`, at every model step (provider);
-4. the application's `authorize(AgentRequest) -> bool` hook, when supplied. The request names the
+4. the agent's `roles`, at every model step (provider);
+5. the application's `authorize(AgentRequest) -> bool` hook, when supplied. The request names the
    session and its held scope each time. The session is missing only where the resource is the
    person's own list, `owner:<subject>`:
    - for every Tether gate;
    - before every dispatch, with action `dispatch`, the agent, the operation and the validated
      arguments, so a record-level rule reads the record as the actor (SD-010 section 4);
-5. deny on anything that raises.
+6. deny on anything that raises.
 
 **Queries of the application's functions.** `AgentRequest` (`authorize`) and `AgentCall`
 (`attributes`, under Audit) have the `query` method a fact has, on every request the runtime makes:
@@ -329,7 +383,10 @@ audit frame carries the batten reason either way.
 
 When the application declares resource entitlements (CONTRACT-035), batten runs their check ahead
 of the application's hook: the held scope at every gate, and at dispatch also the record the call
-names. Otherwise resource rules belong to the application's hook and to its row policies.
+names. The gates of one turn, of one read of its result and of one follower's stream may reuse an
+allowed answer about the held scope for less than one second, so a revoked row stops a running turn
+at its first policy gate one second or more later. A dispatch always asks. Otherwise resource rules
+belong to the application's hook and to its row policies.
 
 ### Audit
 
@@ -366,11 +423,42 @@ gates two to four times for each event. All of them are asked, but an allowed on
   The turn goes on.
 - *A refusal* in the stream is recorded as any other and ends it. Over HTTP that is Tether's
   ordinary end, with no `stream_failed`.
+- *Streamed text.* Text that the model sends while the gate of the text before it runs is joined, up
+  to 1,000 characters a piece, and handed over under one gate, which is asked after the text arrived
+  and before anyone can see it. The order of the text and of the journal's entries is kept, no text
+  waits for more to come, and a refusal delivers none of what waited. Each event sent still has its
+  row; there are fewer events. Text is never split: one piece of more than 1,000 characters from the
+  provider passes as it is, not joined.
+- *Text that is dropped.* Up to 64 items of the model's stream are read ahead and wait, and the reader
+  may hold one more. When the model call is closed before they are handed over, they are dropped:
+  no gate is asked for them, and no event, row or journal entry shows them. A follower has the text
+  delivered before. If the turn was cancelled or the model's time ran out, they also get `reply_reset`
+  with the reason `cancelled` or `outage`, which says to discard that text. If a gate refused, they get
+  no `reply_reset`, only the events of the turn's end. An error of the provider comes after the text
+  before it, so it drops none.
 - *A heartbeat* is checked and is not an event, so it has no row.
 - *What is not recorded:* each separate check of one event, a check for an event that was never
   sent, and a heartbeat's checks.
 - *Outside the stream* nothing changes. That includes the two checks of the HTTP request that asks
   for the stream of one session, so a request for another person's session still leaves its rows.
+
+**One check for one read-back.** A read-back is one load of stored messages of one session, for
+example when a model step loads the conversation. One recorded check may stand for all the messages
+of one read-back (owner, 2026-12-17). Tether does so from 0.4.1
+([tether #115](https://github.com/DocumentDrivenDX/tether/issues/115)), and batten writes one row for it:
+- *What it says.* The row carries how many messages the check covers and the first and last position
+  of them in the session's journal (`message_count=`, `first_position=`, `last_position=`). It never
+  carries their text. It means that the person was
+  allowed to read the session just before that load, not that each message was decided separately.
+- *When it is allowed.* Only for `read_session`, for one person, one session and one load. The check
+  is asked and committed to Tether's journal before any message is read. The next load asks again,
+  and so does each request to the model after its last load.
+- *Deny by default.* If the check is refused or fails, nothing is read. If one message is missing or
+  does not match its digest, the whole read-back fails and none of its messages is used. A refusal
+  has its own row, as now.
+- *What it never covers.* A check of any other action, a dispatch, a piece of streamed text, or a
+  follower's event. Each event sent to a follower keeps its own required row.
+- *Who does it.* Tether asks the one check. Batten does not merge the rows of separate checks.
 
 Every frame named above, except the host's own for an operation, the `session_started` frame and
 the span of a model call also carry the attributes that the operator's function returns for it (`Attributes`). The
@@ -433,11 +521,18 @@ These are CI tests with Tether's scripted model, on the approval desk (SD-010).
 8. Audit frames contain no message, argument or result text.
 9. A follower has exactly one row for each event delivered, over HTTP and in process. An event whose
    row is not written is not delivered.
+10. A person who is revoked or signs out loses a running turn and an open stream, over HTTP and in
+    process, at the next gate. Another person's go on.
 
 Where they run: `tests/agent/test_agent_sessions.py` (1 to 6 and 8, unit, in-memory store),
 `tests/agent/test_follower_records.py` (9, the same store),
+`tests/agent/test_still_admitted.py` and `tests/local/test_local_revoked_streams.py` (10),
+`tests/agent/test_read_ahead.py` (9 for text that is joined, and for its refusal and its loss),
+`tests/agent/test_store_checks.py` (the pool's check and a peer that vanished, native PostgreSQL),
 `tests/agent/test_agent_restart_native.py` (7, a killed child process, with CONTRACT-032
-conformance 4: the resumed call sends the same key and the row changes once) and
+conformance 4: the resumed call sends the same key and the row changes once),
+`tests/local/test_local_agent_store.py` (7 over HTTP, with the local host's own store and a
+killed host process) and
 `tests/agent/test_agent_api_native.py` (the HTTP surface on the real desk: a turn, the `/events`
 replay, another person's session not found, an actor change and an unauthenticated request
 refused) and `tests/apps/assistant.spec.ts` (the desk's assistant page in a browser: an answer

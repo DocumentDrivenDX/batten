@@ -6,7 +6,9 @@ import asyncio
 import logging
 import random
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Generator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, TypeVar
@@ -105,6 +107,11 @@ async def _check(connection: AsyncConnection[Any]) -> None:
         await AsyncConnectionPool.check_connection(connection)
     except psycopg.Error as error:
         raise unreachable(error) from None
+
+
+_SHARED: ContextVar[tuple[ConnectionSource, AsyncCursor[Any]] | None] = ContextVar(
+    "batten.postgres.shared", default=None
+)
 
 
 class ConnectionSource:
@@ -222,6 +229,17 @@ class ConnectionSource:
             _check_installed(component, installed)
         await _report_platform(cur, schema)
 
+    @contextmanager
+    def sharing(self, cur: AsyncCursor[Any]) -> Generator[None]:
+        """Within the block, `run` on this source does its work on `cur`, in the transaction
+        already open there, instead of taking a second connection from the pool: it commits
+        or rolls back with that transaction and is not retried on its own."""
+        held = _SHARED.set((self, cur))
+        try:
+            yield
+        finally:
+            _SHARED.reset(held)
+
     async def run(
         self, work: Callable[[AsyncCursor[Any]], Awaitable[T]], *, retry: bool = True
     ) -> T:
@@ -229,7 +247,10 @@ class ConnectionSource:
         may run up to three times when the database fails before COMMIT. A failure during
         COMMIT is `StoreUnavailable(ambiguous=True)` and is never retried. Cancelling the
         caller waits for the transaction to settle first, so a commit is never abandoned
-        half way."""
+        half way. Inside `sharing`, the work joins the shared transaction instead."""
+        shared = _SHARED.get()
+        if shared is not None and shared[0] is self:
+            return await work(shared[1])
         task = asyncio.ensure_future(self._attempts(work, retry))
         try:
             return await asyncio.shield(task)

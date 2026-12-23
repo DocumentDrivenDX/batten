@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 
 import psycopg
+from batten.umf_postgres.signing import shared_profile
 from pgserver.postgres_server import get_server
 from psycopg import sql
 from umf_access.lifecycle import apply_table_migration
 from umf_codegen import compile_table_deployment, compile_table_migration
 
-from .provision import provision_table_roles
+from ._local_shared import keyed, prepare_login, shared_configuration
+from .provision import act_as, provision_table_roles
 
 JSON = dict[str, Any]
 # What the pinned UMF and Weft table operations can carry. One field outside this set makes
@@ -111,15 +114,23 @@ def install(
     after: Any = None,
 ) -> JSON:
     """Create the roles and the schema and apply migration 001 on an autocommit connection
-    to an empty database. `login` (a hosted runtime role) may `SET ROLE` to each person
-    role but inherits nothing. `after(admin, metadata)` runs in the same transaction."""
+    to an empty database, in one transaction: a refused install leaves nothing behind. `login` (a hosted runtime role) may `SET ROLE` to each person
+    role but inherits nothing. `after(admin, metadata)` runs in the same transaction. On the
+    shared profile nobody is named, and the configuration's host login is created for it."""
     bundle, plan = compile_model(model, configuration)
     binding = raw_binding(bundle)
     if admin.info.server_version // 10000 != 18:
         raise ValueError("PostgreSQL 18 required")
     configuration = bundle["configuration"]
-    provision_table_roles(admin, configuration, people, memberships, adopt=adopt_roles)
+    shared = shared_profile(configuration)
+    if shared and (people or memberships or login is not None):
+        raise ValueError("a shared installation names no people and no other login")
     with admin.transaction():
+        provision_table_roles(
+            admin, configuration, people, memberships, adopt=adopt_roles
+        )
+        if shared:
+            prepare_login(admin, configuration)
         admin.execute(
             sql.SQL("SET LOCAL ROLE {}").format(
                 sql.Identifier(configuration["ownerRole"])
@@ -143,11 +154,7 @@ def install(
         }
         if login is not None:
             for person in people.values():
-                admin.execute(
-                    sql.SQL("GRANT {} TO {} WITH SET TRUE, INHERIT FALSE").format(
-                        sql.Identifier(person), sql.Identifier(login)
-                    )
-                )
+                act_as(admin, person, login)
         if after is not None:
             after(admin, metadata)
     return metadata
@@ -159,21 +166,42 @@ def initialize(
     configuration: JSON,
     people: dict[str, str],
     memberships: dict[str, list[str]],
+    *,
+    shared: bool = False,
 ) -> None:
+    """A new data directory, or nothing. `shared` installs on UMF's shared profile, naming
+    nobody (SD-035 3.8); without it a configuration that names that profile is refused."""
     if data.exists():
         raise ValueError(
             "local data directory already exists; no implicit adoption/reset"
         )
-    data.mkdir(parents=True, mode=0o700)
-    server = get_server(data / "pgdata", cleanup_mode="stop")
-    try:
-        with psycopg.connect(server.get_uri(), autocommit=True) as admin:
-            metadata = install(admin, model, configuration, people, memberships)
-        (data / "deployment.json").write_text(json.dumps(metadata))
-        fd = os.open(
-            data / "host-material.bin", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+    if shared:
+        configuration, people, memberships = shared_configuration(configuration), {}, {}
+    elif shared_profile(configuration):
+        raise ValueError(
+            "the configuration names the shared profile; initialize it shared"
         )
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(os.urandom(64))
-    finally:
-        server.cleanup()
+    data.mkdir(parents=True, mode=0o700)
+    try:
+        server = get_server(data / "pgdata", cleanup_mode="stop")
+        try:
+            with psycopg.connect(server.get_uri(), autocommit=True) as admin:
+                metadata = install(
+                    admin,
+                    model,
+                    configuration,
+                    people,
+                    memberships,
+                    after=keyed(data) if shared else None,
+                )
+            (data / "deployment.json").write_text(json.dumps(metadata))
+            fd = os.open(
+                data / "host-material.bin", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+            )
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(os.urandom(64))
+        finally:
+            server.cleanup()
+    except BaseException:
+        shutil.rmtree(data)
+        raise

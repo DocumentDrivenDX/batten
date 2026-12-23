@@ -6,7 +6,6 @@ role must be refused before the hook too."""
 
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 from collections.abc import Generator
@@ -15,6 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from _ungated import cli_args
 from batten.capabilities import Context, Hook, Proceed
 from batten.contracts import OperationCall, OperationOutcome
 from batten.hosting.databricks import __main__ as standalone
@@ -114,8 +114,8 @@ async def test_the_local_prepared_runner(
         {"id": "sam", "name": "S", "roles": ["worker"]},
     ]
     worker, hooks = Worker(), Hooks()
-    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_: worker)
-    args = argparse.Namespace(
+    monkeypatch.setattr(_app_cli, "AppWorkerPostgres", lambda *_, **__: worker)
+    args = cli_args(
         port=8999,
         init=False,
         readmit=False,
