@@ -34,10 +34,10 @@ packages, hashes and anything else installed were unchecked, and an App's
 1. **One lock per host profile, in the repository.**
    `packages/batten-local/src/batten/hosting/locks/<profile>.json` holds the full
    transitive closure, each distribution with its version, the targets it is locked
-   for, and its wheel hashes. Only wheels are resolved. `databricks-apps` is resolved
-   for Linux x86_64 with glibc 2.34 or later (`umf-core` publishes no older x86_64
-   wheel) and Python 3.11. `local` is resolved for macOS 14 arm64 and the same Linux,
-   Python 3.11.
+   for, and the hashes of the wheels that install there. Only wheels are resolved.
+   `databricks-apps` is resolved for Linux x86_64 with glibc 2.34 or later (`umf-core`
+   publishes no older x86_64 wheel) and Python 3.11. `local` is resolved for macOS 14
+   arm64 and the same Linux, Python 3.11.
    Batten's own three distributions are listed by name; their version is the one
    version of the release.
 2. **The install file is generated from the lock.** `<profile>.txt` is a hash-checked
@@ -65,8 +65,8 @@ packages, hashes and anything else installed were unchecked, and an App's
 
 | Profile | Lock digest |
 |---|---|
-| `databricks-apps` | `sha256:ce4d6378fac6ebb314ba1816f08236f4c8b1da2e73982f7c8e9ae12e2c9aa8fd` |
-| `local` | `sha256:107c2c90bc18067a7d9547f7c05871df6fd3b8af692e696914a11881d8be0308` |
+| `databricks-apps` | `sha256:c1d0298274c793c95855fb4a95434c46b089b47c73b373782a0c971c129c6b70` |
+| `local` | `sha256:11bb8477a42d17000c2a35bdfd0cc28da6f430e30b05da7093feeb3502aa6df2` |
 
 ## Consequences
 

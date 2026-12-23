@@ -194,3 +194,29 @@ def test_merge_keeps_one_entry_per_version_with_its_targets() -> None:
             "hashes": ["sha256:aa", "sha256:ab"],
         }
     ]
+
+
+def test_only_hashes_of_wheels_that_install_on_the_target_are_kept() -> None:
+    wheels = {
+        ("one", "1"): {
+            "sha256:linux": "one-1-cp311-cp311-manylinux_2_17_x86_64.whl",
+            "sha256:newer": "one-1-cp311-cp311-manylinux_2_39_x86_64.whl",
+            "sha256:mac": "one-1-cp311-cp311-macosx_11_0_arm64.whl",
+            "sha256:pure": "one-1-py3-none-any.whl",
+        }
+    }
+    item = {
+        "name": "one",
+        "version": "1",
+        "hashes": [*wheels["one", "1"], "sha256:windows"],
+    }
+    assert host_locks.installable(item, LINUX, wheels) == [
+        "sha256:linux",
+        "sha256:pure",
+    ]
+    assert host_locks.installable(item, "darwin-arm64-py3.11", wheels) == [
+        "sha256:mac",
+        "sha256:pure",
+    ]
+    other = {"name": "two", "version": "1", "hashes": ["sha256:a", "sha256:b"]}
+    assert host_locks.installable(other, LINUX, wheels) == ["sha256:a", "sha256:b"]

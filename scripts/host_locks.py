@@ -21,6 +21,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from packaging.tags import Tag, compatible_tags, cpython_tags, mac_platforms
+from packaging.utils import parse_wheel_filename
+
 ROOT = Path(__file__).resolve().parents[1]
 LOCKS = ROOT / "packages/batten-local/src/batten/hosting/locks"
 RECORDS = ROOT / "docs/helix/02-design/adr"
@@ -36,6 +39,16 @@ OWN = {
 LINUX = {f"linux-x86_64-py{PYTHON}": "x86_64-manylinux_2_34"}
 MACOS = {f"darwin-arm64-py{PYTHON}": "aarch64-apple-darwin"}
 HOOKS = {"typing-extensions": ("typing_extensions",)}
+PLATFORMS = {
+    "linux-x86_64": [
+        *(f"manylinux_2_{minor}_x86_64" for minor in range(34, 4, -1)),
+        "manylinux2014_x86_64",
+        "manylinux2010_x86_64",
+        "manylinux1_x86_64",
+        "linux_x86_64",
+    ],
+    "darwin-arm64": list(mac_platforms((14, 0), "arm64")),
+}
 MARKERS = {
     "linux-x86_64": "sys_platform == 'linux' and platform_machine == 'x86_64'",
     "darwin-arm64": "sys_platform == 'darwin' and platform_machine == 'arm64'",
@@ -175,10 +188,53 @@ def development_pins(directory: Path) -> Path:
     return path
 
 
-def merge(name: str, profile: Profile, compiled: dict[str, str]) -> dict[str, Any]:
+def supported(where: str) -> set[Tag]:
+    python = tuple(int(part) for part in where.rsplit("-py", 1)[1].split("."))
+    platforms = PLATFORMS[where.rsplit("-py", 1)[0]]
+    interpreter = f"cp{python[0]}{python[1]}"
+    return {
+        *cpython_tags(python, platforms=platforms),
+        *compatible_tags(python, interpreter, platforms),
+    }
+
+
+Wheels = dict[tuple[str, str], dict[str, str]]
+
+
+def development_wheels() -> Wheels:
+    lock = tomllib.loads((ROOT / "uv.lock").read_text())
+    return {
+        (canonical(package["name"]), package.get("version", "")): {
+            wheel["hash"]: wheel["url"].rsplit("/", 1)[1]
+            for wheel in package.get("wheels", ())
+        }
+        for package in lock.get("package", ())
+    }
+
+
+def installable(item: dict[str, Any], where: str, wheels: Wheels) -> list[str]:
+    known = wheels.get((item["name"], item["version"]))
+    if not known:
+        return item["hashes"]
+    tags = supported(where)
+    return [
+        digest
+        for digest in item["hashes"]
+        if digest in known and set(parse_wheel_filename(known[digest])[3]) & tags
+    ]
+
+
+def merge(
+    name: str,
+    profile: Profile,
+    compiled: dict[str, str],
+    wheels: Wheels | None = None,
+) -> dict[str, Any]:
     entries: dict[tuple[str, str], dict[str, Any]] = {}
     for where, text in compiled.items():
         for item in parse_compiled(text).values():
+            if wheels is not None:
+                item["hashes"] = installable(item, where, wheels)
             key = (item["name"], item["version"])
             entry = entries.setdefault(
                 key, {"name": key[0], "version": key[1], "targets": [], "hashes": set()}
@@ -211,7 +267,7 @@ def resolve(name: str, profile: Profile) -> dict[str, Any]:
             where: compile_target(profile, platform, constraints)
             for where, platform in profile.targets.items()
         }
-    return merge(name, profile, compiled)
+    return merge(name, profile, compiled, development_wheels())
 
 
 def encode(lock: dict[str, Any]) -> bytes:
