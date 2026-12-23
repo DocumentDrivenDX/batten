@@ -1,5 +1,3 @@
-"""PostgresMessageStore: what only a shared database can show."""
-
 from __future__ import annotations
 
 import asyncio
@@ -75,7 +73,6 @@ async def make(
 def rows(pg_server: PgServer, store_database: str, statement: str) -> list:
     name = store_database.split("dbname=")[-1].split()[0]
     with psycopg.connect(pg_server.conninfo("postgres", name), autocommit=True) as conn:
-        # As the runtime role: an App's login is a member of it and owns no schema.
         conn.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(f"{SCHEMA}_runtime")))
         return conn.execute(q(statement)).fetchall()
 
@@ -114,7 +111,7 @@ async def test_concurrent_publishers_cannot_pass_the_pending_limit(make):
     assert len(refused) == 14
     assert {r.code for r in refused} == {"limit_exceeded"}
     got = await stores[0].receive(QUEUE, "work", 50, 0, 1000, limits)
-    assert len(got) == 10  # and no delivery exists for a refused message
+    assert len(got) == 10
 
 
 async def test_one_message_id_from_ten_publishers_is_one_message(
@@ -132,7 +129,7 @@ async def test_one_message_id_from_ten_publishers_is_one_message(
         store_database,
         f'SELECT count(*) FROM "{SCHEMA}".messaging_deliveries',
     )[0:1]
-    assert count[0] == 2  # one per subscription
+    assert count[0] == 2
 
 
 async def test_a_lease_that_lapses_is_reclaimed_by_another_instance(make):
@@ -177,7 +174,7 @@ async def test_a_topology_that_was_not_provisioned_is_refused(make):
     with pytest.raises(MessagingError, match="binding_changed"):
         await store.publish(unknown, msg("m"), "p", limits)
     await store.prepare([QUEUE, TOPIC])
-    await store.provision([QUEUE, TOPIC])  # repeating adds nothing and refuses nothing
+    await store.provision([QUEUE, TOPIC])
 
 
 async def test_expired_and_exhausted_work_frees_pending_space_and_is_purged(make):
@@ -198,12 +195,12 @@ async def test_expired_and_exhausted_work_frees_pending_space_and_is_purged(make
     with pytest.raises(MessagingError, match="limit_exceeded"):
         await store.publish(QUEUE, msg("c", b"1234"), "p", limits)
     (held,) = await store.receive(QUEUE, "work", 1, 0, 1000, limits)
-    clock.now += timedelta(seconds=2)  # a's lease lapsed on its only attempt
-    await store.publish(QUEUE, msg("c", b"1234"), "p", limits)  # exhausted a made room
+    clock.now += timedelta(seconds=2)
+    await store.publish(QUEUE, msg("c", b"1234"), "p", limits)
     assert (await store.maintain(limits)).exhausted == 1
-    clock.now += timedelta(seconds=120)  # past retention for b and c
+    clock.now += timedelta(seconds=120)
     report = await store.maintain(limits)
-    assert (report.expired, report.purged) == (2, 0)  # settled rows are kept a while
+    assert (report.expired, report.purged) == (2, 0)
     clock.now += timedelta(seconds=130)
     assert (await store.maintain(limits)).purged == 3
     assert await store.lookup(QUEUE, held.message.message_id) is None

@@ -1,5 +1,3 @@
-"""PostgresEventStore: MACs, head checks and what the runtime role may not do."""
-
 from __future__ import annotations
 
 import asyncio
@@ -137,7 +135,6 @@ async def test_a_head_moved_back_is_refused_by_the_instance_that_saw_the_newer_o
     with pytest.raises(PermissionsError) as caught:
         await seen.read(0, 10)
     assert caught.value.detail == "integrity"
-    # The residual the design records: an instance that never saw the newer head cannot tell.
     assert len(await fresh.read(0, 10)) == 2
 
 

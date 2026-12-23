@@ -1,7 +1,3 @@
-"""Probes P1-P5 and P7 against a Lakebase database on the Databricks dev workspace.
-
-Skipped unless `scripts/workspace_stores.py --run` set the environment. Operator-run only."""
-
 from __future__ import annotations
 
 import asyncio
@@ -54,15 +50,13 @@ async def test_p3_p7_connections_outlive_a_token_and_prepare_nothing() -> None:
         await cur.execute("SELECT count(*) FROM pg_prepared_statements")
         return (await cur.fetchone())[0]
 
-    for _ in range(8):  # more than two connection lifetimes
+    for _ in range(8):
         assert await source.run(work) == 0
         await asyncio.sleep(20)
     await source.aclose()
 
 
 async def test_the_agent_store_accepts_lakebase_and_survives_its_connections() -> None:
-    """Tether checks the server's durability settings, so this is where the endpoint's profile
-    is shown to be the right one. A plain PostgreSQL profile must be refused."""
     from batten.tether import agent_store, provision_agent_store
     from tether.client import Actor
 
@@ -78,7 +72,6 @@ async def test_the_agent_store_accepts_lakebase_and_survives_its_connections() -
 
 
 async def test_first_call_after_restart() -> None:
-    """P4: after the endpoint suspended and the script waited for it, the first run succeeds."""
     source = ConnectionSource(SourceSettings(conninfo(), SCHEMA), password=token)
     await source.prepare([COMPONENT])
 
@@ -107,9 +100,6 @@ async def test_p5_which_vector_extension_exists() -> None:
 
 
 async def test_p9_who_owns_the_vector_functions() -> None:
-    """Probe: the stores migration can close pgvector's functions to PUBLIC, which UMF tables
-    need, only when the identity that creates the extension owns them. Print who does; the
-    extension is rolled back."""
     async with await psycopg.AsyncConnection.connect(
         make_conninfo(conninfo(), password=await token())
     ) as admin:
@@ -152,8 +142,6 @@ async def test_the_ledger_round_trips_under_the_workspace_key() -> None:
 
 
 async def test_p8_how_many_connections_the_endpoint_takes() -> None:
-    """Probe: the concurrency tests lost connections once. Print the server's limits, the
-    endpoint's compute settings, and how many simultaneous connections succeed."""
     from databricks.sdk import WorkspaceClient
 
     client = WorkspaceClient(host=CONFIG["workspace_url"], token=CONFIG["token"])
@@ -188,5 +176,5 @@ async def test_p8_how_many_connections_the_endpoint_takes() -> None:
         print(
             f"burst of {count}: {count - len(failed)} ok; failures: {sorted(set(failed))}"
         )
-        if count == 8:  # the larger bursts only probe the limit; this one must connect
+        if count == 8:
             assert not failed, sorted(set(failed))
