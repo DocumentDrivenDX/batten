@@ -1,7 +1,3 @@
-"""Both Databricks hosts run an application's own operations over its installed UMF tables
-(SD-012), on a PostgreSQL 18 cluster that imitates Lakebase. Fabricated people and headers;
-nothing here ran on a workspace."""
-
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Mapping
@@ -33,8 +29,6 @@ from test_served_tables import STORES, Place, install, running
 
 pytestmark = pytest.mark.integration
 
-# `edit_request` is also a command of the model. The execution does not know the two
-# `forgotten` ones.
 OPERATIONS = (
     *DECLARED,
     Operation("edit_request", False),
@@ -54,8 +48,6 @@ MAY_CALL = {
 
 
 class Desk(ApprovalOperations):
-    """The approval desk with two operations more; it records what the host gave it."""
-
     made: list[Desk] = []
 
     def __init__(self, tables: TablePort, subjects: Mapping[str, str]) -> None:
@@ -91,7 +83,6 @@ def cohort(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def hosts(monkeypatch: pytest.MonkeyPatch) -> list[Host]:
-    """The hosts that were started, for a caller that is not the HTTP API."""
     found: list[Host] = []
 
     def create(*given: Any) -> Host:
@@ -131,7 +122,6 @@ async def place(
 
 
 async def workspace(token: str) -> tuple[str, str, frozenset[str]]:
-    """The fabricated workspace: a token is its person, and Ben is in a group."""
     groups = frozenset({"reviewers"}) if token == BEN else frozenset[str]()
     return SUBJECTS[token].split("@")[0], token.removeprefix("user:"), groups
 
@@ -158,9 +148,8 @@ async def test_people_call_the_applications_own_code(place: Place) -> None:
         status, made = await call(client, ANA, "submit", title="laptop")
         assert (status, made["status"]) == (200, "succeeded"), made
         (row,) = await rows(client, ANA)
-        # The hook ran, and the owner stored as a native role reads as the person.
         assert (row["title"], row["owner"], row["state"]) == ("laptop!", ANA, "pending")
-        assert await rows(client, CAM) == []  # UMF's row rules, for the person who asks
+        assert await rows(client, CAM) == []
 
         decision = {
             "id": row["id"],
@@ -169,19 +158,17 @@ async def test_people_call_the_applications_own_code(place: Place) -> None:
         }
         status, refused = await call(client, ANA, "decide", **decision)
         assert (status, refused["code"]) == (403, "denied")
-        assert "decide" not in Desk.made[0].seen  # the host refused it first
+        assert "decide" not in Desk.made[0].seen
         status, decided = await call(client, BEN, "decide", **decision)
         assert (status, decided["status"]) == (200, "succeeded"), decided
         (row,) = await rows(client, ANA)
         assert (row["state"], row["decided_by"]) == ("approved", BEN)
-        # Declared, and for nobody.
         edited = {"id": row["id"], "title": "x", "revision": row["revision"]}
         assert (await call(client, BEN, "edit", **edited))[0] == 403
         assert (await call(client, ANA, "forgotten"))[1]["status"] == "unavailable"
-        # The host cannot tell whether a change was written.
         _, changed = await call(client, ANA, "forgotten_change", title="x")
         assert changed["status"] == "uncertain"
-    (desk,) = Desk.made  # called once, with every person who has a native role
+    (desk,) = Desk.made
     assert desk.subjects == {role: person for person, role in PEOPLE.items()}
     record = place.sql(
         "SELECT operation, status FROM batten_store.audit_events"
@@ -197,8 +184,7 @@ async def test_people_call_the_applications_own_code(place: Place) -> None:
 
 
 async def test_rows_say_which_record_a_person_may_decide(place: Place) -> None:
-    """CONTRACT-035 on a release without a worker. The model seeds one row, which lets the
-    group `reviewers` decide every request."""
+    """CONTRACT-035 on a release without a worker."""
 
     def grant(subject: str, request: str, effect: str) -> None:
         place.sql(
@@ -232,7 +218,6 @@ async def test_rows_say_which_record_a_person_may_decide(place: Place) -> None:
             client, BEN, "decide", revision="1", decision="approved"
         )
         assert (status, found["code"]) == (400, "resource_required")
-        # The seeded row goes; a role alone decides nothing, and the next call sees it.
         place.sql(
             "DELETE FROM approval_app.entitlements WHERE subject_kind = 'group' RETURNING 1"
         )
@@ -265,7 +250,6 @@ async def test_a_table_command_is_not_an_operation(
     place: Place, hosts: list[Host]
 ) -> None:
     async with running(place.app()) as client:
-        # It has the name of a command, and the application's code answers it.
         status, found = await call(client, ANA, "edit_request")
         assert (status, found["result"]) == (200, {"answered_by": "application"})
         refusals = [
@@ -273,7 +257,7 @@ async def test_a_table_command_is_not_an_operation(
             for name in (
                 "unknown",
                 "list_requests",
-                "tables.list_requests",  # the grant the table port asks for
+                "tables.list_requests",
                 "tables.decide_request",
                 "tables.unknown",
             )
@@ -281,7 +265,6 @@ async def test_a_table_command_is_not_an_operation(
         assert [(s, f["status"], f["code"]) for s, f in refusals] == [
             (403, "denied", "not_admitted")
         ] * 5
-        # A GraphQL selection and an agent's tool reach the host by this call.
         ben = Actor(BEN, session=SUBJECTS[BEN])
         for selection in (None, Selection("connection", first=1)):
             outcome = await hosts[0].invoke(
@@ -301,4 +284,4 @@ async def test_code_that_cannot_be_built_stops_the_start(place: Place) -> None:
             pytest.fail("the host started")
 
 
-__all__ = ["lakebase_fake"]  # the fixture, imported from hosted_fixtures
+__all__ = ["lakebase_fake"]
