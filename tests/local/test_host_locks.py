@@ -8,7 +8,7 @@ from typing import Any
 
 import host_locks
 import pytest
-from batten.hosting.databricks import _deployment, _lock
+from batten.hosting.databricks import _declared, _deployment, _lock
 
 LOCK: dict[str, Any] = {
     "profile": "fixture",
@@ -24,12 +24,14 @@ LOCK: dict[str, Any] = {
             "version": "1.0",
             "targets": ["linux-x86_64-py3.11", "darwin-arm64-py3.11"],
             "hashes": ["sha256:aa"],
+            "records": [],
         },
         {
             "name": "beta",
             "version": "2.0",
             "targets": ["linux-x86_64-py3.11"],
             "hashes": ["sha256:bb", "sha256:cc"],
+            "records": [],
         },
     ],
 }
@@ -80,20 +82,26 @@ def test_the_host_refuses_a_descriptor_that_pins_another_lock() -> None:
 
 
 def test_the_host_refuses_an_installed_set_that_is_not_the_lock(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    install = tmp_path / "requirements.txt"
+    install.write_text("fabricated\n")
+    pinned = _declared.Install(install, hashlib.sha256(b"fabricated\n").hexdigest())
     exact = _deployment.locked()
     extra = _lock.Installed(
         exact.target, {**exact.distributions, "mini-racer": "0.14.1"}
     )
     monkeypatch.setattr(_deployment, "installed", lambda: extra)
+    _deployment.check_cohort(_deployment.installed_cohort())
     with pytest.raises(
         ValueError,
         match=r"dependency_unapproved: .*databricks-apps lock: mini-racer 0\.14\.1 \(locked absent\)",
     ):
-        _deployment.check_cohort(_deployment.installed_cohort())
+        _deployment.check_installed((), pinned)
     monkeypatch.setattr(_deployment, "installed", lambda: exact)
-    _deployment.check_cohort(_deployment.installed_cohort())
+    _deployment.check_installed((), pinned)
+    with pytest.raises(ValueError, match="the deployment declares no install file"):
+        _deployment.check_installed(())
 
 
 @pytest.mark.parametrize("profile", sorted(host_locks.PROFILES))
@@ -128,6 +136,8 @@ def test_the_install_file_hashes_every_line_and_marks_partial_targets(
     text = host_locks.install_file(LOCK, tmp_path)
     own = hashlib.sha256(b"wheel").hexdigest()
     assert text.splitlines() == [
+        "--only-binary :all:",
+        "--require-hashes",
         f"./wheels/own.whl --hash=sha256:{own}",
         "alpha==1.0 \\",
         "    --hash=sha256:aa",
@@ -241,12 +251,14 @@ def test_a_seeded_apps_environment_passes_and_an_unlocked_installer_does_not() -
     ]
 
 
-def test_a_third_party_distribution_from_a_direct_url_is_refused() -> None:
+def test_a_distribution_installed_from_an_undeclared_file_is_refused() -> None:
     have = {"alpha": "1.0", "beta": "2.0", **OWN}
-    own = _lock.Installed(LINUX, have, frozenset(OWN))
-    assert _lock.differences(LOCK, own) == []
-    built = _lock.Installed(LINUX, have, frozenset({"alpha", *OWN}))
-    assert _lock.differences(LOCK, built) == ["alpha installed from a direct URL"]
+    assert _lock.differences(LOCK, _lock.Installed(LINUX, have)) == []
+    built = _lock.Installed(LINUX, have, frozenset({"alpha", "novirhyza-batten"}))
+    assert _lock.differences(LOCK, built) == [
+        "alpha installed from a file that is not declared",
+        "novirhyza-batten installed from a file that is not declared",
+    ]
 
 
 @pytest.mark.parametrize("profile", sorted(host_locks.PROFILES))
@@ -446,3 +458,24 @@ def test_the_host_start_commands_use_safe_path(path: str) -> None:
         for marker in ("  - python\n  - -P\n", "[python, -P,", '["python", "-P",')
     )
     assert "[python, run" not in text and '["python", "app.py' not in text
+
+
+def test_installed_records_the_archive_hash_of_a_direct_install(
+    env: tuple[Path, Path],
+) -> None:
+    _, home = env
+    info = home / "ownedpkg-1.0.dist-info"
+    (info / "direct_url.json").write_text(
+        '{"url": "file:///w.whl", "archive_info": {"hashes": {"sha256": "ef"}}}'
+    )
+    with (info / "RECORD").open("a") as record:
+        record.write(f"{info.name}/direct_url.json,,\n")
+    found = _lock.installed()
+    assert found.direct == {"ownedpkg"}
+    assert found.archives == {"ownedpkg": "ef"}
+    assert found.layouts["ownedpkg"] == (
+        "ownedpkg-1.0.dist-info/METADATA",
+        "ownedpkg-1.0.dist-info/direct_url.json",
+        "ownedpkg/__init__.py",
+    )
+    assert found.owners["ownedpkg"] == {"ownedpkg"}

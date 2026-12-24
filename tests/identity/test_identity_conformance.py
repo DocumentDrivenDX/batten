@@ -96,7 +96,9 @@ def release(tmp_path: Path) -> Deployment:
             ],
         })
     )
-    approval = prepare(archive, tmp_path, tmp_path / "identities.json", "postgres:e/a")
+    approval = prepare(
+        archive, tmp_path, tmp_path / "identities.json", "postgres:e/a", source=tmp_path
+    )
     return load(tmp_path, archive, approval)
 
 

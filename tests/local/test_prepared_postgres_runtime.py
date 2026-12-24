@@ -173,7 +173,9 @@ def _release(directory: Path) -> str:
             "roles": [{"role": "member", "principals": ["user:person@example.org"]}],
         })
     )
-    return prepare(bundle, directory, identities, "postgres:fixture/compiled")
+    return prepare(
+        bundle, directory, identities, "postgres:fixture/compiled", source=directory
+    )
 
 
 @pytest.mark.integration
