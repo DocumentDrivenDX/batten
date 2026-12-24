@@ -5,8 +5,9 @@ file, installs it with pip into a fresh environment, and runs the start check un
 `python -P` with every wheel declared by its hash. Then it is refused: without the
 application's declaration, with another hash, without Batten's declarations, and after
 reinstalling an application wheel that vendors `six.py`, one that ships a `.pth` file, a
-Batten wheel that also carries a `requests` package, and an application wheel that
-overwrites a file of `fastapi`. Runs only on the lock's target, Linux x86_64 with
+Batten wheel that also carries a `requests` package, an application wheel that
+overwrites a file of `fastapi`, and a locked name (`sniffio`) whose wheel also carries
+`six.py`, taken with `--find-links` so that pip writes no `direct_url.json`. Runs only on the lock's target, Linux x86_64 with
 Python 3.11.
 """
 
@@ -64,6 +65,18 @@ def application_wheel(directory: Path, extra: dict[str, bytes] | None = None) ->
         **(extra or {}),
     }
     return pack(directory / f"{module}-{version}-py3-none-any.whl", files)
+
+
+def tampered_locked(directory: Path) -> Path:
+    info = "sniffio-1.3.1.dist-info"
+    files = {
+        "sniffio/__init__.py": b"",
+        "six.py": b"",
+        f"{info}/METADATA": b"Metadata-Version: 2.1\nName: sniffio\nVersion: 1.3.1\n",
+        f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: apps_profile\n"
+        b"Root-Is-Purelib: true\nTag: py3-none-any\n",
+    }
+    return pack(directory / "sniffio-1.3.1-py3-none-any.whl", files)
 
 
 def repacked(source: Path, directory: Path, extra: dict[str, bytes]) -> Path:
@@ -170,7 +183,7 @@ def main() -> None:
         refuse(
             "with a Batten wheel that carries requests",
             check(python, [*(p for p in own if p != storage), carrier, app]),
-            "novirhyza-batten-storage installs requests outside its own package batten",
+            "novirhyza-batten-storage installs requests outside its own names (batten)",
         )
         reinstall(python, storage)
         overwrite = application_wheel(root / "overwrite", {"fastapi/routing.py": b""})
@@ -178,7 +191,19 @@ def main() -> None:
         refuse(
             "with an application wheel that overwrites fastapi",
             check(python, [*own, overwrite]),
-            "example-app installs fastapi outside its own package example_app",
+            "example-app installs fastapi outside its own names (example_app)",
+        )
+        found = tampered_locked(root / "find-links").parent
+        subprocess.run(
+            [str(python), "-m", "pip", "install", "--quiet", "--no-deps"]
+            + ["--force-reinstall", "--no-index", "--find-links", str(found)]
+            + ["sniffio==1.3.1"],
+            check=True,
+        )
+        refuse(
+            "with a locked name taken from --find-links",
+            check(python, [*own, overwrite]),
+            "sniffio installs six.py outside its own names (sniffio)",
         )
     print(
         "apps_profile: the databricks-apps profile installs and starts on Python 3.11"

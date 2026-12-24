@@ -31,6 +31,7 @@ from typing import Any
 
 from packaging.tags import Tag, compatible_tags, cpython_tags, mac_platforms
 from packaging.utils import parse_wheel_filename
+from wheel_tops import annotate
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCKS = ROOT / "packages/batten-local/src/batten/hosting/locks"
@@ -283,7 +284,9 @@ def resolve(name: str, profile: Profile, decision: str = DECISION) -> dict[str, 
             where: compile_target(profile, platform, constraints)
             for where, platform in profile.targets.items()
         }
-    return merge(name, profile, compiled, development_wheels(), decision)
+    lock = merge(name, profile, compiled, development_wheels(), decision)
+    annotate(lock, OWN)
+    return lock
 
 
 def encode(lock: dict[str, Any]) -> bytes:

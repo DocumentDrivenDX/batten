@@ -255,35 +255,48 @@ def module_name(name: str) -> str:
     return name.replace("-", "_")
 
 
-def own_entry(name: str, path: str, package: str) -> bool:
+STARTUP = {"sitecustomize", "usercustomize"}
+
+
+@dataclass(frozen=True)
+class Names:
+    tops: frozenset[str]
+    stems: bool
+    group: frozenset[str] | None
+    scripts: bool
+
+
+def own_entry(name: str, path: str, names: Names) -> bool:
     first, _, rest = path.partition("/")
     if first.endswith(".dist-info"):
         return canonical(first.removesuffix(".dist-info").rsplit("-", 1)[0]) == name
     if first == "__pycache__":
-        return rest.split(".", 1)[0] == package
-    return first == package or (not rest and first.split(".", 1)[0] == package)
+        return rest.split(".", 1)[0] in {top.split(".", 1)[0] for top in names.tops}
+    if first in names.tops:
+        return True
+    return names.stems and not rest and first.split(".", 1)[0] in names.tops
 
 
-def foreign(
-    name: str, found: Installed, package: str, group: set[str], scripts: bool
-) -> list[str]:
+def foreign(name: str, found: Installed, names: Names) -> list[str]:
     problems: set[str] = set()
+    listed = ", ".join(sorted(names.tops)) or "none"
     for path in found.layouts.get(name, ()):
         top = path.split("/", 1)[0]
-        if path.startswith(SCRIPTS) and scripts:
+        if path.startswith(SCRIPTS) and names.scripts:
             continue
         if path.startswith((SCRIPTS, OUTSIDE)):
             problems.add(
                 f"{name} installs {path.split('/', 1)[1]} outside site-packages"
             )
-        elif path.endswith(".pth"):
+        elif path.endswith(".pth") and path not in names.tops:
             problems.add(f"{name} installs the path file {path}")
-        elif not own_entry(name, path, package):
-            problems.add(f"{name} installs {top} outside its own package {package}")
+        elif not own_entry(name, path, names):
+            problems.add(f"{name} installs {top} outside its own names ({listed})")
         elif (
-            top != "__pycache__"
+            names.group is not None
+            and top != "__pycache__"
             and not top.endswith(".dist-info")
-            and (others := found.owners.get(top, frozenset()) - group)
+            and (others := found.owners.get(top, frozenset()) - names.group)
         ):
             problems.add(f"{top} of {name} also belongs to {', '.join(sorted(others))}")
     return sorted(problems)
@@ -292,7 +305,7 @@ def foreign(
 def declared(
     lock: dict[str, Any], found: Installed, wheels: tuple[Wheel, ...]
 ) -> list[str]:
-    own = set(lock["own"])
+    own = frozenset(lock["own"])
     have = found.distributions
     problems = [
         f"{wheel.name} was not installed from the declared wheel"
@@ -303,13 +316,20 @@ def declared(
             or found.archives.get(wheel.name) != wheel.sha256
         )
     ]
-    for name in sorted(own & have.keys()):
-        problems += foreign(name, found, OWN_PACKAGE, own, scripts=True)
-    for wheel in wheels:
-        if wheel.name not in own and wheel.name in have:
-            problems += foreign(
-                wheel.name, found, module_name(wheel.name), {wheel.name}, scripts=False
-            )
+    names = {
+        entry["name"]: Names(frozenset(entry.get("top", ())), False, None, True)
+        for entry in lock["distributions"]
+    }
+    names |= dict.fromkeys(own, Names(frozenset({OWN_PACKAGE}), True, own, True))
+    names |= {
+        wheel.name: Names(
+            frozenset({module_name(wheel.name)}), True, frozenset({wheel.name}), False
+        )
+        for wheel in wheels
+        if wheel.name not in own
+    }
+    for name in sorted(have.keys() & names.keys()):
+        problems += foreign(name, found, names[name])
     return problems
 
 
@@ -327,6 +347,10 @@ def differences(
         return ["more than one application wheel is declared"]
     if apps and apps[0].name in want:
         return [f"the application wheel {apps[0].name} is a locked distribution"]
+    if apps and module_name(apps[0].name) in STARTUP:
+        return [
+            f"the application wheel {apps[0].name} is a module the interpreter runs at start"
+        ]
     want = {
         **want,
         **dict.fromkeys(lock["own"], own),

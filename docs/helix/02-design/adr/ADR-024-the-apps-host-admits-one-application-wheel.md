@@ -63,21 +63,38 @@ An application fits the host's stack. It does not bring its own.
    The application's distribution is admitted beside the lock at its declared version.
    Its dependencies must be in the lock: pip in hash-checking mode refuses one missing
    from the install file, and the host refuses one not in the lock.
-4. **A wheel from a file installs only its own package.** The host reads each
-   distribution's `RECORD`. Batten's own distributions may install files only under
-   `batten/`, in their own `.dist-info` directory, and console scripts in the
-   environment's script directory. The application's may install only under its own
-   import name, the distribution name with `-` as `_` (`example-app` is `example_app`, as a
-   package or a single module), and in its own `.dist-info`. The host refuses any other
-   top-level module, package or data file (a vendored `six.py`, a file of a locked
-   distribution such as `fastapi/routing.py`), any `.pth` file, a file installed outside
-   `site-packages` by the application, and an own top-level name that another
-   distribution's `RECORD` also lists. This holds for Batten's own distributions however
-   they were installed, so a modified Batten wheel cannot carry another package either.
+4. **Every distribution installs only its own names, however pip found it.** The host
+   reads each installed distribution's `RECORD`. pip writes the installed `RECORD` itself
+   and lists every file it installed, so this does not trust the wheel's own `RECORD`.
+   - A locked distribution may install only the top-level names its locked wheels hold.
+     `host_locks.py` reads them from each locked wheel's zip directory on PyPI and writes
+     them into the lock as `top`, so they are part of the approved digest. This covers a
+     wheel that the App's `requirements.txt` takes from `--find-links` or another index:
+     pip writes no `direct_url.json` for it, but its names still have to match the lock.
+   - Batten's own distributions may install only under `batten/`.
+   - The application's distribution may install only under its own import name. That is
+     the distribution name with `-` as `_` (`example-app` is `example_app`), as a package
+     or a single module. It may install nothing outside `site-packages`, and it may not be
+     named `sitecustomize` or `usercustomize`.
+   - Each may also install its own `.dist-info`, and the `__pycache__` of its own top-level
+     modules. All but the application's may install console scripts into the
+     environment's script directory.
 
-   What it cannot tell apart by name is code vendored inside the application's own
-   package (`example_app/_vendor/...`). That code is the application's own reviewed code,
-   approved through the environment digest. Code inside `batten/` is likewise trusted as
+   The host refuses any other top-level module, package or data file: a vendored
+   `six.py`, a file of a locked distribution such as `fastapi/routing.py`, or a `.pth`
+   file that is not a top-level name of the locked wheel. Setuptools'
+   `distutils-precedence.pth` is one. For Batten's own distributions and the application's,
+   it also refuses a top-level name that another distribution's `RECORD` lists. Together
+   with the existing refusals (a distribution not in the lock, a top-level entry no
+   `RECORD` owns), no distribution and no top-level module outside the lock and the
+   declared wheels can be added.
+
+   What names cannot tell apart is code changed or vendored inside a distribution's own
+   names. There are three cases. Code inside the application's own package
+   (`example_app/_vendor/...`) is the application's own reviewed code, approved through
+   the environment digest. A locked wheel changed inside its own names and taken from
+   another index is not seen at start. pip refuses it only when the install file carries
+   the locked hashes, as the generated one does. Code inside `batten/` is likewise trusted as
    the Batten wheels the deployment declares by hash. The host cannot tell a Batten wheel
    built from a changed source from the release; that waits for Batten's wheels to be
    published and their hashes locked. The wheel adds no module that hooks may import.
@@ -95,11 +112,12 @@ An application fits the host's stack. It does not bring its own.
    every wheel declared. It must refuse without the application's declaration, with another
    hash, without Batten's declarations, and after reinstalling an application wheel that
    vendors `six.py`, one with a `.pth` file, a Batten wheel that also carries a `requests`
-   package, and an application wheel that overwrites a file of `fastapi`.
+   package, an application wheel that overwrites a file of `fastapi`, and a wheel named
+   `sniffio==1.3.1` that also carries `six.py`, installed with `--no-index --find-links`.
 
 What this does not do: it does not hash the installed files at start (a file changed after
-pip installed it, by something other than pip, is not seen). It does not let an
-application add a third-party package, and it does not use the Apps uv form.
+pip installed it, by something other than pip, is not seen). It does not use the Apps uv
+form.
 On the dev workspace on 2026-12-24, the uv form installed `pyproject.toml` and `uv.lock`
 with uv 0.13.5 into `.venv`, on a CPython that uv downloaded (3.13.17 when asked). It added
 no file outside a `RECORD`, and `-P` held. But uv wrote no hash into `direct_url.json`
@@ -109,8 +127,8 @@ no file outside a `RECORD`, and `-P` held. But uv wrote no hash into `direct_url
 
 | Profile | Lock digest |
 |---|---|
-| `databricks-apps` | `sha256:8ca18bc239f0d2ed546da79b557494405b4c6a8931c6493650ddf7bc9d42b9d4` |
-| `local` | `sha256:e5420d6bbd070da6eb478a93276e3fd2c8bb42ed860e909940798e19ebaebe12` |
+| `databricks-apps` | `sha256:c8a1a09b58104c84f1eea28653a1b489b5b6881930e642b3eb43112ae746b28e` |
+| `local` | `sha256:c96e6a1f8d3da5636d490b9b7d8a3a08f38f2066b66dd8ab0d87bf6dd1365381` |
 
 ## Consequences
 
