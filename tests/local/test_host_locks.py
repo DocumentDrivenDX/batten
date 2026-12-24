@@ -1,7 +1,7 @@
+import ast
 import hashlib
 import importlib
 import importlib.metadata
-import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -9,7 +9,7 @@ from typing import Any
 
 import host_locks
 import pytest
-import umf_codegen
+import umf_access
 from batten.hosting.databricks import _deployment, _lock
 
 LOCK: dict[str, Any] = {
@@ -114,22 +114,33 @@ def test_no_host_lock_carries_a_javascript_runtime(profile: str) -> None:
     assert all(entry["hashes"] for entry in _lock.load(profile)["distributions"])
 
 
+def imported_modules(path: Path) -> set[str]:
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            found.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            found.add(node.module.split(".")[0])
+    return found - set(sys.stdlib_module_names)
+
+
 def test_the_apps_lock_carries_every_distribution_that_serving_tables_imports() -> None:
-    needed = {
-        "umf": "umf-core",
-        "umf_access": "umf-access",
-        "umf_codegen": "umf-codegen",
-        "weft": "umf-weft",
-    }
+    root = Path(umf_access.__file__).parent
+    modules = set().union(
+        *(
+            imported_modules(root / name)
+            for name in ("lifecycle/head.py", "unified/table_reads.py")
+        )
+    )
     owners = importlib.metadata.packages_distributions()
     locked = {entry["name"] for entry in _lock.load("databricks-apps")["distributions"]}
-    for module, distribution in needed.items():
-        assert importlib.util.find_spec(module)
-        assert distribution.replace("-", "_") in [
-            name.replace("-", "_") for name in owners[module]
-        ]
-        assert distribution in locked, module
-    assert hasattr(umf_codegen, "verify_table_deployment")
+    assert {"umf_codegen", "weft"} <= modules
+    missing = {
+        module: owners[module]
+        for module in modules
+        if not {_lock.canonical(name) for name in owners[module]} <= locked
+    }
+    assert missing == {}
 
 
 def test_hook_modules_are_marked_in_the_lock() -> None:
