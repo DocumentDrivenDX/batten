@@ -12,7 +12,7 @@ overwrites a file of `fastapi`, and two published wheels repacked and taken with
 `opentelemetry-api` and adds `opentelemetry/six.py`; then a `sniffio` whose
 `.data/scripts/python3` replaces the interpreter's name, and a sourceless `sniffio/evil.pyc`
 placed as install-time code would. It is also refused with an install file other than the
-declared one. Runs only on the lock's target, Linux x86_64 with
+declared one, and with none declared. Runs only on the lock's target, Linux x86_64 with
 Python 3.11.
 """
 
@@ -37,10 +37,9 @@ CHECK = """
 import json, sys
 from pathlib import Path
 from batten.hosting.databricks import _declared, _deployment
-wheels, (path, sha256) = json.loads(sys.argv[1]), json.loads(sys.argv[2])
-_deployment.check_installed(
-    tuple(_declared.Wheel(*item) for item in wheels), _declared.Install(Path(path), sha256)
-)
+wheels, pinned = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+install = _declared.Install(Path(pinned[0]), pinned[1]) if pinned else None
+_deployment.check_installed(tuple(_declared.Wheel(*item) for item in wheels), install)
 """
 
 
@@ -114,9 +113,11 @@ class Environment:
     sha256: str
 
 
-def check(env: Environment, wheels: list[Path]) -> subprocess.CompletedProcess[str]:
+def check(
+    env: Environment, wheels: list[Path], *, install: bool = True
+) -> subprocess.CompletedProcess[str]:
     declared = json.dumps([declaration(path) for path in wheels])
-    pinned = json.dumps([str(env.install), env.sha256])
+    pinned = json.dumps([str(env.install), env.sha256] if install else None)
     return subprocess.run(
         [str(env.python), "-P", "-c", CHECK, declared, pinned],
         capture_output=True,
@@ -262,6 +263,11 @@ def declarations(env: Environment, root: Path, own: list[Path], app: Path) -> No
         "is not the declared install file",
     )
     env.install.write_bytes(generated)
+    refuse(
+        "without an install file declaration",
+        check(env, [*own, app], install=False),
+        "the deployment declares no install file",
+    )
     refuse(
         "without the declaration", check(env, own), "example-app 1.0 (locked absent)"
     )

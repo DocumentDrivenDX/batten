@@ -143,6 +143,7 @@ def table_deployment(
         may_call,
         entitlements=entitlements,
         job_operations=job_operations,
+        source=folder,
     )
     if operations is not None:
         archive = folder / OWN_BUNDLE

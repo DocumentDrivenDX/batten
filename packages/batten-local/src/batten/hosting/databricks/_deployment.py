@@ -324,7 +324,8 @@ def load(directory: Path, archive: Path, approved_environment: str) -> Deploymen
     object_fields(
         app,
         "kind id version sdk requires artifacts hooks"
-        + (" wheels install" if "wheels" in app else ""),
+        + (" wheels" if "wheels" in app else "")
+        + (" install" if "install" in app else ""),
         "application",
     )
     object_fields(

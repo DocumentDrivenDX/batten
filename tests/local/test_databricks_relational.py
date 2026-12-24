@@ -56,6 +56,7 @@ def admitted(tmp_path: Path, data: DataBinding):
         None,
         None,
         data,
+        source=directory,
     )
     return load(directory, archive, approval)
 

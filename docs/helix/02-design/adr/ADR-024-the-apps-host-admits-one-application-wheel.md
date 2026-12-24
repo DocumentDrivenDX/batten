@@ -63,14 +63,18 @@ An application fits the host's stack. It does not bring its own.
    The application's distribution is admitted beside the lock at its declared version.
    Its dependencies must be in the lock: pip in hash-checking mode refuses one missing
    from the install file, and the host refuses one not in the lock.
-4. **The App installs exactly the declared install file.** `prepare_databricks_app.py
-   --wheels DIR` writes the App's `requirements.txt` beside `DIR` with the same generator
-   as `host_locks.py requirements databricks-apps --wheels DIR`. The file is
-   `--only-binary :all:`, `--require-hashes`, each wheel in `DIR` as `./wheels/<file>` with
-   its hash, then every distribution of the lock with every locked hash. The preparation
-   declares it beside the wheels as `install: {path, sha256}`, the path relative to the
-   deployment directory. The two are declared together, and the environment digest pins
-   both. At start the host refuses unless that file is present with that hash.
+4. **The App installs exactly the declared install file.** `prepare_databricks_app.py`
+   always writes the App's `requirements.txt` into the App source directory
+   (`--app-source`, by default the deployment directory's parent), with the same generator
+   as `host_locks.py requirements databricks-apps`. The file is `--only-binary :all:`,
+   `--require-hashes`, then Batten's own distributions, then every distribution of the
+   lock with every locked hash. With `--wheels`, which must be the source directory's
+   `wheels/`, Batten's own and the application's wheel are lines `./wheels/<file>` with
+   their hashes. Without it, Batten's own are pinned from PyPI at the version the
+   preparation runs, each by its published wheel's hash. The preparation declares the
+   file as `install: {path, sha256}`, the path relative to the deployment directory, and
+   the environment digest pins it. At start the host refuses a deployment that declares
+   no install file, and one whose file is missing or has another hash.
 
    pip installs from that file only archives whose hash it lists. So a wheel taken from
    another index or from `--find-links` with other content is refused, and so is a
@@ -88,7 +92,11 @@ An application fits the host's stack. It does not bring its own.
    file back. It can also change anything a check at start reads, Batten's own files
    included. No check inside the App can detect that. The control is the deployment:
    deploy the prepared source unchanged. The start check catches every other file
-   that ran no install-time code, and every hand edit.
+   that ran no install-time code, and every hand edit. Enforcing that deployment is
+   outside the App and not built: only the operator's identity holds `CAN_MANAGE` on the
+   App, so only it can deploy; and the operator's deploy step compares the uploaded
+   workspace source with the prepared folder, file by file, before it calls
+   `apps deploy` (ROADMAP).
 5. **Every installed file is a file of its distribution's wheel.** The checks below are
    defence in depth behind decision 4. They also cover an environment changed after pip
    ran, by anything other than code that hides itself at install time.
@@ -125,10 +133,11 @@ An application fits the host's stack. It does not bring its own.
      it takes code at install time or after start. Listed bytecode is admitted only
      beside its listed source.
    - **Batten's own and the application's distributions install only their own
-     package.** Their `RECORD` is not in the lock. Batten's own may install files only
-     under `batten/` and its `.dist-info`. The application's may install files only under
-     its own import name, the distribution name with `-` as `_` (`example-app` is
-     `example_app`, as a package or a single module), and its `.dist-info`. It may not be
+     package.** Their `RECORD` is not in the lock. In `site-packages`, Batten's own may
+     install files only under `batten/` and its `.dist-info`, and the application's only
+     under its own import name, the distribution name with `-` as `_` (`example-app` is
+     `example_app`, as a package or a single module), and its `.dist-info`. Outside it,
+     both may install only their entry-point scripts, as above. It may not be
      named `sitecustomize` or `usercustomize`. A `.pth` file is refused for both, and so
      is a top-level name of theirs that another distribution's `RECORD` lists.
 
@@ -182,9 +191,9 @@ no file outside a `RECORD`, and `-P` held. But uv wrote no hash into `direct_url
 - The `local` lock gains `novirhyza-batten-tether` and Tether's base closure.
 - An application that embeds the host deploys as follows. It supports Python 3.11. It keeps
   build-time packages (`authoring`) out of its wheel's dependencies, and it takes the lock's
-  versions for its own dependencies. It passes `--wheels DIR` to the preparation, ships
-  the `requirements.txt` the preparation writes unchanged, and runs
-  `python -P -m <module>`.
+  versions for its own dependencies. It passes `--wheels DIR` to the preparation (or
+  nothing, to take Batten's released wheels from PyPI), ships the `requirements.txt` the
+  preparation writes unchanged, and runs `python -P -m <module>`.
 - Application code, though not hooks, can import `openai` and call a model endpoint
   directly, without the `batten.model` alias. That was already possible with `httpx`.
 - gRPC export, presence, Lintel and the MCP server are still in no host lock.

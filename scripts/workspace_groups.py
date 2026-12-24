@@ -38,6 +38,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from host_locks import LOCKS, install_file
 from workspace_host_build import app_yaml, build_wheels
 from workspace_host_names import app_info, workspace
 from workspace_host_run import call
@@ -81,9 +82,10 @@ def stage(profile: str, name: str, group: str, root: Path, ttl: float) -> None:
     app_url = json.loads(databricks(profile, "apps", "get", name))["url"].rstrip("/")
     source = root / "app"
     if not source.exists():
-        _, _, requirements = build_wheels(root)
-        shutil.copytree(root / "wheels", source / "wheels")
-        (source / "requirements.txt").write_text("\n".join(requirements) + "\n")
+        wheels, _ = build_wheels(root)
+        shutil.copytree(wheels, source / "wheels")
+        lock = json.loads((LOCKS / "databricks-apps.json").read_bytes())
+        (source / "requirements.txt").write_text(install_file(lock, source / "wheels"))
     shutil.copy(ROOT / "scripts/probes/groups_app/app.py.template", source / "app.py")
     env = {
         "BATTEN_APP_ORIGIN": ("value", app_url),

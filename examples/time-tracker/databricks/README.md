@@ -22,9 +22,10 @@ cp examples/time-tracker/databricks/app.yaml "$APP_SOURCE/app.yaml"
 
 Install these wheels with the Batten local `authoring` extra in the build
 environment that generates the deployment documents. Pass the wheels directory to
-the preparation script with `--wheels "$APP_SOURCE/wheels"`. It writes the app
-source directory's `requirements.txt` from the `databricks-apps` lock (ADR-023):
-binary wheels only, every line with its hash, the wheels first. It declares each
+the preparation script with `--wheels "$APP_SOURCE/wheels"`. It always writes the app
+source directory's `requirements.txt` (the deployment directory's parent) from the
+`databricks-apps` lock (ADR-023): binary wheels only, every line with its hash, the
+wheels first. Without `--wheels` it pins Batten's released wheels from PyPI instead. It declares each
 wheel and that file by their hashes. The host refuses to start when
 `requirements.txt` is not the declared file, when a wheel installed from a file is
 not declared, or when the installed distributions differ from the lock. An

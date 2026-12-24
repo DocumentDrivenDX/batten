@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -316,12 +317,16 @@ def marker(lock: dict[str, Any], entry: dict[str, Any]) -> str:
     return " ; " + " or ".join(f"({item})" for item in found)
 
 
-def install_file(lock: dict[str, Any], wheels: Path | None = None) -> str:
+def install_file(
+    lock: dict[str, Any], wheels: Path | None = None, published: Sequence[str] = ()
+) -> str:
+    """`wheels` are installed from files; `published` are lines for wheels on PyPI."""
     lines = ["--only-binary :all:", "--require-hashes"]
     for path in sorted(wheels.glob("*.whl")) if wheels else ():
         lines.append(
             f"./wheels/{path.name} --hash=sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"
         )
+    lines.extend(published)
     for entry in lock["distributions"]:
         hashes = "".join(f" \\\n    --hash={item}" for item in entry["hashes"])
         lines.append(

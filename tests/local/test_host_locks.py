@@ -8,7 +8,7 @@ from typing import Any
 
 import host_locks
 import pytest
-from batten.hosting.databricks import _deployment, _lock
+from batten.hosting.databricks import _declared, _deployment, _lock
 
 LOCK: dict[str, Any] = {
     "profile": "fixture",
@@ -82,8 +82,11 @@ def test_the_host_refuses_a_descriptor_that_pins_another_lock() -> None:
 
 
 def test_the_host_refuses_an_installed_set_that_is_not_the_lock(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    install = tmp_path / "requirements.txt"
+    install.write_text("fabricated\n")
+    pinned = _declared.Install(install, hashlib.sha256(b"fabricated\n").hexdigest())
     exact = _deployment.locked()
     extra = _lock.Installed(
         exact.target, {**exact.distributions, "mini-racer": "0.14.1"}
@@ -94,9 +97,11 @@ def test_the_host_refuses_an_installed_set_that_is_not_the_lock(
         ValueError,
         match=r"dependency_unapproved: .*databricks-apps lock: mini-racer 0\.14\.1 \(locked absent\)",
     ):
-        _deployment.check_installed(())
+        _deployment.check_installed((), pinned)
     monkeypatch.setattr(_deployment, "installed", lambda: exact)
-    _deployment.check_installed(())
+    _deployment.check_installed((), pinned)
+    with pytest.raises(ValueError, match="the deployment declares no install file"):
+        _deployment.check_installed(())
 
 
 @pytest.mark.parametrize("profile", sorted(host_locks.PROFILES))

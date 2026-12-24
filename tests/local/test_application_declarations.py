@@ -1,3 +1,4 @@
+import dataclasses
 import hashlib
 import json
 from pathlib import Path
@@ -5,7 +6,7 @@ from pathlib import Path
 import host_locks
 import pytest
 import wheel_records
-from batten.hosting.databricks import _declared, _deployment, _lock
+from batten.hosting.databricks import _declared, _deployment, _environment, _lock
 from prepare_databricks_app import prepare
 from test_databricks_jobs_deployment import build, identities
 from test_host_locks import LOCK
@@ -69,6 +70,7 @@ def test_the_preparation_declares_the_wheels_and_only_the_host_start_checks_them
         directory / "identities.json",
         "postgres:example/app",
         wheels=wheels,
+        source=tmp_path,
     )
     deployment = _deployment.load(directory, archive, approval)
     declared = _declared.Wheel(
@@ -100,6 +102,38 @@ def test_the_preparation_declares_the_wheels_and_only_the_host_start_checks_them
     install.unlink()
     with pytest.raises(ValueError, match="declared install file .* is missing"):
         _deployment.check_installed(deployment.wheels, deployment.install)
+
+
+def test_the_preparation_declares_the_install_file_without_wheels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive, directory, approval = build(tmp_path, None, identities(service=False))
+    deployment = _deployment.load(directory, archive, approval)
+    install = tmp_path / "requirements.txt"
+    lines = install.read_text().splitlines()
+    assert lines[:2] == ["--only-binary :all:", "--require-hashes"]
+    assert f"novirhyza-batten-local==0.1.0 --hash=sha256:{'0' * 64}" in lines
+    assert deployment.wheels == ()
+    assert deployment.install is not None
+    assert deployment.install.path.resolve() == install.resolve()
+    assert deployment.install.sha256 == hashlib.sha256(install.read_bytes()).hexdigest()
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
+    _deployment.check_installed(deployment.wheels, deployment.install)
+
+
+def test_admit_refuses_a_deployment_that_declares_no_install_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive, directory, approval = build(tmp_path, None, identities(service=False))
+    loaded = _deployment.load(directory, archive, approval)
+    monkeypatch.setattr(_deployment, "installed", _deployment.locked)
+    monkeypatch.setenv("BATTEN_ENVIRONMENT_SHA256", approval)
+    monkeypatch.setenv("BATTEN_POSTGRES_RESOURCE", loaded.resource)
+    assert _environment.admit(archive, directory) is not None
+    undeclared = dataclasses.replace(loaded, install=None)
+    monkeypatch.setattr(_environment, "load", lambda *_args: undeclared)
+    with pytest.raises(ValueError, match="the deployment declares no install file"):
+        _environment.admit(archive, directory)
 
 
 @pytest.mark.parametrize(

@@ -72,7 +72,7 @@ def declared_install(value: object, directory: Path) -> Install | None:
 
 def install_problems(install: Install | None) -> list[str]:
     if install is None:
-        return []
+        return ["the deployment declares no install file"]
     try:
         raw = install.path.read_bytes()
     except OSError:

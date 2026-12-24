@@ -76,7 +76,9 @@ def release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]
             "roles": [{"role": "member", "principals": ["user:person@example.org"]}],
         })
     )
-    return archive, prepare(archive, directory, identities, "postgres:example/app")
+    return archive, prepare(
+        archive, directory, identities, "postgres:example/app", source=directory
+    )
 
 
 def test_deployment_uses_separate_worker_and_rejects_bad_pins(
