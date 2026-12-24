@@ -54,6 +54,12 @@ def edge(source: str, target: str, symbol: str) -> None:
                     "importlib.metadata",
                     "distributions",
                 ),
+                (
+                    "batten.hosting.databricks._lock",
+                    "importlib.metadata",
+                    "Distribution",
+                ),
+                ("batten.hosting.databricks._lock", "importlib.util", "find_spec"),
                 # The operator's `databricks` CLI for bundle deploys: an argument list, no
                 # shell, no application input in it (reviewed with the platform CLI).
                 ("batten.hosting.databricks._bundle", "subprocess", "run"),
@@ -175,6 +181,9 @@ WHOLE_ENVIRONMENT = {
     ("skills.helix.scripts.check-comments", "os.environ"),
     # ADR-023
     ("scripts.host_locks", "os.environ"),
+    # ADR-023
+    ("batten.hosting.databricks._lock", "sys.path"),
+    ("tests.local.test_host_locks", "sys.path"),
 }
 
 

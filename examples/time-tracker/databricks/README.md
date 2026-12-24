@@ -231,8 +231,8 @@ requests. The ledger rules hold: the approver is never the host or an author of 
 ## Messaging releases
 
 A release whose host document declares `messaging` needs the operator's codecs and reason codes,
-which are code. Start the App with a small launcher instead of `python -m batten.hosting.databricks`
-(`command: [python, run.py]`): it builds `DatabricksBindings(messaging=MessagingOperator({"json":
+which are code. Start the App with a small launcher instead of `python -P -m batten.hosting.databricks`
+(`command: [python, -P, run.py]`): it builds `DatabricksBindings(messaging=MessagingOperator({"json":
 JsonUtf8Codec()}, frozenset({"denied"})))` and calls `create_app` as `__main__` does. Declare each
 emitted channel with the operations `publish` and `stage` (and the features `idempotent_publish`,
 `delayed_retry`); `transactional_publish` is not supported by the host.

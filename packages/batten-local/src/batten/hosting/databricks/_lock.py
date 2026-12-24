@@ -4,8 +4,10 @@ import json
 import platform
 import re
 import sys
+import sysconfig
 from dataclasses import dataclass, field
-from importlib.metadata import distributions
+from importlib.metadata import Distribution, distributions
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,7 @@ class Installed:
     target: str
     distributions: dict[str, str]
     direct: frozenset[str] = field(default_factory=frozenset)
+    problems: tuple[str, ...] = ()
 
 
 def canonical(name: str) -> str:
@@ -32,16 +35,111 @@ def read(profile: str) -> bytes:
     return (LOCKS / f"{profile}.json").read_bytes()
 
 
+def modules(dist: Distribution) -> set[str]:
+    names: set[str] = set()
+    for file in dist.files or ():
+        top = file.parts[0]
+        if len(file.parts) == 1 and file.suffix == ".pth":
+            continue
+        if top.endswith((".dist-info", ".egg-info", ".data")) or top in {
+            "__pycache__",
+            "..",
+        }:
+            continue
+        names.add(top.split(".")[0])
+    return {name for name in names if name.isidentifier()}
+
+
+def shadowed(name: str, dist: Distribution) -> list[str]:
+    home = Path(str(dist.locate_file(""))).resolve()
+    found: list[str] = []
+    if dist.files is None:
+        return [f"{name} has no RECORD, so its modules cannot be checked"]
+    for module in sorted(modules(dist)):
+        try:
+            spec = find_spec(module)
+        except (ImportError, ValueError) as error:
+            found.append(f"{module} of {name} cannot be located: {error}")
+            continue
+        if spec is None:
+            continue
+        where = [Path(p) for p in spec.submodule_search_locations or ()]
+        if spec.origin and spec.has_location:
+            where.append(Path(spec.origin))
+        if not all(home in (p.resolve(), *p.resolve().parents) for p in where):
+            found.append(f"{module} of {name} resolves outside {home}")
+    return found
+
+
+def site_dirs() -> list[Path]:
+    paths = sysconfig.get_paths()
+    return sorted({Path(paths["purelib"]).resolve(), Path(paths["platlib"]).resolve()})
+
+
+def allowed_paths() -> set[Path]:
+    base = sysconfig.get_paths(
+        vars={"base": sys.base_prefix, "platbase": sys.base_exec_prefix}
+    )
+    stdlib = Path(base["platstdlib"]).resolve()
+    version = f"python{sys.version_info[0]}{sys.version_info[1]}.zip"
+    return {
+        Path(base["stdlib"]).resolve(),
+        stdlib,
+        (stdlib / "lib-dynload").resolve(),
+        (Path(sys.base_prefix) / "lib" / version).resolve(),
+        *site_dirs(),
+    }
+
+
+def path_problems() -> list[str]:
+    allowed = allowed_paths()
+    return [
+        f"sys.path entry {entry or '(empty)'} is not the standard library or the environment's site-packages"
+        for entry in sys.path
+        if Path(entry or ".").resolve() not in allowed
+    ]
+
+
+def unowned(owned: set[tuple[Path, str]]) -> list[str]:
+    return [
+        f"{entry.name} in {home} belongs to no installed distribution"
+        for home in site_dirs()
+        if home.is_dir()
+        for entry in sorted(home.iterdir())
+        if entry.name != "__pycache__" and (home, entry.name) not in owned
+    ]
+
+
+def safe_path() -> bool:
+    return bool(sys.flags.safe_path)
+
+
 def installed() -> Installed:
     found: dict[str, str] = {}
     direct: set[str] = set()
+    problems: list[str] = []
+    if not safe_path():
+        problems.append(
+            "the host was not started with python -P; the working directory or script directory is on sys.path"
+        )
+    problems.extend(path_problems())
+    owned: set[tuple[Path, str]] = set()
     for dist in distributions():
+        home = Path(str(dist.locate_file(""))).resolve()
+        owned.update((home, file.parts[0]) for file in dist.files or ())
         name = dist.metadata["Name"]
-        if name:
-            found[canonical(name)] = dist.version
-            if dist.read_text("direct_url.json") is not None:
-                direct.add(canonical(name))
-    return Installed(target(), found, frozenset(direct))
+        if not name:
+            continue
+        key = canonical(name)
+        if key in found:
+            problems.append(f"{key} is installed twice ({found[key]}, {dist.version})")
+            continue
+        found[key] = dist.version
+        if dist.read_text("direct_url.json") is not None:
+            direct.add(key)
+        problems.extend(shadowed(key, dist))
+    problems.extend(unowned(owned))
+    return Installed(target(), found, frozenset(direct), tuple(problems))
 
 
 def expected(lock: dict[str, Any], where: str) -> dict[str, str] | None:
@@ -75,7 +173,11 @@ def differences(lock: dict[str, Any], found: Installed) -> list[str]:
         and not (name in tooling and name not in have)
     ]
     direct = sorted(found.direct - set(lock["own"]))
-    return [*moved, *(f"{name} installed from a direct URL" for name in direct)]
+    return [
+        *moved,
+        *(f"{name} installed from a direct URL" for name in direct),
+        *found.problems,
+    ]
 
 
 def load(profile: str) -> dict[str, Any]:

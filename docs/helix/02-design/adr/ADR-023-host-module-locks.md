@@ -69,6 +69,34 @@ packages, hashes and anything else installed were unchecked, and an App's
    satisfied and does not hash it; in an App that is only the seeded tooling), and a
    same-version distribution placed in the environment by other means than pip with no
    `direct_url.json`.
+   **Start also checks the import path.** The check above compares distributions, which
+   a file that has the name of a locked module does not change. The host is started with
+   `python -P` (safe path), so neither the working directory nor the script's directory
+   is on `sys.path`; the Apps runtime passes the flag from the `command` of `app.yaml`
+   (measured on the dev workspace on 2026-12-23: `sys.flags.safe_path` true, and
+   `sys.path` the base interpreter's standard library and the environment's
+   `site-packages` only, with `PYTHONPATH` unset and the user site off). Start refuses
+   when:
+   - the interpreter was not started with `-P`;
+   - any `sys.path` entry is other than the base interpreter's standard library
+     (directory, `lib-dynload`, zip) or the environment's `site-packages`, whether it came
+     from the working directory, `PYTHONPATH`, the user site or a `.pth` line, which
+     also keeps a `sitecustomize` or `usercustomize` out of any other directory;
+   - an entry in `site-packages` (a file, such as a `.pth` or `sitecustomize.py`, or a
+     directory) is listed in no installed distribution's `RECORD` (compared at the top level
+     only, so a file added inside a distribution's own directory is not seen), `__pycache__`
+     aside;
+   - a top-level module or package of a locked distribution resolves outside the
+     directory that distribution was installed in, or cannot be located, or the
+     distribution has no `RECORD`;
+   - a distribution is installed twice (two versions, or two copies of one version).
+
+   What this cannot see: start runs after `.pth` files and `sitecustomize` have run and
+   after the host's own imports, so it detects a misconfigured environment and not
+   hostile code already inside it, which can spoof a module's `__spec__` or patch the
+   finder. A file that a distribution's `RECORD` lists is trusted as that distribution's.
+   The seeded `setuptools` is one such case: its `distutils-precedence.pth` runs setuptools
+   code at the start of every process in the environment, including spawned ones.
 6. **Changing the lock is a decision.** `scripts/host_locks.py check` resolves each
    profile again from the packages' metadata, constrained to `uv.lock`, and fails when
    the result differs from the committed lock, when the install file differs from the

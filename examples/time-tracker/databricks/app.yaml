@@ -1,5 +1,6 @@
 command:
   - python
+  - -P
   - -m
   - batten.hosting.databricks
   - time-tracker.bab
