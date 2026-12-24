@@ -133,11 +133,20 @@ packages, hashes and anything else installed were unchecked, and an App's
   every table call needs `weft`, the logical compiler (without it each call returns
   `provider_unconfirmed`). A package added by hand is refused by the lock, so the
   roots of `databricks-apps` pick `umf-codegen` and `umf-weft` from the `authoring` extra
-  with `umf-access`; a test checks that the lock carries each of them. An App that also installs `batten-tether`, Truss,
+  with `umf-access`; a test checks that the lock carries each of them.
+- The start head check runs a child process. `umf_access.lifecycle.head` calls
+  `umf_codegen.verify_table_deployment`, which runs umf-core's bundled `umf/_bin/umf`
+  executable through `subprocess.Popen` (`umf_codegen._native._run_cli`, twice:
+  `codegen --capabilities`, then `codegen verify-deployment`). Every App that serves
+  tables therefore starts a native child process, a known deviation from SD-037 rule 1
+  (one Python process; the executable is not an interpreter). It stays until UMF has an
+  in-process head check, and SD-037 section 7 lists it as open.
+- An App that also installs `batten-tether`, Truss,
   gRPC export or the presence extra is refused until a profile's lock includes it.
 - The whole-set check sees everything on the interpreter's path. On the dev workspace an
-  App deployed with the generated `requirements.txt` passed it (45 distributions: the
-  40 locked, Batten's three, `pip` and `setuptools`), and the same App with one more
+  App deployed with the generated `requirements.txt` passed it on the lock before
+  `umf-codegen` and `umf-weft` were added (45 distributions: the 40 locked, Batten's three,
+  `pip` and `setuptools`; the lock now holds 42 besides tooling), and the same App with one more
   package in `requirements.txt` was refused with `dependency_unapproved: ... six 1.17.0
   (locked absent)`. An image that changes its seeded installer needs a lock change.
 - Batten's local package depends on `pgserver-pg18`, so the `databricks-apps` lock carries

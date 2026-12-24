@@ -140,5 +140,8 @@ companion.
    locked wheel. It has no ruling either.
 3. Whether the agent package (`batten.tether`) starts a child process has not been
    checked.
-4. Whether `batten.executables` and `batten.pinned` are removed or kept as unbound
+4. The table head check at start runs umf-core's bundled `umf` executable as a child
+   process (`umf_codegen._native`), which rule 1 does not allow for. It has no ruling
+   (ADR-023).
+5. Whether `batten.executables` and `batten.pinned` are removed or kept as unbound
    library code.
