@@ -92,9 +92,9 @@ def test_the_host_refuses_an_installed_set_that_is_not_the_lock(
         ValueError,
         match=r"dependency_unapproved: .*databricks-apps lock: mini-racer 0\.14\.1 \(locked absent\)",
     ):
-        _deployment.check_installed(None)
+        _deployment.check_installed(())
     monkeypatch.setattr(_deployment, "installed", lambda: exact)
-    _deployment.check_installed(None)
+    _deployment.check_installed(())
 
 
 @pytest.mark.parametrize("profile", sorted(host_locks.PROFILES))
@@ -242,12 +242,14 @@ def test_a_seeded_apps_environment_passes_and_an_unlocked_installer_does_not() -
     ]
 
 
-def test_a_third_party_distribution_from_a_direct_url_is_refused() -> None:
+def test_a_distribution_installed_from_an_undeclared_file_is_refused() -> None:
     have = {"alpha": "1.0", "beta": "2.0", **OWN}
-    own = _lock.Installed(LINUX, have, frozenset(OWN))
-    assert _lock.differences(LOCK, own) == []
-    built = _lock.Installed(LINUX, have, frozenset({"alpha", *OWN}))
-    assert _lock.differences(LOCK, built) == ["alpha installed from a direct URL"]
+    assert _lock.differences(LOCK, _lock.Installed(LINUX, have)) == []
+    built = _lock.Installed(LINUX, have, frozenset({"alpha", "novirhyza-batten"}))
+    assert _lock.differences(LOCK, built) == [
+        "alpha installed from a file that is not declared",
+        "novirhyza-batten installed from a file that is not declared",
+    ]
 
 
 @pytest.mark.parametrize("profile", sorted(host_locks.PROFILES))
@@ -462,3 +464,9 @@ def test_installed_records_the_archive_hash_of_a_direct_install(
     found = _lock.installed()
     assert found.direct == {"ownedpkg"}
     assert found.archives == {"ownedpkg": "ef"}
+    assert found.layouts["ownedpkg"] == (
+        "ownedpkg-1.0.dist-info/METADATA",
+        "ownedpkg-1.0.dist-info/direct_url.json",
+        "ownedpkg/__init__.py",
+    )
+    assert found.owners["ownedpkg"] == {"ownedpkg"}

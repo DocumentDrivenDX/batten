@@ -75,13 +75,16 @@ def write_descriptor(directory: Path, kind: str, payload: dict[str, Any]) -> byt
     return content
 
 
-def declare_wheel(path: Path) -> dict[str, str]:
-    name, version, _, _ = parse_wheel_filename(path.name)
-    return {
-        "name": canonicalize_name(name),
-        "version": str(version),
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-    }
+def declare_wheels(directory: Path) -> list[dict[str, str]]:
+    declared = []
+    for path in sorted(directory.glob("*.whl")):
+        name, version, _, _ = parse_wheel_filename(path.name)
+        declared.append({
+            "name": canonicalize_name(name),
+            "version": str(version),
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        })
+    return declared
 
 
 def read_jobs(path: Path | None) -> dict[str, Any]:
@@ -249,15 +252,16 @@ def prepare(
     *,
     entitlements: Mapping[str, object] | None = None,
     job_operations: Collection[str] = (),
-    wheel: Path | None = None,
+    wheels: Path | None = None,
 ) -> str:
     """`data` selects the app-data provider (the prepared worker by DSN when omitted). An
     `embedded` deployment has no renderer files: the application serves its own pages.
     `operations` are the ones the application gives its local host, and `roles` who may call
     each. They are written into a copy of the bundle, `folder / OWN_BUNDLE`, which is then the
     one to deploy, with `entitlements`, the settings of the local host, and `job: true` on the
-    ones in `job_operations`: only those may be job functions. `wheel` is the application's
-    own wheel, which the host admits at start beside its lock (ADR-024)."""
+    ones in `job_operations`: only those may be job functions. `wheels` is the directory of
+    the wheels the App installs from files: Batten's own and at most one of the
+    application's. Each is declared with its hash, and the host admits no other (ADR-024)."""
     data = data or DataBinding()
     if (operations is None) != (roles is None):
         raise ValueError("operations and the roles that may call them go together")
@@ -307,7 +311,7 @@ def prepare(
                 ],
                 "artifacts": artifacts,
                 "hooks": hooks,
-                **({"wheel": declare_wheel(wheel)} if wheel is not None else {}),
+                **({"wheels": declare_wheels(wheels)} if wheels is not None else {}),
             },
         ),
     )
@@ -437,9 +441,10 @@ def main() -> None:
         help="the application's own `batten.entitlements` settings, written beside the operations",
     )
     parser.add_argument(
-        "--wheel",
+        "--wheels",
         type=Path,
-        help="the application's own wheel, installed beside the host's lock (ADR-024)",
+        help="the directory of the wheels the App installs from files: Batten's own and at "
+        "most one of the application's; each is declared with its hash (ADR-024)",
     )
     args = parser.parse_args()
     chosen = None
@@ -461,7 +466,7 @@ def main() -> None:
             read_roles(args.operation_roles),
             entitlements=named(args.entitlements),
             job_operations=args.job_operation,
-            wheel=args.wheel,
+            wheels=args.wheels,
         )
     )
 

@@ -13,6 +13,9 @@ from pathlib import Path
 from typing import Any
 
 LOCKS = Path(__file__).resolve().parent.parent / "locks"
+OWN_PACKAGE = "batten"
+SCRIPTS = "<scripts>/"
+OUTSIDE = "<outside>/"
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,8 @@ class Installed:
     direct: frozenset[str] = field(default_factory=frozenset)
     problems: tuple[str, ...] = ()
     archives: Mapping[str, str] = field(default_factory=dict)
+    layouts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    owners: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -29,6 +34,34 @@ class Wheel:
     name: str
     version: str
     sha256: str
+
+
+def declared_wheel(value: object) -> Wheel:
+    if not isinstance(value, dict) or set(value) != {"name", "version", "sha256"}:
+        raise ValueError("unsupported wheel declaration")
+    name, version, sha256 = value["name"], value["version"], value["sha256"]
+    if (
+        not isinstance(name, str)
+        or name != canonical(name)
+        or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name)
+        or not isinstance(version, str)
+        or not re.fullmatch(r"[A-Za-z0-9.+!-]+", version)
+        or not isinstance(sha256, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", sha256)
+    ):
+        raise ValueError("unsupported wheel declaration")
+    return Wheel(name, version, sha256)
+
+
+def declared_wheels(value: object) -> tuple[Wheel, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not value or len(value) > 16:
+        raise ValueError("unsupported wheel declaration")
+    wheels = tuple(declared_wheel(item) for item in value)
+    if len({wheel.name for wheel in wheels}) != len(wheels):
+        raise ValueError("a wheel is declared twice")
+    return wheels
 
 
 def canonical(name: str) -> str:
@@ -139,10 +172,29 @@ def safe_path() -> bool:
     return bool(sys.flags.safe_path)
 
 
+def scripts_dir() -> Path:
+    return Path(sysconfig.get_paths()["scripts"]).resolve()
+
+
+def layout(dist: Distribution, home: Path, scripts: Path) -> tuple[str, ...]:
+    paths = []
+    for file in dist.files or ():
+        where = (home / file).resolve()
+        if where.is_relative_to(home):
+            paths.append(where.relative_to(home).as_posix())
+        elif where.is_relative_to(scripts):
+            paths.append(SCRIPTS + where.relative_to(scripts).as_posix())
+        else:
+            paths.append(OUTSIDE + where.as_posix())
+    return tuple(sorted(paths))
+
+
 def installed() -> Installed:
     found: dict[str, str] = {}
     direct: set[str] = set()
     archives: dict[str, str] = {}
+    layouts: dict[str, tuple[str, ...]] = {}
+    owners: dict[str, set[str]] = {}
     problems: list[str] = []
     if not safe_path():
         problems.append(
@@ -150,6 +202,7 @@ def installed() -> Installed:
         )
     problems.extend(path_problems())
     owned: set[tuple[Path, str]] = set()
+    scripts = scripts_dir()
     for dist in distributions():
         home = Path(str(dist.locate_file(""))).resolve()
         owned.update((home, file.parts[0]) for file in dist.files or ())
@@ -161,6 +214,9 @@ def installed() -> Installed:
             problems.append(f"{key} is installed twice ({found[key]}, {dist.version})")
             continue
         found[key] = dist.version
+        layouts[key] = layout(dist, home, scripts)
+        for top in {path.split("/", 1)[0] for path in layouts[key]}:
+            owners.setdefault(top, set()).add(key)
         url = dist.read_text("direct_url.json")
         if url is not None:
             direct.add(key)
@@ -168,7 +224,15 @@ def installed() -> Installed:
                 archives[key] = sha256
         problems.extend(shadowed(key, dist))
     problems.extend(unowned(owned))
-    return Installed(target(), found, frozenset(direct), tuple(problems), archives)
+    return Installed(
+        target(),
+        found,
+        frozenset(direct),
+        tuple(problems),
+        archives,
+        layouts,
+        {top: frozenset(names) for top, names in owners.items()},
+    )
 
 
 def expected(lock: dict[str, Any], where: str) -> dict[str, str] | None:
@@ -187,8 +251,70 @@ def exact(lock: dict[str, Any], version: str = "0.1.0") -> Installed:
     return Installed(where, {**locked, **dict.fromkeys(lock["own"], version)})
 
 
+def module_name(name: str) -> str:
+    return name.replace("-", "_")
+
+
+def own_entry(name: str, path: str, package: str) -> bool:
+    first, _, rest = path.partition("/")
+    if first.endswith(".dist-info"):
+        return canonical(first.removesuffix(".dist-info").rsplit("-", 1)[0]) == name
+    if first == "__pycache__":
+        return rest.split(".", 1)[0] == package
+    return first == package or (not rest and first.split(".", 1)[0] == package)
+
+
+def foreign(
+    name: str, found: Installed, package: str, group: set[str], scripts: bool
+) -> list[str]:
+    problems: set[str] = set()
+    for path in found.layouts.get(name, ()):
+        top = path.split("/", 1)[0]
+        if path.startswith(SCRIPTS) and scripts:
+            continue
+        if path.startswith((SCRIPTS, OUTSIDE)):
+            problems.add(
+                f"{name} installs {path.split('/', 1)[1]} outside site-packages"
+            )
+        elif path.endswith(".pth"):
+            problems.add(f"{name} installs the path file {path}")
+        elif not own_entry(name, path, package):
+            problems.add(f"{name} installs {top} outside its own package {package}")
+        elif (
+            top != "__pycache__"
+            and not top.endswith(".dist-info")
+            and (others := found.owners.get(top, frozenset()) - group)
+        ):
+            problems.add(f"{top} of {name} also belongs to {', '.join(sorted(others))}")
+    return sorted(problems)
+
+
+def declared(
+    lock: dict[str, Any], found: Installed, wheels: tuple[Wheel, ...]
+) -> list[str]:
+    own = set(lock["own"])
+    have = found.distributions
+    problems = [
+        f"{wheel.name} was not installed from the declared wheel"
+        for wheel in wheels
+        if wheel.name in have
+        and (
+            have[wheel.name] != wheel.version
+            or found.archives.get(wheel.name) != wheel.sha256
+        )
+    ]
+    for name in sorted(own & have.keys()):
+        problems += foreign(name, found, OWN_PACKAGE, own, scripts=True)
+    for wheel in wheels:
+        if wheel.name not in own and wheel.name in have:
+            problems += foreign(
+                wheel.name, found, module_name(wheel.name), {wheel.name}, scripts=False
+            )
+    return problems
+
+
 def differences(
-    lock: dict[str, Any], found: Installed, wheel: Wheel | None = None
+    lock: dict[str, Any], found: Installed, wheels: tuple[Wheel, ...] = ()
 ) -> list[str]:
     want = expected(lock, found.target)
     if want is None:
@@ -196,30 +322,27 @@ def differences(
     have = found.distributions
     tooling = {e["name"] for e in lock["distributions"] if e.get("tooling")}
     own = have.get("novirhyza-batten-local", "the host's version")
-    if wheel is not None and (wheel.name in want or wheel.name in lock["own"]):
-        return [f"the application wheel {wheel.name} is a locked distribution"]
-    want = {**want, **dict.fromkeys(lock["own"], own)}
-    if wheel is not None:
-        want[wheel.name] = wheel.version
+    apps = [wheel for wheel in wheels if wheel.name not in lock["own"]]
+    if len(apps) > 1:
+        return ["more than one application wheel is declared"]
+    if apps and apps[0].name in want:
+        return [f"the application wheel {apps[0].name} is a locked distribution"]
+    want = {
+        **want,
+        **dict.fromkeys(lock["own"], own),
+        **{app.name: app.version for app in apps},
+    }
     moved = [
         f"{name} {have.get(name, 'absent')} (locked {want.get(name, 'absent')})"
         for name in sorted(want.keys() | have.keys())
         if want.get(name) != have.get(name)
         and not (name in tooling and name not in have)
     ]
-    admitted = {*lock["own"], *([wheel.name] if wheel else [])}
-    direct = sorted(found.direct - admitted)
-    unhashed = (
-        [f"{wheel.name} was not installed from the declared wheel"]
-        if wheel is not None
-        and wheel.name in have
-        and found.archives.get(wheel.name) != wheel.sha256
-        else []
-    )
+    direct = sorted(found.direct - {wheel.name for wheel in wheels})
     return [
         *moved,
-        *(f"{name} installed from a direct URL" for name in direct),
-        *unhashed,
+        *(f"{name} installed from a file that is not declared" for name in direct),
+        *declared(lock, found, wheels),
         *found.problems,
     ]
 

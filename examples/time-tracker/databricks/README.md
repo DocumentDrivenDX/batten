@@ -23,10 +23,12 @@ cp examples/time-tracker/databricks/app.yaml "$APP_SOURCE/app.yaml"
 Install these wheels with the Batten local `authoring` extra in the build
 environment that generates the deployment documents. Generate the app source
 directory's `requirements.txt` from the `databricks-apps` lock (ADR-023): it
-lists the wheels and every locked distribution with its hashes. An application
-that ships its own wheel puts it in `wheels/` too and passes it to the
-preparation script with `--wheel`; the host admits that one wheel beside the
-lock (ADR-024). The host
+lists the wheels and every locked distribution with its hashes. Pass the same
+directory to the preparation script with `--wheels "$APP_SOURCE/wheels"`: it
+declares each wheel by its hash, and the host refuses any wheel installed from a
+file that is not declared. An application that ships its own wheel puts it in
+`wheels/` too; the host admits that one wheel beside the lock, and only its own
+package (ADR-024). The host
 refuses to start when the installed distributions differ from that lock.
 
 ```sh

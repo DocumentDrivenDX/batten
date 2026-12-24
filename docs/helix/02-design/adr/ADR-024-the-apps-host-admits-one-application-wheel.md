@@ -48,38 +48,58 @@ An application fits the host's stack. It does not bring its own.
    `openai` extras and their closure: 17 distributions, among them `openai`,
    `pydantic-ai-slim`, `fastapi` and three with compiled extension modules (`jiter`,
    `regex`, `tiktoken`). No locked version moved. None of the 17 is an interpreter.
-3. **An application may declare exactly one wheel of its own.**
-   `prepare_databricks_app.py --wheel FILE` writes `wheel: {name, version, sha256}` into
-   `application.umf.json`. The environment digest pins that document. At start the host
-   admits that one distribution beside the lock, and only when:
-   - it is installed at the declared version;
-   - it was installed from a file (`direct_url.json`), and the archive hash recorded there
-     equals the declared `sha256`. pip records that hash when it installs the line
-     `./wheels/<file> --hash=sha256:...`, which `host_locks.py requirements --wheels`
-     writes (checked with pip 24.0);
-   - its name is not a locked or Batten distribution.
+3. **Every wheel installed from a file is declared by its hash; one may be the
+   application's.** `prepare_databricks_app.py --wheels DIR` writes
+   `wheels: [{name, version, sha256}, ...]` into `application.umf.json` for every wheel in
+   the App's `wheels/` directory: Batten's own four and at most one of the application's.
+   The environment digest pins that document. At start the host refuses:
+   - a distribution installed from a file (`direct_url.json`) that is not declared;
+   - a declared distribution at another version, or whose archive hash in
+     `direct_url.json` differs from the declared `sha256`. pip records that hash when it
+     installs the line `./wheels/<file> --hash=sha256:...` that
+     `host_locks.py requirements --wheels` writes (checked with pip 24.0);
+   - more than one application wheel, or one with the name of a locked distribution.
 
-   Its dependencies must be in the lock. pip in hash-checking mode refuses one that is
-   missing from the install file, and the host refuses one that is not in the lock. No
-   other distribution is admitted, and the wheel adds no module that hooks may import. The
-   wheel's code is the application's own reviewed code, which the operator approves
-   through the environment digest.
-4. **The installed environment is checked when the host starts, not when documents are
+   The application's distribution is admitted beside the lock at its declared version.
+   Its dependencies must be in the lock: pip in hash-checking mode refuses one missing
+   from the install file, and the host refuses one not in the lock.
+4. **A wheel from a file installs only its own package.** The host reads each
+   distribution's `RECORD`. Batten's own distributions may install files only under
+   `batten/`, in their own `.dist-info` directory, and console scripts in the
+   environment's script directory. The application's may install only under its own
+   import name, the distribution name with `-` as `_` (`example-app` is `example_app`, as a
+   package or a single module), and in its own `.dist-info`. The host refuses any other
+   top-level module, package or data file (a vendored `six.py`, a file of a locked
+   distribution such as `fastapi/routing.py`), any `.pth` file, a file installed outside
+   `site-packages` by the application, and an own top-level name that another
+   distribution's `RECORD` also lists. This holds for Batten's own distributions however
+   they were installed, so a modified Batten wheel cannot carry another package either.
+
+   What it cannot tell apart by name is code vendored inside the application's own
+   package (`example_app/_vendor/...`). That code is the application's own reviewed code,
+   approved through the environment digest. Code inside `batten/` is likewise trusted as
+   the Batten wheels the deployment declares by hash. The host cannot tell a Batten wheel
+   built from a changed source from the release; that waits for Batten's wheels to be
+   published and their hashes locked. The wheel adds no module that hooks may import.
+5. **The installed environment is checked when the host starts, not when documents are
    read.** `load` checks the documents and that the host descriptor pins the lock's digest.
    `admit` loads them and then compares the installed distributions with the lock and the
-   declared wheel. Everything that starts from a deployment calls `admit`: the App, an
+   declared wheels. Everything that starts from a deployment calls `admit`: the App, an
    embedding application, jobs and operator commands. `prepare_databricks_app.py` calls
    only `load`, so it runs in a build environment that holds the `authoring` extra. Since
    ADR-023 that environment was refused.
-5. **CI installs the Apps profile on Python 3.11.** The `check` job (Ubuntu x86_64, Python
+6. **CI installs the Apps profile on Python 3.11.** The `check` job (Ubuntu x86_64, Python
    3.11) runs `scripts/apps_profile.py`. It builds Batten's four wheels and a fabricated
    application wheel, writes the install file, and installs it with pip into a fresh
    environment. It then runs the start check under `python -P`. The check must pass with
-   the declaration, and must refuse when the declaration is missing and when it gives
-   another hash.
+   every wheel declared. It must refuse without the application's declaration, with another
+   hash, without Batten's declarations, and after reinstalling an application wheel that
+   vendors `six.py`, one with a `.pth` file, a Batten wheel that also carries a `requests`
+   package, and an application wheel that overwrites a file of `fastapi`.
 
-What this does not do: it does not check the hashes of Batten's own wheels at start. It
-does not let an application add a third-party package, and it does not use the Apps uv form.
+What this does not do: it does not hash the installed files at start (a file changed after
+pip installed it, by something other than pip, is not seen). It does not let an
+application add a third-party package, and it does not use the Apps uv form.
 On the dev workspace on 2026-12-24, the uv form installed `pyproject.toml` and `uv.lock`
 with uv 0.13.5 into `.venv`, on a CPython that uv downloaded (3.13.17 when asked). It added
 no file outside a `RECORD`, and `-P` held. But uv wrote no hash into `direct_url.json`
@@ -101,5 +121,7 @@ no file outside a `RECORD`, and `-P` held. But uv wrote no hash into `direct_url
   build-time packages (`authoring`) out of its wheel's dependencies, and it takes the lock's
   versions for its own dependencies. It ships `requirements.txt` from
   `host_locks.py requirements databricks-apps --wheels DIR`, runs `python -P -m <module>`,
-  and passes `--wheel` to the preparation.
+  and passes `--wheels DIR` to the preparation.
+- Application code, though not hooks, can import `openai` and call a model endpoint
+  directly, without the `batten.model` alias. That was already possible with `httpx`.
 - gRPC export, presence, Lintel and the MCP server are still in no host lock.

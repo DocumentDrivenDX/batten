@@ -2,8 +2,12 @@
 
 Builds Batten's wheels and a fabricated application wheel, writes the hash-checked install
 file, installs it with pip into a fresh environment, and runs the start check under
-`python -P`. It passes with the wheel declared, and is refused without the declaration and
-with another hash. Runs only on the lock's target, Linux x86_64 with Python 3.11.
+`python -P` with every wheel declared by its hash. Then it is refused: without the
+application's declaration, with another hash, without Batten's declarations, and after
+reinstalling an application wheel that vendors `six.py`, one that ships a `.pth` file, a
+Batten wheel that also carries a `requests` package, and an application wheel that
+overwrites a file of `fastapi`. Runs only on the lock's target, Linux x86_64 with
+Python 3.11.
 """
 
 from __future__ import annotations
@@ -19,13 +23,13 @@ import zipfile
 from pathlib import Path
 
 from host_locks import LOCKS, OWN, ROOT, install_file
+from packaging.utils import canonicalize_name, parse_wheel_filename
 
 APP = ("example-app", "example_app", "1.0")
 CHECK = """
-import sys
+import json, sys
 from batten.hosting.databricks import _deployment, _lock
-name, version, sha256 = sys.argv[1:4]
-_deployment.check_installed(_lock.Wheel(name, version, sha256) if name else None)
+_deployment.check_installed(tuple(_lock.Wheel(*item) for item in json.loads(sys.argv[1])))
 """
 
 
@@ -34,7 +38,19 @@ def record_line(name: str, data: bytes) -> str:
     return f"{name},sha256={digest.decode()},{len(data)}"
 
 
-def application_wheel(directory: Path) -> Path:
+def pack(path: Path, files: dict[str, bytes]) -> Path:
+    info = next(item.split("/")[0] for item in files if ".dist-info/" in item)
+    files = {k: v for k, v in files.items() if k != f"{info}/RECORD"}
+    record = [record_line(item, data) for item, data in files.items()]
+    files[f"{info}/RECORD"] = ("\n".join([*record, f"{info}/RECORD,,"]) + "\n").encode()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as archive:
+        for item, data in files.items():
+            archive.writestr(zipfile.ZipInfo(item, (2026, 1, 1, 0, 0, 0)), data)
+    return path
+
+
+def application_wheel(directory: Path, extra: dict[str, bytes] | None = None) -> Path:
     name, module, version = APP
     info = f"{module}-{version}.dist-info"
     files = {
@@ -45,22 +61,43 @@ def application_wheel(directory: Path) -> Path:
         ).encode(),
         f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: apps_profile\n"
         b"Root-Is-Purelib: true\nTag: py3-none-any\n",
+        **(extra or {}),
     }
-    record = [record_line(path, data) for path, data in files.items()]
-    files[f"{info}/RECORD"] = ("\n".join([*record, f"{info}/RECORD,,"]) + "\n").encode()
-    path = directory / f"{module}-{version}-py3-none-any.whl"
-    with zipfile.ZipFile(path, "w") as archive:
-        for item, data in files.items():
-            archive.writestr(zipfile.ZipInfo(item, (2026, 1, 1, 0, 0, 0)), data)
-    return path
+    return pack(directory / f"{module}-{version}-py3-none-any.whl", files)
 
 
-def check(python: Path, *declared: str) -> subprocess.CompletedProcess[str]:
+def repacked(source: Path, directory: Path, extra: dict[str, bytes]) -> Path:
+    with zipfile.ZipFile(source) as archive:
+        files = {item: archive.read(item) for item in archive.namelist()}
+    return pack(directory / source.name, {**files, **extra})
+
+
+def declaration(path: Path) -> list[str]:
+    name, version, _, _ = parse_wheel_filename(path.name)
+    sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+    return [str(canonicalize_name(name)), str(version), sha256]
+
+
+def check(python: Path, wheels: list[Path]) -> subprocess.CompletedProcess[str]:
+    declared = json.dumps([declaration(path) for path in wheels])
     return subprocess.run(
-        [str(python), "-P", "-c", CHECK, *(declared or ("", "", ""))],
-        capture_output=True,
-        text=True,
+        [str(python), "-P", "-c", CHECK, declared], capture_output=True, text=True
     )
+
+
+def reinstall(python: Path, wheel: Path) -> None:
+    subprocess.run(
+        [str(python), "-m", "pip", "install", "--quiet", "--no-deps"]
+        + ["--force-reinstall", str(wheel)],
+        check=True,
+    )
+
+
+def refuse(label: str, result: subprocess.CompletedProcess[str], expected: str) -> None:
+    if result.returncode == 0 or expected not in result.stderr:
+        sys.exit(
+            f"apps_profile: the start check {label} did not refuse\n{result.stderr}"
+        )
 
 
 def main() -> None:
@@ -86,7 +123,8 @@ def main() -> None:
                 ],
                 check=True,
             )
-        sha256 = hashlib.sha256(application_wheel(wheels).read_bytes()).hexdigest()
+        own = sorted(wheels.glob("*.whl"))
+        app = application_wheel(wheels)
         (root / "requirements.txt").write_text(install_file(lock, wheels))
         subprocess.run([sys.executable, "-m", "venv", str(root / "app")], check=True)
         python = root / "app" / "bin" / "python"
@@ -95,26 +133,53 @@ def main() -> None:
             cwd=root,
             check=True,
         )
-        name, _, version = APP
-        passed = check(python, name, version, sha256)
-        undeclared = check(python)
-        moved = check(python, name, version, "0" * 64)
-    if passed.returncode != 0:
-        sys.exit(
-            f"apps_profile: the start check refused the declared wheel\n{passed.stderr}"
+        passed = check(python, [*own, app])
+        if passed.returncode != 0:
+            sys.exit(f"apps_profile: the start check refused\n{passed.stderr}")
+        refuse(
+            "without the declaration",
+            check(python, own),
+            "example-app 1.0 (locked absent)",
         )
-    for label, result, expected in (
-        ("without the declaration", undeclared, f"{name} {version} (locked absent)"),
-        (
+        other = application_wheel(root / "other", {"example_app/other.py": b""})
+        refuse(
             "with another hash",
-            moved,
-            f"{name} was not installed from the declared wheel",
-        ),
-    ):
-        if result.returncode == 0 or expected not in result.stderr:
-            sys.exit(
-                f"apps_profile: the start check {label} did not refuse\n{result.stderr}"
-            )
+            check(python, [*own, other]),
+            "example-app was not installed from the declared wheel",
+        )
+        refuse(
+            "without Batten's declarations",
+            check(python, [app]),
+            "novirhyza-batten installed from a file that is not declared",
+        )
+        for label, extra, expected in (
+            ("with a vendored six.py", {"six.py": b""}, "installs six.py outside"),
+            (
+                "with a .pth file",
+                {"example.pth": b""},
+                "installs the path file example.pth",
+            ),
+        ):
+            variant = application_wheel(root / label.replace(" ", "-"), extra)
+            reinstall(python, variant)
+            refuse(label, check(python, [*own, variant]), expected)
+        reinstall(python, app)
+        storage = next(path for path in own if "batten_storage" in path.name)
+        carrier = repacked(storage, root / "carrier", {"requests/__init__.py": b""})
+        reinstall(python, carrier)
+        refuse(
+            "with a Batten wheel that carries requests",
+            check(python, [*(p for p in own if p != storage), carrier, app]),
+            "novirhyza-batten-storage installs requests outside its own package batten",
+        )
+        reinstall(python, storage)
+        overwrite = application_wheel(root / "overwrite", {"fastapi/routing.py": b""})
+        reinstall(python, overwrite)
+        refuse(
+            "with an application wheel that overwrites fastapi",
+            check(python, [*own, overwrite]),
+            "example-app installs fastapi outside its own package example_app",
+        )
     print(
         "apps_profile: the databricks-apps profile installs and starts on Python 3.11"
     )
