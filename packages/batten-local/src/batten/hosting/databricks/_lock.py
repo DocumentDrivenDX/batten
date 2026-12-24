@@ -220,7 +220,6 @@ def outside(
         if point.group in SCRIPT_GROUPS and not INTERPRETER.fullmatch(point.name)
     }
     if name == "pip" and "pip" in allowed:
-        # pip writes its own versioned scripts for the running interpreter:
         # https://github.com/pypa/pip/blob/24.0/src/pip/_internal/operations/install/wheel.py#L283
         major, minor = sys.version_info[:2]
         allowed |= {f"pip{major}", f"pip{major}.{minor}"}
