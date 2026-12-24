@@ -24,7 +24,7 @@ def admit(bundle: Path, deployment: Path) -> Deployment:
     admitted = load(deployment, bundle, os.environ["BATTEN_ENVIRONMENT_SHA256"])
     if os.environ["BATTEN_POSTGRES_RESOURCE"] != admitted.resource:
         raise ValueError("selected PostgreSQL resource differs from deployment")
-    check_installed(admitted.wheels)
+    check_installed(admitted.wheels, admitted.install)
     return admitted
 
 

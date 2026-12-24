@@ -9,7 +9,12 @@ The host's start check (`batten.hosting.databricks._lock.differences`) compares
 names and versions, and the digest of each installed RECORD with the `records`
 read from the locked wheels on PyPI; `pip` and `setuptools` are tooling entries
 that may be absent. A profile's `seeded` digests add the RECORD of a tooling
-distribution its runtime installs changed (ADR-024, decision 4).
+distribution its runtime installs changed (ADR-024, decision 5). To re-derive one,
+start an App whose command is
+
+    python -P -c "from batten.hosting.databricks import _lock; print(_lock.installed().records['pip'])"
+
+with the profile installed, and read the digest from the App's log.
 """
 
 from __future__ import annotations
@@ -312,7 +317,7 @@ def marker(lock: dict[str, Any], entry: dict[str, Any]) -> str:
 
 
 def install_file(lock: dict[str, Any], wheels: Path | None = None) -> str:
-    lines = []
+    lines = ["--only-binary :all:", "--require-hashes"]
     for path in sorted(wheels.glob("*.whl")) if wheels else ():
         lines.append(
             f"./wheels/{path.name} --hash=sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"

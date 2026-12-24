@@ -187,7 +187,7 @@ WHOLE_ENVIRONMENT = {
     ("skills.helix.scripts.check-comments", "os.environ"),
     # ADR-023
     ("scripts.host_locks", "os.environ"),
-    # ADR-024: the lock digests each wheel's RECORD with the host's own `manifest`.
+    # ADR-024
     ("scripts.host_locks", "sys.path"),
     # ADR-023
     ("batten.hosting.databricks._lock", "sys.path"),

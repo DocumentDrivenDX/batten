@@ -131,6 +131,8 @@ def test_the_install_file_hashes_every_line_and_marks_partial_targets(
     text = host_locks.install_file(LOCK, tmp_path)
     own = hashlib.sha256(b"wheel").hexdigest()
     assert text.splitlines() == [
+        "--only-binary :all:",
+        "--require-hashes",
         f"./wheels/own.whl --hash=sha256:{own}",
         "alpha==1.0 \\",
         "    --hash=sha256:aa",

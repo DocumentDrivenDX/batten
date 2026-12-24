@@ -21,20 +21,17 @@ cp examples/time-tracker/databricks/app.yaml "$APP_SOURCE/app.yaml"
 ```
 
 Install these wheels with the Batten local `authoring` extra in the build
-environment that generates the deployment documents. Generate the app source
-directory's `requirements.txt` from the `databricks-apps` lock (ADR-023): it
-lists the wheels and every locked distribution with its hashes. Pass the same
-directory to the preparation script with `--wheels "$APP_SOURCE/wheels"`: it
-declares each wheel by its hash, and the host refuses any wheel installed from a
-file that is not declared. An application that ships its own wheel puts it in
-`wheels/` too; the host admits that one wheel beside the lock, and only its own
-package (ADR-024). The host
-refuses to start when the installed distributions differ from that lock.
-
-```sh
-python scripts/host_locks.py requirements databricks-apps \
-  --wheels "$APP_SOURCE/wheels" > "$APP_SOURCE/requirements.txt"
-```
+environment that generates the deployment documents. Pass the wheels directory to
+the preparation script with `--wheels "$APP_SOURCE/wheels"`. It writes the app
+source directory's `requirements.txt` from the `databricks-apps` lock (ADR-023):
+binary wheels only, every line with its hash, the wheels first. It declares each
+wheel and that file by their hashes. The host refuses to start when
+`requirements.txt` is not the declared file, when a wheel installed from a file is
+not declared, or when the installed distributions differ from the lock. An
+application that ships its own wheel puts it in `wheels/` too; the host admits that
+one wheel beside the lock, and only its own package (ADR-024). Do not edit
+`requirements.txt`: the platform installs exactly that file and runs any build code
+it names, which no check at start can undo.
 
 The App supplies Node.js for the bundled worker. [Databricks Apps environment](https://learn.microsoft.com/en-us/azure/databricks/dev-tools/databricks-apps/system-env)
 
@@ -68,7 +65,8 @@ uses the same runtime cohort as the deployed service plus the authoring extra.
 
 ```sh
 python scripts/prepare_databricks_app.py "$APP_SOURCE/time-tracker.bab" \
-  "$APP_SOURCE/deployment" identities.json postgres:example/time-tracker
+  "$APP_SOURCE/deployment" identities.json postgres:example/time-tracker \
+  --wheels "$APP_SOURCE/wheels"
 ```
 
 The script compiles PostgreSQL schema statements into `postgres-install.json`

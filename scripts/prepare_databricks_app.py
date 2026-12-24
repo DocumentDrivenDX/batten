@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import pkgutil
 import sys
 from collections.abc import Collection, Mapping, Sequence
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from batten.contracts import ArtifactRef, Operation
+from batten.hosting.databricks import _lock
 from batten.hosting.databricks._channels import profile_of
 from batten.hosting.databricks._deployment import (
     CAPABILITIES_MODULE,
@@ -50,10 +52,12 @@ from batten.hosting.local.artifacts import (
     with_operations,
 )
 from batten.umf_postgres.local.install_plan import INSTALL_PLAN, write_install_plan
+from host_locks import install_file
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from prepare_postgres_install import compile_install_statements
 
 OWN_BUNDLE = "application.bab"
+PROFILE = "databricks-apps"
 
 
 def write_descriptor(directory: Path, kind: str, payload: dict[str, Any]) -> bytes:
@@ -85,6 +89,19 @@ def declare_wheels(directory: Path) -> list[dict[str, str]]:
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         })
     return declared
+
+
+def declare_install(wheels: Path, folder: Path) -> dict[str, Any]:
+    """Writes the App's `requirements.txt` beside `wheels` and declares it with the wheels."""
+    target = wheels.parent / "requirements.txt"
+    target.write_text(install_file(_lock.load(PROFILE), wheels))
+    return {
+        "wheels": declare_wheels(wheels),
+        "install": {
+            "path": Path(os.path.relpath(target, folder)).as_posix(),
+            "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+        },
+    }
 
 
 def read_jobs(path: Path | None) -> dict[str, Any]:
@@ -261,7 +278,8 @@ def prepare(
     one to deploy, with `entitlements`, the settings of the local host, and `job: true` on the
     ones in `job_operations`: only those may be job functions. `wheels` is the directory of
     the wheels the App installs from files: Batten's own and at most one of the
-    application's. Each is declared with its hash, and the host admits no other (ADR-024)."""
+    application's. Each is declared with its hash, and the host admits no other. The App's
+    `requirements.txt` is written beside that directory and declared by its hash (ADR-024)."""
     data = data or DataBinding()
     if (operations is None) != (roles is None):
         raise ValueError("operations and the roles that may call them go together")
@@ -311,7 +329,7 @@ def prepare(
                 ],
                 "artifacts": artifacts,
                 "hooks": hooks,
-                **({"wheels": declare_wheels(wheels)} if wheels is not None else {}),
+                **(declare_install(wheels, folder) if wheels is not None else {}),
             },
         ),
     )
@@ -444,7 +462,8 @@ def main() -> None:
         "--wheels",
         type=Path,
         help="the directory of the wheels the App installs from files: Batten's own and at "
-        "most one of the application's; each is declared with its hash (ADR-024)",
+        "most one of the application's; each is declared with its hash, and the App's "
+        "requirements.txt is written beside it and declared (ADR-024)",
     )
     args = parser.parse_args()
     chosen = None

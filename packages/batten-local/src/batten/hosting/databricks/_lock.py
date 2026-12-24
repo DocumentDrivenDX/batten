@@ -17,6 +17,8 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
+from ._declared import Wheel, canonical
+
 LOCKS = Path(__file__).resolve().parent.parent / "locks"
 OWN_PACKAGE = "batten"
 SCRIPTS = "<scripts>/"
@@ -33,45 +35,6 @@ class Installed:
     layouts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     owners: Mapping[str, frozenset[str]] = field(default_factory=dict)
     records: Mapping[str, str] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class Wheel:
-    name: str
-    version: str
-    sha256: str
-
-
-def declared_wheel(value: object) -> Wheel:
-    if not isinstance(value, dict) or set(value) != {"name", "version", "sha256"}:
-        raise ValueError("unsupported wheel declaration")
-    name, version, sha256 = value["name"], value["version"], value["sha256"]
-    if (
-        not isinstance(name, str)
-        or name != canonical(name)
-        or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name)
-        or not isinstance(version, str)
-        or not re.fullmatch(r"[A-Za-z0-9.+!-]+", version)
-        or not isinstance(sha256, str)
-        or not re.fullmatch(r"[0-9a-f]{64}", sha256)
-    ):
-        raise ValueError("unsupported wheel declaration")
-    return Wheel(name, version, sha256)
-
-
-def declared_wheels(value: object) -> tuple[Wheel, ...]:
-    if value is None:
-        return ()
-    if not isinstance(value, list) or not value or len(value) > 16:
-        raise ValueError("unsupported wheel declaration")
-    wheels = tuple(declared_wheel(item) for item in value)
-    if len({wheel.name for wheel in wheels}) != len(wheels):
-        raise ValueError("a wheel is declared twice")
-    return wheels
-
-
-def canonical(name: str) -> str:
-    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 def target() -> str:
@@ -229,11 +192,48 @@ def unowned(owned: set[tuple[Path, str]], listed: set[Path]) -> list[str]:
                 top = path.relative_to(home).parts[0]
                 if (
                     path not in listed
-                    and not item.endswith(".pyc")
                     and (home, top) in owned
+                    and not cached(path, listed)
                 ):
                     found.append(f"{path} is listed in no distribution's RECORD")
     return found
+
+
+def cached(path: Path, listed: set[Path]) -> bool:
+    source = path.parent.parent / (path.name.split(".", 1)[0] + ".py")
+    return (
+        path.suffix == ".pyc" and path.parent.name == "__pycache__" and source in listed
+    )
+
+
+SCRIPT_GROUPS = {"console_scripts", "gui_scripts"}
+INTERPRETER = re.compile(r"python[0-9.]*")
+
+
+def outside(
+    name: str, dist: Distribution, files: list[PackagePath], home: Path
+) -> list[str]:
+    scripts = scripts_dir()
+    allowed = {
+        point.name
+        for point in dist.entry_points
+        if point.group in SCRIPT_GROUPS and not INTERPRETER.fullmatch(point.name)
+    }
+    if name == "pip" and "pip" in allowed:
+        # pip writes its own versioned scripts for the running interpreter:
+        # https://github.com/pypa/pip/blob/24.0/src/pip/_internal/operations/install/wheel.py#L283
+        major, minor = sys.version_info[:2]
+        allowed |= {f"pip{major}", f"pip{major}.{minor}"}
+    problems = []
+    for file in files:
+        where = (home / file).resolve()
+        if where.is_relative_to(home):
+            continue
+        if where.parent != scripts or where.name not in allowed:
+            problems.append(
+                f"{file} of {name} is outside site-packages and not one of its entry-point scripts"
+            )
+    return problems
 
 
 def archive_sha256(raw: str) -> str | None:
@@ -311,7 +311,7 @@ def installed() -> Installed:
             (str(file), f"{file.hash.mode}={file.hash.value}" if file.hash else "")
             for file in entries
         )
-        problems.extend(verified(key, entries, home))
+        problems += [*verified(key, entries, home), *outside(key, dist, entries, home)]
         layouts[key] = layout(entries, home, scripts)
         for top in {path.split("/", 1)[0] for path in layouts[key]}:
             owners.setdefault(top, set()).add(key)
@@ -361,7 +361,6 @@ STARTUP = {"sitecustomize", "usercustomize"}
 class Names:
     package: str
     group: frozenset[str]
-    scripts: bool
 
 
 def own_entry(name: str, path: str, names: Names) -> bool:
@@ -379,13 +378,9 @@ def foreign(name: str, found: Installed, names: Names) -> list[str]:
     problems: set[str] = set()
     for path in found.layouts.get(name, ()):
         top = path.split("/", 1)[0]
-        if path.startswith(SCRIPTS) and names.scripts:
-            continue
         if path.startswith((SCRIPTS, OUTSIDE)):
-            problems.add(
-                f"{name} installs {path.split('/', 1)[1]} outside site-packages"
-            )
-        elif path.endswith(".pth"):
+            continue
+        if path.endswith(".pth"):
             problems.add(f"{name} installs the path file {path}")
         elif not own_entry(name, path, names):
             problems.add(
@@ -420,9 +415,9 @@ def declared(
         if entry["name"] in found.records
         and found.records[entry["name"]] not in entry["records"]
     ]
-    names = dict.fromkeys(own, Names(OWN_PACKAGE, own, True))
+    names = dict.fromkeys(own, Names(OWN_PACKAGE, own))
     names |= {
-        wheel.name: Names(module_name(wheel.name), frozenset({wheel.name}), False)
+        wheel.name: Names(module_name(wheel.name), frozenset({wheel.name}))
         for wheel in wheels
         if wheel.name not in own
     }

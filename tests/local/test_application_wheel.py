@@ -7,17 +7,19 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import host_locks
 import pytest
 import wheel_records
-from batten.hosting.databricks import _deployment, _lock
+from batten.hosting.databricks import _declared, _deployment, _lock
 from prepare_databricks_app import prepare
 from test_databricks_jobs_deployment import build, identities
 from test_host_locks import LINUX, LOCK
 
-APP = _lock.Wheel("example-app", "1.0", "a" * 64)
-BATTEN = _lock.Wheel("novirhyza-batten", "0.2.0", "b" * 64)
-LOCAL = _lock.Wheel("novirhyza-batten-local", "0.2.0", "c" * 64)
+APP = _declared.Wheel("example-app", "1.0", "a" * 64)
+BATTEN = _declared.Wheel("novirhyza-batten", "0.2.0", "b" * 64)
+LOCAL = _declared.Wheel("novirhyza-batten-local", "0.2.0", "c" * 64)
 DECLARED = (BATTEN, LOCAL, APP)
+SCRIPTS = "[console_scripts]\nbatten = batten.hosting:main\n"
 NAMESPACE = {"nsa": {"ns/a.py": "A = 1\n"}, "nsb": {"ns/b.py": "B = 1\n"}}
 
 
@@ -96,7 +98,11 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Site:
     place.add(
         "novirhyza-batten-local",
         "0.2.0",
-        {"batten/hosting.py": "", "../bin/batten": ""},
+        {
+            "batten/hosting.py": "",
+            "../bin/batten": "",
+            "novirhyza_batten_local-0.2.0.dist-info/entry_points.txt": SCRIPTS,
+        },
         "c" * 64,
     )
     return place
@@ -107,7 +113,7 @@ def application(site: Site, extra: dict[str, str] | None = None) -> None:
     site.add("example-app", "1.0", files, "a" * 64)
 
 
-def refused(site: Site, wheels: tuple[_lock.Wheel, ...] = DECLARED) -> list[str]:
+def refused(site: Site, wheels: tuple[_declared.Wheel, ...] = DECLARED) -> list[str]:
     return _lock.differences(site.lock, _lock.installed(), wheels)
 
 
@@ -126,8 +132,8 @@ def test_an_application_wheel_without_a_declaration_is_refused(site: Site) -> No
 
 def test_a_wheel_with_another_hash_or_version_is_refused(site: Site) -> None:
     application(site)
-    other = _lock.Wheel("example-app", "1.0", "d" * 64)
-    moved = _lock.Wheel("novirhyza-batten", "0.1.0", "b" * 64)
+    other = _declared.Wheel("example-app", "1.0", "d" * 64)
+    moved = _declared.Wheel("novirhyza-batten", "0.1.0", "b" * 64)
     assert refused(site, (BATTEN, LOCAL, other)) == [
         "example-app was not installed from the declared wheel"
     ]
@@ -164,7 +170,9 @@ def test_an_application_wheel_that_installs_outside_site_packages_is_refused(
     site: Site,
 ) -> None:
     application(site, {"../bin/tool": ""})
-    assert refused(site) == ["example-app installs tool outside site-packages"]
+    assert refused(site) == [
+        "../bin/tool of example-app is outside site-packages and not one of its entry-point scripts"
+    ]
 
 
 def test_a_batten_wheel_that_carries_another_package_is_refused(site: Site) -> None:
@@ -174,7 +182,7 @@ def test_a_batten_wheel_that_carries_another_package_is_refused(site: Site) -> N
         {"batten/storage.py": "", "requests/__init__.py": "", "boot.pth": ""},
         "e" * 64,
     )
-    storage = _lock.Wheel("novirhyza-batten-storage", "0.2.0", "e" * 64)
+    storage = _declared.Wheel("novirhyza-batten-storage", "0.2.0", "e" * 64)
     site.lock["own"] = [*site.lock["own"], "novirhyza-batten-storage"]
     application(site)
     assert refused(site, (*DECLARED, storage)) == [
@@ -248,6 +256,82 @@ def test_a_file_no_record_lists_is_refused(site: Site) -> None:
     assert found.endswith("alpha/planted.py is listed in no distribution's RECORD")
 
 
+def test_unlisted_bytecode_is_admitted_only_beside_its_listed_source(
+    site: Site,
+) -> None:
+    application(site)
+    cache = site.home / "alpha" / "__pycache__"
+    cache.mkdir()
+    (cache / "core.cpython-311.pyc").write_bytes(b"")
+    (cache / "planted.cpython-311.pyc").write_bytes(b"")
+    (site.home / "alpha" / "evil.pyc").write_bytes(b"")
+    found = refused(site)
+    assert len(found) == 2
+    assert found[1].endswith(
+        "alpha/__pycache__/planted.cpython-311.pyc is listed in no distribution's RECORD"
+    )
+    assert found[0].endswith("alpha/evil.pyc is listed in no distribution's RECORD")
+
+
+def test_a_locked_wheel_may_write_outside_site_packages_only_its_entry_point_scripts(
+    site: Site,
+) -> None:
+    site.locked(
+        "gamma",
+        "1.0",
+        {
+            "gamma/__init__.py": "",
+            "gamma-1.0.dist-info/entry_points.txt": "[console_scripts]\ngamma = gamma:main\n",
+            "../bin/gamma": "",
+            "../bin/python3": "#!/bin/sh\n",
+            "../evil_data.txt": "",
+        },
+    )
+    application(site)
+    assert refused(site) == [
+        f"../{name} of gamma is outside site-packages and not one of its entry-point scripts"
+        for name in ("bin/python3", "evil_data.txt")
+    ]
+
+
+def test_pip_may_write_its_scripts_for_the_running_interpreter(site: Site) -> None:
+    current = "pip{}.{}".format(*sys.version_info[:2])
+    site.locked(
+        "pip",
+        "24.0",
+        {
+            "pip/__init__.py": "",
+            "pip-24.0.dist-info/entry_points.txt": "[console_scripts]\n"
+            + "".join(f"{n} = pip:main\n" for n in ("pip", "pip3", "pip3.12")),
+            "../bin/pip": "",
+            "../bin/pip3": "",
+            f"../bin/{current}": "",
+        },
+    )
+    application(site)
+    assert refused(site) == []
+
+
+def test_an_entry_point_script_may_not_take_the_interpreter_name(site: Site) -> None:
+    site.add(
+        "novirhyza-batten-local",
+        "0.2.0",
+        {
+            "batten/hosting.py": "",
+            "../bin/python": "",
+            "../bin/other": "",
+            "novirhyza_batten_local-0.2.0.dist-info/entry_points.txt": SCRIPTS
+            + "python = batten.hosting:main\n",
+        },
+        "c" * 64,
+    )
+    application(site)
+    assert refused(site) == [
+        f"../bin/{name} of novirhyza-batten-local is outside site-packages and not one of its entry-point scripts"
+        for name in ("python", "other")
+    ]
+
+
 def test_listed_bytecode_needs_its_listed_source(site: Site) -> None:
     site.locked(
         "delta",
@@ -261,15 +345,15 @@ def test_listed_bytecode_needs_its_listed_source(site: Site) -> None:
 
 
 def test_an_application_named_like_a_startup_module_is_refused(site: Site) -> None:
-    named = _lock.Wheel("sitecustomize", "1.0", "f" * 64)
+    named = _declared.Wheel("sitecustomize", "1.0", "f" * 64)
     assert refused(site, (BATTEN, LOCAL, named)) == [
         "the application wheel sitecustomize is a module the interpreter runs at start"
     ]
 
 
 def test_two_application_wheels_or_a_locked_name_are_refused(site: Site) -> None:
-    second = _lock.Wheel("other-app", "1.0", "f" * 64)
-    named = _lock.Wheel("alpha", "1.0", "f" * 64)
+    second = _declared.Wheel("other-app", "1.0", "f" * 64)
+    named = _declared.Wheel("alpha", "1.0", "f" * 64)
     assert refused(site, (*DECLARED, second)) == [
         "more than one application wheel is declared"
     ]
@@ -310,12 +394,13 @@ def test_the_archive_hash_is_read_from_direct_url(raw: str, found: str | None) -
 )
 def test_a_malformed_wheel_declaration_is_refused(value: object) -> None:
     with pytest.raises(ValueError):
-        _lock.declared_wheels(value)
+        _declared.declared_wheels(value)
 
 
 def test_the_preparation_declares_the_wheels_and_only_the_host_start_checks_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The preparation writes the App's install file and pins it beside the wheels."""
     monkeypatch.setattr(
         "prepare_databricks_app.compile_install_statements",
         lambda _command: ["SELECT 1"],
@@ -337,12 +422,19 @@ def test_the_preparation_declares_the_wheels_and_only_the_host_start_checks_them
         wheels=wheels,
     )
     deployment = _deployment.load(directory, archive, approval)
-    declared = _lock.Wheel(
+    declared = _declared.Wheel(
         "example-app", "1.0", hashlib.sha256(b"fabricated wheel").hexdigest()
     )
     assert deployment.wheels == (declared,)
+    install = tmp_path / "requirements.txt"
+    assert install.read_text() == host_locks.install_file(
+        _lock.load("databricks-apps"), wheels
+    )
+    assert deployment.install is not None
+    assert deployment.install.path.resolve() == install.resolve()
+    assert deployment.install.sha256 == hashlib.sha256(install.read_bytes()).hexdigest()
     with pytest.raises(ValueError, match="dependency_unapproved: .*umf-codegen"):
-        _deployment.check_installed(deployment.wheels)
+        _deployment.check_installed(deployment.wheels, deployment.install)
     running = _lock.Installed(
         exact.target,
         {**exact.distributions, "example-app": "1.0"},
@@ -350,9 +442,30 @@ def test_the_preparation_declares_the_wheels_and_only_the_host_start_checks_them
         archives={"example-app": declared.sha256},
     )
     monkeypatch.setattr(_deployment, "installed", lambda: running)
-    _deployment.check_installed(deployment.wheels)
+    _deployment.check_installed(deployment.wheels, deployment.install)
     with pytest.raises(ValueError, match="dependency_unapproved: .*example-app"):
-        _deployment.check_installed(())
+        _deployment.check_installed((), deployment.install)
+    install.write_text(install.read_text() + "six==1.17.0\n")
+    with pytest.raises(ValueError, match="is not the declared install file"):
+        _deployment.check_installed(deployment.wheels, deployment.install)
+    install.unlink()
+    with pytest.raises(ValueError, match="declared install file .* is missing"):
+        _deployment.check_installed(deployment.wheels, deployment.install)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"path": "/abs/requirements.txt", "sha256": "a" * 64},
+        {"path": "requirements.txt", "sha256": "A" * 64},
+        {"path": "requirements.txt"},
+        {"path": "a b.txt", "sha256": "a" * 64},
+        "requirements.txt",
+    ],
+)
+def test_a_malformed_install_declaration_is_refused(value: object) -> None:
+    with pytest.raises(ValueError, match="unsupported install file declaration"):
+        _declared.declared_install(value, Path("."))
 
 
 def test_the_lock_digests_each_locked_wheel_record() -> None:

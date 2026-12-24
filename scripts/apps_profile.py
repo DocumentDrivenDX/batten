@@ -9,7 +9,10 @@ Batten wheel that also carries a `requests` package, an application wheel that
 overwrites a file of `fastapi`, and two published wheels repacked and taken with
 `--find-links`, so that pip writes no `direct_url.json`: `sniffio` with a changed
 `sniffio/_impl.py`, and `opentelemetry-sdk` that also writes a file of
-`opentelemetry-api` and adds `opentelemetry/six.py`. Runs only on the lock's target, Linux x86_64 with
+`opentelemetry-api` and adds `opentelemetry/six.py`; then a `sniffio` whose
+`.data/scripts/python3` replaces the interpreter's name, and a sourceless `sniffio/evil.pyc`
+placed as install-time code would. It is also refused with an install file other than the
+declared one. Runs only on the lock's target, Linux x86_64 with
 Python 3.11.
 """
 
@@ -23,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from host_locks import LOCKS, OWN, ROOT, install_file
@@ -31,8 +35,12 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 APP = ("example-app", "example_app", "1.0")
 CHECK = """
 import json, sys
-from batten.hosting.databricks import _deployment, _lock
-_deployment.check_installed(tuple(_lock.Wheel(*item) for item in json.loads(sys.argv[1])))
+from pathlib import Path
+from batten.hosting.databricks import _declared, _deployment
+wheels, (path, sha256) = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+_deployment.check_installed(
+    tuple(_declared.Wheel(*item) for item in wheels), _declared.Install(Path(path), sha256)
+)
 """
 
 
@@ -99,10 +107,20 @@ def declaration(path: Path) -> list[str]:
     return [str(canonicalize_name(name)), str(version), sha256]
 
 
-def check(python: Path, wheels: list[Path]) -> subprocess.CompletedProcess[str]:
+@dataclass(frozen=True)
+class Environment:
+    python: Path
+    install: Path
+    sha256: str
+
+
+def check(env: Environment, wheels: list[Path]) -> subprocess.CompletedProcess[str]:
     declared = json.dumps([declaration(path) for path in wheels])
+    pinned = json.dumps([str(env.install), env.sha256])
     return subprocess.run(
-        [str(python), "-P", "-c", CHECK, declared], capture_output=True, text=True
+        [str(env.python), "-P", "-c", CHECK, declared, pinned],
+        capture_output=True,
+        text=True,
     )
 
 
@@ -121,19 +139,33 @@ def refuse(label: str, result: subprocess.CompletedProcess[str], expected: str) 
         )
 
 
-def tampered_published(python: Path, root: Path, wheels: list[Path]) -> None:
-    site = Path(
-        subprocess.run(
-            [
-                str(python),
-                "-c",
-                "import sysconfig; print(sysconfig.get_paths()['purelib'])",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
+def site_packages(python: Path) -> Path:
+    found = subprocess.run(
+        [
+            str(python),
+            "-c",
+            "import sysconfig; print(sysconfig.get_paths()['purelib'])",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
     )
+    return Path(found.stdout.strip())
+
+
+def published(python: Path, root: Path, requirement: str) -> Path:
+    directory = root / "published" / requirement
+    subprocess.run(
+        [str(python), "-m", "pip", "download", "--quiet", "--no-deps"]
+        + ["--only-binary", ":all:", "-d", str(directory), requirement],
+        check=True,
+    )
+    return next(directory.glob("*.whl"))
+
+
+def tampered_published(env: Environment, root: Path, wheels: list[Path]) -> None:
+    python = env.python
+    site = site_packages(python)
     composite = "opentelemetry/propagators/composite.py"
     for label, requirement, changes, expected in (
         (
@@ -158,18 +190,92 @@ def tampered_published(python: Path, root: Path, wheels: list[Path]) -> None:
             ],
         ),
     ):
-        published = root / "published" / requirement
-        subprocess.run(
-            [str(python), "-m", "pip", "download", "--quiet", "--no-deps"]
-            + ["--only-binary", ":all:", "-d", str(published), requirement],
-            check=True,
-        )
         wheel = repacked(
-            next(published.glob("*.whl")), root / "tampered" / requirement, changes
+            published(python, root, requirement),
+            root / "tampered" / requirement,
+            changes,
         )
         from_links(python, wheel, requirement)
         for text in expected:
-            refuse(label, check(python, wheels), text)
+            refuse(label, check(env, wheels), text)
+
+
+def outside_and_bytecode(env: Environment, root: Path, wheels: list[Path]) -> None:
+    python = env.python
+    sniffio = published(python, root, "sniffio==1.3.1")
+    script = {"sniffio-1.3.1.data/scripts/python3": b"#!/bin/sh\n"}
+    from_links(
+        python, repacked(sniffio, root / "interpreter", script), "sniffio==1.3.1"
+    )
+    refuse(
+        "with a locked wheel that replaces the interpreter",
+        check(env, wheels),
+        "of sniffio is outside site-packages and not one of its entry-point scripts",
+    )
+    planted = site_packages(python) / "sniffio" / "evil.pyc"
+    source = root / "evil.py"
+    source.write_text("X = 1\n")
+    subprocess.run(
+        [
+            str(python),
+            "-c",
+            f"import py_compile; py_compile.compile({str(source)!r}, {str(planted)!r})",
+        ],
+        check=True,
+    )
+    refuse(
+        "with sourceless bytecode no RECORD lists",
+        check(env, wheels),
+        "sniffio/evil.pyc is listed in no distribution's RECORD",
+    )
+
+
+def installed_app(
+    root: Path, lock: dict[str, object]
+) -> tuple[Environment, list[Path]]:
+    wheels = root / "wheels"
+    for package in OWN.values():
+        subprocess.run(
+            ["uv", "build", "--wheel", str(ROOT / package), "--out-dir", str(wheels)],
+            check=True,
+        )
+    application_wheel(wheels)
+    install = root / "requirements.txt"
+    install.write_text(install_file(lock, wheels))
+    subprocess.run([sys.executable, "-m", "venv", str(root / "app")], check=True)
+    python = root / "app" / "bin" / "python"
+    subprocess.run(
+        [str(python), "-m", "pip", "install", "--quiet", "-r", install.name],
+        cwd=root,
+        check=True,
+    )
+    sha256 = hashlib.sha256(install.read_bytes()).hexdigest()
+    return Environment(python, install, sha256), sorted(wheels.glob("*.whl"))
+
+
+def declarations(env: Environment, root: Path, own: list[Path], app: Path) -> None:
+    generated = env.install.read_bytes()
+    env.install.write_bytes(generated + b"six==1.17.0\n")
+    refuse(
+        "with another install file",
+        check(env, [*own, app]),
+        "is not the declared install file",
+    )
+    env.install.write_bytes(generated)
+    refuse(
+        "without the declaration", check(env, own), "example-app 1.0 (locked absent)"
+    )
+    other = application_wheel(root / "other", {"example_app/other.py": b""})
+    refuse(
+        "with another hash",
+        check(env, [*own, other]),
+        "example-app was not installed from the declared wheel",
+    )
+    refuse(
+        "without Batten's declarations",
+        check(env, [app]),
+        "novirhyza-batten installed from a file that is not declared",
+    )
 
 
 def main() -> None:
@@ -182,30 +288,11 @@ def main() -> None:
     lock = json.loads((LOCKS / "databricks-apps.json").read_bytes())
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        wheels = root / "wheels"
-        for package in OWN.values():
-            subprocess.run(
-                [
-                    "uv",
-                    "build",
-                    "--wheel",
-                    str(ROOT / package),
-                    "--out-dir",
-                    str(wheels),
-                ],
-                check=True,
-            )
-        own = sorted(wheels.glob("*.whl"))
-        app = application_wheel(wheels)
-        (root / "requirements.txt").write_text(install_file(lock, wheels))
-        subprocess.run([sys.executable, "-m", "venv", str(root / "app")], check=True)
-        python = root / "app" / "bin" / "python"
-        subprocess.run(
-            [str(python), "-m", "pip", "install", "--quiet", "-r", "requirements.txt"],
-            cwd=root,
-            check=True,
-        )
-        passed = check(python, [*own, app])
+        env, built = installed_app(root, lock)
+        python = env.python
+        app = next(path for path in built if path.name.startswith(APP[1] + "-"))
+        own = [path for path in built if path != app]
+        passed = check(env, [*own, app])
         if passed.returncode != 0:
             sys.exit(f"apps_profile: the start check refused\n{passed.stderr}")
         timed = subprocess.run(
@@ -214,22 +301,7 @@ def main() -> None:
         print(
             f"apps_profile: reading and hashing the environment took {timed.stdout.strip()}"
         )
-        refuse(
-            "without the declaration",
-            check(python, own),
-            "example-app 1.0 (locked absent)",
-        )
-        other = application_wheel(root / "other", {"example_app/other.py": b""})
-        refuse(
-            "with another hash",
-            check(python, [*own, other]),
-            "example-app was not installed from the declared wheel",
-        )
-        refuse(
-            "without Batten's declarations",
-            check(python, [app]),
-            "novirhyza-batten installed from a file that is not declared",
-        )
+        declarations(env, root, own, app)
         for label, extra, expected in (
             ("with a vendored six.py", {"six.py": b""}, "installs six.py outside"),
             (
@@ -240,14 +312,14 @@ def main() -> None:
         ):
             variant = application_wheel(root / label.replace(" ", "-"), extra)
             reinstall(python, variant)
-            refuse(label, check(python, [*own, variant]), expected)
+            refuse(label, check(env, [*own, variant]), expected)
         reinstall(python, app)
         storage = next(path for path in own if "batten_storage" in path.name)
         carrier = repacked(storage, root / "carrier", {"requests/__init__.py": b""})
         reinstall(python, carrier)
         refuse(
             "with a Batten wheel that carries requests",
-            check(python, [*(p for p in own if p != storage), carrier, app]),
+            check(env, [*(p for p in own if p != storage), carrier, app]),
             "novirhyza-batten-storage installs requests outside its own package batten",
         )
         reinstall(python, storage)
@@ -255,10 +327,11 @@ def main() -> None:
         reinstall(python, overwrite)
         refuse(
             "with an application wheel that overwrites fastapi",
-            check(python, [*own, overwrite]),
+            check(env, [*own, overwrite]),
             "example-app installs fastapi outside its own package example_app",
         )
-        tampered_published(python, root, [*own, overwrite])
+        tampered_published(env, root, [*own, overwrite])
+        outside_and_bytecode(env, root, [*own, overwrite])
     print(
         "apps_profile: the databricks-apps profile installs and starts on Python 3.11"
     )
