@@ -5,6 +5,8 @@ separate GitHub prereleases (`runtime-v*`, `storage-v*`).
 
 ## Unreleased
 
+- `umf-truss` moves from 0.0.58 to 0.3.0 (dev group and the `truss` extra); `mini-racer` leaves `uv.lock`. Truss 0.3.0 admits only psycopg 3.3.10 with libpq 180007, so the dev pin moves from 3.3.7 to 3.3.10 and both host locks change (ADR-023 approves the new digests). Truss stores from 0.2.0 or earlier are refused by 0.3.0; drop the `truss` schema and its roles and run `provision_graph` again. Truss still runs Bun, so it stays out of host locks. The 0.0.58 Lakebase run recorded in `graph-truss` was not repeated on 0.3.0.
+
 ## 0.1.0a5 - 2026-12-24
 
 - The Databricks host's start check also covers the import path (ADR-023). It refuses a host not started with `python -P` (the example and generated App commands now pass it), any `sys.path` entry other than the base interpreter's standard library or the environment's `site-packages` (`PYTHONPATH`, the user site, `.pth` lines, the working directory) an entry in `site-packages` that no distribution's `RECORD` lists (an unowned `.pth` or module), a locked distribution without a `RECORD` or whose top-level module resolves outside its install directory, and a distribution installed twice. It runs after `.pth` files and `sitecustomize` have executed, so it does not detect hostile code already in the environment. ADR-023 notes that setuptools' `distutils-precedence.pth` runs in every host process.

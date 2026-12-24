@@ -110,19 +110,21 @@ packages, hashes and anything else installed were unchecked, and an App's
    not built, so today a hook can import anything in the process. When it is built, a
    hook cannot add a dependency; one that needs a module waits for a lock change. The
    first set is `typing_extensions` alone.
-8. **Truss is not in a host lock.** `umf-truss` brings `mini-racer`, an embedded V8
-   engine, and Truss's provisioning runs `bun`. Both are JavaScript runtimes, barred
-   from hosts (SD-037 rule 3). A host with the `truss` extra installed is refused at
-   start, because Truss is not in its lock. The `truss` extra stays for development;
-   graph data (`batten.data.graph/1`) and the Truss ontology backend do not run on a host until
-   a provider without them exists.
+8. **Truss is not in a host lock.** `umf-truss` 0.3.0 no longer depends on `mini-racer`
+   (no embedded V8 engine in the closure), but its provisioning and catalog preparation
+   still run `bun`, a JavaScript runtime barred from hosts (SD-037 rule 3). A host with the
+   `truss` extra installed is refused at start, because Truss is not in its lock. The `truss`
+   extra stays for development; graph data (`batten.data.graph/1`) and the Truss ontology
+   backend do not run on a host until a provider without Bun exists. Truss 0.3.0 admits
+   only psycopg 3.3.10 with libpq 180007, so both locks carry `psycopg` and `psycopg-binary`
+   3.3.10 (digests below, 2026-12-24).
 
 ## Approved locks
 
 | Profile | Lock digest |
 |---|---|
-| `databricks-apps` | `sha256:6dde1d4c9927f81cc9d44aa0316cf98dc3176e19484e89072fcfc11edaa35e18` |
-| `local` | `sha256:c1c6a6b29166a218e0b68b92f3f8a0316a637689070286500a051a96b8f30854` |
+| `databricks-apps` | `sha256:829095dac7576702ecf60d4cf5e56c6db134bae7e8b3351d93c1d21582860264` |
+| `local` | `sha256:e6accbe58076559e074b001dd77bcb233efc526d2c540a2c0cea02d1347cdd29` |
 
 ## Consequences
 

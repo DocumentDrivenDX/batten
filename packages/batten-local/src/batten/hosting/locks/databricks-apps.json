@@ -268,22 +268,22 @@
     },
     {
       "name": "psycopg",
-      "version": "3.3.7",
+      "version": "3.3.10",
       "targets": [
         "linux-x86_64-py3.11"
       ],
       "hashes": [
-        "sha256:d592e88a077e01ff57f22d59f16e828b92f2b2d9f439b6679d582b48d74cf306"
+        "sha256:a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440"
       ]
     },
     {
       "name": "psycopg-binary",
-      "version": "3.3.7",
+      "version": "3.3.10",
       "targets": [
         "linux-x86_64-py3.11"
       ],
       "hashes": [
-        "sha256:652a6029e53635ef3106c726ef3b4c01429a586372dd516fc56e75ab8a2bd934"
+        "sha256:5fdac5a2f25f9d9909a3056ef0e9c8fe42b6d56f718845cda225de2c1a9c4121"
       ]
     },
     {
